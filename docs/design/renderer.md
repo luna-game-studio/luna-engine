@@ -96,7 +96,7 @@ The effect families described below add passes around these eight. A frame with 
 | 1 `albedo`, 2 `normal` | the G-buffer |
 | 3 `clusters`, 4 `lod` | one colour per cluster, one per LOD DAG depth (dynamic meshes show their albedo) |
 | 5 `velocity` | the motion vectors: grey is still, red is motion to the right, green upward ("Motion vectors") |
-| 6 `reflections` | the reflection buffer before it is added to the image ("Reflections") |
+| 6 `reflections` | what each surface reflects on its own: the environment before occlusion, with what screen-space reflections put in its place; black on the sky ("Reflections") |
 | 7 `cascades` | red is the cascade index plus one over four, so the nearest cascade is a quarter red and the fourth full red; green the share of the fade into the next cascade ("Directional shadows") |
 | 8 `depth` | the fourth root of the reverse-Z depth (the near plane over the distance): white at the near plane, a mid grey a meter away, still grey at a hundred meters, black where nothing was drawn |
 | 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame; on the right the irradiance the lighting reads from its coarsest mip, by the same lookup, around each direction as a normal ("Sky, atmosphere and fog") |
@@ -441,10 +441,14 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
 
 ## Indirect light
 
-`crates/luna-renderer/src/shaders.rs`, the `indirect` function in the lighting pass (ADR 0031).
+`crates/luna-renderer/src/shaders.rs`, the `indirect` and `environment` functions in the lighting
+pass (ADR 0031).
 
-- **One term.** A lit pixel is direct light plus its albedo times `indirect(normal)`, the
-  irradiance the rest of the scene sends it: a colour and a direction, not a constant.
+- **Two terms, split as direct light is.** A lit pixel is direct light plus what the environment
+  sends it: the share the surface reflects along its mirror direction, the *environment
+  specular*, and what it does not reflect scattered, the albedo times `indirect(normal)`, the
+  irradiance the rest of the scene sends it: a colour and a direction, not a constant. A metal
+  scatters nothing, so its diffuse share goes to zero as its metalness goes to one.
 - **Sky and ground.** `indirect` mixes two sources by how far the normal faces up
   (`n.y · 0.5 + 0.5`): the sky's irradiance around the normal, from the last mip of the
   prefiltered sky (`sky_irradiance`, "Sky, atmosphere and fog"), and the atmosphere's `fog_color`
@@ -452,7 +456,26 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   0.06 by default; 0 turns indirect light off.
 - **Probes.** A surface inside a probe takes the probe's radiance, scaled by `sky_ambient` like
   the sky's, in place of that term, by the probe's coverage there ("Probes").
-- **Occlusion.** `ambient_occlusion` (0 off) multiplies the term: `ssao(position, normal, pixel)`
+- **The environment specular.** `environment(position, mirror, roughness)` is the light that
+  arrives along the mirror direction: a mirror reads `sky_colour` itself, a rougher surface the
+  prefiltered sky at the place along its mips the roughness stands for (the rule "Reflections"
+  describes), and a probe the surface stands in replaces that by its coverage; the result is
+  scaled by `sky_ambient`, because it is indirect light like the diffuse term. It is weighted by
+  `environment_brdf(f0, roughness, n·v)`, Karis's analytic fit of the GGX specular integrated
+  over the hemisphere ("for mobile"): a reflectance and a bias from the roughness and the view
+  angle, with `f0` the one direct light uses, 0.04 for a dielectric and the base colour for a
+  metal, so a gold surface reflects gold. It is a fit, not a lookup texture, so nothing is baked
+  or bound. The diffuse term is multiplied by one minus that weight and by one minus the
+  metalness, so the energy a surface reflects is not also scattered: a white dielectric inside a
+  probe of one radiance shows that radiance at every angle (0 of 255 off it is measured, 2 is
+  allowed), and a white dielectric floor of roughness 0.5 seen at 45° reads the same as with the
+  diffuse term alone, to the last of 255 levels in every channel, under the flat sky and under
+  the atmosphere, at `sky_ambient` 0.06 and 1: what it gains is its Fresnel share of the
+  difference between the sky along its mirror direction and its irradiance. The environment specular is always on: `reflections` at 0 turns off only the
+  screen-space part that replaces it ("Reflections"). One function, `environment`, computes it
+  for the lighting pass and for the reflection pass; `probe_radiance` is the one probe rule both
+  read, for the diffuse term too.
+- **Occlusion.** `ambient_occlusion` (0 off) multiplies both terms: `ssao(position, normal, pixel)`
   casts 8 golden-angle taps into the hemisphere within `ao_radius`, each starting 8 cm off the
   surface, projects each to the screen, reconstructs the depth buffer's surface there and counts a
   tap blocked when that surface is closer to the eye than the sample by more than 4 cm and by less
@@ -466,8 +489,8 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   coordinates — the mesh has one set, so a lightmapped mesh is unwrapped for the bake. The
   lighting pass adds that radiance after the occlusion: the bake already counted what reached the
   surface.
-- **The seam.** `indirect` is the function ambient occlusion multiplies; a screen-space bounce or
-  a probe grid would replace its body. No call site changes.
+- **The seam.** `indirect` and `environment` are the functions ambient occlusion multiplies; a
+  screen-space bounce or a probe grid would replace their bodies. No call site changes.
 - **Not here.** Indirect light that answers to the scene's own geometry (DDGI, a screen-space
   bounce); a probe carries one colour ("Probes").
 
@@ -528,8 +551,8 @@ the `lighting` function.
 
 ## Probes
 
-`Probe` in `src/lib.rs`, `ProbeGpu` and `probe_environment` in `src/views.rs`, and the probe loops
-in the `ssr` and `lighting` shaders.
+`Probe` in `src/lib.rs`, `ProbeGpu` and `probe_environment` in `src/views.rs`, and
+`probe_radiance` in `src/shaders.rs`.
 
 - **A probe is a sphere carrying one radiance.** A `Probe` entity's pose places it: the
   translation is the centre and the largest scale component the radius. `color` is the radiance,
@@ -538,13 +561,14 @@ in the `ssr` and `lighting` shaders.
   with `d` the distance from the centre over the radius: full in the middle, zero at the radius,
   and with `blend` at 0 full up to the edge. Where probes overlap their radiances are averaged
   by weight, and the *coverage* is the largest weight.
-- **Where it is read.** A reflection that finds nothing on screen mixes its sky fallback
-  towards the probes' radiance by the coverage at the reflecting surface ("Reflections"), and the
-  lighting pass mixes `indirect` towards that radiance times `sky_ambient` the same way. Outside
-  every probe both keep the sky.
+- **Where it is read.** The lighting pass mixes both indirect terms towards the probes' radiance
+  times `sky_ambient` by the coverage at the surface: `indirect` and the sky the environment
+  specular reads along the mirror direction ("Indirect light"). Outside every probe both keep the
+  sky.
 - **Cost.** The frame's probes are written to one buffer and counted in the view block, so a
-  despawned probe stops lighting, and both shaders walk every probe of the frame. `probe_environment` is the same rule on the CPU, which the unit tests measure; the
-  shaders carry their own copies of it.
+  despawned probe stops lighting, and the lighting and reflection passes walk every probe of the
+  frame. `probe_environment` is the same rule on the CPU, which the unit tests measure; the
+  shaders share one copy of it, `probe_radiance`.
 - **Not here.** The capture. Nothing renders the scene into a probe, so a probe has no cube and
   holds what its `color` says.
 
@@ -565,9 +589,27 @@ cube view.
 
 `crates/luna-renderer/src/gpu.rs` and the `ssr` pass in `src/shaders.rs` (ticket "screen-space
 reflections in one march, resolve and combine pass"), the screen-space half of Flax's reflection
-family. The other half, `ReflectionsPass` (cubemap probes), is here as far as "Probes" goes: a
-probe's radiance is what a reflection falls back to, and nothing captures one from the scene.
+family. The other half, `ReflectionsPass` (cubemap probes), is the environment specular every
+surface takes in the lighting pass ("Indirect light"), as far as "Probes" goes: nothing captures a
+probe from the scene.
 
+- **Over the environment, not on top of it.** The lighting pass has already reflected the
+  environment at every surface. Where a ray finds something on screen, the hit replaces that
+  environment by the confidence `c` of the hit, as Flax lerps its screen-space result over the
+  probes: the `ssr` pass writes `c · environment_brdf(f0, roughness, n·v) · (hit − environment)`,
+  with the same `environment` function and the same weight the lighting pass used, and `ssr_add`
+  adds that to the lit image. At `c` = 1 the pixel shows the hit times the share the surface
+  reflects, and at 0 the environment, unchanged. `c` is `reflections` times
+  `1 − travelled / reflection_distance`, so a hit at the reach shows the environment as the ray
+  that went on past it does (a floor reflecting a wall 1.80 m away differs by 0.070, in linear
+  light summed over the channels, between a reach a tenth past the wall and a reach a tenth short,
+  where a reach four times as long differs by 0.693), times a fade over the last quarter of the roughness below
+  `reflection_roughness`, reaching 0 at it, so a surface that crosses the limit does not step
+  (0.085 from roughness 0.29 to 0.31 at the default limit 0.3, of 0.687 from 0.1). A ray
+  that leaves the screen or finds nothing writes nothing; the alpha marks the pixels that were
+  marched, so a miss is averaged and filtered with the hits around it. The environment taken away
+  is the one before ambient occlusion and before decals repaint the albedo: under occlusion a
+  confident hit lands darker by what the occlusion removed (a code comment marks this).
 - **One sample per frame, averaged.** The direction a pixel reflects is drawn from the surface's own
   GGX lobe, seeded by the pixel's position and the frame's index, so a smooth surface reflects along
   the mirror direction and a rough one spreads out — and every pixel gets a different sample. That
@@ -590,7 +632,9 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   not left at one sample of noise. The mix opens with the roughness and is fully open from 0.25,
   because a mirror's neighbours show other things, not other samples. What the resolve writes is
   the history, so the filtered frame is what the next one averages with. Two history images take
-  turns, so the resolve never reads what it writes. A surface that came in from outside the frame has no
+  turns, so the resolve never reads what it writes. The values are differences and signed: the
+  clamp bounds each channel between the least and the greatest of the neighbourhood, negatives
+  included, and a pixel whose ray missed holds 0. A surface that came in from outside the frame has no
   history there and keeps what this frame found. A camera cut or a resize empties the history, and
   the weight kept is forced to 0 until a frame has written one. A frame drawn without the resolve
   releases the two images, as the cascade maps are released: `render.stats` counts what the views
@@ -617,53 +661,56 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   over another finds. With nothing to average every pixel takes the same steps: a still
   reflection carries no grain, and an object thinner than a step (33 cm at the default reach) is
   stepped over along whole bands of the reflector instead of in grain.
-- **What it weights.** Fresnel (a grazing surface reflects much more than a facing one), metalness,
-  the setting, and the ray's own length, so a reflection does not reach across the scene. Surfaces
-  rougher than `reflection_roughness` are skipped outright.
-- **Separate passes, on purpose.** `ssr` writes the reflection and its confidence into a buffer of
-  its own, the resolve averages it, and `ssr_add` adds it to the lit image. Separating them is what
-  lets `DebugView::Reflections` show the buffer directly and what the resolve works on without
-  touching the image.
+- **Separate passes, on purpose.** `ssr` writes the difference into a buffer of its own, the
+  resolve averages it, and `ssr_add` adds it to the lit image. Separating them is what lets
+  `DebugView::Reflections` show the buffer directly and what the resolve works on without touching
+  the image. In that view the pass writes what a surface reflects on its own, the environment
+  before occlusion plus the difference, and runs at `reflections` 0 too, where it marches
+  nothing and shows the environment alone; the sky is black.
 - **Before anything see-through.** The three passes run right after `lighting`, and `ssr_add`
   writes the image every later pass takes as `hdr`. So the forward pass and the strands draw over
   a reflection as they draw over the surface that carries it — glass that lets a tenth through
   lets a tenth of the reflection through — and the copy a distorting surface bends holds it. A
   ray reads the lit opaque scene: a see-through surface, a strand and what a render-slot pass
   draws after lighting are in no reflection.
-- **What it falls back to.** A ray that leaves the screen or finds nothing reads the sky along
-  the mirror direction, not along the frame's sample of the lobe: the prefiltered sky is the lobe
-  already, and reading it along a sample would put the sample's noise back into it. The
-  roughness is a place along the prefiltered chain (`roughness · 5`, the
-  first mip standing for 0.2 and the last for 1): a mirror reads `sky_colour` itself, which is
-  exact where the prefiltered copy is 16 texels a face, a surface up to 0.2 mixes that with the
-  first mip, and a rougher one reads the two mips around its place, so the blur grows with the
-  roughness and never steps, and a satin finish keeps only the glow around the sun. A probe the surface stands
-  in replaces that by its coverage ("Probes"). That is the fallback Flax and Unreal take from a
-  captured environment. Off-screen *geometry* still does not appear in a reflection, and a
-  reflection of the reflector itself is limited by the depth buffer's one layer.
+- **The environment it replaces.** `environment` reads the sky along the mirror direction, not
+  along the frame's sample of the lobe: the prefiltered sky is the lobe already, and reading it
+  along a sample would put the sample's noise back into it. The roughness is a place along the
+  prefiltered chain (`roughness · 5`, the first mip standing for 0.2 and the last for 1): a mirror
+  reads `sky_colour` itself, which is exact where the prefiltered copy is 16 texels a face, a
+  surface up to 0.2 mixes that with the first mip, and a rougher one reads the two mips around its
+  place, so the blur grows with the roughness and never steps, and a satin finish keeps only the
+  glow around the sun. A probe the surface stands in replaces that by its coverage ("Probes").
+  That is what Flax and Unreal take from a captured environment. Off-screen *geometry* does not
+  appear in a reflection, and a reflection of the reflector itself is limited by the depth
+  buffer's one layer.
 - **Not here.** A march through the depth pyramid, which is what Flax takes its steps on: the
   24 steps are even in world space, so a longer reach means longer steps. A resolve that reuses
   the neighbours' rays weighted by the surface's BRDF, as Flax's does with one to eight of them.
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for, and
-  `ssr_add` before `behind_copy`, `forward` and `strands`. GPU on all three backends: a mirror
-  ball behind a black pane of alpha 0.9, in a frame written without a tone curve, gains 0.0997
-  from its reflections bare and a tenth of that through the pane; a metallic ball beside a red one gains up to +214 red on the shoulder facing
-  it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the
-  exposed image — a lone metallic ball's 832 covered pixels all hold sky blue where the march found
-  nothing, while a frame with reflections off holds none. Asserting on the buffer rather than the
-  image is deliberate: an earlier attempt to read the fallback off the final image kept failing
-  because the mirror was already clipped to white there. The temporal resolve is measured through the
+  `ssr_add` before `behind_copy`, `forward` and `strands`; `ssr_resolve` exactly between `ssr`
+  and `ssr_add`, and only while `reflection_temporal` is on. GPU on all three backends, in linear
+  light where a value is quoted: a white mirror wall under the atmosphere shows the sky as the sky
+  is, 0.00 of 255 off it on average, with screen-space reflections off and on; a gold ball's
+  reflection has 0.35 of a chrome ball's blue over red, off and on; a floor reflecting a wall
+  1.80 m away differs by 0.070 between a reach a tenth past the wall and one a tenth short, where
+  a confident hit differs by 0.693, and by 0.085 between roughness 0.29 and 0.31 at the limit 0.3,
+  of 0.687 from 0.1; a mirror ball behind a black pane of alpha 0.9, written without a tone curve,
+  gains 0.109 from the environment bare and a tenth of that through the pane; a metallic ball
+  beside a red one gains up to +201 red on the shoulder facing it when reflections are turned on,
+  every changed pixel on the shiny ball. Through `DebugView::Reflections` — the buffer, not the
+  exposed image — a lone metallic ball's 832 covered pixels all hold sky blue, the same with
+  reflections off but for one pixel of its outline. The temporal resolve is measured through the
   same buffer, on a rough metal floor reflecting a glowing ball, where rays do hit: its
-  frame-to-frame change falls from 51.6 to 5.3 out of 255 with 90% of the history kept, and a
+  frame-to-frame change falls from 37.5 to 4.5 out of 255 with 90% of the history kept, and a
   rough wall whose every ray misses does not change at all, sampled or not. The same scene
-  measures the rest: the first frame with no history carries a grain of 5.7 where one sample a
-  frame carries 21.7; under a camera crossing ten pixels a frame at 480 the averaged grain is 7.6
-  against 19.3 sampled; a ball rolling over a still mirror floor leaves 171 pixels of trail
+  measures the rest: the first frame with no history carries a grain of 4.4 where one sample a
+  frame carries 15.7; under a camera crossing ten pixels a frame at 480 the averaged grain is 5.9
+  against 13.6 sampled; a ball rolling over a still mirror floor leaves 199 pixels of trail
   beside an image of 6405; of the 6296 pixels of a still mirror floor that show the ball, none
   is one whose mirror ray passes the ball by more than a tenth of its radius. A mirror floor
   shows the line between the two colours of a wall on row 189 of 256 where its mirror image
-  lies on row 190.2. The null backend shows `ssr_resolve`
-  exactly between `ssr` and `ssr_add`, and only while `reflection_temporal` is on.
+  lies on row 190.2.
 
 ## Directional shadows
 

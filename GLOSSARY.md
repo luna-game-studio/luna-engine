@@ -369,7 +369,7 @@ An entity with a box and a blend weight whose `PostFxSettings` blend into every 
 _Avoid_: Zone, trigger (for the effect)
 
 **Screen-Space Reflection**:
-What a shiny surface shows, found by marching its reflected view ray through the depth buffer and sampling the lit image at the crossing. Cannot show what is off screen or behind the camera; `reflection_roughness` is the cutoff below which a surface reflects at all.
+What a shiny surface shows of the scene, found by marching its reflected view ray through the depth buffer and sampling the lit image at the crossing. It replaces the surface's Environment Specular by how confident the hit is, which falls to nothing at `reflection_distance` and towards `reflection_roughness`; where it finds nothing the environment stays. Cannot show what is off screen or behind the camera.
 _Avoid_: Mirror (that is the exact case), env map
 
 **Temporal Anti-Aliasing**:
@@ -389,12 +389,15 @@ How much of the hemisphere above a surface nearby geometry leaves open, estimate
 _Avoid_: Contact shadow (a light's shadow at small scale, found by a short ray towards the light through the depth buffer; this renderer has none, and occlusion never dims direct light), SSAO (the technique, not the term), AO pass (it has no pass of its own)
 
 **Indirect Light**:
-What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one term that mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, scaled by `sky_ambient`. A probe the surface stands in replaces it by how much of the probe there is, and ambient occlusion multiplies it.
+What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, two terms scaled by `sky_ambient`, the share the surface scatters, which mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, and the share it reflects, the Environment Specular. A probe the surface stands in replaces the sky in both by how much of the probe there is, and ambient occlusion multiplies both.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Sun**:
 The one directional light a frame's sky, fog and lens flare follow: the brightest directional light, whatever its shadow settings, and of two as bright the one with the lower entity id. The cascades are drawn from the sun alone, while it casts a shadow (its `cast_shadows` on and its `shadow_strength` above 0); a sun that casts none leaves the frame without cascades, and no other directional light casts in its place.
 _Avoid_: First directional light, main light
+**Environment Specular**:
+What a surface reflects of its environment, in the lighting pass, for every surface: the sky along its mirror direction, blurred by its roughness from the Prefiltered Sky, or the probe it stands in, weighted by the share of the environment its BRDF reflects (an analytic fit, so a metal reflects in its own colour). The light it reflects is not also scattered. Screen-Space Reflection replaces it where it finds something on screen.
+_Avoid_: Reflection fallback (it is not what a missed ray falls back to; it is there first), IBL, specular ambient
 
 **Directional Shadow Map**:
 The depth a view's visible triangles cast from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
@@ -415,7 +418,7 @@ _Avoid_: Reflection capture, envmap, IBL probe
 
 **Prefiltered Sky**:
 The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.
-Indirect light reads that last mip around the surface's own normal, and a rough reflection whose ray finds nothing on screen reads it at the place along the chain its roughness stands for, mixed from the two mips around that place.
+Indirect light reads that last mip around the surface's own normal, and the Environment Specular reads it along the mirror direction at the place along the chain the roughness stands for, mixed from the two mips around that place.
 _Avoid_: Skybox, env cubemap, specular probe
 
 **Translucency**:
