@@ -158,6 +158,30 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
 }
 
 #[test]
+fn a_hidden_directional_light_is_not_drawn() {
+    let (mut app, _) = scene(10, 2);
+    let sun = app.registry.spawn((
+        Transform::IDENTITY,
+        DirectionalLight {
+            direction: [1.0, -1.0, 0.0],
+            color: [1.0; 3],
+            illuminance: 1.0,
+        },
+    ));
+    app.update();
+    assert_eq!(stats(&mut app)["lights"], 4);
+    app.registry
+        .insert(sun, (luna_scene::Visibility { visible: false },));
+    app.update();
+    app.update();
+    assert_eq!(stats(&mut app)["lights"], 3);
+    app.registry.get_mut::<luna_scene::Visibility>(sun).unwrap().visible = true;
+    app.update();
+    app.update();
+    assert_eq!(stats(&mut app)["lights"], 4);
+}
+
+#[test]
 fn editing_one_material_uploads_only_that_material() {
     let (mut app, scene) = scene(10, 2);
     app.registry
