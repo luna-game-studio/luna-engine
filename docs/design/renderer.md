@@ -268,11 +268,16 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   main view's `post_fx` block, `post_fx_volumes` and `bloom_passes`.
 - **The other fields of the block.** Tonal-range grading (`*_shadows`, `*_midtones`,
   `*_highlights` with `shadows_max` / `highlights_min`), `grain` / `grain_size` (the particle's
-  size in pixels) / `grain_speed`, `chromatic_aberration` (the red and blue channels read apart,
-  growing from the middle of the image; a fraction of a pixel still fringes, since the fetches are
-  bilinear) and `fade` in the tonemap; depth of field
-  (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
-  before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
+  size as a share of the frame's height, 1.6 pixels at 1080 rows by default) / `grain_speed`,
+  `chromatic_aberration` (the red and blue channels read apart, growing from nothing in the middle
+  of the image to `chromatic_aberration` of the frame's height at its edges; a fraction of a pixel
+  still fringes, since the fetches are bilinear) and `fade` in the tonemap; depth of field as a
+  compute pass over the lit image with its reflections, before motion blur and bloom: sharp over
+  `dof_region` meters centred on `dof_focus`, its blur growing over `dof_near` meters nearer than
+  that region and over `dof_far` meters farther, to a radius of `dof_blur` of the frame's height
+  past either, so a near object blurs fully whatever the far side asks. Every length on the
+  screen (these, and motion blur's longest smear) is a share of the frame's height, so the look
+  is the same at any resolution and any `render_scale`. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
 - **Eye adaptation.** Every lit view, the main one and each camera with a target, adapts on its
   own, on the GPU; nothing of it is read back. `auto_exposure` above 0 records two compute passes
@@ -370,8 +375,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     `render_scale` alone keeps the history, which is the target's size whatever the scale.
   - *After the resolve.* The bloom chain is half the target's size, with the mips that size
     has. The tonemap writes at the target's size (it takes its sizes from the image it reads,
-    not from the view's viewport), so its lengths in pixels, the grain's particle and the
-    chromatic aberration's shift, are pixels of the target as they are at scale 1; unless the
+    not from the view's viewport), so its lengths, the grain's particle and the chromatic
+    aberration's shift, are shares of the target's height as they are at scale 1; unless the
     frame is sharpened it writes the output itself, and no `upscale` pass is recorded.
     With `sharpen` above 0 `upscale` runs as it does for a frame drawn at the target's size, each
     pixel reading its own texel, so sharpening is that pass's alone here too. The `overlay`
@@ -1380,7 +1385,11 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   scale-up" under "Post-process effects"). Mode 2 adds no pass
   after the tonemap. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
   jitter delta, which is exactly the difference, so no second pair of matrices is needed.
-- **Motion blur**: `motion_blur` (0 off) smears up to `motion_blur_max` of the frame's height
+- **Motion blur**: `motion_blur` is the shutter time in seconds (0 off). The smear is the
+  motion since the last frame over the seconds the scene's clock stepped (`Time.delta` on the
+  `luna.core` singleton; a sixtieth of a second when it did not step) times the shutter, so it is
+  as long at 30 frames a second as at 120, and 1/60 is one frame's motion at 60. It reaches at
+  most `motion_blur_max` of the frame's height
   (0.022 by default, 24 pixels at 1080 rows, so the look does not change with the resolution or
   `render_scale`) along the velocity with nine weighted taps, after depth of field and before bloom, so a defocused
   background smears too. A tap whose surface is closer to the eye than the pixel's own is the

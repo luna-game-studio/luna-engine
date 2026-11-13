@@ -377,7 +377,7 @@ _Avoid_: Mirror (that is the exact case), env map
 _Avoid_: TAA pass (it is a mode), accumulation buffer
 
 **Motion Blur**:
-A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field, up to `motion_blur_max` of the frame's height and scaled by `motion_blur`. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
+A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field: the motion per second of the scene's clock times the shutter time `motion_blur` in seconds, so its length does not follow the frame rate, up to `motion_blur_max` of the frame's height. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
 _Avoid_: Camera blur, trail
 
 **Motion Vector**:
