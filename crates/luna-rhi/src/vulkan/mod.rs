@@ -465,7 +465,7 @@ impl VulkanBackend {
                     .into(),
             ));
         }
-        let available =unsafe { entry.enumerate_instance_extension_properties(None) }
+        let available = unsafe { entry.enumerate_instance_extension_properties(None) }
             .map_err(vk_err("enumerating instance extensions"))?;
         let has = |n: &CStr| {
             available

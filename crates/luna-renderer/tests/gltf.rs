@@ -433,7 +433,10 @@ fn a_gltf_part_named_with_a_space_is_imported_as_a_word_and_extracts() {
     let gltf = r#"{"asset":{"version":"2.0"},"materials":[{"name":"Left Door"}]}"#;
     std::fs::write(root.join("models/door.gltf"), gltf).unwrap();
     let asset = entity(&import(&mut app, "models/door.gltf")["asset"]);
-    assert_eq!(children(&app, part(&app, asset, "materials")), ["Left_Door"]);
+    assert_eq!(
+        children(&app, part(&app, asset, "materials")),
+        ["Left_Door"]
+    );
     let door = part(&app, asset, "materials/Left_Door");
     let args = json!({ "entity": door.to_bits(), "path": "models/door.luna" });
     let made = app.invoke("asset.create", args).unwrap();
