@@ -5793,11 +5793,14 @@ fn turning_a_spot_lights_entity_turns_its_cone() {
             Some(luminance(center(&frame(&mut app))))
         };
         let half = std::f32::consts::FRAC_1_SQRT_2;
-        let (Some(aside), Some(turned)) = (build([0.0, 0.0, 0.0, 1.0]), build([0.0, half, 0.0, half]))
+        let (Some(aside), Some(turned)) =
+            (build([0.0, 0.0, 0.0, 1.0]), build([0.0, half, 0.0, half]))
         else {
             continue;
         };
-        println!("{backend:?}: the ball reads {aside} with the cone aside, {turned} turned onto it");
+        println!(
+            "{backend:?}: the ball reads {aside} with the cone aside, {turned} turned onto it"
+        );
         assert!(
             aside + 60 < turned,
             "{backend:?}: turning the entity aims the cone at the ball, {aside} against {turned}"
@@ -6510,7 +6513,10 @@ fn a_spot_lights_shadow_does_not_darken_a_point_light() {
         let lit = luminance(center(&open));
         let shadowed = darkened(&open, &cast);
         println!("{backend:?}: the middle {lit} under the point light, {shadowed} pixels darkened");
-        assert!(lit > 100, "{backend:?}: the point light lights the ball, {lit}");
+        assert!(
+            lit > 100,
+            "{backend:?}: the point light lights the ball, {lit}"
+        );
         assert_eq!(
             shadowed, 0,
             "{backend:?}: the spot's shadow leaves the point light's surface as it was"
@@ -7169,7 +7175,10 @@ fn a_cluster_too_full_to_list_its_lights_still_shades_with_all_of_them() {
             "{backend:?}: the middle reads {lit} under one light; with sixteen dark ones before \
              it {last} pixels differ, with sixteen after it {first}"
         );
-        assert!(lit > 300, "{backend:?}: the one light lights the ball, {lit}");
+        assert!(
+            lit > 300,
+            "{backend:?}: the one light lights the ball, {lit}"
+        );
         assert_eq!(
             (last, first),
             (0, 0),

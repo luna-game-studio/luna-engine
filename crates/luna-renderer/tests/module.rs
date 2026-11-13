@@ -1193,7 +1193,8 @@ fn shadows_add_four_depth_passes_only_while_they_are_on() {
 fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothing() {
     let mut app = scene();
     app.update();
-    let held = |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
+    let held =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
     // The state the first cascade map enters the frame in.
     let enters = |app: &mut App| {
         let frame = app.invoke("render.frame.describe", json!({})).unwrap();
@@ -1211,7 +1212,10 @@ fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothin
     // Nothing has been drawn into a new map, however many frames ran with the shadows off.
     assert_eq!(enters(&mut app), "Undefined");
     app.update();
-    assert!(enters(&mut app).starts_with("ShaderRead"), "then it is read");
+    assert!(
+        enters(&mut app).starts_with("ShaderRead"),
+        "then it is read"
+    );
     post_fx(&mut app).shadow_strength = 0.0;
     app.update();
     assert_eq!(held(&mut app), 0, "off again: the maps are given back");
