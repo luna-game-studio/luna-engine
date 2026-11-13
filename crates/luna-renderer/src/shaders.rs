@@ -1698,7 +1698,8 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
     }
     let radius = post.shadows_end.w;
     let size = vec2f(textureDimensions(depth));
-    let up = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.y) > 0.9);
+    // A tangent frame around the normal, from whichever axis it is not parallel to.
+    let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9);
     let t = normalize(cross(up, n));
     let b = cross(n, t);
     let turned = fract(sin(dot(pixel, vec2f(12.9898, 78.233))) * 43758.5453) * TAU;
@@ -1726,7 +1727,10 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
         }
         let h = view.world_from_clip * vec4f(ndc, z, 1.0);
         let scene = h.xyz / h.w;
-        if length(scene - view.eye.xyz) < length(sample - view.eye.xyz) - AO_BIAS {
+        // Something further in front of the sample than the radius is not around this surface:
+        // it only happens to be on the same part of the screen.
+        let in_front = length(sample - view.eye.xyz) - length(scene - view.eye.xyz);
+        if in_front > AO_BIAS && in_front < radius {
             blocked += 1.0;
         }
     }

@@ -3380,6 +3380,162 @@ fn ambient_occlusion_darkens_where_two_surfaces_meet_and_nowhere_else() {
     }
 }
 
+/// The camera of `scene`.
+fn camera_of(app: &mut App) -> luna_ecs::Entity {
+    let mut cameras = vec![];
+    app.registry
+        .query::<(luna_ecs::Entity, &Camera)>()
+        .for_each(&mut app.registry, |(e, _)| cameras.push(e));
+    cameras[0]
+}
+
+/// A pale unit ball at the origin and a flat slab through `centre` facing along `normal` (an
+/// axis, so the slab's normal is exactly that axis), lit mostly by the sky and seen by a camera at
+/// `eye` turned by `turn`, with ambient occlusion of `strength` within `radius`.
+fn ball_and_slab(
+    backend: Backend,
+    (centre, normal): (Vec3, Vec3),
+    (eye, turn): (Vec3, glam::Quat),
+    (strength, radius): (f32, f32),
+) -> Option<App> {
+    let app = new_app(backend, SIZE)?;
+    let material = Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.8,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, -0.5, -1.0],
+    );
+    let mut ball = None;
+    app.registry
+        .query::<&MeshInstance>()
+        .for_each(&mut app.registry, |m| ball = Some(*m));
+    // The two axes across the slab, turning the way its normal faces.
+    let u = Vec3::new(normal.z, normal.x, normal.y);
+    let v = normal.cross(u);
+    let corner = |a: f32, b: f32| DynamicVertex {
+        position: (centre + (u * a + v * b) * 8.0).to_array(),
+        normal: normal.to_array(),
+    };
+    let corners = [
+        corner(-1.0, -1.0),
+        corner(1.0, -1.0),
+        corner(-1.0, 1.0),
+        corner(1.0, 1.0),
+    ];
+    let material = ball.unwrap().material;
+    let slab = app.registry.spawn((DynamicMesh { material },));
+    set_dynamic_mesh(&mut app.registry, slab, &corners, &[0, 1, 2, 1, 3, 2]);
+    let camera = camera_of(&mut app);
+    *app.registry.get_mut::<Transform>(camera).unwrap() = Transform {
+        translation: eye.to_array(),
+        rotation: turn.to_array(),
+        ..Transform::IDENTITY
+    };
+    set_fx(&mut app, |fx| {
+        fx.ambient_occlusion = strength;
+        fx.ao_radius = radius;
+        fx.sky_ambient = 0.5;
+    });
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// Where the world point `p` shows for a camera at `eye` turned by `turn`.
+fn pixel_from(eye: Vec3, turn: glam::Quat, p: Vec3) -> (u32, u32) {
+    let v = turn.inverse() * (p - eye);
+    let scale = 1.0 / (FOV / 2.0).tan();
+    let ndc = (v.x / -v.z * scale, v.y / -v.z * scale);
+    let x = (ndc.0 * 0.5 + 0.5) * SIZE as f32;
+    let y = (0.5 - ndc.1 * 0.5) * SIZE as f32;
+    (x as u32, y as u32)
+}
+
+#[test]
+fn ambient_occlusion_darkens_a_floor_and_a_wall_where_a_ball_touches_them() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A surface facing straight up and one facing straight along x: the two directions a
+        // tangent frame built from a fixed axis can be parallel to. For each, the slab, the
+        // camera, a point of the slab under the ball's overhang and one well clear of the ball.
+        let down = glam::Quat::from_rotation_x(-(2.5f32 / 3.0).atan());
+        let cases = [
+            (
+                "floor",
+                (Vec3::new(0.0, -1.0, 0.0), Vec3::Y),
+                (Vec3::new(0.0, 1.5, 3.0), down),
+                Vec3::new(0.0, -1.0, 0.6),
+                Vec3::new(2.4, -1.0, 0.5),
+            ),
+            (
+                "wall",
+                (Vec3::new(-1.0, 0.0, 0.0), Vec3::X),
+                (Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY),
+                Vec3::new(-1.0, 0.0, 0.6),
+                Vec3::new(-1.0, 1.2, 0.5),
+            ),
+        ];
+        for (name, slab, camera, under, clear) in cases {
+            let (Some(mut off), Some(mut on)) = (
+                ball_and_slab(backend, slab, camera, (0.0, 0.6)),
+                ball_and_slab(backend, slab, camera, (1.0, 0.6)),
+            ) else {
+                continue;
+            };
+            let (without, with) = (frame(&mut off), frame(&mut on));
+            let lost = |p: Vec3| {
+                let (x, y) = pixel_from(camera.0, camera.1, p);
+                luminance(without.pixel(x, y)) as i32 - luminance(with.pixel(x, y)) as i32
+            };
+            let (near, far) = (lost(under), lost(clear));
+            println!("{backend:?} {name}: lost {near} under the ball, {far} clear of it");
+            assert!(
+                near > 12,
+                "{backend:?}: the {name} darkens under the ball, {near}"
+            );
+            assert!(
+                far.abs() < 6,
+                "{backend:?}: the open {name} keeps its light, {far}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ambient_occlusion_ignores_a_ball_far_in_front_of_the_wall_behind_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ball hangs four meters in front of a wall, far outside the radius: on screen the
+        // two are neighbours, in the world nothing is near anything.
+        let wall = (Vec3::new(0.0, 0.0, -4.0), Vec3::Z);
+        let camera = (Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY);
+        let (Some(mut off), Some(mut on)) = (
+            ball_and_slab(backend, wall, camera, (0.0, 1.0)),
+            ball_and_slab(backend, wall, camera, (1.0, 1.0)),
+        ) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let darker = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(with.pixel(x, y)) + 4 < luminance(without.pixel(x, y)))
+            .count();
+        println!("{backend:?}: {darker} pixels darkened");
+        // The ball's own outline may graze itself in a pixel or two; the wall must not darken.
+        assert!(
+            darker <= 3,
+            "{backend:?}: nothing is occluded, {darker} pixels darkened"
+        );
+    }
+}
+
 #[test]
 fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camera_does() {
     let _gpu = one_at_a_time();
