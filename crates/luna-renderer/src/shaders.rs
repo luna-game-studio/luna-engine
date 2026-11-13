@@ -75,7 +75,8 @@ struct View {
     spot_shadow_from_world: mat4x4f,
     // strength (0 turns it off), its reach in metres, texel in meters, extra bias in meters
     spot_shadow: vec4f,
-    // which light that map was drawn for, then unused
+    // which light that map was drawn for, then how many decals and how many probes the frame has:
+    // their buffers only grow, so what lies past these counts is left over from an earlier frame
     spot_shadow_light: vec4u,
 }
 
@@ -1825,7 +1826,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // Decals repaint the surface here, where the lighting pass already has the world position, the
     // normal and the albedo in hand: a decal changes what a surface is made of, so it has to land
     // before the light does.
-    for (var i = 0u; i < arrayLength(&decals); i++) {
+    for (var i = 0u; i < view.spot_shadow_light.y; i++) {
         let d = decals[i];
         let l = d.local_from_world * vec4f(position, 1.0);
         if any(abs(l.xyz) > vec3f(1.0)) {
@@ -1853,11 +1854,11 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // A probe the surface stands in has measured what is around it, which the sky term cannot know:
     // its radiance replaces the sky's own, mixed by how much of it there is.
     var ambient = indirect(n);
-    if arrayLength(&probes) > 0u {
+    if view.spot_shadow_light.z > 0u {
         let found = probe_total(position);
         if found.x > 0.0 {
             var sum = vec3f(0.0);
-            for (var i = 0u; i < arrayLength(&probes); i++) {
+            for (var i = 0u; i < view.spot_shadow_light.z; i++) {
                 let p = probes[i];
                 let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
                 if d >= 1.0 {
@@ -2016,7 +2017,7 @@ struct Probe {
 fn probe_total(point: vec3f) -> vec2f {
     var total = 0.0;
     var coverage = 0.0;
-    for (var i = 0u; i < arrayLength(&probes); i++) {
+    for (var i = 0u; i < view.spot_shadow_light.z; i++) {
         let p = probes[i];
         let d = length(point - p.centre.xyz) / max(p.centre.w, 1e-4);
         if d >= 1.0 {
@@ -2470,7 +2471,7 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         var sum = vec3f(0.0);
         var total = 0.0;
         var coverage = 0.0;
-        for (var i = 0u; i < arrayLength(&probes); i++) {
+        for (var i = 0u; i < view.spot_shadow_light.z; i++) {
             let p = probes[i];
             let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
             if d >= 1.0 {

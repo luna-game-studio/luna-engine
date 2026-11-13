@@ -6258,6 +6258,80 @@ fn a_decal_repaints_the_surface_inside_its_box_and_nothing_outside_it() {
     }
 }
 
+/// A light grey ball four meters from the camera, lit from the front.
+fn decal_ball(backend: Backend) -> Option<App> {
+    let material = Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        4.0,
+        [0.0, 0.0, -1.0],
+    );
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    Some(app)
+}
+
+fn middle_after_two_frames(app: &mut App) -> [u8; 4] {
+    app.update();
+    app.update();
+    center(&frame(app))
+}
+
+/// A decal box over the middle of `decal_ball`'s ball, turned by `rotation`.
+fn spawn_decal(app: &mut App, rotation: [f32; 4], decal: Decal) -> luna_ecs::Entity {
+    let e = app.registry.spawn((Transform {
+        translation: [0.0, 0.0, 0.0],
+        rotation,
+        scale: [1.6, 1.6, 1.0],
+    },));
+    app.registry.insert(e, (decal,));
+    e
+}
+
+#[test]
+fn a_despawned_decal_stops_repainting_the_surface() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A green decal over a red one over the same ball, despawned one at a time: the list
+        // shrinks to one and then to none, and the surface has to follow both.
+        let Some(mut app) = decal_ball(backend) else {
+            continue;
+        };
+        let bare = middle_after_two_frames(&mut app);
+        let facing = [0.0, 0.0, 0.0, 1.0];
+        let paint = |color| Decal {
+            color,
+            ..Decal::default()
+        };
+        let red = spawn_decal(&mut app, facing, paint([0.9, 0.1, 0.1, 1.0]));
+        let green = spawn_decal(&mut app, facing, paint([0.1, 0.9, 0.1, 1.0]));
+        let both = middle_after_two_frames(&mut app);
+        app.registry.despawn(green);
+        let one = middle_after_two_frames(&mut app);
+        app.registry.despawn(red);
+        let none = middle_after_two_frames(&mut app);
+        println!("{backend:?}: bare {bare:?}, both {both:?}, the red one {one:?}, none {none:?}");
+        assert!(
+            both[1].saturating_sub(both[0]) > 40,
+            "{backend:?}: the green decal lands last, {both:?}"
+        );
+        assert!(
+            one[0].saturating_sub(one[1]) > 40,
+            "{backend:?}: with the green decal gone the red one shows, {one:?}"
+        );
+        assert_eq!(
+            none, bare,
+            "{backend:?}: with the last decal gone the surface is its own colour again"
+        );
+    }
+}
+
 #[test]
 fn a_half_size_render_still_fills_the_target_and_shows_the_scene() {
     let _gpu = one_at_a_time();
@@ -6675,6 +6749,74 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
         assert!(
             red_b == sky_b,
             "{backend:?}: the probe tinted more than the ambient, blue {red_b} against {sky_b}"
+        );
+    }
+}
+
+/// A grey ball lit from behind, so the side the camera sees has only indirect light, at
+/// `sky_ambient`.
+fn ball_in_ambient_light(backend: Backend, sky_ambient: f32) -> Option<App> {
+    let material = Material {
+        base_color: [0.8, 0.8, 0.8, 1.0],
+        roughness: 0.9,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        4.0,
+        [0.0, 0.0, 1.0],
+    );
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+        fx.sky_ambient = sky_ambient;
+    });
+    Some(app)
+}
+
+/// A probe carrying `color`, wide enough to hold the whole of `ball_in_ambient_light`.
+fn spawn_probe(app: &mut App, color: [f32; 4]) -> luna_ecs::Entity {
+    let e = app.registry.spawn((Transform {
+        translation: [0.0, 0.0, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [30.0, 30.0, 30.0],
+    },));
+    app.registry.insert(e, (Probe { color, blend: 1.0 },));
+    e
+}
+
+#[test]
+fn a_despawned_probe_stops_lighting_the_surface() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A red probe and a green one around the same ball, despawned one at a time: the list
+        // shrinks to one and then to none, and the ambient light has to follow both.
+        let Some(mut app) = ball_in_ambient_light(backend, 1.0) else {
+            continue;
+        };
+        let bare = middle_after_two_frames(&mut app);
+        let red = spawn_probe(&mut app, [1.0, 0.0, 0.0, 1.0]);
+        let green = spawn_probe(&mut app, [0.0, 1.0, 0.0, 1.0]);
+        let both = middle_after_two_frames(&mut app);
+        app.registry.despawn(green);
+        let one = middle_after_two_frames(&mut app);
+        app.registry.despawn(red);
+        let none = middle_after_two_frames(&mut app);
+        println!("{backend:?}: bare {bare:?}, both {both:?}, the red one {one:?}, none {none:?}");
+        assert!(
+            both[1].saturating_sub(both[2]) > 40,
+            "{backend:?}: the green probe reaches the ball while it is there, {both:?}"
+        );
+        assert!(
+            one[0].saturating_sub(one[1]) > 40 && both[1].saturating_sub(one[1]) > 40,
+            "{backend:?}: with the green probe gone only the red one lights the ball, {one:?}"
+        );
+        assert_eq!(
+            none, bare,
+            "{backend:?}: with the last probe gone the ball takes the sky's light again"
         );
     }
 }

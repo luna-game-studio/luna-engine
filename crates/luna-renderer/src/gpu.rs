@@ -90,7 +90,8 @@ struct ViewGpu {
     spot_shadow_from_world: [f32; 16],
     /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
     spot_shadow: [f32; 4],
-    /// Which light that map was drawn for, so no other light is blocked by it.
+    /// Which light that map was drawn for, so no other light is blocked by it, then how many
+    /// decals and how many probes the frame has.
     spot_shadow_light: [u32; 4],
 }
 
@@ -944,7 +945,12 @@ impl ViewState {
                 ],
                 None => [0.0; 4],
             },
-            spot_shadow_light: [common.spot.map_or(0, |(.., light)| light), 0, 0, 0],
+            spot_shadow_light: [
+                common.spot.map_or(0, |(.., light)| light),
+                common.decals,
+                common.probes,
+                0,
+            ],
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx, settings.shadow_blend),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx, settings.shadow_blend),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx, settings.shadow_blend),
@@ -1158,6 +1164,10 @@ struct ViewCommon {
     /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
     /// range, that range, and which light it is.
     spot: Option<(Mat4, f32, f32, u32)>,
+    /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
+    /// them stop at these counts instead of at the buffers' ends.
+    decals: u32,
+    probes: u32,
     /// Whether the lighting pass walks the light grid, which only the portable path does.
     light_grid: bool,
 }
@@ -4371,6 +4381,8 @@ impl Gpu {
             shadow: None,
             time: self.started.elapsed().as_secs_f32(),
             spot,
+            decals: decals.len() as u32,
+            probes: probes.len() as u32,
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
