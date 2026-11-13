@@ -380,9 +380,17 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     the resolve at the frame's size and 0.93 ms with the temporal scale-up, against 1.18 ms at
     scale 1 and 0.76 ms at 0.5 without antialiasing; at 1920 × 1080 and 0.5 the two are 0.70 ms
     each, within the noise.
-  - *Limits.* Material textures are sampled at the mip the frame's pixels select, so a texture's
-    detail is the frame's and not the target's: a mip bias of the scale's logarithm, which Flax
-    applies when it scales up, is not built. A detail thinner than a frame pixel that all nine
+  - *Textures.* A material image is sampled at the mip a pixel of the target selects, not one
+    of the frame: `sample_material` multiplies the gradients it is given by the view block's
+    `texture_scale`, the frame's width over the history's, which is a mip bias of the scale's
+    logarithm (−1 at 0.5), as Flax applies when it scales up. It is one function on both
+    variants, so the material resolve, the cutout stage of the raster pass and the forward pass
+    all take it; the strands, the dynamic meshes and the decals sample no material image. One
+    frame alone is then sampled finer than its pixels and aliases; the jitter moves those samples
+    across the target's pixels, and the history gathers the image's detail as it gathers the
+    edges'. Every other frame, at scale 1, under modes 0 and 1 and in debug views, has
+    `texture_scale` 1 and samples as before.
+  - *Limits.* A detail thinner than a frame pixel that all nine
     texels of a frame's neighbourhood miss is clamped out of the history in that frame, so it
     shimmers: on the 3-pixel bars below the mean change from one frame to the next is 21 levels of
     765 against 19 at full size, the worst pixel 141 against 56, and the false wave of twice the
@@ -406,7 +414,13 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     texture texel for pixel shows the scene as the main view shows it at full size. A debug line
     over a scaled-up frame is one target pixel thick and a depth-tested quad behind the ball is
     hidden by it. `crates/luna-ui/tests/gpu.rs`: a rect, a hairline and text over a scaled-up
-    frame are pixel for pixel what they are over a full-size frame.
+    frame are pixel for pixel what they are over a full-size frame. A sheet in a striped image
+    whose stripe pairs are 3 target pixels apart, at 0.5 after the history settled, shows the
+    stripes at 150 on the portable path and 184 on the bindless ones against 186 and 235 at full
+    size; without the bias it showed 72 and 94. Under modes 0 and 1 the same sheet at 0.5 on a
+    192² target spreads as a 96² target drawing the same frame does (74 against 87, 96 against
+    112, the scale-up's filter accounting for the difference), where the bias in those modes
+    would give 152 and 191.
 - **Sharpening.** `RenderSettings::sharpen` (0 off) is one filter at every render scale, in the
   `upscale` pass after its own filter: the correction is four times the filtered colour minus
   the four source texels around the nearest one, limited to a quarter of the local contrast —
