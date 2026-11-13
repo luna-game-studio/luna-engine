@@ -6954,6 +6954,120 @@ fn the_morphological_pass_puts_intermediate_values_along_an_edge() {
     }
 }
 
+/// A flat dark slab filling the lower half of the frame under a flat sky, drawn at `render_scale`
+/// of the target's size with `antialiasing`. Its top edge lies between the two middle rows of
+/// pixels when `rise` is 0, and otherwise climbs `rise` meters to each side of the middle, which is
+/// one row every sixteen pixels at 0.5.
+fn slab_under_the_sky(
+    backend: Backend,
+    rise: f32,
+    antialiasing: u32,
+    render_scale: f32,
+) -> Option<Image> {
+    let mut app = new_app(backend, SIZE)?;
+    // Emissive and black, so the slab is one tone and the only steps in the frame are its edge's.
+    let material = app.registry.spawn((Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [0.02, 0.02, 0.02],
+        ..Material::default()
+    },));
+    let vertex = |x: f32, y: f32| DynamicVertex {
+        position: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    // Wider than the frame, so the top edge is the only one in it.
+    let vertices = [
+        vertex(-8.0, -8.0),
+        vertex(8.0, -8.0),
+        vertex(-8.0, -rise),
+        vertex(8.0, rise),
+    ];
+    let slab = app.registry.spawn((DynamicMesh {
+        material: Some(material),
+    },));
+    set_dynamic_mesh(&mut app.registry, slab, &vertices, &[0, 1, 2, 1, 3, 2]);
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    set_fx(&mut app, |fx| {
+        fx.antialiasing = antialiasing;
+        fx.bloom_intensity = 0.0;
+    });
+    set(&mut app, |s| s.render_scale = render_scale);
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+#[test]
+fn the_morphological_pass_leaves_a_level_edge_alone_and_ramps_the_steps_of_a_sloped_one() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(level), Some(level_smoothed), Some(stepped), Some(smoothed)) = (
+            slab_under_the_sky(backend, 0.0, 0, 1.0),
+            slab_under_the_sky(backend, 0.0, 3, 1.0),
+            slab_under_the_sky(backend, 0.5, 0, 1.0),
+            slab_under_the_sky(backend, 0.5, 3, 1.0),
+        ) else {
+            continue;
+        };
+        let (sky, slab) = (
+            luminance(level.pixel(SIZE / 2, 4)),
+            luminance(level.pixel(SIZE / 2, SIZE - 4)),
+        );
+        assert!(
+            sky > slab + 100,
+            "the slab has to stand out: {slab} under {sky}"
+        );
+        // A level edge has no staircase to remove, and blending across it would only soften it.
+        assert_eq!(
+            differing(&level, &level_smoothed),
+            0,
+            "{backend:?}: an edge that lies along the pixel rows is left as it was drawn"
+        );
+        // A sloped edge is a staircase: each row holds one step, with a run of sixteen pixels to
+        // either side of it. The pass turns the step into a ramp along the row and leaves the run
+        // alone.
+        let mut steps = 0;
+        for y in 1..SIZE - 1 {
+            for x in 4..SIZE - 5 {
+                let (a, b) = (
+                    luminance(stepped.pixel(x, y)),
+                    luminance(stepped.pixel(x + 1, y)),
+                );
+                if a.abs_diff(b) < 100 {
+                    continue;
+                }
+                steps += 1;
+                let (p, q) = (
+                    luminance(smoothed.pixel(x, y)),
+                    luminance(smoothed.pixel(x + 1, y)),
+                );
+                let (lo, hi) = (a.min(b), a.max(b));
+                assert!(
+                    lo < p && p < hi && lo < q && q < hi && (p < q) == (a < b),
+                    "{backend:?}: the step at {x}, {y} from {a} to {b} becomes a ramp, {p} then {q}"
+                );
+                for run in [x - 3, x + 4] {
+                    assert_eq!(
+                        smoothed.pixel(run, y),
+                        stepped.pixel(run, y),
+                        "{backend:?}: the run beside the step at {x}, {y} is left as it was drawn"
+                    );
+                }
+            }
+        }
+        println!("{backend:?}: {steps} steps along the sloped edge");
+        assert!(steps >= 3, "{backend:?}: the edge has to step, {steps}");
+    }
+}
+
 #[test]
 fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
     let _gpu = one_at_a_time();

@@ -4251,9 +4251,7 @@ fn luma(p: vec2f) -> f32 {
 @fragment
 fn morpho(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let here = frag.xy;
-    let centre = luma(here);
-    // The gradients either side of the pixel: an edge crossing the pixel diagonally shows up as
-    // horizontal and vertical differences of opposite sign.
+    // The differences across the pixel each way: an edge runs across the larger one.
     let left = luma(here - vec2f(1.0, 0.0));
     let right = luma(here + vec2f(1.0, 0.0));
     let up = luma(here + vec2f(0.0, 1.0));
@@ -4265,21 +4263,24 @@ fn morpho(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     if strongest < 0.06 {
         return vec4f(fetch(here), 1.0);
     }
-    // Blend along the edge, so the step is shared with its neighbours instead of sitting on one
-    // pixel. The weight follows how far this pixel is from the edge and which way it runs.
+    // Blend along the edge, so a step is shared with its neighbours instead of sitting on one
+    // pixel.
     var along = vec2f(0.0);
     if across_x < across_y {
-        // The edge runs vertically: blend up and down.
-        along = vec2f(0.0, 1.0);
-    } else {
+        // The rows above and below differ most, so the edge runs level: blend left and right.
         along = vec2f(1.0, 0.0);
+    } else {
+        along = vec2f(0.0, 1.0);
     }
+    // Along a straight edge the two neighbours are alike and the pixel keeps its colour. Where
+    // the edge steps they differ by as much as its two sides do, and the pixel takes half of
+    // their mean: a quarter of the far side, which with the same on the other pixel of the step
+    // makes a ramp of it.
     let a = luma(here + along);
     let b = luma(here - along);
-    let slope = (a - b) * 0.5 - (centre - (a + b) * 0.5);
-    let weight = clamp(abs(slope) / (strongest + 1e-4), 0.0, 0.5);
+    let weight = clamp(abs(a - b) / (strongest + 1e-4), 0.0, 1.0) * 0.5;
     let mine = fetch(here);
-    let neighbour = (fetch(here + along * 0.5) + fetch(here - along * 0.5)) * 0.5;
+    let neighbour = (fetch(here + along) + fetch(here - along)) * 0.5;
     return vec4f(mix(mine, neighbour, weight), 1.0);
 }
 "#;
