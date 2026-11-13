@@ -500,8 +500,9 @@ component! {
         pub lod_threshold_px: f32,
         pub occlusion: bool,
         pub backface_culling: bool,
-        // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
-        // the tonemap, antialiasing and the debug overlay brings it back to the target's size.
+        // Fraction of the target's size the frame is rendered at. Below 1 the temporal resolve
+        // brings it back to the target's size where that is the antialiasing, and otherwise a
+        // scale-up pass after the tonemap, antialiasing and the debug overlay does.
         pub render_scale: f32,
         // The side of each cascade map of the sun's shadow, in texels, and how many cascades its
         // range is split into, from one to four. A view drawn into a texture holds smaller maps

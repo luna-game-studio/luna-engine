@@ -3233,8 +3233,8 @@ const UPSCALE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var src: texture_2d<f32>;
 
-// The frame was drawn smaller than the image it goes into, or is to be sharpened. The tonemap reads
-// its sources by pixel index, so it has to write at the frame's own size; this pass is the seam
+// The frame reached the tonemap smaller than the image it goes into, or is to be sharpened. The
+// tonemap reads its sources by pixel index, so it has to write at their size; this pass is the seam
 // where that size becomes the target's, and the one place a frame is sharpened whatever its size.
 // The filter is made of plain loads, so the pass needs no sampler and is the same on both paths.
 fn texel(p: vec2i) -> vec3f {
@@ -3593,12 +3593,13 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
+        // A debug view is never scaled up before this pass, so the G-buffer is this image's size
+        // and is read by the same pixel.
+        let id = textureLoad(vis, p, 0).r;
         if view.counts.z == 7u || view.counts.z == 8u || view.counts.z == 11u {
             // These views are data, so they are shown as written rather than tonemapped.
             color = textureLoad(hdr, p, 0).rgb;
-        } else if textureLoad(vis, p, 0).r != NO_TRIANGLE {
-            // A debug view is never scaled up before this pass, so the G-buffer is this size.
-            let id = textureLoad(vis, p, 0).r;
+        } else if id != NO_TRIANGLE {
             switch view.counts.z {
                 case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
                 case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }

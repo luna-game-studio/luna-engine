@@ -6635,6 +6635,24 @@ fn a_grating_finer_than_the_frame_shows_once_the_temporal_resolve_has_scaled_the
             first.0,
             temporal.0
         );
+
+        // The history is the target's size whatever the frame's, so a change of scale keeps it:
+        // the very next frame still shows the bars.
+        let Some(mut app) = grating(backend, 2, 0.5) else {
+            continue;
+        };
+        for _ in 0..64 {
+            app.update();
+        }
+        set(&mut app, |s| s.render_scale = 0.75);
+        app.update();
+        let rescaled = wave(&frame(&mut app), GRATING_PERIOD);
+        println!("{backend:?}: {rescaled:.1} in the frame after the scale changed");
+        assert!(
+            rescaled > 0.8 * temporal.0,
+            "{backend:?}: a change of scale keeps the history, {rescaled:.1} against {:.1}",
+            temporal.0
+        );
     }
 }
 

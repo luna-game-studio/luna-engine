@@ -142,7 +142,9 @@ pub enum Slot {
     AfterLighting,
     /// Just before tonemapping, into the HDR image.
     PostProcess,
-    /// After tonemapping and debug lines, into the output image.
+    /// After tonemapping and debug lines, into the output image: at the size the frame is drawn
+    /// at, or at the target's in a frame the temporal resolve scaled up, where the other frame
+    /// images stay the frame's size.
     Overlay,
     /// After the UI, into the output image.
     Ui,
