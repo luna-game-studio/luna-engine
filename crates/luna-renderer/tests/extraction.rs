@@ -26,8 +26,9 @@ fn stats(app: &mut App) -> Value {
     app.invoke("render.stats", json!({})).unwrap()
 }
 
-/// Bytes the per-view light grid holds: a count per tile, and an index per (tile, light slot).
-const GRID_BYTES: u64 = (16 * 16 + 16 * 16 * 16) as u64 * 4;
+/// Bytes the per-view light grid holds: a count per cluster, and an index per (cluster, light
+/// slot). A cluster is a 16 x 16 tile cut into 8 depth slices.
+const GRID_BYTES: u64 = (16 * 16 * 8 + 16 * 16 * 8 * 16) as u64 * 4;
 
 fn uploaded(app: &mut App) -> u64 {
     stats(app)["uploaded_bytes"].as_u64().unwrap()

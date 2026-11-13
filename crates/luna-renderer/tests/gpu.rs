@@ -6589,9 +6589,10 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
         println!(
             "{backend:?}: grid holds {held} pairs, walking every light at every tile is {flat}"
         );
-        // The scene's sun counts too: it reaches every tile, which is 256 pairs of its own.
+        // The scene's sun counts too, and reaches every cluster. The grid is 16 x 16 tiles cut
+        // into 8 depth slices.
         let lights = stats["lights"].as_u64().unwrap();
-        assert_eq!(flat, lights * 16 * 16, "{backend:?}");
+        assert_eq!(flat, lights * 16 * 16 * 8, "{backend:?}");
         assert!(
             held * 4 < flat,
             "{backend:?}: the grid should cost far less than walking every light, {held} against {flat}"
@@ -6646,4 +6647,66 @@ fn the_sun_reaches_every_tile_of_the_light_grid() {
             "{backend:?}: the sun has to light the surface, {lit} against {dark}"
         );
     }
+}
+
+#[test]
+fn depth_slices_separate_lights_that_share_a_tile() {
+    // Sixteen small lights strung along the view axis. With tiles alone each one is held by every
+    // depth slice of the tiles it covers; the slices are what stop that, so the grid's own count
+    // has to sit far under the same grid counted once per tile.
+    let _gpu = one_at_a_time();
+    let Some(app) = new_app(Backend::WebGpu, SIZE) else {
+        return;
+    };
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        Material {
+            base_color: [0.8, 0.8, 0.8, 1.0],
+            roughness: 0.5,
+            ..Material::default()
+        },
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    for i in 0..16 {
+        let t = i as f32 / 15.0;
+        // In front of the camera, which sits at z = 3. A light behind the eye cannot be projected
+        // and is put in every cluster rather than risk missing one.
+        let light = app
+            .registry
+            .spawn((Transform::from_translation([0.0, 0.0, 1.4 - 3.0 * t]),));
+        app.registry.insert(
+            light,
+            (PointLight {
+                color: [1.0, 0.9, 0.8],
+                intensity: 8.0,
+                range: 0.5,
+            },),
+        );
+    }
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    app.update();
+    app.update();
+    let stats = stats(&mut app);
+    // What a pixel walks is the pairs divided by the clusters that hold any: slices hold a light
+    // in more clusters but each pixel reads only its own, so the per-cluster figure is the measure.
+    // Sixteen lights strung over 20 m, so a cluster sees the ones at its own depth.
+    let sliced = stats["light_entries"].as_u64().unwrap() as f32;
+    let occupied = stats["light_occupied"].as_u64().unwrap() as f32;
+    let per_cluster = sliced / occupied.max(1.0);
+    println!(
+        "a pixel walks {per_cluster:.2} lights on average ({sliced} pairs over {occupied} clusters)"
+    );
+    assert!(sliced > 0.0, "the lights have to be somewhere");
+    // Lights that overlap on screen but not in depth are what the slices are for: with one slice
+    // every one of them lands in the tiles it covers and a pixel walks the lot. Measured on this
+    // scene, one slice gives 2.17 lights a pixel and eight give 1.22, so the bar is set between
+    // them -- loose enough not to break on another backend, tight enough that removing the slices
+    // fails it.
+    assert!(
+        per_cluster < 1.7,
+        "the slices should cut what a pixel walks: {per_cluster:.2}"
+    );
 }

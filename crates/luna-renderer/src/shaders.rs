@@ -1836,7 +1836,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // light in the frame. A tile that could not list them all says so, and walking every light is
     // still correct -- just what the frame did before there was a grid.
     let here = view.clip_from_world * vec4f(position, 1.0);
-    let run = light_run(here.xy / max(here.w, 1e-6));
+    let run = light_run(here.xy / max(here.w, 1e-6), here.w);
     for (var k = 0u; k < light_count(run); k++) {
         let i = light_at(run, k);
         let light = lights[i];
@@ -4302,7 +4302,7 @@ fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id)
 
 /// The grid the lighting pass walks instead of every light in the frame. Declared here as well as
 /// in the renderer because the shader source spells them.
-use crate::gpu::{LIGHT_CAP, LIGHT_TILES};
+use crate::gpu::{LIGHT_CAP, LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
 
 /// The cluster grid, for the portable variant: two storage buffers at the bindings that variant's
 /// own kinds leave free. The bindless variant cannot take them -- its passes share one pipeline
@@ -4316,7 +4316,7 @@ const LIGHT_CAP: u32 = 32u;
 const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
 
 // No grid here: the tile always says "every light".
-fn light_run(ndc: vec2f) -> vec2u {
+fn light_run(ndc: vec2f, distance: f32) -> vec2u {
     return vec2u(0u, LIGHT_SENTINEL);
 }
 
@@ -4342,16 +4342,22 @@ fn light_at(run: vec2u, k: u32) -> u32 {
     let source = r#"
 const LIGHT_TILES: u32 = @TILES@u;
 const LIGHT_CAP: u32 = @CAP@u;
+const LIGHT_SLICES: u32 = @SLICES@u;
+const LIGHT_OCTAVES: f32 = @OCTAVES@;
 // A tile holding this many lights holds too many to list, and says so.
 const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
 @group(0) @binding(@FIRST@) var<storage, read> light_counts: array<u32>;
 @group(0) @binding(@COUNTS@) var<storage, read> light_indices: array<u32>;
 
-// The lights that reach this pixel's tile: which tile, and how many it holds.
-fn light_run(ndc: vec2f) -> vec2u {
+// The lights that reach this pixel's cluster: which cluster, and how many it holds. A cluster is a
+// tile of the screen and a slice of the view's depth, so a light far behind the surface is not
+// visited just because it lands in the same part of the screen.
+fn light_run(ndc: vec2f, distance: f32) -> vec2u {
     let t = floor((ndc * 0.5 + vec2f(0.5)) * f32(LIGHT_TILES));
     let tile = vec2u(clamp(t, vec2f(0.0), vec2f(f32(LIGHT_TILES) - 1.0)));
-    let at = tile.y * LIGHT_TILES + tile.x;
+    let along = log2(max(distance, 1.0)) / LIGHT_OCTAVES * f32(LIGHT_SLICES);
+    let s = min(u32(floor(along)), LIGHT_SLICES - 1u);
+    let at = (s * LIGHT_TILES + tile.y) * LIGHT_TILES + tile.x;
     return vec2u(at, light_counts[at]);
 }
 
@@ -4368,6 +4374,8 @@ fn light_at(run: vec2u, k: u32) -> u32 {
     source
         .replace("@TILES@", &LIGHT_TILES.to_string())
         .replace("@CAP@", &LIGHT_CAP.to_string())
+        .replace("@SLICES@", &LIGHT_SLICES.to_string())
+        .replace("@OCTAVES@", &format!("{LIGHT_OCTAVES:?}"))
         .replace("@FIRST@", &first.to_string())
         .replace("@COUNTS@", &(first + 1).to_string())
 }

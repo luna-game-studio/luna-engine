@@ -305,8 +305,9 @@ struct ViewState {
     light_indices: GpuBuffer,
     /// What the grid holds: the light block it was built from and the projection it used.
     light_grid_key: Option<(usize, u64, [u32; 2])>,
-    /// (cluster, light) pairs the grid holds, and what walking every light would have cost.
-    light_entries: (u32, u32),
+    /// (cluster, light) pairs the grid holds, what walking every light would cost, and what the
+    /// same grid would give with one depth slice -- the last is how the slices are measured.
+    light_entries: (u32, u32, u32, u32),
     /// The four cascade maps, kept across frames.
     shadows: Option<ShadowMaps>,
     /// Whether this frame has to draw into them: false when nothing that feeds them changed.
@@ -415,18 +416,14 @@ impl ViewState {
             counters: GpuBuffer::new(device, 128, storage)?,
             args: GpuBuffer::new(device, 128, storage | BufferUsage::INDIRECT)?,
             hzb: None,
-            light_counts: GpuBuffer::new(
-                device,
-                u64::from(LIGHT_TILES * LIGHT_TILES) * 4,
-                storage,
-            )?,
+            light_counts: GpuBuffer::new(device, u64::from(LIGHT_CLUSTERS) * 4, storage)?,
             light_indices: GpuBuffer::new(
                 device,
-                u64::from(LIGHT_TILES * LIGHT_TILES * LIGHT_CAP) * 4,
+                u64::from(LIGHT_CLUSTERS * LIGHT_CAP) * 4,
                 storage,
             )?,
             light_grid_key: None,
-            light_entries: (0, 0),
+            light_entries: (0, 0, 0, 0),
             shadows: None,
             redraw_shadows: true,
             shadows_drawn: false,
@@ -648,8 +645,10 @@ impl ViewState {
         lights: &[LightGpu],
         clip_from_world: Mat4,
     ) -> Result<()> {
-        let tiles = (LIGHT_TILES * LIGHT_TILES) as usize;
+        let tiles = LIGHT_CLUSTERS as usize;
         let mut counts = vec![0u32; tiles];
+        // What one depth slice would have held: each light counted once per tile it covers.
+        let mut tile_only = 0u32;
         let mut indices = vec![LIGHT_SENTINEL; tiles * LIGHT_CAP as usize];
         let mut push = |tile: usize, light: u32| {
             let n = counts[tile];
@@ -672,6 +671,7 @@ impl ViewState {
                     for tile in 0..tiles {
                         push(tile, i);
                     }
+                    tile_only += LIGHT_TILES * LIGHT_TILES;
                     continue;
                 }
                 _ => (
@@ -681,6 +681,10 @@ impl ViewState {
             };
             let mut lo = Vec2::splat(f32::INFINITY);
             let mut hi = Vec2::splat(f32::NEG_INFINITY);
+            // How close and how far the light's own box is, which is the span of depth slices it
+            // can reach: `clip.w` is the distance along the view axis.
+            let mut near = f32::INFINITY;
+            let mut far = f32::NEG_INFINITY;
             let mut behind = false;
             for corner in 0..8 {
                 let offset = Vec3::new(
@@ -697,11 +701,14 @@ impl ViewState {
                 let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
                 lo = lo.min(ndc);
                 hi = hi.max(ndc);
+                near = near.min(clip.w);
+                far = far.max(clip.w);
             }
             if behind {
                 for tile in 0..tiles {
                     push(tile, i);
                 }
+                tile_only += LIGHT_TILES * LIGHT_TILES;
                 continue;
             }
             let to_tile = |v: Vec2| {
@@ -713,9 +720,13 @@ impl ViewState {
             };
             let (x0, y0) = to_tile(lo);
             let (x1, y1) = to_tile(hi);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    push((y * LIGHT_TILES + x) as usize, i);
+            tile_only += (x1 - x0 + 1) * (y1 - y0 + 1);
+            let (s0, s1) = (light_slice(near), light_slice(far));
+            for s in s0..=s1 {
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        push(((s * LIGHT_TILES + y) * LIGHT_TILES + x) as usize, i);
+                    }
                 }
             }
         }
@@ -738,12 +749,21 @@ impl ViewState {
             mix(l.color[3].to_bits());
         }
         let key = (lights.len(), key, [0u32; 2]);
+        // Three numbers: what the grid holds, what walking every light would cost, and what the
+        // same grid would hold with a single depth slice. The last is how the slices are measured,
+        // since the sun fills every cluster and would otherwise swamp a comparison between scenes.
         self.light_entries = (
             counts
                 .iter()
                 .map(|&n| if n == LIGHT_SENTINEL { 0 } else { n })
                 .sum(),
-            lights.len() as u32 * LIGHT_TILES * LIGHT_TILES,
+            lights.len() as u32 * LIGHT_CLUSTERS,
+            tile_only,
+            // Clusters that hold at least one light: the divisor for how many a pixel walks.
+            counts
+                .iter()
+                .filter(|&&n| n != 0 && n != LIGHT_SENTINEL)
+                .count() as u32,
         );
         if self.light_grid_key == Some(key) {
             return Ok(());
@@ -2367,9 +2387,26 @@ const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
 /// instead of every light in the frame.
 pub(crate) const LIGHT_TILES: u32 = 16;
-/// The most lights one tile may hold. A tile with more falls back to walking every light, which is
-/// what a frame did before there was a grid, rather than dropping one.
+/// Depth slices each tile is cut into. A light far behind a surface in the same tile is still
+/// visited without them, which is half of what Flax's clusters save.
+pub(crate) const LIGHT_SLICES: u32 = 8;
+/// The most lights one cluster may hold. A cluster with more falls back to walking every light,
+/// which is what a frame did before there was a grid, rather than dropping one.
 pub(crate) const LIGHT_CAP: u32 = 16;
+/// Octaves of view depth the slices span, starting at one metre: slice boundaries at 1, 2.8, 8, 22,
+/// 64, 181, 512 and 1448 m. Both sides derive a slice from `log2(distance)` with this one number,
+/// so they cannot disagree.
+pub(crate) const LIGHT_OCTAVES: f32 = 12.0;
+
+/// The depth slice a surface at `distance` from the eye falls in. The same formula runs on the CPU
+/// for a light's near and far corners, which is what keeps the two halves of the grid in step.
+pub(crate) fn light_slice(distance: f32) -> u32 {
+    let t = ((distance.max(1.0).log2() / LIGHT_OCTAVES) * LIGHT_SLICES as f32).floor();
+    (t.max(0.0) as u32).min(LIGHT_SLICES - 1)
+}
+
+/// How many clusters the grid holds.
+pub(crate) const LIGHT_CLUSTERS: u32 = LIGHT_TILES * LIGHT_TILES * LIGHT_SLICES;
 /// A tile's count when it holds too many lights to list.
 pub(crate) const LIGHT_SENTINEL: u32 = u32::MAX;
 
@@ -2571,6 +2608,10 @@ pub(crate) struct FrameStats {
     /// would have cost. The gap between them is what clustering buys.
     pub light_entries: u32,
     pub light_entries_flat: u32,
+    /// What the same grid would hold with one depth slice: the tiles a light covers, once.
+    pub light_entries_tiles: u32,
+    /// Clusters holding at least one light, so the pairs divide into what a pixel walks.
+    pub light_occupied: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
     pub debug_lines: u32,
@@ -4370,6 +4411,8 @@ impl Gpu {
             shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
             light_entries: self.main.light_entries.0,
             light_entries_flat: self.main.light_entries.1,
+            light_entries_tiles: self.main.light_entries.2,
+            light_occupied: self.main.light_entries.3,
             lights: light_count,
             debug_lines: debug_counts[0],
             debug_triangles: debug_counts[1],
