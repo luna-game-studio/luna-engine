@@ -4772,8 +4772,8 @@ fn a_cascade_fades_into_the_next_a_pixel_at_a_time_and_never_outside_a_band() {
         };
         let band = frame(&mut named);
         // Green is the share of the fade, shown as it was written, so any green above a few levels
-        // is a pixel inside a band.
-        let in_band = |x: u32, y: u32| band.pixel(x, y)[1] > 40;
+        // is a pixel inside a band -- on a surface, which the view gives no blue; the sky has both.
+        let in_band = |x: u32, y: u32| band.pixel(x, y)[1] > 40 && band.pixel(x, y)[2] < 10;
         let marked = (0..SIZE)
             .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
             .filter(|&(x, y)| in_band(x, y))
@@ -4824,6 +4824,113 @@ fn a_cascade_fades_into_the_next_a_pixel_at_a_time_and_never_outside_a_band() {
         assert_eq!(
             changed_out, 0,
             "{backend:?}: and nothing outside the bands changes"
+        );
+    }
+}
+
+#[test]
+fn the_fade_mixes_in_the_next_cascade_where_the_two_disagree() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A wall five and a half meters ahead, facing the camera, with a ball's shadow thrown
+        // across it from the side. A range of twelve meters ends the third cascade at six, and a
+        // fade over half of that cascade's range reaches back to four and a half, so the middle of
+        // the wall is inside the band. The next cascade is half as fine, so the edge of the shadow
+        // is twice as soft in it: along that edge the two disagree, and the fade has to show it.
+        let build = |blend: f32, view: DebugView| -> Option<App> {
+            let mut app = new_app(backend, WALL_SIZE)?;
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },)));
+            app.registry.spawn((
+                Transform::IDENTITY,
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, -5.55],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [8.0, 8.0, 0.05],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((
+                Transform {
+                    translation: [-0.6, 0.0, -4.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.5, 0.5, 0.5],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((DirectionalLight {
+                direction: [1.0, 0.0, -1.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 1.0;
+                fx.shadow_distance = 12.0;
+            });
+            set(&mut app, |s| {
+                s.debug_view = view as u32;
+                s.shadow_blend = blend;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut named), Some(mut cut), Some(mut faded)) = (
+            build(0.5, DebugView::Cascades),
+            build(0.0, DebugView::Lit),
+            build(0.5, DebugView::Lit),
+        ) else {
+            continue;
+        };
+        let band = frame(&mut named);
+        // The view writes the fade in green and nothing in blue; the sky has blue, so it is not
+        // mistaken for a band.
+        let in_band = |x: u32, y: u32| {
+            let p = band.pixel(x, y);
+            p[1] > 40 && p[2] < 10
+        };
+        let (a, b) = (frame(&mut cut), frame(&mut faded));
+        let (mut marked, mut changed_in, mut changed_out) = (0, 0, 0);
+        for y in 0..WALL_SIZE {
+            for x in 0..WALL_SIZE {
+                marked += u32::from(in_band(x, y));
+                if a.pixel(x, y) == b.pixel(x, y) {
+                    continue;
+                }
+                match in_band(x, y) {
+                    true => changed_in += 1,
+                    false => changed_out += 1,
+                }
+            }
+        }
+        println!(
+            "{backend:?}: {marked} pixels of the wall in the band, {changed_in} of them change \
+             with the fade, {changed_out} outside it"
+        );
+        assert!(
+            marked > 1000,
+            "{backend:?}: the middle of the wall is in the band, {marked} pixels"
+        );
+        assert!(
+            changed_in > 20,
+            "{backend:?}: the shadow's edge takes the next cascade's softness, {changed_in} pixels"
+        );
+        assert_eq!(
+            changed_out, 0,
+            "{backend:?}: and nothing outside the band changes"
         );
     }
 }
@@ -5705,6 +5812,22 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
         assert!(
             three > one,
             "{backend:?}: more lights reach the ball, {three} against {one}"
+        );
+        // The view is a count, so it is shown as written: the sun and one lamp are two lights of
+        // the eight the ramp spans, which is half-way up its red. A tone curve would bend that.
+        let (Some(mut one), Some(mut three)) = (build(1), build(3)) else {
+            continue;
+        };
+        let (two, four) = (center(&frame(&mut one)), center(&frame(&mut three)));
+        println!("{backend:?}: two lights show {two:?}, four show {four:?}");
+        assert!(
+            two[0].abs_diff(188) <= 1 && two[1] == 0 && two[2] == 0,
+            "{backend:?}: two lights are a quarter of the ramp, {two:?}"
+        );
+        assert_eq!(
+            [four[0], four[1], four[2]],
+            [255, 0, 0],
+            "{backend:?}: four lights are half of the ramp"
         );
     }
 }

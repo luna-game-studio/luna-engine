@@ -1841,8 +1841,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
-    // How many lights reach this pixel: the loop below runs over every light, so this is the work a
-    // pixel pays for rather than a quantity it is shaded by.
+    // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
+    // by, which the light complexity view shows.
     var reaching = 0u;
     // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
     // light in the frame. A tile that could not list them all says so, and walking every light is
@@ -3065,7 +3065,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
-        if view.counts.z == 7u || view.counts.z == 8u {
+        if view.counts.z == 7u || view.counts.z == 8u || view.counts.z == 11u {
             // These views are data, so they are shown as written rather than tonemapped.
             color = textureLoad(hdr, p, 0).rgb;
         } else if id != NO_TRIANGLE {
