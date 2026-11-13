@@ -5262,6 +5262,53 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
 }
 
 #[test]
+fn a_lens_flare_is_ghosts_on_the_line_from_the_sun_through_the_middle_of_the_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun is left of the middle at the frame's own height, so the line from it through
+        // the middle is the middle row: the ghosts sit on that row and nowhere else.
+        let shot = |flare: f32| {
+            let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set(&mut app, |s| s.lens_flare = flare);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(off), Some(on)) = (shot(0.0), shot(1.0)) else {
+            continue;
+        };
+        let changed = |x: u32, y: u32| off.pixel(x, y) != on.pixel(x, y);
+        let rows = |from: u32, to: u32| {
+            (from..to)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .filter(|&(x, y)| changed(x, y))
+                .count() as u32
+        };
+        let (moved, away) = (
+            rows(0, SIZE),
+            rows(0, SIZE / 4) + rows(SIZE - SIZE / 4, SIZE),
+        );
+        println!(
+            "{backend:?}: the flare moves {moved} pixels, {away} of them in the top and bottom \
+             quarters; above the middle {:?} -> {:?}",
+            off.pixel(SIZE / 2, SIZE / 8),
+            on.pixel(SIZE / 2, SIZE / 8)
+        );
+        assert!(moved > 100, "{backend:?}: no ghost is drawn, {moved} pixels");
+        assert!(
+            moved < SIZE * SIZE / 2,
+            "{backend:?}: the flare is a brightening of the frame, {moved} pixels"
+        );
+        assert!(
+            !changed(SIZE / 2, SIZE / 8),
+            "{backend:?}: a pixel off the line is changed by the flare"
+        );
+        assert_eq!(away, 0, "{backend:?}: ghosts far off the line");
+    }
+}
+
+#[test]
 fn an_atmosphere_makes_the_zenith_bluer_than_the_horizon() {
     let _gpu = one_at_a_time();
     for backend in backends() {

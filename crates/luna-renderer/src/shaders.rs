@@ -3140,10 +3140,11 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
     let id = textureLoad(vis, p, 0).r;
     var color = textureLoad(hdr, p, 0).rgb;
-    // Lens flares: what the sun does inside the glass. Ghosts are strung along the line from the
-    // sun through the middle of the frame, each a copy of what is behind it, tinted and weaker than
-    // the last. Nothing is drawn while the sun is off the frame or covered -- the sky's pixels are
-    // the only ones whose alpha is zero, so the sun's own screen spot says whether it can be seen.
+    // Lens flares: what the sun does inside the glass. Five ghosts are strung along the line from
+    // the sun through the middle of the frame, each a soft disc of the sun's own colour on screen,
+    // tinted, larger and weaker than the last. Nothing is drawn while the sun is off the frame or
+    // covered -- the sky's pixels are the only ones whose alpha is zero, so the sun's own screen
+    // spot says whether it can be seen.
     let flare = view.output_size.z;
     if flare > 0.0 && view.counts.z == 0u && view.sun_direction.w > 0.0 {
         let to_sun = -normalize(view.sun_direction.xyz);
@@ -3155,15 +3156,17 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
                 let spot = textureLoad(hdr, vec2u(sun_uv * view.viewport.xy), 0);
                 if spot.a < 0.5 {
                     let centre = vec2f(0.5);
-                    var ghost = vec3f(0.0);
+                    let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
+                    // Distances in frame heights, so a ghost is round whatever the frame's shape.
+                    let aspect = vec2f(view.viewport.x / view.viewport.y, 1.0);
+                    var ghosts = 0.0;
                     for (var i = 1u; i <= 5u; i++) {
                         let at = centre + (sun_uv - centre) * (-f32(i) * 0.35);
-                        if all(at > vec2f(0.0)) && all(at < vec2f(1.0)) {
-                            let g = textureLoad(hdr, vec2u(at * view.viewport.xy), 0).rgb;
-                            ghost += g * (1.0 / f32(i)) * vec3f(0.8, 1.0, 1.2);
-                        }
+                        let radius = 0.03 + 0.025 * f32(i);
+                        let d = length((uv - at) * aspect);
+                        ghosts += (0.5 / f32(i)) * (1.0 - smoothstep(0.6 * radius, radius, d));
                     }
-                    color += ghost * flare * spot.rgb;
+                    color += ghosts * vec3f(0.8, 1.0, 1.2) * flare * spot.rgb;
                 }
             }
         }

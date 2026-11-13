@@ -282,8 +282,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   are alike and the pixel keeps its colour; where the edge steps, each of the step's two pixels
   takes a quarter of the far side, which makes a ramp of it.
 - **Lens flare.** `RenderSettings::lens_flare` (0 off) adds, in the tonemap, five ghosts strung
-  along the line from the sun's place on screen through the middle of the frame, each a copy of the
-  image there, tinted and weaker than the last, scaled by the sun's own pixel. They are drawn only
+  along the line from the sun's place on screen through the middle of the frame, on the far side
+  of the middle: each a soft disc of the colour of the sun's own pixel, tinted, larger and weaker
+  than the last (radius 0.03 + 0.025·i of the frame's height, weight 0.5 / i). A pixel outside
+  every disc is unchanged. They are drawn only
   while the first directional light is in the frame and its pixel is sky: the lighting pass
   writes alpha 0 for sky and 1 for geometry, and every pass between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve) carries that alpha through.
