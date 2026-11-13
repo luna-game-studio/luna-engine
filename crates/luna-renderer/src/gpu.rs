@@ -3202,15 +3202,13 @@ impl Gpu {
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
-        let mut textures_changed = self.sync_textures(registry)?;
-        textures_changed |= self.sync_materials(registry, textures_changed)?;
-        // Evicting a texture changes the texture indices material rows hold, so materials are
-        // written again, and the portable path rebuilds its array.
-        if self.sweep_textures(registry)? {
-            self.sync_materials(registry, true)?;
-            textures_changed = true;
-        }
-        if textures_changed && !self.bindless() {
+        let rows_stale = self.sync_textures(registry)?;
+        let uploaded = self.sync_materials(registry, rows_stale)?;
+        // No live material names a texture the sweep evicts, so no row changes.
+        self.sweep_textures(registry)?;
+        // The portable array is built again when a texture got an index. A texture that left
+        // (evicted, despawned) leaves a layer no row points at.
+        if !self.bindless() && (uploaded || self.material_array.is_none()) {
             let blob = registry.register_blob(PIXELS_BLOB);
             self.rebuild_material_array(registry, blob)?;
         }
@@ -3449,7 +3447,7 @@ impl Gpu {
                 all
             }
         };
-        let mut any = !self.bindless() && self.material_array.is_none();
+        let mut any = false;
         let ram = luna_resource::ram(registry);
         for e in changed {
             // The texels changed, or are gone: a cached mip chain of the old ones must not be
@@ -3470,10 +3468,10 @@ impl Gpu {
         Ok(any)
     }
 
-    /// Uploads texture `e` and inserts it into the resource cache, leaving its flattened mip
-    /// chain in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's budget
-    /// and idle time decide how long a later upload can skip making the chain again. The entity
-    /// must have no slot yet, and has none again when the upload fails.
+    /// Uploads texture `e` and inserts it into the resource cache. Bindless, its flattened mip
+    /// chain is left in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's
+    /// budget and idle time decide how long a later upload can skip making the chain again.
+    /// The entity must have no slot yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
         registry: &Registry,
@@ -3503,7 +3501,10 @@ impl Gpu {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms(registry);
         let mut flat: Option<Vec<u8>> = None;
-        if let Some(store) = luna_resource::ram(registry) {
+        // The portable array scales the texels into its layer and never reads their chain.
+        if self.bindless()
+            && let Some(store) = luna_resource::ram(registry)
+        {
             let mut store = store.lock().unwrap();
             let key = e.to_bits();
             if let Some(r) = store.find(&key)
@@ -3523,9 +3524,11 @@ impl Gpu {
                 flat = Some(bytes);
             }
         }
-        let bytes = flat
-            .as_ref()
-            .map_or_else(|| mip_chain_len(width, height) as u64, |b| b.len() as u64);
+        // What the texture holds on the GPU: its own chain, or its layer of the portable array.
+        let bytes = match self.bindless() {
+            true => mip_chain_len(width, height),
+            false => mip_chain_len(LAYER_SIZE, LAYER_SIZE),
+        } as u64;
         // Whether this image has any transparency at all. Which pass a triangle belongs to is
         // decided from the material row before a texture is ever read, so the only way a texture's
         // alpha can make a surface see-through is for the row to be told about it here, once per
@@ -3637,9 +3640,8 @@ impl Gpu {
     }
 
     /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
-    /// and evicts unpinned textures by the resource policy. Returns whether a texture was freed,
-    /// which makes material rows stale.
-    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
+    /// and evicts unpinned textures by the resource policy.
+    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms(registry);
         let policy = luna_resource::settings(registry);
@@ -3647,7 +3649,7 @@ impl Gpu {
         self.textures
             .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
         if !self.textures.sweep_due(now) {
-            return Ok(false);
+            return Ok(());
         }
         let used = material_textures(registry);
         let unused: Vec<(Entity, luna_resource::ResourceRef)> = self
@@ -3671,20 +3673,15 @@ impl Gpu {
             }
         }
         let evicted = self.textures.sweep(now);
-        if evicted.is_empty() {
-            return Ok(false);
-        }
         self.texture_evicted += evicted.len() as u64;
-        let mut any = false;
         for luna_resource::Evicted { key: e, value, .. } in evicted {
             if let Some(texture) = value.texture {
                 self.destroy_texture(value.slot, texture)?;
             }
             self.texture_slots.remove(e);
             self.texture_refs.remove(&e);
-            any = true;
         }
-        Ok(any)
+        Ok(())
     }
 
     /// Finds the material texture indices render targets hold this frame and marks their
