@@ -267,7 +267,12 @@ impl Guard {
             grant(&mut g.blobs, id.0, bits(touched));
         }
         for (id, touched) in declared.channels {
-            grant(&mut g.channels, id.0, bits(touched));
+            // Sending to a channel is not reading it: each needs its own declaration.
+            let bit = match touched {
+                Touched::Read => READ,
+                Touched::QueryWrite | Touched::Write => WRITE,
+            };
+            grant(&mut g.channels, id.0, bit);
         }
         g
     }

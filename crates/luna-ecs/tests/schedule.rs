@@ -376,6 +376,40 @@ fn the_guard_reports_undeclared_access_of_declared_systems_only() {
     assert!(s.take_faults().is_empty());
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn declaring_a_send_does_not_let_a_system_read_the_channel() {
+    let mut registry = Registry::new();
+    let ch = registry
+        .register_channel(ChannelDesc {
+            record: Ping::descriptor(),
+            capacity: 64,
+            payload_bytes: 0,
+        })
+        .unwrap();
+    let mut s = Schedule::new();
+    let sender = SystemDesc {
+        sends: vec![ch],
+        ..SystemDesc::new("sender", Stage::Update)
+    };
+    s.add(&mut registry, sender, move |w, _: &mut QueryState| {
+        w.send_event(ch, &1u32.to_ne_bytes(), b"").unwrap();
+        let mut cursor = EventCursor {
+            channel: ch,
+            next: 0,
+        };
+        let _ = w.read_events(&mut cursor).map(Iterator::count);
+    })
+    .unwrap();
+    s.run(&mut registry);
+    let faults = s.take_faults();
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert_eq!(
+        faults[0].1,
+        "system `sender` read events of channel `luna-ecs::Ping` without declaring it"
+    );
+}
+
 #[test]
 fn the_parallel_switch_gives_the_same_results_at_1_and_8_threads() {
     let run = |parallel: bool, threads: usize| {
