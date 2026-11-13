@@ -68,4 +68,6 @@ other component, rather than a renderer-private list of actors.
 
 Amended 2026-11-12. "Nothing else decides an effect's parameters" held until the block's 64-bit override mask filled. A setting added after that has no bit to blend by, so it is a `luna-renderer::RenderSettings` field on the `luna.renderer` singleton, the same for every view, and no volume changes it: `render_scale`, `shadow_blend`, `sharpen`, `fog_shadows`, `clouds`, `atmosphere`, `lens_flare`, `white_temp` and `white_tint`. Widening the mask would bring them back under this decision.
 
+Superseded in part by ADR 0036. The block has no shadow field: a shadow's strength, distance and bias are fields of the light that casts it, `shadow_blend` with them, and no volume blends them. The mask has 61 fields and three bits free.
+
 The two consequences about where effects are drawn and what waits were rewritten on the same date. They had said that effects are drawn in two places, the bloom chain and the tonemap, and that depth of field, motion blur, screen-space reflections, temporal anti-aliasing, lens flares and FXAA waited for motion vectors, a history buffer, a cubemap or a second image; all of those are built.

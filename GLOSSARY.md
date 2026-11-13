@@ -392,12 +392,16 @@ _Avoid_: Contact shadow (a light's shadow at small scale, found by a short ray t
 What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one term that mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, scaled by `sky_ambient`. A probe the surface stands in replaces it by how much of the probe there is, and ambient occlusion multiplies it.
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
+**Sun**:
+The one directional light a frame's cascades are drawn from and its sky, fog and lens flare follow: the brightest directional light that casts a shadow, or the brightest of them all when none casts one, and of two as bright the one with the lower entity id. A light casts a shadow when its `cast_shadows` is on and its `shadow_strength` is above 0.
+_Avoid_: First directional light, main light
+
 **Directional Shadow Map**:
-The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. The shadow fades out over the last tenth of `shadow_distance` and ends there. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
+The depth a view's visible triangles cast from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
 _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 
 **Cascade**:
-One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A cascade's map is fitted to a sphere around its slice of the view and moves a whole texel at a time, so its texels lie still on the world while the camera moves and turns. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.
+One of the slices of the sun's `shadow_distance` the directional shadow map is drawn for, four by default (`RenderSettings::shadow_cascades`), each ending at half of where the next one ends, so four end at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A cascade's map is fitted to a sphere around its slice of the view and moves a whole texel at a time, so its texels lie still on the world while the camera moves and turns. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.
 _Avoid_: Shadow level, shadow stage
 
 **Decal**:

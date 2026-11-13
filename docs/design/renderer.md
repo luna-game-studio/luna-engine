@@ -22,11 +22,11 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `Material` | `base_color: [f32;4]`, `metallic`, `roughness`, `emissive: [f32;3]`, `base_color_tex`, `normal_tex`, `metal_rough_tex`, `lightmap_tex`, `emissive_tex: Option<Entity>` (`Texture` entities; `lightmap_tex` is baked light added to what the surface gives off, `emissive_tex` multiplies `emissive`), `alpha_cutoff: f32` (above 0 the surface is a cutout), `translucency: u32` (0 unlit, 1 lit by every light and the sky, 2 lit and transmitting), `distortion: f32` (a see-through surface's index of refraction minus one: how far it shifts the opaque scene behind it, in fractions of the frame); see "Transparency" |
 | `MaterialSlots` | `materials: [Option<Entity>; 16]`: a material list; an instance whose `MeshInstance.material` names it draws cluster slot `s` with `materials[s]` (none: the default material) |
 | `Texture` | `width`, `height: u32`; the texels are the blob `luna-renderer::pixels` (RGBA8, rows top to bottom, exactly `4 * width * height` bytes) |
-| `RenderSettings` | on the `luna.renderer` singleton: `debug_view: u32` (a `DebugView`), `lod_threshold_px: f32`, `occlusion: bool`, `backface_culling: bool`, `render_scale: f32`, `shadow_blend: f32`, `sharpen: f32`, `fog_shadows: bool`, `clouds: bool`, `atmosphere: bool`, `lens_flare: f32`, `white_temp: f32`, `white_tint: f32` (each named in the section of the family it switches) |
+| `RenderSettings` | on the `luna.renderer` singleton: `debug_view: u32` (a `DebugView`), `lod_threshold_px: f32`, `occlusion: bool`, `backface_culling: bool`, `render_scale: f32`, `shadow_map_size: u32`, `shadow_cascades: u32`, `sharpen: f32`, `fog_shadows: bool`, `clouds: bool`, `atmosphere: bool`, `lens_flare: f32`, `white_temp: f32`, `white_tint: f32` (each named in the section of the family it switches) |
 | `PostFxSettings`, `PostFxVolume` | the post-process block and the volumes that blend it per view ("Post-process effects") |
-| `DirectionalLight` | `direction: [f32;3]` (world space, the way the light travels), `color: [f32;3]`, `illuminance: f32` |
+| `DirectionalLight` | `color: [f32;3]`, `illuminance: f32`, and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`, `shadow_distance: f32`, `shadow_fade: f32`, `shadow_blend: f32`; it travels down the entity's own −Z ("Lights", "Directional shadows") |
 | `PointLight` | `color: [f32;3]`, `intensity: f32`, `range: f32` (position from the entity's pose) |
-| `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `direction: [f32;3]` (the way the light travels, in the entity's own axes), `outer_angle: f32` (the cone's half-angle, radians); position and rotation from the entity's pose ("Lights") |
+| `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `inner_angle: f32`, `outer_angle: f32` (the cone's half-angles, radians), and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`; position from the entity's pose, and the cone points down its own −Z ("Lights") |
 | `Decal` | `color: [f32;4]`, `normal_threshold: f32`, `mode: u32` (0 mix, 1 add, 2 multiply), `texture: Option<Entity>`; a box placed by the entity's pose ("Decals") |
 | `Probe` | `color: [f32;4]`, `blend: f32`; a sphere placed by the entity's pose ("Probes") |
 | `LineSet` | `depth_test`, `cast_shadow: bool`; debug geometry in blobs `lines`, `triangles`, `text`, `batch_draws` ("Debug draw overlay") |
@@ -206,15 +206,16 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   (`saturation`, `contrast`, `gamma`, `gain`, `offset`, and the same five per tonal range), and
   `vignette` / `vignette_shape`, then the fields of the families that came after: grain, chromatic
   aberration and fade, fog and the sky's sun term, eye adaptation, `antialiasing`, depth of
-  field, the shadow settings, `sky_ambient`, ambient occlusion, motion vectors and motion blur, and
+  field, `sky_ambient`, ambient occlusion, motion vectors and motion blur, and
   reflections. Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
   `REFLECTION_TEMPORAL`, `ALL`), so a holder changes only what it means to change. On the
   `luna.renderer` singleton the block is the project's look and its mask is ignored; on an entity
   with a `PostFxVolume` it is that volume's contribution.
-  The mask is a `u64` and all 64 bits are taken. A setting added since has no bit to blend by, so
-  it is a `RenderSettings` field on the singleton, the same for every view, and no volume changes
-  it: `render_scale`, `shadow_blend`, `sharpen`, `fog_shadows`, `clouds`, `atmosphere`,
-  `lens_flare`, `white_temp` and `white_tint`.
+  The mask is a `u64` with 61 bits taken. The settings that are not a view's look are
+  `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
+  `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`, `clouds`,
+  `atmosphere`, `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's
+  ("Directional shadows"), so no volume blends them either.
 - **Volumes.** `PostFxVolume { half_extents, priority, blend_radius, blend_weight, bounded }` over
   the entity's own pose (`GlobalTransform`, else `RenderTransform`), so a rotated, scaled or
   parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
@@ -296,7 +297,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   of the middle: each a soft disc of the colour of the sun's own pixel, tinted, larger and weaker
   than the last (radius 0.03 + 0.025·i of the frame's height, weight 0.5 / i). A pixel outside
   every disc is unchanged. They are drawn only
-  while the first directional light is in the frame and its pixel is sky: the lighting pass
+  while the sun is in the frame and its pixel is sky: the lighting pass
   writes alpha 0 for sky and 1 for geometry, and every pass between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve) carries that alpha through.
 - **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral, from 2000) and
@@ -340,22 +341,36 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 `lighting` function in `src/shaders.rs`.
 
 - **Three kinds, one list.** `DirectionalLight`, `PointLight` and `SpotLight` entities become
-  48-byte entries of one buffer: a direction or a position with the kind in `w` (0 directional, 1
-  point, 2 spot), the colour times the illuminance or intensity with the range in `w`, and a
-  spot's direction with the cosine of its outer angle. A directional light, when there is one, is
-  entry 0: the sun, the one light the cascades, the sky, the fog and the lens flare refer to.
-- **Spot lights.** A spot is a point light times a cone. `SpotLight::direction` is given in the
-  entity's own axes and turned by the entity's rotation, so turning the entity turns the cone (the
-  glTF importer stores the node's local −Z); `DirectionalLight::direction` is a world direction.
-  The cone is full inside and nothing outside `outer_angle`, and its edge is a smoothstep between
-  the outer angle's cosine and a cosine a quarter of the way from it to 1, so the inner edge is a
-  fraction of the outer one rather than a second setting.
+  64-byte entries of one buffer, four `vec4`s: a direction or a position with the kind in `w` (0
+  directional, 1 point, 2 spot); the colour times the illuminance or intensity with the range in
+  `w`; a spot's direction with the cosine of its outer angle; and the light's shadow, its strength
+  (0 for a light that casts none) and its extra bias, with the cosine of a spot's inner angle in
+  the third lane, which the first three vectors have no room for. A directional light has no cone,
+  and the CPU keeps the range of its shadow in those lanes: `shadow_distance`, `shadow_fade` and
+  `shadow_blend`. No shader reads them there; they reach the frame through the view block.
+- **Both aimed lights shine down their entity's −Z.** A directional light travels, and a spot's
+  cone points, down the entity's own −Z, so the entity's rotation aims the light as it aims a
+  camera, and a glTF light, which shines down its node's −Z, needs nothing but the node's
+  rotation. A directional light on an entity with no pose shines down the world's −Z.
+  `luna_scene::Transform::looking_along` makes the pose that points −Z along a direction.
+- **The sun.** The sun is the brightest directional light that casts a shadow, or the brightest
+  of them all when none casts one, and of two as bright the one with the lower entity id;
+  brightness is the luminance of `color` times `illuminance`, and a light casts a shadow when
+  `cast_shadows` is on and `shadow_strength` is above 0. The list keeps the sun at entry 0, and
+  it is one light everywhere: the cascades are drawn from it, and the sky, the fog and the lens
+  flare follow it. A hidden directional light is not in the list. The choice is made again when
+  a directional light appears, goes or changes, never when another kind of light does.
+- **Spot lights.** A spot is a point light times a cone. The light is whole inside `inner_angle`
+  and nothing outside `outer_angle`, and between the two it is a smoothstep of the cosine, so an
+  `inner_angle` of 0 falls off across the whole cone, which is what a glTF spot that names no
+  inner angle has, and one equal to `outer_angle` cuts at the edge. The glTF importer keeps both
+  angles.
 - **Units.** A directional light's `color` times `illuminance` is what it delivers to a surface
   facing it, per unit of area: a white diffuse surface facing it reflects `illuminance / π`. A
   point or spot light's `color` times `intensity` is what it delivers at one meter: a surface
   facing it at distance `d` receives `intensity / d²` inside the window below. The glTF importer
   takes a directional light's lux and a point or spot light's candela as these numbers unchanged.
-  `range` is in meters and `outer_angle` in radians.
+  `range` is in meters and the angles are in radians.
 - **One rule for a local light.** `local_light` in the shader prelude gives a point or spot
   light's direction and radiance at a point: the intensity over `d²`, inside the window
   `(1 − d⁴/range⁴)²` that takes it to exactly zero at the range, times a spot's cone. The lighting
@@ -460,7 +475,7 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
 the `lighting` function.
 
 - **The sky is a function of direction.** `sky_colour` is the view's sky colour, one constant,
-  plus `sky_sun` times that colour around the first directional light (the cosine to the sun). The
+  plus `sky_sun` times that colour around the sun (the cosine to it). The
   lighting pass draws it where no triangle was drawn.
 - **Atmosphere.** `RenderSettings::atmosphere` (off by default) replaces the constant with light
   scattered along the view ray: a Rayleigh term weighted towards blue that grows with the air the
@@ -653,22 +668,40 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
 `crates/luna-renderer/src/gpu.rs`, sharing the fitting code with the debug overlay's shadow map
 (`src/debug_draw.rs::shadow_view`, added with the ticket "Directional shadow map").
 
-- **Settings.** `shadow_strength` (0 turns shadows off — the default, so a frame that asks for
-  nothing records nothing), `shadow_distance` (how far from the eye shadows reach: they fade out
-  over its last tenth and end there) and `shadow_bias` (meters of depth offset added to the
-  automatic one, 0 by default). They are `PostFxSettings` fields like the rest, so
-  volumes blend them per view. `RenderSettings::shadow_blend` is the fade between cascades, below.
-  The sun is the first directional light; without one the view casts no directional shadow.
-- **Four cascades.** One map cannot be sharp near the eye and long at once, so the range is split
-  into four and each slice gets the same 2048² map: the cascades end at an eighth, a quarter, a half
-  and all of `shadow_distance`, so each reaches twice as far as the one before it and is about half as
-  dense. The first is eight times denser than a single map over the whole range; the last is at least
-  as dense as that map. Every boundary is a fraction of `shadow_distance` alone, never of the scene's
+- **Settings.** A shadow's settings are the fields of the light that casts it. On
+  `DirectionalLight`: `cast_shadows` (on by default), `shadow_strength` (1 by default: 1 takes
+  all of the light away where it is blocked, 0 casts none), `shadow_bias` (meters of depth offset
+  added to the automatic one, 0 by default), `shadow_distance` (how far from the eye the shadow
+  reaches, 40 by default), `shadow_fade` (the share of that distance over which it fades out, a
+  tenth by default) and `shadow_blend` (the fade between cascades, below). `SpotLight` has the
+  first three. A light casts while `cast_shadows` is on and its strength is above 0, so a sun or
+  a spot that sets nothing casts a shadow, and a scene file or a script that leaves the fields
+  out gets the same. The sun's shadow is the one drawn; without a sun that casts, the view casts
+  no directional shadow. `PostFxSettings` has no shadow field and no volume blends one.
+- **The frame's budget.** `RenderSettings::shadow_map_size` (2048 by default, from 16 to 8192)
+  is the side of each cascade map in texels and `RenderSettings::shadow_cascades` (4 by default,
+  from 1 to 4) how many cascades the range is split into. They are what a frame may spend rather
+  than what a light looks like, so they are the renderer's. A view drawn into a texture takes
+  the smaller of `shadow_map_size` and twice the texture's longer side, rounded up to a power of
+  two: a cascade's map is between one and one and a half times as wide as the view is at the far
+  end of the cascade's range, so at twice the view's pixels a texel is about as wide as a pixel
+  where the cascade's range starts and narrower from there on, and a larger map holds detail the
+  view has no pixels to show. A view into a 256 x 256 texture holds 512² maps, 4 MiB for four
+  where the main view's are 64 MiB.
+- **Cascades.** One map cannot be sharp near the eye and long at once, so the range is split and
+  each slice gets a map of the same size: the last cascade ends at `shadow_distance` and each one
+  before it at half of where the next one ends, so four end at an eighth, a quarter, a half and
+  all of it, each reaching twice as far as the one before it and about half as dense. The first
+  of four is eight times denser than a single map over the whole range; the last is at least as
+  dense as that map. Every boundary is a fraction of `shadow_distance` alone, never of the scene's
   contents, so nothing jumps when geometry enters or leaves. The range is never taken as shorter
-  than 0.8 m, so the first cascade is at least 10 cm long.
-- **Maps.** Four 2048² `Depth32Float` textures per view, kept between frames. A view holds them
-  only while it casts the sun's shadow — `shadow_strength` above 0 and a sun — and gives them back
-  when it does not: together they are 64 MiB. `render.stats` reports `shadow_maps`.
+  than 0.8 m, so the first of four cascades is at least 10 cm long. The view block and the
+  lighting have four places whatever the count: the places past the last cascade repeat its
+  transform, its split and its map, so no shader knows how many there are.
+- **Maps.** One `Depth32Float` texture per cascade and view, kept between frames. A view holds
+  them only while it casts the sun's shadow and gives them back when it does not, or when the
+  size or the count changes, which makes new ones: four of 2048² are 64 MiB. `render.stats`
+  reports `shadow_maps`, and `render.frame.describe` lists each map with its size.
 - **The fit.** A pixel picks its cascade by its distance from the eye, so what a cascade has to
   hold is the part of the view between two spheres around the eye, its two splits. `scene_shadow_view`
   takes the smallest sphere centred on the view's axis that holds that part, and
@@ -685,18 +718,18 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   wherever the camera stands and whichever way it faces. The box's middle is rounded to a whole
   texel across the light's plane, so the map moves over the world a texel at a time and a caster
   that has not moved is drawn into the same texels: a shadow's edge does not crawl as the camera
-  moves or turns. The grid is laid again when the sun, the field of view, the aspect or
-  `shadow_distance` changes.
-- **Density.** A map's side is 2.02 times the sphere's radius over 2048 texels. A view 60° tall
+  moves or turns. The grid is laid again when the sun, the field of view, the aspect,
+  `shadow_distance`, the cascade count or the map size changes.
+- **Density.** A map's side is 2.02 times the sphere's radius over `shadow_map_size` texels, 2048 here. A view 60° tall
   and 16:9 has θ = 49.7° and is wide for every cascade, so a cascade ending at `to` is `1.54·to`
   across: with `shadow_distance` 40 the four maps are 7.7, 15.4, 30.8 and 61.6 m across and a
   texel is 3.8, 7.5, 15 and 30 mm. A box drawn tightly around the same part of the view would be
   smaller for some suns — down to about two thirds of that side at this lens, with the sun
   shining across the view — but its texels would change size with every turn of the camera, which
   is what the sphere is for.
-- **Passes.** `scene_shadow`, `scene_shadow_far`, `scene_shadow_c2` and `scene_shadow_c3`, after
-  the raster passes and before `lighting`: the frame's visible triangle list, drawn depth-only
-  from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
+- **Passes.** `scene_shadow`, `scene_shadow_far`, `scene_shadow_c2` and `scene_shadow_c3`, as
+  many of them as there are cascades, after the raster passes and before `lighting`: the frame's
+  visible triangle list, drawn depth-only from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
   needs a binding of its own: each cascade draws through its own entry point (`shadow_vs`,
   `shadow_far_vs`, `shadow_c2_vs`, `shadow_c3_vs`) and each pass sets its own pipeline. Swapping a
   per-cascade uniform between draws in one command list is not something this renderer can do — a
@@ -704,34 +737,35 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   wins the depth test — culling front faces would store the far side of a closed mesh and shadow
   nothing. When occlusion culling is on each cascade is drawn twice (`scene_shadow_2` and so on),
   its first pass clearing the map and its second adding to it. The view uniform carries each
-  cascade's `scene_shadow_from_world` and `scene_shadow` (strength, the fade's share, one texel in
-  meters, extra bias) plus `scene_shadow_split`, the distance at which each of the four ends.
+  cascade's `scene_shadow_from_world` and `scene_shadow` (the sun's shadow strength, the share
+  of a cascade that fades into the next, one texel in meters, the sun's extra bias) plus
+  `scene_shadow_split`, the distance at which each of the four ends, and the share of the range
+  the shadow fades out over in `sun_colour.w`.
 - **Casters in front of a box are flattened onto it.** A cascade's box starts at the slice of the
   view it is fitted to, but what shadows that slice may stand anywhere between it and the sun.
   The cascade vertex stage clamps such a vertex to the front of the box instead of letting it be
   clipped: it is nearer the sun than every receiver in the box either way. The clamp is per
   vertex, so a triangle reaching from in front of the box deep into it reads nearer than it is
   between its corners.
-- **The maps are redrawn only when they would change.** A frame skips all four cascade passes and
-  reads last frame's maps when it wrote no instance, no mesh and no material row to the GPU and
-  its view block, the four fitted cascades included, equals last frame's. A material row counts
-  because it decides whether its surfaces cast: an opaque material edited to a blended one stops
-  casting in the frame of the edit. The temporal jitter is left out of that
+- **The maps are redrawn only when they would change.** A frame skips every cascade pass and
+  reads last frame's maps when it wrote no instance, no mesh and no material row to the GPU,
+  its view block, the fitted cascades included, equals last frame's, and the maps have been
+  drawn before. A material row counts because it decides whether its surfaces cast: an opaque
+  material edited to a blended one stops casting in the frame of the edit. The temporal jitter is left out of that
   comparison, so a still scene keeps its maps while the projection is jittered. Anything else
   redraws, a camera that moved less than a texel included, because the maps hold what that camera
   sees: a stale shadow is worse than a repeated pass. `render.stats` reports `shadow_passes`,
-  four in a frame that redraws and none in one that does not.
-- **The seams are ramps.** `RenderSettings::shadow_blend` (0.1 by default, 0 cuts, at most 0.9) is
-  the share of a cascade's own range over which it fades into the next one: `cascade_of` returns
+  one for each cascade in a frame that redraws and none in one that does not.
+- **The seams are ramps.** `DirectionalLight::shadow_blend` (0.1 by default, 0 cuts, at most 0.9)
+  is the share of a cascade's own range over which it fades into the next one: `cascade_of` returns
   the cascade and how far into its band the point sits, and `light_visibility` mixes the two
   cascades by that weight. The width is a share of the range rather than meters, so it scales with
-  `shadow_distance` and needs no per-cascade arithmetic. It rides in `scene_shadow.y`, and it is a
-  `RenderSettings` field because the `PostFxSettings` mask is out of bits. Where both cascades
+  `shadow_distance` and needs no per-cascade arithmetic. It rides in `scene_shadow.y`. Where both cascades
   hold the same casters and the filter hides the density difference the fade changes no pixel; it
   shows along a shadow edge inside a band, where the coarser cascade is twice as soft.
 - **Lighting.** A third lighting variant (`lighting_scene_shadowed`) binds all four maps after the
   post-FX block. `cascade_of` picks the cascade by the pixel's distance from the eye, and the
-  first directional light is scaled by the share of a 4 x 4 texel filter whose casters are not in
+  sun is scaled by the share of a 4 x 4 texel filter whose casters are not in
   front of the receiver. A point its own cascade's map does not hold is answered by the next
   cascade that holds it, and is lit only when none does; where no caster wrote depth it is lit.
   The bias is automatic: the receiver is moved 1.5 texels along its normal, and two texels of
@@ -742,14 +776,16 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   cascade's 3.8 mm texel a slab 3 cm thick shadows the floor beside it, which 5 cm of constant
   bias would remove whole.
 - **Where shadows end.** `light_visibility` mixes the sun's shadow towards lit over the last
-  tenth of `shadow_distance`, by the point's distance from the eye, and tests nothing past it.
+  `shadow_fade` of `shadow_distance` (a tenth by default; 0 ends it without a ramp), by the
+  point's distance from the eye, and tests nothing past it.
   The last cascade's map reaches further than the range it is fitted to — its sphere holds the
   whole view out to the range, and the map is the square around that sphere — so it is the range
   and not the map's edge that ends the shadows. A scene shadow takes precedence over the overlay's own map; the
   overlay keeps its map only for frames that ask for both, in which case its casters' shadows are
   not drawn.
-- **The spot light's shadow.** The first spot light in the light list casts one, under the same
-  `shadow_strength` and `shadow_bias`; it needs no sun. `spot_shadow` (and `spot_shadow_2` with
+- **The spot light's shadow.** One spot casts a shadow in a frame: the brightest spot that casts
+  one, of two as bright the one with the lower entity id, with its own `shadow_strength` and
+  `shadow_bias`, so a sun and a spot can differ in both in one frame; it needs no sun. `spot_shadow` (and `spot_shadow_2` with
   occlusion culling) draws the frame's visible triangle list into a transient 1024² map through a
   perspective whose field of view is the cone, never wider than 160°, and whose far plane is the
   light's range (`shadow_spot_vs`). A texel's width grows with the tangent of half that view, so a
@@ -760,7 +796,7 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   where a perspective depth is not, so the lookup compares one number: it projects the receiver
   through the same perspective, divides as the rasteriser did, and applies the cascades' 4 x 4
   filter. Only the light the map was drawn for is darkened by it (`spot_shadow_light` in the view
-  uniform names it); every other light arrives whole. The map is drawn every frame.
+  uniform names it, and `spot_shadow` carries that light's strength and bias); every other light arrives whole. The map is drawn every frame.
 - **Not here.** Casters are the camera's visible triangle list, so what the camera cannot see
   casts nothing: geometry outside the view frustum, clusters that face away from the eye, objects
   hidden behind others, and dynamic meshes, which are not in that list. **A blended surface
@@ -771,12 +807,17 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   shadow thinned by the surface's alpha is not built. A cutout casts, and the
   shadow passes read no material, so it casts the shadow of its whole triangles, cut-out parts
   included; its triangles are a range of their own in the visible triangle list, which a stage
-  that samples the cutout can draw. Only the first spot light casts a shadow, point lights
-  cast none, and directional lights after the first are not shadowed.
-- **Cost and tests.** Shadows off (the default) add no pass, no texture and keep the plain lighting
-  pipeline. Null backend: four depth passes only while on (eight with occlusion culling), in the
-  order raster, shadow, lighting, and none after turning it off; the maps are held only while the
-  shadows are on, and new ones enter their first frame undefined. CPU: the fitted map is finite under an infinite reverse projection,
+  that samples the cutout can draw. One spot casts a shadow, point lights cast
+  none, and a directional light that is not the sun casts none.
+- **Cost and tests.** A frame in which no light casts adds no pass, no texture and keeps the plain
+  lighting pipeline. Null backend: four depth passes only while the sun casts (eight with occlusion
+  culling), in the order raster, shadow, lighting, and none once `cast_shadows` is off; the maps
+  are held only while the sun casts, and new ones enter their first frame undefined; a view into a
+  48 x 24 texture holds 128² maps beside the main view's 2048², both follow a smaller
+  `shadow_map_size`, and `shadow_cascades` is how many maps a view holds and how many passes it
+  draws; the sky is prefiltered again when another light becomes the sun. CPU: the sun is the
+  brightest directional light that casts, in whatever order the lights arrive, and the lower
+  entity id of two as bright; the shadowing spot is chosen the same way. CPU: the fitted map is finite under an infinite reverse projection,
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
   GPU (three backends with `--features vulkan`): a near ball darkens 225 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
@@ -812,7 +853,12 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   still scene stops redrawing its cascades, also while the frame is jittered, and a caster that
   moves takes its shadow with it; a shadow edge inside a fade band differs between a fade of 0
   and one of a half; a spot light casts a shadow with and without a sun and away from the middle
-  of its cone, and its shadow does not darken a point light.
+  of its cone, and its shadow does not darken a point light. A sun and a spot with no shadow
+  field touched each cast a shadow, apart from one another, and neither does with `cast_shadows`
+  off, which shades as a strength of 0 does; with one of the two at half strength its shadow
+  reads between none and all while the other light's keeps its own. The pair is shadowed alike
+  with one, two, three and four cascades, and the cascades view shows none past the last. Of two
+  suns the brighter one that casts is the one whose shadow is drawn, whichever was spawned first.
 
 ## Motion vectors
 
@@ -1108,8 +1154,8 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   post-process block. It runs a loop over the lights with the rule the lighting pass shades a point or spot light by
   (`local_light`, see "Lights") and the same `shade` call, over every light rather than a light
   cluster's list. So a lamp in front of a
-  window shows through it. The first directional light's direction and colour ride in the view
-  uniform; directional lights after the first are shaded in the loop, unshadowed as they are on
+  window shows through it. The sun's direction and colour ride in the view
+  uniform; the other directional lights are shaded in the loop, unshadowed as they are on
   an opaque surface, and the spot light's shadow does not
   reach this pass.
   **The sun's shadow reaches it.** The four cascade maps are sampled depth textures rather than
@@ -1214,10 +1260,10 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 
 - **API (Registry data since R11-34).** A `LineSet { depth_test, cast_shadow }` entity draws every frame until it changes or is despawned, from four blobs (all little-endian, any of them may be missing or empty): `luna-renderer::lines` vertex pairs and `luna-renderer::triangles` vertex triples (16 bytes per vertex: `f32` x, y, z, then sRGB RGBA8; counter clockwise is the front, both sides are drawn), `luna-renderer::text` records (`f32` x, y, z of the lower left corner, RGBA8, `f32` height, `u32` byte length, the UTF-8 bytes padded to 4; camera facing, characters outside printable ASCII show as `?`) and `luna-renderer::batch_draws` (80 bytes each: `u64` bits of a `DebugBatch` entity, 16 `f32` of a column-major `world_from_local`, RGBA8 multiplied into the vertex colors, `u32` flags: cull in bits 0 and 1 as none, back, front, wireframe in bit 2). `depth_test` hides the set's items behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow and draws no lines. A `DebugBatch` entity keeps triangles in local space: blobs `luna-renderer::batch_vertices` (vertices as in `lines`) and `luna-renderer::batch_indices` (`u32`, three per triangle; a batch with an index past its vertices is not drawn); despawning it frees it, and a draw of a missing batch draws nothing. Agents draw with `ecs.spawn` (tested: a line set spawned with a `lines` blob draws until `ecs.despawn`). In Rust, `DebugDraw` builds geometry with `line(from, to, color, depth_test)`, `triangle`, `triangle_casting_shadow`, `text`, `text_depth_tested`, `draw_batch(batch, world_from_local, color, DebugCull::{Back, Front, None}, wireframe, depth_test)` and `draw_batch_casting_shadow`, and `write(registry, &mut sets)` writes it into line set entities, one per (depth test, cast shadow) mode in use, reusing the entities of `sets` and despawning those left over; `spawn_debug_batch(registry, &vertices, &indices)` spawns a batch (out-of-range indices panic). Colors are sRGB RGBA8, alpha blended; a batch draw's color multiplies its vertex colors. The renderer reads every line set each frame in entity order and merges them per depth mode, so the draw count follows the modes in use, not the number of sets.
 - **Pass.** One render pass `debug_draw` after `tonemap` and antialiasing and before `upscale`: `color_attachment(Load)` on the tonemapped image at the frame's own size, which is the output itself in a frame with no scale-up, and the frame's scene `depth` as a read-only depth attachment, so the two attachments are always the same size. Depth-tested items compare reverse-Z `GreaterEqual`, the others `Always`; nothing writes depth. One shader (`debug_vs`, `debug_line_fs`, `debug_triangle_fs`) pulls vertices from storage buffers, written once in portable form, so the bindless variant comes from the same text and the pass binds through `Binder` like every other pass (one `SetBindGroup` for group 0, one slot table). It reads four buffers, all of existing global array types: batch vertices (`array<vec4u>`: position bits and color), batch indices (`array<u32>`: triangles, then the edges of each triangle for wireframe draws, made at `create_batch`), draw items (`array<vec4u>`, five per draw: the model matrix bits and `(color, first index or none, first vertex, unlit)`) and immediate vertices (`array<vec4u>`, already in world space). Each draw is one `Draw` with `first_instance` = its item: immediate lines and immediate triangles one draw per depth mode, text one draw per depth mode, each batch draw one draw. Triangles are shaded flat by `|cos|` of their face normal (from screen-space derivatives) and the view direction (`0.45 + 0.55 |cos|`); lines and text are unlit. The 8 pipelines (lines, and triangles per cull mode, each with and without depth test), the 2 shadow pipelines and the shadowed lighting pipeline are made on the first frame that draws something. Text is CPU-made: each lit pixel of a built-in 5 x 7 font (printable ASCII, other characters show as `?`) becomes a quad `height / 7` square in the plane of the camera's right and up axes, glyphs 6 cells apart.
-- **Shadows.** The overlay brings the smallest shadow map that is correct for its own casters (the scene has its own, see "Directional shadows"): when something casts a shadow and a `DirectionalLight` exists, a depth-only render pass `debug_shadow` (right before `lighting`) draws the shadow casters into a transient 2048² `Depth32Float` map with an orthographic view along the first directional light, fitted to the casters' bounds (immediate triangles, the transformed local bounds of batch draws). It uses the overlay's buffers and items with a second vertex entry (`debug_shadow_vs`) and two depth-only pipelines (triangles, lines), so it is portable and bindless like the overlay pass. `lighting` then runs a second variant of the lighting shader (`lighting_shadowed`, made with the overlay's pipelines) that binds the map and scales the first directional light by the share of 4 x 4 texels (a 3 x 3 filter with bilinear edges) whose casters are not in front of the receiver; outside the map, or where no caster wrote depth, it is lit. The view uniform carries `shadow_from_world` and a depth bias of 3 cm plus a receiver offset of 1.5 texels along its normal, so a debug shape drawn over its own mesh does not shadow it. The plain lighting variant multiplies by 1.0, so frames without shadow casters are bit-identical to before. Shadows fall on the lit scene only, not on overlay items (they are drawn after tonemapping, unlit).
+- **Shadows.** The overlay brings the smallest shadow map that is correct for its own casters (the scene has its own, see "Directional shadows"), and that map is read only in a frame without the scene's cascades: the cascades take precedence, so under a sun that casts a shadow, which a sun does unless its `cast_shadows` is off or its `shadow_strength` is 0, an overlay caster casts no shadow. When something casts a shadow and a `DirectionalLight` exists, a depth-only render pass `debug_shadow` (right before `lighting`) draws the shadow casters into a transient 2048² `Depth32Float` map with an orthographic view along the sun, fitted to the casters' bounds (immediate triangles, the transformed local bounds of batch draws). It uses the overlay's buffers and items with a second vertex entry (`debug_shadow_vs`) and two depth-only pipelines (triangles, lines), so it is portable and bindless like the overlay pass. `lighting` then runs a second variant of the lighting shader (`lighting_shadowed`, made with the overlay's pipelines) that binds the map and scales the sun by the share of 4 x 4 texels (a 3 x 3 filter with bilinear edges) whose casters are not in front of the receiver; outside the map, or where no caster wrote depth, it is lit. The view uniform carries `shadow_from_world` and a depth bias of 3 cm plus a receiver offset of 1.5 texels along its normal, so a debug shape drawn over its own mesh does not shadow it. The plain lighting variant multiplies by 1.0, so frames without shadow casters are bit-identical to before. Shadows fall on the lit scene only, not on overlay items (they are drawn after tonemapping, unlit).
 - **Cost (R5.3).** No line sets, or only empty ones, add nothing: no pass, no upload, no pipelines; the frame records the same commands as without the overlay (tested on the null backend). Overlay items that cast no shadow add no shadow pass and keep the plain lighting pipeline. When something is drawn, CPU work and commands follow what is drawn (it is a debug tool): every set's blobs are read and uploaded each frame. Batch pools follow the change logs of `DebugBatch` and its two blobs and are append-only: a new or changed batch is written after the others (only its bytes), a despawned one is only forgotten, and the pools are written again, compacted, only when new batches do not fit (the pool buffer doubles) or freed batches take more than half of either pool.
 - **Tests.** CPU: geometry written into line sets reads back the same with one set per mode, writing less reuses the first set and despawns the rest, wireframe edge lists, out-of-range indices rejected by `spawn_debug_batch` and a batch entity with them not loaded, text quads (2 triangles per lit pixel, `I` has 11, placement of `|` from the lower left corner, the second glyph 6 cells over, unknown characters as `?`). Null backend: an empty line set leaves the pass list and command count unchanged; a line, text and a batch draw add `debug_draw` after `tonemap` every frame until their sets are despawned, then the frame is back to the plain command count and the batch is kept; a line set spawned with `ecs.spawn` draws until `ecs.despawn`. GPU (96 px, wgpu, wgpu with binding arrays, Vulkan, each portable and bindless; B580 and lavapipe; no Vulkan validation errors): a depth-tested blue triangle in front of the lit sphere covers the center (`[0, 0, 255]`); a green quad behind the sphere leaves the sphere's pixels unchanged but shows beside it, and shows over it without depth test; a triangle batch moved to x = 1 is green at its centroid and leaves the left half of the image sky, drawn as wireframe its centroid is sky and it covers 46 instead of 128 pixels; a 2 m line covers 32 pixels and the text `LUNA` 0.4 m tall 52 pixels; depth-tested text behind the sphere is hidden while the same text otherwise shows; batches made and destroyed over three frames (an append, then a compaction) each draw their own vertex colors; a debug wall casting a shadow between a side light and the sphere leaves only ambient light on the lit side (203 → 35 gray), while the same wall not casting leaves every pixel outside it unchanged, on the portable and bindless paths. Null backend: shadow casters add `debug_shadow` right before `lighting` while they are written, not without casters or without a directional light; spawning a batch uploads only its 84 bytes and despawning one uploads nothing.
-- Not done: line width (always 1 pixel), shadows on overlay items and from more than the first directional light, sorting of transparent items.
+- Not done: line width (always 1 pixel), shadows on overlay items and from a light other than the sun, an overlay caster's shadow in a frame that draws the scene's cascades, sorting of transparent items.
 
 ## Render slots
 

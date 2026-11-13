@@ -68,3 +68,5 @@ Amended 2026-11-12. The record was written for two cascades and half the range; 
 - Casters standing between a cascade's box and the sun are flattened onto the front of the box instead of being clipped away.
 - The maps are kept between frames and redrawn only when geometry or the view block changed, with the temporal jitter left out of that comparison; a view holds them only while its shadows are on.
 - `shadow_distance` is never taken as less than 0.8 m.
+
+Superseded in part by ADR 0036. The cascade count is `RenderSettings::shadow_cascades`, from one to four with four the default, each cascade still ending at half of where the next one ends; `shadow_distance` and `shadow_blend` are fields of the directional light, with the rest of a shadow's settings; and the maps' size is `RenderSettings::shadow_map_size`, smaller for a view drawn into a small texture. The split by halving, the fit, the choice of a cascade by distance from the eye and one entry point per cascade stand.
