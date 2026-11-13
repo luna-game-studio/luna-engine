@@ -1245,6 +1245,8 @@ struct ForwardOut {
     @location(7) @interpolate(flat) base_color_tex: u32,
     // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
     @location(8) @interpolate(flat) extra_tex: vec3u,
+    // The surface's normal in the world, from the vertices' own.
+    @location(9) normal: vec3f,
 }
 
 @vertex
@@ -1266,6 +1268,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             vec2f(0.0),
             NO_TEXTURE,
             vec3u(NO_TEXTURE, NO_TEXTURE, NO_TEXTURE),
+            vec3f(0.0),
         );
     }
     let m = inst.world_from_local;
@@ -1273,8 +1276,8 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
         k = 3u - k;
     }
-    let local = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
-    let world = m * vec4f(local, 1.0);
+    let vert = corner(clusters[v.y], id & 127u, k);
+    let world = m * vec4f(vertex_position(vert, meshes[inst.mesh]), 1.0);
     return ForwardOut(
         view.clip_from_world * world,
         material.base_color,
@@ -1287,13 +1290,14 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         // The low byte is the mode.
         min(material.translucency & 0xffu, 2u),
         material.distortion,
-        vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
+        vertex_uv(vert, meshes[inst.mesh]),
         material.base_color_tex,
         vec3u(
             material.metal_rough_tex,
             material.emissive_tex,
             material.normal_tex,
         ),
+        (inst.normal_from_local * vec4f(unpack_normal(vert.normal_oct), 0.0)).xyz,
     );
 }
 
@@ -1317,7 +1321,7 @@ fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -
 }
 
 @fragment
-fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
+fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // The base-colour image, rgb and alpha together: a see-through surface with art on it varies
     // across itself instead of blending one flat colour. The derivatives are the screen-space ones
     // of the coordinates, which is what a forward draw can know.
@@ -1340,11 +1344,11 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     }
     // Towards the eye: the BRDF's specular takes the view direction with the surface's own facing.
     let v_dir = normalize(view.eye.xyz - in.world);
-    // The face normal from the screen-space derivatives of the position: a forward draw has no
-    // G-buffer to read a smooth normal from, and a flat one is what the geometry is.
-    var n = normalize(cross(dpdx(in.world), dpdy(in.world)));
-    // Derivatives do not know which way the face points; the eye does.
-    if dot(n, v_dir) < 0.0 {
+    // The normal the vertices carry, interpolated across the face as the deferred path
+    // interpolates it, so a curved surface shades as one. The back of a face, where it is drawn,
+    // faces the other way.
+    var n = normalize(in.normal);
+    if !front {
         n = -n;
     }
     // The normal image, in the tangent frame the coordinates imply. The deferred pass builds that

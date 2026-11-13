@@ -8645,7 +8645,9 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
                 Material {
                     // One layer of it covers what the eye sees: the ball's far half is culled.
                     base_color: [0.1, 0.2, 0.9, 0.7],
-                    roughness: 0.2,
+                    // Rough, so the middle of the ball shows its colour and not the sun's
+                    // highlight.
+                    roughness: 0.9,
                     base_color_tex: texture,
                     ..Material::default()
                 },
@@ -8720,6 +8722,68 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
         assert!(
             b[1] > b[0] + 30 && b[1] > b[2] + 30,
             "{backend:?}: the image's green is what it gives off, {b:?} against {a:?}"
+        );
+    }
+}
+
+#[test]
+fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
+    let _gpu = one_at_a_time();
+    const SIZE: u32 = 256;
+    for backend in backends() {
+        // A ball of 192 triangles whose vertices carry the sphere's own normals, lit from the
+        // side. Shaded with those it is a smooth gradient; shaded with each triangle's own facing
+        // it is facets, a step at every edge. The largest step between two neighbouring pixels,
+        // well inside the ball, tells the two apart.
+        let step = |alpha: f32| -> Option<u32> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                builder::build(&builder::cube_sphere(4)),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, alpha],
+                    roughness: 0.8,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                2.5,
+                [-1.0, -0.3, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            // Seven tenths of the silhouette of a unit ball 2.5 m away, in pixels.
+            let rim = (1.0f32 / 2.5).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+            let inside = (0.7 * rim) as i32;
+            let middle = (SIZE / 2) as i32;
+            let at =
+                |x: i32, y: i32| luminance(image.pixel((middle + x) as u32, (middle + y) as u32));
+            let mut largest = 0;
+            for y in -inside..=inside {
+                for x in -inside..inside {
+                    if x * x + y * y <= inside * inside
+                        && (x + 1) * (x + 1) + y * y <= inside * inside
+                    {
+                        largest = largest.max(at(x, y).abs_diff(at(x + 1, y)));
+                    }
+                }
+            }
+            Some(largest)
+        };
+        let (Some(opaque), Some(see_through)) = (step(1.0), step(0.95)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the largest step between neighbours is {opaque} on the opaque ball and \
+             {see_through} on the see-through one"
+        );
+        assert!(
+            see_through <= opaque + 10,
+            "{backend:?}: the see-through ball has edges the opaque one does not, a step of \
+             {see_through} against {opaque}"
         );
     }
 }
