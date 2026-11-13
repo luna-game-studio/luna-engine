@@ -2619,7 +2619,11 @@ fn fog_fills_the_distance_with_its_colour() {
             with.pixel(corner.0, corner.1),
         );
         println!("{backend:?}: sphere {s0:?} -> {s1:?}, sky {k0:?} -> {k1:?}");
-        assert_ne!(s0, s1, "{backend:?}: fog mixes into the geometry");
+        // The fog is nearly white and the sphere red: its green and blue rise towards the fog's.
+        assert!(
+            s1[1] > s0[1] + 10 && s1[2] > s0[2] + 10,
+            "{backend:?}: fog mixes its colour into the geometry, {s0:?} -> {s1:?}"
+        );
         assert_eq!(k0, k1, "{backend:?}: the sky keeps its own colour");
     }
 }
@@ -3900,6 +3904,10 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
             "{backend:?}: the smear softens the edges along its travel, {sharp_x} against {smear_x}"
         );
         assert_eq!(
+            smear_y, sharp_y,
+            "{backend:?}: the edges across its travel stay as hard, {sharp_y} against {smear_y}"
+        );
+        assert_eq!(
             sharp.pixel(2, 2),
             smear.pixel(2, 2),
             "{backend:?}: the sky did not move"
@@ -3961,9 +3969,10 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
                 .get_mut::<Transform>(instances[0])
                 .unwrap()
                 .translation = [-0.6, 0.0, 0.0];
-            for _ in 0..6 {
-                app.update();
-            }
+            // The very next frame: the history still holds the ball where it was, and only the
+            // clamp to this frame's neighbourhood keeps it out. Frames later it would have
+            // faded whatever the resolve did.
+            app.update();
             frame(&mut app)
         };
         let (moved_plain, moved_aa) = (moved(0), moved(2));
@@ -4223,7 +4232,26 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
             shiny.pixel(rx, ry),
             "{backend:?}: the red ball is not a reflector"
         );
-        let _ = (gained_blue, changed);
+        // The rest of what changed is the sky showing in the mirror, and all of it is on the
+        // shiny ball.
+        assert!(
+            gained_blue > 400,
+            "{backend:?}: the mirror shows the sky, {gained_blue} pixels"
+        );
+        let (bx, by) = pixel_from(
+            Vec3::new(0.0, 0.0, 3.0),
+            glam::Quat::IDENTITY,
+            Vec3::new(-0.7, 0.0, 0.0),
+        );
+        let stray = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| shiny.pixel(x, y) != plain.pixel(x, y))
+            .filter(|&(x, y)| x.abs_diff(bx).pow(2) + y.abs_diff(by).pow(2) > 19 * 19)
+            .count();
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: {stray} of the {changed} pixels that changed are off the shiny ball"
+        );
         // The sky is not a reflector.
         assert_eq!(
             plain.pixel(2, 2),
