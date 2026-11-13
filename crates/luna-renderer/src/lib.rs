@@ -804,6 +804,7 @@ impl Renderer {
             "uploaded_instances": s.uploaded_instances,
             "shadow_passes": s.shadow_passes,
             "shadow_maps": s.shadow_maps,
+            "history_images": s.history_images,
             "light_entries": s.light_entries,
             "light_entries_flat": s.light_entries_flat,
             "light_entries_tiles": s.light_entries_tiles,

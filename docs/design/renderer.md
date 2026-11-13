@@ -124,7 +124,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -534,9 +534,10 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   velocity buffer gives, and blends with a weight that falls to zero as that motion grows past six
   pixels: a reflection that swept across is not the last frame's. Two history images take turns, so
   the resolve never reads what it writes. A surface that came in from outside the frame has no
-  history there and keeps what this frame found. A camera cut, a resize, or a frame drawn without
-  the resolve empties the history, and the weight kept is forced to 0 until a frame has written
-  one.
+  history there and keeps what this frame found. A camera cut or a resize empties the history, and
+  the weight kept is forced to 0 until a frame has written one. A frame drawn without the resolve
+  releases the two images, as the cascade maps are released: `render.stats` counts what the views
+  hold in `history_images`.
 - **What it marches.** It rebuilds the world position from the depth buffer, takes the normal from
   the G-buffer, reflects the view ray and walks it in world space in 24 even steps up to
   `reflection_distance`, comparing each step with the depth buffer's surface at its place on
@@ -771,12 +772,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   to zero at a fifth of it (`motion_trust`: 22 and 216 pixels at 1080 rows, the range Flax rejects
   over), so a pan keeps its history and stays antialiased. A pixel follows the motion of the
   surface nearest the eye in its 3 x 3 neighbourhood, because the ramp along a silhouette lies a
-  pixel outside the surface that makes it. A camera cut, a resize, or a frame drawn without the
-  resolve (another mode, a debug view) empties the history, so the first frame after one resolves
-  to itself. Mode 2 adds no pass after the tonemap. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
+  pixel outside the surface that makes it. A camera cut or a resize empties the history, so the
+  first frame after one resolves to itself, and a frame drawn without the resolve (another mode, a
+  debug view) releases the two images (`history_images` in `render.stats`). Mode 2 adds no pass
+  after the tonemap. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
   jitter delta, which is exactly the difference, so no second pair of matrices is needed.
-- **Motion blur**: `motion_blur` (0 off) smears up to `motion_blur_max` pixels
-  along the velocity with nine weighted taps, after depth of field and before bloom, so a defocused
+- **Motion blur**: `motion_blur` (0 off) smears up to `motion_blur_max` of the frame's height
+  (0.022 by default, 24 pixels at 1080 rows, so the look does not change with the resolution or
+  `render_scale`) along the velocity with nine weighted taps, after depth of field and before bloom, so a defocused
   background smears too. A tap whose surface is closer to the eye than the pixel's own is the
   foreground crossing the smear and is skipped, so a fast camera does not drag the background over
   the ball. A frame with nothing moving is bit-identical.

@@ -1311,6 +1311,28 @@ fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothin
 }
 
 #[test]
+fn the_temporal_histories_are_held_only_while_their_effect_is_on() {
+    let mut app = scene();
+    app.update();
+    let held =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["history_images"].clone();
+    assert_eq!(held(&mut app), 0, "no temporal effect: no history is held");
+    post_fx(&mut app).antialiasing = 2;
+    app.update();
+    assert_eq!(held(&mut app), 2, "the two images the resolve takes turns on");
+    post_fx(&mut app).reflections = 1.0;
+    post_fx(&mut app).reflection_temporal = 0.9;
+    app.update();
+    assert_eq!(held(&mut app), 4, "and the reflection resolve's two");
+    post_fx(&mut app).antialiasing = 0;
+    app.update();
+    assert_eq!(held(&mut app), 2, "antialiasing off: its history is given back");
+    post_fx(&mut app).reflection_temporal = 0.0;
+    app.update();
+    assert_eq!(held(&mut app), 0, "nothing averaged: the reflections' too");
+}
+
+#[test]
 fn the_velocity_pass_runs_only_when_it_is_asked_for() {
     let mut app = scene();
     let without = live_passes(&mut app);

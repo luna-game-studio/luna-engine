@@ -803,9 +803,10 @@ impl ViewState {
                 )
             }
             _ => {
-                // A history nobody resolved into this frame is not the previous frame any more.
-                if let Some(taa) = self.taa.as_mut() {
-                    taa.valid = false;
+                // A history nobody resolves into is not the previous frame any more, and two
+                // images the size of the frame are too much to keep for an effect that is off.
+                if let Some(taa) = self.taa.take() {
+                    taa.destroy(device)?;
                 }
                 (Vec2::ZERO, Vec2::ZERO)
             }
@@ -820,9 +821,9 @@ impl ViewState {
         // Reflections average over frames when asked: the history is what they average.
         if fx.reflections > 0.0 && fx.reflection_temporal > 0.0 {
             self.ensure_reflections(device, (width, height), camera == self.camera)?;
-        } else if let Some(reflections) = self.reflections.as_mut() {
-            // As above: frames went by that this history never saw.
-            reflections.valid = false;
+        } else if let Some(reflections) = self.reflections.take() {
+            // As above: frames would go by that this history never saw.
+            reflections.destroy(device)?;
         }
         let mut hzb = self.ensure_hzb(device, width, height)?;
         // A camera cut leaves nothing for the previous depth to predict.
@@ -2876,6 +2877,9 @@ pub(crate) struct FrameStats {
     pub shadow_passes: u32,
     /// Cascade maps the frame's views hold: four for a view whose shadows are on, none otherwise.
     pub shadow_maps: u32,
+    /// History images the frame's views hold: two for temporal anti-aliasing and two for the
+    /// reflection resolve, each only while its effect is on.
+    pub history_images: u32,
     /// (cluster, light) pairs the light grid holds, and what walking every light at every tile
     /// would have cost. The gap between them is what clustering buys.
     pub light_entries: u32,
@@ -4639,6 +4643,10 @@ impl Gpu {
             shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
             shadow_maps: (self.last_views.iter())
                 .map(|v| v.shadows.map_or(0, |maps| maps.textures.len() as u32))
+                .sum(),
+            history_images: (self.targets.iter().map(|t| &t.1))
+                .chain([&self.main])
+                .map(|v| 2 * (v.taa.is_some() as u32 + v.reflections.is_some() as u32))
                 .sum(),
             light_entries: self.main.light_entries.0,
             light_entries_flat: self.main.light_entries.1,
