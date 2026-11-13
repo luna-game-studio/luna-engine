@@ -77,7 +77,7 @@ struct ViewGpu {
     scene_shadow_c3_from_world: [f32; 16],
     scene_shadow_c3: [f32; 4],
     scene_shadow_split: [f32; 4],
-    output_size: [f32; 4],
+    output: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
     /// The first directional light: xyz the way it travels, w 1 when there is one.
@@ -968,7 +968,7 @@ impl ViewState {
             // z is how strongly the lens flares, w how hard the scale-up sharpens: the two effects
             // that live in the passes after this one. A debug view shows data, which is not
             // sharpened.
-            output_size: [
+            output: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
                 settings.lens_flare.max(0.0),

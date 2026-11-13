@@ -354,13 +354,16 @@ pub enum DebugView {
     Velocity = 5,
     /// What each pixel reflects, before it is added to the image: black means it reflected nothing.
     Reflections = 6,
-    /// Which of the four directional-shadow cascades shades each pixel, red through to white as
-    /// the cascade index rises, and green for the part of a cascade that fades into the next one.
+    /// Which of the four directional-shadow cascades shades each pixel: red rises with the cascade
+    /// index, a quarter for the nearest and full for the fourth, and green is how far the pixel is
+    /// into its cascade's fade into the next one.
     Cascades = 7,
-    /// The scene's depth, brightest nearest the eye and black where nothing was drawn.
+    /// The scene's depth as the fourth root of the near plane over the distance: brightest nearest
+    /// the eye, still grey a hundred meters away, and black where nothing was drawn.
     Depth = 8,
     /// The prefiltered sky: the left half of the frame is its finest mip, the sky itself, and the
-    /// right half its coarsest, the irradiance over pi.
+    /// right half the irradiance over pi the lighting reads from its coarsest, around each
+    /// direction as a normal.
     Sky = 9,
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.

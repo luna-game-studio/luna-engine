@@ -88,7 +88,7 @@ The effect families described below add passes around these eight. A frame with 
 
 ### Debug views
 
-`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, bloom or exposure measurement, the projection is not jittered, and the tonemap applies no grading.
+`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, bloom or exposure measurement, the projection is not jittered, the tonemap applies no grading, nothing is sharpened, and a frame drawn below the target's size is scaled up by the nearest texel instead of the cubic, so no pixel holds a value between two that stands for neither.
 
 | View | Shows |
 |---|---|
@@ -97,9 +97,9 @@ The effect families described below add passes around these eight. A frame with 
 | 3 `clusters`, 4 `lod` | one colour per cluster, one per LOD DAG depth (dynamic meshes show their albedo) |
 | 5 `velocity` | the motion vectors: grey is still, red is motion to the right, green upward ("Motion vectors") |
 | 6 `reflections` | the reflection buffer before it is added to the image ("Reflections") |
-| 7 `cascades` | red is the cascade index over three, green the share of the fade into the next cascade ("Directional shadows") |
-| 8 `depth` | the reverse-Z depth as it is: brightest nearest the eye, black where nothing was drawn |
-| 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame, its coarsest on the right ("Sky, atmosphere and fog") |
+| 7 `cascades` | red is the cascade index plus one over four, so the nearest cascade is a quarter red and the fourth full red; green the share of the fade into the next cascade ("Directional shadows") |
+| 8 `depth` | the fourth root of the reverse-Z depth (the near plane over the distance): white at the near plane, a mid grey a meter away, still grey at a hundred meters, black where nothing was drawn |
+| 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame; on the right the irradiance the lighting reads from its coarsest mip, by the same lookup, around each direction as a normal ("Sky, atmosphere and fog") |
 | 10 `fog` | with fog on, the fog's own radiance at each surface, before it is mixed into the colour |
 | 11 `light complexity` | how many lights reach the pixel, of the ones its light cluster lists, as a ramp from black through red to yellow at eight or more ("Lights") |
 
@@ -310,7 +310,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   the frame's side of the seam. So do the debug overlay and the `overlay` slot's passes: they
   draw into the frame-sized image with the frame's own depth, so an overlay item lands where the
   scene put it at every scale. The scale-up is the last pass before the UI; the view uniform
-  carries `output_size` for it.
+  carries the target's size in `output` for it.
   The filter is Catmull-Rom over four texels on each axis, sixteen loads rather than a sampler, so
   the pass needs no sampler binding and is the same on the bindless path. A bilinear filter leaves
   a ramp where the cubic reconstructs the edge. An output pixel's centre is mapped to the same

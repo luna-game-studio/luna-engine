@@ -6521,6 +6521,43 @@ fn indirect_light_changes_smoothly_across_a_ball() {
 }
 
 #[test]
+fn the_sky_view_shows_the_irradiance_the_lighting_reads_and_not_one_tone_a_face() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun stands to the right, so the sky is brighter that way. The light a surface takes
+        // from the sky turns with its normal, mixing the faces the normal leans towards; one texel
+        // of the nearest face is a single tone across almost all of this view, which looks down
+        // one face.
+        let Some(mut app) = scene(backend, 4.0, [-1.0, 0.0, 0.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.sky_sun = 2.0);
+        set(&mut app, |s| s.debug_view = DebugView::Sky as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // Along the middle row of the right half, which shows the irradiance.
+        let row: Vec<u32> = (SIZE / 2 + 2..SIZE - 4)
+            .map(|x| luminance(image.pixel(x, SIZE / 2)))
+            .collect();
+        let (first, last) = (row[0], row[row.len() - 1]);
+        let steepest = row.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
+        println!(
+            "{backend:?}: the irradiance runs from {first} to {last} across the right half, \
+             {steepest} at its steepest"
+        );
+        assert!(
+            last > first + 10,
+            "{backend:?}: the irradiance does not turn towards the sun: {first} to {last}"
+        );
+        assert!(
+            steepest <= 6,
+            "{backend:?}: and it turns smoothly, not in steps of {steepest}"
+        );
+    }
+}
+
+#[test]
 fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -6536,23 +6573,16 @@ fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
         app.update();
         app.update();
         let frame = frame(&mut app);
-        let spread = |left: u32, right: u32| {
-            let (mut lo, mut hi) = (u32::MAX, 0u32);
-            for y in 2..SIZE - 2 {
-                for x in left..right {
-                    let l = luminance(frame.pixel(x, y));
-                    lo = lo.min(l);
-                    hi = hi.max(l);
-                }
-            }
-            hi - lo
-        };
-        // The debug view puts the fine mip on the left half and the coarse one on the right.
-        let (fine, coarse) = (spread(2, SIZE / 2 - 2), spread(SIZE / 2 + 2, SIZE - 2));
-        println!("{backend:?}: mip 0 spreads {fine}, last mip spreads {coarse}");
+        // The debug view puts the fine mip on the left half and the light read from the coarse one
+        // on the right, so the two sides of the middle of the frame both look at the sun. Mip 0
+        // holds the sun's glow there; the last mip holds the mean of the half of the sky around
+        // it, which is dimmer.
+        let fine = luminance(frame.pixel(SIZE / 2 - 2, SIZE / 2));
+        let coarse = luminance(frame.pixel(SIZE / 2 + 1, SIZE / 2));
+        println!("{backend:?}: towards the sun mip 0 is {fine}, the last mip {coarse}");
         assert!(
-            coarse + 4 < fine,
-            "{backend:?}: the coarse mip is flatter, {coarse} against {fine}"
+            coarse + 8 < fine,
+            "{backend:?}: the coarse mip spreads the glow out, {coarse} against {fine}"
         );
     }
 }
@@ -6764,6 +6794,82 @@ fn sharpening_a_full_size_frame_is_limited_by_the_contrast_around_each_pixel() {
         );
         assert!(moved > 100, "{backend:?}: nothing was sharpened");
         assert_eq!(over, 0, "{backend:?}: the worst is {worst} past its limit");
+    }
+}
+
+#[test]
+fn a_data_view_is_not_sharpened_and_scales_up_without_mixing_its_values() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let clusters = |render_scale: f32, sharpen: f32| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set(&mut app, |s| {
+                s.debug_view = DebugView::Clusters as u32;
+                s.render_scale = render_scale;
+                s.sharpen = sharpen;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(plain), Some(sharpened), Some(half)) =
+            (clusters(1.0, 0.0), clusters(1.0, 2.0), clusters(0.5, 2.0))
+        else {
+            continue;
+        };
+        assert_eq!(
+            differing(&plain, &sharpened),
+            0,
+            "{backend:?}: sharpening changed a view that shows data"
+        );
+        // Drawn at half size, each pixel of the frame is a block of four of the image: a filter
+        // that mixed neighbours would put colours between two clusters' that stand for neither.
+        let mut mixed = 0;
+        for y in (0..SIZE).step_by(2) {
+            for x in (0..SIZE).step_by(2) {
+                let block = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+                mixed += block.iter().any(|&(bx, by)| half.pixel(bx, by) != half.pixel(x, y)) as u32;
+            }
+        }
+        // And the view still shows the ball against the sky.
+        let colours: std::collections::BTreeSet<[u8; 4]> =
+            (0..SIZE * SIZE).map(|i| half.pixel(i % SIZE, i / SIZE)).collect();
+        println!("{backend:?}: {mixed} blocks hold a mixed colour, {} colours in all", colours.len());
+        assert!(colours.len() > 1, "{backend:?}: {colours:?}");
+        assert_eq!(mixed, 0, "{backend:?}: the scale-up mixed cluster colours");
+    }
+}
+
+#[test]
+fn the_depth_view_tells_a_surface_forty_meters_away_from_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball large enough to cover the middle of the frame from forty meters.
+        let Some(mut app) = scene_with(
+            backend,
+            SIZE,
+            sphere_mesh(),
+            Transform {
+                scale: [10.0; 3],
+                ..Transform::IDENTITY
+            },
+            50.0,
+            [0.0, 0.0, -1.0],
+        ) else {
+            continue;
+        };
+        set(&mut app, |s| s.debug_view = DebugView::Depth as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let (ball, sky) = (center(&image), image.pixel(2, 2));
+        println!("{backend:?}: a ball forty meters away {ball:?}, the sky {sky:?}");
+        assert!(sky[0] < 8, "{backend:?}: the sky is black, {sky:?}");
+        // The fourth root of near / distance, 0.05 / 40, is 0.19: a grey of about 120.
+        assert!(
+            (100..=140).contains(&ball[0]),
+            "{backend:?}: the ball stands out from the sky, {ball:?}"
+        );
     }
 }
 
@@ -7142,6 +7248,33 @@ fn the_fade_mixes_in_the_next_cascade_where_the_two_disagree() {
 }
 
 #[test]
+fn the_cascades_view_gives_the_nearest_cascade_a_colour_of_its_own() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 2.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| {
+            fx.shadow_strength = 1.0;
+            fx.shadow_distance = 40.0;
+        });
+        set(&mut app, |s| {
+            s.debug_view = DebugView::Cascades as u32;
+            s.shadow_blend = 0.0;
+        });
+        app.update();
+        app.update();
+        let ball = center(&frame(&mut app));
+        println!("{backend:?}: the ball, a meter off in the first of four cascades, is {ball:?}");
+        // A quarter of full red, which is 137 once encoded, and no green outside a fade.
+        assert!(
+            (127..=147).contains(&ball[0]) && ball[1] == 0 && ball[2] == 0,
+            "{backend:?}: the nearest cascade is a quarter red, {ball:?}"
+        );
+    }
+}
+
+#[test]
 fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -7187,7 +7320,7 @@ fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
         app.update();
         app.update();
         let image = frame(&mut app);
-        // Red is the cascade index over three, so a scene spanning more than one cascade shows more
+        // Red rises with the cascade index, so a scene spanning more than one cascade shows more
         // than one red value. The fade rides in green and is 0 until a blend width is set, so this
         // measures the cascade and not the fade.
         let mut reds = std::collections::BTreeSet::new();

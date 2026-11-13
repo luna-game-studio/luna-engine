@@ -62,9 +62,10 @@ struct View {
     scene_shadow_c3: vec4f,
     // where each cascade ends, in meters from the eye: reaching 0 means the shadows are off
     scene_shadow_split: vec4f,
-    // the size of the image being written, which the scale-up pass divides by; the frame itself is
-    // drawn at `viewport.xy`, so a smaller viewport is what makes that pass necessary
-    output_size: vec4f,
+    // the image being written: its width and height, which the scale-up pass divides by (the frame
+    // itself is drawn at `viewport.xy`, so a smaller viewport is what makes that pass necessary),
+    // then how strongly the lens flares and how hard the scale-up sharpens
+    output: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
     // the first directional light: xyz the way it travels, w 1 when there is one
@@ -1824,9 +1825,12 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     let z = textureLoad(depth, gid.xy, 0);
     if view.counts.z == 8u {
-        // Depth is reverse-Z, so the near plane is 1: shown as it is, the image is brightest where
-        // the geometry is closest and black where nothing was drawn.
-        textureStore(hdr, gid.xy, vec4f(z, z, z, 1.0));
+        // Depth is reverse-Z, the near plane over the distance, which is a few 255ths from a meter
+        // on. Shown as its fourth root, so the image is brightest where the geometry is closest,
+        // a surface a hundred meters away is still a grey apart from the sky, and what was not
+        // drawn is black.
+        let shown = sqrt(sqrt(z));
+        textureStore(hdr, gid.xy, vec4f(shown, shown, shown, 1.0));
         return;
     }
     if z <= 0.0 {
@@ -1853,7 +1857,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // buffers this one leaves behind.
     if view.counts.z == 7u {
         let chosen = cascade_of(position);
-        let red = f32(chosen.index) / 3.0;
+        // A quarter of red a cascade, so the nearest one is not the black of an unlit pixel.
+        let red = f32(chosen.index + 1u) / 4.0;
         textureStore(hdr, gid.xy, vec4f(red, chosen.fade, 0.0, 1.0));
         return;
     }
@@ -2870,13 +2875,17 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(src));
     // The pixel's centre, which is what `frag` already is, in the source's own texel grid, and
     // where it falls inside the span between two texels.
-    let f = frag.xy * size / view.output_size.xy - vec2f(0.5);
+    let f = frag.xy * size / view.output.xy - vec2f(0.5);
     let base = vec2i(floor(f));
     let t = fract(f);
+    // The texel nearest the pixel's centre.
+    let near = vec2i(floor(f + vec2f(0.5)));
     var colour = vec3f(0.0);
-    if all(size == view.output_size.xy) {
-        // A frame drawn at the target's own size is here only to be sharpened: a pixel is its texel.
-        colour = texel(vec2i(frag.xy));
+    if all(size == view.output.xy) || view.counts.z != 0u {
+        // A frame drawn at the target's own size is here only to be sharpened: a pixel is its
+        // texel. A debug view shows data, and takes the nearest texel too: a filter would put a
+        // value between two that stands for neither.
+        colour = texel(near);
     } else {
         let wx = cubic(t.x);
         let wy = cubic(t.y);
@@ -2894,12 +2903,11 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     // a sharpener from ringing, and it is why this is not simply "add the difference". It is the
     // same filter at every render scale, so the image does not change character as the scale
     // crosses one.
-    let amount = view.output_size.w;
+    let amount = view.output.w;
     if amount > 0.0 {
         // The nearest texel and the cross around it. The contrast is the spread of those five, not
         // the distance between the filtered colour and the nearest texel: that is zero for a pixel
         // on a texel's centre, which would then never be sharpened.
-        let near = vec2i(floor(f + vec2f(0.5)));
         let here = texel(near);
         let right = texel(near + vec2i(1, 0));
         let left = texel(near - vec2i(1, 0));
@@ -2987,29 +2995,7 @@ const TONEMAP: &str = r#"
 // What each pixel reflects, for the reflection debug view.
 @group(0) @binding(11) var reflected: texture_2d<f32>;
 // The prefiltered sky, six layers of a mip chain: read with `textureLoad`, so no sampler.
-@group(0) @binding(12) var sky: texture_2d_array<f32>;
-
-// The prefiltered sky in a direction at a mip: the face is the dominant axis and the texel comes
-// from the other two, which is the cube lookup a `D2Array` needs.
-fn sky_texel(direction: vec3f, mip: u32) -> vec3f {
-    let a = abs(direction);
-    var face = 0u;
-    var st = vec2f(0.0);
-    if a.x >= a.y && a.x >= a.z {
-        if direction.x > 0.0 { face = 0u; st = vec2f(-direction.z, -direction.y) / max(a.x, 1e-6); }
-        else { face = 1u; st = vec2f(direction.z, -direction.y) / max(a.x, 1e-6); }
-    } else if a.y >= a.z {
-        if direction.y > 0.0 { face = 2u; st = vec2f(direction.x, direction.z) / max(a.y, 1e-6); }
-        else { face = 3u; st = vec2f(direction.x, -direction.z) / max(a.y, 1e-6); }
-    } else {
-        if direction.z > 0.0 { face = 4u; st = vec2f(direction.x, -direction.y) / max(a.z, 1e-6); }
-        else { face = 5u; st = vec2f(-direction.x, -direction.y) / max(a.z, 1e-6); }
-    }
-    let dims = vec2f(textureDimensions(sky, mip));
-    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
-    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
-    return textureLoad(sky, texel, face, mip).rgb;
-}
+@group(0) @binding(12) var sky_cube: texture_2d_array<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -3129,7 +3115,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     // tinted, larger and weaker than the last. Nothing is drawn while the sun is off the frame or
     // covered -- the sky's pixels are the only ones whose alpha is zero, so the sun's own screen
     // spot says whether it can be seen.
-    let flare = view.output_size.z;
+    let flare = view.output.z;
     if flare > 0.0 && view.counts.z == 0u && view.sun_direction.w > 0.0 {
         let to_sun = -normalize(view.sun_direction.xyz);
         let far = view.eye.xyz + to_sun * 4096.0;
@@ -3156,14 +3142,20 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         }
     }
     // A debug view of the prefiltered sky: the left half is mip 0, the sky itself, and the right
-    // half the last mip, its irradiance. A sky with the sun in frame varies across the left and is
-    // flat across the right, which is what a lobe widening with the mip produces.
+    // half its irradiance, read around each direction as the lighting reads it around a normal. A
+    // sky with the sun in frame varies across the left and turns slowly across the right, which is
+    // what a lobe widening with the mip produces.
     if view.counts.z == 9u {
         let ndc = vec2f(p) / view.viewport.xy * 2.0 - 1.0;
         // Reverse-Z with an infinite far plane: at z 0 the point is at infinity, so the matrix
         // product already is the direction and its w is 0 -- dividing by it collapses every ray.
         let h = view.world_from_clip * vec4f(ndc.x, -ndc.y, 0.0, 1.0);
-        color = sky_texel(normalize(h.xyz), select(0u, SKY_MIPS - 1u, ndc.x > 0.0));
+        let direction = normalize(h.xyz);
+        if ndc.x > 0.0 {
+            color = sky_irradiance(direction);
+        } else {
+            color = sky_radiance(direction, 0u);
+        }
     }
     if view.counts.z == 0u {
         // The eye's adaptation comes before the bloom, which was collected from the adapted
@@ -4542,7 +4534,7 @@ fn light_at(run: vec2u, k: u32) -> u32 {
         .replace("@COUNTS@", &(first + 1).to_string())
 }
 
-const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP];
+const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
