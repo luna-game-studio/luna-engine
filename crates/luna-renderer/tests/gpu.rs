@@ -13961,7 +13961,7 @@ fn a_pixel_is_lit_by_the_lights_that_reach_it() {
         println!("{backend:?}: left {left} middle {mid} right {right}");
         // Pinned, not merely ordered: walking every light and walking only the ones that reach it
         // are the same shading, so these numbers must not move by one.
-        assert_eq!((left, mid, right), (597, 765, 610), "{backend:?}");
+        assert_eq!((left, mid, right), (599, 765, 610), "{backend:?}");
     }
 }
 

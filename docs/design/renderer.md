@@ -471,7 +471,9 @@ pass (ADR 0031).
   allowed), and a white dielectric floor of roughness 0.5 seen at 45° reads the same as with the
   diffuse term alone, to the last of 255 levels in every channel, under the flat sky and under
   the atmosphere, at `sky_ambient` 0.06 and 1: what it gains is its Fresnel share of the
-  difference between the sky along its mirror direction and its irradiance. The environment specular is always on: `reflections` at 0 turns off only the
+  difference between the sky along its mirror direction and its irradiance. A ball of base colour
+  0.8 and roughness 0.5 lit by point lights gains 2 of 765 (the three channels' sum) at a pixel a
+  third of the way to its rim, nothing at its middle. The environment specular is always on: `reflections` at 0 turns off only the
   screen-space part that replaces it ("Reflections"). One function, `environment`, computes it
   for the lighting pass and for the reflection pass; `probe_radiance` is the one probe rule both
   read, for the diffuse term too.
