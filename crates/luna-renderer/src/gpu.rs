@@ -715,6 +715,7 @@ impl ViewState {
         let mut mix = |bits: u32| {
             key = (key ^ u64::from(bits)).wrapping_mul(PRIME);
         };
+        mix(u32::from(listed));
         for f in clip_from_world.to_cols_array() {
             mix(f.to_bits());
         }
@@ -3593,8 +3594,9 @@ pub(crate) struct Gpu {
     pub recent_shadow_counters: Option<GpuCounters>,
     max_clusters: u32,
     max_triangles: u32,
-    /// Whether the views walk only the lights each cluster lists: `RendererConfig::light_grid`.
-    light_grid: bool,
+    /// Whether the views walk only the lights each cluster lists; `Renderer::walk_every_light`
+    /// turns it off for the reference frame the grid is tested against.
+    pub(crate) light_grid: bool,
     /// The debug draw overlay, made on the first frame that draws something.
     debug: Option<DebugGpu>,
     /// What the last frame's overlay drew; `None` when it drew nothing.
@@ -3739,7 +3741,7 @@ impl Gpu {
                 .max_visible_clusters
                 .clamp(1, (1 << 25) - BLENDED_CLUSTERS),
             max_triangles: config.max_visible_triangles.max(1),
-            light_grid: config.light_grid,
+            light_grid: true,
             debug: None,
             last_debug: None,
             strands: None,

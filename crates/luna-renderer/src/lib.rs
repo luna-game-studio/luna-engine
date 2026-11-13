@@ -596,9 +596,6 @@ pub struct RendererConfig {
     /// Use the bindless path when the device has binding arrays; false keeps per-pass bind
     /// groups everywhere.
     pub bindless: bool,
-    /// Walk only the lights each light cluster lists; false walks every light at every pixel, the
-    /// baseline the grid is measured against.
-    pub light_grid: bool,
 }
 
 impl Default for RendererConfig {
@@ -609,7 +606,6 @@ impl Default for RendererConfig {
             max_visible_clusters: 1 << 20,
             max_visible_triangles: 1 << 24,
             bindless: true,
-            light_grid: true,
         }
     }
 }
@@ -823,6 +819,15 @@ impl Renderer {
                 }
                 self.error = Some(e);
             }
+        }
+    }
+
+    /// Every light loop walks every light at every pixel from the next frame on, instead of only
+    /// the lights its cluster lists: the reference frame the light grid is tested against.
+    #[doc(hidden)]
+    pub fn walk_every_light(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.light_grid = false;
         }
     }
 

@@ -505,9 +505,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   in the frame instead, so no light is dropped, and `render.stats` counts those clusters as
   `light_overflow`. shortcut: the clusters past a full list fall back whatever their own count;
   hand out the room by count, or grow the list, when a scene shows it.
-- **The baseline.** `RendererConfig::light_grid` false gives every cluster the fallback: every
-  loop walks every light at every pixel. It draws the same image, which is what the grid is
-  tested against.
+- **The baseline.** A hidden test switch (`Renderer::walk_every_light`) gives every cluster the
+  fallback: every loop walks every light at every pixel. It draws the same image, which is what
+  the grid is tested against.
 - **Reporting.** `render.stats`: `lights`; `light_entries`, the (cluster, light) pairs the main
   view's pixels can walk (a marked cluster counts as every light); `light_entries_flat`, what
   walking every light in every cluster costs; `light_entries_tiles`, the same grid with one depth

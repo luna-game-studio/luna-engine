@@ -17,7 +17,6 @@ fn sized_config(width: u32, height: u32) -> RendererConfig {
         max_visible_clusters: 1024,
         max_visible_triangles: 1 << 16,
         bindless: true,
-        light_grid: true,
     }
 }
 

@@ -33,7 +33,6 @@ fn config() -> RendererConfig {
         max_visible_clusters: 1024,
         max_visible_triangles: 1 << 16,
         bindless: true,
-        light_grid: true,
     }
 }
 

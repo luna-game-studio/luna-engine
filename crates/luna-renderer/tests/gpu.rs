@@ -15032,24 +15032,9 @@ fn among_small_lights(
     light_grid: bool,
     view: DebugView,
 ) -> Option<App> {
-    let mut app = App::new();
-    app.add_module(SceneModule).unwrap();
-    let config = RendererConfig {
-        target: Target::Offscreen {
-            width: size,
-            height: size,
-        },
-        backend,
-        light_grid,
-        ..RendererConfig::default()
-    };
-    match app.add_module(RendererModule::new(config)) {
-        Ok(()) => {}
-        Err(ModuleError::Failed(e)) if e.contains("adapter") => {
-            println!("skipping {backend:?}: {e}");
-            return None;
-        }
-        Err(e) => panic!("{backend:?}: {e}"),
+    let app = new_app(backend, size)?;
+    if !light_grid {
+        renderer(&app, |r| r.walk_every_light());
     }
     let mut app = scene_in(
         app,
