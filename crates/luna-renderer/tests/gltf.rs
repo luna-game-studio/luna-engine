@@ -254,6 +254,44 @@ fn a_spot_on_a_turned_node_points_down_the_nodes_own_axis() {
 }
 
 #[test]
+fn a_gltf_material_treats_alpha_as_its_alpha_mode_says() {
+    let (mut app, root) = app("alpha-modes");
+    // The same half-transparent factor under each mode: only the mode says what the alpha means.
+    let factor = r#""pbrMetallicRoughness":{"baseColorFactor":[1.0,1.0,1.0,0.5]}"#;
+    let gltf = format!(
+        r#"{{"asset":{{"version":"2.0"}},"materials":[
+            {{"name":"solid",{factor}}},
+            {{"name":"leaf","alphaMode":"MASK","alphaCutoff":0.25,{factor}}},
+            {{"name":"fence","alphaMode":"MASK",{factor}}},
+            {{"name":"glass","alphaMode":"BLEND",{factor}}}]}}"#
+    );
+    std::fs::write(root.join("models/modes.gltf"), gltf).unwrap();
+    let asset = entity(&import(&mut app, "models/modes.gltf")["asset"]);
+    let material = |name: &str| {
+        let e = part(&app, asset, &format!("materials/{name}"));
+        *app.registry.get::<Material>(e).unwrap()
+    };
+    // OPAQUE ignores alpha: the surface is whole, and the cutoff no alpha is below keeps it from
+    // being blended by an image that happens to carry some.
+    let solid = material("solid");
+    assert_eq!(solid.base_color[3], 1.0, "an opaque material has no alpha");
+    assert!(
+        solid.alpha_cutoff > 0.0 && solid.alpha_cutoff < 1.0 / 255.0,
+        "an opaque material is never blended and never cut: {}",
+        solid.alpha_cutoff
+    );
+    let leaf = material("leaf");
+    assert_eq!((leaf.base_color[3], leaf.alpha_cutoff), (0.5, 0.25));
+    assert_eq!(
+        material("fence").alpha_cutoff,
+        0.5,
+        "the cutoff glTF defaults to"
+    );
+    let glass = material("glass");
+    assert_eq!((glass.base_color[3], glass.alpha_cutoff), (0.5, 0.0));
+}
+
+#[test]
 fn a_glb_with_embedded_buffers_imports_like_the_gltf() {
     let (mut app, _) = app("glb");
     let gltf = entity(&import(&mut app, "models/ship.gltf")["asset"]);

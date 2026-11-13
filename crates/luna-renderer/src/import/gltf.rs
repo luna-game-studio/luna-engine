@@ -237,8 +237,18 @@ fn build(
     for m in gltf.materials() {
         let Some(index) = m.index() else { continue };
         let pbr = m.pbr_metallic_roughness();
+        let [r, g, b, a] = pbr.base_color_factor();
+        // The mode says what alpha means. OPAQUE: nothing, so the surface is whole -- alpha 1, and
+        // a cutoff too small to drop a fragment, which keeps an image that happens to carry alpha
+        // from blending it. MASK: a cutout at its cutoff. BLEND: blended, which is alpha without a
+        // cutoff.
+        let (alpha, alpha_cutoff) = match m.alpha_mode() {
+            gltf::material::AlphaMode::Opaque => (1.0, 0.001),
+            gltf::material::AlphaMode::Mask => (a, m.alpha_cutoff().unwrap_or(0.5)),
+            gltf::material::AlphaMode::Blend => (a, 0.0),
+        };
         let material = Material {
-            base_color: pbr.base_color_factor(),
+            base_color: [r, g, b, alpha],
             metallic: pbr.metallic_factor(),
             roughness: pbr.roughness_factor(),
             emissive: m.emissive_factor(),
@@ -250,12 +260,7 @@ fn build(
             distortion: 0.0,
             // glTF has no lightmap channel; its occlusion texture is not one.
             lightmap_tex: None,
-            // A cutout is `alphaMode: MASK`, whose cutoff is one number; every other mode draws
-            // every fragment.
-            alpha_cutoff: match m.alpha_mode() {
-                gltf::material::AlphaMode::Mask => m.alpha_cutoff().unwrap_or(0.5),
-                _ => 0.0,
-            },
+            alpha_cutoff,
         };
         let name = unique(m.name(), format!("material_{index}"), &mut taken);
         let g = group(w, asset, "materials", &mut group_at);
