@@ -85,7 +85,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` and `dynamic_motion` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `exposure_measure`, `exposure_adapt`; `dof`; `motion_blur`; `taa`; the bloom chain; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` and `dynamic_motion` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `ao`, `ao_blur`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `behind_copy` and `forward`; the strands; `exposure_measure`, `exposure_adapt`; `dof`; `motion_blur`; `taa`; the bloom chain; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
 
 ### Debug views
 
@@ -632,14 +632,37 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   screen-space part that replaces it ("Reflections"). One function, `environment`, computes it
   for the lighting pass, the forward pass and the reflection pass; `probe_radiance` is the one
   probe rule all three read, for the diffuse term too.
-- **Occlusion.** `ambient_occlusion` (0 off) multiplies both terms: `ssao(position, normal, pixel)`
-  casts 8 golden-angle taps into the hemisphere within `ao_radius`, each starting 8 cm off the
-  surface, projects each to the screen, reconstructs the depth buffer's surface there and counts a
-  tap blocked when that surface is closer to the eye than the sample by more than 4 cm and by less
-  than the radius — something further in front than that is not around this surface, it only
-  shares its part of the screen. It is a function inside the lighting pass, not a pass: it reads
-  the depth texture the pass already binds, so it costs no pass, no texture and no extra pipeline
-  variant; the taps turn per pixel so the estimate does not read as a fixed dot pattern.
+- **Occlusion.** `ambient_occlusion` (0 off) multiplies both terms, in the lighting pass, by the
+  open share it reads from the occlusion target: one channel (`R32Float`) at the frame's size,
+  bound after the light grid's two, which two compute passes write before the lighting, only while
+  occlusion is on (otherwise the binding is a 1 x 1 placeholder the pass does not read). `ao`
+  works from the depth and the G-buffer normal alone: it casts 8 golden-angle taps into the
+  hemisphere around each opaque pixel's surface, each starting 8 cm off the surface, projects each
+  to the screen, reconstructs the depth buffer's surface there and counts a tap blocked when that
+  surface is closer to the eye than the sample by more than 4 cm and by less than the radius —
+  something further in front than that is not around this surface, it only shares its part of the
+  screen. The radius is `ao_radius`, held to a tenth of the frame's height at the surface's
+  distance (from the view's pixels per meter at one meter), so a surface near the eye keeps its
+  taps around itself instead of scattering them over the frame. Where `ao_radius` spans less than
+  2% of the frame's height the strength fades, and under 1% nothing is occluded: the taps resolve
+  nothing there (at a 60° field of view a 1 m radius fades from 43 m to 87 m). Each pixel of a
+  4 x 4 block turns its taps by its own sixteenth of a turn, and `ao_blur` writes each pixel as the
+  mean of the 4 x 4 block around it over the pixels on its own plane (off it by at most 2% of the
+  pixel's distance from the eye), which averages the sixteen turns on a flat surface and keeps the
+  edges. The pattern is the same every frame: the blur removes it, not the temporal resolve, so a
+  frame without TAA is as smooth. On a flat wall partly occluded by a ball, the variance of the
+  light it loses against each pixel's 3 x 3 mean is 4.8 (luminance, three channels of 255; the
+  test's bound is 9), where taps turned per pixel and never filtered gave 477. The tap count is
+  one set per pixel of the frame, however many see-through layers cover it: see-through surfaces
+  take no screen-space occlusion ("Transparency").
+- **Occlusion cost.** At 1920 x 1080, a frame of 28 balls on a floor under the sun (median of
+  300 frames on the build machine), occlusion on costs 0.12 ms on Vulkan (0.740 ms off, 0.858 ms
+  on), 0.15 ms on WebGPU (2.16 / 2.31 ms) and 1.2 ms on WebGPU with binding arrays (27.9 /
+  29.1 ms; that path's frame is slow with or without it). Taps inside the lighting pass, unfiltered,
+  cost 0.06, 0.04 and 0.09 ms in the same frame. The occlusion runs at the frame's size: at half
+  size, with a depth-aware bilinear upsample in the lighting pass, it saves 0.05 ms on Vulkan and
+  nothing measurable on WebGPU, holds the corner tests, and fails the smoothness bound (variance
+  14.0, 21.8 with a nearest-depth upsample).
 - **Lightmaps and emissive are not occluded.** The material resolve writes one emitted radiance
   per pixel: `emissive`, times `emissive_tex` where the material has one, plus `lightmap_tex`
   times the albedo. A lightmap is light baked into an image at the surface's own texture
@@ -1677,18 +1700,15 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   the sun by `light_visibility`, which is the lighting pass's own cascade test. A frame with no
   shadow map binds four 1 x 1 placeholders and the test returns 1, since the split is zero, so one
   pipeline serves both.
-  Ambient occlusion reaches the stage as well, through a copy of the scene depth taken by a transfer
-  pass (`depth_copy`) before the forward pass: a pass may not sample the depth it attaches, so the
-  taps read the copy while the pass still draws against the real one. The copy is bound after the
-  post block, and with occlusion off it is a 1 x 1 placeholder nothing reads.
   Its light from the surroundings is the lighting pass's own `environment_light` ("Indirect
   light"): `indirect` from the prefiltered sky bound after the scene behind, the environment
-  specular, and the probes, bound last (23 on the portable variant, after the atlas at 22; 21 of
-  the bindless slot table, after the atlas at 20), times that occlusion. Two screen-space terms
-  read the opaque scene and stay that scene's: the occlusion is estimated from the opaque depth,
-  in which the see-through surface is not, so near opaque geometry behind it the surface is
-  occluded differently from the same surface opaque; and the screen-space reflection, which
-  marches the opaque depth, does not reach it ("Reflections").
+  specular, and the probes, bound last (22 on the portable variant, after the atlas at 21; 20 of
+  the bindless slot table, after the atlas at 19). Two screen-space terms read the opaque scene
+  and stay that scene's, so a see-through surface takes neither: ambient occlusion, which is
+  found in the opaque depth the surface is not in, so the value behind a pane is the occlusion of
+  what lies behind it and would darken the pane by that; and the screen-space reflection, which
+  marches the opaque depth ("Reflections"). The pass binds no depth to sample: it only attaches
+  the scene's depth to test against.
 - **The material's images.** The fragment stage samples the base-colour image (rgb and alpha
   together, so a see-through surface varies across itself), the metal-roughness image (roughness
   in green and metalness in blue, as the deferred path reads it), the emissive image and the
