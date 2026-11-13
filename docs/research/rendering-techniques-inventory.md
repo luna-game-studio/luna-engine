@@ -77,8 +77,8 @@ which technique shows it.
 
 Rows 8 and 12 ask for nothing the renderer does not do. "Named here as left out" means a line
 under "What is deliberately not taken" that says the family is complete without it; a line that
-says what a technique waits for is not one, so the temporal upscaler (row 13) and the
-colour-grading tables (row 14) are still undecided.
+says what a technique waits for is not one. The temporal upscaler (row 13) and the
+colour-grading tables (row 14) are to be built: #380 and #381.
 
 Not re-read against the sources for this document: Flax's `AtmospherePreCompute` and its lightmap
 texture coordinates, and the Unreal column apart from translucency sorting and reflection captures.
