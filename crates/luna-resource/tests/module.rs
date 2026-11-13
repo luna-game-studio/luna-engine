@@ -86,7 +86,10 @@ fn a_shrunken_budget_is_obeyed_by_the_next_sweep() {
     // Three entries that account for 600 KiB each, used at 0, 1 and 2 ms.
     const ENTRY: u64 = 600 << 10;
     for key in 1..=3 {
-        cache.lock().unwrap().insert(key, Vec::new(), ENTRY, key - 1);
+        cache
+            .lock()
+            .unwrap()
+            .insert(key, Vec::new(), ENTRY, key - 1);
     }
     app.registry
         .get_mut::<ResourceSettings>(singleton)

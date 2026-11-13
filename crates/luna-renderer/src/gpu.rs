@@ -3311,12 +3311,8 @@ impl Gpu {
         } else {
             None
         };
-        self.textures.insert(
-            e,
-            TextureGpu { texture, slot },
-            bytes,
-            now,
-        );
+        self.textures
+            .insert(e, TextureGpu { texture, slot }, bytes, now);
         self.texture_uploads += 1;
         Ok(())
     }
@@ -3326,14 +3322,13 @@ impl Gpu {
         self.texture_refs.remove(&e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
+            && let Some((texture, view)) = res.texture
         {
-            if let Some((texture, view)) = res.texture {
-                self.device.wait_idle()?;
-                self.device.destroy(view)?;
-                self.device.destroy(texture)?;
-                if let Some(t) = self.material_textures.get_mut(res.slot as usize) {
-                    *t = None;
-                }
+            self.device.wait_idle()?;
+            self.device.destroy(view)?;
+            self.device.destroy(texture)?;
+            if let Some(t) = self.material_textures.get_mut(res.slot as usize) {
+                *t = None;
             }
         }
         self.texture_slots.remove(e);
