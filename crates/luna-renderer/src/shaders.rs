@@ -192,8 +192,9 @@ struct Material {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    // 0 unlit, 1 lit by every light and the sky, then padding to the struct's 64-byte size. Three
-    // integers rather than one `vec3u`: a vector aligns to 16, which would push the size to 80.
+    // 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a cutout's
+    // cutoff in 255ths above it. The fields from here on are scalars rather than one `vec3u`: a
+    // vector aligns to 16, which would push the struct's 64 bytes to 80.
     translucency: u32,
     // how far the surface bends what is behind it, as a fraction of the frame
     distortion: f32,
@@ -201,6 +202,12 @@ struct Material {
     lightmap_tex: u32,
     // an image multiplied into the emission, NO_TEXTURE when absent
     emissive_tex: u32,
+}
+
+// Whether the forward pass blends this material: its alpha says see-through and it is no cutout.
+// A cutout keeps or drops each fragment in the raster pass and is never blended.
+fn blended(m: Material) -> bool {
+    return m.base_color.a < 1.0 && (m.translucency >> 8u) == 0u;
 }
 
 // A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
@@ -859,8 +866,8 @@ fn gather_slot(slot: u32, lane: u32) {
         return;
     }
     let inst = instances[v.x];
-    // Opaque geometry is the deferred path's; only what that path discarded comes here.
-    if materials[inst.material].base_color.a >= 1.0 {
+    // Opaque geometry and cutouts are the deferred path's; only what is blended comes here.
+    if !blended(materials[inst.material]) {
         return;
     }
     // The cluster's own sphere, at the eye's depth: a cluster is a small piece of a mesh, so its
@@ -1001,10 +1008,14 @@ fn raster_fs(in: RasterOut) -> @location(0) u32 {
     // stays in this pass and takes its shadows, its occlusion and its reflections. Doing this by
     // blending in the forward pass instead would show the back of a leaf through the front.
     let cutoff = f32(material.translucency >> 8u) / 255.0;
-    if cutoff > 0.0 && material.base_color_tex != NO_TEXTURE {
-        let ddx = dpdx(in.uv);
-        let ddy = dpdy(in.uv);
-        let a = sample_material(material.base_color_tex, in.uv, ddx, ddy).a * material.base_color.a;
+    if cutoff > 0.0 {
+        // The material's own alpha, times its image's where it has one.
+        var a = material.base_color.a;
+        if material.base_color_tex != NO_TEXTURE {
+            let ddx = dpdx(in.uv);
+            let ddy = dpdy(in.uv);
+            a *= sample_material(material.base_color_tex, in.uv, ddx, ddy).a;
+        }
         if a < cutoff {
             discard;
         }
@@ -1177,8 +1188,6 @@ struct ForwardOut {
     @location(7) @interpolate(flat) base_color_tex: u32,
     // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
     @location(8) @interpolate(flat) extra_tex: vec3u,
-    // Below this alpha a fragment is not drawn at all rather than blended: 0 draws everything.
-    @location(9) @interpolate(flat) alpha_cutoff: f32,
 }
 
 @vertex
@@ -1187,8 +1196,8 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     let v = visible[id >> 7u];
     let inst = instances[v.x];
     let material = materials[inst.material];
-    // Opaque geometry is the deferred pass's job: off the clip volume draws nothing.
-    if material.base_color.a >= 1.0 {
+    // Opaque geometry and cutouts are the deferred pass's job: off the clip volume draws nothing.
+    if !blended(material) {
         return ForwardOut(
             vec4f(0.0, 0.0, -2.0, 1.0),
             vec4f(0.0),
@@ -1200,7 +1209,6 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             vec2f(0.0),
             NO_TEXTURE,
             vec3u(NO_TEXTURE, NO_TEXTURE, NO_TEXTURE),
-            0.0,
         );
     }
     let m = inst.world_from_local;
@@ -1219,7 +1227,7 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         // 0 is unlit: a glow, a flame, a stained-glass window that should not take the scene's
         // light. 1 takes it on the side facing the eye, and 2 also lets it through from the far
         // side, which is what a leaf held up to the sun looks like.
-        // The low byte is the mode; the top byte is how strong the cutout is.
+        // The low byte is the mode.
         min(material.translucency & 0xffu, 2u),
         material.distortion,
         vertex_uv(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]),
@@ -1229,7 +1237,6 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
             material.emissive_tex,
             material.normal_tex,
         ),
-        f32(material.translucency >> 8u) / 255.0,
     );
 }
 
@@ -1265,11 +1272,6 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     if in.base_color_tex != NO_TEXTURE {
         let texel = sample_material(in.base_color_tex, in.uv, ddx, ddy);
         base = vec4f(base.rgb * srgb_to_linear(texel.rgb), base.a * texel.a);
-    }
-    // A cutout keeps its fragments or drops them; it does not blend. It has to be the last thing
-    // before shading, since everything after this point is work on a fragment that survives.
-    if base.a < in.alpha_cutoff {
-        discard;
     }
     if in.extra_tex.x != NO_TEXTURE {
         // glTF channels: roughness in green, metalness in blue. `metal_rough` is in that order.

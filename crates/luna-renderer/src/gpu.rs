@@ -117,7 +117,8 @@ struct MaterialGpu {
     base_color_tex: u32,
     normal_tex: u32,
     metal_rough_tex: u32,
-    /// 0 unlit, 1 lit by every light and the sky.
+    /// 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a
+    /// cutout's cutoff in 255ths above it.
     translucency: u32,
     /// How far the surface bends what is behind it; the shader's struct pads to 64 bytes.
     distortion: f32,

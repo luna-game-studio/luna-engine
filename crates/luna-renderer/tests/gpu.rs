@@ -7615,7 +7615,152 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
                 blended[0] > cut[0] + 10,
                 "{backend:?}: a blended surface is in no G-buffer, {blended:?} against {cut:?}"
             );
-        }
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.9, 0.2, 0.2, 1.0],
+                    roughness: 0.6,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let material = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, alpha],
+                roughness: 0.4,
+                base_color_tex: Some(texture),
+                alpha_cutoff: 0.5,
+                translucency: 0,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.6, 1.6, 1.6],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut whole), Some(mut faint)) = (build(1.0), build(0.9)) else {
+            continue;
+        };
+        let (a, b) = (frame(&mut whole), frame(&mut faint));
+        println!(
+            "{backend:?}: a cutout with alpha 1 reads {:?}, with alpha 0.9 {:?}",
+            center(&a),
+            center(&b)
+        );
+        assert!(
+            a.rgba == b.rgba,
+            "{backend:?}: a cutout that keeps its fragments draws them once, {:?} against {:?}",
+            center(&a),
+            center(&b)
+        );
+    }
+}
+
+#[test]
+fn a_cutout_without_an_image_is_kept_or_dropped_whole() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // With no image the material's own alpha is the only alpha there is: at or above the
+        // cutoff the whole surface is kept and is part of the deferred frame, below it the whole
+        // surface is gone. Neither is blended.
+        let build = |alpha: f32, cutoff: f32, view: DebugView| -> Option<Image> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.2, 0.2, 0.2, alpha],
+                    alpha_cutoff: cutoff,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.debug_view = view as u32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(kept), Some(dropped), Some(dropped_lit), Some(nothing_lit)) = (
+            build(0.6, 0.5, DebugView::Albedo),
+            build(0.4, 0.5, DebugView::Albedo),
+            build(0.4, 0.5, DebugView::Lit),
+            // No cutoff and no alpha: blended with nothing of its own, which is an empty frame.
+            build(0.0, 0.0, DebugView::Lit),
+        ) else {
+            continue;
+        };
+        let (kept, dropped) = (center(&kept), center(&dropped));
+        println!("{backend:?}: albedo view of a cutout kept {kept:?}, of one dropped {dropped:?}");
+        // The albedo view shows the sky where no surface claimed the texel.
+        assert!(
+            i32::from(dropped[0]) > i32::from(kept[0]) + 40,
+            "{backend:?}: alpha above the cutoff writes its albedo and alpha below it does not, \
+             {kept:?} against {dropped:?}"
+        );
+        assert!(
+            dropped_lit.rgba == nothing_lit.rgba,
+            "{backend:?}: a cutout below its cutoff is not drawn at all, {:?} against {:?}",
+            center(&dropped_lit),
+            center(&nothing_lit)
+        );
+    }
+}
+
+#[test]
+fn a_cutoff_below_every_alpha_draws_the_surface_whole_whatever_its_image_holds() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An image with no alpha at all, under a cutoff smaller than one step of the eight bits a
+        // cutoff is kept in: nothing is cut out, and a cutout is never blended. This is how a
+        // material says its image's alpha means nothing.
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let texture = spawn_texture(
+            &mut app.registry,
+            8,
+            8,
+            vec![[200u8, 200, 200, 0]; 8 * 8].concat(),
+        );
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [1.0, 1.0, 1.0, 1.0],
+                base_color_tex: Some(texture),
+                alpha_cutoff: 0.001,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let whole = center(&frame(&mut app));
+        println!("{backend:?}: albedo view of an image with no alpha that is not cut {whole:?}");
+        assert!(
+            (i32::from(whole[0]) - 200).abs() < 20,
+            "{backend:?}: the surface writes its albedo, {whole:?}"
+        );
     }
 }
 
