@@ -2444,8 +2444,8 @@ struct Probe {
 @group(0) @binding(9) var<storage, read> probes: array<Probe>;
 
 const SSR_STEPS: u32 = 24u;
-// A ray has crossed a surface once it is this far behind it, in world units.
-const SSR_THICKNESS: f32 = 0.6;
+// How many times the stretch between two steps is halved once the ray has gone behind something.
+const SSR_REFINEMENTS: u32 = 5u;
 
 // A cheap integer hash: the pixel and the frame number seed this sample's direction, so successive
 // frames explore different parts of the lobe and their average is the reflection.
@@ -2492,6 +2492,33 @@ fn screen_uv(p: vec3f) -> vec2f {
     return vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
 }
 
+// Where a point of the ray stands against what the depth buffer holds at its place on screen.
+struct Against {
+    uv: vec2f,
+    // The depth buffer's surface there, in the world.
+    surface: vec3f,
+    // How far past that surface the point is along the eye's own ray through it, in meters:
+    // negative in front of it.
+    behind: f32,
+    // 0 off the screen, 1 the sky, 2 a surface.
+    kind: u32,
+}
+
+fn against(p: vec3f) -> Against {
+    var a = Against(screen_uv(p), vec3f(0.0), 0.0, 0u);
+    if any(a.uv < vec2f(0.0)) || any(a.uv >= vec2f(1.0)) {
+        return a;
+    }
+    let z = textureLoad(scene_depth, vec2i(a.uv * vec2f(textureDimensions(scene_depth))), 0);
+    a.kind = 1u;
+    if z > 0.0 {
+        a.kind = 2u;
+        a.surface = world_at(a.uv, z);
+        a.behind = length(p - view.eye.xyz) - length(a.surface - view.eye.xyz);
+    }
+    return a;
+}
+
 fn lit_texel(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(lit));
     return textureLoad(lit, clamp(p, vec2i(0), size - vec2i(1)), 0).rgb;
@@ -2508,8 +2535,9 @@ fn fetch_lit(uv: vec2f) -> vec3f {
 }
 
 // Screen-space reflections: march the reflected view ray through the depth buffer and take what it
-// hits. A ray that leaves the screen, or finds nothing within its reach, takes the sky and the
-// probes instead.
+// hits, where it hits it: the step that goes behind a surface is narrowed down to the crossing. A
+// ray that leaves the screen, or finds nothing within its reach, takes the sky and the probes
+// instead.
 @compute @workgroup_size(8, 8)
 fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(scene_depth);
@@ -2547,31 +2575,69 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     var hit = vec3f(0.0);
     var found = false;
     var travelled = 0.0;
-    // Each pixel starts at a different point of the first step, so the step boundaries do not line
-    // up across the screen.
-    let offset = u.x;
+    // What one pixel spans at the surface, in meters. The ray starts that far off the surface:
+    // the depth buffer holds one depth a pixel, so a point nearer the surface than a pixel's span
+    // cannot be told from one behind it.
+    let pixel = length(position - view.eye.xyz) / view.viewport.z;
+    let origin = position + n * pixel;
+    // While frames average, each pixel starts at a different point of the first step every frame,
+    // so what a step is too long to see is found by another frame's. With nothing to average
+    // every pixel takes the same steps: a still reflection then carries no grain, and an object
+    // thinner than a step is stepped over along whole bands of the reflector.
+    var offset = 0.5;
+    if post.lens.w > 0.0 {
+        offset = u.x;
+    }
+    // The last place the ray was in front of what the depth buffer holds, and whether it still is.
+    var before = 0.0;
+    var in_front = true;
     for (var i = 1u; i <= SSR_STEPS; i++) {
         // Even steps in world space: a fixed count covering the whole reach.
         let t = stride * (f32(i) - 1.0 + offset);
-        let sample = position + ray * t;
-        let suv = screen_uv(sample);
-        if any(suv < vec2f(0.0)) || any(suv >= vec2f(1.0)) {
+        let step = against(origin + ray * t);
+        if step.kind == 0u {
             break;
         }
-        let scene_z = textureLoad(scene_depth, vec2i(suv * vec2f(size)), 0);
-        if scene_z <= 0.0 {
+        if step.kind == 1u || step.behind <= 0.0 {
+            before = t;
+            in_front = true;
             continue;
         }
-        let scene = world_at(suv, scene_z);
-        // The depth buffer's surface at that screen place is in front of the ray: it crossed it.
-        // A ray that is suddenly further behind than two steps could have taken it did not cross
-        // that surface, it went behind something nearer the eye, which says nothing about what
-        // the ray meets.
-        let behind = length(sample - view.eye.xyz) - length(scene - view.eye.xyz);
-        if behind > SSR_THICKNESS && behind < SSR_THICKNESS + 2.0 * stride {
-            hit = fetch_lit(suv);
+        // Behind something it was already behind a step ago: it says nothing new.
+        if !in_front {
+            continue;
+        }
+        in_front = false;
+        // The ray went behind something between `before` and here. Halving that stretch finds
+        // where: the last point in front and the first behind, a 32nd of a step apart.
+        var front = before;
+        var back = t;
+        var at = step;
+        for (var r = 0u; r < SSR_REFINEMENTS; r++) {
+            let middle = (front + back) * 0.5;
+            let m = against(origin + ray * middle);
+            if m.kind == 2u && m.behind > 0.0 {
+                back = middle;
+                at = m;
+            } else {
+                front = middle;
+            }
+        }
+        // It crossed that surface if the point behind lies no deeper under the surface's own
+        // plane than the stretch it was narrowed to, give or take a pixel's span there. A point
+        // deeper than that went behind something nearer the eye, which says nothing about what
+        // the ray meets, and the march goes on.
+        let to_surface = at.surface - view.eye.xyz;
+        var facing = normalize(textureLoad(normal_rough, vec2i(at.uv * vec2f(size)), 0).xyz);
+        if dot(facing, to_surface) > 0.0 {
+            facing = -facing;
+        }
+        let under = dot(at.surface - (origin + ray * back), facing);
+        let span = length(to_surface) / view.viewport.z;
+        if under > -span && under < (back - front) + span {
+            hit = fetch_lit(at.uv);
             found = true;
-            travelled = t;
+            travelled = back;
             break;
         }
     }

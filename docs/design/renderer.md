@@ -548,12 +548,21 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
 - **What it marches.** It rebuilds the world position from the depth buffer, takes the normal from
   the G-buffer, reflects the view ray and walks it in world space in 24 even steps up to
   `reflection_distance`, comparing each step with the depth buffer's surface at its place on
-  screen. A step is a hit when the ray is behind that surface by more than 0.6 m and by less than
-  0.6 m plus two steps: further behind than that, it went behind something nearer the eye, which
-  says nothing about what the ray meets. A step that leaves the screen or passes behind the eye
-  ends the march. The first step's offset is the sample's own, so the step boundaries do not line
-  up across the screen. A hit reads the lit image at the step's place, bilinearly; the crossing is
-  not refined between steps.
+  screen. The ray starts one pixel's span off the surface along the normal, because the depth
+  buffer holds one depth a pixel and cannot tell a point nearer the surface than that from one
+  behind it. The first step that finds the ray behind a surface is narrowed down: the stretch
+  since the last step in front is halved five times, which leaves the last point in front and the
+  first behind a 32nd of a step apart (1 cm at the default reach of 8 m). The first point behind
+  is a hit when it lies no deeper under the surface's own plane, taken from the G-buffer normal
+  there, than that stretch plus a pixel's span: the hit is then on the surface to within the last
+  halving. A point deeper than that went behind something nearer the eye, which says nothing
+  about what the ray meets, and the march goes on. A step that leaves the screen or passes behind
+  the eye ends the march. A hit reads the lit image at its place, bilinearly.
+- **Where the steps start.** While frames average (`reflection_temporal` above 0) each pixel
+  starts at its own point of the first step, another one every frame, so what one frame steps
+  over another finds. With nothing to average every pixel takes the same steps: a still
+  reflection carries no grain, and an object thinner than a step (33 cm at the default reach) is
+  stepped over along whole bands of the reflector instead of in grain.
 - **What it weights.** Fresnel (a grazing surface reflects much more than a facing one), metalness,
   the setting, and the ray's own length, so a reflection does not reach across the scene. Surfaces
   rougher than `reflection_roughness` are skipped outright.
@@ -573,7 +582,7 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   captured environment. Off-screen *geometry* still does not appear in a reflection, and a
   reflection of the reflector itself is limited by the depth buffer's one layer.
 - **Not here.** A spatial denoise and a clamp of the history against the new frame's
-  neighbourhood; refinement of a hit between two steps.
+  neighbourhood.
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
   all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
   it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the

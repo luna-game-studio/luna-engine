@@ -5426,6 +5426,87 @@ const FACING_WALL: Transform = Transform {
 const GREY: [f32; 4] = [0.9, 0.9, 0.9, 1.0];
 
 #[test]
+fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror floor a meter below the eye, and on it, three meters ahead, a wall that glows
+        // red up to half a meter and green above. The floor shows the wall upside down, so the
+        // line between the two colours lies in the reflection where its mirror image is: a meter
+        // and a half below the eye, on one row of the frame. A ray taken to have met the wall
+        // anywhere but where it meets it reads the wall at another height, and the line moves.
+        let Some(app) = new_app(backend, WALL_SIZE) else {
+            continue;
+        };
+        let mirror = Material {
+            base_color: GREY,
+            metallic: 1.0,
+            roughness: 0.0,
+            ..Material::default()
+        };
+        let floor = Transform {
+            translation: [0.0, -1.05, 0.0],
+            scale: [6.0, 0.05, 6.0],
+            ..Transform::IDENTITY
+        };
+        let mut app = scene_in(app, box_mesh(), mirror, floor, 3.0, [0.3, -1.0, -0.5]);
+        let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+        // The wall's two parts, each given as the height of its middle, half its height and what
+        // it gives off. Neither is smooth enough to reflect.
+        for (middle, half, emissive) in [
+            (-0.75, 0.25, [1.0, 0.0, 0.0]),
+            (0.75, 1.25, [0.0, 1.0, 0.0]),
+        ] {
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 0.0, 1.0],
+                emissive,
+                roughness: 1.0,
+                ..Material::default()
+            },)));
+            let part = Transform {
+                translation: [0.0, middle, -0.05],
+                scale: [4.0, half, 0.05],
+                ..Transform::IDENTITY
+            };
+            app.registry.spawn((part, MeshInstance { mesh, material }));
+        }
+        set_fx(&mut app, |fx| {
+            fx.reflections = 1.0;
+            fx.bloom_intensity = 0.0;
+            fx.shadow_strength = 0.0;
+        });
+        set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // The row a point of the wall's plane at height `y` shows on.
+        let row = |y: f32| (0.5 - y / 3.0 / (FOV / 2.0).tan() * 0.5) * WALL_SIZE as f32;
+        let (foot, line) = (row(-1.0), row(-1.5));
+        // Down each column of the middle of the frame, from just under the wall's foot: the first
+        // row whose reflection is the green part.
+        let found: Vec<u32> = (WALL_SIZE / 2 - 40..WALL_SIZE / 2 + 40)
+            .map(|x| {
+                (foot as u32 + 3..WALL_SIZE)
+                    .find(|&y| {
+                        let p = image.pixel(x, y);
+                        p[1] > 40 && p[1] > p[0]
+                    })
+                    .unwrap_or(WALL_SIZE)
+            })
+            .collect();
+        let (first, last) = (*found.iter().min().unwrap(), *found.iter().max().unwrap());
+        println!(
+            "{backend:?}: the wall's foot is on row {foot:.1} and the line's image on {line:.1}; \
+             the reflection turns green between rows {first} and {last}"
+        );
+        // A row of the floor here is two and a half centimeters of the wall's height.
+        assert!(
+            first as f32 >= line - 2.0 && last as f32 <= line + 2.0,
+            "{backend:?}: the line shows on rows {first} to {last}, and its image is on {line:.1}"
+        );
+    }
+}
+
+#[test]
 fn a_reflection_keeps_its_history_under_a_camera_moving_any_way() {
     let _gpu = one_at_a_time();
     for backend in backends() {
