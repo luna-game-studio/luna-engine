@@ -494,6 +494,8 @@ pub enum Backend {
     Vulkan,
     /// No GPU: frames are recorded and validated, nothing is drawn.
     Null,
+    /// As `Null`, reporting binding arrays, so the bindless path is recorded and validated.
+    NullExtended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -584,6 +586,14 @@ async fn create_device(backend: Backend) -> Result<Device, String> {
     let webgpu = async || Device::webgpu().await.map_err(|e| e.to_string());
     match backend {
         Backend::Null => Ok(Device::null()),
+        Backend::NullExtended => {
+            let mut caps = luna_rhi::Capabilities::baseline(BackendKind::Null, "null");
+            caps.bindless = true;
+            caps.limits.max_binding_array_elements = shaders::MATERIAL_SLOTS;
+            caps.limits.max_binding_array_sampler_elements = 1;
+            let null = luna_rhi::NullBackend::with_capabilities(caps);
+            Ok(Device::new(Box::new(null)))
+        }
         Backend::WebGpu => webgpu().await,
         Backend::WebGpuExtended => Device::webgpu_native_extended()
             .await

@@ -1,5 +1,7 @@
 //! The VRAM and RAM resource caches: pinning by live materials, idle eviction, reload.
-//! Runs on the null backend, so it is deterministic and needs no GPU.
+//! Runs on the null backend, so it is deterministic and needs no GPU: with binding arrays (the
+//! bindless path, where each texture is a GPU texture of its own that an eviction destroys)
+//! unless a test names the portable path.
 
 use luna_app::App;
 use luna_ecs::Entity;
@@ -11,6 +13,10 @@ use luna_scene::SceneModule;
 use serde_json::{Value, json};
 
 fn app() -> App {
+    app_on(Backend::NullExtended)
+}
+
+fn app_on(backend: Backend) -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(ResourceModule::default()).unwrap();
@@ -19,7 +25,7 @@ fn app() -> App {
             width: 8,
             height: 8,
         },
-        backend: Backend::Null,
+        backend,
         ..RendererConfig::default()
     }))
     .unwrap();
@@ -106,6 +112,35 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
     assert!(s["texture_uploads"].as_u64().unwrap() >= 2, "{s}");
     assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
     assert_eq!(s["textures"], 1);
+}
+
+#[test]
+fn a_texture_whose_upload_fails_holds_no_texture_index() {
+    let mut app = app();
+    // Wider than the device allows, so its GPU texture cannot be made.
+    let wide = texture(&mut app, 8193, 1);
+    let mat = material(&mut app, Some(wide));
+    app.update();
+    let s = stats(&mut app);
+    assert!(s["error"].as_str().unwrap().contains("exceeds"), "{s}");
+
+    // The frames after it draw, and count no texture.
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["error"], Value::Null, "{s}");
+    assert_eq!(s["textures"], 0, "{s}");
+    assert_eq!(s["texture_bytes"], 0, "{s}");
+
+    // A texture named afterwards is uploaded as usual.
+    let tex = texture(&mut app, 4, 4);
+    app.registry
+        .get_mut::<Material>(mat)
+        .unwrap()
+        .base_color_tex = Some(tex);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["error"], Value::Null, "{s}");
+    assert_eq!(s["textures"], 1, "{s}");
 }
 
 #[test]

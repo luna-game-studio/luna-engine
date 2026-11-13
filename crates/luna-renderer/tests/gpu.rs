@@ -1054,6 +1054,47 @@ fn frames_draw_after_a_render_target_a_material_samples_is_despawned() {
     }
 }
 
+#[test]
+fn frames_draw_after_a_material_names_a_texture_too_wide_to_upload() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let bindless = stats(&mut app)["bindless"] == json!(true);
+        let plain = center(&frame(&mut app));
+        // White, and wider than any device's textures.
+        const WIDTH: u32 = 65_537;
+        let wide = spawn_texture(&mut app.registry, WIDTH, 1, vec![255; 4 * WIDTH as usize]);
+        let mut materials = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &Material)>()
+            .for_each(&mut app.registry, |(e, _)| materials.push(e));
+        app.registry
+            .get_mut::<Material>(materials[0])
+            .unwrap()
+            .base_color_tex = Some(wide);
+        app.update();
+        let failed = app.invoke("render.stats", json!({})).unwrap()["error"].clone();
+        println!("{backend:?}, bindless {bindless}: {failed}");
+        if bindless {
+            // Its own GPU texture cannot be made: that frame fails and says why.
+            let logged = std::mem::take(&mut *ERRORS.lock().unwrap());
+            assert!(failed.as_str().unwrap().contains("exceeds"), "{backend:?}");
+            assert_eq!(logged.len(), 1, "{backend:?}: {logged:?}");
+        } else {
+            // The portable path scales every texture into a layer of its array.
+            assert_eq!(failed, json!(null), "{backend:?}");
+        }
+
+        // The frames after it draw, and the texture that failed holds no index.
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["textures"], if bindless { 0 } else { 1 }, "{backend:?}");
+        assert_eq!(center(&frame(&mut app)), plain, "{backend:?}");
+    }
+}
+
 /// The image with back-face culling (normal cones of clusters, triangle winding) against the one
 /// without, for a lit scene of `instance`s of a dense sphere.
 fn with_and_without_backface_culling(
