@@ -793,8 +793,10 @@ impl ViewState {
         let unjittered = proj * world_from_view.inverse();
         // Temporal anti-aliasing turns the frame by a fraction of a pixel each frame, which is what
         // turns eight jittered samples into an anti-aliased image.
+        // A debug view shows data, not a look: nothing is jittered, blurred or smoothed for it.
+        let lit = settings.debug_view == DebugView::Lit as u32;
         let (jitter, previous_jitter) = match fx.antialiasing {
-            2 => {
+            2 if lit => {
                 let taa = self.ensure_taa(device, (width, height), camera == self.camera)?;
                 let now = jitter_pixels(taa.frame);
                 taa.frame = taa.frame.wrapping_add(1);
@@ -977,8 +979,7 @@ impl ViewState {
             self.view.write(device, bytemuck::bytes_of(&view))?;
             self.written = Some(view);
         }
-        // A debug view shows data, not a look: no bloom chain and no grading reach it.
-        let lit = settings.debug_view == DebugView::Lit as u32;
+        // No bloom chain and no grading reach a debug view either.
         let bloom_width = width.div_ceil(2).max(1);
         let mips = match lit && fx.bloom_intensity > 0.0 {
             true => self.ensure_bloom(device, width, height)?.desc.mip_count,
@@ -1145,7 +1146,8 @@ struct ViewPlan {
     mips: u32,
     /// The settings `fx` was folded from, for `render.stats`.
     fx_settings: PostFxSettings,
-    /// The exposure the view drew with, in EV: the block's own plus what eye adaptation added.
+    /// The exposure the view drew with, in EV: the block's own plus what eye adaptation added,
+    /// which is nothing for a view into a texture -- only the main view is measured and adapts.
     exposure_ev: f32,
     /// The debug view this frame draws, so a pass that only serves one can skip itself.
     debug_view: u32,
@@ -1159,6 +1161,24 @@ struct ViewPlan {
     shadows_drawn: bool,
     /// Cascade passes the view records, for `render.stats`.
     shadow_passes: u32,
+}
+
+impl ViewPlan {
+    /// Whether the view draws the lit image: a debug view shows data, so the passes that only
+    /// make a look (blurs, smoothing, the eye's adaptation) leave it alone.
+    fn lit(&self) -> bool {
+        self.debug_view == DebugView::Lit as u32
+    }
+}
+
+/// Whether a view needs the motion-vector pass: asked for outright, or by an effect that
+/// reprojects with it.
+fn wants_velocity(fx: &PostFxSettings, debug_view: u32) -> bool {
+    let lit = debug_view == DebugView::Lit as u32;
+    fx.motion_vectors != 0
+        || (lit && (fx.motion_blur > 0.0 || fx.antialiasing == 2))
+        || (fx.reflections > 0.0 && fx.reflection_temporal > 0.0)
+        || debug_view == DebugView::Velocity as u32
 }
 
 type Compute = (Layout, ComputePipelineHandle);
@@ -4245,7 +4265,8 @@ impl Gpu {
                 size,
                 (desc.width, desc.height),
                 &common,
-                (&fx_settings, self.exposure.ev),
+                // The eye's adaptation follows the main view alone.
+                (&fx_settings, 0.0),
                 geometry_changed,
                 lights,
             )?;
@@ -4455,6 +4476,7 @@ impl Gpu {
             state.rendered(plan.hzb, settings.occlusion, camera, clip);
             // A frame that resolved a temporal image leaves one for the next to reproject.
             if plan.fx_settings.antialiasing == 2
+                && plan.lit()
                 && let Some(taa) = state.taa.as_mut()
             {
                 taa.front = taa.write();
@@ -6032,7 +6054,7 @@ impl Gpu {
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.
-        if plan.fx_settings.dof_blur > 0.0 {
+        if plan.fx_settings.dof_blur > 0.0 && plan.lit() {
             let blurred = g.create_texture(
                 "hdr_dof",
                 TextureDesc::d2(
@@ -6068,6 +6090,7 @@ impl Gpu {
 
         // Motion blur smears along the velocity, after DoF so a defocused background smears too.
         if plan.fx_settings.motion_blur > 0.0
+            && plan.lit()
             && let Some(map) = velocity
         {
             let smeared = g.create_texture(
@@ -6108,6 +6131,7 @@ impl Gpu {
         // images take turns, so the resolve never reads what it writes; `post.motion.z` says
         // whether the one it reads holds a frame worth blending with.
         if plan.fx_settings.antialiasing == 2
+            && plan.lit()
             && let Some(taa) = state.taa.as_ref()
             && let Some(map) = velocity
         {
@@ -6251,8 +6275,8 @@ impl Gpu {
         };
 
         // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
-        // frames later and the block's exposure follows.
-        if plan.fx_settings.auto_exposure != 0 {
+        // frames later and the block's exposure follows. Only the main view's measurement is read.
+        if plan.fx_settings.auto_exposure != 0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
             let binder = binder.clone();
             let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
             g.add_pass("exposure_measure", PassKind::Compute)
@@ -6276,7 +6300,13 @@ impl Gpu {
         // needs that second image for the same reason -- it is where the scale-up happens, since the
         // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
         let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height);
-        let fxaa = plan.fx_settings.antialiasing != 0;
+        // 1 is FXAA and 3 the morphological pass, both after the tonemap; 2 is the temporal
+        // resolve before it, which needs no pass here.
+        let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
+            (1, true) => Some((p.fxaa, "fxaa")),
+            (3, true) => Some((p.morpho, "morpho")),
+            _ => None,
+        };
         // A frame with no motion vectors or reflections still binds maps of the right type; the
         // debug branches only read them when they asked for one.
         let no_velocity_texture = velocity.unwrap_or_else(|| {
@@ -6314,7 +6344,7 @@ impl Gpu {
                 ),
             )
         };
-        let tonemap_target = match fxaa || upscaled {
+        let tonemap_target = match smoothing.is_some() || upscaled {
             true => intermediate(g, "ldr"),
             false => out,
         };
@@ -6366,19 +6396,13 @@ impl Gpu {
         // Antialiasing runs at the frame's own size, where its pixel-index fetches line up with
         // what it reads; the scale-up is the last step and writes the target.
         let mut filtered = tonemap_target;
-        if plan.fx_settings.antialiasing != 0 {
+        if let Some(chosen) = smoothing {
             let next = match upscaled {
                 true => intermediate(g, "ldr_aa"),
                 false => out,
             };
             let binder = binder.clone();
             let source = filtered;
-            // 3 is the morphological pass; 1 and 2 are FXAA and TAA, which this replaces at the
-            // same seam.
-            let chosen = match plan.fx_settings.antialiasing == 3 {
-                true => (p.morpho, "morpho"),
-                false => (p.fxaa, "fxaa"),
-            };
             g.add_pass(chosen.1, PassKind::Render)
                 .texture(source, Access::Sampled(FS))
                 .color_attachment(next, LoadOp::Clear([0.0; 4]), StoreOp::Store)

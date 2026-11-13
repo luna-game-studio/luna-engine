@@ -1120,6 +1120,63 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
 }
 
 #[test]
+fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
+    let mut app = scene();
+    let target = app.registry.spawn((GpuTexture {
+        width: 32,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    post_fx(&mut app).auto_exposure = 1;
+    app.update();
+    let passes = live_passes(&mut app);
+    let count = |name: &str| passes.iter().filter(|p| *p == name).count();
+    assert_eq!(count("tonemap"), 2, "two views: {passes:?}");
+    // One adaptation serves the frame, and it follows the main view: a measurement of the other
+    // view would be read by nobody.
+    assert_eq!(count("exposure_measure"), 1, "{passes:?}");
+}
+
+#[test]
+fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
+    let mut app = scene();
+    let fx = post_fx(&mut app);
+    fx.auto_exposure = 1;
+    fx.antialiasing = 1;
+    fx.dof_blur = 6.0;
+    fx.motion_blur = 1.0;
+    app.update();
+    let look = ["dof", "motion_blur", "exposure_measure", "fxaa", "taa"];
+    let lit = live_passes(&mut app);
+    for pass in &look[..4] {
+        assert!(lit.iter().any(|p| p == pass), "{pass} in {lit:?}");
+    }
+    // A debug view shows data: blurring it, smoothing it or adapting to it would show something
+    // else.
+    set(&mut app, |s| s.debug_view = DebugView::Normal as u32);
+    app.update();
+    let debug = live_passes(&mut app);
+    post_fx(&mut app).antialiasing = 2;
+    app.update();
+    let temporal = live_passes(&mut app);
+    for pass in look {
+        assert!(!debug.iter().any(|p| p == pass), "{pass} in {debug:?}");
+        assert!(
+            !temporal.iter().any(|p| p == pass),
+            "{pass} in {temporal:?}"
+        );
+    }
+}
+
+#[test]
 fn anti_aliasing_adds_one_pass_after_the_tonemap() {
     let mut app = scene();
     let without = live_passes(&mut app);
@@ -1135,13 +1192,15 @@ fn anti_aliasing_adds_one_pass_after_the_tonemap() {
 
 #[test]
 fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
-    let mut app = scene();
+    let mut app = scene_sized(96, 96);
+    post_fx(&mut app).bloom_intensity = 1.0;
+    app.update();
     let without = live_passes(&mut app);
     post_fx(&mut app).dof_blur = 6.0;
     app.update();
     let with = live_passes(&mut app);
     let dof = with.iter().position(|p| p == "dof").expect("a dof pass");
-    assert_eq!(with[dof + 1], "tonemap", "before the tonemap");
+    assert_eq!(with[dof + 1], "bloom_bright", "before bloom: {with:?}");
     post_fx(&mut app).dof_blur = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
@@ -1293,6 +1352,10 @@ fn temporal_anti_aliasing_records_its_resolve_between_bloom_and_tonemap() {
     assert!(
         with.iter().position(|p| p == "tonemap").unwrap() > taa,
         "the tonemap draws the resolved image: {with:?}"
+    );
+    assert!(
+        !with.iter().any(|p| p == "fxaa"),
+        "the temporal mode is not also the FXAA one: {with:?}"
     );
     post_fx(&mut app).antialiasing = 1;
     app.update();
