@@ -808,7 +808,13 @@ impl ViewState {
                     Vec2::new(past.0, past.1) * Vec2::new(2.0 / width as f32, 2.0 / height as f32),
                 )
             }
-            _ => (Vec2::ZERO, Vec2::ZERO),
+            _ => {
+                // A history nobody resolved into this frame is not the previous frame any more.
+                if let Some(taa) = self.taa.as_mut() {
+                    taa.valid = false;
+                }
+                (Vec2::ZERO, Vec2::ZERO)
+            }
         };
         let clip_from_world = Mat4::from_translation(jitter.extend(0.0)) * unjittered;
         // Which lights reach each tile of this view, from this view's own projection: the grid is
@@ -820,6 +826,9 @@ impl ViewState {
         // Reflections average over frames when asked: the history is what they average.
         if fx.reflections > 0.0 && fx.reflection_temporal > 0.0 {
             self.ensure_reflections(device, (width, height), camera == self.camera)?;
+        } else if let Some(reflections) = self.reflections.as_mut() {
+            // As above: frames went by that this history never saw.
+            reflections.valid = false;
         }
         let mut hzb = self.ensure_hzb(device, width, height)?;
         // A camera cut leaves nothing for the previous depth to predict.
@@ -2108,7 +2117,8 @@ pub(crate) struct PostFxGpu {
     pub grade: [f32; 4],
     /// Vignette shape, film grain, grain particle size, grain speed.
     pub artifacts: [f32; 4],
-    /// Chromatic aberration, screen fade, time in seconds, unused.
+    /// Chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
+    /// reflections do not sample).
     pub lens: [f32; 4],
     /// Shadow range: saturation, contrast, gamma, gain.
     pub shadows: [f32; 4],
@@ -2205,10 +2215,12 @@ impl PostFxGpu {
                 s.chromatic_aberration.max(0.0),
                 s.fade.clamp(0.0, 1.0),
                 if s.grain > 0.0 { time } else { 0.0 },
-                // A fresh sample every frame while reflections are on: the resolve averages them,
-                // and a block that never changed would sample one direction forever.
-                if s.reflections > 0.0 {
-                    temporal.frame as f32
+                // A fresh sample every frame while reflections average over frames: the resolve
+                // averages them, and a block that never changed would sample one direction
+                // forever. Counted from 1 and wrapped while a float still holds it exactly; 0 says
+                // nothing averages, and the ray then follows the mirror direction every frame.
+                if s.reflections > 0.0 && s.reflection_temporal > 0.0 {
+                    (1 + temporal.frame % 0xffff) as f32
                 } else {
                     0.0
                 },

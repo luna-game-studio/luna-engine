@@ -92,7 +92,8 @@ struct PostFx {
     grade: vec4f,
     // vignette shape, film grain, grain particle size, grain speed
     artifacts: vec4f,
-    // chromatic aberration, screen fade, time in seconds, the frame's index while reflections sample
+    // chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
+    // reflections do not sample)
     lens: vec4f,
     // shadow range: saturation, contrast, gamma, gain
     shadows: vec4f,
@@ -2302,7 +2303,7 @@ struct Probe {
 @group(0) @binding(9) var<storage, read> probes: array<Probe>;
 
 const SSR_STEPS: u32 = 24u;
-// A ray that passes behind a surface closer than this (in world units) has crossed it.
+// A ray has crossed a surface once it is this far behind it, in world units.
 const SSR_THICKNESS: f32 = 0.6;
 
 // A cheap integer hash: the pixel and the frame number seed this sample's direction, so successive
@@ -2340,20 +2341,34 @@ fn world_at(uv: vec2f, z: f32) -> vec3f {
     return h.xyz / h.w;
 }
 
+// Where `p` shows on screen. A point behind the eye shows nowhere: dividing by its negative w would
+// mirror it back into the frame, so it is put outside instead.
 fn screen_uv(p: vec3f) -> vec2f {
     let c = view.clip_from_world * vec4f(p, 1.0);
+    if c.w <= 0.0 {
+        return vec2f(-1.0);
+    }
     return vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
 }
 
-fn fetch_lit(uv: vec2f) -> vec3f {
+fn lit_texel(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(lit));
-    let p = clamp(vec2i(uv * vec2f(size) - vec2f(0.5)), vec2i(0), size - vec2i(1));
-    return textureLoad(lit, p, 0).rgb;
+    return textureLoad(lit, clamp(p, vec2i(0), size - vec2i(1)), 0).rgb;
+}
+
+// The lit image where the ray landed, which is between texels: a bilinear fetch, made of four loads.
+fn fetch_lit(uv: vec2f) -> vec3f {
+    let f = uv * vec2f(textureDimensions(lit)) - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let top = mix(lit_texel(base), lit_texel(base + vec2i(1, 0)), t.x);
+    let bottom = mix(lit_texel(base + vec2i(0, 1)), lit_texel(base + vec2i(1, 1)), t.x);
+    return mix(top, bottom, t.y);
 }
 
 // Screen-space reflections: march the reflected view ray through the depth buffer and take what it
-// hits. A ray that leaves the screen, or finds nothing within its reach, contributes nothing — the
-// limitation this family's next slice is for.
+// hits. A ray that leaves the screen, or finds nothing within its reach, takes the sky and the
+// probes instead.
 @compute @workgroup_size(8, 8)
 fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(scene_depth);
@@ -2376,13 +2391,18 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     // this is: the temporal resolve averages the frames into the lobe's reflection.
     let seed = noise(gid.x * 1973u + gid.y * 9277u + u32(post.lens.w) * 26699u);
     let u = noise2(seed);
-    let h = ggx_half(n, rough, u);
-    var ray = reflect(v, h);
-    // A sample that dips below the surface reflects along the mirror direction instead.
-    if dot(ray, n) <= 0.0 {
-        ray = reflect(v, n);
+    // With no frames to average, one sample of the lobe is noise that never settles: the ray then
+    // follows the mirror direction, the same one every frame. A sample that dips below the surface
+    // does too.
+    var ray = reflect(v, n);
+    if post.lens.w > 0.0 {
+        let sampled = reflect(v, ggx_half(n, rough, u));
+        if dot(sampled, n) > 0.0 {
+            ray = sampled;
+        }
     }
     let reach = post.reflections.y;
+    let stride = reach / f32(SSR_STEPS);
     var hit = vec3f(0.0);
     var found = false;
     var travelled = 0.0;
@@ -2391,7 +2411,7 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let offset = u.x;
     for (var i = 1u; i <= SSR_STEPS; i++) {
         // Even steps in world space: a fixed count covering the whole reach.
-        let t = reach * (f32(i) - 1.0 + offset) / f32(SSR_STEPS);
+        let t = stride * (f32(i) - 1.0 + offset);
         let sample = position + ray * t;
         let suv = screen_uv(sample);
         if any(suv < vec2f(0.0)) || any(suv >= vec2f(1.0)) {
@@ -2403,7 +2423,11 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         }
         let scene = world_at(suv, scene_z);
         // The depth buffer's surface at that screen place is in front of the ray: it crossed it.
-        if length(scene - view.eye.xyz) < length(sample - view.eye.xyz) - SSR_THICKNESS {
+        // A ray that is suddenly further behind than two steps could have taken it did not cross
+        // that surface, it went behind something nearer the eye, which says nothing about what
+        // the ray meets.
+        let behind = length(sample - view.eye.xyz) - length(scene - view.eye.xyz);
+        if behind > SSR_THICKNESS && behind < SSR_THICKNESS + 2.0 * stride {
             hit = fetch_lit(suv);
             found = true;
             travelled = t;

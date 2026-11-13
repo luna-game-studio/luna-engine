@@ -4237,8 +4237,9 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
 fn averaging_frames_steadies_a_sampled_reflection() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A rough metal ball reflects a lobe, one sample per pixel per frame. Without the resolve
-        // each frame draws a different sample; with it the frames average into the lobe.
+        // A rough metal ball reflects a lobe, one sample per pixel per frame. With hardly any of
+        // the last frame kept each frame shows a different sample; with most of it kept the
+        // frames average into the lobe.
         let build = |temporal: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -4287,15 +4288,22 @@ fn averaging_frames_steadies_a_sampled_reflection() {
             }
             total / counted.max(1.0)
         };
-        let (Some(off), Some(on)) = (build(0.0), build(0.9)) else {
+        // Keeping next to nothing of the last frame is one sample per frame; keeping nothing at
+        // all is not sampling the lobe, since no frames would ever average it.
+        let (Some(off), Some(barely), Some(on)) = (build(0.0), build(0.01), build(0.9)) else {
             continue;
         };
-        let (sampled, averaged) = (change(off), change(on));
+        let (still, sampled, averaged) = (change(off), change(barely), change(on));
         println!(
-            "{backend:?}: frame-to-frame reflection change {sampled:.3} sampled, {averaged:.3} averaged"
+            "{backend:?}: frame-to-frame reflection change {still:.3} with no history, \
+             {sampled:.3} sampled, {averaged:.3} averaged"
+        );
+        assert_eq!(
+            still, 0.0,
+            "{backend:?}: a reflection with no history to average is the same every frame"
         );
         assert!(
-            sampled > 0.5,
+            sampled > 0.3,
             "{backend:?}: one sample per frame is not still, {sampled:.3}"
         );
         assert!(
@@ -4379,6 +4387,240 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
         assert_eq!(
             dark, 0,
             "{backend:?}: nothing reflects with reflections off"
+        );
+    }
+}
+
+/// One metal reflector posed by `pose`, three meters from the camera, shown in the reflections
+/// debug view so only what it reflects is in the frame.
+fn reflector(
+    backend: Backend,
+    pose: Transform,
+    base_color: [f32; 4],
+    f: impl FnOnce(&mut PostFxSettings),
+) -> Option<App> {
+    let app = new_app(backend, SIZE)?;
+    let material = Material {
+        base_color,
+        metallic: 1.0,
+        roughness: 0.15,
+        ..Material::default()
+    };
+    let mut app = scene_in(app, sphere_mesh(), material, pose, 3.0, [0.0, 0.0, -1.0]);
+    set_fx(&mut app, |fx| {
+        fx.reflections = 1.0;
+        fx.reflection_roughness = 0.4;
+        fx.reflection_distance = 12.0;
+        fx.bloom_intensity = 0.0;
+        f(fx);
+    });
+    set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// A slab facing the camera that fills the frame: a mirror looking straight back at the eye.
+const FACING_WALL: Transform = Transform {
+    translation: [0.0, 0.0, -0.05],
+    rotation: [0.0, 0.0, 0.0, 1.0],
+    scale: [6.0, 6.0, 0.05],
+};
+
+const GREY: [f32; 4] = [0.9, 0.9, 0.9, 1.0];
+
+#[test]
+fn a_reflection_keeps_its_history_under_a_camera_moving_any_way() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // How many of the ball's pixels lose a quarter of their reflection to the history while
+        // the camera drifts by `step` a frame: the history of a pixel is where its surface was,
+        // and a fetch from anywhere else brings in the empty sky beside the ball.
+        let darkened = |step: [f32; 2]| -> Option<usize> {
+            let mut frames = vec![];
+            for temporal in [0.0, 0.9] {
+                let mut app = reflector(backend, Transform::IDENTITY, GREY, |fx| {
+                    fx.reflection_temporal = temporal
+                })?;
+                let camera = camera_of(&mut app);
+                for i in 1..=8 {
+                    let at = [step[0] * i as f32, step[1] * i as f32, 3.0];
+                    app.registry
+                        .get_mut::<Transform>(camera)
+                        .unwrap()
+                        .translation = at;
+                    app.update();
+                }
+                frames.push(frame(&mut app));
+            }
+            let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+            Some(
+                pixels
+                    .filter(|&(x, y)| {
+                        let plain = luminance(frames[0].pixel(x, y));
+                        plain > 60 && luminance(frames[1].pixel(x, y)) * 4 < plain * 3
+                    })
+                    .count(),
+            )
+        };
+        let (Some(sideways), Some(up), Some(diagonal)) = (
+            darkened([0.06, 0.0]),
+            darkened([0.0, 0.06]),
+            darkened([0.045, 0.045]),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: pixels darkened: {sideways} sideways, {up} up, {diagonal} diagonal");
+        // A few pixels at the ball's leading edge were not on the ball a frame ago.
+        assert!(
+            sideways <= 20 && up <= 20 && diagonal <= 20,
+            "{backend:?}: the history follows the surface: {sideways} sideways, {up} up, \
+             {diagonal} diagonal"
+        );
+    }
+}
+
+#[test]
+fn a_reflection_that_comes_in_from_outside_the_frame_is_not_darkened_by_its_missing_history() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = reflector(backend, FACING_WALL, GREY, |fx| {
+            fx.reflection_temporal = 0.9
+        }) else {
+            continue;
+        };
+        // The camera slides right, so the wall comes in at the right edge.
+        let camera = camera_of(&mut app);
+        for i in 1..=8 {
+            app.registry
+                .get_mut::<Transform>(camera)
+                .unwrap()
+                .translation = [0.1 * i as f32, 0.0, 3.0];
+            app.update();
+        }
+        let image = frame(&mut app);
+        let column = |x: u32| -> u32 { (30..66).map(|y| luminance(image.pixel(x, y))).sum() };
+        let (edge, inside) = (column(SIZE - 1), column(SIZE - 9));
+        println!("{backend:?}: the edge column {edge}, eight pixels in {inside}");
+        assert!(inside > 36 * 30, "{backend:?}: the wall reflects, {inside}");
+        assert!(
+            edge * 20 >= inside * 19,
+            "{backend:?}: the edge reflects like the rest: {edge} against {inside}"
+        );
+    }
+}
+
+#[test]
+fn a_mirror_facing_the_eye_reflects_what_is_behind_the_eye_and_not_itself() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A red mirror: its rays come straight back past the eye, where nothing is on screen.
+        // Followed behind the eye, they would project back onto the wall and find it red.
+        let Some(mut app) = reflector(backend, FACING_WALL, [0.9, 0.05, 0.05, 1.0], |_| {}) else {
+            continue;
+        };
+        let image = frame(&mut app);
+        let middle = (SIZE / 2 - 16..SIZE / 2 + 16)
+            .flat_map(|y| (SIZE / 2 - 16..SIZE / 2 + 16).map(move |x| (x, y)));
+        let (mut red, mut lit) = (0, 0);
+        for (x, y) in middle {
+            let p = image.pixel(x, y);
+            lit += (luminance(p) > 20) as u32;
+            red += (p[0] > 60 && p[0] / 2 > p[2]) as u32;
+        }
+        println!("{backend:?}: {lit} pixels reflect something, {red} of them the wall's own red");
+        assert!(lit > 500, "{backend:?}: the mirror reflects the sky, {lit}");
+        assert_eq!(red, 0, "{backend:?}: and never itself, {red} pixels");
+    }
+}
+
+#[test]
+fn a_reflection_ignores_what_only_stands_between_the_ray_and_the_eye() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror wall along the left, its rays running away from the eye, and a small glowing
+        // red ball close to the eye: on screen the rays pass behind it, in the world they are
+        // meters away from it, and its true image in the wall is far outside the frame.
+        let wall = Transform {
+            translation: [-1.02, 0.0, 0.0],
+            scale: [0.02, 6.0, 6.0],
+            ..Transform::IDENTITY
+        };
+        let Some(mut app) = reflector(backend, wall, GREY, |fx| fx.reflection_distance = 8.0)
+        else {
+            continue;
+        };
+        let mut mirror = None;
+        app.registry
+            .query::<&MeshInstance>()
+            .for_each(&mut app.registry, |m| mirror = Some(*m));
+        let glow = app.registry.spawn((Material {
+            emissive: [20.0, 0.0, 0.0],
+            roughness: 0.9,
+            ..Material::default()
+        },));
+        app.registry.spawn((
+            Transform {
+                translation: [-0.15, 0.0, 2.2],
+                scale: [0.1; 3],
+                ..Transform::IDENTITY
+            },
+            MeshInstance {
+                material: Some(glow),
+                ..mirror.unwrap()
+            },
+        ));
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // The part of the wall at least as far from the eye as the ball is from the wall: nearer
+        // than that a ray is still within arm's reach of the ball when it passes behind it, and
+        // a depth buffer cannot tell how thick the ball is.
+        let pixels = (0..SIZE).flat_map(|y| (20..33).map(move |x| (x, y)));
+        let (mut red, mut lit) = (0, 0);
+        for (x, y) in pixels {
+            let p = image.pixel(x, y);
+            lit += (luminance(p) > 20) as u32;
+            red += (p[0] > 60 && p[0] / 2 > p[2]) as u32;
+        }
+        println!("{backend:?}: {lit} pixels reflect something, {red} of them the red ball");
+        assert!(lit > 200, "{backend:?}: the wall reflects, {lit}");
+        assert_eq!(red, 0, "{backend:?}: the ball is in no reflection, {red}");
+    }
+}
+
+#[test]
+fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_off_in() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = reflector(backend, Transform::IDENTITY, GREY, |fx| {
+            fx.reflection_temporal = 0.9
+        }) else {
+            continue;
+        };
+        for _ in 0..4 {
+            app.update();
+        }
+        // Off, and the ball moves away while nothing is being averaged.
+        set_fx(&mut app, |fx| fx.reflections = 0.0);
+        let mut instances = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(e, _)| instances.push(e));
+        app.registry
+            .get_mut::<Transform>(instances[0])
+            .unwrap()
+            .translation = [-1.5, 0.0, 0.0];
+        app.update();
+        app.update();
+        set_fx(&mut app, |fx| fx.reflections = 1.0);
+        app.update();
+        // Where the ball used to be is sky now, and the sky reflects nothing.
+        let old_place = frame(&mut app).pixel(SIZE / 2 + 6, SIZE / 2);
+        println!("{backend:?}: where the ball was {old_place:?}");
+        assert!(
+            luminance(old_place) < 12,
+            "{backend:?}: the old reflection is gone, {old_place:?}"
         );
     }
 }
