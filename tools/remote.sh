@@ -14,7 +14,9 @@
 # never `~/...`.
 #
 # It always copies the whole checkout it lives in, whatever directory it is started from, and
-# two runs into the same directory take turns, so one never tests the other's files.
+# two runs into the same directory take turns, so one never tests the other's files. The one
+# that has to wait says so, and waits as long as the other runs: a shell left open on the build
+# machine keeps every later run into its directory waiting.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -27,9 +29,14 @@ case $dir in
 esac
 env=${LUNA_BUILD_ENV:-$beside/env.sh}
 
-# Held until the remote command ends: ssh inherits the descriptor.
+# Held by this shell until the remote command ends. ssh runs as its child, never in its place:
+# ssh closes every descriptor above stderr as it starts, so an ssh that replaced the shell would
+# drop the lock before the remote command ran.
 exec 9>"${TMPDIR:-/tmp}/luna-remote-$(printf '%s' "$host:$dir" | tr -c 'A-Za-z0-9' _).lock"
-flock 9
+flock -n 9 || {
+    echo "remote.sh: waiting for another run into $host:$dir to end" >&2
+    flock 9
+}
 
 # Compared by content and stamped on arrival: a file edited while an earlier run was building
 # would otherwise arrive older than what that run built, and cargo would not rebuild it.
@@ -40,11 +47,12 @@ rsync -rlpcz --mkpath --delete \
     ./ "$host:$dir/"
 
 if [ $# -eq 0 ]; then
-    exec ssh -t "$host" "cd '$dir' || exit 1; . ~/.cargo/env 2>/dev/null; [ -f \"$env\" ] && . \"$env\"; exec \${SHELL:-sh} -l"
+    ssh -t "$host" "cd '$dir' || exit 1; . ~/.cargo/env 2>/dev/null; [ -f \"$env\" ] && . \"$env\"; exec \${SHELL:-sh} -l"
+    exit
 fi
 
 cmd=
 for arg in "$@"; do
     cmd="$cmd '$(printf '%s' "$arg" | sed "s/'/'\\\\''/g")'"
 done
-exec ssh "$host" "cd '$dir' || exit 1; . ~/.cargo/env 2>/dev/null; [ -f \"$env\" ] && . \"$env\"; $cmd"
+ssh "$host" "cd '$dir' || exit 1; . ~/.cargo/env 2>/dev/null; [ -f \"$env\" ] && . \"$env\"; $cmd"
