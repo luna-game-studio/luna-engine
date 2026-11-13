@@ -3404,9 +3404,10 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
             brighter, 0,
             "{backend:?}: a shadow only ever darkens, {brighter} brighter"
         );
-        // With nothing to cast onto, the same ball is not shadowed by itself.
-        assert!(
-            acne < 40,
+        // With nothing to cast onto, the same ball is not shadowed by itself, up to where its
+        // surface turns away from the light.
+        assert_eq!(
+            acne, 0,
             "{backend:?}: a lone ball casts no shadow on itself, {acne} pixels changed"
         );
         // The sky is behind every caster, so no shadow reaches it; and a shadowed pixel keeps the
@@ -3425,6 +3426,128 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
         assert!(
             darkest > 0,
             "{backend:?}: a shadow leaves the surface's ambient light, not a hole"
+        );
+    }
+}
+
+/// A cube two meters across with flat faces: the sphere's own grid, pushed back out onto the cube
+/// it was projected from.
+fn box_mesh() -> VgMesh {
+    const AXES: [[f32; 3]; 6] = [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ];
+    let mut source = builder::cube_sphere(2);
+    let per_face = source.positions.len() / 6;
+    let corners = source.positions.iter_mut().zip(&mut source.normals);
+    for (i, (p, n)) in corners.enumerate() {
+        let longest = p.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+        *p = p.map(|c| c / longest);
+        *n = AXES[i / per_face];
+    }
+    builder::build(&source)
+}
+
+/// A slab 3 cm thick and 60 cm square lying on a floor, seen from 40 cm straight above the edge at
+/// x = 0.3, with whatever light `light` spawns and the shadows at `strength`; every other setting
+/// is as the renderer starts. A light travelling along (1, -0.6, 0) puts the slab's shadow on a
+/// strip of floor 5 cm wide past that edge: six pixels wide, down the middle of the frame.
+fn thin_slab(backend: Backend, strength: f32, light: impl FnOnce(&mut App)) -> Option<Image> {
+    let mut app = new_app(backend, SIZE)?;
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    app.registry.spawn((
+        Transform {
+            translation: [0.325, 0.4, 0.0],
+            // Looking straight down, with +X to the right of the frame.
+            rotation: [-half, 0.0, 0.0, half],
+            scale: [1.0; 3],
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    for (translation, scale) in [
+        ([0.0, -0.5, 0.0], [10.0, 0.5, 10.0]),
+        ([0.0, 0.015, 0.0], [0.3, 0.015, 0.3]),
+    ] {
+        app.registry.spawn((
+            Transform {
+                translation,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale,
+            },
+            MeshInstance { mesh, material },
+        ));
+    }
+    light(&mut app);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = strength;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// Pixels the shadows darken in the thin slab's frame: in the columns its shadow can fall on, and
+/// anywhere else.
+fn thin_slab_shadow(without: &Image, with: &Image) -> (usize, usize) {
+    let strip = SIZE / 2 - 4..SIZE / 2 + 4;
+    let (mut inside, mut outside) = (0, 0);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            if luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)) {
+                match strip.contains(&x) {
+                    true => inside += 1,
+                    false => outside += 1,
+                }
+            }
+        }
+    }
+    (inside, outside)
+}
+
+#[test]
+fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |strength: f32| {
+            thin_slab(backend, strength, |app| {
+                app.registry.spawn((DirectionalLight {
+                    direction: [1.0, -0.6, 0.0],
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                },));
+            })
+        };
+        let (Some(without), Some(with)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (shadow, stray) = thin_slab_shadow(&without, &with);
+        println!(
+            "{backend:?}: {shadow} pixels of floor beside the slab in its shadow, {stray} darkened \
+             anywhere else"
+        );
+        assert!(
+            shadow > 100,
+            "{backend:?}: a slab 3 cm thick shadows the floor beside it, {shadow} pixels"
+        );
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: the floor and the slab's top do not shadow themselves"
         );
     }
 }
@@ -8829,6 +8952,7 @@ fn a_cutoff_below_every_alpha_draws_the_surface_whole_whatever_its_image_holds()
 /// when `lamp`.
 struct SpotScene {
     direction: [f32; 3],
+    outer_angle: f32,
     intensity: f32,
     blocker: bool,
     sun: bool,
@@ -8882,7 +9006,7 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
             intensity: scene.intensity,
             range: 20.0,
             direction: scene.direction,
-            outer_angle: 0.5,
+            outer_angle: scene.outer_angle,
         },),
     );
     if scene.lamp {
@@ -8918,9 +9042,10 @@ fn darkened(without: &Image, with: &Image) -> usize {
 
 /// What turning the shadows on does to a spot-lit ball: nothing with no blocker, and with one a
 /// patch around the middle of the frame, where the line from the spot through the blocker lands.
-fn check_spot_shadow(backend: Backend, direction: [f32; 3], sun: bool) {
+fn check_spot_shadow(backend: Backend, direction: [f32; 3], outer_angle: f32, sun: bool) {
     let scene = |blocker| SpotScene {
         direction,
+        outer_angle,
         intensity: 80.0,
         blocker,
         sun,
@@ -8958,7 +9083,7 @@ fn check_spot_shadow(backend: Backend, direction: [f32; 3], sun: bool) {
 fn a_spot_light_casts_a_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        check_spot_shadow(backend, [-2.0, 0.0, -1.0], true);
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], 0.5, true);
     }
 }
 
@@ -8966,7 +9091,7 @@ fn a_spot_light_casts_a_shadow() {
 fn a_spot_light_casts_a_shadow_in_a_scene_with_no_sun() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        check_spot_shadow(backend, [-2.0, 0.0, -1.0], false);
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], 0.5, false);
     }
 }
 
@@ -8976,7 +9101,60 @@ fn a_spot_light_shadows_a_surface_away_from_the_middle_of_its_cone() {
     for backend in backends() {
         // Aimed above the ball, so the blocker and the surface behind it sit well off the cone's
         // axis: the lookup has to land where the map was drawn, perspective and all.
-        check_spot_shadow(backend, [-2.0, 0.7, -1.0], true);
+        check_spot_shadow(backend, [-2.0, 0.7, -1.0], 0.5, true);
+    }
+}
+
+#[test]
+fn a_spot_light_as_wide_as_a_half_space_casts_a_shadow() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The widest cone there is: a quarter turn either side of its axis.
+        check_spot_shadow(
+            backend,
+            [-2.0, 0.0, -1.0],
+            std::f32::consts::FRAC_PI_2,
+            true,
+        );
+    }
+}
+
+#[test]
+fn a_thin_slab_near_a_spot_light_of_long_range_casts_its_shadow_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two meters from the slab's edge and aimed at it, with a range of forty: what a texel of
+        // its map covers at the slab is a twentieth of what it covers at the end of the range.
+        let build = |strength: f32| {
+            thin_slab(backend, strength, |app| {
+                app.registry.spawn((
+                    Transform::from_translation([-1.39, 1.03, 0.0]),
+                    SpotLight {
+                        color: [1.0; 3],
+                        intensity: 40.0,
+                        range: 40.0,
+                        direction: [1.0, -0.6, 0.0],
+                        outer_angle: 0.35,
+                    },
+                ));
+            })
+        };
+        let (Some(without), Some(with)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (shadow, stray) = thin_slab_shadow(&without, &with);
+        println!(
+            "{backend:?}: {shadow} pixels of floor beside the slab in the spot's shadow, {stray} \
+             darkened anywhere else"
+        );
+        assert!(
+            shadow > 100,
+            "{backend:?}: a slab 3 cm thick shadows the floor beside it, {shadow} pixels"
+        );
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: the floor and the slab's top do not shadow themselves"
+        );
     }
 }
 
@@ -8988,6 +9166,7 @@ fn a_spot_lights_shadow_does_not_darken_a_point_light() {
         // in the frame casts a shadow from that: the spot's map must not touch it.
         let scene = SpotScene {
             direction: [-2.0, 0.0, -1.0],
+            outer_angle: 0.5,
             intensity: 0.0,
             blocker: true,
             sun: false,
@@ -9018,6 +9197,7 @@ fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
     for backend in backends() {
         let scene = SpotScene {
             direction: [-2.0, 0.0, -1.0],
+            outer_angle: 0.5,
             intensity: 80.0,
             blocker: true,
             sun: false,

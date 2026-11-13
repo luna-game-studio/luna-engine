@@ -2189,7 +2189,9 @@ fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     // Depth grows away from the light, so the gradient is the way the light travels.
     let away = gradient / depth_per_meter;
     let texel = settings.z;
-    let cosine = clamp(abs(dot(n, away)), 0.15, 1.0);
+    // Held above a twentieth, not higher: nothing constant is added to the bias, so a higher
+    // floor leaves the last degrees before the light's horizon shadowing themselves.
+    let cosine = clamp(abs(dot(n, away)), 0.05, 1.0);
     let bias = (settings.w + 2.0 * texel / cosine) * depth_per_meter;
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
@@ -4454,8 +4456,11 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
         return 1.0;
     }
     let m = view.spot_shadow_from_world;
-    let texel = settings.z;
     let reach = max(settings.y, 0.001);
+    // A texel of the map is as wide as the cone is where the surface stands, so the offsets that
+    // keep the surface out of its own shadow are taken at its distance from the light: taken at
+    // the end of the range they would hide the shadow of anything thin and near.
+    let texel = settings.z * max((m * vec4f(position, 1.0)).w, 0.0);
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     // Behind the light there is no map to read.
     if p.w <= 0.0 {
@@ -4469,7 +4474,10 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     }
     // The map holds distance from the light divided by its reach, so compare on that scale.
     let distance = p.w / reach;
-    let bias = (settings.w + 2.0 * texel) / reach;
+    // As for the cascades, the offset a texel needs grows where the surface grazes the light.
+    let away = normalize(position - lights[light].position.xyz);
+    let cosine = clamp(abs(dot(n, away)), 0.05, 1.0);
+    let bias = (settings.w + 2.0 * texel / cosine) / reach;
     let f = uv * vec2f(size) - 0.5;
     let base = vec2i(floor(f)) - 1;
     let t = fract(f);

@@ -88,7 +88,8 @@ struct ViewGpu {
     ambient: [f32; 4],
     /// The first spot light's shadow map, seen from that light.
     spot_shadow_from_world: [f32; 16],
-    /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
+    /// Its strength (0 turns it off), its reach in metres, how wide one texel is for each metre
+    /// of distance from the light, extra bias.
     spot_shadow: [f32; 4],
     /// Which light that map was drawn for, so no other light is blocked by it, then how many
     /// decals and how many probes the frame has.
@@ -1148,8 +1149,8 @@ struct ViewCommon {
     sun_light: Option<(Vec3, Vec3)>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
-    /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
-    /// range, that range, and which light it is.
+    /// The first spot light's shadow map: its projection, how wide one texel is for each metre of
+    /// distance from the light, its range, and which light it is.
     spot: Option<(Mat4, f32, f32, u32)>,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
     /// them stop at these counts instead of at the buffers' ends.
@@ -2447,13 +2448,21 @@ fn scene_shadow_view(
     crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius)
 }
 
+/// Half the field of view a spot light's shadow map is drawn with: its cone's outer angle, and
+/// never more than eighty degrees. A texel's width grows with the tangent of this angle, without
+/// bound towards a quarter turn, so a wider cone casts its shadows inside those eighty degrees and
+/// none in the rim outside them.
+fn spot_shadow_half_angle(light: &LightGpu) -> f32 {
+    let half = light.cone[3].clamp(-1.0, 1.0).acos();
+    half.clamp(0.005, 80f32.to_radians())
+}
+
 /// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
-/// light reaches is exactly what the map covers.
+/// light reaches is what the map covers, up to the widest view a map is drawn with.
 fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
     let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]).normalize_or(Vec3::NEG_Z);
     let eye = Vec3::new(light.position[0], light.position[1], light.position[2]);
-    let half = light.cone[3].clamp(-1.0, 1.0).acos();
-    let fov = (2.0 * half).clamp(0.01, std::f32::consts::PI - 0.01);
+    let fov = 2.0 * spot_shadow_half_angle(light);
     let hint = match dir.y.abs() > 0.99 {
         true => Vec3::Z,
         false => Vec3::Y,
@@ -4313,8 +4322,7 @@ impl Gpu {
         let spot = lights.iter().enumerate().find(|(_, l)| l.is_spot());
         let spot = spot.map(|(index, l)| {
             let reach = l.color[3].max(0.1);
-            let half = l.cone[3].clamp(-1.0, 1.0).acos();
-            let texel = 2.0 * half.tan() * reach / SPOT_SHADOW_SIZE as f32;
+            let texel = 2.0 * spot_shadow_half_angle(l).tan() / SPOT_SHADOW_SIZE as f32;
             (spot_shadow_matrix(l), texel, reach, index as u32)
         });
         let sun = lights.first().filter(|l| l.is_directional());
