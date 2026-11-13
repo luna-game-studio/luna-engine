@@ -397,7 +397,7 @@ The depth a view's visible triangles cast from the first directional light, draw
 _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 
 **Cascade**:
-One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.
+One of the four slices of `shadow_distance` the directional shadow map is drawn for, ending at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A cascade's map is fitted to a sphere around its slice of the view and moves a whole texel at a time, so its texels lie still on the world while the camera moves and turns. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.
 _Avoid_: Shadow level, shadow stage
 
 **Decal**:

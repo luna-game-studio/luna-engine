@@ -565,21 +565,39 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   The sun is the first directional light; without one the view casts no directional shadow.
 - **Four cascades.** One map cannot be sharp near the eye and long at once, so the range is split
   into four and each slice gets the same 2048² map: the cascades end at an eighth, a quarter, a half
-  and all of `shadow_distance`, so each covers twice the distance of the one before it and is half as
-  dense. The first is eight times denser than a single map over the whole range; the last has exactly
-  that map's density. Every boundary is a fraction of `shadow_distance` alone, never of the scene's
+  and all of `shadow_distance`, so each reaches twice as far as the one before it and is about half as
+  dense. The first is eight times denser than a single map over the whole range; the last is at least
+  as dense as that map. Every boundary is a fraction of `shadow_distance` alone, never of the scene's
   contents, so nothing jumps when geometry enters or leaves. The range is never taken as shorter
   than 0.8 m, so the first cascade is at least 10 cm long.
 - **Maps.** Four 2048² `Depth32Float` textures per view, kept between frames. A view holds them
   only while it casts the sun's shadow — `shadow_strength` above 0 and a sun — and gives them back
   when it does not: together they are 64 MiB. `render.stats` reports `shadow_maps`.
-- **The fit.** `scene_shadow_view` fits each map's orthographic box to a slice of the camera
-  frustum: the corners are taken along the frustum's corner rays from the eye — an infinite reverse
-  projection has no finite far corner to unproject — at the slice's near distance and, at the far
-  end, far enough out that the box holds every visible point whose distance from the eye is the
-  split or less. A pixel picks its cascade by that distance, so every point a cascade is chosen
-  for lies inside its map. The fit uses the projection without the temporal jitter. Each map's
-  depth is 0 nearest the light.
+- **The fit.** A pixel picks its cascade by its distance from the eye, so what a cascade has to
+  hold is the part of the view between two spheres around the eye, its two splits. `scene_shadow_view`
+  takes the smallest sphere centred on the view's axis that holds that part, and
+  `sphere_shadow_view` draws the map's orthographic box around it, a hundredth larger for the
+  texels the filter reads around a point. With θ the angle between the view's axis and its corner
+  rays, a cascade from `from` to `to` has, when `2·to·cos²θ ≤ from + to` (a wide view), the sphere
+  through its four far corners: centre `to·cosθ` along the axis, radius `to·sinθ`. A narrower view
+  needs the sphere through its near corners as well: centre `(from + to) / (2·cosθ)` along the
+  axis, radius `√(centre² − from·to)`. The lens is read off the rows of the camera's matrix without
+  the temporal jitter, never by unprojecting, so a camera far from the world's origin gets the
+  same sphere every frame. Each map's depth is 0 nearest the light.
+- **The texels lie still.** The sphere's radius depends on the range and the lens alone, and the
+  light's frame turns with the sun alone, so a texel has the same size and the same direction
+  wherever the camera stands and whichever way it faces. The box's middle is rounded to a whole
+  texel across the light's plane, so the map moves over the world a texel at a time and a caster
+  that has not moved is drawn into the same texels: a shadow's edge does not crawl as the camera
+  moves or turns. The grid is laid again when the sun, the field of view, the aspect or
+  `shadow_distance` changes.
+- **Density.** A map's side is 2.02 times the sphere's radius over 2048 texels. A view 60° tall
+  and 16:9 has θ = 49.7° and is wide for every cascade, so a cascade ending at `to` is `1.54·to`
+  across: with `shadow_distance` 40 the four maps are 7.7, 15.4, 30.8 and 61.6 m across and a
+  texel is 3.8, 7.5, 15 and 30 mm. A box drawn tightly around the same part of the view would be
+  smaller for some suns — down to about two thirds of that side at this lens, with the sun
+  shining across the view — but its texels would change size with every turn of the camera, which
+  is what the sphere is for.
 - **Passes.** `scene_shadow`, `scene_shadow_far`, `scene_shadow_c2` and `scene_shadow_c3`, after
   the raster passes and before `lighting`: the frame's visible triangle list, drawn depth-only
   from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
@@ -602,7 +620,8 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   reads last frame's maps when it wrote no instance and no mesh to the GPU and its view block,
   the four fitted cascades included, equals last frame's. The temporal jitter is left out of that
   comparison, so a still scene keeps its maps while the projection is jittered. Anything else
-  redraws: a stale shadow is worse than a repeated pass. `render.stats` reports `shadow_passes`,
+  redraws, a camera that moved less than a texel included, because the maps hold what that camera
+  sees: a stale shadow is worse than a repeated pass. `render.stats` reports `shadow_passes`,
   four in a frame that redraws and none in one that does not.
 - **The seams are ramps.** `RenderSettings::shadow_blend` (0.1 by default, 0 cuts, at most 0.9) is
   the share of a cascade's own range over which it fades into the next one: `cascade_of` returns
@@ -635,25 +654,37 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   casts nothing: geometry outside the view frustum, clusters that face away from the eye, objects
   hidden behind others, and dynamic meshes, which are not in that list. The shadow passes read no
   material, so a see-through surface and the cut-out parts of a cutout cast the shadow of the
-  whole triangle. A cascade's box turns with the camera and is not snapped to its texels, so
-  shadow edges crawl as the camera moves. Only the first spot light casts a shadow, point lights
+  whole triangle. Only the first spot light casts a shadow, point lights
   cast none, and directional lights after the first are not shadowed.
 - **Cost and tests.** Shadows off (the default) add no pass, no texture and keep the plain lighting
   pipeline. Null backend: four depth passes only while on (eight with occlusion culling), in the
   order raster, shadow, lighting, and none after turning it off; the maps are held only while the
   shadows are on, and new ones enter their first frame undefined. CPU: the fitted map is finite under an infinite reverse projection,
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
-  GPU (three backends with `--features vulkan`): a near ball darkens 223 pixels of the one behind it, never brightens a pixel,
+  GPU (three backends with `--features vulkan`): a near ball darkens 225 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
   (no self-shadow acne). For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
-  10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 224,
-  228, 228 and 228 pixels — the same shadow at four densities, each drawn with its own transform. A
-  pair wholly past every split is shadowed by the last cascade alone, 136 pixels, which is 0 with
-  another cascade's transform reaching it. CPU: the first cascade's texel is at least eight times
-  finer than a single map over the whole range, and each cascade is at least twice as coarse as the
-  one before it. For the fit: for suns from
+  10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 225,
+  227, 227 and 226 pixels — the same shadow at four densities, each drawn with its own transform. A
+  pair wholly past every split is shadowed by the last cascade alone, 135 pixels, which is 0 with
+  another cascade's transform reaching it. CPU: the first cascade's texel is at least 7.5 times
+  finer than a single map over the whole range, and each cascade is at least 1.9 times as coarse as
+  the one before it. For the fit: for suns from
   five directions, points on the middle and the corner rays of the view, at a cascade's start, at
-  0.7 and 0.9 of its split and at the split, land inside that cascade's own map. GPU: a tall caster far ahead of the camera shadows the ground at its feet; a
+  0.7 and 0.9 of its split and at the split, land inside that cascade's own map; walking the whole
+  range in four hundred steps along the middle, two corners and an edge of the view, every distance
+  is picked by exactly one cascade and lies inside that cascade's map, also for a sun along the
+  axis of a camera rolled so the view's corners lie on the map's own axes, where the box has
+  nothing to spare. For the stillness: a camera moved without turning, by a centimeter or a
+  kilometer, leaves every cascade's texel the same size; and for cameras a fraction of a texel
+  apart, a walk apart and turned three ways, three fixed points of the world keep their place
+  within a texel of every cascade to a fiftieth of a texel. GPU: a long lens looks at a wall 22 m
+  away with a small ball in front of it and creeps forward four millimeters at a time; over five
+  stops no pixel's shadow swings by more than 24 of 765 (the widest swing is 7) — a box hugging the slice, whose
+  texels slide under the casters, makes 105 of the 96² pixels flicker by up to 292 — and each move
+  redraws the four maps. A pair only the near cascade of a 48 m range reaches is drawn pixel for pixel as a
+  6 m range draws it with its last cascade alone, 118 pixels shadowed, since at that camera's wide
+  angle both are fitted to the same sphere. GPU: a tall caster far ahead of the camera shadows the ground at its feet; a
   still scene stops redrawing its cascades, also while the frame is jittered, and a caster that
   moves takes its shadow with it; a shadow edge inside a fade band differs between a fade of 0
   and one of a half; a spot light casts a shadow with and without a sun and away from the middle

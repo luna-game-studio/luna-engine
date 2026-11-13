@@ -61,8 +61,7 @@ Supersedes the single map of ADR 0030.
 Amended 2026-11-12. The record was written for two cascades and half the range; three places that still said so were corrected to the four cascades and the fixed fractions the second paragraph describes.
 
 - A pixel is no longer tested against exactly one cascade. Over the last `RenderSettings::shadow_blend` of a cascade's range it is mixed with the next cascade, and a point its own cascade's map does not hold is answered by the next cascade that holds it.
-- A cascade's box holds every visible point whose distance from the eye is its split or less, which is the distance a pixel picks its cascade by: its far corners lie further out along the frustum's corner rays than the split. The maps are a little larger, and so a little less dense, than a slice cut between two distances.
+- A cascade's box is drawn around the smallest sphere on the view's axis that holds every visible point between its two splits, measured from the eye as a pixel picks its cascade, and it moves across the light's plane a whole texel at a time. The sphere depends on the range and the lens alone, so a texel keeps its size and its place in the world while the camera moves and turns, and shadow edges do not crawl. A sphere is larger than a box hugging the slice for some suns, so those maps are less dense than a box that changed size with the camera would be.
 - Casters standing between a cascade's box and the sun are flattened onto the front of the box instead of being clipped away.
 - The maps are kept between frames and redrawn only when geometry or the view block changed, with the temporal jitter left out of that comparison; a view holds them only while its shadows are on.
 - `shadow_distance` is never taken as less than 0.8 m.
-- "Stable as the camera moves" holds for the split distances only. The boxes turn with the camera and are not snapped to their texels, so shadow edges still crawl.
