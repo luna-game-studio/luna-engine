@@ -19,6 +19,8 @@ use crate::cache::ResourceCache;
 /// Name of the resource module.
 pub const RESOURCE: &str = "luna.resource";
 
+// shortcut: the two budgets are placeholders no measurement stands behind; set them from a
+// scene that crosses a budget once one exists.
 /// Default RAM budget in MiB (256 MiB).
 pub const DEFAULT_RAM_BUDGET_MB: u32 = 256;
 /// Default VRAM budget in MiB (512 MiB).
@@ -37,7 +39,8 @@ component! {
     /// Budgets and idle time of the engine's resource caches, on the `luna.resource` singleton:
     /// MiB the RAM cache may hold (0 for no limit), MiB the VRAM cache may hold (0 for no limit),
     /// and how long an unused entry stays in milliseconds (0 for no idle eviction). The renderer
-    /// reads the same values for its VRAM cache.
+    /// reads the same values for its VRAM cache, which holds its material textures and nothing
+    /// else.
     pub struct ResourceSettings {
         pub ram_budget_mb: u32,
         pub vram_budget_mb: u32,
@@ -76,7 +79,8 @@ pub fn ram(registry: &Registry) -> Option<Arc<Mutex<RamCache>>> {
 }
 
 /// The resource policy of `registry`: its settings when `luna.resource` is loaded, the defaults
-/// otherwise, so a consumer can read it without depending on the module being enabled.
+/// otherwise, so a consumer can read it without depending on the module being enabled. Without
+/// the module a consumer's cache still evicts, on the defaults, and nothing can change them.
 pub fn settings(registry: &Registry) -> ResourceSettings {
     registry
         .find_singleton(RESOURCE)

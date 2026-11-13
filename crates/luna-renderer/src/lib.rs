@@ -305,10 +305,11 @@ component! {
 
 component! {
     /// A `width` x `height` RGBA8 material texture; its texels are the entity's [`PIXELS_BLOB`]
-    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its
-    /// mips and keeps the GPU texture while a `Material` names it; after the idle time of
-    /// `luna-resource::ResourceSettings` with no material naming it, it is freed and uploaded
-    /// again from the blob the next time one does.
+    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it
+    /// and builds its mips when a `Material` first names it and keeps the GPU texture while a
+    /// live one does; after the idle time of `luna-resource::ResourceSettings` with no material
+    /// naming it (or sooner over the VRAM budget), it is freed and uploaded again from the blob
+    /// the next time one does.
     pub struct Texture {
         pub width: u32,
         pub height: u32,

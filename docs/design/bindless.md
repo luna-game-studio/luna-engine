@@ -21,7 +21,7 @@ Built in `luna-rhi`; details in `docs/design/rhi.md` ("Binding arrays").
 
 ## Renderer: one global descriptor set on Vulkan
 
-Built in `luna-renderer` (`src/bindless.rs`, `src/shaders.rs`, `src/textures.rs`). The path is chosen at device creation: bindless when `Capabilities.bindless` is true, `RendererConfig::bindless` is true (the default) and `max_binding_array_elements` holds the material array; otherwise portable. `render.stats` reports `bindless`. Backends: Vulkan (B580, lavapipe) and `Backend::WebGpuExtended` (`Device::webgpu_native_extended()`) run bindless; `Backend::WebGpu` and the browser run portable.
+Built in `luna-renderer` (`src/bindless.rs`, `src/shaders.rs`, `src/textures.rs`). The path is chosen at device creation: bindless when `Capabilities.bindless` is true, `RendererConfig::bindless` is true (the default) and `max_binding_array_elements` holds the material array; otherwise portable. `render.stats` reports `bindless`. Backends: Vulkan (B580, lavapipe) and `Backend::WebGpuExtended` (`Device::webgpu_native_extended()`) run bindless; `Backend::WebGpu` and the browser run portable. Without a GPU, `Backend::NullExtended` records and validates the bindless path and `Backend::Null` the portable one.
 
 ### Group 0: global binding arrays
 
@@ -49,11 +49,11 @@ On Vulkan the renderer creates one group 0 for its lifetime; every pass of every
 - Two slot spaces: buffers and texture views. A resource takes a slot the first time a pass binds it; the descriptor is written into the array the pass uses (`update_bind_group`, a bit per array remembers which are written). The slot is fresh or recycled, so no submitted frame reads it.
 - Transient render-graph resources (vis, depth, G-buffer, HDR, visible lists, queues) stay graph transients. The transient pool hands a frame the same objects as the last one while sizes stay the same, so their slots stay; a resize or a grown buffer brings new handles, which take new slots. The HZB and the output texture are persistent and get persistent views (all mips, each mip) for the same reason. Chosen over making every target persistent: no change to the graph or the portable path.
 - After each frame, handles that frame did not bind give their slots back. Given-back slots are reused only when fewer than 32 free slots remain: the renderer then waits for the GPU (`wait_idle`) at the start of a frame, so every frame that could read them has retired.
-- Material textures are uploaded once, each into its own mipmapped `Rgba8Unorm` texture, and written at their texture index of the material array. They are never given back (textures are append-only).
+- A material texture is uploaded when a material first names it, into its own mipmapped `Rgba8Unorm` texture, and written at its texture index of the material array. When it is evicted or its entity goes, the texture is destroyed and the index is free for the next upload; the array keeps the dead entry until then, which a partially bound array allows while no material row points at it (`docs/design/resources.md` §4).
 
 ### wgpu with binding arrays: a group per pass
 
-wgpu validates usage per bound group over every resource in it: one texture in a storage array and in a sampled array of the same group conflicts even in different slots, and a storage-bound argument buffer conflicts with its indirect use. So on `WebGpuExtended` each pass builds a group 0 of the same layout holding only its own resources (each array numbered from 0), the material textures and the sampler; unused arrays hold a 1 x 1 placeholder (wgpu binds no empty arrays). Shaders and slot tables are the same as on Vulkan; one `SetBindGroup` for set 0 per pass holds there too.
+wgpu validates usage per bound group over every resource in it: one texture in a storage array and in a sampled array of the same group conflicts even in different slots, and a storage-bound argument buffer conflicts with its indirect use. So on `WebGpuExtended` each pass builds a group 0 of the same layout holding only its own resources (each array numbered from 0), the material textures and the sampler; unused arrays hold a 1 x 1 placeholder (wgpu binds no empty arrays), and so does a material texture index whose texture was destroyed or is not made yet. Shaders and slot tables are the same as on Vulkan; one `SetBindGroup` for set 0 per pass holds there too.
 
 ### Textured materials
 

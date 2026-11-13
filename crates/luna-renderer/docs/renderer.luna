@@ -159,7 +159,7 @@ fields = [{name = color, type = "f32[4]"}, {name = blend, type = f32}]
 
 [entry luna-renderer::Texture kind=component]
 summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
-details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its mips."
+details = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it and builds its mips when a `luna-renderer::Material` first names it, keeps the GPU texture while a live material names it, frees it once none has for the idle time of `luna-resource::ResourceSettings` (or sooner over the VRAM budget), and uploads it again from the blob the next time one does. A texture wider or taller than the device allows fails that frame with an error on the bindless path; the portable path scales every texture into a 1024 x 1024 layer."
 fields = [{name = width, type = u32}, {name = height, type = u32}]
 
 [entry luna-renderer::RenderSettings kind=component]

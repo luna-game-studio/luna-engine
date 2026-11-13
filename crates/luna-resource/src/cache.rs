@@ -14,8 +14,9 @@ use std::hash::Hash;
 ///
 /// A reference stays valid across removals and insertions of other entries. Once its entry is
 /// evicted or removed the slot's generation changes, and every call with the old reference
-/// fails instead of touching another entry's data. The layout is POD so a reference can cross an
-/// API table or sit in Registry data.
+/// fails instead of touching another entry's data. The layout is POD, so a reference could
+/// cross an API table or sit in Registry data; the ones that exist stay inside the renderer,
+/// which holds one per texture a live material pins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(C)]
 pub struct ResourceRef {
