@@ -2024,7 +2024,7 @@ fn a_drifting_cloud_layer_is_prefiltered_once_a_frame_while_the_clock_runs() {
         ..Sky::default()
     },));
     let core = app.registry.singleton(luna_ecs::CORE);
-    let mut clock = |app: &mut App, elapsed: f64| {
+    let clock = |app: &mut App, elapsed: f64| {
         app.registry.insert(
             core,
             (luna_ecs::Time {
