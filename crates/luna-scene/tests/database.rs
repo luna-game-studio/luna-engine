@@ -233,6 +233,24 @@ fn a_referenced_scene_loads_as_a_prefab() {
 }
 
 #[test]
+fn loading_a_broken_file_fails_and_loading_a_missing_one_is_not_found() {
+    let root = project("status", &[("paint/broken.luna", "[scene\nnot a file")]);
+    let mut app = app(&root);
+    let api = app.api(assets_api::NAME).unwrap();
+    let mut load = |path: &str| {
+        let path = luna_scene::AssetPath {
+            path: app.registry.intern(path).0,
+        };
+        assets_api::load_path(&api, &mut app.registry, &path).map(|found| found.asset)
+    };
+    // A file the project holds that cannot be read is a failure, with or without an id in it
+    // and however the path is spelled.
+    assert_eq!(load("paint/broken.luna"), Err(status::FAILED));
+    assert_eq!(load("./paint/broken.luna"), Err(status::FAILED));
+    assert_eq!(load("paint/missing.luna"), Err(status::NOT_FOUND));
+}
+
+#[test]
 fn references_survive_moving_and_renaming_the_target_file() {
     let level = format!("[scene id=q5p7tre7gk]\nDraw.mesh = @paint/red.luna#{RED}\n");
     let root = project(

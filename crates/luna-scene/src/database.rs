@@ -267,14 +267,20 @@ pub fn find_path(registry: &Registry, path: &str) -> Option<Entity> {
     find(registry, id)
 }
 
-/// Whether the project knows an asset by `id` or `path`, whether or not it is loaded: the
-/// difference between "no such asset" and "its import failed".
+/// Whether the project holds an asset with `id` or a file at `path`, whether or not it loads:
+/// the difference between "no such asset" and "it failed to load". A file counts whatever is in
+/// it, so one too broken to give an id is still known.
 pub fn known(registry: &Registry, id: Option<u64>, path: &str) -> bool {
     let Some(db) = get(registry) else {
         return false;
     };
     let db = lock(&db);
-    id.is_some_and(|id| db.path_of(id).is_some()) || (!path.is_empty() && db.id_of(path).is_some())
+    let file = |path: &str| {
+        db.index.get(path).is_some()
+            || db.mounts.iter().any(|p| p.get_path(path).is_some())
+            || db.id_of(path).is_some()
+    };
+    id.is_some_and(|id| db.path_of(id).is_some()) || normalize(path).is_ok_and(|p| file(&p))
 }
 
 /// The path in the project of the asset with id `id`.
