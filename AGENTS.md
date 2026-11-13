@@ -40,11 +40,22 @@ A second checkout (a worktree) builds in its own directory there, so the two nev
     LUNA_BUILD_DIR=luna-build/<name> tools/remote.sh cargo test -p luna-ecs
 
 The script copies the checkout it lives in from whatever directory it is started in, and two
-runs into one directory take turns.
+runs into one directory take turns: the second prints that it waits, and waits until the first
+ends (a shell left open there counts as a run).
 
 Login is by SSH key, so no password is kept in this repository. The copy goes one way only:
 `target/` is excluded and stays on the build machine, never copied back. Settings that belong
 to that machine's drivers live in `~/luna-build/env.sh` there, sourced before every command.
+
+`LUNA_VK_REQUIRE`, set in that file, names what the machine's Vulkan must have, separated by
+commas. Unset, nothing is required and a test that finds less runs quietly with less.
+
+- `validation`: the Khronos validation layer. Without the layer a Vulkan device fails to open,
+  so no test passes unvalidated.
+- `bindless`, `draw_indirect_count`, `int64_atomics`, `shared_int64_atomics`,
+  `image_int64_atomics`, `mesh_shader`: capabilities the device must report, checked by
+  `crates/luna-rhi/tests/vulkan.rs`. With any word set, that file's tests also fail when there
+  is no Vulkan device, where they otherwise skip.
 
 ## Agent skills
 

@@ -1,6 +1,8 @@
 //! The conformance checks and Vulkan-specific behavior on the ash backend, on the default Vulkan
 //! device (`LUNA_VK_DEVICE` / `VK_ICD_FILENAMES` select another). Vulkan validation errors reported
-//! through debug-utils fail the test that caused them.
+//! through debug-utils fail the test that caused them. They are reported only where the Khronos
+//! validation layer is installed: `LUNA_VK_REQUIRE=validation,bindless,…` makes its absence, a
+//! missing device or a missing capability a failure instead of a quieter run.
 #![cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
 
 use std::cell::RefCell;
@@ -47,9 +49,20 @@ fn on(device: fn() -> Result<Device>, check: impl FnOnce(&mut Device)) {
             let errors = ERRORS.with(|e| e.take());
             assert!(errors.is_empty(), "Vulkan reported errors: {errors:#?}");
         }
-        Err(RhiError::NoAdapter) => println!("skipping: no Vulkan 1.3 device"),
+        Err(RhiError::NoAdapter) if required().is_empty() => {
+            println!("skipping: no Vulkan 1.3 device")
+        }
         Err(e) => panic!("device creation failed: {e}"),
     }
+}
+
+/// What `LUNA_VK_REQUIRE` says this machine's Vulkan must have: `validation` (device creation
+/// checks that one) and capability names, separated by commas. Naming anything also makes a
+/// machine without a Vulkan device fail these tests instead of skipping them.
+fn required() -> Vec<String> {
+    let list = std::env::var("LUNA_VK_REQUIRE").unwrap_or_default();
+    let words = list.split(',').map(str::trim).filter(|w| !w.is_empty());
+    words.map(String::from).collect()
 }
 
 #[test]
@@ -180,31 +193,65 @@ fn capabilities_report_raw_vulkan_features() {
             caps.limits.max_binding_array_elements,
             caps.limits.max_binding_array_sampler_elements
         );
-        if caps.adapter_name.contains("B580") || caps.adapter_name.contains("llvmpipe") {
-            assert!(caps.bindless, "descriptor indexing");
-            assert!(caps.limits.max_binding_array_elements >= 1 << 16);
-            assert!(caps.limits.max_binding_array_sampler_elements >= 2);
-        }
+        // What holds on any adapter: the report agrees with itself.
+        let limits = caps.limits;
+        assert_eq!(
+            (
+                limits.max_binding_array_elements > 0,
+                limits.max_binding_array_sampler_elements > 0
+            ),
+            (caps.bindless, caps.bindless),
+            "binding arrays have room exactly where the device has them"
+        );
         assert!(subgroups.min <= subgroups.max);
-        if caps.adapter_name.contains("B580") {
-            assert!(caps.draw_indirect_count);
-            assert_eq!(
-                caps.int64_atomics,
-                Int64Atomics::All,
-                "buffer int64 atomics"
-            );
+        assert_ne!(
+            caps.int64_atomics,
+            Int64Atomics::MinMax,
+            "Vulkan has every 64-bit atomic on buffers or none"
+        );
+        // What this machine must have.
+        for word in required() {
+            let present = match word.as_str() {
+                // Device creation has refused already when the layer is missing.
+                "validation" => true,
+                "bindless" => caps.bindless,
+                "draw_indirect_count" => caps.draw_indirect_count,
+                "int64_atomics" => caps.int64_atomics == Int64Atomics::All,
+                "shared_int64_atomics" => caps.shared_int64_atomics,
+                "image_int64_atomics" => caps.image_int64_atomics,
+                "mesh_shader" => caps.mesh_shader,
+                other => panic!(
+                    "`LUNA_VK_REQUIRE` names `{other}`; it knows validation, bindless, \
+                     draw_indirect_count, int64_atomics, shared_int64_atomics, \
+                     image_int64_atomics and mesh_shader"
+                ),
+            };
             assert!(
-                !caps.shared_int64_atomics,
-                "no workgroup-memory int64 atomics"
+                present,
+                "`LUNA_VK_REQUIRE` names `{word}`, which {} does not have: {caps:?}",
+                caps.adapter_name
             );
-            assert!(caps.image_int64_atomics && caps.mesh_shader);
-        }
-        if caps.adapter_name.contains("llvmpipe") {
-            assert_eq!(caps.int64_atomics, Int64Atomics::All);
-            assert!(caps.shared_int64_atomics);
-            assert_eq!(caps.limits.max_storage_buffer_binding_size, 128 << 20);
         }
     });
+}
+
+#[test]
+fn a_device_opened_without_the_validation_layer_is_an_error_where_it_is_required() {
+    if matches!(Device::vulkan(), Err(RhiError::NoAdapter)) {
+        println!("skipping: no Vulkan 1.3 device");
+        return;
+    }
+    // In a process of its own, so the variables reach no other test. The loader looks for
+    // explicit layers below `VK_LAYER_PATH` only, and finds none there.
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "buffer_round_trip"])
+        .env("LUNA_VK_REQUIRE", "validation")
+        .env("VK_LAYER_PATH", "/nonexistent")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "it ran unvalidated: {text}");
+    assert!(text.contains("validation layer is not installed"), "{text}");
 }
 
 #[test]

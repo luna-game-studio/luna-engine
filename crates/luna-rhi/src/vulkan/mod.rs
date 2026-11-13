@@ -432,7 +432,9 @@ fn pick_device(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32)> {
 
 impl VulkanBackend {
     /// Loads the Vulkan loader, picks a device and creates it. `NoAdapter` when there is no loader
-    /// or no Vulkan 1.3 device.
+    /// or no Vulkan 1.3 device. The Khronos validation layer is used when it is installed; with
+    /// `validation` in `LUNA_VK_REQUIRE` (a comma-separated list of what this machine's Vulkan
+    /// must have) a machine without the layer gets an error instead of an unvalidated device.
     pub fn new() -> Result<Self> {
         Self::create(true)
     }
@@ -454,7 +456,16 @@ impl VulkanBackend {
             .then_some(validation.as_ptr())
             .into_iter()
             .collect();
-        let available = unsafe { entry.enumerate_instance_extension_properties(None) }
+        // Where runs are meant to be validated, one must not pass because the layer went missing.
+        let required = std::env::var("LUNA_VK_REQUIRE").unwrap_or_default();
+        if layers.is_empty() && required.split(',').any(|w| w.trim() == "validation") {
+            return Err(RhiError::Backend(
+                "`LUNA_VK_REQUIRE` names `validation`, and the Khronos validation layer is not \
+                 installed"
+                    .into(),
+            ));
+        }
+        let available =unsafe { entry.enumerate_instance_extension_properties(None) }
             .map_err(vk_err("enumerating instance extensions"))?;
         let has = |n: &CStr| {
             available
