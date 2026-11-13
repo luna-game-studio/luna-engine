@@ -72,6 +72,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0035](adr/0035-a-transparent-surface-reads-a-copy-of-the-scene-depth.md) A transparent surface reads a copy of the scene depth.
 - [0037](adr/0037-the-suns-casters-are-culled-from-the-suns-own-view.md) The sun's casters are culled from the sun's own view (supersedes 0030's casters).
 - [0038](adr/0038-local-lights-cast-into-tiles-of-one-shadow-atlas.md) Local lights cast into tiles of one shadow atlas (supersedes 0033's entry point per map and 0036's one shadowing spot).
+- [0039](adr/0039-a-point-light-casts-into-six-tiles-drawn-past-their-edges.md) A point light casts into six tiles drawn past their edges.
 
 ## Research notes
 

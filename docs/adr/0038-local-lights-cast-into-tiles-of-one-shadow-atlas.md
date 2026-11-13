@@ -107,3 +107,6 @@ cast", and its claim that the light record reserves nothing for the atlas: the f
 shadow vector carries the tile.
 
 Supersedes ADR 0037's consequence that the spot's map draws the camera's list.
+
+Superseded in part by ADR 0039: point lights cast into blocks of six tiles, ranked with the spots,
+and a newcomer spot takes a free tile from the outer columns first.

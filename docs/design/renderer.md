@@ -444,7 +444,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `w`; a spot's direction with the cosine of its outer angle; and the light's shadow, its strength
   (0 for a light that casts none) and its extra bias, with the cosine of a spot's inner angle in
   the third lane, which the first three vectors have no room for, and in the fourth one more than
-  the shadow atlas tile the light holds, 0 for none ("Local light shadows"). A directional light has no cone,
+  the first shadow atlas tile the light holds, 0 for none ("Local light shadows"). A directional light has no cone,
   and the CPU keeps the range of its shadow in those lanes: `shadow_distance`, `shadow_fade` and
   `shadow_blend`. No shader reads them there; they reach the frame through the view block.
 - **Both aimed lights shine down their entity's −Z.** A directional light travels, and a spot's
@@ -460,8 +460,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   none leaves the frame without cascades: no dimmer directional light casts in its place, so
   turning a shadow off never moves the sun in the sky. A hidden directional light is not in the
   list. The choice is made again when a directional light appears, goes or changes, never when
-  another kind of light does. Spots that cast hold tiles of the shadow atlas ("Local light
-  shadows").
+  another kind of light does. Spots and point lights that cast hold tiles of the shadow atlas
+  ("Local light shadows").
 - **Spot lights.** A spot is a point light times a cone. The light is whole inside `inner_angle`
   and nothing outside `outer_angle`, and between the two it is a smoothstep of the cosine, so an
   `inner_angle` of 0 falls off across the whole cone, which is what a glTF spot that names no
@@ -481,7 +481,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 - **The loops.** Every light loop walks the lights of its surface's cluster, found by one WGSL
   function, `light_run`, from the world position: the lighting pass shades each with `shade` (GGX
   specular plus Lambert), the forward pass the same, the sun with its shadow, and the strands with
-  Kajiya-Kay; the lighting and forward passes shade a spot that holds a tile under its shadow. In
+  Kajiya-Kay; the lighting and forward passes shade a spot or point light that holds tiles under
+  its shadow. In
   all three a local light whose radiance is zero at the surface is skipped before
   the BRDF runs.
 - **The light grid.** Each view keeps a grid of light clusters: 16 × 16 tiles of
@@ -522,7 +523,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   see-through surface or a strand covers the pixel, the nearest one's own (an unlit see-through
   surface walks none and shows what is behind it). It is the measure the grid is judged by, where
   `light_entries` only says what was built.
-- **Not here.** Point lights cast no shadow; eight spots do ("Local light shadows"). A second directional
+- **Not here.** Eight spots, or one point light and two spots, cast shadows at once ("Local light
+  shadows"). A second directional
   light is shaded but not shadowed. Strands take no shadow, the sun's included. A hidden light of
   any kind is not in the list, which needs the entity to have a `Transform`: visibility is
   inherited through the scene's poses.
@@ -1088,9 +1090,9 @@ probe from the scene.
   and not the map's edge that ends the shadows. A scene shadow takes precedence over the overlay's own map; the
   overlay keeps its map only for frames that ask for both, in which case its casters' shadows are
   not drawn.
-- **Spots.** A spot that casts draws into a tile of the shadow atlas the renderer owns, with
-  its own `shadow_strength` and `shadow_bias`, so a sun and a spot can differ in both in one frame;
-  it needs no sun ("Local light shadows").
+- **Spots and point lights.** A spot that casts draws into a tile of the shadow atlas the renderer
+  owns, and a point light into six, with its own `shadow_strength` and `shadow_bias`, so a sun and
+  a local light can differ in both in one frame; it needs no sun ("Local light shadows").
 - **Not here.** Dynamic meshes and strands are in no cluster list, so they cast nothing (#366).
   **A blended surface
   casts no shadow**, however much or little it lets through: the cull reserves no triangle for
@@ -1194,25 +1196,46 @@ probe from the scene.
   view: eight tiles of 1024² (`ATLAS_TILE`), four across and two down (`ATLAS_COLUMNS`,
   `ATLAS_ROWS`), 32 MiB. It is held while a light holds a tile and given back with the last one,
   so a frame in which no local light casts has no atlas and no tile pass. The budget is these
-  constants, not a setting. A point light's six faces, a block of three tiles by two, fit the
-  layout. `render.frame.describe` lists it as `shadow_atlas`.
-- **Who holds a tile.** A spot competes while it casts (`cast_shadows` on, `shadow_strength`
-  above 0) and its range, as a sphere around it, touches the frustum of some view: the main
-  view's or a view into a texture's, a pixel wider than drawn. The competitors are ranked by how
-  large the reach looks from the nearest view that sees it, the range over the distance from that
-  view's eye, and of two as large the lower entity id first; the light list's order plays no
-  part, so removing a light changes no holder. The first eight hold tiles. A light that held a
-  tile keeps the same one while it stays among the eight, so what is drawn in it stays good while
-  others come and go, and a newcomer takes the lowest free tile. `render.stats` reports
-  `shadow_tiles` (held), `shadow_tile_passes` (drawn this frame) and `shadow_casters_left_out`
+  constants, not a setting. A spot takes one tile and a point light six, a block of three tiles
+  across and two down (`POINT_FACE_TILES`), so the atlas holds eight spots, or one point light and
+  two spots, at once. `render.frame.describe` lists it as `shadow_atlas`.
+- **Who holds a tile.** A spot or point light competes while it casts (`cast_shadows` on,
+  `shadow_strength` above 0) and its range, as a sphere around it, touches the frustum of some
+  view: the main view's or a view into a texture's, a pixel wider than drawn. The competitors,
+  both kinds in one ranking, are ranked by how large the reach looks from the nearest view that
+  sees it, the range over the distance from that view's eye, and of two as large the lower entity
+  id first; the light list's order plays no part, so removing a light changes no holder. Down the
+  ranking each competitor is in while the atlas has as many tiles left as it takes. A light that
+  held tiles keeps the same ones while it stays in, so what is drawn in them stays good while
+  others come and go. A newcomer spot takes a free tile of the first column, then of the last,
+  then of those between, so spots leave a block free; a newcomer point light takes the free block
+  furthest right. A point light that is in but finds no free block is left out, and the ranking
+  is walked again without it, so the lights below it still take tiles. shortcut: holders never
+  move, so two spots left in the first and last columns keep a point light out while six tiles
+  are free; move a spot's tile when a scene shows it. `render.stats` reports `shadow_tiles` (held,
+  six for a point light), `shadow_tile_passes` (drawn this frame) and `shadow_casters_left_out`
   (competitors with no tile).
 - **The record carries the tile.** The fourth lane of a light's shadow vector is one more than
-  its tile, 0 for none, written when the assignment changes it. The tile's projection is a
-  function of the record (`spot_shadow_matrix`): down the cone's axis, half the field of view the
-  outer angle and never more than 80°, the far plane at the range and the near one 5 cm from the
-  light. A texel's width grows with the tangent of half that view, so a cone wider than 160° casts
-  its shadows inside those 160° and none in the rim outside them.
-- **Drawing a tile.** Each tile has a view block of its own (`tile_view`): the light's projection
+  its tile, or the first of a point light's block, 0 for none, written when the assignment
+  changes it; nothing else is stored for the shadow. The tile's projection is a function of the
+  record and the face (`shadow_face`, `shadow_face_matrix`). A spot's one tile looks down the
+  cone's axis, half the field of view the outer angle and never more than 80°. A texel's width
+  grows with the tangent of half that view, so a cone wider than 160° casts its shadows inside
+  those 160° and none in the rim outside them. A point light's six look down +X, −X, +Y, −Y, +Z
+  and −Z, left to right along the block's top row and then its bottom one, each a quarter turn
+  wide and four texels more on every side (`POINT_FACE_TAN`, the guard band below). Each has its
+  far plane at the range and its near one 5 cm from the light.
+- **Seams.** A point light's faces meet along the diagonals of the cube around it, and the 4 x 4
+  filter reads two texels past the one the surface falls in. Each face is drawn four texels past
+  its quarter turn, so for any direction the lookup gives that face, all sixteen taps are in its
+  own tile: what lies past the seam is drawn there too, from the same light. A shadow edge
+  crossing the seam at 45° shows no step larger than the filter's own: measured along the rows of
+  a frame twelve centimetres across, the largest step between neighbouring pixels is 49 of 765
+  within 24 pixels of the seam and 48 further away; drawn exactly a quarter turn wide, the taps
+  past the edge clamp to it and the step at the seam is 78. Each tap finding its own face would
+  answer the same seam with a face choice and a projection per tap, sixteen of each per lookup;
+  the guard band costs one, and eight of the 1024 texels across a face.
+- **Drawing a tile.** Each tile has a view block of its own (`tile_view`): the face's projection
   as `clip_from_world`, the planes of that frustum (four sides and the far end at the range), the
   light's position as the eye, the level of detail of 1024 texels across the field of view at the
   renderer's `lod_threshold_px`, the light's range (`tile_reach`), and the budgets and switches of
@@ -1224,18 +1247,21 @@ probe from the scene.
   loads the atlas, sets the viewport and scissor to the tile, empties it with one triangle at the
   far end written whatever the texels held (`shadow_tile_clear_vs`, compared `Always`), and draws
   the opaque and cutout ranges through `shadow_tile_vs` and `shadow_cutout_tile_vs`, which project
-  with the bound block's own transform, so one entry point serves every tile. A tile stores the
-  distance from the light over its range, which is linear where a perspective depth is not.
+  with the bound block's own transform, so one entry point serves every tile, a point light's six
+  faces among them. A tile stores the distance from the light along the axis it looks down over
+  its range, which is linear where a perspective depth is not.
 - **Kept tiles.** A tile is drawn again when its view block differs from the one it was drawn
   with -- its light moved, turned or changed its cone or range, or the level of detail changed --
   and in a frame that wrote an instance, a mesh or a material row, the rule the cascades are kept
   by. A new atlas, and a tile nobody held, hold nothing and are drawn by whoever takes them. No
   camera is in the block, so the views of a frame share every tile and a moving camera draws none.
 - **The lookup.** `local_visibility` reads the light's tile from its record and builds the
-  light's frame from the record as the renderer does. It moves the receiver out along its normal
-  by 1.5 texels at its distance from the light, plus the error the camera's level-of-detail cut
-  allows there (`lod_threshold_px` times the distance from the eye over the projection scale),
-  projects it, and applies the cascades' 4 x 4 filter inside the tile, clamped to the tile's edge,
+  tile's frame from the record as the renderer does. It moves the receiver out along its normal
+  by 1.5 texels at its distance from the light (along the axis the tile looks down), plus the
+  error the camera's level-of-detail cut allows there (`lod_threshold_px` times the distance from
+  the eye over the projection scale). For a point light it then takes the face of the moved
+  point's dominant axis, and that face's tile in the block. It projects the point, and applies
+  the cascades' 4 x 4 filter inside the tile, clamped to the tile's edge,
   with their slope-scaled bias taken with the texel where the receiver stands (a twentieth as wide
   two meters from a light whose range is forty) and the light's `shadow_bias` on top. The slack is
   there because a tile's casters are cut at the light's level of detail and the receiver at the
@@ -1243,30 +1269,40 @@ probe from the scene.
   aimed at a ball, which it cut finer than the camera did, darkened 231 of the ball's pixels with
   nothing in its way. Only the light the tile was drawn for is darkened by it.
 - **Who reads it.** The lighting pass, in its shadowed variant (`lighting_scene_shadowed`, the
-  binding after the probes', 15 on the portable variant): a frame in which a spot holds a tile and
-  no sun casts takes that variant with the cascades' placeholders. The forward pass, as its last
-  binding (after the material images on the portable variant, after the bindings the bindless one
-  keeps in slots), shades each spot that holds a tile under its shadow and a transmitting
-  surface's far side under the far side's; its portable fragment stage then samples eight of the
+  binding after the probes', 15 on the portable variant): a frame in which a local light holds a
+  tile and no sun casts takes that variant with the cascades' placeholders. The forward pass, as
+  its last binding (after the material images on the portable variant, after the bindings the
+  bindless one keeps in slots), shades each spot or point light that holds tiles under its shadow
+  and a transmitting surface's far side under the far side's; its portable fragment stage then samples eight of the
   sixteen textures a stage may. A frame with no atlas binds a 1 x 1 placeholder, which reads as
   lit.
-- **Not here.** Point lights cast none (#334). Every tile has one size, a far light is not drawn
-  less often, and no second atlas caches static geometry. A frame that writes any geometry draws
+- **Not here.** Every tile has one size, so one point light and two spots fill the atlas: a
+  larger atlas, or tiles sized by how large a light looks, is the step when a scene needs more. A
+  far light is not drawn less often, and no second atlas caches static geometry. A frame that writes any geometry draws
   every held tile again, wherever the write was.
 - **Tests.** CPU: the casters whose reach looks largest hold the tiles in whatever order they
   arrive, the lower entity id of two as large, and a spot that casts none or that no view sees
   holds none; a caster keeps its tile while an unrelated light leaves (and no record is written),
   while a larger caster comes and pushes the smallest out, and while a holder stops casting and
-  the largest left out takes its tile. Null backend: three spots each draw a tile after its own
+  the largest left out takes its tile; a point light keeps its block of six, three across and two
+  down, while two spots fit beside it, a third is left out, one that ranks above it pushes the
+  lowest spot out and a holder that stops casting lets the next spot in; a second point light
+  finds six tiles too many and the spots below it take the two left, and a point light that ranks
+  first but finds no free block between two spots in the outer columns is left out and counted
+  while a spot below it takes a tile. Null backend: three spots each draw a tile after its own
   cull chain and before the lighting, and a still frame draws none; turning one draws its tile
   alone, a caster that moves draws all three, and spots that stop casting give their tiles and
   then the atlas back; ten spots that a view sees and one it does not hold eight tiles with two
   counted out, frame after frame, and a lamp that comes and goes draws no tile; a view into a
-  texture and the main view share two tiles drawn once. GPU (three backends with
+  texture and the main view share two tiles drawn once; a point light draws six tiles after six
+  cull chains, two spots fit beside it and a third is counted out, and moving the point light
+  draws its six again and nothing else. GPU (three backends with
   `--features vulkan`): three spots, red, green and blue, over three balls cast their own shadows
   in one frame, darkening 202, 316 and 203 pixels of their own light at 192², none of either
   other light's, and each shadow is the same with the other two on; a see-through pane under a
-  ball shows the spot's shadow on 95 of its 818 lit pixels; the spot's tests under "Directional
+  ball shows the spot's shadow on 95 of its 818 lit pixels, and a point light's in the same
+  place; a point light at the middle of six walls in turn, one down each axis, shadows 1468 pixels
+  of each behind a ball and none with the ball gone; the seam measurement above; the spot's tests under "Directional
   shadows" -- with and without a sun, away from the cone's middle, a cone a quarter turn wide, a
   slab 3 cm thick, a cutout's holes, a blocker in its first frame out from behind another, a point
   light left whole -- hold with the atlas.

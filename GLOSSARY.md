@@ -404,7 +404,7 @@ The depth what can shadow a view casts from the sun, drawn once per cascade and 
 _Avoid_: Shadow atlas (the cascade maps are each view's own, one per cascade; the Shadow Atlas is the local lights')
 
 **Shadow Atlas**:
-One depth texture the renderer owns and every view reads, cut into tiles of equal size, each holding the shadow of one local light: a spot takes one, and a point light's six faces will take a block of three by two. A spot that casts and that a view sees holds a tile while it ranks among the budget's lights by how large its reach looks from the nearest view, and keeps the same tile, so what is drawn there is kept between frames and drawn again only when its light or the geometry changed. The casters left out are counted.
+One depth texture the renderer owns and every view reads, cut into tiles of equal size, each holding one view of one local light's shadow: a spot takes one, and a point light six, one face down each axis, as a block of three by two. A spot or point light that casts and that a view sees holds its tiles while it ranks among the budget's lights by how large its reach looks from the nearest view, and keeps the same tiles, so what is drawn there is kept between frames and drawn again only when its light or the geometry changed. The casters left out are counted.
 _Avoid_: Shadow pool, spot shadow map (there is no map per light; a light holds a tile)
 
 **Cascade**:
