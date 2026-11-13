@@ -386,7 +386,7 @@ _Avoid_: Velocity buffer (in prose), optical flow
 
 **Ambient Occlusion**:
 How much of the hemisphere above a surface nearby geometry leaves open, estimated inside the lighting pass from the depth buffer within `ao_radius`; geometry further in front of the surface than that radius does not count. It multiplies indirect light only, so it can never darken a surface the sun reaches.
-_Avoid_: Contact shadow (that is the shadow map), SSAO (the technique, not the term), AO pass (it has no pass of its own)
+_Avoid_: Contact shadow (a light's shadow at small scale, found by a short ray towards the light through the depth buffer; this renderer has none, and occlusion never dims direct light), SSAO (the technique, not the term), AO pass (it has no pass of its own)
 
 **Indirect Light**:
 What a lit surface receives from the rest of the scene rather than from a light: in the lighting pass, one term that mixes the prefiltered sky's irradiance in the surface's own direction with a ground bounce, scaled by `sky_ambient`. A probe the surface stands in replaces it by how much of the probe there is, and ambient occlusion multiplies it.
@@ -402,7 +402,7 @@ _Avoid_: Shadow level, shadow stage
 
 **Decal**:
 A box in the world whose colour repaints the albedo of the surfaces inside it, applied in the lighting pass where the surface's position and normal are already in hand, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it. Its mode says how it lands: mixing by the colour's alpha as paint does, adding, or multiplying what is under it.
-_Avoid_: Stamp, projector (nothing is projected; the box is tested per pixel), deferred texture
+_Avoid_: Stamp, projector (the term is Decal; it does project, along its box's own axis, and is tested per pixel), deferred texture
 
 **Probe**:
 A sphere carrying an environment, so the reflection and the indirect light of a surface inside it can be taken from it rather than from the sky.
@@ -431,7 +431,7 @@ The light that spreads past an edge because the frame's brightest pixels are blu
 _Avoid_: Glow, glare
 
 **Post FX Block**:
-The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it, and no effect reads the volumes.
+The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. An effect whose settings are `PostFxSettings` fields reads it and never the volumes. An effect whose setting is a `RenderSettings` field (white balance, lens flare, sharpening) reads the singleton instead, so it is the same in every view.
 _Avoid_: Settings stack (in prose)
 
 ## Resources
