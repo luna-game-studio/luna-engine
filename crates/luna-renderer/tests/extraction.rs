@@ -34,6 +34,15 @@ fn uploaded(app: &mut App) -> u64 {
     stats(app)["uploaded_bytes"].as_u64().unwrap()
 }
 
+/// `uploaded`, without the light grid the frame wrote: a grid is rebuilt whole whenever a light or
+/// the camera moves, and it is many times larger than what moved, so a bound that includes it says
+/// nothing about the rest.
+fn uploaded_besides_the_light_grid(app: &mut App) -> u64 {
+    let stats = stats(app);
+    let grids = stats["light_grid_writes"].as_u64().unwrap();
+    stats["uploaded_bytes"].as_u64().unwrap() - grids * GRID_BYTES
+}
+
 /// `instances` static instances of one mesh over a few materials, `lights` point lights, a sun
 /// and a camera.
 fn scene(instances: u32, lights: u32) -> (App, Scene) {
@@ -114,17 +123,10 @@ fn moving_one_light_uploads_only_that_light() {
     let lamp = scene.lamps[7];
     app.registry.get_mut::<Transform>(lamp).unwrap().translation = [0.0, 9.0, 0.0];
     app.update();
-    // One light's worth: more than nothing and far less than the whole list. This used to be the
-    // exact byte count, which fell behind when the light grew a field for a spot's cone; what the
-    // test is for is that the other nineteen lights were not uploaded again.
-    let one = uploaded(&mut app);
-    // One light's worth, plus the light grid a moved light rebuilds: the grid is per view and
-    // every tile its range reaches is written again. What the test is for is that the other
-    // nineteen lights were not uploaded a second time.
-    assert!(
-        one > 0 && one <= 64 + GRID_BYTES,
-        "one light and its grid: {one}"
-    );
+    // One light's worth, not the exact byte count, which falls behind whenever a light grows a
+    // field: two lights are already past the bound, so the other nineteen were not uploaded again.
+    let one = uploaded_besides_the_light_grid(&mut app);
+    assert!(one > 0 && one <= 64, "one light: {one}");
     app.update();
     assert_eq!(uploaded(&mut app), 0);
 }
@@ -176,16 +178,10 @@ fn moving_the_camera_rewrites_only_its_view() {
         .unwrap()
         .translation = [0.0, 0.0, 30.0];
     app.update();
-    let moved = uploaded(&mut app);
-    // The view block alone, not the scene with it: a few hundred bytes. The exact number was
-    // written down here once and fell behind when the view gained the spot shadow's transform, so
-    // what is checked is that this is the block and not the world.
-    // The view block and the light grid, which is per view and depends on the projection, so a
-    // camera that moves rebuilds it. Still far under the scene.
-    assert!(
-        moved > 0 && moved <= 2048 + GRID_BYTES,
-        "the view uniform and its light grid: {moved}"
-    );
+    let moved = uploaded_besides_the_light_grid(&mut app);
+    // The view block alone, not the scene with it: a few hundred bytes, and not the exact number,
+    // which falls behind whenever the view gains a field.
+    assert!(moved > 0 && moved <= 2048, "the view uniform: {moved}");
     // The next frame's view still holds this frame's position as the previous one; then nothing.
     app.update();
     app.update();
