@@ -5164,6 +5164,186 @@ fn a_distorting_surface_bends_what_is_behind_it() {
     }
 }
 
+/// A frame of a white ball behind a see-through one made of `glass`. From the `side` the whole
+/// arrangement -- camera, glass and sun -- is turned a quarter round the white ball, so the camera
+/// sees the same picture down the X axis instead of down the Z axis.
+fn glass_before_a_ball(backend: Backend, glass: Material, side: bool) -> Option<Image> {
+    let (out, sun) = match side {
+        true => ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        false => ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        Material {
+            base_color: [0.9, 0.9, 0.9, 1.0],
+            ..Material::default()
+        },
+        Transform::IDENTITY,
+        4.0,
+        sun,
+    );
+    let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+    let material = app.registry.spawn((glass,));
+    app.registry.spawn((
+        Transform::from_translation(out.map(|c| c * 1.5)),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ));
+    if side {
+        let mut cameras = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &Camera)>()
+            .for_each(&mut app.registry, |(e, _)| cameras.push(e));
+        for e in cameras {
+            *app.registry.get_mut::<Transform>(e).unwrap() = Transform {
+                translation: [4.0, 0.0, 0.0],
+                // A quarter turn about Y, which is looking down -X.
+                rotation: [
+                    0.0,
+                    std::f32::consts::FRAC_1_SQRT_2,
+                    0.0,
+                    std::f32::consts::FRAC_1_SQRT_2,
+                ],
+                scale: [1.0; 3],
+            };
+        }
+    }
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+#[test]
+fn a_distorting_surface_keeps_its_own_tint() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Red glass that bends. The white ball behind it has to come through red, as it does
+        // through red glass that does not bend: bending moves what is behind, it does not replace
+        // the surface with it.
+        let red = Material {
+            base_color: [1.0, 0.0, 0.0, 0.6],
+            roughness: 1.0,
+            distortion: 0.3,
+            ..Material::default()
+        };
+        let Some(image) = glass_before_a_ball(backend, red, false) else {
+            continue;
+        };
+        let c = center(&image);
+        println!("{backend:?}: a white ball through red glass that bends reads {c:?}");
+        assert!(
+            i32::from(c[0]) > i32::from(c[2]) + 20,
+            "{backend:?}: the glass tints what it bends, {c:?}"
+        );
+    }
+}
+
+#[test]
+fn a_distorting_surface_bends_the_same_whichever_way_the_camera_faces() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The bend is a shift across the screen, so it follows how the surface faces the eye. Seen
+        // down the X axis the picture is the same picture and has to bend the same way; a shift
+        // taken from the world's axes would push the whole of it sideways instead.
+        let differing = |distortion: f32| -> Option<usize> {
+            let glass = Material {
+                base_color: [1.0, 1.0, 1.0, 0.15],
+                distortion,
+                ..Material::default()
+            };
+            let front = glass_before_a_ball(backend, glass, false)?;
+            let side = glass_before_a_ball(backend, glass, true)?;
+            let count = (0..SIZE)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    luminance(front.pixel(x, y)).abs_diff(luminance(side.pixel(x, y))) > 24
+                })
+                .count();
+            Some(count)
+        };
+        let (Some(flat), Some(bent)) = (differing(0.0), differing(0.3)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: turning the camera moves {flat} pixels of flat glass and {bent} of glass \
+             that bends"
+        );
+        assert!(
+            bent < flat + 80,
+            "{backend:?}: the bend follows the camera, {bent} pixels against {flat}"
+        );
+    }
+}
+
+#[test]
+fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A bending ball wide enough to cross the frame's right and bottom edges, in front of
+        // nothing but the sky. Its rim shifts what it shows outwards, past the frame: what is read
+        // there has to be the frame's own last pixel, and the sky is bright wherever that is.
+        let far_away = Transform {
+            translation: [30.0, 0.0, -30.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [0.2, 0.2, 0.2],
+        };
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material::default(),
+            far_away,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+        let material = app.registry.spawn((Material {
+            base_color: [1.0, 1.0, 1.0, 0.15],
+            distortion: 0.5,
+            ..Material::default()
+        },));
+        app.registry.spawn((
+            Transform {
+                translation: [0.0, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [3.0, 3.0, 3.0],
+            },
+            MeshInstance {
+                mesh: Some(mesh),
+                material: Some(material),
+            },
+        ));
+        set_fx(&mut app, |fx| {
+            fx.bloom_intensity = 0.0;
+            fx.shadow_strength = 0.0;
+        });
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let (right, bottom) = (
+            image.pixel(SIZE - 1, SIZE / 2),
+            image.pixel(SIZE / 2, SIZE - 1),
+        );
+        println!(
+            "{backend:?}: the bending ball's right edge reads {right:?}, its bottom {bottom:?}"
+        );
+        assert!(
+            luminance(right) > 300 && luminance(bottom) > 300,
+            "{backend:?}: the rim shows the sky and not what lies past the frame, {right:?} and \
+             {bottom:?}"
+        );
+    }
+}
+
 #[test]
 fn a_decal_lands_differently_under_each_blend_mode() {
     let _gpu = one_at_a_time();

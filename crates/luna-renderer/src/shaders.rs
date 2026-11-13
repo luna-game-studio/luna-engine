@@ -1233,6 +1233,25 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
     );
 }
 
+// What a surface that bends the scene shows: `shaded` laid over the scene read a little to one
+// side, instead of over the scene straight behind it. The shift is the surface's facing as the eye
+// sees it, so the rim of a ball moves what is behind it further than its middle does. The scene is
+// the one from before this pass drew: a see-through surface behind a bending one is not in it.
+fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -> vec4f {
+    if distortion <= 0.0 {
+        return shaded;
+    }
+    // A direction through the projection, with the projection's own scale taken back out, is the
+    // direction in view space.
+    let facing = (view.clip_from_world * vec4f(n, 0.0)).xy * view.viewport.xy / (2.0 * view.viewport.z);
+    let shift = vec2f(facing.x, -facing.y) * distortion * view.viewport.xy;
+    // A shift past the frame reads the frame's own last pixel.
+    let at = clamp(vec2i(pixel + shift), vec2i(0), vec2i(view.viewport.xy) - 1);
+    // Blended here and written whole, because the blend is with the shifted scene and not with
+    // what the attachment holds.
+    return vec4f(mix(textureLoad(behind, at, 0).rgb, shaded.rgb, shaded.a), 1.0);
+}
+
 @fragment
 fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     // The base-colour image, rgb and alpha together: a see-through surface with art on it varies
@@ -1283,21 +1302,12 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
         let texel = sample_material(in.extra_tex.z, in.uv, ddx, ddy).xyz * 2.0 - 1.0;
         n = normalize(t * scale * texel.x + b * scale * texel.y + n * texel.z);
     }
-    // A distorting surface shows the scene shifted, and the shift is the surface's own facing
-    // pushed out from the middle of the frame: what is behind a thick edge of glass moves more than
-    // what is behind its middle.
-    if in.distortion > 0.0 {
-        let uv = in.position.xy / view.viewport.xy;
-        let offset = vec2f(n.x, -n.y) * in.distortion;
-        return vec4f(textureLoad(behind, vec2i(clamp(uv + offset, vec2f(0.0), vec2f(1.0)) * view.viewport.xy), 0).rgb, 1.0);
-    }
-    // The sky's ambient arrives in the view uniform, and so does the first directional light: this
-    // pass fills its eight storage bindings with geometry already, and point lights on transparency
-    // are the sorted pass's job.
     // An unlit surface shows what it is made of and nothing of the scene's light.
     if in.unlit == 0u {
-        return vec4f(base.rgb + emissive, base.a);
+        return over_the_bent_scene(vec4f(base.rgb + emissive, base.a), n, in.position.xy, in.distortion);
     }
+    // The sky's ambient and the first directional light arrive in the view uniform; every other
+    // light is read from the light list, further down.
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
         * view.ambient.w
         * (0.5 + 0.5 * n.y)
@@ -1348,7 +1358,7 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
             metal_rough.y,
         );
     }
-    return vec4f(color + emissive, base.a);
+    return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
 }
 "#;
 
