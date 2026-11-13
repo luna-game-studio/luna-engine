@@ -1018,9 +1018,9 @@ const SHADOW: &str = r#"
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 
-// The same triangles the raster pass draws, seen from the sun: depth only, no colour. The two
-// cascades differ only in which of the frame's two transforms they project with, so each has its own
-// entry point rather than the pass changing the uniform between draws.
+// The same triangles the raster pass draws, seen from a light: depth only, no colour. The cascades
+// and the spot differ only in which of the frame's transforms they project with, so each has its
+// own entry point rather than the pass changing the uniform between draws.
 fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
