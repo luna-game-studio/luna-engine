@@ -258,3 +258,21 @@ fn a_native_window_the_os_resized_takes_the_new_size() {
     assert_eq!(ui.get::<UiWindow>(w).size, [300.0, 200.0]);
     assert_eq!(ui.get::<NativeWindow>(w).size, [300.0, 200.0]);
 }
+
+#[test]
+fn an_os_resize_before_the_first_frame_after_loading_is_not_lost() {
+    let mut ui = native_ui();
+    let w = spawn(ui.registry(), "window", None).unwrap();
+    ui.get_mut::<UiWindow>(w).force_native = true;
+    ui.input(vec![]);
+    ui.input(vec![]);
+    ui.app.reload_module(UI).unwrap();
+    let resized = Window {
+        width: 300.0,
+        height: 200.0,
+        scale: 1.0,
+    };
+    ui.registry().insert(w, (resized,));
+    ui.step();
+    assert_eq!(ui.get::<UiWindow>(w).size, [300.0, 200.0]);
+}

@@ -159,8 +159,13 @@ fn set<T: Component + PartialEq>(registry: &mut Registry, e: Entity, v: T) {
 pub(crate) struct OsSizes(ChangeFeed);
 
 impl OsSizes {
-    pub fn new() -> Self {
-        OsSizes(ChangeFeed::default())
+    /// Follows `Window` from now on, so a size the OS reports before the first frame counts.
+    pub fn new(registry: &mut Registry) -> Self {
+        let mut feed = ChangeFeed::default();
+        feed.start(registry, |w| {
+            vec![ChangeLogKey::Component(w.register::<Window>())]
+        });
+        OsSizes(feed)
     }
 
     pub fn run(&mut self, registry: &mut Registry) {

@@ -520,6 +520,18 @@ fn announcements_go_to_the_live_region_without_a_reader_and_into_the_tree_with_o
 }
 
 #[test]
+fn an_announcement_already_spoken_is_not_spoken_again_when_the_module_loads() {
+    let mut ui = UiTestApp::new();
+    ui.step();
+    a11y::announce(ui.registry(), "Saved", false);
+    ui.step();
+    assert_eq!(services(&mut ui).take_announcements().len(), 1);
+    ui.app.reload_module(UI).unwrap();
+    ui.step();
+    assert_eq!(services(&mut ui).take_announcements(), []);
+}
+
+#[test]
 fn focus_changes_are_announced_without_a_reader() {
     let mut ui = UiTestApp::new();
     let b = spawn(&mut ui, "button", "OK");

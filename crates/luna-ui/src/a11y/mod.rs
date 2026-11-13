@@ -436,11 +436,15 @@ struct Reader {
 
 impl A11y {
     pub(crate) fn new(registry: &mut Registry) -> Self {
-        registry.register_blob(ANNOUNCEMENT);
+        // Followed from now on: an announcement the Registry already holds was made before.
+        let mut announcement = ChangeFeed::default();
+        announcement.start(registry, |w| {
+            vec![ChangeLogKey::Blob(w.register_blob(ANNOUNCEMENT))]
+        });
         A11y {
             main: Reader::new(None),
             windows: HashMap::new(),
-            announcement: ChangeFeed::default(),
+            announcement,
             spoken: None,
         }
     }

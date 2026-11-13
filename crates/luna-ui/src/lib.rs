@@ -356,7 +356,7 @@ impl Module for UiModule {
         ctx.add_system(Stage::PreUpdate, "luna.ui.windows", |w| {
             overlay::sync_windows(w, events::CAUSE_API)
         });
-        let mut os_sizes = overlay::OsSizes::new();
+        let mut os_sizes = overlay::OsSizes::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.native", move |w| os_sizes.run(w));
         let mut router = input::Router::new(ctx.registry());
         ctx.add_system(Stage::PreUpdate, "luna.ui.route", move |w| router.run(w));
