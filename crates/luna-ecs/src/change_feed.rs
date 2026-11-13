@@ -16,14 +16,14 @@ pub enum ChangeLogKey {
 
 /// What a poll found.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Poll<T> {
+pub enum Poll {
     /// The feed was not following its logs yet, or a log dropped entries the feed had not read:
     /// the caller has to look at every entity it cares about.
     Missed,
     /// Nothing was logged since the last poll.
     Nothing,
-    /// The changes since the last poll.
-    Changed(T),
+    /// The entities changed since the last poll, each once, in log order.
+    Changed(Vec<Entity>),
 }
 
 /// Follows the Change Logs a caller names on its first poll.
@@ -40,44 +40,24 @@ impl ChangeFeed {
         &mut self,
         registry: &mut Registry,
         logs: impl FnOnce(&mut Registry) -> Vec<ChangeLogKey>,
-    ) -> Poll<Vec<Entity>> {
-        let poll = self.read(registry, logs, |registry, cursors| {
-            let mut all = Vec::new();
-            for c in cursors.iter_mut() {
-                all.extend_from_slice(registry.read_changes(c)?);
-            }
-            Some(all)
-        });
-        match poll {
-            Poll::Changed(all) => {
-                let mut seen = HashSet::with_capacity(all.len());
-                Poll::Changed(all.into_iter().filter(|e| seen.insert(*e)).collect())
-            }
-            other => other,
-        }
-    }
-
-    /// Reads every log through `read`, restarts the cursors when one of them dropped entries,
-    /// and reports an empty read as [`Poll::Nothing`].
-    fn read<T>(
-        &mut self,
-        registry: &mut Registry,
-        logs: impl FnOnce(&mut Registry) -> Vec<ChangeLogKey>,
-        read: impl FnOnce(&Registry, &mut [ChangeCursor]) -> Option<Vec<T>>,
-    ) -> Poll<Vec<T>> {
-        let Some(mut cursors) = self.cursors.take() else {
+    ) -> Poll {
+        let Some(cursors) = &mut self.cursors else {
             self.start(registry, logs);
             return Poll::Missed;
         };
-        let read = read(registry, &mut cursors);
-        self.cursors = Some(cursors);
-        match read {
-            None => {
+        let mut seen = HashSet::new();
+        let mut changed = Vec::new();
+        for c in cursors {
+            let Some(log) = registry.read_changes(c) else {
                 self.start(registry, logs);
-                Poll::Missed
-            }
-            Some(items) if items.is_empty() => Poll::Nothing,
-            Some(items) => Poll::Changed(items),
+                return Poll::Missed;
+            };
+            changed.extend(log.iter().filter(|e| seen.insert(**e)));
+        }
+        if changed.is_empty() {
+            Poll::Nothing
+        } else {
+            Poll::Changed(changed)
         }
     }
 

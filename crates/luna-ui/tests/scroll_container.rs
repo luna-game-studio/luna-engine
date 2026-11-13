@@ -428,6 +428,22 @@ fn a_finger_drags_the_content_and_a_fling_glides_on() {
 }
 
 #[test]
+fn a_fling_is_the_same_however_long_the_machine_took_between_the_events() {
+    use luna_platform::TouchPhase::*;
+    let mut ui = UiTestApp::new();
+    let (_, _, v) = touch_scroller(&mut ui);
+    finger(&mut ui, Started, [10.0, 80.0]);
+    finger(&mut ui, Moved, [10.0, 60.0]);
+    finger(&mut ui, Moved, [10.0, 40.0]);
+    // A machine under load: on its clock the lift comes long after the last move. On the
+    // harness's clock it is one frame after it, so the content glides one more move's worth.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    finger(&mut ui, Ended, [10.0, 40.0]);
+    assert_eq!(range(&mut ui, v).value, 60.0);
+    assert_events!(ui, "scroll_ended", []);
+}
+
+#[test]
 fn a_finger_inside_the_dead_zone_does_not_scroll() {
     use luna_platform::TouchPhase::*;
     let mut ui = UiTestApp::new();

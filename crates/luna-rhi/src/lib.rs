@@ -200,6 +200,16 @@ impl Device {
         Ok(Device::new(Box::new(VulkanBackend::new()?)))
     }
 
+    /// For tests, to reach the one-draw-per-block loop on hardware that has multi-draw: as
+    /// `vulkan`, with the device's multi-draw-indirect feature left off.
+    #[doc(hidden)]
+    #[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
+    pub fn vulkan_without_multi_draw() -> Result<Self> {
+        Ok(Device::new(Box::new(
+            VulkanBackend::new_without_multi_draw()?,
+        )))
+    }
+
     pub fn submit(&mut self, list: &CommandList) -> Result<()> {
         list.validate(self.backend.capabilities())?;
         self.backend.submit(list)

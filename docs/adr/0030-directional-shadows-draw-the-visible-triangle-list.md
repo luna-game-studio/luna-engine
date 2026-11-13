@@ -9,8 +9,8 @@ list: the geometry has already been culled, clustered and deduplicated by the cu
 shadow pass reuses the same storage buffers, the same indirect draw records and the same
 vertex-pulling shader shape as the raster pass, and a vertex shader that differs only in the matrix
 it multiplies by. A second, shadow-specific culling path would be a second copy of the whole cull
-pipeline to keep in step. The cost is that anything the camera cannot see casts no shadow. The reference engines do not pay
-it: Flax and Unreal cull casters against the light's view, not the camera's (see Status).
+pipeline to keep in step. The cost is that anything the camera cannot see casts no shadow. Flax does not pay it: it
+culls the casters of every shadow view by that view's frustum, not the camera's (see Status).
 
 Second, the map is fitted to the camera's frustum rather than to its casters. Fitting to casters
 gives a sharper map, but it has to be recomputed from caster bounds every frame and it makes the
@@ -40,7 +40,9 @@ Superseded in part by ADR 0033: the one map became four cascades. Drawing the fr
 
 Amended 2026-11-12.
 
-- The first paragraph's justification was false and has been replaced. It read: "which is what the reference engines do anyway (Flax and Unreal both cull casters against the light's view, so the difference is a frustum-sized box of missed casters, not a class of missing shadows)". Culling against the light's view keeps the casters the camera cannot see; drawing the camera's visible list loses all of them: geometry outside the view frustum, clusters facing away from the eye, objects hidden behind others, and dynamic meshes, which are not in the list. That is a class of missing shadows. The decision stands as a cost taken knowingly; the fix is a cull pass per light view.
+- The decision was made on a false premise, and its cost was not known when it was made. The record then justified drawing the camera's list with "which is what the reference engines do anyway (Flax and Unreal both cull casters against the light's view, so the difference is a frustum-sized box of missed casters, not a class of missing shadows)". Culling against the light's view keeps the casters the camera cannot see; drawing the camera's visible list loses all of them: geometry outside the view frustum, clusters facing away from the eye and objects hidden behind others. That is a class of missing shadows, and no option that keeps those casters was weighed. Flax culls every cascade, spot map and cube face as a view of its own, by that view's frustum; Unreal's documentation says so only of virtual shadow maps.
+- The second reason given does not hold either. A cull per light view is not a second copy of the cull pipeline: the same chain runs for another view with no shader change (its first pass alone, with that view's planes and without the depth pyramid). What it costs is that view's compute passes and lists: 16 MiB of visible clusters and 64 MiB of visible triangles at the default budgets.
+- Dynamic meshes and strands are in no cluster list, so they cast no shadow, and a cull per light view would not give them one: they need a depth draw of their own.
 - The shadow passes read no material, so see-through surfaces and the cut-out parts of a cutout cast the shadow of the whole triangle.
 - The maps are no longer transient: a view keeps its cascade maps between frames, redraws them only when geometry or its view block changed, and holds them only while its shadows are on.
 - One spot light casts a shadow from the same visible list, into a map of its own. Point lights cast none.

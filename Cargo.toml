@@ -15,8 +15,12 @@ rayon = "1.11"
 # engine's own crates lightly, which keeps debug assertions and overflow checks and still compiles
 # fast. Debug information is cut to what a backtrace needs, file and line in the engine's crates
 # and names in the dependencies: full information made every test binary's link several times
-# slower and the target directory five times larger. A debugger session that wants variables
-# asks for them: `--config 'profile.dev.debug=true'`.
+# slower and the target directory five times larger. A debugger session that wants the
+# variables of the engine's own crates asks for them and for unoptimized code, since at
+# `opt-level = 1` most locals are optimized out:
+# `--config 'profile.dev.opt-level=0' --config 'profile.dev.debug=true'`. The dependencies stay
+# optimized and without debug information: the section below sets theirs, and those two settings
+# do not reach it.
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"

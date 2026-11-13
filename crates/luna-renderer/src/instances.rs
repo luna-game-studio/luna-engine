@@ -75,7 +75,7 @@ impl Instances {
     /// the last sync, each once; every instance and every slot's entity when the change logs
     /// cannot tell.
     fn changed(&mut self, registry: &mut Registry) -> Vec<Entity> {
-        let entities = match self.feed.poll(registry, |w| {
+        match self.feed.poll(registry, |w| {
             [
                 w.register::<GlobalTransform>(),
                 w.register::<RenderTransform>(),
@@ -88,17 +88,18 @@ impl Instances {
             .to_vec()
         }) {
             Poll::Changed(changed) => changed,
-            Poll::Nothing => return Vec::new(),
+            Poll::Nothing => Vec::new(),
             Poll::Missed => {
                 let mut all: Vec<Entity> = self.entities.iter().flatten().copied().collect();
                 registry
                     .query::<(Entity, &GlobalTransform, &MeshInstance)>()
                     .for_each(registry, |(e, _, _)| all.push(e));
+                // An instance that has a slot is in both lists.
+                let mut seen = HashSet::with_capacity(all.len());
+                all.retain(|e| seen.insert(*e));
                 all
             }
-        };
-        let mut seen = HashSet::with_capacity(entities.len());
-        entities.into_iter().filter(|e| seen.insert(*e)).collect()
+        }
     }
 
     /// Updates the slots from the Registry; returns the slot ranges to upload. `resolve` gives an

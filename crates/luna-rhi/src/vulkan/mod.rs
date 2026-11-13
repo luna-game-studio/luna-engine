@@ -252,6 +252,9 @@ enum Garbage {
 
 pub struct VulkanBackend {
     caps: Capabilities,
+    /// The most argument blocks one indirect draw command takes; none on a device without
+    /// multi-draw, where each block is a command of its own.
+    multi_draw: Option<u32>,
     naga_caps: naga::valid::Capabilities,
     entry: ash::Entry,
     instance: ash::Instance,
@@ -429,8 +432,21 @@ fn pick_device(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32)> {
 
 impl VulkanBackend {
     /// Loads the Vulkan loader, picks a device and creates it. `NoAdapter` when there is no loader
-    /// or no Vulkan 1.3 device.
+    /// or no Vulkan 1.3 device. The Khronos validation layer is used when it is installed; with
+    /// `validation` in `LUNA_VK_REQUIRE` (a comma-separated list of what this machine's Vulkan
+    /// must have) a machine without the layer gets an error instead of an unvalidated device.
     pub fn new() -> Result<Self> {
+        Self::create(true)
+    }
+
+    /// For tests, to reach the one-draw-per-block loop on hardware that has multi-draw: as
+    /// `new`, with the device's multi-draw-indirect feature left off.
+    #[doc(hidden)]
+    pub fn new_without_multi_draw() -> Result<Self> {
+        Self::create(false)
+    }
+
+    fn create(with_multi_draw: bool) -> Result<Self> {
         let entry = unsafe { ash::Entry::load() }.map_err(|_| RhiError::NoAdapter)?;
         let validation = c"VK_LAYER_KHRONOS_validation";
         let layers: Vec<_> = unsafe { entry.enumerate_instance_layer_properties() }
@@ -440,6 +456,15 @@ impl VulkanBackend {
             .then_some(validation.as_ptr())
             .into_iter()
             .collect();
+        // Where runs are meant to be validated, one must not pass because the layer went missing.
+        let required = std::env::var("LUNA_VK_REQUIRE").unwrap_or_default();
+        if layers.is_empty() && required.split(',').any(|w| w.trim() == "validation") {
+            return Err(RhiError::Backend(
+                "`LUNA_VK_REQUIRE` names `validation`, and the Khronos validation layer is not \
+                 installed"
+                    .into(),
+            ));
+        }
         let available = unsafe { entry.enumerate_instance_extension_properties(None) }
             .map_err(vk_err("enumerating instance extensions"))?;
         let has = |n: &CStr| {
@@ -521,7 +546,14 @@ impl VulkanBackend {
             mesh_shader: has(ash::ext::mesh_shader::NAME),
             image_int64: has(ash::ext::shader_image_atomic_int64::NAME),
         };
-        let found = Features::query(&instance, physical, &exts);
+        let mut found = Features::query(&instance, physical, &exts);
+        if !with_multi_draw {
+            found.core.multi_draw_indirect = vk::FALSE;
+        }
+        let multi_draw = (found.core.multi_draw_indirect == vk::TRUE).then(|| {
+            let props = unsafe { instance.get_physical_device_properties(physical) };
+            props.limits.max_draw_indirect_count
+        });
 
         // Enable everything the device has, except buffer robustness (shaders bounds-check
         // buffers instead) and mesh/int64-image sub-features that need extensions not enabled
@@ -610,6 +642,7 @@ impl VulkanBackend {
         // From here on `Drop` cleans up after a failure; destroying null handles is a no-op.
         let mut backend = VulkanBackend {
             caps,
+            multi_draw,
             naga_caps,
             entry,
             instance,
@@ -703,7 +736,6 @@ impl VulkanBackend {
         let bindless = Self::has_bindless(f);
         let array_limit = |n: u32| if bindless { n } else { 0 };
         Capabilities {
-            multi_draw_indirect: on(f.core.multi_draw_indirect),
             draw_indirect_count: on(f.v12.draw_indirect_count),
             indirect_first_instance: on(f.core.draw_indirect_first_instance),
             immediate_size: l.max_push_constants_size,

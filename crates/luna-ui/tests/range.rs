@@ -442,8 +442,7 @@ fn smooth_scroll_bars_page_toward_the_target_over_frames() {
     assert_eq!(ui.get::<UiScrollBar>(b).target, 60.0);
     let mut frames = 0;
     while ui.get::<UiScrollBar>(b).scrolling && frames < 1000 {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        ui.input(vec![]);
+        ui.advance(0.002);
         frames += 1;
     }
     assert!(frames > 0, "it takes frames");
@@ -496,8 +495,7 @@ fn an_indeterminate_progress_bar_sweeps_and_wraps_without_text() {
     ui.get_mut::<UiProgress>(p).offset = 1000.0;
     ui.step();
     assert_eq!(ui.get::<UiProgress>(p).offset, 0.0);
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    ui.input(vec![]);
+    ui.advance(0.005);
     assert!(ui.get::<UiProgress>(p).offset > 0.0, "it moves with time");
     ui.get_mut::<UiProgress>(p).indeterminate = false;
     ui.step();

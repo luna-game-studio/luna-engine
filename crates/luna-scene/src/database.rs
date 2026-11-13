@@ -26,7 +26,7 @@ pub(crate) struct Database {
     /// directory), by id: their paths.
     pub imported: BTreeMap<u64, String>,
     /// The asset entities loaded or imported, by id.
-    pub loaded: HashMap<u64, Entity>,
+    loaded: HashMap<u64, Entity>,
     /// The registered importers, in registration order; the last one of an extension is its
     /// default.
     pub importers: Vec<Importer>,
@@ -42,7 +42,7 @@ pub(crate) struct Database {
     /// The text of the package being cooked: its `[importer]` sections replace the project's.
     pub package: Option<String>,
     /// The sources being imported, each an `asset` dependency of the one before it.
-    pub importing: Vec<String>,
+    importing: Vec<String>,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -91,6 +91,32 @@ pub(crate) fn lock(db: &Shared) -> MutexGuard<'_, Database> {
     db.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// One import in progress: its source is among those being imported until this drops.
+pub(crate) struct Importing<'a>(&'a Shared);
+
+impl Drop for Importing<'_> {
+    fn drop(&mut self) {
+        // Imports nest, so the innermost is the one ending.
+        lock(self.0).importing.pop();
+    }
+}
+
+/// Records that `path` is being imported until the returned value drops, unless it already
+/// is: then its dependencies form a cycle, which the error names.
+pub(crate) fn enter_import<'a>(db: &'a Shared, path: &str) -> Result<Importing<'a>, CapError> {
+    let mut d = lock(db);
+    if let Some(at) = d.importing.iter().position(|p| p == path) {
+        let mut cycle = d.importing[at..].to_vec();
+        cycle.push(path.to_string());
+        return Err(CapError::InvalidArgs(format!(
+            "the asset dependencies of `{path}` form a cycle: {}",
+            cycle.join(" -> ")
+        )));
+    }
+    d.importing.push(path.to_string());
+    Ok(Importing(db))
+}
+
 impl Database {
     /// The entity the id names, if what was loaded for it still carries that [`AssetId`]: an
     /// entity that was despawned or given another id is not in it.
@@ -99,24 +125,14 @@ impl Database {
         (registry.get::<AssetId>(e).map(|a| a.id) == Some(id)).then_some(e)
     }
 
-    /// Records that `path` is being imported, unless it already is: then its dependencies form
-    /// a cycle, which the error names.
-    pub(crate) fn enter_import(&mut self, path: &str) -> Result<(), CapError> {
-        if let Some(at) = self.importing.iter().position(|p| p == path) {
-            let mut cycle = self.importing[at..].to_vec();
-            cycle.push(path.to_string());
-            return Err(CapError::InvalidArgs(format!(
-                "the asset dependencies of `{path}` form a cycle: {}",
-                cycle.join(" -> ")
-            )));
-        }
-        self.importing.push(path.to_string());
-        Ok(())
+    /// Counts `e` as the asset entity of `id` from now on.
+    pub(crate) fn record_loaded(&mut self, id: u64, e: Entity) {
+        self.loaded.insert(id, e);
     }
 
-    /// Forgets the innermost import.
-    pub(crate) fn leave_import(&mut self) {
-        self.importing.pop();
+    /// Counts no entity as the asset `id`.
+    pub(crate) fn forget_loaded(&mut self, id: u64) {
+        self.loaded.remove(&id);
     }
 
     /// The path of the asset with id `id`.
@@ -326,6 +342,42 @@ pub(crate) fn held(registry: &mut Registry, id: u64) -> Option<Entity> {
     found
 }
 
+/// The entity holding asset `id`: the one counted as loaded, else any entity holding that
+/// `AssetId`, which counts as loaded from now on.
+fn holder(registry: &mut Registry, id: u64) -> Option<Entity> {
+    if let Some(e) = find(registry, id) {
+        return Some(e);
+    }
+    let e = held(registry, id)?;
+    if let Some(db) = get(registry) {
+        lock(&db).record_loaded(id, e);
+    }
+    Some(e)
+}
+
+/// Resolves the references of the new asset `id` of file `path`, whose entities are `loaded`
+/// below `root`. It counts as loaded first, so files that reference each other load; when a
+/// reference fails it is forgotten and its entities are despawned.
+fn resolve_new(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    root: Entity,
+    loaded: &[Entity],
+    path: &str,
+) -> Result<Entity, String> {
+    lock(db).record_loaded(id, root);
+    let resolved = resolve_refs(registry, loaded, &mut |w, id, hint| load_asset(w, id, hint));
+    if let Err(e) = resolved {
+        lock(db).forget_loaded(id);
+        for &e in loaded {
+            registry.despawn(e);
+        }
+        return Err(format!("{path}: {e}"));
+    }
+    Ok(root)
+}
+
 fn id_text(id: u64) -> String {
     AssetId { id }.to_string()
 }
@@ -335,17 +387,10 @@ fn id_text(id: u64) -> String {
 /// An id the index does not know falls back to the file at the path hint `hint`, with a
 /// warning; its asset may have another id.
 pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity, String> {
-    if let Some(e) = find(registry, id) {
+    if let Some(e) = holder(registry, id) {
         return Ok(e);
     }
-    let db = get(registry);
-    if let Some(e) = held(registry, id) {
-        if let Some(db) = &db {
-            lock(db).loaded.insert(id, e);
-        }
-        return Ok(e);
-    }
-    let Some(db) = db else {
+    let Some(db) = get(registry) else {
         return Err(format!("no entity holds the asset id {}", id_text(id)));
     };
     let mounted = lock(&db).mounted(id);
@@ -374,9 +419,8 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     let db = get(registry).ok_or("luna.assets is not loaded")?;
     let id = lock(&db).id_of(&path);
     if let Some(id) = id
-        && let Some(e) = find(registry, id).or_else(|| held(registry, id))
+        && let Some(e) = holder(registry, id)
     {
-        lock(&db).loaded.insert(id, e);
         return Ok(e);
     }
     let mounted = id.and_then(|id| Some((id, lock(&db).mounted(id)?)));
@@ -503,13 +547,7 @@ pub(crate) fn load_file(
     if into.is_some() {
         return Ok(root);
     }
-    lock(db).loaded.insert(id, root);
-    if let Err(e) = resolve_refs(registry, &loaded, &mut resolve) {
-        lock(db).loaded.remove(&id);
-        despawn(registry);
-        return Err(format!("{path}: {e}"));
-    }
-    Ok(root)
+    resolve_new(registry, db, id, root, &loaded, path)
 }
 
 /// Loads the mounted entry of asset `id` (its kind, path and binary scene) as that asset, as
@@ -539,18 +577,7 @@ fn load_mounted(
             registry.insert(e, (Prefab {},));
         }
     }
-    lock(db).loaded.insert(id, root);
-    let resolved = resolve_refs(registry, &loaded, &mut |w, id, hint| {
-        load_asset(w, id, hint)
-    });
-    if let Err(e) = resolved {
-        lock(db).loaded.remove(&id);
-        for &e in &loaded {
-            registry.despawn(e);
-        }
-        return Err(format!("{path}: {e}"));
-    }
-    Ok(root)
+    resolve_new(registry, db, id, root, &loaded, &path)
 }
 
 /// Mounts the pack `bytes`: from now on its entries win over the project's files and earlier

@@ -395,8 +395,7 @@ fn a_shortcut_presses_without_down_and_up_and_shows_pressed_for_a_moment() {
     assert_eq!(draw_mode(ui.registry(), b), DRAW_HOVER_PRESSED);
     ui.key("ctrl+s", false);
     assert_eq!(draw_mode(ui.registry(), b), DRAW_HOVER_PRESSED);
-    std::thread::sleep(std::time::Duration::from_millis(250));
-    ui.input(vec![]);
+    ui.advance(0.25);
     assert_eq!(draw_mode(ui.registry(), b), DRAW_NORMAL);
 }
 

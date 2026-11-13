@@ -428,6 +428,53 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
 }
 
 #[test]
+fn a_gltf_part_named_with_a_space_is_imported_as_a_word_and_extracts() {
+    let (mut app, root) = app("extract-spaced");
+    let gltf = r#"{"asset":{"version":"2.0"},"materials":[{"name":"Left Door"}]}"#;
+    std::fs::write(root.join("models/door.gltf"), gltf).unwrap();
+    let asset = entity(&import(&mut app, "models/door.gltf")["asset"]);
+    assert_eq!(
+        children(&app, part(&app, asset, "materials")),
+        ["Left_Door"]
+    );
+    let door = part(&app, asset, "materials/Left_Door");
+    let args = json!({ "entity": door.to_bits(), "path": "models/door.luna" });
+    let made = app.invoke("asset.create", args).unwrap();
+    let id = made["id"].as_str().unwrap();
+    let description = std::fs::read_to_string(root.join("models/door.gltf.luna")).unwrap();
+    let section = format!("[entity root/materials/Left_Door use=@models/door.luna#{id}]");
+    assert!(description.contains(&section), "{description}");
+    // The description still reads: a new session imports the file again.
+    import(&mut open(&root), "models/door.gltf");
+}
+
+#[test]
+fn extracting_a_part_whose_name_is_not_a_word_is_refused_before_anything_is_written() {
+    let (mut app, root) = app("extract-unnameable");
+    let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
+    let flag = part(&app, ship, "materials/flag");
+    // Nothing keeps a module from renaming a part, and a name is any text.
+    let name = app.registry.intern("Left Door").0;
+    app.registry.insert(flag, (Name { name },));
+    let description = root.join("models/ship.gltf.luna");
+    let before = std::fs::read(&description).unwrap();
+
+    let args = json!({ "entity": flag.to_bits(), "path": "models/door.luna" });
+    let err = app.invoke("asset.create", args).unwrap_err();
+    assert!(matches!(err, luna_app::CapError::InvalidArgs(_)), "{err}");
+    assert!(err.to_string().contains("Left Door"), "{err}");
+    assert_eq!(
+        std::fs::read(&description).unwrap(),
+        before,
+        "the description"
+    );
+    assert!(!root.join("models/door.luna").exists(), "no file is made");
+    assert!(app.registry.contains(flag), "the part stays");
+    // The project still imports in a new session.
+    import(&mut open(&root), "models/ship.gltf");
+}
+
+#[test]
 fn scale_and_max_texture_size_settings_change_the_output() {
     let (mut app, root) = app("settings");
     let settings = "[import id=w84e430t70 importer=luna.render_import.gltf]\n\

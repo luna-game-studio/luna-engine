@@ -16,6 +16,9 @@ use crate::*;
 #[doc(hidden)]
 pub use luna_ecs::Entity as __Entity;
 
+/// How long a frame of input lasts on the harness's clock, in seconds: a frame at 60 Hz.
+pub const FRAME_SECS: f64 = 1.0 / 60.0;
+
 pub struct UiTestApp {
     pub app: App,
     /// The screen root.
@@ -57,9 +60,19 @@ impl UiTestApp {
         }
     }
 
-    /// Hands the platform one frame of device input, as the window does, and runs it.
+    /// Hands the platform one frame of device input, as the window does, and runs it. The frame
+    /// comes [`FRAME_SECS`] after the last one on the harness's clock, however long the machine
+    /// took: what a test sees never depends on the machine's load.
     pub fn input(&mut self, events: Vec<InputEvent>) {
-        self.time.tick(Instant::now());
+        self.frame(events, FRAME_SECS);
+    }
+
+    /// Runs one frame holding `events`, `secs` seconds after the last one.
+    fn frame(&mut self, events: Vec<InputEvent>, secs: f64) {
+        let d = std::time::Duration::from_secs_f64(secs);
+        self.time.delta = d;
+        self.time.elapsed += d;
+        self.time.frame += 1;
         let frame = PlatformFrame {
             events,
             time: self.time,
@@ -197,16 +210,7 @@ impl UiTestApp {
 
     /// Runs one frame `secs` seconds after the last one (its `Time::delta`), without input.
     pub fn advance(&mut self, secs: f64) {
-        let d = std::time::Duration::from_secs_f64(secs);
-        self.time.delta = d;
-        self.time.elapsed += d;
-        self.time.frame += 1;
-        let frame = PlatformFrame {
-            events: vec![],
-            time: self.time,
-        };
-        luna_platform_module::hand(&self.app.registry, frame);
-        self.app.update();
+        self.frame(vec![], secs);
     }
 
     /// A copy of a component of `e`; panics if it has none.

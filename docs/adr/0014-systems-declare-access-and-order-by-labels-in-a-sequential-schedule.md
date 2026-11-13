@@ -13,3 +13,7 @@ Every system, in every build, registers a stage, labels, `before`/`after` constr
 
 - `schedule.list` shows agents the resolved order and who touches what.
 - Physics' private accumulator goes; physics runs in `Fixed` after `fixed.gameplay`, and gameplay that needs this step's physics results declares `after("luna.physics.events")`.
+
+## Status
+
+ADR 0028: every system declares its access, but what a declaration is held to depends on the build. A hot or script module's declaration is checked against its grants when it registers, in every build. A static module's declaration is registered as given; the debug-build check that a system's accesses stay within its declaration is the only one it meets, and a release build checks nothing of it.

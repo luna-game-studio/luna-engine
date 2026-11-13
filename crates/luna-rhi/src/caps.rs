@@ -71,8 +71,6 @@ impl Limits {
 pub struct Capabilities {
     pub backend: BackendKind,
     pub adapter_name: String,
-    /// `DrawIndirect`/`DrawIndexedIndirect` with `count > 1` run as one GPU command (else a loop).
-    pub multi_draw_indirect: bool,
     pub draw_indirect_count: bool,
     pub indirect_first_instance: bool,
     /// Push constant / immediate bytes; 0 means none.
@@ -99,7 +97,6 @@ impl Capabilities {
         Capabilities {
             backend,
             adapter_name: adapter_name.to_owned(),
-            multi_draw_indirect: false,
             draw_indirect_count: false,
             indirect_first_instance: false,
             immediate_size: 0,

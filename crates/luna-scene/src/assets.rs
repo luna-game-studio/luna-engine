@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::PoisonError;
 
 use luna_abi::status;
 use luna_app::{
@@ -296,10 +296,8 @@ impl Module for AssetsModule {
         registry.register_blob(SOURCE_BLOB);
         registry.register_blob(DEPS_BLOB);
         registry.register_blob(KINDS_BLOB);
-        let db: Shared = Arc::new(Mutex::new(Database {
-            root: self.root.clone(),
-            ..Database::default()
-        }));
+        let db = Shared::default();
+        lock(&db).root.clone_from(&self.root);
         registry.register_blob(CONTRACTS_BLOB);
         if self.packs.is_empty() {
             lock(&db).scan();
@@ -1244,7 +1242,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           use=@path#id]` to the import's description and imports it again, so \
                           the file replaces the part at every import. \
                           Returns `{path, id, asset}`. CONFLICT when `path` exists; NOT_FOUND \
-                          for a missing entity; FAILED in the browser."
+                          for a missing entity; INVALID for a part of an import whose name \
+                          path holds a name that is not a word, before anything is written; \
+                          FAILED in the browser."
                 .into(),
             keywords: ["asset", "create", "extract", "material", "prefab", "file", "share"]
                 .map(String::from)
@@ -1274,6 +1274,19 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             if Path::new(&root_dir).join(&path).exists() {
                 return Err(CapError::Conflict(format!("`{path}` exists")));
             }
+            // Checked before anything is written: the part's path becomes a section name in the
+            // import's description, and a name the format cannot read would break every import
+            // of it from then on.
+            let part = import_part(&app.registry, entity);
+            if let Some((source, part)) = &part
+                && !part.split('/').all(crate::text::is_word)
+            {
+                return Err(CapError::InvalidArgs(format!(
+                    "`{part}` of `{source}` cannot be named in the import's description: each \
+                     name on the path must be a word (a letter or `_`, then letters, digits, \
+                     `_`, `-` and `.`); rename the part first"
+                )));
+            }
             let mut doc = write_scene(&app.registry, entity, &codecs(&app.registry)).map_err(CapError::Failed)?;
             doc.sections[0].attrs.retain(|a| a.0 != "id");
             let (path, id) = database::save(&app.registry, &d, &path, doc, false)?;
@@ -1288,7 +1301,6 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .filter(|e| !from.contains(e))
                 .collect();
             asset_ref::remap(&mut app.registry, &rest, &map);
-            let part = import_part(&app.registry, entity);
             app.registry.despawn(entity);
             // An import's part stays replaced by the file at every import after this one.
             if let Some((source, part)) = part {

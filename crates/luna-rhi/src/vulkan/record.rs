@@ -31,6 +31,13 @@ pub(super) fn record(
     Ok(r.layouts)
 }
 
+/// Whether `count` argument blocks are one indirect draw command on a device that takes up
+/// to `multi_draw` blocks in one (none without multi-draw). Otherwise each block is a draw
+/// of its own.
+fn one_draw_command(count: u32, multi_draw: Option<u32>) -> bool {
+    multi_draw.is_some_and(|max| count <= max)
+}
+
 struct BoundGroup<'a> {
     set: vk::DescriptorSet,
     offsets: &'a [u32],
@@ -464,7 +471,7 @@ impl<'a> Recorder<'a> {
             } => {
                 self.bind_groups();
                 let raw = self.buffer(buffer, BufferUsage::INDIRECT)?.raw;
-                if self.b.caps.multi_draw_indirect {
+                if one_draw_command(count, self.b.multi_draw) {
                     unsafe { d.cmd_draw_indirect(cb, raw, offset, count, 16) }
                 } else {
                     for i in 0..count as u64 {
@@ -501,7 +508,7 @@ impl<'a> Recorder<'a> {
             } => {
                 self.bind_groups();
                 let raw = self.buffer(buffer, BufferUsage::INDIRECT)?.raw;
-                if self.b.caps.multi_draw_indirect {
+                if one_draw_command(count, self.b.multi_draw) {
                     unsafe { d.cmd_draw_indexed_indirect(cb, raw, offset, count, 20) }
                 } else {
                     for i in 0..count as u64 {
@@ -667,5 +674,18 @@ impl<'a> Recorder<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_draw_command;
+
+    #[test]
+    fn argument_blocks_are_one_draw_command_only_when_the_device_takes_that_many() {
+        assert!(one_draw_command(2, Some(65535)));
+        assert!(one_draw_command(65535, Some(65535)));
+        assert!(!one_draw_command(65536, Some(65535)), "above the limit");
+        assert!(!one_draw_command(2, None), "no multi-draw");
     }
 }

@@ -17,3 +17,5 @@ The core is the ECS, the schedule, the module host and the ABI; it is not a modu
 ## Status
 
 ADR 0024 removes wasm hot modules: the module builds are `static` and `native`, and scripts are the flexible, cross-platform extension (ADR 0023).
+
+ADR 0028 keeps one difference between static modules and the others: the systems a static module declares are not checked against its grants, because it has no host boundary to check them at, while a hot or script module's are. "One set of rules" holds for the manifest, the lifecycle and the data contract; a module that loads static can be `DENIED` when built native.

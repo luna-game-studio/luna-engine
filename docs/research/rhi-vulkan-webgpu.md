@@ -267,7 +267,7 @@ Alternative considered: wgpu for both targets (Bevy's choice). It is simpler, bu
 ### Capability flags upper layers should branch on (R4.3)
 
 `Capabilities { features, limits }`, negotiated per adapter:
-- `multi_draw_indirect` (Vulkan: yes; WebGPU: false, emulated by a loop)
+- multi-draw indirect needs no flag: a count above one is valid everywhere and the backend decides whether it is one command (Vulkan: `multiDrawIndirect`; WebGPU: wgpu, a loop in a browser)
 - `draw_indirect_count` (Vulkan 1.2 feature; WebGPU false)
 - `indirect_first_instance`
 - `immediate_size: u32` (0 / 64 / 128–256)

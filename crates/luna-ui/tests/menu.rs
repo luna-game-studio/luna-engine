@@ -199,8 +199,7 @@ fn resting_on_a_submenu_item_opens_the_submenu_beside_it_after_the_delay() {
     ui.mouse_motion(centre(&ui, item));
     ui.input(vec![]);
     assert!(!is_shown(ui.registry(), sub), "the delay runs");
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    ui.input(vec![]);
+    ui.advance(0.12);
     assert!(is_shown(ui.registry(), sub));
     let parent = ui.get::<UiWindow>(m);
     let win = ui.get::<UiWindow>(sub);
@@ -321,7 +320,7 @@ fn press_drag_release_activates_once_the_grab_is_old_enough() {
     ui.mouse_button(at, luna_platform::MouseButton::Left, true);
     ui.step();
     ui.mouse_motion(over);
-    std::thread::sleep(std::time::Duration::from_millis(420));
+    ui.advance(0.42);
     ui.mouse_button(over, luna_platform::MouseButton::Left, false);
     assert!(!is_shown(ui.registry(), p));
     let pressed = got(&mut ui, "id_pressed");
@@ -448,15 +447,13 @@ fn stopping_over_the_parent_strip_below_the_item_closes_the_submenu_after_a_mome
     let mut ui = UiTestApp::new();
     let (m, item, sub) = with_submenu(&mut ui);
     ui.mouse_motion(centre(&ui, item));
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    ui.input(vec![]);
+    ui.advance(0.12);
     assert!(is_shown(ui.registry(), sub));
     let quit = menu_items(ui.registry(), m)[2];
     ui.mouse_motion(centre(&ui, quit));
     ui.step();
     assert!(is_shown(ui.registry(), sub), "closing is suspended first");
-    std::thread::sleep(std::time::Duration::from_millis(550));
-    ui.input(vec![]);
+    ui.advance(0.55);
     ui.step();
     assert!(!is_shown(ui.registry(), sub));
     assert!(is_shown(ui.registry(), m));
