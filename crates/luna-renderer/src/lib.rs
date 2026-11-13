@@ -781,6 +781,7 @@ impl Renderer {
             "light_entries_flat": s.light_entries_flat,
             "light_entries_tiles": s.light_entries_tiles,
             "light_occupied": s.light_occupied,
+            "light_grid_writes": s.light_grid_writes,
             "scanned_instances": s.scanned_instances,
             "commands": s.commands,
             "visible_instances": count(|c| c.visible_instances),

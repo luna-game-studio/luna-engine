@@ -6726,10 +6726,85 @@ fn a_still_scene_stops_redrawing_its_cascades() {
             after_move > 0,
             "{backend:?}: a moved caster must redraw them"
         );
+        let differing = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| first_frame.pixel(x, y) != second_frame.pixel(x, y))
+            .count();
         assert_eq!(
-            first_frame.pixel(SIZE / 2, SIZE / 2),
-            second_frame.pixel(SIZE / 2, SIZE / 2),
-            "{backend:?}: reusing the maps changed the image"
+            differing, 0,
+            "{backend:?}: reusing the maps changed {differing} pixels of the image"
+        );
+    }
+}
+
+#[test]
+fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jittered() {
+    // Temporal anti-aliasing shifts the projection by a fraction of a pixel every frame. Nothing a
+    // shadow or a light's tiles depend on has moved, so neither may be redone for it.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            3.0,
+            [0.7, 0.0, -1.0],
+        );
+        let lamp = app
+            .registry
+            .spawn((Transform::from_translation([0.0, 0.0, 2.0]),));
+        app.registry.insert(
+            lamp,
+            (PointLight {
+                color: [1.0; 3],
+                intensity: 8.0,
+                range: 2.0,
+            },),
+        );
+        set_fx(&mut app, |fx| {
+            fx.shadow_strength = 1.0;
+            fx.shadow_distance = 30.0;
+            fx.bloom_intensity = 0.0;
+            fx.antialiasing = 2;
+        });
+        app.update();
+        let first = stats(&mut app);
+        let mut later = vec![];
+        for _ in 0..3 {
+            app.update();
+            let stats = stats(&mut app);
+            later.push((
+                stats["shadow_passes"].as_u64().unwrap(),
+                stats["light_grid_writes"].as_u64().unwrap(),
+            ));
+        }
+        let grid = !first["bindless"].as_bool().unwrap();
+        println!(
+            "{backend:?}: {} cascade passes and {} grid writes, then {later:?}",
+            first["shadow_passes"], first["light_grid_writes"]
+        );
+        assert!(
+            first["shadow_passes"].as_u64().unwrap() > 0,
+            "{backend:?}: the first frame has to draw the cascades"
+        );
+        // Only the path whose lighting pass walks the grid ever builds one.
+        assert_eq!(
+            first["light_grid_writes"].as_u64().unwrap(),
+            u64::from(grid),
+            "{backend:?}: the first frame builds the grid where it is read"
+        );
+        assert_eq!(
+            later,
+            [(0, 0); 3],
+            "{backend:?}: a jittered frame of a still scene redid its cascades or its light grid"
         );
     }
 }
@@ -6837,9 +6912,92 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
         // into 8 depth slices.
         let lights = stats["lights"].as_u64().unwrap();
         assert_eq!(flat, lights * 16 * 16 * 8, "{backend:?}");
+        if stats["bindless"].as_bool().unwrap() {
+            // That path's lighting pass has no grid to walk, and its numbers must not claim one.
+            assert_eq!(
+                held, flat,
+                "{backend:?}: a path that walks every light reports walking every light"
+            );
+            continue;
+        }
         assert!(
             held * 4 < flat,
             "{backend:?}: the grid should cost far less than walking every light, {held} against {flat}"
+        );
+    }
+}
+
+#[test]
+fn a_cluster_too_full_to_list_its_lights_still_shades_with_all_of_them() {
+    // Seventeen lights in one place are one more than a cluster lists. Sixteen of them give off
+    // nothing, so the frame has to be exactly the one the seventeenth draws alone -- whether that
+    // one comes first or last in the list, since a cluster that dropped what did not fit would
+    // drop one end or the other.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |dark_before: usize, dark_after: usize| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 1.0],
+                    roughness: 0.5,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry.despawn(e);
+            }
+            let intensities = std::iter::repeat_n(0.0, dark_before)
+                .chain([24.0])
+                .chain(std::iter::repeat_n(0.0, dark_after));
+            for intensity in intensities {
+                let light = app
+                    .registry
+                    .spawn((Transform::from_translation([0.0, 0.0, 1.5]),));
+                app.registry.insert(
+                    light,
+                    (PointLight {
+                        color: [1.0, 0.9, 0.8],
+                        intensity,
+                        range: 1.2,
+                    },),
+                );
+            }
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(alone), Some(last), Some(first)) = (build(0, 0), build(16, 0), build(0, 16))
+        else {
+            continue;
+        };
+        let lit = luminance(center(&alone));
+        let differing = |other: &Image| {
+            (0..SIZE)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .filter(|&(x, y)| alone.pixel(x, y) != other.pixel(x, y))
+                .count()
+        };
+        let (last, first) = (differing(&last), differing(&first));
+        println!(
+            "{backend:?}: the middle reads {lit} under one light; with sixteen dark ones before \
+             it {last} pixels differ, with sixteen after it {first}"
+        );
+        assert!(lit > 300, "{backend:?}: the one light lights the ball, {lit}");
+        assert_eq!(
+            (last, first),
+            (0, 0),
+            "{backend:?}: a full cluster lost a light"
         );
     }
 }

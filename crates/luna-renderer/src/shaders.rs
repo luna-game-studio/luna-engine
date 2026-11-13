@@ -1847,8 +1847,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
     // light in the frame. A tile that could not list them all says so, and walking every light is
     // still correct -- just what the frame did before there was a grid.
+    // The grid was built without the frame's sub-pixel jitter, so the tile is found without it.
     let here = view.clip_from_world * vec4f(position, 1.0);
-    let run = light_run(here.xy / max(here.w, 1e-6), here.w);
+    let run = light_run(here.xy / max(here.w, 1e-6) - view.jitter.xy, here.w);
     for (var k = 0u; k < light_count(run); k++) {
         let i = light_at(run, k);
         let light = lights[i];
