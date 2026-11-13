@@ -126,8 +126,9 @@ pub enum Command {
         width: u32,
         height: u32,
     },
-    /// The rectangle of texels that draws may change, given as for `SetViewport` and under the
-    /// same rule; every render pass starts with the whole attachments.
+    /// The rectangle of texels that draws may change, given as for `SetViewport`. It lies inside
+    /// the pass's attachments and may be empty, which lets draws change nothing; every render
+    /// pass starts with the whole of them.
     SetScissor {
         x: u32,
         y: u32,

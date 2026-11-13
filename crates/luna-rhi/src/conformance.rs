@@ -801,9 +801,10 @@ pub fn render_triangle_to_texture(device: &mut Device) {
 /// triangle stops at the rectangle's edges, and a scissor keeps a draw off the texels outside
 /// it: two triangles land in the two halves of one target, a third in the part of a smaller
 /// viewport that a scissor leaves. The next render pass starts with both as the whole
-/// attachment and, loading, keeps the texels it does not draw. A rectangle that is empty or
-/// reaches outside the attachment, whose size is that of the attached mip, is refused as
-/// invalid. The null backend runs no shader, so there only the refusals are checked.
+/// attachment and, loading, keeps the texels it does not draw; a draw under an empty scissor
+/// changes none. An empty viewport, and a rectangle that reaches outside the attachment, whose
+/// size is that of the attached mip, are refused as invalid. The null backend runs no shader,
+/// so there only what is accepted and refused is checked.
 pub fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches(device: &mut Device) {
     let (texture, view) = target(device, TextureFormat::Rgba8Unorm);
     // A triangle along the left and bottom edges of clip space and twice as wide: it covers a
@@ -896,6 +897,8 @@ pub fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches(device: &mut Dev
     .push(pass(view, LoadOp::Load))
     .push(Command::SetRenderPipeline(pipeline))
     .push(draw(CYAN))
+    .push(scissor(SIZE, 2, 0, 3))
+    .push(draw(RED))
     .push(Command::EndRenderPass);
     let second = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
     device.submit(&list).unwrap();
@@ -924,6 +927,11 @@ pub fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches(device: &mut Dev
             pixel(device, second, 7, 1),
             rgba(BLUE),
             "a pass that loads keeps the texels it does not draw"
+        );
+        assert_eq!(
+            pixel(device, second, 0, 7),
+            rgba(CYAN),
+            "a draw under an empty scissor changes no texel"
         );
     }
 
@@ -964,7 +972,7 @@ pub fn viewports_and_a_scissor_choose_the_texels_a_draw_reaches(device: &mut Dev
         (whole, viewport(4, 0, 5, 8), "viewport past the right edge"),
         (whole, scissor(0, 4, 8, 5), "scissor past the bottom edge"),
         (whole, viewport(0, 0, 0, 8), "empty viewport"),
-        (whole, scissor(0, 0, 8, 0), "empty scissor"),
+        (whole, scissor(9, 0, 0, 8), "empty scissor past the edge"),
         (whole, scissor(u32::MAX, 0, 2, 2), "overflowing far edge"),
         (mip_1, viewport(0, 0, 8, 8), "viewport the size of mip 0"),
         (mip_1, scissor(0, 0, 5, 4), "scissor wider than mip 1"),

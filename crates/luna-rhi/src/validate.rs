@@ -132,8 +132,8 @@ pub(crate) fn mip_size(width: u32, height: u32, mip: u32) -> [u32; 2] {
 }
 
 /// The rule every backend checks before it records a list: each viewport and scissor is a
-/// rectangle that is not empty and lies inside the attachments of its render pass (inside the
-/// smallest, when they differ). `extent` gives the width and height of a view.
+/// rectangle inside the attachments of its render pass (inside the smallest, when they differ),
+/// and a viewport is not empty. `extent` gives the width and height of a view.
 pub(crate) fn check_rects(
     list: &CommandList,
     extent: impl Fn(TextureViewHandle) -> Result<[u32; 2]>,
@@ -155,7 +155,12 @@ pub(crate) fn check_rects(
                 y,
                 width,
                 height,
-            } => ("viewport", x, y, width, height),
+            } => {
+                if width == 0 || height == 0 {
+                    return fail(i, &format!("a {width} x {height} viewport is empty"));
+                }
+                ("viewport", x, y, width, height)
+            }
             Command::SetScissor {
                 x,
                 y,
@@ -164,14 +169,13 @@ pub(crate) fn check_rects(
             } => ("scissor", x, y, width, height),
             _ => continue,
         };
-        let inside = |start: u32, len: u32, size: u32| {
-            len > 0 && start.checked_add(len).is_some_and(|end| end <= size)
-        };
+        let inside =
+            |start: u32, len: u32, size: u32| start.checked_add(len).is_some_and(|end| end <= size);
         if !(inside(x, width, size[0]) && inside(y, height, size[1])) {
             return fail(
                 i,
                 &format!(
-                    "a {width} x {height} {what} at ({x}, {y}) is empty or reaches outside the {} x {} attachment",
+                    "a {width} x {height} {what} at ({x}, {y}) reaches outside the {} x {} attachment",
                     size[0], size[1]
                 ),
             );
