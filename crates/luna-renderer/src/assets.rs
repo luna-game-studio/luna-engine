@@ -101,11 +101,43 @@ impl EntitySlots {
         self.free.push(slot);
         Some(slot)
     }
+
+    /// Moves the entities down into slots 0 up to `len`, keeping their order, so no slot is
+    /// free. Whatever names a slot by its number has to look it up again.
+    pub fn compact(&mut self) {
+        self.entities.retain(Option::is_some);
+        self.free.clear();
+        for (slot, e) in self.entities.iter().flatten().enumerate() {
+            self.by_entity.insert(*e, slot as u32);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compacted_slots_keep_their_order_and_leave_no_slot_free() {
+        let e: Vec<Entity> = (0..5)
+            .map(|i| Entity::from_bits(1 << 32 | i).unwrap())
+            .collect();
+        let mut slots = EntitySlots::default();
+        for &e in &e {
+            slots.insert(e);
+        }
+        slots.remove(e[0]);
+        slots.remove(e[3]);
+        slots.compact();
+        assert_eq!((slots.len(), slots.capacity()), (3, 3));
+        assert_eq!(
+            [slots.get(e[1]), slots.get(e[2]), slots.get(e[4])],
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(slots.get(e[0]), None);
+        assert_eq!(slots.entity(2), Some(e[4]));
+        assert_eq!(slots.insert(e[3]), 3, "no freed slot is left to hand out");
+    }
 
     #[test]
     fn freed_ranges_are_reused_first_fit_and_merge_with_their_neighbours() {

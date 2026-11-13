@@ -866,6 +866,8 @@ impl Renderer {
             "texture_evicted_idle": s.texture_evicted_idle,
             "texture_evicted_budget": s.texture_evicted_budget,
             "texture_over_budget": s.texture_over_budget,
+            "texture_array_layers": s.texture_array_layers,
+            "texture_array_bytes": s.texture_array_bytes,
             "slot_passes": s.slot_passes,
             "compiled_slot_passes": s.compiled_slot_passes,
             "ui_uploaded_bytes": s.ui_uploaded_bytes,

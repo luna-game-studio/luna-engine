@@ -2993,13 +2993,14 @@ impl Bloom {
     }
 }
 
-/// The portable path's material textures: one layer per texture, `LAYER_SIZE` square (1 x 1
-/// while there are none), with mips.
+/// The portable path's material textures: one layer per texture index, `LAYER_SIZE` square
+/// with mips, or one white texel and no `layers` while there are none.
 #[derive(Clone, Copy)]
 struct MaterialArray {
     texture: TextureHandle,
     view: TextureViewHandle,
     desc: TextureDesc,
+    layers: u32,
 }
 
 /// Fills a layer of the portable material array from a render target, mip by mip: its group 0
@@ -3132,6 +3133,10 @@ pub(crate) struct FrameStats {
     pub texture_evicted_budget: u64,
     /// Whether the resident textures weigh more than the budget.
     pub texture_over_budget: bool,
+    /// Portable: the layers the material array is allocated with, of which `textures` are in
+    /// use, and the bytes it holds.
+    pub texture_array_layers: u32,
+    pub texture_array_bytes: u64,
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
     pub slot_passes: u32,
     pub compiled_slot_passes: u32,
@@ -3188,7 +3193,6 @@ fn sorted<C: luna_ecs::Component>(
 /// texture index (the material array's layer on the portable path).
 struct TextureGpu {
     texture: Option<(TextureHandle, TextureViewHandle)>,
-    slot: u32,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -3234,6 +3238,9 @@ pub(crate) struct Gpu {
     texture_uploads: u64,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
+    /// When, on the resource caches' clock, at most half the array's layers were first seen in
+    /// use; `None` while more are.
+    array_slack_since: Option<u64>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
     sampler: SamplerHandle,
     output: Option<Output>,
@@ -3376,6 +3383,7 @@ impl Gpu {
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
             material_array: None,
+            array_slack_since: None,
             sampler,
             output: None,
             main,
@@ -3427,13 +3435,16 @@ impl Gpu {
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
+        // Before any texture comes or goes, so the array is judged by what the last frame left.
+        let moved = self.shrink_material_array(registry)?;
         let rows_stale = self.sync_textures(registry)?;
-        let uploaded = self.sync_materials(registry, rows_stale)?;
+        self.sync_materials(registry, rows_stale || moved)?;
         // No live material names a texture the sweep evicts, so no row changes.
         self.sweep_textures(registry)?;
-        // The portable array is built again when a texture got an index. A texture that left
-        // (evicted, despawned) leaves a layer no row points at.
-        if !self.bindless() && (uploaded || self.material_array.is_none()) {
+        // The portable array is built again when a texture index has no layer in it. A texture
+        // that left (evicted, despawned) leaves a layer no row points at, for the next upload.
+        let layers = self.material_array.map(|a| a.layers);
+        if !self.bindless() && layers.is_none_or(|n| n < self.texture_slots.capacity()) {
             let blob = registry.register_blob(PIXELS_BLOB);
             self.rebuild_material_array(registry, blob)?;
         }
@@ -3788,10 +3799,30 @@ impl Gpu {
             }
             Some((texture, view))
         } else {
+            // A layer the array has is written now, alone. An index past its last layer is
+            // written when the array is built again, larger.
+            if let Some(array) = self.material_array.filter(|a| slot < a.layers) {
+                let d = &mut self.device;
+                write_layer(d, array.texture, slot, width, height, rgba)?;
+                d.submit(&CommandList {
+                    commands: vec![Command::Barrier {
+                        buffers: vec![],
+                        textures: vec![TextureBarrier {
+                            texture: array.texture,
+                            range: TextureRange {
+                                base_layer: slot,
+                                layer_count: 1,
+                                ..TextureRange::ALL
+                            },
+                            before: ResourceState::CopyDst,
+                            after: ResourceState::ShaderRead(CS),
+                        }],
+                    }],
+                })?;
+            }
             None
         };
-        self.textures
-            .insert(e, TextureGpu { texture, slot }, bytes, now);
+        self.textures.insert(e, TextureGpu { texture }, bytes, now);
         self.texture_uploads += 1;
         Ok(())
     }
@@ -3799,13 +3830,13 @@ impl Gpu {
     /// Frees texture `e`: its GPU objects, slot and cache entry.
     fn free_texture(&mut self, e: Entity) -> Result<()> {
         self.texture_refs.remove(&e);
+        let slot = self.texture_slots.remove(e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
-            && let Some(texture) = res.texture
+            && let (Some(slot), Some(texture)) = (slot, res.texture)
         {
-            self.destroy_texture(res.slot, texture)?;
+            self.destroy_texture(slot, texture)?;
         }
-        self.texture_slots.remove(e);
         Ok(())
     }
 
@@ -3834,13 +3865,12 @@ impl Gpu {
 
     /// Makes `textures`, which a material names, resident: a render target gets its index, any
     /// other texture not in the cache (never named before, or evicted) is uploaded from its
-    /// blob. Returns whether anything was uploaded.
-    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<bool> {
+    /// blob.
+    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<()> {
         if textures.is_empty() {
-            return Ok(false);
+            return Ok(());
         }
         let blob = registry.register_blob(PIXELS_BLOB);
-        let mut uploaded = false;
         for &e in textures {
             if self.textures.find(&e).is_some() {
                 continue;
@@ -3848,7 +3878,6 @@ impl Gpu {
             if render_target(registry, e) {
                 if self.texture_slots.get(e).is_none() {
                     self.texture_slots.insert(e);
-                    uploaded = true;
                 }
                 continue;
             }
@@ -3859,9 +3888,8 @@ impl Gpu {
                 self.free_texture(e)?;
             }
             self.upload_texture(registry, e, width, height, rgba)?;
-            uploaded = true;
         }
-        Ok(uploaded)
+        Ok(())
     }
 
     /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
@@ -3898,10 +3926,9 @@ impl Gpu {
             }
         }
         for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
-            if let Some(texture) = value.texture {
-                self.destroy_texture(value.slot, texture)?;
+            if let (Some(slot), Some(texture)) = (self.texture_slots.remove(e), value.texture) {
+                self.destroy_texture(slot, texture)?;
             }
-            self.texture_slots.remove(e);
             self.texture_refs.remove(&e);
         }
         Ok(())
@@ -3993,8 +4020,41 @@ impl Gpu {
         Ok(())
     }
 
+    /// Portable: gives the array's free layers back. Once at most half its layers have been
+    /// in use for the resource policy's idle time (the default one where idle eviction is
+    /// off), the textures move down into the lowest indices and the array is dropped, to be
+    /// built again with a layer for each. Returns whether that happened: every material row
+    /// is then written again. A count that hovers builds nothing back and forth: the time
+    /// starts again whenever more than half are in use, and the smaller array has no free
+    /// layer, so it shrinks again only after half of what it then holds has gone.
+    fn shrink_material_array(&mut self, registry: &Registry) -> Result<bool> {
+        let Some(array) = self.material_array.filter(|a| a.layers > 0) else {
+            return Ok(false);
+        };
+        if self.texture_slots.len() * 2 > array.layers {
+            self.array_slack_since = None;
+            return Ok(false);
+        }
+        let now = luna_resource::now_ms(registry);
+        let wait = match luna_resource::settings(registry).idle_ms {
+            0 => luna_resource::DEFAULT_IDLE_MS,
+            ms => ms,
+        };
+        let since = *self.array_slack_since.get_or_insert(now);
+        if now.saturating_sub(since) < u64::from(wait) {
+            return Ok(false);
+        }
+        self.array_slack_since = None;
+        self.texture_slots.compact();
+        self.material_array = None;
+        self.device.destroy(array.view)?;
+        self.device.destroy(array.texture)?;
+        Ok(true)
+    }
+
     /// The portable path's array texture: one `LAYER_SIZE` layer per texture index (a freed
-    /// index's layer is left blank), or one white texel without textures.
+    /// index's layer is left blank), or one white texel without textures. Every texture's
+    /// texels are uploaded again from its blob.
     fn rebuild_material_array(
         &mut self,
         registry: &Registry,
@@ -4027,15 +4087,9 @@ impl Gpu {
                 .texture_slots
                 .entity(layer)
                 .and_then(|e| texels(registry, e, blob));
-            let Some((width, height, rgba)) = texels else {
-                continue;
-            };
-            let image = if (width, height) == (size, size) {
-                rgba.to_vec()
-            } else {
-                resize(width, height, rgba, size, size)
-            };
-            write_levels(d, texture, layer, &mip_chain(size, size, &image))?;
+            if let Some((width, height, rgba)) = texels {
+                write_layer(d, texture, layer, width, height, rgba)?;
+            }
         }
         ready_for_sampling(d, &[texture])?;
         let view = d.create_texture_view(&TextureViewDesc {
@@ -4047,6 +4101,7 @@ impl Gpu {
             texture,
             view,
             desc,
+            layers,
         });
         Ok(())
     }
@@ -4055,7 +4110,7 @@ impl Gpu {
     /// each list naming a changed material) gets its range of the materials buffer rewritten,
     /// and only entries that differ are uploaded. A list that changes its length moves, and
     /// every instance is resolved again.
-    fn sync_materials(&mut self, registry: &mut Registry, textures_changed: bool) -> Result<bool> {
+    fn sync_materials(&mut self, registry: &mut Registry, textures_changed: bool) -> Result<()> {
         let (material, lists) = (
             registry.register::<Material>(),
             registry.register::<MaterialSlots>(),
@@ -4107,9 +4162,8 @@ impl Gpu {
             .collect();
         needed.sort_unstable();
         needed.dedup();
-        let mut uploaded = false;
         for e in needed {
-            uploaded |= self.ensure_textures(registry, &[e])?;
+            self.ensure_textures(registry, &[e])?;
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
@@ -4221,7 +4275,7 @@ impl Gpu {
                 b.write_at(&mut self.device, offset, bytemuck::cast_slice(data))?;
             }
         }
-        Ok(uploaded)
+        Ok(())
     }
 
     fn ensure_output(&mut self, width: u32, height: u32) -> Result<Output> {
@@ -4918,6 +4972,11 @@ impl Gpu {
             texture_evicted_idle: cache.evicted_idle,
             texture_evicted_budget: cache.evicted_budget,
             texture_over_budget: budget > 0 && cache.bytes > budget,
+            texture_array_layers: self.material_array.map_or(0, |a| a.layers),
+            texture_array_bytes: self.material_array.map_or(0, |a| {
+                let d = a.desc;
+                (mip_chain_len(d.width, d.height) * d.depth_or_layers as usize) as u64
+            }),
             slot_passes,
             compiled_slot_passes: self.slots.compiled,
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
@@ -6962,6 +7021,24 @@ fn texels(registry: &Registry, e: Entity, blob: luna_ecs::BlobId) -> Option<(u32
     let rgba = registry.blob(e, blob)?;
     let size = 4 * t.width as usize * t.height as usize;
     (size > 0 && rgba.len() == size).then_some((t.width, t.height, rgba))
+}
+
+/// Scales `rgba` into `layer` of the portable material array `texture` and writes its mips.
+fn write_layer(
+    d: &mut Device,
+    texture: TextureHandle,
+    layer: u32,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<()> {
+    let image = if (width, height) == (LAYER_SIZE, LAYER_SIZE) {
+        rgba.to_vec()
+    } else {
+        resize(width, height, rgba, LAYER_SIZE, LAYER_SIZE)
+    };
+    let levels = mip_chain(LAYER_SIZE, LAYER_SIZE, &image);
+    write_levels(d, texture, layer, &levels)
 }
 
 /// The texture entities a `Material` names.

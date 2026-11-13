@@ -126,7 +126,8 @@ impl Module for ResourceModule {
                 description: "The renderer's VRAM texture residency and eviction counters are in \
                     `render.stats` (texture_bytes, texture_pinned, texture_uploads, \
                     texture_evicted with texture_evicted_idle and texture_evicted_budget, \
-                    texture_over_budget) because only the renderer can free GPU objects; this \
+                    texture_over_budget, texture_array_layers, texture_array_bytes) because \
+                    only the renderer can free GPU objects; this \
                     reports the policy and the RAM cache `luna.resource` owns. The policy is \
                     `luna-resource::ResourceSettings` on the `luna.resource` singleton; change it \
                     with `luna.registry.set` in `script.eval`. A budget of 0 and an idle time of 0 \

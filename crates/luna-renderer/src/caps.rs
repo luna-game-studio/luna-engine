@@ -87,7 +87,13 @@ pub(crate) fn register(
                  `texture_evicted_budget` the evictions of a texture unused for the idle time \
                  and of one that had to go for the budget, and `texture_over_budget` whether \
                  the resident textures weigh more than that budget, which after a sweep means \
-                 the pinned ones alone do. `error` is the last frame's error, if any.",
+                 the pinned ones alone do. Where passes bind a group each, the material \
+                 textures are the layers of one array texture: `texture_array_layers` is how \
+                 many layers it is allocated with (`textures` of them are in use, the rest \
+                 wait for the next upload) and `texture_array_bytes` what it holds; once at \
+                 most half its layers have been in use for the `luna-resource` idle time it is \
+                 built again with the layers in use only. Both are 0 on the bindless path. \
+                 `error` is the last frame's error, if any.",
             )
         },
         {

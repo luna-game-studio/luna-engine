@@ -966,6 +966,149 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
 }
 
 #[test]
+fn materials_sample_their_own_texels_after_the_material_array_shrinks_and_a_layer_is_reused() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    let (green, yellow) = ([40, 200, 60, 255], [230, 200, 40, 255]);
+    // Long enough that the real time the frames take never counts.
+    const IDLE: u64 = 600_000;
+    let mut paths = vec![(Backend::WebGpu, false), (Backend::WebGpuExtended, true)];
+    if cfg!(feature = "vulkan") {
+        paths.extend([(Backend::Vulkan, true), (Backend::Vulkan, false)]);
+    }
+    // The sphere's checker is the first or the second of four textures. The two that go
+    // leave it in its layer of the portable array, or move it down one, into the layer the
+    // row of its material does not name yet.
+    for ((backend, bindless), checker_at) in paths.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+        let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+            continue;
+        };
+        app.add_module(luna_resource::ResourceModule::default())
+            .unwrap();
+        let policy = app.registry.singleton(luna_resource::RESOURCE);
+        app.registry
+            .get_mut::<luna_resource::ResourceSettings>(policy)
+            .unwrap()
+            .idle_ms = IDLE as u32;
+        let solid =
+            |app: &mut App, c: [u8; 4]| spawn_texture(&mut app.registry, 4, 4, c.repeat(16));
+        // Texture indices follow the order the textures were spawned in.
+        let mut textures = vec![];
+        for i in 0..3 {
+            textures.push(match i == checker_at {
+                true => spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue])),
+                false => solid(&mut app, yellow),
+            });
+        }
+        let checker_tex = textures.remove(checker_at);
+        textures.push(solid(&mut app, green));
+        let others: Vec<luna_ecs::Entity> = textures
+            .iter()
+            .map(|&t| {
+                app.registry.spawn((Material {
+                    base_color_tex: Some(t),
+                    ..Material::default()
+                },))
+            })
+            .collect();
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(checker_tex),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        if stats(&mut app)["bindless"] != json!(bindless) {
+            println!("skipping {backend:?}: no binding arrays");
+            continue;
+        }
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        let sphere = {
+            let mut found = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(_, i)| found = i.material);
+            found.unwrap()
+        };
+        let what = format!("{backend:?}, bindless {bindless}, checker at {checker_at}");
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        let cells = |app: &mut App, step: &str| {
+            app.update();
+            let s = stats(app);
+            let image = frame(app);
+            let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+            println!("{what}, {step}: {b:?} and {r:?}");
+            (b, r, s)
+        };
+        // The array's layers on the portable path; the bindless one has no array.
+        let layers = |s: &serde_json::Value, n: u32| match bindless {
+            true => assert_eq!(s["texture_array_layers"], 0, "{what}: {s}"),
+            false => assert_eq!(s["texture_array_layers"], n, "{what}: {s}"),
+        };
+        let name = |app: &mut App, material: luna_ecs::Entity, texture| {
+            app.registry
+                .get_mut::<Material>(material)
+                .unwrap()
+                .base_color_tex = texture;
+        };
+        // One sweep lets the textures nothing names go, the next evicts them.
+        let evict_unnamed = |app: &mut App| {
+            for _ in 0..2 {
+                luna_resource::advance_clock(&app.registry, IDLE);
+                app.update();
+            }
+        };
+        let (b, r, s) = cells(&mut app, "four textures");
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
+        layers(&s, 4);
+
+        // The two yellow ones go; the idle time later the array has two layers.
+        name(&mut app, others[0], None);
+        name(&mut app, others[1], None);
+        evict_unnamed(&mut app);
+        app.update();
+        luna_resource::advance_clock(&app.registry, IDLE);
+        let (b, r, s) = cells(&mut app, "two textures");
+        assert_eq!(s["texture_evicted"], 2, "{what}: {s}");
+        assert_eq!(s["textures"], 2, "{what}: {s}");
+        layers(&s, 2);
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
+
+        // The green one moved down too: the sphere shows it once its material names it.
+        name(&mut app, sphere, Some(textures[2]));
+        let (b, r, _) = cells(&mut app, "the green one");
+        assert!(close(b, green) && close(r, green), "{what}: {b:?} {r:?}");
+
+        // Nothing names the checker now: it goes, and a new texture takes the layer it left,
+        // written alone beside the green one's.
+        evict_unnamed(&mut app);
+        let s = stats(&mut app);
+        assert_eq!(s["texture_evicted"], 3, "{what}: {s}");
+        let fresh = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [blue, red]));
+        app.registry.spawn((Material {
+            base_color_tex: Some(fresh),
+            ..Material::default()
+        },));
+        let (b, r, s) = cells(&mut app, "a layer reused");
+        assert_eq!(s["textures"], 2, "{what}: {s}");
+        layers(&s, 2);
+        assert!(close(b, green) && close(r, green), "{what}: {b:?} {r:?}");
+        name(&mut app, sphere, Some(fresh));
+        let (b, r, _) = cells(&mut app, "the new one");
+        assert!(close(b, red) && close(r, blue), "{what}: {b:?} {r:?}");
+    }
+}
+
+#[test]
 fn a_texture_named_in_the_same_frame_as_a_render_target_keeps_its_own_index() {
     let _gpu = one_at_a_time();
     let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);

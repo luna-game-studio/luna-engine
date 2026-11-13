@@ -577,6 +577,172 @@ fn the_portable_array_is_written_only_when_a_texture_gets_an_index() {
     assert_eq!(s["uploaded_bytes"], 0, "{s}");
 }
 
+/// One layer of the portable array: 1024 x 1024 with its mips.
+const LAYER: u64 = 5_592_404;
+/// An idle time long enough that the real time a test takes never counts.
+const IDLE: u32 = 100_000;
+
+/// A portable app with `count` textures, each named by a material of its own.
+fn portable_with_textures(count: usize) -> (App, Vec<Entity>) {
+    let mut app = app_on(Backend::Null);
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = IDLE;
+    let materials = (0..count)
+        .map(|_| {
+            let tex = texture(&mut app, 4, 4);
+            material(&mut app, Some(tex))
+        })
+        .collect();
+    app.update();
+    (app, materials)
+}
+
+/// Stops `materials` naming their textures and lets the idle time evict them: one sweep lets
+/// them go, the next evicts.
+fn evict_textures_of(app: &mut App, materials: &[Entity]) {
+    for &m in materials {
+        app.registry.get_mut::<Material>(m).unwrap().base_color_tex = None;
+    }
+    for _ in 0..2 {
+        advance_clock(&app.registry, u64::from(IDLE));
+        app.update();
+    }
+}
+
+#[test]
+fn the_portable_array_is_built_smaller_once_half_its_layers_stayed_free_for_the_idle_time() {
+    let (mut app, materials) = portable_with_textures(8);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 8, "{s}");
+    assert_eq!(s["texture_array_bytes"], 8 * LAYER, "{s}");
+
+    // Five of eight go, from the start, the middle and the end of the array.
+    let gone = [0, 1, 2, 4, 7].map(|i| materials[i]);
+    evict_textures_of(&mut app, &gone);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 5, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+    assert_eq!(s["texture_array_bytes"], 8 * LAYER, "not at once: {s}");
+
+    advance_clock(&app.registry, u64::from(IDLE) / 2);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 8, "half the idle time: {s}");
+    assert_eq!(s["uploaded_bytes"], 0, "{s}");
+
+    // The idle time has passed: the array is built again with the three layers in use, and
+    // the rows of the materials whose layers moved are written with it.
+    advance_clock(&app.registry, u64::from(IDLE));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 3, "{s}");
+    assert_eq!(s["texture_array_bytes"], 3 * LAYER, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+    let uploaded = s["uploaded_bytes"].as_u64().unwrap();
+    assert!((3 * LAYER..4 * LAYER).contains(&uploaded), "{s}");
+
+    advance_clock(&app.registry, 10 * u64::from(IDLE));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 3, "{s}");
+    assert_eq!(s["uploaded_bytes"], 0, "a settled frame: {s}");
+
+    // The last ones go too: the array holds its one white texel again.
+    let rest = [3, 5, 6].map(|i| materials[i]);
+    evict_textures_of(&mut app, &rest);
+    app.update();
+    advance_clock(&app.registry, u64::from(IDLE));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 0, "{s}");
+    assert_eq!(s["texture_array_layers"], 0, "{s}");
+    assert_eq!(s["texture_array_bytes"], 4, "{s}");
+}
+
+#[test]
+fn a_texture_uploaded_after_an_eviction_takes_the_freed_layer_of_the_portable_array() {
+    let (mut app, materials) = portable_with_textures(3);
+    evict_textures_of(&mut app, &materials[1..2]);
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 2, "{s}");
+    assert_eq!(s["texture_array_layers"], 3, "{s}");
+
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 3, "{s}");
+    assert_eq!(s["texture_array_layers"], 3, "{s}");
+    assert_eq!(s["texture_array_bytes"], 3 * LAYER, "{s}");
+    // Its own layer is written, the two beside it are not.
+    let uploaded = s["uploaded_bytes"].as_u64().unwrap();
+    assert!((LAYER..2 * LAYER).contains(&uploaded), "{s}");
+
+    // A fourth texture finds no free layer: the array grows by one.
+    let tex = texture(&mut app, 4, 4);
+    material(&mut app, Some(tex));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 4, "{s}");
+}
+
+#[test]
+fn the_portable_array_is_not_rebuilt_while_its_textures_come_and_go_around_half_its_layers() {
+    let (mut app, materials) = portable_with_textures(8);
+    // Four of eight in use: half, so the idle time starts to run.
+    evict_textures_of(&mut app, &materials[..4]);
+    app.update();
+    advance_clock(&app.registry, u64::from(IDLE) / 2);
+    app.update();
+
+    // A fifth comes before the idle time is over, into a free layer, and goes again.
+    let tex = texture(&mut app, 4, 4);
+    let fifth = material(&mut app, Some(tex));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 5, "{s}");
+    assert!(s["uploaded_bytes"].as_u64().unwrap() < 2 * LAYER, "{s}");
+    evict_textures_of(&mut app, &[fifth]);
+    app.update();
+    // Half in use again, for the second time: the idle time runs from now, not from the
+    // first time.
+    advance_clock(&app.registry, u64::from(IDLE) / 2);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["textures"], 4, "{s}");
+    assert_eq!(s["texture_array_layers"], 8, "{s}");
+    assert_eq!(s["uploaded_bytes"], 0, "{s}");
+
+    advance_clock(&app.registry, u64::from(IDLE));
+    app.update();
+    assert_eq!(stats(&mut app)["texture_array_layers"], 4);
+
+    // From here one texture comes and goes: the array grows once, to five, and stays there
+    // however long four of its five layers are in use.
+    for round in 0..3 {
+        let tex = texture(&mut app, 4, 4);
+        let extra = material(&mut app, Some(tex));
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["texture_array_layers"], 5, "round {round}: {s}");
+        if round > 0 {
+            let uploaded = s["uploaded_bytes"].as_u64().unwrap();
+            assert!(uploaded < 2 * LAYER, "round {round}: {s}");
+        }
+        evict_textures_of(&mut app, &[extra]);
+        advance_clock(&app.registry, 10 * u64::from(IDLE));
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["textures"], 4, "round {round}: {s}");
+        assert_eq!(s["texture_array_layers"], 5, "round {round}: {s}");
+        assert_eq!(s["uploaded_bytes"], 0, "round {round}: {s}");
+    }
+}
+
 #[test]
 fn without_the_resource_module_the_renderer_still_draws_and_accounts() {
     let mut app = App::new();
