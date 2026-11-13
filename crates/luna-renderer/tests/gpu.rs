@@ -5084,6 +5084,22 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
 
 /// A red and a blue see-through ball on the camera's axis, each given as (z, radius), with the
 /// camera at z = 4 and the sun alone lighting them. `None` when the backend has no device here.
+/// A square two metres across in the XY plane with one face, towards +Z.
+fn sheet_mesh() -> VgMesh {
+    builder::build(&builder::SourceMesh {
+        positions: vec![
+            [-1.0, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+        ],
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        uvs: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        materials: vec![],
+    })
+}
+
 fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Option<App> {
     let glass = |r: f32, b: f32| Material {
         base_color: [r, 0.0, b, 0.8],
@@ -6264,8 +6280,10 @@ fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
 fn a_transparent_surface_takes_the_suns_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A caster in front of a see-through receiver, lit by the sun alone. With shadows on, the
-        // sun's contribution to the receiver has to drop; with them off it must not.
+        // A caster between the sun and a see-through receiver, lit by the sun alone. The sun comes
+        // from up and to the left of the camera, so the caster's shadow lands on the middle of the
+        // side of the ball the camera sees, beside the caster and not behind it. With shadows on,
+        // the sun's contribution to the receiver has to drop; with them off it must not.
         let build = |strength: f32| -> Option<App> {
             let glass = Material {
                 base_color: [0.8, 0.8, 0.8, 0.6],
@@ -6278,7 +6296,7 @@ fn a_transparent_surface_takes_the_suns_shadow() {
                 glass,
                 Transform::IDENTITY,
                 4.0,
-                [0.0, 0.0, -1.0],
+                [1.0, -1.0, -1.0],
             );
             // A caster between the sun and the ball.
             let caster = Material {
@@ -6290,9 +6308,9 @@ fn a_transparent_surface_takes_the_suns_shadow() {
             let material = app.registry.spawn((caster,));
             app.registry.spawn((
                 Transform {
-                    translation: [-0.6, 0.6, 0.6],
+                    translation: [-0.8, 0.8, 1.8],
                     rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [0.5, 0.5, 0.5],
+                    scale: [0.3, 0.3, 0.3],
                 },
                 MeshInstance {
                     mesh: Some(mesh),
@@ -7347,6 +7365,160 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
         assert!(
             i32::from(hidden[2]) < i32::from(glass[2]) - 20,
             "{backend:?}: a transparent surface behind an opaque one is not drawn, {hidden:?}"
+        );
+    }
+}
+
+/// A frame `size` pixels square of an unlit red surface of alpha 0.5 at the origin, seen from
+/// 2.5 m, before a wall that gives off one white and takes no light. `None` for the surface
+/// leaves the wall alone.
+fn red_glass_before_a_white_wall(
+    backend: Backend,
+    size: u32,
+    surface: Option<(VgMesh, Transform)>,
+    backface_culling: bool,
+) -> Option<Image> {
+    let wall = Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [0.8; 3],
+        roughness: 1.0,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, size)?,
+        box_mesh(),
+        wall,
+        Transform {
+            translation: [0.0, 0.0, -3.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [8.0, 8.0, 0.1],
+        },
+        2.5,
+        // From behind the wall, so nothing but what the wall gives off is in the frame.
+        [0.0, 0.0, 1.0],
+    );
+    if let Some((mesh, pose)) = surface {
+        let mesh = spawn_mesh(&mut app.registry, &mesh);
+        let material = app.registry.spawn((Material {
+            base_color: [0.9, 0.1, 0.1, 0.5],
+            translucency: 0,
+            ..Material::default()
+        },));
+        app.registry.spawn((
+            pose,
+            MeshInstance {
+                mesh: Some(mesh),
+                material: Some(material),
+            },
+        ));
+    }
+    set(&mut app, |s| s.backface_culling = backface_culling);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.sky_ambient = 0.0;
+        fx.shadow_strength = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// The least and the greatest green inside the middle three quarters of a see-through ball's
+/// silhouette: a ball a unit across its radius in `red_glass_before_a_white_wall`.
+fn tint_inside_a_see_through_ball(backend: Backend, backface_culling: bool) -> Option<(u8, u8)> {
+    const SIZE: u32 = 256;
+    let ball = Some((sphere_mesh(), Transform::IDENTITY));
+    let image = red_glass_before_a_white_wall(backend, SIZE, ball, backface_culling)?;
+    // The silhouette of a unit ball 2.5 m away, in pixels.
+    let rim = (1.0f32 / 2.5).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+    let inside = (0.75 * rim) as i32;
+    let mut range = (u8::MAX, u8::MIN);
+    for y in -inside..=inside {
+        for x in -inside..=inside {
+            if x * x + y * y <= inside * inside {
+                let middle = (SIZE / 2) as i32;
+                let green = image.pixel((middle + x) as u32, (middle + y) as u32)[1];
+                range = (range.0.min(green), range.1.max(green));
+            }
+        }
+    }
+    Some(range)
+}
+
+#[test]
+fn a_closed_see_through_ball_is_one_tint_inside_its_silhouette() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The eye looks through the ball's near half and, where back faces are drawn, its far
+        // half too. Either is a tint; some patches through one layer and others through two is
+        // not. With back-face culling the far half is not drawn, so the ball is lighter than
+        // without it, and each is one tint all over.
+        let (Some(culled), Some(both)) = (
+            tint_inside_a_see_through_ball(backend, true),
+            tint_inside_a_see_through_ball(backend, false),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: green inside the ball from {} to {} with back-face culling, from {} to \
+             {} without",
+            culled.0, culled.1, both.0, both.1
+        );
+        for (name, range) in [("with", culled), ("without", both)] {
+            assert!(
+                range.1 - range.0 <= 3,
+                "{backend:?}: {name} back-face culling the ball is one tint, green from {} to {}",
+                range.0,
+                range.1
+            );
+        }
+        assert!(
+            culled.0 > both.1 + 20,
+            "{backend:?}: one layer lets more of the wall through than two, {culled:?} against \
+             {both:?}"
+        );
+    }
+}
+
+#[test]
+fn a_one_sided_see_through_sheet_shows_from_behind_only_without_back_face_culling() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A sheet with one face, as an opaque sheet has: from its front it tints the wall, and
+        // from behind it is drawn only when back faces are.
+        let half_turn = Transform {
+            translation: [0.0; 3],
+            rotation: [0.0, 1.0, 0.0, 0.0],
+            scale: [1.0; 3],
+        };
+        let middle = |pose: Option<Transform>, backface_culling: bool| {
+            let sheet = pose.map(|pose| (sheet_mesh(), pose));
+            let image = red_glass_before_a_white_wall(backend, SIZE, sheet, backface_culling)?;
+            Some(center(&image))
+        };
+        let (Some(wall), Some(front), Some(behind), Some(behind_drawn)) = (
+            middle(None, true),
+            middle(Some(Transform::IDENTITY), true),
+            middle(Some(half_turn), true),
+            middle(Some(half_turn), false),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the wall {wall:?}, through the sheet's front {front:?}, from behind \
+             {behind:?}, from behind with back faces drawn {behind_drawn:?}"
+        );
+        assert!(
+            wall[1] > front[1] + 15,
+            "{backend:?}: the sheet tints the wall, {front:?} against {wall:?}"
+        );
+        assert_eq!(
+            behind, wall,
+            "{backend:?}: a culled back face draws nothing"
+        );
+        assert_eq!(
+            behind_drawn, front,
+            "{backend:?}: a back face that is drawn tints as the front does"
         );
     }
 }
@@ -8471,7 +8643,8 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [0.1, 0.2, 0.9, 0.45],
+                    // One layer of it covers what the eye sees: the ball's far half is culled.
+                    base_color: [0.1, 0.2, 0.9, 0.7],
                     roughness: 0.2,
                     base_color_tex: texture,
                     ..Material::default()
@@ -8521,7 +8694,8 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [0.1, 0.1, 0.1, 0.6],
+                    // One layer of it covers what the eye sees: the ball's far half is culled.
+                    base_color: [0.1, 0.1, 0.1, 0.84],
                     emissive: [0.5, 0.5, 0.5],
                     emissive_tex: texture,
                     translucency: 0,
@@ -9410,7 +9584,9 @@ fn transparency_in_one_slice_still_blends_in_order() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [1.0, 0.0, 0.0, 0.5],
+                    // One layer of each ball covers what the eye sees: their far halves are
+                    // culled.
+                    base_color: [1.0, 0.0, 0.0, 0.75],
                     roughness: 0.9,
                     ..Material::default()
                 },
@@ -9419,7 +9595,7 @@ fn transparency_in_one_slice_still_blends_in_order() {
                 [0.0, 0.0, -1.0],
             );
             let blue = app.registry.spawn((Material {
-                base_color: [0.0, 0.0, 1.0, 0.5],
+                base_color: [0.0, 0.0, 1.0, 0.75],
                 roughness: 0.9,
                 ..Material::default()
             },));

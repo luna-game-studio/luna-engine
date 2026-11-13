@@ -1268,6 +1268,8 @@ struct Pipelines {
     sort_transparent: Compute,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
+    /// The forward pipeline with back faces drawn.
+    forward_all: Render,
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
@@ -1616,6 +1618,61 @@ impl Pipelines {
                 },
             )
         };
+        // The forward pipeline, culling back faces or drawing both: a see-through surface shows the
+        // faces an opaque one would.
+        let forward = |device: &mut Device, cull| {
+            render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::forward,
+                    vertex: "forward_vs",
+                    fragment: Some("forward_fs"),
+                    stages: VS | FS,
+                    // The vertex stage takes the geometry and the material, the fragment stage the
+                    // lights and the post-process block: two sets of bindings, one per stage.
+                    fragment_from: Some(9),
+                    // The four cascade maps, then the light list and the post-process block.
+                    kinds: &[
+                        UNIFORM,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        READ,
+                        READ,
+                        sampled(SampleType::Depth),
+                        // The scene before this pass drew, which a distorting surface bends.
+                        sampled(SampleType::UnfilterableFloat),
+                        // The images the materials name, so a see-through surface can show its own
+                        // art instead of one flat colour.
+                        BindingKind::SampledTexture {
+                            sample_type: SampleType::Float,
+                            dimension: ViewDimension::D2Array,
+                        },
+                        BindingKind::Sampler(SamplerKind::Filtering),
+                    ],
+                    target: TextureFormat::Rgba16Float,
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        // The scene's own depth, read but not written: a transparent surface behind
+                        // an opaque one is hidden, and transparent surfaces do not hide each other.
+                        write: false,
+                        compare: CompareFn::GreaterEqual,
+                    }),
+                    cull,
+                    blend: BlendMode::Alpha,
+                },
+            )
+        };
         Ok(Pipelines {
             instance_cull_first: instance(device, "instance_cull_first")?,
             instance_cull_second: instance(device, "instance_cull_second")?,
@@ -1861,57 +1918,8 @@ impl Pipelines {
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
             )?,
-            forward: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::forward,
-                    vertex: "forward_vs",
-                    fragment: Some("forward_fs"),
-                    stages: VS | FS,
-                    // The vertex stage takes the geometry and the material, the fragment stage the
-                    // lights and the post-process block: two sets of bindings, one per stage.
-                    fragment_from: Some(9),
-                    // The four cascade maps, then the light list and the post-process block.
-                    kinds: &[
-                        UNIFORM,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        READ,
-                        READ,
-                        sampled(SampleType::Depth),
-                        // The scene before this pass drew, which a distorting surface bends.
-                        sampled(SampleType::UnfilterableFloat),
-                        // The images the materials name, so a see-through surface can show its own
-                        // art instead of one flat colour.
-                        BindingKind::SampledTexture {
-                            sample_type: SampleType::Float,
-                            dimension: ViewDimension::D2Array,
-                        },
-                        BindingKind::Sampler(SamplerKind::Filtering),
-                    ],
-                    target: TextureFormat::Rgba16Float,
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        // The scene's own depth, read but not written: a transparent surface behind
-                        // an opaque one is hidden, and transparent surfaces do not hide each other.
-                        write: false,
-                        compare: CompareFn::GreaterEqual,
-                    }),
-                    cull: CullMode::None,
-                    blend: BlendMode::Alpha,
-                },
-            )?,
+            forward: forward(device, CullMode::Back)?,
+            forward_all: forward(device, CullMode::None)?,
             scene_shadow: shadow(device, "shadow_vs")?,
             scene_shadow_far: shadow(device, "shadow_far_vs")?,
             scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
@@ -6021,6 +6029,14 @@ impl Gpu {
                     });
                 copy
             };
+            // Back faces as the raster pass has them: the cull dropped the clusters that face
+            // wholly away, so drawing the back faces of the rest would put a second layer on
+            // patches of a closed surface and not on others.
+            let forward = if f.backface_culling {
+                p.forward
+            } else {
+                p.forward_all
+            };
             g.add_pass("forward", PassKind::Render)
                 .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
@@ -6068,8 +6084,8 @@ impl Gpu {
                             res.push(BindingResource::TextureView(view));
                             res.push(BindingResource::Sampler(sampler));
                         }
-                        ctx.push(Command::SetRenderPipeline(p.forward.1));
-                        binder.bind(ctx, p.forward.0, &res)?;
+                        ctx.push(Command::SetRenderPipeline(forward.1));
+                        binder.bind(ctx, forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
                         // far ones down first, so the near ones blend over them.
                         let buffer = ctx.buffer(transparent_args);
