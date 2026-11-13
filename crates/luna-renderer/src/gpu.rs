@@ -821,8 +821,8 @@ impl ViewState {
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
         let shadow = common.shadow.as_ref();
-        // The scene's own directional shadow, fitted to what this camera can see: a near cascade over
-        // the first half of the range and a far one over the rest, so the near half is twice as dense.
+        // The scene's own directional shadow, fitted to what this camera can see: four cascades,
+        // each twice as long as the one before it, so the nearest eighth of the range is the densest.
         let reach = fx.shadow_distance.max(cam.near);
         let split = cascade_splits(reach);
         let scene_shadow = match (fx.shadow_strength > 0.0, common.sun) {
@@ -2515,6 +2515,9 @@ const SHADOW_MAP_NAMES: [&str; SHADOW_CASCADES] = [
 /// is therefore half as dense. Every boundary is a fraction of the distance the shadows reach, never
 /// of the scene's contents, so nothing crawls when geometry enters or leaves the view.
 fn cascade_splits(distance: f32) -> [f32; SHADOW_CASCADES] {
+    // Never less than 0.8 m in all, so the first cascade is at least 10 cm long: a shorter range
+    // would hand an object close to the eye a cascade too thin to hold it.
+    let distance = distance.max(0.8);
     [distance / 8.0, distance / 4.0, distance / 2.0, distance]
 }
 
@@ -6770,6 +6773,18 @@ mod fit_tests {
         }
         // Together they reach exactly as far as the single map did.
         assert!((splits[SHADOW_CASCADES - 1] - reach).abs() < 1e-3);
+    }
+
+    #[test]
+    fn no_cascade_is_thinner_than_a_hand_however_short_the_range() {
+        // A range of a centimeter would otherwise give a first cascade of about a millimeter.
+        let mut from = 0.0;
+        for to in cascade_splits(0.01) {
+            assert!(to - from >= 0.1, "a cascade from {from} to {to}");
+            from = to;
+        }
+        // A range long enough to need no floor is split as it always was.
+        assert_eq!(cascade_splits(40.0), [5.0, 10.0, 20.0, 40.0]);
     }
 
     #[test]
