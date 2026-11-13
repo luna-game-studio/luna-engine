@@ -3097,6 +3097,191 @@ fn a_pair_inside_any_of_the_four_cascades_carries_the_same_shadow() {
 }
 
 #[test]
+fn a_pair_only_the_near_cascade_reaches_is_drawn_as_one_cascade_alone_draws_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two balls between 3.1 and 5.1 meters from the eye. A range of 48 holds them in its first
+        // cascade, which ends at 6 and starts to fade at 5.4, with three more cascades behind it.
+        // A range of 6 reaches them with its last cascade alone, which starts at 3 and has nothing
+        // to fade into: one map and no other. Both maps are fitted to the view out to 6 m, and at
+        // this camera's wide angle that is one and the same sphere, so the cascades behind the near
+        // one may not change a pixel of what it draws.
+        let build = |distance: f32, strength: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, -4.0]),
+                0.0,
+                [1.6, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -5.0]),
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = distance;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut four), Some(mut one), Some(mut off)) =
+            (build(48.0, 1.0), build(6.0, 1.0), build(48.0, 0.0))
+        else {
+            continue;
+        };
+        let (four, one, off) = (frame(&mut four), frame(&mut one), frame(&mut off));
+        let pixels = || (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+        let darkened = pixels()
+            .filter(|&(x, y)| luminance(four.pixel(x, y)) + 25 < luminance(off.pixel(x, y)))
+            .count();
+        let differing = pixels()
+            .filter(|&(x, y)| four.pixel(x, y) != one.pixel(x, y))
+            .count();
+        println!(
+            "{backend:?}: {darkened} pixels shadowed by the near cascade, {differing} differ from \
+             the single cascade's"
+        );
+        assert!(
+            darkened > 100,
+            "{backend:?}: the near ball shadows the far one, {darkened} pixels"
+        );
+        assert_eq!(
+            differing, 0,
+            "{backend:?}: the near cascade of four draws what one cascade alone draws"
+        );
+    }
+}
+
+#[test]
+fn a_shadows_edge_holds_still_while_the_camera_creeps_forward() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A long lens looks at a wall 22 meters away with a small ball just in front of it, and
+        // the sun comes in across the view, so the ball's shadow lies on the wall beside it. That
+        // far out a texel of the last cascade is nearly as large as a pixel. The camera then
+        // creeps towards the wall four millimeters at a time, less than half a texel: the picture
+        // barely changes, since nothing in it is nearer than 21 meters, so whatever moves in it is
+        // the shadow's edge being redrawn into other texels.
+        let build = |strength: f32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },)));
+            app.registry.spawn((
+                Transform::IDENTITY,
+                Camera {
+                    fov_y: 0.05,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            // The wall: a ball flattened until the side facing the camera is level.
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, -22.05],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [4.0, 4.0, 0.05],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.25, 0.0, -21.7],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.15, 0.15, 0.15],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((DirectionalLight {
+                direction: [-1.0, 0.0, -1.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 40.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut on), Some(mut off)) = (build(1.0), build(0.0)) else {
+            continue;
+        };
+        let (lit, unlit) = (camera_of(&mut on), camera_of(&mut off));
+        // How much darker the shadow makes each pixel, at each place the camera stops.
+        let mut shadows = vec![];
+        let mut redrawn = vec![];
+        for step in 0..5 {
+            for (app, camera) in [(&mut on, lit), (&mut off, unlit)] {
+                app.registry
+                    .get_mut::<Transform>(camera)
+                    .unwrap()
+                    .translation = [0.0, 0.0, -0.004 * step as f32];
+                app.update();
+            }
+            redrawn.push(stats(&mut on)["shadow_passes"].as_u64().unwrap());
+            on.update();
+            off.update();
+            let (with, without) = (frame(&mut on), frame(&mut off));
+            let darker = |(x, y): (u32, u32)| {
+                luminance(without.pixel(x, y)).saturating_sub(luminance(with.pixel(x, y)))
+            };
+            shadows.push(
+                (0..SIZE)
+                    .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                    .map(darker)
+                    .collect::<Vec<u32>>(),
+            );
+        }
+        let shadowed = shadows[0].iter().filter(|&&d| d > 25).count();
+        // How far each pixel's shadow swings over the five stops.
+        let swing = |i: usize| {
+            let seen = shadows.iter().map(|s| s[i]);
+            seen.clone().max().unwrap() - seen.min().unwrap()
+        };
+        let widest = (0..shadows[0].len()).map(swing).max().unwrap();
+        let flickering = (0..shadows[0].len()).filter(|&i| swing(i) > 24).count();
+        println!(
+            "{backend:?}: {shadowed} pixels in shadow; over five stops {flickering} flicker, the \
+             widest swing {widest}; cascade passes after each move {redrawn:?}"
+        );
+        assert!(
+            shadowed > 100,
+            "{backend:?}: the ball shadows the wall, {shadowed} pixels"
+        );
+        // The maps hold what this camera sees, so each move has to draw them again.
+        assert!(
+            redrawn[1..].iter().all(|&passes| passes > 0),
+            "{backend:?}: a camera that moved kept its old cascade maps, {redrawn:?}"
+        );
+        assert_eq!(
+            flickering, 0,
+            "{backend:?}: the shadow's edge flickers as the camera creeps, the widest swing \
+             {widest}"
+        );
+    }
+}
+
+#[test]
 fn a_near_mesh_casts_a_shadow_on_a_far_one() {
     let _gpu = one_at_a_time();
     for backend in backends() {

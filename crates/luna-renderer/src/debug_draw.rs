@@ -656,12 +656,7 @@ pub(crate) struct ShadowView {
 /// An orthographic view along `direction` (the way the light travels) enclosing `points`, with
 /// depth 0 nearest to the light.
 pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowView {
-    let up = if direction.y.abs() < 0.99 {
-        Vec3::Y
-    } else {
-        Vec3::X
-    };
-    let light_from_world = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, up);
+    let light_from_world = light_from_world(direction);
     let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for p in points {
         let q = light_from_world.transform_point3(p);
@@ -669,7 +664,40 @@ pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -
     }
     // Room around the casters, so none touches the edges or the ends of the depth range.
     let margin = Vec3::splat(0.01 * (max - min).max_element() + 0.01);
-    (min, max) = (min - margin, max + margin);
+    box_view(light_from_world, min - margin, max + margin)
+}
+
+/// An orthographic view along `direction` enclosing the sphere of `radius` around `centre`, whose
+/// texels lie still on the world: the map is as large as the sphere whichever way it is seen from,
+/// and it moves across the light's plane a whole texel at a time, so a caster that has not moved is
+/// drawn into the same texels wherever `centre` goes.
+pub(crate) fn sphere_shadow_view(direction: Vec3, centre: Vec3, radius: f32) -> ShadowView {
+    let light_from_world = light_from_world(direction);
+    // A hundredth more than the sphere, ten texels a side: room for the texels the filter reads
+    // around a point and for the half texel the box moves by below.
+    let half = 1.01 * radius;
+    let texel = 2.0 * half / SHADOW_MAP_SIZE as f32;
+    let q = light_from_world.transform_point3(centre);
+    let middle = Vec3::new(
+        (q.x / texel).round() * texel,
+        (q.y / texel).round() * texel,
+        q.z,
+    );
+    box_view(light_from_world, middle - half, middle + half)
+}
+
+/// The light's own frame: it turns with the light and with nothing else.
+fn light_from_world(direction: Vec3) -> Mat4 {
+    let up = if direction.y.abs() < 0.99 {
+        Vec3::Y
+    } else {
+        Vec3::X
+    };
+    glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, up)
+}
+
+/// The orthographic view of the box from `min` to `max` in the light's frame.
+fn box_view(light_from_world: Mat4, min: Vec3, max: Vec3) -> ShadowView {
     // The view looks down -z: the caster nearest to the light has the largest z.
     let projection =
         glam::camera::rh::proj::directx::orthographic(min.x, max.x, min.y, max.y, -max.z, -min.z);

@@ -2423,32 +2423,40 @@ mod post_fx_block_tests {
 }
 
 /// The sun's view of everything a camera can see between `range.0` and `range.1` meters from the
-/// eye: an orthographic box around that part of the camera's frustum, so the map spends its texels
-/// on what is on screen.
+/// eye: an orthographic box around the smallest sphere on the view's axis that holds that part of
+/// the view. The sphere's size comes from the range and the lens alone, so the map covers the same
+/// ground however the camera turns, and its texels lie still on the world while the camera moves.
 fn scene_shadow_view(
     sun: Vec3,
     eye: Vec3,
     clip_from_world: &Mat4,
     range: (f32, f32),
 ) -> crate::debug_draw::ShadowView {
-    let world_from_clip = clip_from_world.inverse();
-    let (from, to) = range;
-    let middle = world_from_clip * glam::Vec4::new(0.0, 0.0, 1.0, 1.0);
-    let forward = (middle.truncate() / middle.w - eye).normalize_or(Vec3::NEG_Z);
-    let mut corners = Vec::with_capacity(8);
-    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        // Reverse-Z puts the near plane at z = 1; the far plane is at infinity, so the corners of a
-        // slice are found along each ray instead of by unprojecting.
-        let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
-        let near = near.truncate() / near.w;
-        let ray = (near - eye).normalize_or(Vec3::NEG_Z);
-        // A cascade is chosen by distance from the eye, so the box has to hold every point of
-        // the view that far away. The nearest of them are `from` along the corner rays; the
-        // farthest are `to` straight ahead, which is further along a corner ray than `to`.
-        corners.push(eye + ray * from.max(0.0));
-        corners.push(eye + ray * (to / ray.dot(forward).max(1e-3)));
-    }
-    crate::debug_draw::shadow_view(sun, corners.into_iter())
+    let (from, to) = (range.0.max(0.0), range.1);
+    // The lens is read off the matrix's rows, which hold no position: a ray unprojected from a
+    // camera far from the world's origin is too coarse to give the same sphere twice. The last
+    // row is the view's axis, and the first two are as long as the view is narrow across and up.
+    // shortcut: the lens is taken as centred on its axis, which every camera's is; an off-centre
+    // projection needs the widest of its four corners instead.
+    let row = |i: usize| clip_from_world.row(i).truncate();
+    let forward = row(3).normalize_or(Vec3::NEG_Z);
+    // How far the view's widest rays, its corners, lean from its axis.
+    let cosine = (1.0 + row(0).length_squared().recip() + row(1).length_squared().recip())
+        .sqrt()
+        .recip()
+        .max(1e-3);
+    // A cascade is chosen by distance from the eye, so what it has to hold is the view between
+    // two spheres around the eye, and the points of that farthest from any point of the axis are
+    // on the corner rays, `from` and `to` along them. A wide view is held by the sphere through
+    // its four far corners; a narrow one needs a larger sphere, further out, that passes through
+    // the near corners as well.
+    let (along, radius) = if 2.0 * to * cosine * cosine <= from + to {
+        (to * cosine, to * (1.0 - cosine * cosine).sqrt())
+    } else {
+        let along = (from + to) / (2.0 * cosine);
+        (along, (along * along - from * to).sqrt())
+    };
+    crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius)
 }
 
 /// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
@@ -7054,6 +7062,151 @@ mod fit_tests {
                     }
                 }
                 from = to;
+            }
+        }
+    }
+
+    /// A camera at `eye` turned by `turn`, 60 degrees tall and square.
+    fn camera(eye: Vec3, turn: glam::Quat) -> Mat4 {
+        let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            f32::to_radians(60.0),
+            1.0,
+            0.1,
+        );
+        projection * Mat4::from_rotation_translation(turn, eye).inverse()
+    }
+
+    /// The four cascades of a 40 m range for that camera.
+    fn cascades(sun: Vec3, eye: Vec3, turn: glam::Quat) -> Vec<crate::debug_draw::ShadowView> {
+        let clip = camera(eye, turn);
+        let mut from = 0.0;
+        let fit = |to: f32| {
+            let fit = scene_shadow_view(sun, eye, &clip, (from, to));
+            from = to;
+            fit
+        };
+        cascade_splits(40.0).into_iter().map(fit).collect()
+    }
+
+    /// Where `p` falls in the map `fit` draws, in texels.
+    fn texel_of(fit: &crate::debug_draw::ShadowView, p: Vec3) -> glam::Vec2 {
+        let q = fit.shadow_from_world * p.extend(1.0);
+        glam::Vec2::new(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5)
+            * crate::debug_draw::SHADOW_MAP_SIZE as f32
+    }
+
+    #[test]
+    fn the_cascades_cover_the_shadow_distance_with_no_gap_and_no_overlap() {
+        let reach = 40.0;
+        let splits = cascade_splits(reach);
+        // Each cascade starts where the one before it ends, the first at the eye, and the last ends
+        // where the shadows do: every distance in the range belongs to exactly one of them.
+        assert!(splits[0] > 0.0 && splits.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(splits[SHADOW_CASCADES - 1], reach);
+        let eye = Vec3::new(0.0, 1.0, 5.0);
+        // A sun from the side, and one shining along the view's axis into a camera rolled an
+        // eighth of a turn: the far corners of the view then lie straight along the map's own
+        // axes, where a map has no room to spare.
+        for (sun, turn) in [
+            (Vec3::new(0.3, -0.8, -0.5).normalize(), glam::Quat::IDENTITY),
+            (
+                Vec3::NEG_Z,
+                glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_4),
+            ),
+        ] {
+            let world_from_clip = camera(eye, turn).inverse();
+            let fits = cascades(sun, eye, turn);
+            for (x, y) in [(0.0, 0.0), (0.99, 0.99), (-0.99, 0.99), (0.3, -0.99)] {
+                let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
+                let ray = (near.truncate() / near.w - eye).normalize();
+                for step in 0..=400 {
+                    let distance = reach * step as f32 / 400.0;
+                    // The one the shader picks: the first whose split the distance does not pass.
+                    let index = splits.iter().position(|&to| distance <= to).unwrap();
+                    let q = fits[index].shadow_from_world * (eye + ray * distance).extend(1.0);
+                    let (u, v) = (q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+                    assert!(
+                        (0.0..1.0).contains(&u)
+                            && (0.0..1.0).contains(&v)
+                            && (0.0..=1.0).contains(&q.z),
+                        "sun {sun}: {distance} m along ({x}, {y}) is outside cascade {index}: u \
+                         {u} v {v} z {}",
+                        q.z
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_the_camera_without_turning_it_leaves_every_cascade_its_split_and_its_size() {
+        // The splits are fractions of the range and take no camera at all; what a camera could
+        // still change is how much ground each cascade's map is stretched over.
+        let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
+        let turn = glam::Quat::from_rotation_y(0.4);
+        let before = cascades(sun, Vec3::new(0.0, 1.0, 5.0), turn);
+        for eye in [
+            Vec3::new(0.013, 1.0, 5.0),
+            Vec3::new(3.7, -0.2, 13.9),
+            Vec3::new(-250.0, 40.0, 1000.0),
+        ] {
+            let after = cascades(sun, eye, turn);
+            for (index, (a, b)) in before.iter().zip(&after).enumerate() {
+                assert!(
+                    (a.texel - b.texel).abs() <= a.texel * 1e-4,
+                    "cascade {index} at {eye}: a texel went from {} m to {}",
+                    a.texel,
+                    b.texel
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_keeps_its_place_in_a_texel_while_the_camera_moves_and_turns() {
+        // A shadow edge crawls when the texels slide under the casters: a caster is then drawn into
+        // other texels every frame. Wherever the camera goes and whichever way it faces, a point of
+        // the world has to stay at the same spot of a texel -- the map moves over it by whole
+        // texels only -- and a texel has to stay the same size.
+        let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
+        let eye = Vec3::new(0.0, 1.0, 5.0);
+        let before = cascades(sun, eye, glam::Quat::IDENTITY);
+        let points = [
+            Vec3::ZERO,
+            Vec3::new(1.37, 0.21, -2.9),
+            Vec3::new(-6.3, 2.0, -11.1),
+        ];
+        // Steps of a fraction of the first cascade's texel, a walk, and three turns.
+        let step = before[0].texel;
+        let mut cameras = vec![];
+        for i in 1..5 {
+            cameras.push((
+                eye + Vec3::new(0.3, 0.1, -0.2) * step * i as f32,
+                glam::Quat::IDENTITY,
+            ));
+        }
+        cameras.push((Vec3::new(3.7, -0.2, 13.9), glam::Quat::IDENTITY));
+        cameras.push((eye, glam::Quat::from_rotation_y(0.01)));
+        cameras.push((eye, glam::Quat::from_rotation_y(0.7)));
+        cameras.push((eye, glam::Quat::from_rotation_x(-0.5)));
+        for (eye, turn) in cameras {
+            let after = cascades(sun, eye, turn);
+            for (index, (a, b)) in before.iter().zip(&after).enumerate() {
+                assert!(
+                    (a.texel - b.texel).abs() <= a.texel * 1e-4,
+                    "cascade {index}, camera at {eye} turned {turn}: a texel went from {} m to {}",
+                    a.texel,
+                    b.texel
+                );
+                for p in points {
+                    let moved = texel_of(b, p) - texel_of(a, p);
+                    let slid = (moved - moved.round()).abs().max_element();
+                    assert!(
+                        slid < 0.02,
+                        "cascade {index}, camera at {eye} turned {turn}: {p} slid {slid} of a \
+                         texel"
+                    );
+                }
             }
         }
     }
