@@ -146,6 +146,8 @@ pub struct GpuCounters {
     pub visible_instances: u32,
     /// Clusters in the LOD cut and the frustum whose normal cone faces away from the eye.
     pub backfacing_clusters: u32,
+    /// Transparent triangles not drawn because their depth slice was full.
+    pub dropped_transparent_triangles: u32,
 }
 
 /// A material texture field that names no texture.
@@ -1920,7 +1922,7 @@ impl Pipelines {
                 v,
                 shaders::sort_transparent,
                 "sort_slice",
-                &[WRITE, READ],
+                &[WRITE, READ, READ, WRITE],
             )?,
             resolve: compute(
                 device,
@@ -4774,6 +4776,7 @@ impl Gpu {
             tested_clusters: c[16],
             visible_instances: c[18],
             backfacing_clusters: c[21],
+            dropped_transparent_triangles: c[22],
         }
     }
 
@@ -5050,10 +5053,11 @@ impl Gpu {
         let buckets = u64::from(TRANSPARENT_BUCKETS);
         let transparent = g.create_buffer(
             "transparent",
-            // Twice the entries: the second half holds each entry's depth, so a slice can be put in
-            // order without a binding the gather's stage does not have.
+            // Three times the entries: the second region holds each entry's depth, so a slice can
+            // be put in order without a binding the gather's stage does not have, and the third
+            // the entries in order, which is the one the forward pass draws from.
             BufferDesc {
-                size: 8 * buckets * u64::from(TRANSPARENT_CAPACITY),
+                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -5893,14 +5897,19 @@ impl Gpu {
                 gather(g, "transparent_gather_2", p.transparent_second, 48);
             }
             // The slices hold their entries in the order the atomics landed, so put each one in
-            // depth order before anything blends it: one workgroup per slice.
+            // depth order before anything blends it: one workgroup per slice. Equal depths are
+            // ordered by what `visible` says each entry is, and the counters take what a full
+            // slice dropped.
             g.add_pass("transparent_sort", PassKind::Compute)
                 .buffer(transparent, Access::StorageWrite(CS))
                 .buffer(transparent_args, Access::StorageRead(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(counters, Access::StorageWrite(CS))
                 .record({
                     let binder = binder.clone();
                     move |ctx| {
-                        let res = buffers(ctx, &[transparent, transparent_args]);
+                        let ids = [transparent, transparent_args, visible, counters];
+                        let res = buffers(ctx, &ids);
                         ctx.push(Command::SetComputePipeline(p.sort_transparent.1));
                         binder.bind(ctx, p.sort_transparent.0, &res)?;
                         ctx.push(Command::Dispatch {

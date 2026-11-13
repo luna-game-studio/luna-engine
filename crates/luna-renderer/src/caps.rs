@@ -66,7 +66,9 @@ pub(crate) fn register(
                  cluster test through the BVH traversal; `occluded_instances` / `_nodes` / \
                  `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
                  closer geometry; `backfacing_clusters` were in the LOD cut and the frustum but \
-                 faced away from the eye; `dropped_*` exceeded the per-frame budgets. \
+                 faced away from the eye; `dropped_*` exceeded the per-frame budgets, and \
+                 `dropped_transparent_triangles` were not blended because their depth slice was \
+                 full. \
                  `uploaded_instances` were written to the GPU this frame (only changed ones), \
                  `scanned_instances` the instance entities the CPU looked at (only changed ones), \
                  `commands` is the frame's recorded command count. `bindless` tells whether \

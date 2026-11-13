@@ -222,6 +222,10 @@ fn stats(app: &mut App) -> serde_json::Value {
         ("occluded_nodes", c.occluded_nodes),
         ("occluded_instances", c.occluded_instances),
         ("backfacing_clusters", c.backfacing_clusters),
+        (
+            "dropped_transparent_triangles",
+            c.dropped_transparent_triangles,
+        ),
     ] {
         stats[key] = json!(n);
     }
@@ -7608,7 +7612,7 @@ fn far_transparency_blends_in_the_right_order() {
         // reverse-Z depth alone put everything past 12.8 m in one unordered slice, so the two
         // blended in whichever order the gather's atomics produced. Four runs: the answer has to be
         // the same every time as well as right.
-        let mut readings = vec![];
+        let mut frames = vec![];
         for _ in 0..4 {
             let app = new_app(backend, SIZE).unwrap();
             let mut app = scene_in(
@@ -7643,8 +7647,9 @@ fn far_transparency_blends_in_the_right_order() {
             });
             app.update();
             app.update();
-            readings.push(center(&frame(&mut app)));
+            frames.push(frame(&mut app));
         }
+        let readings: Vec<_> = frames.iter().map(center).collect();
         println!("{backend:?}: far pair {readings:?}");
         // The glass is drawn by the forward pass, which draws nothing on Vulkan (#292).
         if backend == Backend::Vulkan {
@@ -7660,9 +7665,11 @@ fn far_transparency_blends_in_the_right_order() {
                 "{backend:?}: the nearer blue glass has the last word, {r:?}"
             );
         }
+        // Every pixel, not the middle one: a ball this far away is a few pixels of silhouette, where
+        // its near and far faces overlap, and that is where an order that changes shows.
         assert!(
-            readings.windows(2).all(|w| w[0] == w[1]),
-            "{backend:?}: the same scene draws the same twice, {readings:?}"
+            frames.windows(2).all(|w| w[0].rgba == w[1].rgba),
+            "{backend:?}: the same scene draws the same frame twice, {readings:?}"
         );
     }
 }
@@ -7678,7 +7685,7 @@ fn transparency_in_one_slice_still_blends_in_order() {
         // Two see-through balls a centimetre apart, twenty metres out: the slice covers about 1.4 m
         // there, so both land in the same one and only the per-slice sort can order them. Four
         // renders: the answer must be right and the same every time.
-        let mut readings = vec![];
+        let mut frames = vec![];
         for _ in 0..4 {
             let app = new_app(backend, SIZE).unwrap();
             let mut app = scene_in(
@@ -7712,8 +7719,9 @@ fn transparency_in_one_slice_still_blends_in_order() {
             });
             app.update();
             app.update();
-            readings.push(center(&frame(&mut app)));
+            frames.push(frame(&mut app));
         }
+        let readings: Vec<_> = frames.iter().map(center).collect();
         println!("{backend:?}: one slice {readings:?}");
         // The glass is darker than the sky as well as bluer: "blue is brighter than red" alone is
         // true of the sky, so it would pass with nothing drawn at all. Both halves are needed.
@@ -7724,9 +7732,46 @@ fn transparency_in_one_slice_still_blends_in_order() {
             );
         }
         assert!(
-            readings.windows(2).all(|w| w[0] == w[1]),
-            "{backend:?}: the same scene draws the same twice, {readings:?}"
+            frames.windows(2).all(|w| w[0].rgba == w[1].rgba),
+            "{backend:?}: the same scene draws the same frame twice, {readings:?}"
         );
+    }
+}
+
+#[test]
+fn render_stats_count_the_transparent_triangles_a_full_slice_drops() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A see-through ball twenty-four metres out, drawn at full detail: thousands of triangles
+        // in the one or two slices that cover it, and a slice holds 1024. What does not fit is not
+        // drawn, so the count has to say so. The same ball up close at its usual detail fits.
+        let dropped = |z: f32, threshold: f32| -> Option<u64> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.2, 0.4, 0.9, 0.5],
+                    ..Material::default()
+                },
+                Transform::from_translation([0.0, 0.0, z]),
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.lod_threshold_px = threshold);
+            app.update();
+            app.update();
+            let count = stats(&mut app)["dropped_transparent_triangles"].as_u64();
+            Some(count.expect("render.stats counts the transparent triangles dropped"))
+        };
+        let (Some(far), Some(near)) = (dropped(-20.0, 0.01), dropped(0.0, 1.0)) else {
+            continue;
+        };
+        println!("{backend:?}: {far} transparent triangles dropped far away, {near} up close");
+        assert!(
+            far > 0,
+            "{backend:?}: a slice past its capacity reports what it dropped"
+        );
+        assert_eq!(near, 0, "{backend:?}: a slice with room drops nothing");
     }
 }
 

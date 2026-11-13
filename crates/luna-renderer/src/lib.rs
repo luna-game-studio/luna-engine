@@ -796,6 +796,7 @@ impl Renderer {
             "occluded_nodes": count(|c| c.occluded_nodes),
             "occluded_instances": count(|c| c.occluded_instances),
             "backfacing_clusters": count(|c| c.backfacing_clusters),
+            "dropped_transparent_triangles": count(|c| c.dropped_transparent_triangles),
             "lights": s.lights,
             "debug_lines": s.debug_lines,
             "debug_triangles": s.debug_triangles,
