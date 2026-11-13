@@ -5373,6 +5373,107 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
     }
 }
 
+/// The middle of a transmitting ball that lets next to nothing of the sky through, under `light`
+/// alone: no ambient and no shadows, so the pixel is what that one light does to one layer.
+fn transmitting_ball(
+    backend: Backend,
+    translucency: u32,
+    sun: [f32; 3],
+    light: impl FnOnce(&mut App),
+) -> Option<[u8; 4]> {
+    let material = Material {
+        base_color: [0.5, 0.5, 0.5, 0.999],
+        roughness: 0.8,
+        translucency,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        4.0,
+        sun,
+    );
+    light(&mut app);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+        fx.sky_ambient = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(center(&frame(&mut app)))
+}
+
+#[test]
+fn a_backlit_transmitting_surface_is_no_brighter_than_the_same_surface_lit_from_the_front() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // What comes through a surface is at most what fell on its far side, spread as the lit
+        // side spreads it; the lit side also has its highlight. So the same sun straight behind
+        // the surface cannot make it brighter than straight in front of it.
+        let (Some(backlit), Some(front)) = (
+            transmitting_ball(backend, 2, [0.0, 0.0, 1.0], |_| {}),
+            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], |_| {}),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: the sun behind the surface {backlit:?}, in front of it {front:?}");
+        assert!(
+            luminance(backlit) > 30,
+            "{backend:?}: the sun comes through, {backlit:?}"
+        );
+        assert!(
+            luminance(backlit) <= luminance(front) + 3,
+            "{backend:?}: more comes through than fell on it, {backlit:?} against {front:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lamp_behind_a_transmitting_surface_lights_its_near_side() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A green lamp two metres behind the ball and a sun that gives off nothing: the side
+        // facing the eye faces away from the lamp, so only what comes through the surface can
+        // light it.
+        let lamp = |app: &mut App| {
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            app.registry.spawn((
+                PointLight {
+                    color: [0.1, 0.9, 0.1],
+                    intensity: 24.0,
+                    range: 8.0,
+                },
+                Transform::from_translation([0.0, 0.0, -2.0]),
+            ));
+        };
+        let (Some(lit), Some(through)) = (
+            transmitting_ball(backend, 1, [0.0, 0.0, -1.0], lamp),
+            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], lamp),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: a lamp behind a lit surface {lit:?}, behind a transmitting one {through:?}"
+        );
+        assert!(
+            through[1] > lit[1] + 20,
+            "{backend:?}: the lamp does not come through, {through:?} against {lit:?}"
+        );
+    }
+}
+
 #[test]
 fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
     let _gpu = one_at_a_time();

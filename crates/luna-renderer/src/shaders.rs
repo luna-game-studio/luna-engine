@@ -1320,6 +1320,12 @@ fn over_the_bent_scene(shaded: vec4f, n: vec3f, pixel: vec2f, distortion: f32) -
     return vec4f(mix(textureLoad(behind, at, 0).rgb, shaded.rgb, shaded.a), 1.0);
 }
 
+// What a transmitting surface shows of a light on its far side: the light that fell there, spread
+// as the lit side spreads it. `n` is the side the eye is on, so the far side faces `-n`.
+fn transmitted(n: vec3f, towards: vec3f, radiance: vec3f, albedo: vec3f) -> vec3f {
+    return albedo / PI * radiance * max(dot(-n, towards), 0.0);
+}
+
 @fragment
 fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // The base-colour image, rgb and alpha together: a see-through surface with art on it varies
@@ -1392,12 +1398,12 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     }
     // A transmitting surface shows the light that reached its far side, which no amount of shading
     // on the side facing the eye would put there: the sun through a leaf, a shaded lamp through its
-    // paper. `n` is the side the eye is on, so the far side faces `-n`: it is lit when the sun is
-    // behind the surface, and it is the side whose shadow counts.
+    // paper. The far side is lit when the sun is behind the surface, and it is the side whose
+    // shadow counts.
     if in.unlit == 2u && view.sun_direction.w > 0.0 {
         let to_sun = -normalize(view.sun_direction.xyz);
-        let through = max(dot(-n, to_sun), 0.0);
-        color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, -n);
+        color += transmitted(n, to_sun, view.sun_colour.rgb, base.rgb)
+            * light_visibility(in.world, -n);
     }
     // Every other light, by the rule the lighting pass shades it by: a lamp in front of a window
     // should show through it, and a second directional light lights glass as it lights a wall.
@@ -1416,6 +1422,9 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
             radiance = arriving.radiance;
         }
         color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y);
+        if in.unlit == 2u {
+            color += transmitted(n, towards, radiance, base.rgb);
+        }
     }
     return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
 }
