@@ -4575,14 +4575,14 @@ fn a_pair_carries_its_shadow_however_many_cascades_the_range_is_split_into() {
 }
 
 #[test]
-fn the_brightest_directional_light_that_casts_a_shadow_is_the_one_whose_shadow_is_drawn() {
+fn the_brightest_directional_light_is_the_sun_and_no_other_casts_in_its_place() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The pair again, under two suns. One travels along the line from the near ball to the
         // far one, so its shadow of the near ball lands on the far one; the other comes from the
         // other side, where the shadows it casts land on nothing in view. Which of them is the
         // sun decides whether the far ball is shadowed, and the order they were spawned in does
-        // not.
+        // not. A sun that casts none leaves the scene unshadowed: no dimmer light casts for it.
         struct Suns {
             /// Whether the light whose shadow reaches the far ball is spawned first.
             reaching_first: bool,
@@ -4655,14 +4655,14 @@ fn the_brightest_directional_light_that_casts_a_shadow_is_the_one_whose_shadow_i
                 false,
             ),
             (
-                "the dimmer of two, the only one that casts",
+                "the dimmer of two, which casts while the brighter casts none",
                 Suns {
                     reaching_first: true,
                     reaching: 2.0,
                     other: 3.0,
                     other_casts: false,
                 },
-                true,
+                false,
             ),
         ] {
             let (Some(open), Some(cast)) = (build(&suns, false), build(&suns, true)) else {

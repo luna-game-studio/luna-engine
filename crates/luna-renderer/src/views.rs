@@ -188,9 +188,10 @@ enum Kind {
 /// 0: it is the one light the cascades and the debug shadow map darken, and the one the sky, the
 /// fog and the lens flare follow.
 ///
-/// The sun is the brightest directional light that casts a shadow, or the brightest of them all
-/// when none casts one, and of two as bright the one with the lower entity id. The shadowing spot
-/// is chosen by the same rule among the spots that cast.
+/// The sun is the brightest directional light, whatever its shadow settings, and of two as bright
+/// the one with the lower entity id; its cascades are drawn only while it casts, and no other
+/// directional light casts in its place. The shadowing spot is the brightest of the spots that
+/// cast, by the same order.
 #[derive(Default)]
 pub(crate) struct Lights {
     gpu: Vec<LightGpu>,
@@ -243,29 +244,22 @@ impl Lights {
         }
     }
 
-    /// The light of one kind that casts the frame's shadow of that kind: the brightest that casts
-    /// one, the lower entity id of two as bright. With none casting, the brightest all the same,
-    /// which then casts nothing.
-    fn chosen(&self, kind: impl Fn(&LightGpu) -> bool) -> Option<u32> {
-        let rank = |i: &usize| {
-            let l = &self.gpu[*i];
-            (l.casts_shadows(), l.brightness(), self.owners[*i].0)
-        };
+    /// The brightest of the lights `which` takes, the lower entity id of two as bright. Of the
+    /// directional lights it is the sun, whatever its shadow settings.
+    fn chosen(&self, which: impl Fn(&LightGpu) -> bool) -> Option<u32> {
+        let rank = |i: &usize| (self.gpu[*i].brightness(), self.owners[*i].0);
         (0..self.gpu.len())
-            .filter(|&i| kind(&self.gpu[i]))
+            .filter(|&i| which(&self.gpu[i]))
             .max_by(|a, b| {
                 let (a, b) = (rank(a), rank(b));
-                (a.0.cmp(&b.0))
-                    .then(a.1.total_cmp(&b.1))
-                    .then(b.2.cmp(&a.2))
+                a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))
             })
             .map(|i| i as u32)
     }
 
-    /// The spot whose shadow map the frame draws, when a spot casts one.
+    /// The spot whose shadow map the frame draws: the brightest of those that cast one.
     pub fn shadowing_spot(&self) -> Option<u32> {
-        self.chosen(LightGpu::is_spot)
-            .filter(|&i| self.gpu[i as usize].casts_shadows())
+        self.chosen(|l| l.is_spot() && l.casts_shadows())
     }
 
     fn swap(&mut self, i: u32, j: u32) {
@@ -476,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sun_is_the_brightest_directional_light_that_casts_a_shadow() {
+    fn the_sun_is_the_brightest_directional_light_whether_or_not_it_casts_a_shadow() {
         let first = |l: &Lights| l.gpu()[0].position[0];
         // Whatever order they arrive in, and whichever was there first.
         for order in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
@@ -486,15 +480,15 @@ mod tests {
                 let (brightness, casts) = [(5.0, false), (2.0, true), (1.0, true)][i - 1];
                 l.set((e(i as u64), Kind::Sun), sun(i as f32, brightness, casts));
             }
-            assert_eq!(first(&l), 2.0, "{order:?}: the brightest that casts");
-            // One that stops casting gives its place to the next.
+            assert_eq!(first(&l), 1.0, "{order:?}: the brightest, which casts none");
+            // A sun made dimmer than another gives its place to the brighter.
+            l.set((e(1), Kind::Sun), sun(1.0, 0.5, false));
+            assert_eq!(first(&l), 2.0, "{order:?}: the brightest left");
+            // The sun that stops casting is the sun all the same.
             l.set((e(2), Kind::Sun), sun(2.0, 2.0, false));
-            assert_eq!(first(&l), 3.0, "{order:?}: the only one left casting");
-            // With none casting, the brightest of them all is still the sun the sky follows.
-            l.set((e(3), Kind::Sun), sun(3.0, 1.0, false));
-            assert_eq!(first(&l), 1.0, "{order:?}: none casts");
+            assert_eq!(first(&l), 2.0, "{order:?}: casting chooses nothing");
             // A light made brighter than the sun takes its place.
-            l.set((e(3), Kind::Sun), sun(3.0, 8.0, false));
+            l.set((e(3), Kind::Sun), sun(3.0, 8.0, true));
             assert_eq!(first(&l), 3.0, "{order:?}: the brightest");
             for (i, &(owner, kind)) in l.owners.iter().enumerate() {
                 assert_eq!(l.index[&(owner, kind)], i as u32);

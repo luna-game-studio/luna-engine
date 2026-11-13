@@ -1659,13 +1659,65 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
     assert_eq!(prefilters(&mut app), 1, "another light became the sun");
     app.update();
     assert_eq!(prefilters(&mut app), 0);
-    // The light that casts a shadow is the sun before a brighter one that casts none.
+    // Whether the sun casts a shadow chooses nothing: it stays the sun when it stops.
     app.registry
         .get_mut::<DirectionalLight>(second)
         .unwrap()
         .cast_shadows = false;
     app.update();
-    assert_eq!(prefilters(&mut app), 1, "the first light is the sun again");
+    assert_eq!(
+        prefilters(&mut app),
+        0,
+        "the brighter light is still the sun"
+    );
+}
+
+#[test]
+fn a_bright_sun_that_casts_none_stays_the_sun_and_no_dimmer_light_casts_in_its_place() {
+    let mut app = scene();
+    let bright = sun(&mut app);
+    *app.registry.get_mut::<DirectionalLight>(bright).unwrap() = DirectionalLight {
+        illuminance: 9.0,
+        cast_shadows: false,
+        ..DirectionalLight::default()
+    };
+    *app.registry.get_mut::<Transform>(bright).unwrap() =
+        Transform::looking_along([0.0, -1.0, -1.0]);
+    app.update();
+    app.update();
+    // A dimmer light from elsewhere that casts. The sky is made around the sun's direction, so
+    // a frame that does not make it again kept the bright one as its sun.
+    app.registry.spawn((
+        Transform::looking_along([1.0, -1.0, 0.0]),
+        DirectionalLight {
+            illuminance: 1.0,
+            ..DirectionalLight::default()
+        },
+    ));
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(
+        !passes.iter().any(|p| p == "sky_prefilter"),
+        "the sky's sun is still the bright one: {passes:?}"
+    );
+    assert!(
+        !passes.iter().any(|p| p.starts_with("scene_shadow")),
+        "no cascade is drawn: {passes:?}"
+    );
+    assert_eq!(
+        cascade_map_sizes(&mut app),
+        [0u64; 0],
+        "no cascade map is held"
+    );
+    // Made dimmer than the other, the sun is the other one, which casts.
+    app.registry
+        .get_mut::<DirectionalLight>(bright)
+        .unwrap()
+        .illuminance = 0.5;
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.iter().any(|p| p == "sky_prefilter"), "{passes:?}");
+    assert!(passes.iter().any(|p| p == "scene_shadow"), "{passes:?}");
 }
 
 #[test]
