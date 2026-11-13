@@ -1999,6 +1999,8 @@ fn sphere_lit_from_the_side(
     // A sun that casts draws the scene's own cascades, and a frame with those reads them instead
     // of the overlay's map: an overlay caster casts its shadow only under a sun that casts none.
     each::<DirectionalLight>(&mut app, |l| l.cast_shadows = false);
+    // Nothing but the sun lights the ball, so its shadow takes all of the light away.
+    black_sky(&mut app);
     overlay(&mut app, |_, d| draw(d));
     app.update();
     stats(&mut app);
@@ -2043,7 +2045,7 @@ fn a_debug_wall_casting_a_shadow_darkens_the_sphere_behind_it_and_one_that_does_
             changed.is_some_and(|x| x > SIZE * 3 / 4),
             "{backend:?}: {changed:?}"
         );
-        // In the shadow only the ambient term is left.
+        // In the shadow no light is left.
         assert!(
             luminance(shadowed) * 4 < luminance(lit),
             "{backend:?} bindless {bindless}: {shadowed:?} against {lit:?}"
@@ -2945,6 +2947,24 @@ fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFxSettings)) {
     f(app.registry.get_mut::<PostFxSettings>(singleton).unwrap());
 }
 
+/// The scene's sky, put on an entity of its own the first time.
+fn set_sky(app: &mut App, f: impl FnOnce(&mut Sky)) {
+    let mut found = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &Sky)>()
+        .for_each(&mut app.registry, |(e, _)| found = Some(e));
+    let e = found.unwrap_or_else(|| app.registry.spawn((Sky::default(),)));
+    f(app.registry.get_mut::<Sky>(e).unwrap());
+}
+
+/// A black sky: no indirect light reaches any surface.
+fn black_sky(app: &mut App) {
+    set_sky(app, |s| {
+        s.zenith = [0.0; 3];
+        s.horizon = [0.0; 3];
+    });
+}
+
 /// A sphere lit from the front, three meters off, with `f` applied to its post-process block.
 fn post_fx_scene(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option<App> {
     let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
@@ -3046,13 +3066,13 @@ fn bloom_spreads_evenly_around_a_small_light_away_from_the_corner() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.sky_ambient = 0.0;
                 fx.bloom_intensity = intensity;
                 fx.bloom_threshold = 4.0;
                 fx.bloom_threshold_knee = 0.0;
                 fx.bloom_base_mix = 1.0;
                 fx.bloom_high_mix = 1.0;
             });
+            black_sky(&mut app);
             app.update();
             Some(app)
         };
@@ -3367,7 +3387,8 @@ fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
     }
 }
 
-/// A scene whose whole HDR image is `colour`, drawn with `f` applied to its post-process block.
+/// A scene whose whole HDR image is `colour`, drawn at exposure 0 with `f` applied to its
+/// post-process block.
 fn flat_frame(
     backend: Backend,
     colour: [f32; 3],
@@ -3390,7 +3411,10 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &flat,
         &[Binding::Target(FrameTarget::Hdr)],
     );
-    set_fx(&mut app, f);
+    set_fx(&mut app, |fx| {
+        fx.exposure = 0.0;
+        f(fx);
+    });
     app.update();
     Some(frame(&mut app))
 }
@@ -3784,37 +3808,50 @@ fn fog_fills_the_distance_with_its_colour() {
 }
 
 #[test]
-fn the_sky_brightens_around_the_sun() {
+fn the_suns_disc_is_drawn_in_the_sky_and_lights_nothing() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A sun to the left of the view, so its glow and the far side are both on screen.
-        let light = [0.8, -0.2, 1.0];
-        let Some(mut off) = scene(backend, 3.0, light) else {
+        // A sun to the left of the view, so its disc and the ball are both on screen. The disc is
+        // the sun's own light, which reaches the ball as a light: the sky the ball takes its
+        // indirect light from has no disc in it, so the ball is the same with one and without.
+        let light = Vec3::new(0.8, -0.2, 1.0);
+        let shoot = |disc: f32| {
+            let mut app = scene(backend, 3.0, light.to_array())?;
+            set_sky(&mut app, |s| s.sun_disc = disc);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(without), Some(with)) = (shoot(0.0), shoot(0.08)) else {
             continue;
         };
-        let Some(mut on) = scene(backend, 3.0, light) else {
-            continue;
-        };
-        set_fx(&mut on, |fx| fx.sky_sun = 1.5);
-        on.update();
-        let (without, with) = (frame(&mut off), frame(&mut on));
-        let left = (4, SIZE / 2);
-        let right = (SIZE - 5, SIZE / 2);
-        let (l0, l1) = (without.pixel(left.0, left.1), with.pixel(left.0, left.1));
-        let (r0, r1) = (
-            without.pixel(right.0, right.1),
-            with.pixel(right.0, right.1),
+        // Where the sun is on screen: the camera looks down -Z with a square frame.
+        let to_sun = -light.normalize();
+        let scale = (FOV / 2.0).tan() * -to_sun.z;
+        let (x, y) = (
+            ((to_sun.x / scale + 1.0) / 2.0 * SIZE as f32) as u32,
+            ((1.0 - to_sun.y / scale) / 2.0 * SIZE as f32) as u32,
         );
-        println!("{backend:?}: left {l0:?} -> {l1:?}, right {r0:?} -> {r1:?}");
-        assert_eq!(l0, r0, "{backend:?}: without the term both sides match");
-        let (near, far) = (luminance(l1) - luminance(l0), luminance(r1) - luminance(r0));
+        let (sky, sun) = (without.pixel(x, y), with.pixel(x, y));
+        println!("{backend:?}: at the sun ({x}, {y}) the sky is {sky:?}, with a disc {sun:?}");
         assert!(
-            near > 20,
-            "{backend:?}: the sky glows towards the sun: {l0:?} -> {l1:?}"
+            sky[2] > sky[0] + 20,
+            "{backend:?}: without a disc the sky there is blue, {sky:?}"
         );
         assert!(
-            near > far + 20,
-            "{backend:?}: and much more than away from it: {near} vs {far}"
+            sun[..3].iter().all(|&c| c >= 250),
+            "{backend:?}: the disc is the brightest thing in the frame, {sun:?}"
+        );
+        assert_eq!(
+            center(&with),
+            center(&without),
+            "{backend:?}: the disc lights nothing"
+        );
+        let far = (SIZE - 5, SIZE / 2);
+        assert_eq!(
+            with.pixel(far.0, far.1),
+            without.pixel(far.0, far.1),
+            "{backend:?}: and the sky away from it is the same"
         );
     }
 }
@@ -3855,7 +3892,7 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
     }
 }
 
-/// A scene whose whole HDR image is the grey `level`, adapting to it.
+/// A scene whose whole HDR image is the grey `level`, adapting to it from an artist's exposure of 0.
 fn grey_frame_adapting(backend: Backend, level: f32, speed: f32) -> Option<App> {
     let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
     let grey = format!(
@@ -3874,6 +3911,7 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
+        fx.exposure = 0.0;
         fx.auto_exposure = 1.0;
         fx.adapt_to_bright = speed;
         fx.adapt_to_dark = speed;
@@ -3950,7 +3988,10 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
             app.update();
         }
         let s = stats(&mut app);
-        assert_eq!(s["exposure_ev"], json!(0.0), "{backend:?}: no adaptation");
+        assert_eq!(
+            s["exposure_ev"], s["post_fx"]["exposure"],
+            "{backend:?}: no adaptation"
+        );
         assert_eq!(s["post_fx"]["auto_exposure"], json!(0.0), "{backend:?}");
     }
 }
@@ -4067,6 +4108,9 @@ fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
                 [0.0, 0.0, -1.0],
             );
             set_fx(&mut app, |fx| fx.antialiasing = antialiasing);
+            // A bright sun under a black sky, so the ball's silhouette is a hard edge.
+            each::<DirectionalLight>(&mut app, |l| l.illuminance = 8.0);
+            black_sky(&mut app);
             app.update();
             Some(app)
         };
@@ -4179,7 +4223,7 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
         // A mirror ball in focus: depth of field has nothing to blur on it, so what it shows is
         // what the passes before it made, reflections included. Without indirect light it
         // reflects no environment.
-        let build = |sky_ambient: f32, blur: f32| -> Option<App> {
+        let build = |lit: bool, blur: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
                 base_color: [0.9, 0.9, 0.9, 1.0],
@@ -4197,18 +4241,20 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
             );
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
-                fx.sky_ambient = sky_ambient;
                 fx.reflection_roughness = 0.4;
                 fx.dof_focus = 3.0;
                 fx.dof_range = 4.0;
                 fx.dof_blur = blur;
             });
+            if !lit {
+                black_sky(&mut app);
+            }
             app.update();
             app.update();
             Some(app)
         };
         let (Some(mut plain), Some(mut reflecting), Some(mut focused)) =
-            (build(0.0, 6.0), build(0.06, 0.0), build(0.06, 6.0))
+            (build(false, 6.0), build(true, 0.0), build(true, 6.0))
         else {
             continue;
         };
@@ -5871,7 +5917,7 @@ fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // A white ball and no direct light: what is left is the indirect term alone.
-        let build = |sky_ambient: f32| -> Option<App> {
+        let build = |lit: bool| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
                 base_color: [0.9, 0.9, 0.9, 1.0],
@@ -5896,16 +5942,18 @@ fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
                     .unwrap()
                     .illuminance = 0.0;
             }
-            set_fx(&mut app, |fx| {
-                fx.sky_ambient = sky_ambient;
-                fx.bloom_intensity = 0.0;
-            });
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            if !lit {
+                black_sky(&mut app);
+            }
             app.update();
             app.update();
             Some(app)
         };
-        let Some(mut lit) = build(0.06) else { continue };
-        let Some(mut dark) = build(0.0) else { continue };
+        let Some(mut lit) = build(true) else { continue };
+        let Some(mut dark) = build(false) else {
+            continue;
+        };
         let (with, without) = (frame(&mut lit), frame(&mut dark));
         let (cx, cy) = pixel_of(0.5, 0.62);
         let (fx, fy) = pixel_of(0.5, 0.38);
@@ -5923,8 +5971,267 @@ fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
         // With indirect light off, only emissive is left: the ball goes black.
         assert!(
             luminance(without.pixel(cx, cy)) < 12,
-            "{backend:?}: sky_ambient 0 leaves no indirect light, {:?}",
+            "{backend:?}: a black sky leaves no indirect light, {:?}",
             without.pixel(cx, cy)
+        );
+    }
+}
+
+/// The white ball of `scene_in` with its sun turned down to nothing, so the sky lights it alone.
+fn ball_under_the_sky(backend: Backend, f: impl FnOnce(&mut App)) -> Option<App> {
+    let material = Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.8,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    f(&mut app);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+#[test]
+fn an_undersides_colour_does_not_follow_the_fog_colour_while_fog_is_off() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ground below a surface bounces the sky's light, whatever colour a fog would be.
+        let underside = |fog_color: [f32; 3]| {
+            let mut app = ball_under_the_sky(backend, |app| {
+                set_fx(app, |fx| fx.fog_color = fog_color);
+            })?;
+            let (x, y) = pixel_of(0.5, 0.38);
+            Some(frame(&mut app).pixel(x, y))
+        };
+        let (Some(red), Some(blue)) = (underside([1.0, 0.0, 0.0]), underside([0.0, 0.0, 1.0]))
+        else {
+            continue;
+        };
+        println!("{backend:?}: underside with a red fog colour {red:?}, with a blue one {blue:?}");
+        assert_eq!(red, blue, "{backend:?}: the fog colour tints the underside");
+    }
+}
+
+#[test]
+fn a_scene_sets_a_night_sky_and_an_overcast_one_and_the_ambient_follows() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ball takes the sky's light alone, so what the sky is drawn with is what it is lit by:
+        // a night sky darkens both, and an overcast one turns both grey.
+        let shoot = |f: fn(&mut Sky)| {
+            let mut app = ball_under_the_sky(backend, |app| set_sky(app, f))?;
+            let image = frame(&mut app);
+            Some((image.pixel(4, 4), center(&image)))
+        };
+        let (Some((day_sky, day_ball)), Some((night_sky, night_ball)), Some((grey_sky, grey_ball))) = (
+            shoot(|_| {}),
+            shoot(|s| {
+                s.zenith = [0.002, 0.003, 0.01];
+                s.horizon = [0.004, 0.005, 0.012];
+            }),
+            shoot(|s| s.cloud_coverage = 1.0),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: day sky {day_sky:?} ball {day_ball:?}, night sky {night_sky:?} ball \
+             {night_ball:?}, overcast sky {grey_sky:?} ball {grey_ball:?}"
+        );
+        assert!(
+            luminance(night_sky) * 4 < luminance(day_sky)
+                && luminance(night_ball) * 4 < luminance(day_ball),
+            "{backend:?}: a night sky darkens the sky and the ball"
+        );
+        let blueness = |p: [u8; 4]| p[2] as i32 - p[0] as i32;
+        assert!(
+            blueness(grey_sky) * 4 < blueness(day_sky),
+            "{backend:?}: an overcast sky is grey, {grey_sky:?} against {day_sky:?}"
+        );
+        assert!(
+            blueness(grey_ball) < blueness(day_ball) - 10,
+            "{backend:?}: and so is the light it gives, {grey_ball:?} against {day_ball:?}"
+        );
+    }
+}
+
+#[test]
+fn a_black_sky_darkens_hair_and_glass_as_it_darkens_a_wall() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A red ball, a ribbon of strands in front of its middle and a glass ball beside it, with
+        // the sun turned down to nothing: what lights each of them is the sky alone, so a black sky
+        // leaves all three black.
+        let shoot = |black: bool| {
+            let mut app = strand_scene(backend, Some(1.5))?;
+            each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
+            let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let glass = app.registry.spawn((Material {
+                base_color: [0.9, 0.9, 0.9, 0.7],
+                roughness: 0.8,
+                translucency: 1,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [1.8, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.4, 0.4, 0.4],
+                },
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(glass),
+                },
+            ));
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            if black {
+                black_sky(&mut app);
+            }
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            // The glass ball's middle is 0.6 of a unit right of the view's middle at 3 meters.
+            let glass_x = ((1.8 / 3.0 / (FOV / 2.0).tan() + 1.0) / 2.0 * SIZE as f32) as u32;
+            Some((
+                image.pixel(SIZE / 2 - 10, SIZE / 2),
+                center(&image),
+                image.pixel(glass_x, SIZE / 2),
+            ))
+        };
+        let (Some((wall, hair, glass)), Some((dark_wall, dark_hair, dark_glass))) =
+            (shoot(false), shoot(true))
+        else {
+            continue;
+        };
+        println!(
+            "{backend:?}: under the sky wall {wall:?} hair {hair:?} glass {glass:?}; under a \
+             black sky wall {dark_wall:?} hair {dark_hair:?} glass {dark_glass:?}"
+        );
+        for (name, lit, dark) in [
+            ("wall", wall, dark_wall),
+            ("hair", hair, dark_hair),
+            ("glass", glass, dark_glass),
+        ] {
+            assert!(
+                luminance(lit) > 30,
+                "{backend:?}: the sky lights the {name}, {lit:?}"
+            );
+            assert!(
+                luminance(dark) <= 3,
+                "{backend:?}: a black sky leaves the {name} black, {dark:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mirror_under_the_default_sky_shows_the_sky_as_drawn() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A chrome wall seen head on reflects the view rays back at the sky behind the camera,
+        // which is the same flat colour as the sky above the wall: the sky lights at the radiance
+        // it is drawn with, so the two read the same.
+        let chrome = Material {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 1.0,
+            roughness: 0.0,
+            ..Material::default()
+        };
+        let Some((mirror, sky)) = sunlit_wall(backend, chrome, |_| {}) else {
+            continue;
+        };
+        println!("{backend:?}: the mirror reads {mirror:?}, the sky {sky:?}");
+        for c in 0..3 {
+            assert!(
+                mirror[c].abs_diff(sky[c]) <= 2,
+                "{backend:?}: the mirror shows {mirror:?} where the sky is {sky:?}"
+            );
+        }
+    }
+}
+
+/// A wall of `material` filling the lower half of the frame, facing the camera, lit at 45 degrees
+/// from above by a sun of illuminance 3 under the scene's sky, everything else at its default: the
+/// wall in the middle of the lower half, and the sky in the middle of the upper half.
+fn sunlit_wall(
+    backend: Backend,
+    material: Material,
+    f: impl FnOnce(&mut App),
+) -> Option<([u8; 4], [u8; 4])> {
+    let mut app = new_app(backend, SIZE)?;
+    let material = app.registry.spawn((material,));
+    let vertex = |x: f32, y: f32| DynamicVertex {
+        position: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let vertices = [
+        vertex(-8.0, -8.0),
+        vertex(8.0, -8.0),
+        vertex(-8.0, 0.0),
+        vertex(8.0, 0.0),
+    ];
+    let wall = app.registry.spawn((DynamicMesh {
+        material: Some(material),
+    },));
+    set_dynamic_mesh(&mut app.registry, wall, &vertices, &[0, 1, 2, 1, 3, 2]);
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry.spawn((
+        Transform::looking_along([0.0, -1.0, -1.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
+    f(&mut app);
+    app.update();
+    app.update();
+    let image = frame(&mut app);
+    Some((
+        image.pixel(SIZE / 2, SIZE * 3 / 4),
+        image.pixel(SIZE / 2, SIZE / 4),
+    ))
+}
+
+#[test]
+fn the_default_exposure_keeps_a_sunlit_wall_under_the_default_sky_at_its_tuned_brightness() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let grey = Material {
+            base_color: [0.5, 0.5, 0.5, 1.0],
+            roughness: 0.5,
+            ..Material::default()
+        };
+        // The wall read [184, 184, 185] at exposure 0 while indirect light was 6% of the sky's
+        // radiance. The sky's light is blue, so the wall is bluer now; its brightness, the three
+        // channels' sum, is where it was.
+        let Some((wall, sky)) = sunlit_wall(backend, grey, |_| {}) else {
+            continue;
+        };
+        println!("{backend:?}: the wall reads {wall:?}, the sky above it {sky:?}");
+        assert!(
+            luminance(wall).abs_diff(184 + 184 + 185) <= 6,
+            "{backend:?}: the wall reads {wall:?}"
+        );
+        assert!(
+            wall[2] > wall[0],
+            "{backend:?}: and takes the sky's blue, {wall:?}"
         );
     }
 }
@@ -6077,7 +6384,6 @@ fn ball_and_slab(
     set_fx(&mut app, |fx| {
         fx.ambient_occlusion = strength;
         fx.ao_radius = radius;
-        fx.sky_ambient = 0.5;
     });
     app.update();
     app.update();
@@ -6447,6 +6753,8 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
                 fx.motion_blur_max = 40.0 / SIZE as f32;
                 fx.bloom_intensity = 0.0;
             });
+            // Under a black sky, so the ball's silhouette is a hard edge.
+            black_sky(&mut app);
             app.update();
             Some(app)
         };
@@ -7209,6 +7517,8 @@ fn a_temporal_scale_up_with_no_history_shows_its_one_frame_scaled_up() {
                 fx.antialiasing = antialiasing;
                 fx.bloom_intensity = 0.0;
             });
+            // Under a black sky, so the ball's silhouette is a hard edge.
+            black_sky(&mut app);
             set(&mut app, |s| s.render_scale = 0.5);
             app.update();
             let started = frame(&mut app);
@@ -7718,13 +8028,10 @@ fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
                 fx.reflections = 1.0;
                 fx.reflection_roughness = 0.9;
                 fx.reflection_temporal = temporal;
-                fx.sky_sun = 1.0;
                 fx.bloom_intensity = 0.0;
             });
-            set(&mut app, |s| {
-                s.atmosphere = true;
-                s.debug_view = DebugView::Reflections as u32;
-            });
+            set_sky(&mut app, |s| s.atmosphere = 1.0);
+            set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
             for _ in 0..150 {
                 app.update();
             }
@@ -8365,22 +8672,30 @@ fn a_mirror_facing_the_eye_reflects_what_is_behind_the_eye_and_not_itself() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // A red mirror: its rays come straight back past the eye, where nothing is on screen.
-        // Followed behind the eye, they would project back onto the wall and find it red.
-        let Some(mut app) = reflector(backend, FACING_WALL, [0.9, 0.05, 0.05, 1.0], |_| {}) else {
+        // Followed behind the eye, they would project back onto the wall and find it red. What
+        // it reflects is then what it reflects with screen-space reflections off: the sky, in the
+        // mirror's red.
+        let red = [0.9, 0.05, 0.05, 1.0];
+        let (Some(mut app), Some(mut sky)) = (
+            reflector(backend, FACING_WALL, red, |_| {}),
+            reflector(backend, FACING_WALL, red, |fx| fx.reflections = 0.0),
+        ) else {
             continue;
         };
-        let image = frame(&mut app);
+        let (image, sky) = (frame(&mut app), frame(&mut sky));
         let middle = (SIZE / 2 - 16..SIZE / 2 + 16)
             .flat_map(|y| (SIZE / 2 - 16..SIZE / 2 + 16).map(move |x| (x, y)));
-        let (mut red, mut lit) = (0, 0);
+        let (mut itself, mut lit) = (0, 0);
         for (x, y) in middle {
             let p = image.pixel(x, y);
             lit += (luminance(p) > 20) as u32;
-            red += (p[0] > 60 && p[0] / 2 > p[2]) as u32;
+            itself += (luminance(p).abs_diff(luminance(sky.pixel(x, y))) > 6) as u32;
         }
-        println!("{backend:?}: {lit} pixels reflect something, {red} of them the wall's own red");
+        println!(
+            "{backend:?}: {lit} pixels reflect something, {itself} of them other than the sky"
+        );
         assert!(lit > 500, "{backend:?}: the mirror reflects the sky, {lit}");
-        assert_eq!(red, 0, "{backend:?}: and never itself, {red} pixels");
+        assert_eq!(itself, 0, "{backend:?}: and never itself, {itself} pixels");
     }
 }
 
@@ -8502,7 +8817,7 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
         // no indirect light to reflect, has to come through the pane as the ball itself does: a
         // tenth of it. The frame is written without a tone curve and two stops down, so a pixel
         // decodes to the light it stands for.
-        let middle = |sky_ambient: f32, pane: bool| -> Option<f32> {
+        let middle = |lit: bool, pane: bool| -> Option<f32> {
             let mirror = Material {
                 base_color: [0.9, 0.9, 0.9, 1.0],
                 metallic: 1.0,
@@ -8534,12 +8849,14 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
             }
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
-                fx.sky_ambient = sky_ambient;
                 fx.reflection_roughness = 0.4;
                 fx.bloom_intensity = 0.0;
                 fx.tonemap = 2;
                 fx.exposure = -2.0;
             });
+            if !lit {
+                black_sky(&mut app);
+            }
             app.update();
             app.update();
             let image = frame(&mut app);
@@ -8557,10 +8874,10 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
             Some(light / 64.0)
         };
         let (Some(bare_off), Some(bare_on), Some(pane_off), Some(pane_on)) = (
-            middle(0.0, false),
-            middle(1.0, false),
-            middle(0.0, true),
-            middle(1.0, true),
+            middle(false, false),
+            middle(true, false),
+            middle(false, true),
+            middle(true, true),
         ) else {
             continue;
         };
@@ -8611,8 +8928,8 @@ fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Op
     ));
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.sky_ambient = 0.0;
     });
+    black_sky(&mut app);
     app.update();
     app.update();
     Some(app)
@@ -8699,8 +9016,8 @@ fn surfaces_in_different_slices_blend_back_to_front() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(app)
@@ -8880,8 +9197,8 @@ fn transmitting_ball(
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.sky_ambient = 0.0;
     });
+    black_sky(&mut app);
     app.update();
     app.update();
     Some(center(&frame(&mut app)))
@@ -9083,7 +9400,7 @@ fn a_lens_flare_is_ghosts_on_the_line_from_the_sun_through_the_middle_of_the_fra
 }
 
 #[test]
-fn an_atmosphere_makes_the_zenith_bluer_than_the_horizon() {
+fn an_atmosphere_changes_the_skys_colour_from_the_zenith_to_the_horizon() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The sky is drawn either as one colour or as light filtered through air. Air scatters the
@@ -9091,12 +9408,10 @@ fn an_atmosphere_makes_the_zenith_bluer_than_the_horizon() {
         // are equal in the first case and differ in the second -- which a single flat colour cannot
         // produce however it is tuned.
         let sky = |atmosphere: bool| {
-            let mut app = scene(backend, 4.0, [0.0, 0.3, 1.0])?;
-            set(&mut app, |s| s.atmosphere = atmosphere);
-            set_fx(&mut app, |fx| {
-                fx.sky_sun = 1.0;
-                fx.bloom_intensity = 0.0;
-            });
+            // The sun stands ahead of the camera and above the horizon, behind the ball.
+            let mut app = scene(backend, 4.0, [0.0, -0.3, 1.0])?;
+            set_sky(&mut app, |s| s.atmosphere = atmosphere as u32 as f32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -9113,14 +9428,67 @@ fn an_atmosphere_makes_the_zenith_bluer_than_the_horizon() {
         println!(
             "{backend:?}: flat sky blueness {flat_top} above and {flat_low} below, atmosphere {air_top} and {air_low}"
         );
-        // The flat sky is not uniform either: the sun's own glow is a function of direction, and it
-        // is in both readings. What the atmosphere adds is a *steeper* gradient between the zenith
-        // and the horizon, so the comparison is between the two spreads rather than against zero.
-        let flat_spread = flat_top - flat_low;
-        let air_spread = air_top - air_low;
+        // What the atmosphere adds is a *steeper* gradient between the zenith and the horizon, so
+        // the comparison is between the two spreads rather than against zero.
+        let flat_spread = (flat_top - flat_low).abs();
+        let air_spread = (air_top - air_low).abs();
         assert!(
             air_spread > flat_spread + 8,
             "{backend:?}: the atmosphere does not steepen the sky, {air_spread} against {flat_spread}"
+        );
+    }
+}
+
+#[test]
+fn a_low_sun_reddens_the_atmosphere_and_a_set_sun_darkens_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Only sky in view: a camera looking along -Z, the sun behind it at three heights. Its
+        // light crosses more air the lower it stands, losing blue first, and none of it arrives
+        // once it has set.
+        let sky = |towards_sun: [f32; 3]| {
+            let mut app = new_app(backend, SIZE)?;
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            let travel = (-Vec3::from_array(towards_sun)).to_array();
+            app.registry.spawn((
+                Transform::looking_along(travel),
+                DirectionalLight {
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
+            set_sky(&mut app, |s| s.atmosphere = 1.0);
+            app.update();
+            app.update();
+            // Just above the horizon in the middle of the frame.
+            Some(frame(&mut app).pixel(SIZE / 2, SIZE / 2 - 6))
+        };
+        let (Some(high), Some(low), Some(set)) = (
+            sky([0.0, 1.0, 0.3]),
+            sky([0.0, 0.04, 1.0]),
+            sky([0.0, -0.3, 1.0]),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the sky with a high sun {high:?}, a low one {low:?}, a set one {set:?}"
+        );
+        let redness = |p: [u8; 4]| p[0] as i32 - p[2] as i32;
+        assert!(
+            redness(low) > redness(high) + 20,
+            "{backend:?}: a low sun reddens the sky, {low:?} against {high:?}"
+        );
+        assert!(
+            luminance(set) * 3 < luminance(high) * 2,
+            "{backend:?}: a set sun darkens it by more than a third, {set:?} against {high:?}"
         );
     }
 }
@@ -9151,6 +9519,8 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
             });
+            // Under a black sky, so the ball's silhouette is a hard edge.
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -9480,8 +9850,8 @@ fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -9670,7 +10040,6 @@ fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
                 fx.bloom_intensity = 0.0;
-                fx.sky_sun = 0.0;
             });
             // The reflection buffer itself, so the sky behind the ball is not in the reading.
             set(&mut app, |s| s.debug_view = 6);
@@ -9712,8 +10081,9 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The reflection buffer itself, so the sky behind the ball is not part of the reading. The
-        // sun term stays small on purpose: above the clip point the tonemap maps every bright value
-        // to the same white, and a peak that has clipped cannot show that a spot was spread out.
+        // atmosphere's glow around the sun is the spot, and the ball is dark on purpose: above the
+        // clip point the tonemap maps every bright value to the same white, and a peak that has
+        // clipped cannot show that a spot was spread out.
         let peak = |roughness: f32| {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -9736,9 +10106,9 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
                 // Above its 0.3 default the pass does nothing at all, so a comparison at roughness
                 // 1 would measure a reflection against no reflection.
                 fx.reflection_roughness = 1.0;
-                fx.sky_sun = 0.35;
                 fx.bloom_intensity = 0.0;
             });
+            set_sky(&mut app, |s| s.atmosphere = 1.0);
             set(&mut app, |s| s.debug_view = 6);
             app.update();
             app.update();
@@ -9787,11 +10157,11 @@ fn a_reflection_of_the_sky_blurs_a_little_more_with_every_bit_of_roughness() {
                 2.5,
                 [0.3, -0.5, -1.0],
             );
-            set(&mut app, |s| {
-                s.atmosphere = true;
-                s.clouds = true;
-                s.debug_view = DebugView::Reflections as u32;
+            set_sky(&mut app, |s| {
+                s.atmosphere = 1.0;
+                s.cloud_coverage = 0.4;
             });
+            set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
@@ -9886,11 +10256,10 @@ fn a_mirror_shows_the_sky_as_the_sky_is_with_or_without_screen_space_reflections
                     ..DirectionalLight::default()
                 },
             ));
-            set(&mut app, |s| s.atmosphere = true);
+            set_sky(&mut app, |s| s.atmosphere = 1.0);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = reflections;
-                fx.sky_ambient = 1.0;
                 // Shorter than the way to the camera, so no sample of the march lands behind it.
                 fx.reflection_distance = 2.0;
                 fx.tonemap = 2;
@@ -9984,7 +10353,6 @@ fn a_gold_balls_reflection_is_gold_and_a_chrome_balls_is_not() {
             );
             set_fx(&mut app, |fx| {
                 fx.reflections = reflections;
-                fx.sky_ambient = 1.0;
                 fx.tonemap = 2;
                 fx.bloom_intensity = 0.0;
             });
@@ -10069,9 +10437,10 @@ fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
                 blend: 0.01,
             },),
         );
+        // No tone curve and no exposure shift, so a pixel encodes the light it stands for.
         set_fx(&mut app, |fx| {
-            fx.sky_ambient = 1.0;
             fx.tonemap = 2;
+            fx.exposure = 0.0;
             fx.bloom_intensity = 0.0;
         });
         app.update();
@@ -10107,22 +10476,22 @@ fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
 fn indirect_light_follows_the_prefiltered_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The same scene twice, the sun term off and then on, with the sun overhead so the face
-        // the ball looks at is the one it lights. Direct light is identical between the runs, so
-        // the difference is the indirect term alone.
-        let lit = |sun: f32| {
+        // The same scene twice, under the default sky and under one with a brighter zenith, with
+        // the sun overhead so it does not light the face the ball looks at. Direct light is
+        // identical between the runs, so the difference is the indirect term alone.
+        let lit = |zenith: [f32; 3]| {
             let mut app = scene(backend, 4.0, [0.0, -1.0, 0.0])?;
-            set_fx(&mut app, |fx| fx.sky_sun = sun);
+            set_sky(&mut app, |s| s.zenith = zenith);
             app.update();
             app.update();
             let frame = frame(&mut app);
             Some(luminance(center(&frame)))
         };
-        let (flat, bright) = match (lit(0.0), lit(3.0)) {
+        let (flat, bright) = match (lit(Sky::default().zenith), lit([1.5, 1.5, 1.5])) {
             (Some(a), Some(b)) => (a, b),
             _ => continue,
         };
-        println!("{backend:?}: indirect under a flat sky {flat}, under a sunlit sky {bright}");
+        println!("{backend:?}: indirect under a flat sky {flat}, under a bright zenith {bright}");
         assert!(
             bright > flat + 2,
             "{backend:?}: the ball takes more indirect light from a brighter sky, {bright} against {flat}"
@@ -10135,24 +10504,26 @@ fn the_prefiltered_sky_follows_a_setting_changed_while_the_scene_runs() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The prefiltered sky is kept from frame to frame while nothing it is made of changes.
-        // The sun is overhead, so the ball's indirect light is the sky's glow around it: turning
-        // that glow up and down again in one running scene has to reach the ball both times.
+        // The sun is overhead, so the ball's middle takes only the sky's light: brightening the
+        // zenith and dimming it again in one running scene has to reach the ball both times.
         let Some(mut app) = scene(backend, 4.0, [0.0, -1.0, 0.0]) else {
             continue;
         };
-        let mut lit = |sun: f32| {
-            set_fx(&mut app, |fx| fx.sky_sun = sun);
+        let mut lit = |zenith: [f32; 3]| {
+            set_sky(&mut app, |s| s.zenith = zenith);
             app.update();
             app.update();
             luminance(center(&frame(&mut app)))
         };
-        let (flat, bright, flat_again) = (lit(0.0), lit(3.0), lit(0.0));
+        let default = Sky::default().zenith;
+        let (flat, bright, flat_again) = (lit(default), lit([1.5, 1.5, 1.5]), lit(default));
         println!(
-            "{backend:?}: indirect light {flat}, {bright} with the glow, {flat_again} without"
+            "{backend:?}: indirect light {flat}, {bright} with the bright zenith, {flat_again} \
+             without"
         );
         assert!(
             bright > flat + 2,
-            "{backend:?}: the glow reaches the ball, {bright} against {flat}"
+            "{backend:?}: the bright zenith reaches the ball, {bright} against {flat}"
         );
         assert_eq!(flat_again, flat, "{backend:?}: and leaves it again");
     }
@@ -10162,10 +10533,9 @@ fn the_prefiltered_sky_follows_a_setting_changed_while_the_scene_runs() {
 fn indirect_light_changes_smoothly_across_a_ball() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A ball with the sun straight behind it, so the side the camera sees has only the sky's
-        // indirect light, under an atmosphere, so the sky is bright towards the sun and dim away
-        // from it. The normals along the middle row turn from one side through the camera to the
-        // other, so the light they take changes all the way across -- and it has to change a little
+        // A ball lit by the sky alone, under a sky bright at the zenith and dim at the horizon.
+        // The normals along the middle column turn from the ground through the camera to the
+        // zenith, so the light they take changes all the way down -- and it has to change a little
         // at every pixel, not all at once where the normal passes from one side of a cube to the
         // next.
         let Some(app) = new_app(backend, WALL_SIZE) else {
@@ -10183,23 +10553,22 @@ fn indirect_light_changes_smoothly_across_a_ball() {
             4.0,
             [0.0, 0.0, 1.0],
         );
-        set(&mut app, |s| s.atmosphere = true);
-        set_shadow_strength(&mut app, 0.0);
-        set_fx(&mut app, |fx| {
-            fx.sky_ambient = 1.0;
-            // The glow around the sun, so the half of the sky behind the ball is much the brighter.
-            fx.sky_sun = 3.0;
-            fx.bloom_intensity = 0.0;
+        set_sky(&mut app, |s| {
+            s.zenith = [1.0, 1.0, 1.0];
+            s.horizon = [0.05, 0.05, 0.05];
         });
+        each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
+        set_shadow_strength(&mut app, 0.0);
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
         app.update();
         app.update();
         let frame = frame(&mut app);
         // The ball is 32 pixels in radius here, and the normal passes from the side of a cube that
         // faces the camera to the ones beside it 27 pixels from the middle: the walk covers both
         // places and stops short of the silhouette.
-        let row = WALL_SIZE / 2;
+        let column = WALL_SIZE / 2;
         let walk: Vec<u32> = (WALL_SIZE / 2 - 29..WALL_SIZE / 2 + 29)
-            .map(|x| luminance(frame.pixel(x, row)))
+            .map(|y| luminance(frame.pixel(column, y)))
             .collect();
         let range = walk.iter().max().unwrap() - walk.iter().min().unwrap();
         let (step, at) = walk
@@ -10209,7 +10578,7 @@ fn indirect_light_changes_smoothly_across_a_ball() {
             .max()
             .unwrap();
         println!(
-            "{backend:?}: the row spans {range}, its largest step is {step} at {at}: {walk:?}"
+            "{backend:?}: the column spans {range}, its largest step is {step} at {at}: {walk:?}"
         );
         assert!(
             range >= 24,
@@ -10233,7 +10602,7 @@ fn the_sky_view_shows_the_irradiance_the_lighting_reads_and_not_one_tone_a_face(
         let Some(mut app) = scene(backend, 4.0, [-1.0, 0.0, 0.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| fx.sky_sun = 2.0);
+        set_sky(&mut app, |s| s.atmosphere = 1.0);
         set(&mut app, |s| s.debug_view = DebugView::Sky as u32);
         app.update();
         app.update();
@@ -10263,14 +10632,13 @@ fn the_sky_view_shows_the_irradiance_the_lighting_reads_and_not_one_tone_a_face(
 fn the_prefiltered_sky_is_sharper_at_its_first_mip_than_at_its_last() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The sun is put in front of the camera, so the sky has a bright middle and dimmer edges.
-        // With the sun behind, the sky is one flat colour at every mip and the comparison is
-        // vacuous -- which is what earlier attempts measured without noticing. `sky_sun` also has
-        // to be set: at its 0 default the sun term is off altogether.
+        // The sun is put in front of the camera and the sky scatters it through an atmosphere, so
+        // the sky has a bright middle and dimmer edges. A flat sky is one colour at every mip and
+        // the comparison would be vacuous.
         let Some(mut app) = scene(backend, 4.0, [0.0, 0.0, 1.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| fx.sky_sun = 2.0);
+        set_sky(&mut app, |s| s.atmosphere = 1.0);
         set(&mut app, |s| s.debug_view = 9);
         app.update();
         app.update();
@@ -10395,8 +10763,8 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(app)
@@ -10455,8 +10823,8 @@ fn a_second_directional_light_lights_a_transparent_surface() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(center(&frame(&mut app)))
@@ -10733,8 +11101,8 @@ fn overlapping_see_through_surfaces_resolve_the_same_way_every_frame() {
         ));
         set_fx(&mut app, |fx| {
             fx.bloom_intensity = 0.0;
-            fx.sky_ambient = 0.0;
         });
+        black_sky(&mut app);
         app.update();
         app.update();
         let mut seen = vec![];
@@ -11577,8 +11945,8 @@ fn red_glass_before_a_white_wall(
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.sky_ambient = 0.0;
     });
+    black_sky(&mut app);
     app.update();
     app.update();
     Some(frame(&mut app))
@@ -11860,11 +12228,8 @@ fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
         // variation along it is the glow, which is smooth; a layer of noise gives it structure.
         let spread = |clouds: bool| -> Option<u32> {
             let mut app = scene(backend, 4.0, [0.5, -0.2, 1.0])?;
-            set(&mut app, |s| s.clouds = clouds);
-            set_fx(&mut app, |fx| {
-                fx.sky_sun = 0.0;
-                fx.bloom_intensity = 0.0;
-            });
+            set_sky(&mut app, |s| s.cloud_coverage = clouds as u32 as f32 * 0.4);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -11887,6 +12252,55 @@ fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
         assert!(
             full > plain + 20,
             "{backend:?}: the clouds give the sky no structure, {full} against {plain}"
+        );
+    }
+}
+
+#[test]
+fn clouds_drift_between_two_frames_a_second_apart_and_hold_still_without_a_wind() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The scene's clock moves one second between the two frames; the layer drifts with it at
+        // its speed, so the upper sky changes with a wind and is the same without one.
+        let changed = |speed: f32| -> Option<usize> {
+            let mut app = scene(backend, 4.0, [0.5, -0.2, 1.0])?;
+            set_sky(&mut app, |s| {
+                s.cloud_coverage = 0.4;
+                s.cloud_speed = speed;
+            });
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            let core = app.registry.singleton(luna_ecs::CORE);
+            let mut at = |elapsed: f64| {
+                let time = luna_ecs::Time {
+                    delta: 1.0,
+                    elapsed,
+                    frame: elapsed as u64,
+                };
+                app.registry.insert(core, (time,));
+                app.update();
+                app.update();
+                frame(&mut app)
+            };
+            let (before, after) = (at(10.0), at(11.0));
+            Some(
+                (0..SIZE)
+                    .filter(|&x| before.pixel(x, 4) != after.pixel(x, 4))
+                    .count(),
+            )
+        };
+        let (Some(still), Some(windy)) = (changed(0.0), changed(0.5)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: {still} pixels of the upper sky changed without a wind, {windy} with one"
+        );
+        assert_eq!(
+            still, 0,
+            "{backend:?}: without a wind the clouds hold still"
+        );
+        assert!(
+            windy > SIZE as usize / 4,
+            "{backend:?}: the clouds drift with the clock, {windy} pixels changed"
         );
     }
 }
@@ -11920,12 +12334,7 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
                 app.registry.insert(e, (Probe { color, blend: 1.0 },));
             }
             set_shadow_strength(&mut app, 0.0);
-            set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
-                // The indirect light at full strength, whichever source it comes from: at its
-                // default it is a few hundredths of the sun's and the probe would be lost in it.
-                fx.sky_ambient = 1.0;
-            });
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -11956,9 +12365,8 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
     }
 }
 
-/// A grey ball lit from behind, so the side the camera sees has only indirect light, at
-/// `sky_ambient`.
-fn ball_in_ambient_light(backend: Backend, sky_ambient: f32) -> Option<App> {
+/// A grey ball lit from behind, so the side the camera sees has only indirect light.
+fn ball_in_ambient_light(backend: Backend) -> Option<App> {
     let material = Material {
         base_color: [0.8, 0.8, 0.8, 1.0],
         roughness: 0.9,
@@ -11973,10 +12381,7 @@ fn ball_in_ambient_light(backend: Backend, sky_ambient: f32) -> Option<App> {
         [0.0, 0.0, 1.0],
     );
     set_shadow_strength(&mut app, 0.0);
-    set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
-        fx.sky_ambient = sky_ambient;
-    });
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
     Some(app)
 }
 
@@ -11997,7 +12402,7 @@ fn a_despawned_probe_stops_lighting_the_surface() {
     for backend in backends() {
         // A red probe and a green one around the same ball, despawned one at a time: the list
         // shrinks to one and then to none, and the ambient light has to follow both.
-        let Some(mut app) = ball_in_ambient_light(backend, 1.0) else {
+        let Some(mut app) = ball_in_ambient_light(backend) else {
             continue;
         };
         let bare = middle_after_two_frames(&mut app);
@@ -12020,36 +12425,6 @@ fn a_despawned_probe_stops_lighting_the_surface() {
         assert_eq!(
             none, bare,
             "{backend:?}: with the last probe gone the ball takes the sky's light again"
-        );
-    }
-}
-
-#[test]
-fn a_probe_gives_no_light_when_the_ambient_light_is_turned_off() {
-    let _gpu = one_at_a_time();
-    for backend in backends() {
-        // `sky_ambient` is the strength of the indirect light, whichever source it comes from: at 0
-        // a probe adds nothing, as the sky adds nothing.
-        let middle = |sky_ambient: f32, probe: bool| -> Option<[u8; 4]> {
-            let mut app = ball_in_ambient_light(backend, sky_ambient)?;
-            if probe {
-                spawn_probe(&mut app, [1.0, 0.0, 0.0, 1.0]);
-            }
-            Some(middle_after_two_frames(&mut app))
-        };
-        let (Some(dark), Some(off), Some(on)) =
-            (middle(0.0, false), middle(0.0, true), middle(1.0, true))
-        else {
-            continue;
-        };
-        println!("{backend:?}: no ambient {dark:?}, a probe at 0 {off:?}, a probe at 1 {on:?}");
-        assert_eq!(
-            off, dark,
-            "{backend:?}: a probe lights nothing while the ambient light is off"
-        );
-        assert!(
-            on[0].saturating_sub(dark[0]) > 40,
-            "{backend:?}: and lights the ball once it is on, {on:?} against {dark:?}"
         );
     }
 }
@@ -12298,10 +12673,10 @@ fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
                 // Well below the tonemap's clip point, so added light reads as added light.
                 fx.exposure = -4.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(app)
@@ -12512,8 +12887,8 @@ fn a_spot_with_no_inner_angle_falls_off_across_its_whole_cone() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             let image = frame(&mut app);
@@ -12740,8 +13115,8 @@ fn an_emissive_image_varies_what_a_surface_gives_off() {
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             Some(app)
@@ -13982,6 +14357,8 @@ fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
         // only found by the second raster pass -- and has to reach the spot's map all the same.
         app.registry
             .insert(hider, (Transform::from_translation([0.0, 0.0, 50.0]),));
+        // The spot is the only light, so its shadow leaves the ball dark.
+        black_sky(&mut app);
         app.update();
         let middle = luminance(center(&frame(&mut app)));
         println!("{backend:?}: the middle of the ball reads {middle} behind the revealed blocker");
@@ -14265,8 +14642,8 @@ fn far_transparency_blends_in_the_right_order() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             frames.push(frame(&mut app));
@@ -14329,8 +14706,8 @@ fn see_through_surfaces_a_centimetre_apart_far_away_blend_in_order() {
             ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.sky_ambient = 0.0;
             });
+            black_sky(&mut app);
             app.update();
             app.update();
             frames.push(frame(&mut app));
@@ -14447,8 +14824,8 @@ fn sheets_at_one_depth(backend: Backend, side: u32, z: impl Fn(u32) -> f32) -> O
     }
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.sky_ambient = 0.0;
     });
+    black_sky(&mut app);
     app.update();
     app.update();
     Some(app)
@@ -15095,7 +15472,7 @@ fn a_pixel_is_lit_by_the_lights_that_reach_it() {
         println!("{backend:?}: left {left} middle {mid} right {right}");
         // Pinned, not merely ordered: walking every light and walking only the ones that reach it
         // are the same shading, so these numbers must not move by one.
-        assert_eq!((left, mid, right), (599, 765, 610), "{backend:?}");
+        assert_eq!((left, mid, right), (610, 765, 542), "{backend:?}");
     }
 }
 

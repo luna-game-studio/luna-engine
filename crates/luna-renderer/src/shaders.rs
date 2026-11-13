@@ -38,6 +38,7 @@ struct View {
     eye: vec4f,
     // width, height, projection scale (pixels per unit at distance 1), LOD threshold in pixels
     viewport: vec4f,
+    // the sky's zenith colour, and how much of it the atmosphere scatters
     sky: vec4f,
     // instance slots, light count, debug view, visible cluster budget
     counts: vec4u,
@@ -78,8 +79,8 @@ struct View {
     // that light's colour with its illuminance folded in, xyz, then the share of its shadow
     // distance over which its shadow fades out
     sun_colour: vec4f,
-    // the sky the forward pass lights with: xyz its colour, w its strength
-    ambient: vec4f,
+    // the sky's horizon colour, then unused
+    horizon: vec4f,
     // in the view block of a shadow atlas tile, the light's range in metres, which the tile's
     // depth is a share of; 0 in every other view block
     tile_reach: f32,
@@ -87,12 +88,15 @@ struct View {
     // past these counts is left over from an earlier frame
     decal_count: u32,
     probe_count: u32,
-    // the sky's switches: bit 0 the atmosphere, bit 1 the cloud layer
-    sky_switches: u32,
+    // the angular radius of the sun's disc in radians, 0 for none
+    sun_disc: f32,
     // what a material image's gradients are multiplied by: the frame's size over the target's
     // where the temporal resolve scales the frame up, so the image is sampled at the mip a pixel
     // of the target selects, and 1 everywhere else; then unused
     texture_scale: vec4f,
+    // the cloud layer: its coverage (0 none, 1 overcast), its scale, how far it has drifted along
+    // x, unused
+    clouds: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -127,9 +131,9 @@ struct PostFx {
     highlights_start: vec4f,
     // depth of field: focus distance, focus range, blur radius in pixels, unused
     dof_blur_range: vec4f,
-    // fog density, distance fog starts at, height falloff, sun term of the sky
+    // fog density, distance fog starts at, height falloff, unused
     fog: vec4f,
-    // fog colour, and the strength of the sky's indirect light
+    // fog colour, unused
     fog_color: vec4f,
     // motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
     // whether the temporal history is valid, how much of it to keep
@@ -1389,6 +1393,8 @@ const FORWARD: &str = r#"
 @group(0) @binding(15) var depth: texture_depth_2d;
 // The scene as it was before this pass drew: what a distorting surface bends.
 @group(0) @binding(16) var behind: texture_2d<f32>;
+// The prefiltered sky, after the light grid's two; the material images' two follow it.
+@group(0) @binding(19) var sky_cube: texture_2d_array<f32>;
 
 // The forward pass: the triangles of the clusters the cull listed as blended, which no other pass
 // draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
@@ -1541,13 +1547,9 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         }
         return over_the_bent_scene(vec4f(base.rgb + emissive, base.a), n, in.position.xy, in.distortion);
     }
-    // The sky's ambient and the sun arrive in the view uniform; every other
-    // light is read from the light list, further down.
-    let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
-        * view.ambient.w
-        * (0.5 + 0.5 * n.y)
-        * ssao(in.world, n, in.position.xy);
-    var color = base.rgb * ambient;
+    // The sky's light, by the rule every lit surface takes it by, and the sun from the view
+    // uniform; every other light is read from the light list, further down.
+    var color = base.rgb * indirect(n) * ssao(in.world, n, in.position.xy);
     if view.sun_direction.w > 0.0 {
         // The sun is the one light the scene's cascades can block, so it takes the visibility test
         // the lighting pass runs; with no shadow map bound it returns 1 and shades as before.
@@ -1747,17 +1749,34 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 "#;
 
 /// The sky function, shared by the lighting pass and the environment a surface reflects: it reads
-/// `view`, `lights` and `post`, which every part that includes it declares.
-const SKY: &str = r#"// The sky in a direction: the view's colour, brighter around the sun. The lighting pass draws it for
-// pixels no triangle covered, and a mirror reflects it.
-// Rayleigh and Mie scattering along the view ray, in the shape a sky has: the light that reaches the
-// eye is the sun's own colour, scattered in by the air the ray passes through. Short wavelengths
-// scatter most, so the sky is blue, and the more air the more of it: the zenith is deep where the
-// column is thin and the horizon bright where it is thick. Nothing takes light out again along the
-// way, so the horizon brightens without paling. The Mie lobe adds the glow around the sun.
-fn scattered(direction: vec3f) -> vec3f {
+/// `view`, which every part that includes it declares.
+const SKY: &str = r#"// The sky's own gradient: the horizon's colour at and below the horizon, the zenith's straight up.
+fn sky_gradient(direction: vec3f) -> vec3f {
+    return mix(view.horizon.rgb, view.sky.rgb, clamp(direction.y, 0.0, 1.0));
+}
+
+// The sun's light where it meets the sky, after the air on its way in: one unit of it with the sun
+// overhead and dozens along the horizon. Short wavelengths are lost first, so a low sun is red, and
+// once it has set none arrives. Overhead nothing is lost, so a high sun keeps its colour.
+fn sunlight() -> vec3f {
     if view.sun_direction.w == 0.0 {
-        return view.sky.rgb;
+        return vec3f(0.0);
+    }
+    let height = -normalize(view.sun_direction.xyz).y;
+    let air = 1.0 / (max(height, 0.0) + 0.03) - 1.0 / 1.03;
+    let risen = smoothstep(-0.1, 0.02, height);
+    return view.sun_colour.rgb * exp(-vec3f(0.22, 0.48, 1.0) * 0.1 * air) * risen;
+}
+
+// Rayleigh and Mie scattering along the view ray, in the shape a sky has: the light that reaches the
+// eye is the sun's, scattered in by the air the ray passes through. Short wavelengths scatter most,
+// so the sky is blue, and the more air the more of it: the zenith is deep where the column is thin
+// and the horizon bright where it is thick. Nothing takes light out again along the way, so the
+// horizon brightens without paling. The Mie lobe adds the glow around the sun. A fifth of the
+// gradient stays under it, which is all that is left once the sun has set.
+fn scattered(direction: vec3f, gradient: vec3f) -> vec3f {
+    if view.sun_direction.w == 0.0 {
+        return gradient;
     }
     let to_sun = -normalize(view.sun_direction.xyz);
     let mu = dot(direction, to_sun);
@@ -1765,7 +1784,7 @@ fn scattered(direction: vec3f) -> vec3f {
     let air = 1.0 / (max(direction.y, 0.0) + 0.12);
     let rayleigh = vec3f(0.22, 0.48, 1.0) * (1.0 + mu * mu) * air * 0.12;
     let mie = vec3f(1.0, 0.98, 0.94) * pow(max(mu, 0.0), 8.0) * 0.9;
-    return (rayleigh + mie) * view.sun_colour.rgb * 0.25 + view.sky.rgb * 0.2;
+    return (rayleigh + mie) * sunlight() * 0.25 + gradient * 0.2;
 }
 
 fn cloud_hash(p: vec2f) -> f32 {
@@ -1787,14 +1806,14 @@ fn cloud_noise(p: vec2f) -> f32 {
 }
 
 /// How much cloud covers a direction: a plane a fixed way up, projected along the ray, with the
-/// fractal noise a layer of cumulus has. Nothing below the horizon.
+/// fractal noise a layer of cumulus has, drifted along x. Nothing below the horizon.
 fn cloud_cover(direction: vec3f) -> f32 {
     if direction.y <= 0.03 {
         return 0.0;
     }
     // The ray meets the layer at a distance that grows as it flattens, so the noise compresses
     // towards the horizon the way real cloud does.
-    let p = direction.xz / direction.y * 1.6;
+    let p = direction.xz / direction.y * 1.6 / view.clouds.y + vec2f(view.clouds.z, 0.0);
     var n = 0.0;
     var amp = 0.5;
     var freq = 1.0;
@@ -1803,30 +1822,51 @@ fn cloud_cover(direction: vec3f) -> f32 {
         amp *= 0.5;
         freq *= 2.07;
     }
-    return smoothstep(0.48, 0.72, n) * clamp(direction.y * 5.0, 0.0, 1.0);
+    // The noise lies between 0 and 0.94: no coverage puts the threshold above all of it, and full
+    // coverage below.
+    let threshold = 0.95 - 1.2 * view.clouds.x;
+    return smoothstep(threshold, threshold + 0.24, n) * clamp(direction.y * 5.0, 0.0, 1.0);
 }
 
+// The sky in a direction: the gradient, scattered through the atmosphere as far as the sky asks, with
+// the cloud layer over it. It holds no sun disc, which the lighting pass adds where it draws the sky:
+// the sun's light reaches surfaces as a light, so what a surface takes from the sky leaves it out.
 fn sky_colour(direction: vec3f) -> vec3f {
-    var sky = view.sky.rgb;
-    if (view.sky_switches & 1u) != 0u {
-        sky = scattered(direction);
+    let gradient = sky_gradient(direction);
+    var sky = gradient;
+    if view.sky.w > 0.0 {
+        sky = mix(gradient, scattered(direction, gradient), view.sky.w);
     }
-    if view.counts.y > 0u && lights[0].position.w == 0.0 {
-        let sun = -normalize(lights[0].position.xyz);
-        sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
-    }
-    if (view.sky_switches & 2u) != 0u {
-        // The cloud is lit by the sun it is between the eye and, so it takes the sun's colour and
-        // brightens towards it; below its own edge it thins out.
-        var cloud_shade = view.sky.rgb * 0.9 + vec3f(0.15);
+    if view.clouds.x > 0.0 {
+        // A cloud is grey in the light of the sky around it, and brighter towards the sun it is
+        // between the eye and, in the colour the sun's light has when it gets there.
+        let around = luminance(view.horizon.rgb);
+        var cloud_shade = mix(view.horizon.rgb, vec3f(around), 0.8) * 1.2;
         if view.sun_direction.w > 0.0 {
             let sun = -normalize(view.sun_direction.xyz);
-            cloud_shade += view.sun_colour.rgb * max(dot(direction, sun), 0.0) * 0.5;
+            cloud_shade += sunlight() * max(dot(direction, sun), 0.0) * 0.5;
         }
         sky = mix(sky, cloud_shade, cloud_cover(direction));
     }
     return sky;
 }
+
+// The sun's disc, as bright as nothing else in the frame: drawn where the sky is drawn and nowhere
+// else, since the sun's light reaches surfaces as a light. Its edge is softened over the outer tenth
+// of its radius, so it does not alias.
+fn sun_disc(direction: vec3f) -> vec3f {
+    if view.sun_disc <= 0.0 || view.sun_direction.w == 0.0 {
+        return vec3f(0.0);
+    }
+    let towards = dot(direction, -normalize(view.sun_direction.xyz));
+    let inside = smoothstep(cos(view.sun_disc), cos(view.sun_disc * 0.9), towards);
+    // shortcut: the disc is a fixed multiple of the sun's illuminance rather than that
+    // illuminance spread over the disc's solid angle, which overflows a half float for a disc the
+    // sun's real size; make it physical once the frame holds a wider range.
+    return sunlight() * SUN_DISC * inside;
+}
+
+const SUN_DISC: f32 = 50.0;
 "#;
 
 /// The sky prefiltered into a cube face: one texel of face `face` at the mip the destination view
@@ -1940,20 +1980,20 @@ fn shade(n: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f, metallic:
 }
 "#;
 
-const SHADING: &str = r#"// The ground bounces only what it receives: a fraction of the sky's irradiance, whatever colour the
-// atmosphere is.
+/// Indirect light, which every pass that lights a surface takes: the lighting pass, the forward
+/// pass and the strands. It reads the prefiltered sky, which each of them binds as `sky_cube`.
+const SHADING: &str = r#"// The ground bounces only what it receives: a fraction of the irradiance the sky sends it.
 const GROUND_BOUNCE: f32 = 0.35;
 
 // Indirect light: the share of the hemisphere a surface sees, lit by the prefiltered sky's
-// irradiance above it and by the bounced atmosphere below. Ambient occlusion multiplies this, and
-// it is the body a screen-space bounce or a probe grid would replace.
+// irradiance above it and by the ground's bounce of that sky below, at the radiance the sky is drawn
+// with. Ambient occlusion multiplies this, and it is the body a screen-space bounce or a probe grid
+// would replace.
 fn indirect(n: vec3f) -> vec3f {
     let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    let ground = post.fog_color.rgb * GROUND_BOUNCE;
-    return post.fog_color.w * mix(ground, sky_irradiance(n), up);
+    let ground = sky_irradiance(vec3f(0.0, 1.0, 0.0)) * GROUND_BOUNCE;
+    return mix(ground, sky_irradiance(n), up);
 }
-
-
 "#;
 
 /// Ambient occlusion, from the depth buffer: only the lighting pass has one, so it is not part of
@@ -2046,7 +2086,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     if z <= 0.0 {
-        // Sky: the constant colour, brighter around the sun.
+        // Sky: its colour in the pixel's direction, and the sun's disc.
         let ndc = vec2f(
             (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
             1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
@@ -2055,7 +2095,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         let direction = normalize(far.xyz / far.w - view.eye.xyz);
         // Alpha is the tonemap's marker for "nothing was drawn here": a pixel with geometry keeps
         // 1.0, so the sun's own screen spot tells it whether the sun is covered. Sky is 0.
-        textureStore(hdr, gid.xy, vec4f(sky_colour(direction), 0.0));
+        textureStore(hdr, gid.xy, vec4f(sky_colour(direction) + sun_disc(direction), 0.0));
         return;
     }
     let ndc = vec2f(
@@ -2107,10 +2147,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     }
     let v = normalize(view.eye.xyz - position);
     // A probe the surface stands in has measured what is around it, which the sky term cannot know:
-    // its radiance replaces the sky's own, mixed by how much of it there is. The probe stands in
-    // for the sky, so the strength of the sky's light is its strength.
+    // its radiance replaces the sky's own, mixed by how much of it there is.
     let probe = probe_radiance(position);
-    let ambient = mix(indirect(n), post.fog_color.w * probe.rgb, probe.a);
+    let ambient = mix(indirect(n), probe.rgb, probe.a);
     // The environment's light splits as direct light does: what the surface reflects along its
     // mirror direction, and what it does not reflect scattered, which a metal does not do.
     let reflects = environment_brdf(mix(vec3f(0.04), am.rgb, am.a), nr.a, max(dot(n, v), 0.0));
@@ -2335,7 +2374,7 @@ fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
 }
 
 // The light the environment sends a surface at `position` along its mirror direction, at the
-// strength `sky_ambient` gives indirect light. What it sees there is the sky, which is a function
+// radiance the sky is drawn with. What it sees there is the sky, which is a function
 // of direction, so it needs no capture. A mirror sees the sky itself, which is exact where the
 // prefiltered copy is a few texels a face, and a rough surface sees it blurred: the roughness is a
 // place along the mip chain, whose first mip stands for a roughness of one mip's share and whose
@@ -2350,7 +2389,7 @@ fn environment(position: vec3f, mirror: vec3f, roughness: f32) -> vec3f {
         sky = mix(sky_colour(mirror), sky, level);
     }
     let probe = probe_radiance(position);
-    return post.fog_color.w * mix(sky, probe.rgb, probe.a);
+    return mix(sky, probe.rgb, probe.a);
 }
 "#;
 
@@ -4518,6 +4557,8 @@ const STRANDS: &str = r#"
 @group(0) @binding(3) var<storage, read> strand_positions: array<f32>;
 // Per segment, the first of its two vertices.
 @group(0) @binding(4) var<storage, read> strand_segments: array<u32>;
+// The prefiltered sky, after the light grid's two at 5 and 6.
+@group(0) @binding(7) var sky_cube: texture_2d_array<f32>;
 
 struct StrandOut {
     @builtin(position) position: vec4f,
@@ -4555,7 +4596,6 @@ fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u
     return StrandOut(view.clip_from_world * vec4f(world, 1.0), world, tangent, item);
 }
 
-const HAIR_AMBIENT: f32 = 0.06;
 const HAIR_SHININESS: f32 = 80.0;
 const HAIR_SPECULAR: f32 = 0.08;
 
@@ -4574,7 +4614,11 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     let albedo = strand_items[5u * in.item + 4u].rgb;
     let t = normalize(in.tangent);
     let v = normalize(view.eye.xyz - in.world);
-    var color = HAIR_AMBIENT * albedo;
+    // A strand has no normal of its own: the sky's light reaches it as it reaches a surface facing
+    // the eye across the strand.
+    let across = v - t * dot(v, t);
+    let n = select(v, normalize(across), dot(across, across) > 1e-8);
+    var color = albedo * indirect(n);
     // The lights of the strand's cluster, as the lighting pass walks them.
     let run = light_run(in.world);
     var reaching = 0u;
@@ -4677,7 +4721,7 @@ pub(crate) const TEXTURE_SLOTS: u32 = 128;
 /// Material textures, addressed by the texture index the renderer gives each `Texture` entity.
 pub(crate) const MATERIAL_SLOTS: u32 = 1024;
 /// Entries of a pass's slot table: one per portable binding.
-pub(crate) const PASS_SLOTS: usize = 20;
+pub(crate) const PASS_SLOTS: usize = 24;
 
 fn variant(v: Variant, parts: &[&str]) -> Shader {
     let portable = parts.concat();
@@ -4725,11 +4769,13 @@ const FORWARD_PARTS: &[&str] = &[
     PRELUDE,
     SRGB,
     SHADE,
+    SHADING,
     GEOMETRY,
     AO,
     FORWARD,
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
+    SKY_LOOKUP,
 ];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW, CUTOUT];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
@@ -5133,7 +5179,7 @@ fn light_complexity(walked: u32, reaching: u32) -> vec3f {
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
-const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS];
+const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS, SHADING, SKY_LOOKUP];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
@@ -5201,18 +5247,19 @@ pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
 pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
-/// The forward pass: the light grid at 17 and 18, then the material images (19 and 20 on the
-/// portable variant), then the shadow atlas last, so on the bindless path the slot table ends at 19.
+/// The forward pass: the light grid at 17 and 18, the prefiltered sky at 19, then the material
+/// images (20 and 21 on the portable variant), then the shadow atlas last, so on the bindless path
+/// the slot table ends at 20.
 const FORWARD_GRID: usize = 17;
 pub(crate) fn forward(v: Variant) -> Shader {
     let atlas = local_shadows(match v {
-        Variant::Portable => FORWARD_GRID + 4,
-        Variant::Bindless => FORWARD_GRID + 2,
+        Variant::Portable => FORWARD_GRID + 5,
+        Variant::Bindless => FORWARD_GRID + 3,
     });
     let mut parts = FORWARD_PARTS.to_vec();
     parts.push(&atlas);
     let mut shader = lit(v, &parts, FORWARD_GRID);
-    shader.source += &material_fetch(v, FORWARD_GRID + 2);
+    shader.source += &material_fetch(v, FORWARD_GRID + 3);
     shader
 }
 

@@ -38,8 +38,6 @@ use crate::{
 };
 use luna_scene::GlobalTransform;
 
-/// Linear HDR color of pixels no geometry covers.
-const SKY: [f32; 3] = [0.30, 0.50, 0.85];
 const MAX_GROUPS_PER_DIM: u32 = 65535;
 const ALL_STAGES: ShaderStages = ShaderStages::all();
 const CS: ShaderStages = ShaderStages::COMPUTE;
@@ -67,6 +65,7 @@ struct ViewGpu {
     planes: [[f32; 4]; 5],
     eye: [f32; 4],
     viewport: [f32; 4],
+    /// The sky's zenith colour, then how much of it the atmosphere scatters.
     sky: [f32; 4],
     counts: [u32; 4],
     budgets: [u32; 4],
@@ -90,18 +89,20 @@ struct ViewGpu {
     /// That light's colour, with its illuminance already folded in, then the share of its shadow
     /// distance over which its shadow fades out.
     sun_colour: [f32; 4],
-    /// The sky the forward pass lights transparency with: xyz the sky's colour, w its strength.
-    ambient: [f32; 4],
+    /// The sky's horizon colour, then unused.
+    horizon: [f32; 4],
     /// In the view block of a shadow atlas tile, the light's range in metres, which the tile's
     /// depth is a share of; 0 in every other view block.
     tile_reach: f32,
     /// How many decals and how many probes the frame has.
     decal_count: u32,
     probe_count: u32,
-    /// The sky's switches: bit 0 the atmosphere, bit 1 the cloud layer.
-    sky_switches: u32,
+    /// The angular radius of the sun's disc in radians, 0 for none.
+    sun_disc: f32,
     /// What a material image's gradients are multiplied by, then unused.
     texture_scale: [f32; 4],
+    /// The cloud layer: its coverage (0 none), its scale, how far it has drifted, unused.
+    clouds: [f32; 4],
 }
 
 #[repr(C)]
@@ -970,7 +971,12 @@ impl ViewState {
                 lod.proj_scale,
                 settings.lod_threshold_px,
             ],
-            sky: Vec3::from_array(SKY).extend(1.0).to_array(),
+            sky: [
+                common.sky.zenith[0],
+                common.sky.zenith[1],
+                common.sky.zenith[2],
+                common.sky.atmosphere.clamp(0.0, 1.0),
+            ],
             counts: [
                 common.instance_slots,
                 common.lights,
@@ -1016,17 +1022,18 @@ impl ViewState {
                     l.cone[1].clamp(0.0, 1.0),
                 ]
             }),
-            ambient: [
-                common.ambient.x,
-                common.ambient.y,
-                common.ambient.z,
-                fx.sky_ambient.max(0.0),
+            horizon: [
+                common.sky.horizon[0],
+                common.sky.horizon[1],
+                common.sky.horizon[2],
+                0.0,
             ],
             tile_reach: 0.0,
             decal_count: common.decals,
             probe_count: common.probes,
-            sky_switches: settings.atmosphere as u32 | (settings.clouds as u32) << 1,
+            sun_disc: common.sky.sun_disc.max(0.0),
             texture_scale: [texture_scale, 0.0, 0.0, 0.0],
+            clouds: common.clouds,
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, sun),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, sun),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, sun),
@@ -1276,8 +1283,11 @@ struct ViewCommon {
     /// shines with and the shadow it casts. The passes that cannot bind the light list still light
     /// what they draw with it.
     sun: Option<LightGpu>,
-    /// The sky's colour, for those same passes.
-    ambient: Vec3,
+    /// The scene's sky.
+    sky: crate::Sky,
+    /// The view block's cloud lanes: coverage, scale and how far the layer has drifted. A layer
+    /// that is not there has not drifted, so a still sky's lanes stay the same frame to frame.
+    clouds: [f32; 4],
     /// Whether a local light holds a tile of the shadow atlas.
     tiles: bool,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
@@ -1831,10 +1841,11 @@ impl Pipelines {
                     // The vertex stage takes the geometry and the material, the fragment stage the
                     // lights and the post-process block: two sets of bindings, one per stage.
                     fragment_from: Some(9),
-                    // The four cascade maps, then the light list and the post-process block. The
+                    // The four cascade maps, then the light list, the post-process block, the
+                    // depth, the scene behind, the light grid's two and the prefiltered sky. The
                     // vertex stage binds eight storage buffers of the eight a stage may, the
                     // fragment stage three: the lights and the light grid's two. Bindless, the
-                    // pass's slot table holds bindings 0 to 18 of its 20; the material images are
+                    // pass's slot table holds bindings 0 to 20 of its 24; the material images are
                     // the global arrays' own.
                     kinds: &[
                         UNIFORM,
@@ -1858,6 +1869,8 @@ impl Pipelines {
                         // The light grid: each cluster's run, and the list.
                         READ,
                         READ,
+                        // The prefiltered sky.
+                        SKY_KIND,
                         // The images the materials name, so a see-through surface can show its own
                         // art instead of one flat colour.
                         BindingKind::SampledTexture {
@@ -2516,28 +2529,26 @@ impl Sky {
 }
 
 /// Everything the sky's colour in a direction is computed from, which is everything the
-/// prefilter reads: a view whose key differs from the texture's makes the sky again.
+/// prefilter reads: a view whose key differs from the texture's makes the sky again. None of it
+/// belongs to a view, so the views of a frame agree, and a sky whose clouds drift differs every
+/// frame and is made once in each.
 #[derive(Clone, Copy, PartialEq)]
 struct SkyKey {
-    colour: [f32; 4],
+    zenith: [f32; 4],
+    horizon: [f32; 4],
+    clouds: [f32; 4],
     sun_direction: [f32; 4],
     sun_colour: [f32; 4],
-    /// The atmosphere and the cloud layer.
-    switches: u32,
-    /// The head of the light list, where the sun sits: the sun term brightens the sky around it.
-    first_light: Option<[f32; 4]>,
-    sun_term: f32,
 }
 
 impl SkyKey {
-    fn of(view: &ViewGpu, fx: &PostFxGpu, lights: &[LightGpu]) -> Self {
+    fn of(view: &ViewGpu) -> Self {
         SkyKey {
-            colour: view.sky,
+            zenith: view.sky,
+            horizon: view.horizon,
+            clouds: view.clouds,
             sun_direction: view.sun_direction,
             sun_colour: view.sun_colour,
-            switches: view.sky_switches,
-            first_light: lights.first().map(|l| l.position),
-            sun_term: fx.fog[3],
         }
     }
 }
@@ -2777,14 +2788,9 @@ impl PostFxGpu {
                 s.fog_density.max(0.0),
                 s.fog_start.max(0.0),
                 s.fog_height_falloff.max(0.0),
-                s.sky_sun.max(0.0),
+                0.0,
             ],
-            fog_color: [
-                s.fog_color[0],
-                s.fog_color[1],
-                s.fog_color[2],
-                s.sky_ambient.max(0.0),
-            ],
+            fog_color: [s.fog_color[0], s.fog_color[1], s.fog_color[2], 0.0],
             motion: [
                 s.motion_blur.clamp(0.0, 1.0),
                 s.motion_blur_max.max(0.0),
@@ -3630,6 +3636,7 @@ struct SceneQueries {
     line_sets: QueryState<(Entity, &'static LineSet)>,
     dynamic_meshes: QueryState<(Entity, &'static DynamicMesh)>,
     strand_sets: QueryState<(Entity, &'static StrandSet)>,
+    skies: QueryState<(Entity, &'static crate::Sky)>,
 }
 
 impl SceneQueries {
@@ -3638,6 +3645,7 @@ impl SceneQueries {
             line_sets: registry.query(),
             dynamic_meshes: registry.query(),
             strand_sets: registry.query(),
+            skies: registry.query(),
         }
     }
 }
@@ -5194,6 +5202,26 @@ impl Gpu {
             .scene
             .get_or_insert_with(|| SceneQueries::new(registry));
         let sets = sorted(registry, &mut scene.line_sets);
+        // One sky a scene: the lowest entity's, or the default one.
+        let sky = sorted(registry, &mut scene.skies)
+            .first()
+            .map_or_else(crate::Sky::default, |(_, s)| *s);
+        // The clouds drift with the scene's clock, so a paused scene's sky holds still.
+        let elapsed = registry
+            .find_singleton(luna_ecs::CORE)
+            .and_then(|core| registry.get::<luna_ecs::Time>(core))
+            .map_or(0.0, |t| t.elapsed);
+        let clouds = match sky.cloud_coverage > 0.0 {
+            true => [
+                sky.cloud_coverage.min(1.0),
+                sky.cloud_scale.max(1e-3),
+                // shortcut: the drift is never wrapped, so after days of running the noise's hash
+                // loses precision; wrap it with a noise that repeats when a sky runs that long.
+                (sky.cloud_speed as f64 * elapsed) as f32,
+                0.0,
+            ],
+            false => [0.0; 4],
+        };
         let d = match sets.is_empty() {
             true => DebugDraw::default(),
             false => DebugDraw::read(registry, &sets),
@@ -5248,7 +5276,8 @@ impl Gpu {
             decals: decals.len() as u32,
             probes: probes.len() as u32,
             sun: sun_record,
-            ambient: Vec3::from_array(SKY),
+            sky,
+            clouds,
         };
         let mut kept = vec![];
         for (e, state) in std::mem::take(&mut self.targets) {
@@ -5290,7 +5319,7 @@ impl Gpu {
                 lights,
                 texture_view_shadow_map_size(settings.shadow_map_size, desc.width, desc.height),
             )?;
-            let view_sky = SkyKey::of(view.written.as_ref().expect("just written"), &fx, lights);
+            let view_sky = SkyKey::of(view.written.as_ref().expect("just written"));
             views.push(ViewPlan {
                 prefilter_sky: sky.replace(view_sky) != Some(view_sky),
                 f: Frame {
@@ -5336,11 +5365,7 @@ impl Gpu {
             lights,
             shadow_map_size(settings.shadow_map_size),
         )?;
-        let view_sky = SkyKey::of(
-            self.main.written.as_ref().expect("just written"),
-            &fx,
-            lights,
-        );
+        let view_sky = SkyKey::of(self.main.written.as_ref().expect("just written"));
         let output = self.ensure_output(width, height)?;
         views.push(ViewPlan {
             prefilter_sky: sky.replace(view_sky) != Some(view_sky),
@@ -7281,6 +7306,7 @@ impl Gpu {
                 .texture(behind, Access::Sampled(FS))
                 .buffer(light_runs, Access::StorageRead(FS))
                 .buffer(light_indices, Access::StorageRead(FS))
+                .texture(sky_faces, Access::Sampled(FS))
                 .texture(atlas, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
@@ -7308,6 +7334,11 @@ impl Gpu {
                         res.push(tex(ctx, behind)?);
                         res.push(BindingResource::whole(ctx.buffer(light_runs)));
                         res.push(BindingResource::whole(ctx.buffer(light_indices)));
+                        res.push(BindingResource::TextureView(ctx.texture_view(
+                            sky_faces,
+                            ViewDimension::D2Array,
+                            TextureRange::ALL,
+                        )?));
                         if let Some((view, sampler)) = material_fetch {
                             res.push(BindingResource::TextureView(view));
                             res.push(BindingResource::Sampler(sampler));
@@ -7332,7 +7363,16 @@ impl Gpu {
         let [.., hdr, _] = slot(g, Slot::AfterLighting, &mut targets, imports);
         if let Some(strands) = strands {
             let grid = (light_runs, light_indices);
-            strands.add_pass(g, binder, view, (lights, grid), hdr, depth, imports);
+            strands.add_pass(
+                g,
+                binder,
+                view,
+                (lights, grid),
+                hdr,
+                depth,
+                sky_faces,
+                imports,
+            );
         }
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);

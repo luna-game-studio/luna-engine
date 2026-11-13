@@ -1924,15 +1924,41 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
     app.update();
     assert_eq!(prefilters(&mut app), 0, "a still frame makes none");
     // Each of the sky's own settings makes it again.
-    set(&mut app, |s| s.atmosphere = true);
+    let sky = app.registry.spawn((Sky::default(),));
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "the default sky, on an entity");
+    app.registry.get_mut::<Sky>(sky).unwrap().atmosphere = 1.0;
     app.update();
     assert_eq!(prefilters(&mut app), 1, "the atmosphere came on");
-    set(&mut app, |s| s.clouds = true);
+    app.registry.get_mut::<Sky>(sky).unwrap().cloud_coverage = 0.4;
     app.update();
     assert_eq!(prefilters(&mut app), 1, "the clouds came on");
-    post_fx(&mut app).sky_sun = 2.0;
+    app.registry.get_mut::<Sky>(sky).unwrap().horizon = [0.8, 0.6, 0.4];
     app.update();
-    assert_eq!(prefilters(&mut app), 1, "the glow around the sun changed");
+    assert_eq!(prefilters(&mut app), 1, "the horizon's colour changed");
+    app.update();
+    assert_eq!(prefilters(&mut app), 0);
+    // The sun's disc is drawn where the sky is, not part of what is prefiltered.
+    app.registry.get_mut::<Sky>(sky).unwrap().sun_disc = 0.05;
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "the sun's disc changed");
+    // One sky a scene: a second on a later entity is not drawn while the first is there.
+    let later = app.registry.spawn((Sky {
+        zenith: [0.0; 3],
+        ..Sky::default()
+    },));
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "a second sky");
+    app.registry.despawn(sky);
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the first sky went");
+    app.registry.despawn(later);
+    app.update();
+    assert_eq!(
+        prefilters(&mut app),
+        1,
+        "the last sky went: the default one"
+    );
     app.update();
     assert_eq!(prefilters(&mut app), 0);
     // Whether the sun casts a shadow is nothing the sky is made of.
@@ -1969,6 +1995,57 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
         0,
         "the brighter light is still the sun"
     );
+}
+
+#[test]
+fn a_drifting_cloud_layer_is_prefiltered_once_a_frame_while_the_clock_runs() {
+    let mut app = scene();
+    let prefilters = |app: &mut App| {
+        let passes = live_passes(app);
+        passes.iter().filter(|p| *p == "sky_prefilter").count()
+    };
+    // A second view, so a frame that made the sky for each of its views would show it.
+    let target = app.registry.spawn((GpuTexture {
+        width: 32,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.registry.spawn((Sky {
+        cloud_coverage: 0.5,
+        cloud_speed: 0.2,
+        ..Sky::default()
+    },));
+    let core = app.registry.singleton(luna_ecs::CORE);
+    let mut clock = |app: &mut App, elapsed: f64| {
+        app.registry.insert(
+            core,
+            (luna_ecs::Time {
+                delta: 0.0,
+                elapsed,
+                frame: 0,
+            },),
+        );
+        app.update();
+        prefilters(app)
+    };
+    clock(&mut app, 0.0);
+    assert_eq!(clock(&mut app, 0.0), 0, "the clock stands still");
+    for second in 1..4 {
+        assert_eq!(
+            clock(&mut app, second as f64),
+            1,
+            "the clouds drifted: once for both views"
+        );
+    }
+    assert_eq!(clock(&mut app, 3.0), 0, "the clock stopped");
 }
 
 #[test]

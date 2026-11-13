@@ -72,7 +72,6 @@ component! {
         pub fog_start: f32,
         pub fog_height_falloff: f32,
         pub fog_color: [f32; 3],
-        pub sky_sun: f32,
         pub auto_exposure: f32,
         pub exposure_min: f32,
         pub exposure_max: f32,
@@ -82,7 +81,6 @@ component! {
         pub dof_focus: f32,
         pub dof_range: f32,
         pub dof_blur: f32,
-        pub sky_ambient: f32,
         pub ambient_occlusion: f32,
         pub ao_radius: f32,
         pub motion_vectors: u32,
@@ -138,30 +136,28 @@ impl PostFxSettings {
     pub const FOG_START: u64 = 1 << 38;
     pub const FOG_HEIGHT_FALLOFF: u64 = 1 << 39;
     pub const FOG_COLOR: u64 = 1 << 40;
-    pub const SKY_SUN: u64 = 1 << 41;
-    pub const AUTO_EXPOSURE: u64 = 1 << 42;
-    pub const EXPOSURE_MIN: u64 = 1 << 43;
-    pub const EXPOSURE_MAX: u64 = 1 << 44;
-    pub const ADAPT_TO_BRIGHT: u64 = 1 << 45;
-    pub const ADAPT_TO_DARK: u64 = 1 << 46;
-    pub const ANTIALIASING: u64 = 1 << 47;
-    pub const DOF_FOCUS: u64 = 1 << 48;
-    pub const DOF_RANGE: u64 = 1 << 49;
-    pub const DOF_BLUR: u64 = 1 << 50;
-    pub const SKY_AMBIENT: u64 = 1 << 51;
-    pub const AMBIENT_OCCLUSION: u64 = 1 << 52;
-    pub const AO_RADIUS: u64 = 1 << 53;
-    pub const MOTION_VECTORS: u64 = 1 << 54;
-    pub const MOTION_BLUR: u64 = 1 << 55;
-    pub const MOTION_BLUR_MAX: u64 = 1 << 56;
-    pub const REFLECTIONS: u64 = 1 << 57;
-    pub const REFLECTION_DISTANCE: u64 = 1 << 58;
-    pub const REFLECTION_ROUGHNESS: u64 = 1 << 59;
-    pub const REFLECTION_TEMPORAL: u64 = 1 << 60;
+    pub const AUTO_EXPOSURE: u64 = 1 << 41;
+    pub const EXPOSURE_MIN: u64 = 1 << 42;
+    pub const EXPOSURE_MAX: u64 = 1 << 43;
+    pub const ADAPT_TO_BRIGHT: u64 = 1 << 44;
+    pub const ADAPT_TO_DARK: u64 = 1 << 45;
+    pub const ANTIALIASING: u64 = 1 << 46;
+    pub const DOF_FOCUS: u64 = 1 << 47;
+    pub const DOF_RANGE: u64 = 1 << 48;
+    pub const DOF_BLUR: u64 = 1 << 49;
+    pub const AMBIENT_OCCLUSION: u64 = 1 << 50;
+    pub const AO_RADIUS: u64 = 1 << 51;
+    pub const MOTION_VECTORS: u64 = 1 << 52;
+    pub const MOTION_BLUR: u64 = 1 << 53;
+    pub const MOTION_BLUR_MAX: u64 = 1 << 54;
+    pub const REFLECTIONS: u64 = 1 << 55;
+    pub const REFLECTION_DISTANCE: u64 = 1 << 56;
+    pub const REFLECTION_ROUGHNESS: u64 = 1 << 57;
+    pub const REFLECTION_TEMPORAL: u64 = 1 << 58;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 61;
+    pub const FIELD_COUNT: u32 = 59;
     /// Every field marked.
-    pub const ALL: u64 = (1 << 61) - 1;
+    pub const ALL: u64 = (1 << 59) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -208,7 +204,6 @@ impl PostFxSettings {
         fog_start: 10.0,
         fog_height_falloff: 0.0,
         fog_color: [0.6, 0.7, 0.8],
-        sky_sun: 0.0,
         auto_exposure: 0.0,
         exposure_min: -6.0,
         exposure_max: 8.0,
@@ -218,8 +213,6 @@ impl PostFxSettings {
         dof_focus: 10.0,
         dof_range: 5.0,
         dof_blur: 0.0,
-        // Half of the flux the constant it replaces gave a surface, so a horizontal one matches.
-        sky_ambient: 0.06,
         ambient_occlusion: 0.0,
         ao_radius: 1.0,
         motion_vectors: 0,
@@ -288,7 +281,6 @@ impl PostFxSettings {
             "fog_start": self.fog_start,
             "fog_height_falloff": self.fog_height_falloff,
             "fog_color": self.fog_color,
-            "sky_sun": self.sky_sun,
             "auto_exposure": self.auto_exposure,
             "exposure_min": self.exposure_min,
             "exposure_max": self.exposure_max,
@@ -298,7 +290,6 @@ impl PostFxSettings {
             "dof_focus": self.dof_focus,
             "dof_range": self.dof_range,
             "dof_blur": self.dof_blur,
-            "sky_ambient": self.sky_ambient,
             "ambient_occlusion": self.ambient_occlusion,
             "ao_radius": self.ao_radius,
             "motion_vectors": self.motion_vectors,
@@ -313,10 +304,19 @@ impl PostFxSettings {
 }
 
 impl Default for PostFxSettings {
+    /// The neutral block at the exposure the default sky is tuned for: the sky lights at the
+    /// radiance it is drawn with, and 0.6 EV down keeps a sunlit wall under it as bright as the
+    /// rest of the renderer's look expects.
     fn default() -> Self {
-        PostFxSettings::NEUTRAL
+        PostFxSettings {
+            exposure: DEFAULT_EXPOSURE,
+            ..PostFxSettings::NEUTRAL
+        }
     }
 }
+
+/// The exposure a project starts from, in EV.
+const DEFAULT_EXPOSURE: f32 = -0.6;
 
 component! {
     /// Blends the [`PostFxSettings`] of the same entity into every view whose eye stands inside
@@ -557,7 +557,6 @@ impl PostFxSettings {
             fog_density => FOG_DENSITY,
             fog_start => FOG_START,
             fog_height_falloff => FOG_HEIGHT_FALLOFF,
-            sky_sun => SKY_SUN,
             auto_exposure => AUTO_EXPOSURE,
             exposure_min => EXPOSURE_MIN,
             exposure_max => EXPOSURE_MAX,
@@ -566,7 +565,6 @@ impl PostFxSettings {
             dof_focus => DOF_FOCUS,
             dof_range => DOF_RANGE,
             dof_blur => DOF_BLUR,
-            sky_ambient => SKY_AMBIENT,
             ambient_occlusion => AMBIENT_OCCLUSION,
             ao_radius => AO_RADIUS,
             motion_blur => MOTION_BLUR,
@@ -601,13 +599,13 @@ impl PostFxSettings {
 }
 
 /// The project's default settings: the `luna.renderer` singleton's [`PostFxSettings`], or the
-/// neutral block when it has none.
+/// default block when it has none.
 pub fn post_fx_defaults(registry: &Registry) -> PostFxSettings {
     registry
         .find_singleton(RENDERER)
         .and_then(|e| registry.get::<PostFxSettings>(e))
         .copied()
-        .unwrap_or(PostFxSettings::NEUTRAL)
+        .unwrap_or_default()
 }
 
 /// The exposure shift in EV that puts middle grey (0.18) on a scene whose average luminance is

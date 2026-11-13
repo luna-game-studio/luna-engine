@@ -95,8 +95,18 @@ impl StrandGpu {
             device,
             shaders::strands,
             ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-            // The view, the lights, the items, the positions and segments, the light grid's two.
-            &[UNIFORM, READ, READ, READ, READ, READ, READ],
+            // The view, the lights, the items, the positions and segments, the light grid's two, and
+            // the prefiltered sky.
+            &[
+                UNIFORM,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                crate::gpu::SKY_KIND,
+            ],
         )?;
         let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
             layout: pipeline_layout,
@@ -150,8 +160,9 @@ impl StrandFrame {
         (self.draws.len() as u32, segments)
     }
 
-    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`, lit by `lights`
-    /// through the view's light grid (each cluster's run, and the list). One draw per
+    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`, lit by the
+    /// prefiltered sky `sky` as every lit surface is and by `lights` through the view's light grid
+    /// (each cluster's run, and the list). One draw per
     /// strand set, whatever its strand count. Strand buffers come in and leave in the state
     /// they rest in, imported once per frame through `imports`.
     #[allow(clippy::too_many_arguments)]
@@ -163,6 +174,7 @@ impl StrandFrame {
         (lights, (runs, list)): (BufferId, (BufferId, BufferId)),
         hdr: TextureId,
         depth: TextureId,
+        sky: TextureId,
         imports: &mut Imports,
     ) {
         const VS: ShaderStages = ShaderStages::VERTEX;
@@ -194,7 +206,8 @@ impl StrandFrame {
             .buffer(lights, Access::StorageRead(FS))
             .buffer(runs, Access::StorageRead(FS))
             .buffer(list, Access::StorageRead(FS))
-            .buffer(items, Access::StorageRead(VS | FS));
+            .buffer(items, Access::StorageRead(VS | FS))
+            .texture(sky, Access::Sampled(FS));
         for &id in imported.values() {
             pass = pass.buffer(id, Access::StorageRead(VS));
         }
@@ -205,10 +218,15 @@ impl StrandFrame {
                 ctx.push(Command::SetRenderPipeline(self.pipeline));
                 for (i, (d, (positions, segments))) in self.draws.iter().zip(&buffers).enumerate() {
                     let ids = [view, lights, items, *positions, *segments, runs, list];
-                    let res: Vec<_> = ids
+                    let mut res: Vec<_> = ids
                         .iter()
                         .map(|&id| BindingResource::whole(ctx.buffer(id)))
                         .collect();
+                    res.push(BindingResource::TextureView(ctx.texture_view(
+                        sky,
+                        ViewDimension::D2Array,
+                        TextureRange::ALL,
+                    )?));
                     binder.bind(ctx, self.layout, &res)?;
                     ctx.push(Command::Draw {
                         vertex_count: 6 * d.segment_count(),

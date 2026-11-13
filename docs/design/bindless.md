@@ -40,7 +40,7 @@ naga accepts one variable per binding in an entry point, and a storage buffer ar
 
 The material textures and the sampler are visible to every stage because two kinds of pass sample materials: the resolve in a compute pass, the forward pass in a fragment stage.
 
-The view uniform and the pass's slot table live in **group 1** (array layouts exclude uniforms and dynamic offsets): binding 0 the view, binding 1 a `PassSlots { s: array<vec4u, 5> }` at a dynamic offset (256-byte stride, up to 512 passes per frame) into one uniform buffer. The table has twenty entries, so a portable shader uses bindings 0 to 19 of group 0 and no more (building the bindless variant of one that uses a higher binding panics). Entry `N` of the table is the slot of the resource the portable shader had at binding `N`; the CPU writes it with `write_buffer` while recording the pass.
+The view uniform and the pass's slot table live in **group 1** (array layouts exclude uniforms and dynamic offsets): binding 0 the view, binding 1 a `PassSlots { s: array<vec4u, 6> }` at a dynamic offset (256-byte stride, up to 512 passes per frame) into one uniform buffer. The table has twenty-four entries, so a portable shader uses bindings 0 to 23 of group 0 and no more (building the bindless variant of one that uses a higher binding panics). Entry `N` of the table is the slot of the resource the portable shader had at binding `N`; the CPU writes it with `write_buffer` while recording the pass.
 
 ### One shader source, two variants
 

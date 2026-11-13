@@ -67,10 +67,10 @@ fn a_registry_without_volumes_renders_with_the_defaults() {
 }
 
 #[test]
-fn a_registry_without_settings_renders_with_neutral_defaults() {
+fn a_registry_without_settings_renders_with_the_default_block() {
     let mut registry = Registry::new();
     let (resolved, _) = post_fx_at(&mut registry, [0.0; 3]);
-    assert_eq!(resolved, PostFxSettings::NEUTRAL);
+    assert_eq!(resolved, PostFxSettings::default());
 }
 
 #[test]
@@ -498,7 +498,7 @@ fn each_overrides_bit_blends_its_own_field_and_no_other() {
     // here whatever the two fields are.
     use luna_ecs::Component;
     let all = filled();
-    let (neutral, changed) = (PostFxSettings::NEUTRAL.to_json(), all.to_json());
+    let (neutral, changed) = (PostFxSettings::default().to_json(), all.to_json());
     let desc = PostFxSettings::descriptor();
     let fields = desc.fields.iter().filter(|f| f.name != "overrides");
     for (bit, field) in fields.enumerate() {

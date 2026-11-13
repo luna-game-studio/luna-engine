@@ -363,6 +363,47 @@ component! {
 }
 
 component! {
+    /// The sky: what is drawn where no surface is, and the light it sends every surface, at the
+    /// radiance it is drawn with. One per scene: with several, the one on the lowest entity is
+    /// drawn and lights; with none the renderer draws `Sky::default()`. The sun is the brightest
+    /// directional light, not part of the sky.
+    ///
+    /// The sky runs from `horizon` (at and below the horizon) to `zenith` (straight up).
+    /// `atmosphere` (0 to 1) mixes that towards light scattered through air from the sun, which
+    /// reddens as the sun sinks and fades once it has set. `sun_disc` is the angular radius of the
+    /// sun's disc in radians, 0 for none. `cloud_coverage` (0 none, 1 overcast) lays a cloud layer
+    /// over the sky, `cloud_scale` sizes its clouds (1 the default size, 2 twice as large) and
+    /// `cloud_speed` is how far it drifts along +X each second, in clouds of the default size.
+    pub struct Sky {
+        #[color(linear)]
+        pub zenith: [f32; 3],
+        #[color(linear)]
+        pub horizon: [f32; 3],
+        pub atmosphere: f32,
+        #[unit(rad)]
+        pub sun_disc: f32,
+        pub cloud_coverage: f32,
+        pub cloud_scale: f32,
+        pub cloud_speed: f32,
+    }
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        // One light blue, no atmosphere, no disc and no cloud.
+        Sky {
+            zenith: [0.30, 0.50, 0.85],
+            horizon: [0.30, 0.50, 0.85],
+            atmosphere: 0.0,
+            sun_disc: 0.0,
+            cloud_coverage: 0.0,
+            cloud_scale: 1.0,
+            cloud_speed: 0.05,
+        }
+    }
+}
+
+component! {
     /// A list of materials for meshes whose clusters use several material slots: an instance
     /// whose `MeshInstance.material` is this entity draws cluster slot `s` with `materials[s]`
     /// (none: the default material). An entity holding it is a list even when it also holds a
@@ -516,12 +557,6 @@ component! {
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.
         pub fog_shadows: bool,
-        // Whether a layer of cloud crosses the sky. Needs no atmosphere: they are drawn into
-        // whatever the sky already is.
-        pub clouds: bool,
-        // Whether the sky is scattered through an atmosphere instead of being one colour. Off by
-        // default: the flat sky is what the rest of the renderer's look is tuned against.
-        pub atmosphere: bool,
         // How strongly the sun blooms in the lens, 0 for none: ghosts strung along the line from
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
@@ -548,8 +583,6 @@ impl Default for RenderSettings {
             shadow_cascades: 4,
             sharpen: 0.0,
             fog_shadows: true,
-            clouds: false,
-            atmosphere: false,
             lens_flare: 0.0,
             white_temp: 6500.0,
             white_tint: 0.0,
@@ -1050,6 +1083,7 @@ impl Module for RendererModule {
                 "MaterialSlots",
                 "Decal",
                 "Probe",
+                "Sky",
                 "Texture",
                 "RenderSettings",
                 "PostFxSettings",
@@ -1097,6 +1131,7 @@ impl Module for RendererModule {
         registry.register::<MaterialSlots>();
         registry.register::<Decal>();
         registry.register::<Probe>();
+        registry.register::<Sky>();
         registry.register::<Texture>();
         registry.register::<RenderSettings>();
         registry.register::<PostFxSettings>();

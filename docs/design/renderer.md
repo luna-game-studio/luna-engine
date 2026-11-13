@@ -498,10 +498,11 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   two slots of each pass's slot table. The grid is built and written only when the lights or the
   projection changed.
 - **Where the grid's buffers sit.** The lighting layouts end with them. The forward pass has them
-  at bindings 17 and 18, before the material images: its vertex stage binds eight storage buffers
-  of the eight a stage may and its fragment stage three (the lights and the grid's two), and on
-  the bindless path its slot table holds bindings 0 to 18 of its 20. The strands have them at 5
-  and 6, six storage buffers in each stage.
+  at bindings 17 and 18, then the prefiltered sky at 19, the material images and the shadow atlas
+  last: its vertex stage binds eight storage buffers of the eight a stage may and its fragment
+  stage three (the lights and the grid's two), and on the bindless path its slot table holds
+  bindings 0 to 20 of its 24. The strands have them at 5 and 6 and the sky at 7, six storage
+  buffers in each stage.
 - **A crowded cluster lists all its lights.** Twenty lights overlapping in one cluster are twenty
   entries of its run, walked once each. The runs are laid end to end in cluster order, nearest
   slice first; a cluster whose run no longer fits in what is left of the list walks every light
