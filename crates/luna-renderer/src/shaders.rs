@@ -75,6 +75,8 @@ struct View {
     spot_shadow_from_world: mat4x4f,
     // strength (0 turns it off), its reach in metres, texel in meters, extra bias in meters
     spot_shadow: vec4f,
+    // which light that map was drawn for, then unused
+    spot_shadow_light: vec4u,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -1862,7 +1864,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             reaching += 1u;
             let radiance = light.color.rgb * window * window / d2 * cone;
             color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a)
-                * spot_visibility(position, n);
+                * spot_visibility(position, n, i);
         }
     }
     // Fog: optical depth along the ray to this pixel, thinned by height, then mixed in.
@@ -4224,7 +4226,7 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
 ];
 /// A lighting variant that binds no spot map: nothing blocks a spot's light.
 const SPOT_NONE: &str = r#"
-fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
+fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     return 1.0;
 }
 "#;
@@ -4233,12 +4235,13 @@ fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
 const SPOT_AT_15: &str = r#"
 @group(0) @binding(15) var spot_shadow_map: texture_depth_2d;
 
-// The share of a spot's light reaching `position`, from the texels around it: the same 4 x 4 filter
-// the cascades use, in that light's own projection, where its cone was the field of view.
-fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
+// The share of light `light` reaching `position`, from the texels around it: the same 4 x 4 filter
+// the cascades use, in that light's own projection, where its cone was the field of view. Only the
+// light the map was drawn from is blocked by it; every other one arrives whole.
+fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     let settings = view.spot_shadow;
     let strength = clamp(settings.x, 0.0, 1.0);
-    if strength <= 0.0 {
+    if strength <= 0.0 || light != view.spot_shadow_light.x {
         return 1.0;
     }
     let size = vec2i(textureDimensions(spot_shadow_map));
@@ -4249,7 +4252,13 @@ fn spot_visibility(position: vec3f, n: vec3f) -> f32 {
     let texel = settings.z;
     let reach = max(settings.y, 0.001);
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
-    let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    // Behind the light there is no map to read.
+    if p.w <= 0.0 {
+        return 1.0;
+    }
+    // The map was drawn through a perspective, so the lookup divides as the rasteriser did.
+    let ndc = p.xy / p.w;
+    let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
         return 1.0;
     }

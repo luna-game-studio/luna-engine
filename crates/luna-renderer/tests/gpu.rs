@@ -6069,80 +6069,237 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
     }
 }
 
-/// The luminance of every pixel of the frame: a shadow anywhere shows up in this.
-fn total(image: &Image) -> u64 {
-    let mut sum = 0;
-    for y in 0..image.height {
-        for x in 0..image.width {
-            sum += u64::from(luminance(image.pixel(x, y)));
-        }
+/// A white ball at the origin seen from +Z and a spot at (2, 0, 2) travelling along `direction`.
+/// With `blocker`, a small ball sits on the line from the spot to the big ball's visible front,
+/// which is the middle of the frame. No sun unless `sun`, and a point light in front of the ball
+/// when `lamp`.
+struct SpotScene {
+    direction: [f32; 3],
+    intensity: f32,
+    blocker: bool,
+    sun: bool,
+    lamp: bool,
+}
+
+fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App> {
+    let mut app = new_app(backend, SIZE)?;
+    let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 4.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry
+        .spawn((Transform::IDENTITY, MeshInstance { mesh, material }));
+    if scene.blocker {
+        app.registry.spawn((
+            Transform {
+                translation: [1.0, 0.0, 1.5],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.4, 0.4, 0.4],
+            },
+            MeshInstance { mesh, material },
+        ));
     }
-    sum
+    if scene.sun {
+        // Travelling from the blocker away from the ball, so its sun shadow lands on nothing.
+        app.registry.spawn((DirectionalLight {
+            direction: [1.0, 0.0, 1.5],
+            color: [1.0; 3],
+            illuminance: 3.0,
+        },));
+    }
+    let light = app
+        .registry
+        .spawn((Transform::from_translation([2.0, 0.0, 2.0]),));
+    app.registry.insert(
+        light,
+        (SpotLight {
+            color: [1.0, 0.95, 0.9],
+            intensity: scene.intensity,
+            range: 20.0,
+            direction: scene.direction,
+            outer_angle: 0.5,
+        },),
+    );
+    if scene.lamp {
+        let lamp = app
+            .registry
+            .spawn((Transform::from_translation([0.0, 0.0, 3.0]),));
+        app.registry.insert(
+            lamp,
+            (PointLight {
+                color: [1.0; 3],
+                intensity: 40.0,
+                range: 20.0,
+            },),
+        );
+    }
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = strength;
+        fx.shadow_distance = 30.0;
+    });
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// Pixels of `with` darker than the same pixel of `without` by more than a rounding step.
+fn darkened(without: &Image, with: &Image) -> usize {
+    (0..SIZE)
+        .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+        .filter(|&(x, y)| luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)))
+        .count()
+}
+
+/// What turning the shadows on does to a spot-lit ball: nothing with no blocker, and with one a
+/// patch around the middle of the frame, where the line from the spot through the blocker lands.
+fn check_spot_shadow(backend: Backend, direction: [f32; 3], sun: bool) {
+    let scene = |blocker| SpotScene {
+        direction,
+        intensity: 80.0,
+        blocker,
+        sun,
+        lamp: false,
+    };
+    let frames = |blocker| {
+        let mut open = spot_scene(backend, 0.0, &scene(blocker))?;
+        let mut cast = spot_scene(backend, 1.0, &scene(blocker))?;
+        Some((frame(&mut open), frame(&mut cast)))
+    };
+    let (Some((open, cast)), Some((bare, bare_cast))) = (frames(true), frames(false)) else {
+        return;
+    };
+    let (shadowed, stray) = (darkened(&open, &cast), darkened(&bare, &bare_cast));
+    let (was, is) = (luminance(center(&open)), luminance(center(&cast)));
+    println!(
+        "{backend:?}: {shadowed} pixels in the blocker's shadow, the middle {was} -> {is}, \
+         {stray} darkened with nothing to block"
+    );
+    assert_eq!(
+        stray, 0,
+        "{backend:?}: with nothing between the spot and the ball, no pixel is shadowed"
+    );
+    assert!(
+        is + 25 < was,
+        "{backend:?}: the shadow falls behind the blocker, the middle went {was} -> {is}"
+    );
+    assert!(
+        (20..600).contains(&shadowed),
+        "{backend:?}: the shadow is a patch the size of the blocker, {shadowed} pixels"
+    );
 }
 
 #[test]
 fn a_spot_light_casts_a_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The sun is pointed along the line from the blocker away from the ball, so the blocker's
-        // sun shadow falls away from what the camera sees and only the spot can darken the ball.
-        // The blocker itself is identical in both frames, so the difference is the shadow alone.
-        let build = |strength: f32| -> Option<App> {
-            let app = new_app(backend, SIZE)?;
-            let mut app = scene_in(
-                app,
-                sphere_mesh(),
-                Material {
-                    base_color: [0.9, 0.9, 0.9, 1.0],
-                    roughness: 0.6,
-                    ..Material::default()
-                },
-                Transform::IDENTITY,
-                4.0,
-                [1.0, 0.0, 1.5],
-            );
-            let light = app
-                .registry
-                .spawn((Transform::from_translation([2.0, 0.0, 2.0]),));
-            app.registry.insert(
-                light,
-                (SpotLight {
-                    color: [1.0, 0.95, 0.9],
-                    intensity: 80.0,
-                    range: 20.0,
-                    direction: [-2.0, 0.0, -1.0],
-                    outer_angle: 0.5,
-                },),
-            );
-            // On the ray from the spot to the ball's visible front at (0, 0, 1), and inside the
-            // camera's view, because the shadow pass draws only the frame's visible triangles.
-            let blocker = spawn_mesh(&mut app.registry, &sphere_mesh());
-            app.registry.insert(
-                blocker,
-                (Transform {
-                    translation: [1.0, 0.0, 1.5],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [0.8, 0.8, 0.8],
-                },),
-            );
-            set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 30.0;
-            });
-            app.update();
-            app.update();
-            Some(app)
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], true);
+    }
+}
+
+#[test]
+fn a_spot_light_casts_a_shadow_in_a_scene_with_no_sun() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], false);
+    }
+}
+
+#[test]
+fn a_spot_light_shadows_a_surface_away_from_the_middle_of_its_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Aimed above the ball, so the blocker and the surface behind it sit well off the cone's
+        // axis: the lookup has to land where the map was drawn, perspective and all.
+        check_spot_shadow(backend, [-2.0, 0.7, -1.0], true);
+    }
+}
+
+#[test]
+fn a_spot_lights_shadow_does_not_darken_a_point_light() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The spot gives off nothing, so everything on the ball is the point light's, and nothing
+        // in the frame casts a shadow from that: the spot's map must not touch it.
+        let scene = SpotScene {
+            direction: [-2.0, 0.0, -1.0],
+            intensity: 0.0,
+            blocker: true,
+            sun: false,
+            lamp: true,
         };
+        let build = |strength| spot_scene(backend, strength, &scene);
         let (Some(mut open), Some(mut cast)) = (build(0.0), build(1.0)) else {
             continue;
         };
-        let a = total(&frame(&mut open));
-        let b = total(&frame(&mut cast));
-        println!("{backend:?}: spot with no shadow {a}, with its shadow {b}");
+        let (open, cast) = (frame(&mut open), frame(&mut cast));
+        let lit = luminance(center(&open));
+        let shadowed = darkened(&open, &cast);
+        println!("{backend:?}: the middle {lit} under the point light, {shadowed} pixels darkened");
+        assert!(lit > 100, "{backend:?}: the point light lights the ball, {lit}");
+        assert_eq!(
+            shadowed, 0,
+            "{backend:?}: the spot's shadow leaves the point light's surface as it was"
+        );
+    }
+}
+
+#[test]
+fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let scene = SpotScene {
+            direction: [-2.0, 0.0, -1.0],
+            intensity: 80.0,
+            blocker: true,
+            sun: false,
+            lamp: false,
+        };
+        let Some(mut app) = spot_scene(backend, 1.0, &scene) else {
+            continue;
+        };
+        // A flat screen right in front of the camera, off the spot's cone and off the middle of
+        // the frame: it hides the blocker from the camera and nothing from the light.
+        let mut ball = None;
+        app.registry
+            .query::<&MeshInstance>()
+            .for_each(&mut app.registry, |m| ball = Some(*m));
+        let hider = app.registry.spawn((
+            Transform {
+                translation: [0.246, 0.0, 3.9],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.25, 0.4, 0.01],
+            },
+            ball.unwrap(),
+        ));
+        app.update();
+        app.update();
+        let hidden = occluded(&stats(&mut app));
         assert!(
-            b < a,
-            "{backend:?}: the blocker darkens the ball, {b} against {a}"
+            hidden > 0,
+            "{backend:?}: the blocker is culled behind the screen in front of it, {hidden}"
+        );
+        // The screen leaves. This frame culls against the depth it left behind, so the blocker is
+        // only found by the second raster pass -- and has to reach the spot's map all the same.
+        app.registry
+            .insert(hider, (Transform::from_translation([0.0, 0.0, 50.0]),));
+        app.update();
+        let middle = luminance(center(&frame(&mut app)));
+        println!("{backend:?}: the middle of the ball reads {middle} behind the revealed blocker");
+        assert!(
+            middle < 200,
+            "{backend:?}: the revealed blocker shadows the ball in its first frame, {middle}"
         );
     }
 }

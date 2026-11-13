@@ -90,6 +90,8 @@ struct ViewGpu {
     spot_shadow_from_world: [f32; 16],
     /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
     spot_shadow: [f32; 4],
+    /// Which light that map was drawn for, so no other light is blocked by it.
+    spot_shadow_light: [u32; 4],
 }
 
 #[repr(C)]
@@ -991,7 +993,7 @@ impl ViewState {
             // A spot's shadow obeys the same strength and bias the sun's does, so one setting
             // controls every shadow in the frame.
             spot_shadow: match common.spot {
-                Some((_, texel, reach)) => [
+                Some((_, texel, reach, _)) => [
                     fx.shadow_strength.clamp(0.0, 1.0),
                     reach,
                     texel,
@@ -999,6 +1001,7 @@ impl ViewState {
                 ],
                 None => [0.0; 4],
             },
+            spot_shadow_light: [common.spot.map_or(0, |(.., light)| light), 0, 0, 0],
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx, settings.shadow_blend),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx, settings.shadow_blend),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx, settings.shadow_blend),
@@ -1169,8 +1172,8 @@ struct ViewCommon {
     /// The sky's colour, for those same passes.
     ambient: Vec3,
     /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
-    /// range, and that range.
-    spot: Option<(Mat4, f32, f32)>,
+    /// range, that range, and which light it is.
+    spot: Option<(Mat4, f32, f32, u32)>,
 }
 
 /// Where a view's tonemapped image goes.
@@ -2382,6 +2385,7 @@ pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
 const SPOT_SHADOW_SIZE: u32 = 1024;
 const SPOT_SHADOW_MAP_NAME: &str = "spot_shadow_map";
 const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
+const SPOT_SHADOW_PASS_NAME_CULL: &str = "spot_shadow_2";
 
 /// Tiles the screen is split into across and down, for the lights that reach each of them. A tile
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
@@ -4047,11 +4051,12 @@ impl Gpu {
         }
         // A spot must be searched for: a directional light, when there is one, is moved to index 0,
         // so `first` never finds a spot in a scene that also has a sun.
-        let spot = lights.iter().find(|l| l.is_spot()).map(|l| {
+        let spot = lights.iter().enumerate().find(|(_, l)| l.is_spot());
+        let spot = spot.map(|(index, l)| {
             let reach = l.color[3].max(0.1);
             let half = l.cone[3].clamp(-1.0, 1.0).acos();
             let texel = 2.0 * half.tan() * reach / SPOT_SHADOW_SIZE as f32;
-            (spot_shadow_matrix(l), texel, reach)
+            (spot_shadow_matrix(l), texel, reach, index as u32)
         });
         let sun = lights.first().filter(|l| l.is_directional());
         let sun_light = sun.map(|l| {
@@ -5371,18 +5376,6 @@ impl Gpu {
                         *map,
                     );
                 }
-                // The spot's map is drawn here, with the cascades: a pass added after this loop
-                // wrote nothing into a texture created before it.
-                if let (Some(spot_map), 3) = (spot_map_early, index) {
-                    shadow(
-                        g,
-                        SPOT_SHADOW_PASS_NAME,
-                        0,
-                        false,
-                        p.scene_shadow_spot,
-                        spot_map,
-                    );
-                }
                 if f.occlusion && plan.redraw_shadows {
                     shadow(
                         g,
@@ -5391,6 +5384,28 @@ impl Gpu {
                         true,
                         pipelines[index],
                         *map,
+                    );
+                }
+            }
+            // The spot's map is its own, whether or not a sun drew any cascade this frame.
+            if let Some(spot_map) = spot_map_early {
+                shadow(
+                    g,
+                    SPOT_SHADOW_PASS_NAME,
+                    0,
+                    false,
+                    p.scene_shadow_spot,
+                    spot_map,
+                );
+                // What occlusion culling only found in its second pass casts a shadow too.
+                if f.occlusion {
+                    shadow(
+                        g,
+                        SPOT_SHADOW_PASS_NAME_CULL,
+                        64,
+                        true,
+                        p.scene_shadow_spot,
+                        spot_map,
                     );
                 }
             }
