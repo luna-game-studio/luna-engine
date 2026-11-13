@@ -301,11 +301,14 @@ fn the_renderer_draws_hair_from_its_gpu_buffer_and_debug_drawing_shows_its_stran
             material: None,
         },
     ));
-    app.registry.spawn((DirectionalLight {
-        direction: [0.0, -1.0, 0.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([0.0, -1.0, 0.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     run(&mut app, 2);
     let stats = |app: &mut App| invoke(app, "render.stats", json!({}));
     // 24 strands of 8 segments, one draw.

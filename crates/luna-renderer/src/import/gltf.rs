@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use gltf::Gltf;
 use luna_abi::status;
 use luna_app::ApiCall;
@@ -308,7 +308,7 @@ fn build(
     let nodes = Nodes { meshes, s };
     let mut taken = vec![];
     for node in scene.nodes() {
-        nodes.spawn(w, root, &node, Quat::IDENTITY, &mut taken);
+        nodes.spawn(w, root, &node, &mut taken);
     }
     Ok(())
 }
@@ -397,15 +397,8 @@ struct Nodes {
 }
 
 impl Nodes {
-    /// Spawns `node` and its subtree below `parent`, whose rotation in the scene is `turn`.
-    fn spawn(
-        &self,
-        w: &mut Registry,
-        parent: Entity,
-        node: &gltf::Node,
-        turn: Quat,
-        taken: &mut Vec<String>,
-    ) {
+    /// Spawns `node` and its subtree below `parent`.
+    fn spawn(&self, w: &mut Registry, parent: Entity, node: &gltf::Node, taken: &mut Vec<String>) {
         let (translation, rotation, scale) = node.transform().decomposed();
         let pose = Transform {
             translation: translation.map(|x| x * self.s.scale),
@@ -431,16 +424,16 @@ impl Nodes {
             };
             w.insert(e, (camera,));
         }
-        let turn = turn * Quat::from_array(rotation);
+        // A glTF light shines down its node's own -Z, which is where a light of this renderer
+        // aims: the entity carries the node's rotation, and nothing more has to be said.
         if let Some(light) = node.light().filter(|_| self.s.lights) {
             let (color, intensity) = (light.color(), light.intensity());
             match light.kind() {
                 gltf::khr_lights_punctual::Kind::Directional => {
-                    let direction = (turn * Vec3::NEG_Z).to_array();
                     let sun = DirectionalLight {
-                        direction,
                         color,
                         illuminance: intensity,
+                        ..DirectionalLight::default()
                     };
                     w.insert(e, (sun,));
                 }
@@ -450,17 +443,13 @@ impl Nodes {
                     outer_cone_angle,
                 } => {
                     let range = light.range().unwrap_or((intensity * 100.0).sqrt());
-                    // The cone softens over the last quarter of its outer angle here rather than
-                    // over the inner one glTF names, so `inner_cone_angle` has no field to go in.
-                    let _ = inner_cone_angle;
                     let cone = SpotLight {
                         color,
                         intensity,
                         range: range * self.s.scale,
-                        // Down the node's own -Z: the entity carries the node's rotation, and a
-                        // spot's direction is read in its entity's axes.
-                        direction: Vec3::NEG_Z.to_array(),
+                        inner_angle: inner_cone_angle,
                         outer_angle: outer_cone_angle,
+                        ..SpotLight::default()
                     };
                     w.insert(e, (cone,));
                 }
@@ -478,7 +467,7 @@ impl Nodes {
         }
         let mut taken = vec![];
         for c in node.children() {
-            self.spawn(w, e, &c, turn, &mut taken);
+            self.spawn(w, e, &c, &mut taken);
         }
     }
 }

@@ -178,12 +178,18 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
     let camera = app.registry.get::<Camera>(node("camera")).unwrap();
     assert_eq!((camera.fov_y, camera.near, camera.active), (0.8, 0.05, 0));
     let sun = app.registry.get::<DirectionalLight>(node("sun")).unwrap();
-    assert!(
-        close(sun.direction, [0.0, -1.0, 0.0]),
-        "{:?}",
-        sun.direction
-    );
     assert_eq!((sun.color, sun.illuminance), ([1.0, 0.9, 0.8], 3.0));
+    // A light shines down its entity's own -Z, as a glTF light does down its node's: the node's
+    // rotation is the whole of where it points, here straight down.
+    let aim = |path: &str| {
+        let pose = app.registry.get::<Transform>(node(path)).unwrap();
+        pose.world_from_local()
+            .transform_vector3(glam::Vec3::NEG_Z)
+            .to_array()
+    };
+    assert!(close(aim("sun"), [0.0, -1.0, 0.0]), "{:?}", aim("sun"));
+    // An imported light casts a shadow as any other does.
+    assert!(sun.cast_shadows && sun.shadow_strength == 1.0);
     let lamp = app.registry.get::<PointLight>(node("lamp")).unwrap();
     assert_eq!(
         (lamp.color, lamp.intensity, lamp.range),
@@ -201,11 +207,13 @@ fn a_gltf_imports_its_meshes_materials_textures_and_node_tree_as_parts() {
         "{}",
         torch.outer_angle
     );
+    // Both angles of the cone: the inner one is where the falloff starts.
     assert!(
-        close(torch.direction, [0.0, 0.0, -1.0]),
-        "{:?}",
-        torch.direction
+        (torch.inner_angle - 0.2).abs() < 1e-5,
+        "{}",
+        torch.inner_angle
     );
+    assert!(close(aim("torch"), [0.0, 0.0, -1.0]), "{:?}", aim("torch"));
     assert!(
         app.registry.get::<PointLight>(node("torch")).is_none(),
         "a spot is not also a point light"
@@ -227,7 +235,7 @@ fn a_spot_on_a_turned_node_points_down_the_nodes_own_axis() {
             "color": [1.0, 1.0, 1.0],
             "intensity": 10.0,
             "range": 5.0,
-            "spot": { "innerConeAngle": 0.2, "outerConeAngle": 0.6 }
+            "spot": { "outerConeAngle": 0.6 }
         }] } },
         "scene": 0,
         "scenes": [{ "nodes": [0] }],
@@ -244,11 +252,9 @@ fn a_spot_on_a_turned_node_points_down_the_nodes_own_axis() {
     let asset = entity(&import(&mut app, "models/torch.gltf")["asset"]);
     let torch = part(&app, asset, "scene/arm/torch");
     let light = app.registry.get::<SpotLight>(torch).unwrap();
-    assert!(
-        close(light.direction, [0.0, 0.0, -1.0]),
-        "{:?}",
-        light.direction
-    );
+    // A cone with no inner angle named has none, which is glTF's own default: the light falls
+    // off from the axis to the edge.
+    assert_eq!((light.inner_angle, light.outer_angle), (0.0, 0.6));
     let pose = app.registry.get::<Transform>(torch).unwrap();
     assert_eq!(pose.rotation, [half, 0.0, 0.0, half]);
 }
@@ -561,11 +567,14 @@ fn the_imported_ship_and_svg_render_on_the_gpu() {
     let text = format!("[scene]\n\n[entity ship from=@models/ship.gltf#{id}:scene]\n");
     app.invoke("scene.load", json!({ "scene": text })).unwrap();
     // Lit from the front, where the model's quads face.
-    app.registry.spawn((DirectionalLight {
-        direction: [0.3, -0.3, -1.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([0.3, -0.3, -1.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     let camera = app.registry.spawn((
         Transform::from_translation([1.0, 2.5, 6.0]),
         Camera::default(),

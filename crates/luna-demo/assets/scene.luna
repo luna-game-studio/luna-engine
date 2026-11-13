@@ -548,9 +548,9 @@ Transform.translation = (9, 3.5, -10.2)
 Transform.scale = (0.5, 0.5, 0.5)
 
 [entity sun]
-DirectionalLight.direction = (-0.32444286, -0.81110716, -0.48666432)
 DirectionalLight.color = (1, 0.95, 0.85)
 DirectionalLight.illuminance = 2.5
+Transform.rotation = (-0.47038856, 0.18815543, 0, 0.8621671)
 
 [entity lamp_red]
 PointLight.color = (1, 0.3, 0.2)

@@ -226,11 +226,14 @@ fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
                 target: None,
             },
         ));
-        registry.spawn((DirectionalLight {
-            direction: [0.0, 0.0, -1.0],
-            color: [1.0; 3],
-            illuminance: 3.0,
-        },));
+        registry.spawn((
+            Transform::looking_along([0.0, 0.0, -1.0]),
+            DirectionalLight {
+                color: [1.0; 3],
+                illuminance: 3.0,
+                ..DirectionalLight::default()
+            },
+        ));
         let (root, texture) = spawn_offscreen_root(registry, [32, 32], 1.0);
         let mesh = Some(spawn_mesh(registry, &quad()));
         let material = Some(registry.spawn((Material {
@@ -381,11 +384,14 @@ fn a_sub_viewport_host_shows_what_a_camera_renders_into_its_texture() {
             ..Transform::IDENTITY
         };
         registry.spawn((turned, Camera::default()));
-        registry.spawn((DirectionalLight {
-            direction: [0.0, 0.0, -1.0],
-            color: [1.0; 3],
-            illuminance: 3.0,
-        },));
+        registry.spawn((
+            Transform::looking_along([0.0, 0.0, -1.0]),
+            DirectionalLight {
+                color: [1.0; 3],
+                illuminance: 3.0,
+                ..DirectionalLight::default()
+            },
+        ));
         let texture = registry.spawn((GpuTexture {
             width: 32,
             height: 32,

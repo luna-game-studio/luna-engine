@@ -118,15 +118,47 @@ component! {
 }
 
 component! {
-    /// Light arriving from infinitely far along `direction` (the way it travels), a world
-    /// direction. `color` times `illuminance` is what the light delivers to a surface facing it,
-    /// per unit of area: a white diffuse surface facing it reflects `illuminance` over pi. A glTF
-    /// light's lux are taken as `illuminance` unchanged.
+    /// Light arriving from infinitely far, travelling down the entity's own -Z: the entity's
+    /// rotation aims it, and an entity with no pose shines down the world's -Z. `color` times
+    /// `illuminance` is what the light delivers to a surface facing it, per unit of area: a white
+    /// diffuse surface facing it reflects `illuminance` over pi. A glTF light's lux are taken as
+    /// `illuminance` unchanged.
+    ///
+    /// The shadow it casts is its own: `cast_shadows` turns it on, `shadow_strength` is how dark
+    /// it is (1 takes all of this light away, 0 casts none) and `shadow_bias` is depth added, in
+    /// meters, to the offset that keeps a surface out of its own shadow, which already follows
+    /// the map's texel and the surface's slope. The shadow reaches `shadow_distance` meters from
+    /// the eye, fades out over the last `shadow_fade` of that distance, and each cascade fades
+    /// into the next over the last `shadow_blend` of its own range.
     pub struct DirectionalLight {
-        pub direction: [f32; 3],
         #[color(linear)]
         pub color: [f32; 3],
         pub illuminance: f32,
+        pub cast_shadows: bool,
+        pub shadow_strength: f32,
+        #[unit(m)]
+        pub shadow_bias: f32,
+        #[unit(m)]
+        pub shadow_distance: f32,
+        pub shadow_fade: f32,
+        pub shadow_blend: f32,
+    }
+}
+
+impl Default for DirectionalLight {
+    fn default() -> Self {
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 1.0,
+            cast_shadows: true,
+            shadow_strength: 1.0,
+            // The offsets that keep a surface out of its own shadow come from the map's texel, so
+            // nothing is added to them: a constant here hides the shadow of anything thinner than it.
+            shadow_bias: 0.0,
+            shadow_distance: 40.0,
+            shadow_fade: 0.1,
+            shadow_blend: 0.1,
+        }
     }
 }
 
@@ -146,19 +178,41 @@ component! {
 }
 
 component! {
-    /// The same lamp as a [`PointLight`], but shining only inside a cone: `direction` is the way it
-    /// travels in the entity's own axes, so the entity's rotation turns the cone, and
-    /// `outer_angle` is the half-angle of the cone in radians, at most a quarter turn. The edge
-    /// of the cone is softened over the quarter of its cosine range nearest the edge, so it falls
-    /// off rather than cutting. `intensity` and `range` are a [`PointLight`]'s, inside the cone.
+    /// The same lamp as a [`PointLight`], but shining only inside a cone down the entity's own
+    /// -Z, so the entity's rotation turns the cone. `outer_angle` is the half-angle of the cone in
+    /// radians, at most a quarter turn, and `inner_angle` the half-angle inside which the light is
+    /// whole: between the two it falls off, so an `inner_angle` of 0 falls off across the whole
+    /// cone. `intensity` and `range` are a [`PointLight`]'s, inside the cone.
+    ///
+    /// `cast_shadows`, `shadow_strength` and `shadow_bias` are a [`DirectionalLight`]'s, for the
+    /// shadow this light casts.
     pub struct SpotLight {
         #[color(linear)]
         pub color: [f32; 3],
         pub intensity: f32,
         #[unit(m)]
         pub range: f32,
-        pub direction: [f32; 3],
+        pub inner_angle: f32,
         pub outer_angle: f32,
+        pub cast_shadows: bool,
+        pub shadow_strength: f32,
+        #[unit(m)]
+        pub shadow_bias: f32,
+    }
+}
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        SpotLight {
+            color: [1.0; 3],
+            intensity: 1.0,
+            range: 10.0,
+            inner_angle: 0.0,
+            outer_angle: std::f32::consts::FRAC_PI_4,
+            cast_shadows: true,
+            shadow_strength: 1.0,
+            shadow_bias: 0.0,
+        }
     }
 }
 
@@ -448,8 +502,11 @@ component! {
         // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
         // the tonemap, antialiasing and the debug overlay brings it back to the target's size.
         pub render_scale: f32,
-        // Share of a cascade's own range over which it fades into the next one.
-        pub shadow_blend: f32,
+        // The side of each cascade map of the sun's shadow, in texels, and how many cascades its
+        // range is split into, from one to four. A view drawn into a texture holds smaller maps
+        // when the texture is small.
+        pub shadow_map_size: u32,
+        pub shadow_cascades: u32,
         // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass, with one
         // filter at every render scale, limited by the contrast around each pixel. A frame
         // rendered at the target's size runs that pass for the sharpening alone.
@@ -485,7 +542,8 @@ impl Default for RenderSettings {
             occlusion: true,
             backface_culling: true,
             render_scale: 1.0,
-            shadow_blend: 0.1,
+            shadow_map_size: 2048,
+            shadow_cascades: 4,
             sharpen: 0.0,
             fog_shadows: true,
             clouds: false,

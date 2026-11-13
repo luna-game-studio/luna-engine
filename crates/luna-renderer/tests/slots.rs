@@ -55,11 +55,14 @@ fn scene() -> App {
             material: None,
         },
     ));
-    app.registry.spawn((DirectionalLight {
-        direction: [0.0, 0.0, -1.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([0.0, 0.0, -1.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     app
 }
 

@@ -42,7 +42,8 @@ component! {
     /// despawned: the entity's [`LINES_BLOB`], [`TRIANGLES_BLOB`], [`TEXT_BLOB`] and
     /// [`BATCH_DRAWS_BLOB`]. Colors are sRGB RGBA8, alpha blended. `depth_test` hides what is
     /// behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow from the
-    /// first directional light onto the scene (its lines cast none and are not drawn).
+    /// sun onto the scene (its lines cast none and are not drawn), in a frame whose sun casts no
+    /// shadow of its own: the scene's cascades take precedence over the overlay's map.
     pub struct LineSet {
         pub depth_test: bool,
         pub cast_shadow: bool,
@@ -207,7 +208,7 @@ impl DebugDraw {
         t.extend([a, b, c].map(|p| pack(p, color)));
     }
 
-    /// [`triangle`](Self::triangle) that also casts a shadow from the first directional light
+    /// [`triangle`](Self::triangle) that also casts a shadow from the sun
     /// onto the scene.
     pub fn triangle_casting_shadow(
         &mut self,
@@ -264,8 +265,8 @@ impl DebugDraw {
         });
     }
 
-    /// [`draw_batch`](Self::draw_batch) that also casts a shadow from the first directional
-    /// light onto the scene (a wireframe draw casts the shadow of its edges).
+    /// [`draw_batch`](Self::draw_batch) that also casts a shadow from the sun onto the scene (a
+    /// wireframe draw casts the shadow of its edges).
     pub fn draw_batch_casting_shadow(
         &mut self,
         batch: Entity,
@@ -671,12 +672,18 @@ pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -
 /// texels lie still on the world: the map is as large as the sphere whichever way it is seen from,
 /// and it moves across the light's plane a whole texel at a time, so a caster that has not moved is
 /// drawn into the same texels wherever `centre` goes.
-pub(crate) fn sphere_shadow_view(direction: Vec3, centre: Vec3, radius: f32) -> ShadowView {
+pub(crate) fn sphere_shadow_view(
+    direction: Vec3,
+    centre: Vec3,
+    radius: f32,
+    // The side of the map the view is drawn into, in texels.
+    size: u32,
+) -> ShadowView {
     let light_from_world = light_from_world(direction);
     // A hundredth more than the sphere, ten texels a side: room for the texels the filter reads
     // around a point and for the half texel the box moves by below.
     let half = 1.01 * radius;
-    let texel = 2.0 * half / SHADOW_MAP_SIZE as f32;
+    let texel = 2.0 * half / size as f32;
     let q = light_from_world.transform_point3(centre);
     let middle = Vec3::new(
         (q.x / texel).round() * texel,
@@ -973,7 +980,7 @@ impl DebugGpu {
 
     /// Uploads what `debug` draws this frame (and the batch pools when the Registry's batches
     /// changed) and lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
-    /// are cast along `light`, the first directional light's direction, when there is one; the
+    /// are cast along `light`, the sun's direction, when there is one; the
     /// light's view of the casters comes back with the frame.
     pub fn prepare(
         &mut self,

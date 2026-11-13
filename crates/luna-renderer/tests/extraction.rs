@@ -79,11 +79,14 @@ fn scene(instances: u32, lights: u32) -> (App, Scene) {
             ))
         })
         .collect();
-    app.registry.spawn((DirectionalLight {
-        direction: [0.0, -1.0, 0.0],
-        color: [1.0; 3],
-        illuminance: 2.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([0.0, -1.0, 0.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 2.0,
+            ..DirectionalLight::default()
+        },
+    ));
     let camera = app.registry.spawn((
         Transform::from_translation([50.0, 50.0, 20.0]),
         Camera::default(),
@@ -161,11 +164,11 @@ fn lights_that_come_and_go_are_counted_and_uploaded_by_change() {
 fn a_hidden_directional_light_is_not_drawn() {
     let (mut app, _) = scene(10, 2);
     let sun = app.registry.spawn((
-        Transform::IDENTITY,
+        Transform::looking_along([1.0, -1.0, 0.0]),
         DirectionalLight {
-            direction: [1.0, -1.0, 0.0],
             color: [1.0; 3],
             illuminance: 1.0,
+            ..DirectionalLight::default()
         },
     ));
     app.update();

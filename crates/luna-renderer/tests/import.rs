@@ -338,7 +338,7 @@ fn the_import_module_documents_everything_it_registers() {
 #[test]
 fn a_spot_light_survives_a_scene_round_trip() {
     let (mut app, _root) = app("spot");
-    let scene = "[scene]\nSpotLight.color = [0.25, 1.0, 0.5]\nSpotLight.intensity = 30.0\nSpotLight.range = 7.0\nSpotLight.direction = [0.0, 0.0, -1.0]\nSpotLight.outer_angle = 0.6\nTransform\n";
+    let scene = "[scene]\nSpotLight.color = [0.25, 1.0, 0.5]\nSpotLight.intensity = 30.0\nSpotLight.range = 7.0\nSpotLight.inner_angle = 0.2\nSpotLight.outer_angle = 0.6\nSpotLight.shadow_strength = 0.5\nTransform\n";
     let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let e = entity(&root["root"]);
     let loaded = app
@@ -349,8 +349,12 @@ fn a_spot_light_survives_a_scene_round_trip() {
         color: [0.25, 1.0, 0.5],
         intensity: 30.0,
         range: 7.0,
-        direction: [0.0, 0.0, -1.0],
+        inner_angle: 0.2,
         outer_angle: 0.6,
+        // A field the text leaves out is the light's default: it casts a shadow, with no bias.
+        cast_shadows: true,
+        shadow_strength: 0.5,
+        shadow_bias: 0.0,
     };
     assert_eq!(*loaded, written);
     let saved = app

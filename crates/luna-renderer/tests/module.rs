@@ -51,11 +51,17 @@ fn first_frame(width: u32, height: u32) -> App {
             material: None,
         },
     ));
-    app.registry.spawn((DirectionalLight {
-        direction: [0.0, 0.0, -1.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    // A sun that casts no shadow: the frames these tests describe are the ones without the cascade
+    // passes, and the tests of the shadow turn it on.
+    app.registry.spawn((
+        Transform::looking_along([0.0, 0.0, -1.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            cast_shadows: false,
+            ..DirectionalLight::default()
+        },
+    ));
     app.update();
     app
 }
@@ -65,6 +71,24 @@ fn sphere(app: &mut App) -> luna_ecs::Entity {
     let api = app.api(PROCEDURAL).unwrap();
     let made = procedural_api::sphere(&api, &mut app.registry, &SphereMesh { subdivisions: 4 });
     made.unwrap().mesh.unwrap()
+}
+
+/// The scene's one directional light, with the entity that aims it.
+fn sun(app: &mut App) -> luna_ecs::Entity {
+    let mut suns = vec![];
+    app.registry
+        .query::<(luna_ecs::Entity, &DirectionalLight)>()
+        .for_each(&mut app.registry, |(e, _)| suns.push(e));
+    suns[0]
+}
+
+/// Whether that light casts a shadow.
+fn cast_shadows(app: &mut App, cast: bool) {
+    let sun = sun(app);
+    app.registry
+        .get_mut::<DirectionalLight>(sun)
+        .unwrap()
+        .cast_shadows = cast;
 }
 
 fn mesh_of(app: &mut App) -> luna_ecs::Entity {
@@ -1348,11 +1372,33 @@ fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
 }
 
 #[test]
-fn shadows_add_four_depth_passes_only_while_they_are_on() {
+fn a_sun_that_sets_no_shadow_field_draws_its_cascades() {
     let mut app = scene();
+    let sun = sun(&mut app);
+    // Nothing but what it shines with: every shadow field is the component's default.
+    *app.registry.get_mut::<DirectionalLight>(sun).unwrap() = DirectionalLight {
+        color: [1.0; 3],
+        illuminance: 3.0,
+        ..DirectionalLight::default()
+    };
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(
+        (&stats["shadow_maps"], &stats["shadow_passes"]),
+        (&json!(4), &json!(4))
+    );
+    let passes = live_passes(&mut app);
+    assert!(passes.iter().any(|p| p == "scene_shadow"), "{passes:?}");
+}
+
+#[test]
+fn shadows_add_four_depth_passes_only_while_the_sun_casts_them() {
+    let mut app = scene();
+    cast_shadows(&mut app, false);
+    app.update();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p.starts_with("scene_shadow")));
-    post_fx(&mut app).shadow_strength = 1.0;
+    cast_shadows(&mut app, true);
     app.update();
     let with = live_passes(&mut app);
     let first = with
@@ -1384,14 +1430,15 @@ fn shadows_add_four_depth_passes_only_while_they_are_on() {
         with.iter().position(|p| p == "lighting").unwrap() > first + 1,
         "before the lighting that reads the map"
     );
-    post_fx(&mut app).shadow_strength = 0.0;
+    cast_shadows(&mut app, false);
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra passes");
 }
 
 #[test]
-fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothing() {
+fn the_cascade_maps_are_held_only_while_the_sun_casts_shadows_and_start_from_nothing() {
     let mut app = scene();
+    cast_shadows(&mut app, false);
     app.update();
     let held =
         |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
@@ -1406,7 +1453,7 @@ fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothin
             .to_owned()
     };
     assert_eq!(held(&mut app), 0, "shadows off: no map is held");
-    post_fx(&mut app).shadow_strength = 1.0;
+    cast_shadows(&mut app, true);
     app.update();
     assert_eq!(held(&mut app), 4, "shadows on: the four cascades");
     // Nothing has been drawn into a new map, however many frames ran with the shadows off.
@@ -1416,12 +1463,119 @@ fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothin
         enters(&mut app).starts_with("ShaderRead"),
         "then it is read"
     );
-    post_fx(&mut app).shadow_strength = 0.0;
+    cast_shadows(&mut app, false);
     app.update();
     assert_eq!(held(&mut app), 0, "off again: the maps are given back");
-    post_fx(&mut app).shadow_strength = 1.0;
+    cast_shadows(&mut app, true);
     app.update();
     assert_eq!(enters(&mut app), "Undefined", "and the new ones start over");
+}
+
+/// The side of every cascade map the last frame imported, a view at a time.
+fn cascade_map_sizes(app: &mut App) -> Vec<u64> {
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
+    let resources = frame["resources"].as_array().unwrap();
+    (resources.iter())
+        .filter(|r| r["name"] == "scene_shadow_map")
+        .map(|r| {
+            assert_eq!(r["size"][0], r["size"][1], "a cascade map is square");
+            r["size"][0].as_u64().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_view_into_a_small_texture_holds_smaller_cascade_maps_than_the_main_view() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    app.update();
+    let held =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
+    assert_eq!(cascade_map_sizes(&mut app), [2048], "the main view alone");
+    // A second view: a camera drawing into a texture 48 texels across.
+    let target = app.registry.spawn((GpuTexture {
+        width: 48,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.update();
+    // Twice its longer side, rounded up to a power of two; the views of a frame are recorded with
+    // the textures' first.
+    assert_eq!(cascade_map_sizes(&mut app), [128, 2048]);
+    assert_eq!(held(&mut app), 8, "four cascades for each view");
+    // The setting is the most either holds.
+    set(&mut app, |s| s.shadow_map_size = 512);
+    app.update();
+    assert_eq!(cascade_map_sizes(&mut app), [128, 512]);
+    set(&mut app, |s| s.shadow_map_size = 64);
+    app.update();
+    assert_eq!(cascade_map_sizes(&mut app), [64, 64]);
+    assert_eq!(held(&mut app), 8, "the old maps were given back");
+}
+
+#[test]
+fn the_cascade_count_is_how_many_maps_a_view_holds_and_how_many_it_draws() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    app.update();
+    let held =
+        |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["shadow_maps"].clone();
+    let drawn = |app: &mut App| -> Vec<String> {
+        let passes = live_passes(app);
+        (passes.into_iter())
+            .filter(|p| p.starts_with("scene_shadow"))
+            .collect()
+    };
+    for (count, passes) in [
+        (
+            2,
+            vec![
+                "scene_shadow",
+                "scene_shadow_2",
+                "scene_shadow_far",
+                "scene_shadow_far_2",
+            ],
+        ),
+        (1, vec!["scene_shadow", "scene_shadow_2"]),
+        (
+            3,
+            vec![
+                "scene_shadow",
+                "scene_shadow_2",
+                "scene_shadow_far",
+                "scene_shadow_far_2",
+                "scene_shadow_c2",
+                "scene_shadow_c2_2",
+            ],
+        ),
+    ] {
+        set(&mut app, |s| s.shadow_cascades = count);
+        app.update();
+        assert_eq!(held(&mut app), count, "{count} cascades");
+        // Maps of another number hold nothing yet, so the frame that makes them draws them.
+        assert_eq!(drawn(&mut app), passes, "{count} cascades");
+        // And only those maps are in the frame: no place past the last cascade brings its own.
+        let frame = app.invoke("render.frame.describe", json!({})).unwrap();
+        let maps = (frame["resources"].as_array().unwrap().iter())
+            .filter(|r| r["name"].as_str().unwrap().starts_with("scene_shadow_map"))
+            .count();
+        assert_eq!(maps, count as usize, "{count} cascades");
+    }
+    // A count there is no room for is the nearest there is.
+    set(&mut app, |s| s.shadow_cascades = 9);
+    app.update();
+    assert_eq!(held(&mut app), 4);
+    set(&mut app, |s| s.shadow_cascades = 0);
+    app.update();
+    assert_eq!(held(&mut app), 1);
 }
 
 #[test]
@@ -1455,14 +1609,9 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
         "nothing the sky is made of changed"
     );
     // The sun moves: the sky is made again, once for both views.
-    let mut suns = vec![];
-    app.registry
-        .query::<(luna_ecs::Entity, &DirectionalLight)>()
-        .for_each(&mut app.registry, |(e, _)| suns.push(e));
-    app.registry
-        .get_mut::<DirectionalLight>(suns[0])
-        .unwrap()
-        .direction = [0.0, -1.0, -1.0];
+    let first = sun(&mut app);
+    *app.registry.get_mut::<Transform>(first).unwrap() =
+        Transform::looking_along([0.0, -1.0, -1.0]);
     app.update();
     assert_eq!(
         prefilters(&mut app),
@@ -1487,6 +1636,36 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
     assert_eq!(prefilters(&mut app), 1, "the glow around the sun changed");
     app.update();
     assert_eq!(prefilters(&mut app), 0);
+    // Whether the sun casts a shadow is nothing the sky is made of.
+    cast_shadows(&mut app, true);
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "the sun casts a shadow");
+    // Another light becomes the sun: a dimmer one from elsewhere changes nothing the sky is made
+    // of, and once it is the brighter of the two the sky is the one around it.
+    let second = app.registry.spawn((
+        Transform::looking_along([1.0, -1.0, 0.0]),
+        DirectionalLight {
+            illuminance: 1.0,
+            ..DirectionalLight::default()
+        },
+    ));
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "a dimmer light is not the sun");
+    app.registry
+        .get_mut::<DirectionalLight>(second)
+        .unwrap()
+        .illuminance = 9.0;
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "another light became the sun");
+    app.update();
+    assert_eq!(prefilters(&mut app), 0);
+    // The light that casts a shadow is the sun before a brighter one that casts none.
+    app.registry
+        .get_mut::<DirectionalLight>(second)
+        .unwrap()
+        .cast_shadows = false;
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the first light is the sun again");
 }
 
 #[test]

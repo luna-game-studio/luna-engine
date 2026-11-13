@@ -17,10 +17,17 @@ pub(crate) struct LightGpu {
     /// Direction the light travels with w = 0, or a point light's position with w = 1, or a spot's
     /// position with w = 2.
     pub position: [f32; 4],
-    /// Radiance scale; w is a point light's range.
+    /// Radiance scale; w is a point or spot light's range.
     pub color: [f32; 4],
-    /// A spot light's direction with the cosine of its outer angle in w; zero for the others.
+    /// A spot light's direction with the cosine of its outer angle in w. A directional light has
+    /// no cone and keeps the range of its shadow here: x how far from the eye it reaches, in
+    /// meters, y the share of that distance it fades out over, z the share of a cascade's range
+    /// that fades into the next cascade. Zero for a point light.
     pub cone: [f32; 4],
+    /// The shadow the light casts: x its strength, which is 0 for a light that casts none, y
+    /// meters of depth added to the bias. Then z, the cosine of a spot's inner angle, which has no
+    /// lane left beside the outer one.
+    pub shadow: [f32; 4],
 }
 
 /// A box that repaints what is inside it, as the lighting pass reads it.
@@ -149,6 +156,24 @@ impl LightGpu {
     pub fn is_spot(&self) -> bool {
         self.position[3] == 2.0
     }
+
+    /// Whether the light casts a shadow: it is set to, with a strength above nothing.
+    pub fn casts_shadows(&self) -> bool {
+        self.shadow[0] > 0.0
+    }
+
+    /// How bright the light is, as the eye weighs its colour.
+    fn brightness(&self) -> f32 {
+        0.2126 * self.color[0] + 0.7152 * self.color[1] + 0.0722 * self.color[2]
+    }
+
+    /// The first two lanes of `shadow`, from a light's own settings.
+    fn shadow_of(cast: bool, strength: f32, bias: f32) -> [f32; 2] {
+        match cast {
+            true => [strength.clamp(0.0, 1.0), bias.max(0.0)],
+            false => [0.0; 2],
+        }
+    }
 }
 
 /// A light of an entity: an entity may hold a directional, a point and a spot light.
@@ -159,8 +184,13 @@ enum Kind {
     Cone,
 }
 
-/// The lights buffer as a dense array. A directional light, when there is one, sits at index 0:
-/// the debug shadow map darkens that one.
+/// The lights buffer as a dense array. The sun, when there is a directional light, sits at index
+/// 0: it is the one light the cascades and the debug shadow map darken, and the one the sky, the
+/// fog and the lens flare follow.
+///
+/// The sun is the brightest directional light that casts a shadow, or the brightest of them all
+/// when none casts one, and of two as bright the one with the lower entity id. The shadowing spot
+/// is chosen by the same rule among the spots that cast.
 #[derive(Default)]
 pub(crate) struct Lights {
     gpu: Vec<LightGpu>,
@@ -194,9 +224,6 @@ impl Lights {
                 self.owners.push(key);
                 self.index.insert(key, i);
                 self.dirty.push(i);
-                if l.is_directional() && !self.gpu[0].is_directional() {
-                    self.swap(0, i);
-                }
             }
             (Some(i), None) => {
                 let last = self.gpu.len() as u32 - 1;
@@ -204,14 +231,41 @@ impl Lights {
                 self.gpu.pop();
                 self.owners.pop();
                 self.index.remove(&key);
-                if i == 0
-                    && let Some(j) = self.gpu.iter().position(LightGpu::is_directional)
-                {
-                    self.swap(0, j as u32);
-                }
             }
             (None, None) => {}
         }
+        // Only a directional light coming, going or changing can change which one is the sun: a
+        // lamp removed from index 0 was there because the list held no directional light.
+        if key.1 == Kind::Sun
+            && let Some(sun) = self.chosen(LightGpu::is_directional)
+        {
+            self.swap(0, sun);
+        }
+    }
+
+    /// The light of one kind that casts the frame's shadow of that kind: the brightest that casts
+    /// one, the lower entity id of two as bright. With none casting, the brightest all the same,
+    /// which then casts nothing.
+    fn chosen(&self, kind: impl Fn(&LightGpu) -> bool) -> Option<u32> {
+        let rank = |i: &usize| {
+            let l = &self.gpu[*i];
+            (l.casts_shadows(), l.brightness(), self.owners[*i].0)
+        };
+        (0..self.gpu.len())
+            .filter(|&i| kind(&self.gpu[i]))
+            .max_by(|a, b| {
+                let (a, b) = (rank(a), rank(b));
+                (a.0.cmp(&b.0))
+                    .then(a.1.total_cmp(&b.1))
+                    .then(b.2.cmp(&a.2))
+            })
+            .map(|i| i as u32)
+    }
+
+    /// The spot whose shadow map the frame draws, when a spot casts one.
+    pub fn shadowing_spot(&self) -> Option<u32> {
+        self.chosen(LightGpu::is_spot)
+            .filter(|&i| self.gpu[i as usize].casts_shadows())
     }
 
     fn swap(&mut self, i: u32, j: u32) {
@@ -312,14 +366,25 @@ impl SceneLights {
             .get::<InheritedVisibility>(e)
             .is_none_or(|v| v.visible);
         let sun = registry.get::<DirectionalLight>(e).filter(|_| visible);
+        // Both aimed lights travel down their entity's own -Z, so turning the entity turns the
+        // light. A directional light needs no position, so one with no pose has the world's axes.
+        let aim = |t: &GlobalTransform| {
+            let (_, rotation, _) = t.to_scale_rotation_translation();
+            (rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z)
+        };
         let sun = sun.map(|l| {
-            let d = Vec3::from_array(l.direction).normalize_or(Vec3::NEG_Z);
+            let [strength, bias] =
+                LightGpu::shadow_of(l.cast_shadows, l.shadow_strength, l.shadow_bias);
             LightGpu {
-                position: d.extend(0.0).to_array(),
+                position: pose()
+                    .map_or(Vec3::NEG_Z, |t| aim(&t))
+                    .extend(0.0)
+                    .to_array(),
                 color: (Vec3::from_array(l.color) * l.illuminance)
                     .extend(0.0)
                     .to_array(),
-                cone: [0.0; 4],
+                cone: [l.shadow_distance, l.shadow_fade, l.shadow_blend, 0.0],
+                shadow: [strength, bias, 0.0, 0.0],
             }
         });
         self.lights.set((e, Kind::Sun), sun);
@@ -330,28 +395,26 @@ impl SceneLights {
                 .extend(l.range.max(1e-3))
                 .to_array(),
             cone: [0.0; 4],
+            shadow: [0.0; 4],
         });
         self.lights.set((e, Kind::Lamp), lamp);
-        // The cone's direction is the way it travels, and only the cosine of its outer angle has
-        // to reach the shader: the edge softens over the last quarter of the angle, which is a
-        // fraction rather than another setting.
+        // The cone's direction is the way it travels, and its two angles reach the shader as
+        // cosines: the light is whole inside the inner one and falls off to the outer one.
         let cone = registry
             .get::<SpotLight>(e)
             .filter(|_| visible)
             .zip(pose())
             .map(|(l, t)| {
-                // The direction is given in the entity's own axes, so turning the entity turns
-                // the cone with it.
-                let (_, rotation, _) = t.to_scale_rotation_translation();
+                let outer = l.outer_angle.clamp(1e-3, std::f32::consts::FRAC_PI_2);
+                let [strength, bias] =
+                    LightGpu::shadow_of(l.cast_shadows, l.shadow_strength, l.shadow_bias);
                 LightGpu {
                     position: Vec3::from_array(t.translation).extend(2.0).to_array(),
                     color: (Vec3::from_array(l.color) * l.intensity)
                         .extend(l.range.max(1e-3))
                         .to_array(),
-                    cone: (rotation * Vec3::from_array(l.direction))
-                        .normalize_or(Vec3::NEG_Z)
-                        .extend(l.outer_angle.clamp(1e-3, std::f32::consts::FRAC_PI_2).cos())
-                        .to_array(),
+                    cone: aim(&t).extend(outer.cos()).to_array(),
+                    shadow: [strength, bias, l.inner_angle.clamp(0.0, outer).cos(), 0.0],
                 }
             });
         self.lights.set((e, Kind::Cone), cone);
@@ -367,13 +430,26 @@ mod tests {
             position: [x, 0.0, 0.0, if directional { 0.0 } else { 1.0 }],
             color: [1.0; 4],
             cone: [0.0; 4],
+            shadow: [1.0, 0.0, 0.0, 0.0],
         })
+    }
+
+    /// A directional light marked `x`, as bright as `brightness`, casting a shadow or not.
+    fn sun(x: f32, brightness: f32, casts: bool) -> Option<LightGpu> {
+        Some(LightGpu {
+            color: [brightness; 4],
+            shadow: [if casts { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            ..light(true, x).unwrap()
+        })
+    }
+
+    fn e(i: u64) -> Entity {
+        Entity::from_bits((1 << 32) | i).unwrap()
     }
 
     #[test]
     fn a_directional_light_stays_first_while_lights_come_and_go() {
         let mut l = Lights::default();
-        let e = |i: u64| Entity::from_bits((1 << 32) | i).unwrap();
         l.set((e(1), Kind::Lamp), light(false, 1.0));
         l.set((e(2), Kind::Lamp), light(false, 2.0));
         l.set((e(3), Kind::Sun), light(true, 3.0));
@@ -397,6 +473,67 @@ mod tests {
         l.take_dirty();
         l.set((e(2), Kind::Lamp), light(false, 2.0));
         assert!(l.take_dirty().is_empty());
+    }
+
+    #[test]
+    fn the_sun_is_the_brightest_directional_light_that_casts_a_shadow() {
+        let first = |l: &Lights| l.gpu()[0].position[0];
+        // Whatever order they arrive in, and whichever was there first.
+        for order in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
+            let mut l = Lights::default();
+            l.set((e(9), Kind::Lamp), light(false, 9.0));
+            for i in order {
+                let (brightness, casts) = [(5.0, false), (2.0, true), (1.0, true)][i - 1];
+                l.set((e(i as u64), Kind::Sun), sun(i as f32, brightness, casts));
+            }
+            assert_eq!(first(&l), 2.0, "{order:?}: the brightest that casts");
+            // One that stops casting gives its place to the next.
+            l.set((e(2), Kind::Sun), sun(2.0, 2.0, false));
+            assert_eq!(first(&l), 3.0, "{order:?}: the only one left casting");
+            // With none casting, the brightest of them all is still the sun the sky follows.
+            l.set((e(3), Kind::Sun), sun(3.0, 1.0, false));
+            assert_eq!(first(&l), 1.0, "{order:?}: none casts");
+            // A light made brighter than the sun takes its place.
+            l.set((e(3), Kind::Sun), sun(3.0, 8.0, false));
+            assert_eq!(first(&l), 3.0, "{order:?}: the brightest");
+            for (i, &(owner, kind)) in l.owners.iter().enumerate() {
+                assert_eq!(l.index[&(owner, kind)], i as u32);
+            }
+        }
+    }
+
+    #[test]
+    fn of_two_suns_as_bright_the_lower_entity_id_is_the_sun() {
+        for order in [[4u64, 7], [7, 4]] {
+            let mut l = Lights::default();
+            for i in order {
+                l.set((e(i), Kind::Sun), sun(i as f32, 3.0, true));
+            }
+            assert_eq!(l.gpu()[0].position[0], 4.0, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn the_shadowing_spot_is_the_brightest_spot_that_casts_a_shadow() {
+        let spot = |x: f32, brightness: f32, casts: bool| {
+            Some(LightGpu {
+                position: [x, 0.0, 0.0, 2.0],
+                ..sun(x, brightness, casts).unwrap()
+            })
+        };
+        let mut l = Lights::default();
+        assert_eq!(l.shadowing_spot(), None);
+        l.set((e(1), Kind::Cone), spot(1.0, 9.0, false));
+        assert_eq!(l.shadowing_spot(), None, "the only spot casts none");
+        l.set((e(2), Kind::Cone), spot(2.0, 1.0, true));
+        l.set((e(3), Kind::Cone), spot(3.0, 4.0, true));
+        l.set((e(4), Kind::Cone), spot(4.0, 4.0, true));
+        let chosen = l.shadowing_spot().unwrap();
+        assert_eq!(l.gpu()[chosen as usize].position[0], 3.0);
+        // A sun at index 0 is never taken for it.
+        l.set((e(5), Kind::Sun), sun(5.0, 50.0, true));
+        let chosen = l.shadowing_spot().unwrap();
+        assert_eq!(l.gpu()[chosen as usize].position[0], 3.0);
     }
 }
 

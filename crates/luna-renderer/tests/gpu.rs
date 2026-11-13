@@ -20,6 +20,40 @@ fn set(app: &mut App, f: impl FnOnce(&mut RenderSettings)) {
     f(app.registry.get_mut::<RenderSettings>(singleton).unwrap());
 }
 
+/// Changes every `C` the Registry holds.
+fn each<C: luna_ecs::Component>(app: &mut App, f: impl Fn(&mut C)) {
+    let mut found = vec![];
+    app.registry
+        .query::<(luna_ecs::Entity, &C)>()
+        .for_each(&mut app.registry, |(e, _)| found.push(e));
+    for e in found {
+        f(app.registry.get_mut::<C>(e).unwrap());
+    }
+}
+
+/// How dark the shadow of every light that casts one is, 0 for none. A shadow's settings are its
+/// light's own, so the lights have to be there already.
+fn set_shadow_strength(app: &mut App, strength: f32) {
+    each::<DirectionalLight>(app, |l| l.shadow_strength = strength);
+    each::<SpotLight>(app, |l| l.shadow_strength = strength);
+}
+
+/// How far from the eye every directional light's shadow reaches.
+fn set_shadow_distance(app: &mut App, distance: f32) {
+    each::<DirectionalLight>(app, |l| l.shadow_distance = distance);
+}
+
+/// The share of a cascade's range that fades into the next one, for every directional light.
+fn set_shadow_blend(app: &mut App, blend: f32) {
+    each::<DirectionalLight>(app, |l| l.shadow_blend = blend);
+}
+
+/// The inner angle of a spot whose light falls off over the quarter of its cosine range nearest
+/// the edge of the cone.
+fn soft_edge(outer_angle: f32) -> f32 {
+    (0.75 * outer_angle.cos() + 0.25).acos()
+}
+
 const SIZE: u32 = 96;
 const FOV: f32 = 1.6;
 const NEAR: f32 = 0.05;
@@ -159,11 +193,14 @@ fn scene_in(
     ));
     app.registry
         .spawn((instance, MeshInstance { mesh, material }));
-    app.registry.spawn((DirectionalLight {
-        direction: light,
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along(light),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     app.update();
     app
 }
@@ -483,11 +520,14 @@ fn walled_scene(
         ));
         ball.get_or_insert(e);
     }
-    app.registry.spawn((DirectionalLight {
-        direction: [0.3, -0.5, -1.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([0.3, -0.5, -1.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     Some((app, camera, ball.unwrap()))
 }
 
@@ -813,6 +853,9 @@ fn every_path_records_the_same_frame_for_one_and_for_a_hundred_instances() {
             let Some(mut app) = lit_sphere(backend, bindless) else {
                 continue;
             };
+            // A still frame, as the frame with a hundred is when it is read: a frame that draws
+            // the sun's cascades records their passes and one that finds them drawn does not.
+            app.update();
             app.update();
             let one = stats(&mut app)["commands"].clone();
             let mut first = None;
@@ -1498,11 +1541,14 @@ fn with_and_without_backface_culling(
         for &t in instances {
             app.registry.spawn((t, MeshInstance { mesh, material }));
         }
-        app.registry.spawn((DirectionalLight {
-            direction: [-0.3, -0.5, -1.0],
-            color: [1.0; 3],
-            illuminance: 3.0,
-        },));
+        app.registry.spawn((
+            Transform::looking_along([-0.3, -0.5, -1.0]),
+            DirectionalLight {
+                color: [1.0; 3],
+                illuminance: 3.0,
+                ..DirectionalLight::default()
+            },
+        ));
         set(&mut app, |s| s.backface_culling = culling);
         // Fine clusters: their normal cones are narrow.
         set(&mut app, |s| s.lod_threshold_px = 0.25);
@@ -1932,6 +1978,9 @@ fn sphere_lit_from_the_side(
         3.0,
         [-1.0, 0.0, 0.0],
     );
+    // A sun that casts draws the scene's own cascades, and a frame with those reads them instead
+    // of the overlay's map: an overlay caster casts its shadow only under a sun that casts none.
+    each::<DirectionalLight>(&mut app, |l| l.cast_shadows = false);
     overlay(&mut app, |_, d| draw(d));
     app.update();
     stats(&mut app);
@@ -2241,13 +2290,17 @@ fn a_spot_light_lights_a_strand_only_inside_its_cone() {
             let mut app = strand_scene(backend, Some(1.5))?;
             if let Some(direction) = direction {
                 app.registry.spawn((
-                    Transform::from_translation([0.0, 0.0, 2.5]),
+                    Transform {
+                        translation: [0.0, 0.0, 2.5],
+                        ..Transform::looking_along(direction)
+                    },
                     SpotLight {
                         color: [1.0, 1.0, 1.0],
                         intensity: 40.0,
                         range: 12.0,
-                        direction,
+                        inner_angle: soft_edge(0.35),
                         outer_angle: 0.35,
+                        ..SpotLight::default()
                     },
                 ));
             }
@@ -2332,11 +2385,14 @@ fn a_scene_without_mesh_instances_renders_only_sky() {
                     target: None,
                 },
             ));
-            app.registry.spawn((DirectionalLight {
-                direction: [0.0, 0.0, -1.0],
-                color: [1.0; 3],
-                illuminance: 3.0,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([0.0, 0.0, -1.0]),
+                DirectionalLight {
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
             app.update();
             app.update();
             let s = stats(&mut app);
@@ -2401,11 +2457,14 @@ fn dynamic_scene(
         app.registry
             .spawn((Transform::IDENTITY, MeshInstance { mesh, material }));
     }
-    app.registry.spawn((DirectionalLight {
-        direction: light,
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along(light),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
     app.update();
     assert_eq!(stats(&mut app)["dynamic_meshes"], json!(n));
     Some(frame(&mut app))
@@ -2714,6 +2773,12 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
         let Some(mut app) = scene(backend, 3.0, [-0.3, -0.4, -1.0]) else {
             continue;
         };
+        // A view into a texture this small holds cascade maps of 256 texels where the main view
+        // holds the setting's. With the setting at that size both views draw the sun's shadow
+        // into the same maps, so the two images can be compared pixel for pixel.
+        set(&mut app, |s| s.shadow_map_size = 256);
+        app.update();
+        app.update();
         let expected = frame(&mut app);
         // The main camera turns its back on the sphere; a second camera where it stood renders
         // into a texture that an overlay pass shows.
@@ -4185,10 +4250,8 @@ fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
                 Transform::from_translation([1.1, 0.0, -3.0]),
                 first.unwrap(),
             ));
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 8.0;
-            });
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 8.0);
             app.update();
             app.update();
             Some(app)
@@ -4243,10 +4306,8 @@ fn shadows_fade_out_over_the_last_tenth_of_their_distance_and_end_there() {
                 Transform::from_translation([1.1, 0.0, -3.0]),
                 first.unwrap(),
             ));
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = strength;
-                fx.shadow_distance = distance;
-            });
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, distance);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -4297,6 +4358,85 @@ fn shadows_fade_out_over_the_last_tenth_of_their_distance_and_end_there() {
 }
 
 #[test]
+fn a_shadow_fades_out_over_the_share_of_its_distance_its_sun_sets() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The pair and the point of the test above, 5.1 m from the eye under a range of 5.4. With
+        // a fade of nothing the shadow ends at the range without a ramp, so the point is in full
+        // shadow; with a tenth it is half-way out; with a half, which starts fading 2.7 m out, it
+        // is nearly lit.
+        let build = |fade: Option<f32>| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, -0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -3.0]),
+                first.unwrap(),
+            ));
+            set_shadow_distance(&mut app, 5.4);
+            each::<DirectionalLight>(&mut app, |l| match fade {
+                Some(fade) => l.shadow_fade = fade,
+                None => l.cast_shadows = false,
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(off), Some(cut), Some(tenth), Some(half)) = (
+            build(None),
+            build(Some(0.0)),
+            build(Some(0.1)),
+            build(Some(0.5)),
+        ) else {
+            continue;
+        };
+        let eye = Vec3::new(0.0, 0.0, 3.0);
+        let ball = Vec3::new(1.1, 0.0, -3.0);
+        let nearest = ball + (eye - ball).normalize();
+        let (x, y) = pixel_from(eye, glam::Quat::IDENTITY, nearest);
+        let at = |image: &Image| luminance(image.pixel(x, y));
+        println!(
+            "{backend:?}: the far ball's nearest point reads {} lit, {} with no fade, {} with a \
+             tenth, {} with a half",
+            at(&off),
+            at(&cut),
+            at(&tenth),
+            at(&half),
+        );
+        assert!(
+            at(&cut) + 100 < at(&off),
+            "{backend:?}: with no fade the point is in full shadow, {} against {}",
+            at(&cut),
+            at(&off)
+        );
+        assert!(
+            at(&cut) + 40 < at(&tenth) && at(&tenth) + 20 < at(&half) && at(&half) <= at(&off),
+            "{backend:?}: the wider the fade the further out of its shadow the point is, {} then \
+             {} then {}, {} lit",
+            at(&cut),
+            at(&tenth),
+            at(&half),
+            at(&off)
+        );
+    }
+}
+
+#[test]
 fn a_pair_inside_any_of_the_four_cascades_carries_the_same_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -4327,10 +4467,8 @@ fn a_pair_inside_any_of_the_four_cascades_carries_the_same_shadow() {
                 Transform::from_translation([1.1, 0.0, -1.8]),
                 first.unwrap(),
             ));
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = strength;
-                fx.shadow_distance = distance;
-            });
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, distance);
             app.update();
             app.update();
             Some(app)
@@ -4351,6 +4489,197 @@ fn a_pair_inside_any_of_the_four_cascades_carries_the_same_shadow() {
                 pixels > 200,
                 "{backend:?}: cascade {index} of four draws the shadow, {pixels} pixels"
             );
+        }
+    }
+}
+
+#[test]
+fn a_pair_carries_its_shadow_however_many_cascades_the_range_is_split_into() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The pair of the test above under a range of ten, split into one, two, three and four
+        // cascades. The far ball is four to five meters out: in the first cascade of one, and of
+        // two, which split at five; in the second of three, which split at two and a half and
+        // five; and in the third of four. However many there are, the shadow is there, no cascade
+        // the settings did not ask for is held, and the cascades view, which is redder the deeper
+        // the cascade a pixel is in, shows the cascade the split puts the ball in.
+        let build = |cascades: u32, strength: f32, view: DebugView| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, 0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -1.8]),
+                first.unwrap(),
+            ));
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 10.0);
+            set(&mut app, |s| {
+                s.shadow_cascades = cascades;
+                s.debug_view = view as u32;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let mut reddest = vec![];
+        for cascades in 1..=4u32 {
+            let (Some(mut on), Some(mut off), Some(mut picked)) = (
+                build(cascades, 1.0, DebugView::Lit),
+                build(cascades, 0.0, DebugView::Lit),
+                build(cascades, 1.0, DebugView::Cascades),
+            ) else {
+                continue;
+            };
+            let pixels = shadowed(&frame(&mut off), &frame(&mut on)).len();
+            let held = stats(&mut on)["shadow_maps"].as_u64().unwrap();
+            let picked = frame(&mut picked);
+            let deepest = (0..SIZE)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .map(|(x, y)| picked.pixel(x, y)[0])
+                .max()
+                .unwrap();
+            println!(
+                "{backend:?}: {pixels} pixels shadowed with {cascades} cascades, {held} maps \
+                 held, the deepest cascade drawn reads {deepest}"
+            );
+            assert!(
+                pixels > 200,
+                "{backend:?}: {cascades} cascades draw the shadow, {pixels} pixels"
+            );
+            assert_eq!(held, u64::from(cascades), "{backend:?}: maps held");
+            reddest.push(deepest);
+        }
+        if let [one, two, three, four] = reddest[..] {
+            assert!(
+                one == two && two < three && three < four,
+                "{backend:?}: the far ball is in the first cascade of one and of two, the second \
+                 of three and the third of four, {reddest:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_brightest_directional_light_that_casts_a_shadow_is_the_one_whose_shadow_is_drawn() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The pair again, under two suns. One travels along the line from the near ball to the
+        // far one, so its shadow of the near ball lands on the far one; the other comes from the
+        // other side, where the shadows it casts land on nothing in view. Which of them is the
+        // sun decides whether the far ball is shadowed, and the order they were spawned in does
+        // not.
+        struct Suns {
+            /// Whether the light whose shadow reaches the far ball is spawned first.
+            reaching_first: bool,
+            reaching: f32,
+            other: f32,
+            other_casts: bool,
+        }
+        let build = |suns: &Suns, shadows: bool| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let (reaching, other) = ([0.8, 0.0, -1.0], [-0.8, 0.0, -1.0]);
+            let order = match suns.reaching_first {
+                true => [(reaching, suns.reaching, true), (other, suns.other, false)],
+                false => [(other, suns.other, false), (reaching, suns.reaching, true)],
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, 0.6]),
+                3.0,
+                order[0].0,
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -1.8]),
+                first.unwrap(),
+            ));
+            let light = |(_, illuminance, is_reaching): ([f32; 3], f32, bool)| DirectionalLight {
+                illuminance,
+                cast_shadows: shadows && (is_reaching || suns.other_casts),
+                shadow_distance: 10.0,
+                ..DirectionalLight::default()
+            };
+            // The scene's own light is the first of the two.
+            let own = light(order[0]);
+            each::<DirectionalLight>(&mut app, move |l| *l = own);
+            app.registry
+                .spawn((Transform::looking_along(order[1].0), light(order[1])));
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        for (name, suns, reaches) in [
+            (
+                "the brighter of two, spawned second",
+                Suns {
+                    reaching_first: false,
+                    reaching: 3.0,
+                    other: 2.0,
+                    other_casts: true,
+                },
+                true,
+            ),
+            (
+                "the dimmer of two, spawned first",
+                Suns {
+                    reaching_first: true,
+                    reaching: 2.0,
+                    other: 3.0,
+                    other_casts: true,
+                },
+                false,
+            ),
+            (
+                "the dimmer of two, the only one that casts",
+                Suns {
+                    reaching_first: true,
+                    reaching: 2.0,
+                    other: 3.0,
+                    other_casts: false,
+                },
+                true,
+            ),
+        ] {
+            let (Some(open), Some(cast)) = (build(&suns, false), build(&suns, true)) else {
+                continue;
+            };
+            let pixels = shadowed(&open, &cast).len();
+            println!("{backend:?}: {name}: {pixels} pixels of the far ball in its shadow");
+            match reaches {
+                true => assert!(
+                    pixels > 100,
+                    "{backend:?}: {name} is the sun and casts the shadow, {pixels} pixels"
+                ),
+                false => assert!(
+                    pixels < 10,
+                    "{backend:?}: {name} is not the sun and casts none, {pixels} pixels"
+                ),
+            }
         }
     }
 }
@@ -4388,10 +4717,8 @@ fn a_pair_only_the_near_cascade_reaches_is_drawn_as_one_cascade_alone_draws_it()
                 Transform::from_translation([1.1, 0.0, -5.0]),
                 first.unwrap(),
             ));
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = strength;
-                fx.shadow_distance = distance;
-            });
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, distance);
             app.update();
             app.update();
             Some(app)
@@ -4468,15 +4795,18 @@ fn a_shadows_edge_holds_still_while_the_camera_creeps_forward() {
                 },
                 MeshInstance { mesh, material },
             ));
-            app.registry.spawn((DirectionalLight {
-                direction: [-1.0, 0.0, -1.0],
-                color: [1.0; 3],
-                illuminance: 3.0,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([-1.0, 0.0, -1.0]),
+                DirectionalLight {
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 40.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 40.0;
             });
             app.update();
             app.update();
@@ -4571,10 +4901,8 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
                     first.unwrap(),
                 ));
             }
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 30.0;
-            });
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 30.0);
             app.update();
             Some(app)
         };
@@ -4718,9 +5046,9 @@ fn thin_slab_of(
         ));
     }
     light(&mut app);
+    set_shadow_strength(&mut app, strength);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = strength;
     });
     app.update();
     app.update();
@@ -4751,11 +5079,14 @@ fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts
     for backend in backends() {
         let build = |strength: f32| {
             thin_slab(backend, strength, |app| {
-                app.registry.spawn((DirectionalLight {
-                    direction: [1.0, -0.6, 0.0],
-                    color: [1.0; 3],
-                    illuminance: 3.0,
-                },));
+                app.registry.spawn((
+                    Transform::looking_along([1.0, -0.6, 0.0]),
+                    DirectionalLight {
+                        color: [1.0; 3],
+                        illuminance: 3.0,
+                        ..DirectionalLight::default()
+                    },
+                ));
             })
         };
         let (Some(without), Some(with)) = (build(0.0), build(1.0)) else {
@@ -4779,22 +5110,29 @@ fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts
 
 /// The sun of the thin slab's tests, and the spot that stands in for it.
 fn slab_sun(app: &mut App) {
-    app.registry.spawn((DirectionalLight {
-        direction: [1.0, -0.6, 0.0],
-        color: [1.0; 3],
-        illuminance: 3.0,
-    },));
+    app.registry.spawn((
+        Transform::looking_along([1.0, -0.6, 0.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
 }
 
 fn slab_spot(app: &mut App) {
     app.registry.spawn((
-        Transform::from_translation([-1.39, 1.03, 0.0]),
+        Transform {
+            translation: [-1.39, 1.03, 0.0],
+            ..Transform::looking_along([1.0, -0.6, 0.0])
+        },
         SpotLight {
             color: [1.0; 3],
             intensity: 40.0,
             range: 40.0,
-            direction: [1.0, -0.6, 0.0],
+            inner_angle: soft_edge(0.35),
             outer_angle: 0.35,
+            ..SpotLight::default()
         },
     ));
 }
@@ -4848,6 +5186,43 @@ fn a_see_through_pane_casts_no_shadow_and_a_slab_made_see_through_stops_casting(
 }
 
 #[test]
+fn a_lights_own_bias_takes_away_the_shadow_of_what_is_thinner_than_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for (name, light) in [("the sun", slab_sun as fn(&mut App)), ("a spot", slab_spot)] {
+            let (Some((mut open, _)), Some((mut app, _))) = (
+                thin_slab_of(backend, 0.0, 1.0, light),
+                thin_slab_of(backend, 1.0, 1.0, light),
+            ) else {
+                continue;
+            };
+            let open = frame(&mut open);
+            let kept = thin_slab_shadow(&open, &frame(&mut app));
+            // The slab is 3 cm thick, so the floor in its shadow lies under 6 cm behind it along
+            // the light: 10 cm of bias puts every such receiver in front of its caster.
+            each::<DirectionalLight>(&mut app, |l| l.shadow_bias = 0.1);
+            each::<SpotLight>(&mut app, |l| l.shadow_bias = 0.1);
+            app.update();
+            app.update();
+            let biased = thin_slab_shadow(&open, &frame(&mut app));
+            println!(
+                "{backend:?}, {name}: the slab darkens {kept:?} pixels (beside it, elsewhere) \
+                 with no bias of the light's own, {biased:?} with 10 cm"
+            );
+            assert!(
+                kept.0 > 100,
+                "{backend:?}, {name}: with no bias of its own the slab's shadow is whole, {kept:?}"
+            );
+            assert_eq!(
+                biased,
+                (0, 0),
+                "{backend:?}, {name}: 10 cm of the light's bias takes the shadow away"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_tall_caster_far_ahead_shadows_the_ground_at_the_cameras_feet() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -4890,15 +5265,18 @@ fn a_tall_caster_far_ahead_shadows_the_ground_at_the_cameras_feet() {
                 },
                 MeshInstance { mesh, material },
             ));
-            app.registry.spawn((DirectionalLight {
-                direction: [0.0, -1.0, 1.0],
-                color: [1.0; 3],
-                illuminance: 3.0,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([0.0, -1.0, 1.0]),
+                DirectionalLight {
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 40.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 40.0;
             });
             app.update();
             app.update();
@@ -5033,11 +5411,11 @@ fn ambient_occlusion_darkens_where_two_surfaces_meet_and_nowhere_else() {
                 },
                 ground_instance,
             ));
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.ambient_occlusion = strength;
                 fx.ao_radius = 1.2;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -5738,10 +6116,10 @@ fn dark_ball(backend: Backend, antialiasing: u32) -> Option<App> {
         4.0,
         [0.0, 0.0, -1.0],
     );
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.antialiasing = antialiasing;
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = 0.0;
     });
     Some(app)
 }
@@ -6450,10 +6828,10 @@ fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
             };
             app.registry.spawn((part, MeshInstance { mesh, material }));
         }
+        set_shadow_strength(&mut app, 0.0);
         set_fx(&mut app, |fx| {
             fx.reflections = 1.0;
             fx.bloom_intensity = 0.0;
-            fx.shadow_strength = 0.0;
         });
         set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
         app.update();
@@ -7173,11 +7551,11 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
                 },
                 instance,
             ));
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.ambient_occlusion = strength;
                 fx.ao_radius = 1.2;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -7225,9 +7603,9 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
             );
             // No shadows: a ball is two layers to the sun, and its far half would shade the near
             // one. This is about what one layer lets through.
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -7283,9 +7661,9 @@ fn transmitting_ball(
         sun,
     );
     light(&mut app);
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = 0.0;
         fx.sky_ambient = 0.0;
     });
     app.update();
@@ -7553,9 +7931,9 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
                 [0.0, 0.0, -1.0],
             );
             set(&mut app, |s| s.render_scale = 0.25);
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -7603,6 +7981,10 @@ fn fog_glows_with_the_sun_in_the_eye_and_not_against_it() {
         // difference in place.
         let fog = |light: [f32; 3]| {
             let mut app = scene(backend, 4.0, light)?;
+            // With the sun in the eye the ball stands between it and the camera, and the air this
+            // pixel looks through is in the ball's shadow, where the fog takes no sun. The sun
+            // casts none here, so the reading is the scattering and not the shadow.
+            each::<DirectionalLight>(&mut app, |l| l.cast_shadows = false);
             set_fx(&mut app, |fx| {
                 fx.fog_density = 6.0;
                 // Fog starts ten metres out by default, and the ball is four away.
@@ -7670,9 +8052,9 @@ fn a_distorting_surface_bends_what_is_behind_it() {
                 },
                 front,
             ));
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -7748,9 +8130,9 @@ fn glass_before_a_ball(backend: Backend, glass: Material, side: bool) -> Option<
             };
         }
     }
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = 0.0;
     });
     app.update();
     app.update();
@@ -7879,9 +8261,9 @@ fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
                     material: Some(bending),
                 },
             ));
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
                 fx.sky_ambient = 0.0;
             });
             app.update();
@@ -7952,9 +8334,9 @@ fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
                 material: Some(material),
             },
         ));
+        set_shadow_strength(&mut app, 0.0);
         set_fx(&mut app, |fx| {
             fx.bloom_intensity = 0.0;
-            fx.shadow_strength = 0.0;
         });
         app.update();
         app.update();
@@ -8009,9 +8391,9 @@ fn a_decal_lands_differently_under_each_blend_mode() {
                     texture: None,
                 },),
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -8068,10 +8450,10 @@ fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
                 },));
                 app.registry.insert(e, (Probe { color, blend: 1.0 },));
             }
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
                 fx.sky_sun = 0.0;
             });
             // The reflection buffer itself, so the sky behind the ball is not in the reading.
@@ -8132,6 +8514,7 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
                 3.5,
                 [0.0, 0.0, 1.0],
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
                 // Above its 0.3 default the pass does nothing at all, so a comparison at roughness
@@ -8139,7 +8522,6 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
                 fx.reflection_roughness = 1.0;
                 fx.sky_sun = 0.35;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             set(&mut app, |s| s.debug_view = 6);
             app.update();
@@ -8194,11 +8576,11 @@ fn a_reflection_of_the_sky_blurs_a_little_more_with_every_bit_of_roughness() {
                 s.clouds = true;
                 s.debug_view = DebugView::Reflections as u32;
             });
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
                 fx.reflection_roughness = 1.0;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -8278,19 +8660,22 @@ fn a_mirror_shows_the_sky_as_the_sky_is() {
                     target: None,
                 },
             ));
-            app.registry.spawn((DirectionalLight {
-                direction: [0.0, -1.0, 0.0],
-                color: [1.0; 3],
-                illuminance: 3.0,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([0.0, -1.0, 0.0]),
+                DirectionalLight {
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
             set(&mut app, |s| s.atmosphere = true);
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.reflections = 1.0;
                 // Shorter than the way to the camera, so no sample of the march lands behind it.
                 fx.reflection_distance = 2.0;
                 fx.tonemap = 2;
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -8428,12 +8813,12 @@ fn indirect_light_changes_smoothly_across_a_ball() {
             [0.0, 0.0, 1.0],
         );
         set(&mut app, |s| s.atmosphere = true);
+        set_shadow_strength(&mut app, 0.0);
         set_fx(&mut app, |fx| {
             fx.sky_ambient = 1.0;
             // The glow around the sun, so the half of the sky behind the ball is much the brighter.
             fx.sky_sun = 3.0;
             fx.bloom_intensity = 0.0;
-            fx.shadow_strength = 0.0;
         });
         app.update();
         app.update();
@@ -8574,10 +8959,10 @@ fn a_transparent_surface_takes_the_suns_shadow() {
                     material: Some(material),
                 },
             ));
+            set_shadow_strength(&mut app, strength);
+            set_shadow_distance(&mut app, 12.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = strength;
-                fx.shadow_distance = 12.0;
             });
             app.update();
             app.update();
@@ -8689,11 +9074,14 @@ fn a_second_directional_light_lights_a_transparent_surface() {
                     .unwrap()
                     .illuminance = 0.0;
             }
-            app.registry.spawn((DirectionalLight {
-                direction: [0.0, 0.0, -1.0],
-                color: [1.0, 0.1, 0.1],
-                illuminance: second,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([0.0, 0.0, -1.0]),
+                DirectionalLight {
+                    color: [1.0, 0.1, 0.1],
+                    illuminance: second,
+                    ..DirectionalLight::default()
+                },
+            ));
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
                 fx.sky_ambient = 0.0;
@@ -9073,13 +9461,11 @@ fn a_cascade_fades_into_the_next_a_pixel_at_a_time_and_never_outside_a_band() {
                     },
                 ));
             }
-            set_fx(&mut app, |fx| {
-                fx.shadow_strength = 1.0;
-                fx.shadow_distance = 12.0;
-            });
+            set_shadow_strength(&mut app, 1.0);
+            set_shadow_distance(&mut app, 12.0);
+            set_shadow_blend(&mut app, blend);
             set(&mut app, |s| {
                 s.debug_view = view as u32;
-                s.shadow_blend = blend;
             });
             app.update();
             app.update();
@@ -9192,19 +9578,22 @@ fn the_fade_mixes_in_the_next_cascade_where_the_two_disagree() {
                 },
                 MeshInstance { mesh, material },
             ));
-            app.registry.spawn((DirectionalLight {
-                direction: [1.0, 0.0, -1.0],
-                color: [1.0; 3],
-                illuminance: 3.0,
-            },));
+            app.registry.spawn((
+                Transform::looking_along([1.0, 0.0, -1.0]),
+                DirectionalLight {
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                    ..DirectionalLight::default()
+                },
+            ));
+            set_shadow_strength(&mut app, 1.0);
+            set_shadow_distance(&mut app, 12.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 1.0;
-                fx.shadow_distance = 12.0;
             });
+            set_shadow_blend(&mut app, blend);
             set(&mut app, |s| {
                 s.debug_view = view as u32;
-                s.shadow_blend = blend;
             });
             app.update();
             app.update();
@@ -9264,13 +9653,11 @@ fn the_cascades_view_gives_the_nearest_cascade_a_colour_of_its_own() {
         let Some(mut app) = scene(backend, 2.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| {
-            fx.shadow_strength = 1.0;
-            fx.shadow_distance = 40.0;
-        });
+        set_shadow_strength(&mut app, 1.0);
+        set_shadow_distance(&mut app, 40.0);
+        set_shadow_blend(&mut app, 0.0);
         set(&mut app, |s| {
             s.debug_view = DebugView::Cascades as u32;
-            s.shadow_blend = 0.0;
         });
         app.update();
         app.update();
@@ -9322,10 +9709,8 @@ fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
                 },
             ));
         }
-        set_fx(&mut app, |fx| {
-            fx.shadow_strength = 1.0;
-            fx.shadow_distance = 12.0;
-        });
+        set_shadow_strength(&mut app, 1.0);
+        set_shadow_distance(&mut app, 12.0);
         set(&mut app, |s| s.debug_view = DebugView::Cascades as u32);
         app.update();
         app.update();
@@ -9818,10 +10203,10 @@ fn red_glass_before_a_white_wall(
         ));
     }
     set(&mut app, |s| s.backface_culling = backface_culling);
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
         fx.sky_ambient = 0.0;
-        fx.shadow_strength = 0.0;
     });
     app.update();
     app.update();
@@ -9966,6 +10351,7 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
                 },
                 ground,
             ));
+            set_shadow_strength(&mut app, 1.0);
             set_fx(&mut app, |fx| {
                 fx.fog_density = 0.12;
                 fx.fog_start = 0.0;
@@ -9973,7 +10359,6 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
                 fx.fog_color = [0.02, 0.02, 0.02];
                 // Shadows are off by default, so nothing is shadowed at all -- neither the floor nor
                 // the fog over it -- and the two readings would be identical for that reason alone.
-                fx.shadow_strength = 1.0;
                 fx.bloom_intensity = 0.0;
             });
             set(&mut app, |s| {
@@ -10044,14 +10429,14 @@ fn fog_glow(
             ball,
         ));
     }
+    set_shadow_strength(&mut app, 1.0);
+    set_shadow_distance(&mut app, 30.0);
     set_fx(&mut app, |fx| {
         fx.fog_density = 0.12;
         fx.fog_start = fog_start;
         fx.fog_height_falloff = fog_height_falloff;
         // Almost black, so the sun's own scattering is what the fog carries.
         fx.fog_color = [0.02, 0.02, 0.02];
-        fx.shadow_strength = 1.0;
-        fx.shadow_distance = 30.0;
         fx.bloom_intensity = 0.0;
     });
     set(&mut app, |s| s.debug_view = DebugView::Fog as u32);
@@ -10163,9 +10548,9 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
                 },));
                 app.registry.insert(e, (Probe { color, blend: 1.0 },));
             }
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
                 // The indirect light at full strength, whichever source it comes from: at its
                 // default it is a few hundredths of the sun's and the probe would be lost in it.
                 fx.sky_ambient = 1.0;
@@ -10216,9 +10601,9 @@ fn ball_in_ambient_light(backend: Backend, sky_ambient: f32) -> Option<App> {
         4.0,
         [0.0, 0.0, 1.0],
     );
+    set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = 0.0;
         fx.sky_ambient = sky_ambient;
     });
     Some(app)
@@ -10539,10 +10924,10 @@ fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
                 fx.sky_ambient = 0.0;
-                fx.shadow_strength = 0.0;
                 // Well below the tonemap's clip point, so added light reads as added light.
                 fx.exposure = -4.0;
             });
@@ -10585,10 +10970,13 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
                 [0.0, 0.0, -1.0],
             );
             // Three metres in front of the ball, shining back towards it or off to one side.
-            let pose = Transform::from_translation([0.0, 0.0, 2.5]);
             let direction = match aimed {
                 true => [0.0, 0.0, -1.0],
                 false => [1.0, 0.0, 0.0],
+            };
+            let pose = Transform {
+                translation: [0.0, 0.0, 2.5],
+                ..Transform::looking_along(direction)
             };
             let e = app.registry.spawn((pose,));
             let color = [1.0, 0.85, 0.6];
@@ -10599,8 +10987,9 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
                         color,
                         intensity: 40.0,
                         range: 12.0,
-                        direction,
+                        inner_angle: soft_edge(0.35),
                         outer_angle: 0.35,
+                        ..SpotLight::default()
                     },),
                 );
             } else {
@@ -10613,9 +11002,9 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
                     },),
                 );
             }
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -10652,9 +11041,9 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
 fn turning_a_spot_lights_entity_turns_its_cone() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The lamp of the test above, with a cone that points along its entity's +X: off to one
-        // side of the ball. A quarter turn of the entity round Y brings +X onto -Z, which is at
-        // the ball -- the direction is the entity's, not the world's.
+        // The lamp of the test above. Its cone points down its entity's -Z, which is at the ball
+        // while the entity is unturned; a quarter turn of the entity round Y takes -Z onto -X,
+        // off to one side of the ball -- the entity's rotation is all that aims it.
         let build = |rotation: [f32; 4]| -> Option<u32> {
             let mut app = scene_in(
                 new_app(backend, SIZE)?,
@@ -10679,8 +11068,9 @@ fn turning_a_spot_lights_entity_turns_its_cone() {
                     color: [1.0, 0.85, 0.6],
                     intensity: 40.0,
                     range: 12.0,
-                    direction: [1.0, 0.0, 0.0],
+                    inner_angle: soft_edge(0.35),
                     outer_angle: 0.35,
+                    ..SpotLight::default()
                 },),
             );
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
@@ -10690,7 +11080,7 @@ fn turning_a_spot_lights_entity_turns_its_cone() {
         };
         let half = std::f32::consts::FRAC_1_SQRT_2;
         let (Some(aside), Some(turned)) =
-            (build([0.0, 0.0, 0.0, 1.0]), build([0.0, half, 0.0, half]))
+            (build([0.0, half, 0.0, half]), build([0.0, 0.0, 0.0, 1.0]))
         else {
             continue;
         };
@@ -10700,6 +11090,92 @@ fn turning_a_spot_lights_entity_turns_its_cone() {
         assert!(
             aside + 60 < turned,
             "{backend:?}: turning the entity aims the cone at the ball, {aside} against {turned}"
+        );
+    }
+}
+
+#[test]
+fn a_spot_with_no_inner_angle_falls_off_across_its_whole_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A wall three meters in front of the eye, lit by a spot at the eye aimed straight at it,
+        // read on the cone's axis and half-way out to its edge. A cone that is whole up to nine
+        // tenths of its angle is as bright half-way out as distance and slope leave it; one with
+        // no inner angle has already lost light there, because it falls off from the axis on.
+        let outer = 0.5f32;
+        let build = |inner_angle: f32| -> Option<(u32, u32)> {
+            let mut app = new_app(backend, SIZE)?;
+            let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            },)));
+            let eye = Transform::from_translation([0.0, 0.0, 3.0]);
+            app.registry.spawn((
+                eye,
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, -0.1],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [6.0, 6.0, 0.1],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((
+                eye,
+                SpotLight {
+                    intensity: 5.0,
+                    range: 12.0,
+                    inner_angle,
+                    outer_angle: outer,
+                    ..SpotLight::default()
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            let at = |angle: f32| {
+                let p = Vec3::new(3.0 * angle.tan(), 0.0, 0.0);
+                let (x, y) = pixel_from(Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY, p);
+                luminance(image.pixel(x, y))
+            };
+            Some((at(0.0), at(0.5 * outer)))
+        };
+        let (Some(whole), Some(falling)) = (build(0.9 * outer), build(0.0)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: on the axis and half-way out, {whole:?} whole to nine tenths and \
+             {falling:?} with no inner angle"
+        );
+        assert!(
+            whole.0.abs_diff(falling.0) <= 3 && falling.0 > 120,
+            "{backend:?}: both are whole on the axis, {} and {}",
+            whole.0,
+            falling.0
+        );
+        assert!(
+            falling.1 + 25 < whole.1,
+            "{backend:?}: with no inner angle the light has fallen off half-way out, {} against {}",
+            falling.1,
+            whole.1
+        );
+        assert!(
+            falling.1 > 40,
+            "{backend:?}: and it still reaches there, {}",
+            falling.1
         );
     }
 }
@@ -10819,17 +11295,19 @@ fn the_light_complexity_view_tells_the_lights_a_pixel_walks_from_the_ones_that_r
             4.0,
             [0.0, 0.0, -1.0],
         );
-        let e = app
-            .registry
-            .spawn((Transform::from_translation([0.0, 0.0, 2.5]),));
+        let e = app.registry.spawn((Transform {
+            translation: [0.0, 0.0, 2.5],
+            ..Transform::looking_along([1.0, 0.0, 0.0])
+        },));
         app.registry.insert(
             e,
             (SpotLight {
                 color: [1.0, 0.85, 0.6],
                 intensity: 40.0,
                 range: 12.0,
-                direction: [1.0, 0.0, 0.0],
+                inner_angle: soft_edge(0.35),
                 outer_angle: 0.35,
+                ..SpotLight::default()
             },),
         );
         set(&mut app, |s| {
@@ -10888,9 +11366,9 @@ fn an_emissive_image_varies_what_a_surface_gives_off() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
                 fx.sky_ambient = 0.0;
             });
             app.update();
@@ -11051,9 +11529,9 @@ fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
                 2.5,
                 [-1.0, -0.3, -1.0],
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -11122,9 +11600,9 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
+            set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
             });
             app.update();
             app.update();
@@ -11619,23 +12097,28 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
     }
     if scene.sun {
         // Travelling from the blocker away from the ball, so its sun shadow lands on nothing.
-        app.registry.spawn((DirectionalLight {
-            direction: [1.0, 0.0, 1.5],
-            color: [1.0; 3],
-            illuminance: 3.0,
-        },));
+        app.registry.spawn((
+            Transform::looking_along([1.0, 0.0, 1.5]),
+            DirectionalLight {
+                color: [1.0; 3],
+                illuminance: 3.0,
+                ..DirectionalLight::default()
+            },
+        ));
     }
-    let light = app
-        .registry
-        .spawn((Transform::from_translation([2.0, 0.0, 2.0]),));
+    let light = app.registry.spawn((Transform {
+        translation: [2.0, 0.0, 2.0],
+        ..Transform::looking_along(scene.direction)
+    },));
     app.registry.insert(
         light,
         (SpotLight {
             color: [1.0, 0.95, 0.9],
             intensity: scene.intensity,
             range: 20.0,
-            direction: scene.direction,
+            inner_angle: soft_edge(scene.outer_angle),
             outer_angle: scene.outer_angle,
+            ..SpotLight::default()
         },),
     );
     if scene.lamp {
@@ -11651,10 +12134,10 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
             },),
         );
     }
+    set_shadow_strength(&mut app, strength);
+    set_shadow_distance(&mut app, 30.0);
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.shadow_strength = strength;
-        fx.shadow_distance = 30.0;
     });
     app.update();
     app.update();
@@ -11757,13 +12240,17 @@ fn a_thin_slab_near_a_spot_light_of_long_range_casts_its_shadow_beside_it() {
         let build = |strength: f32| {
             thin_slab(backend, strength, |app| {
                 app.registry.spawn((
-                    Transform::from_translation([-1.39, 1.03, 0.0]),
+                    Transform {
+                        translation: [-1.39, 1.03, 0.0],
+                        ..Transform::looking_along([1.0, -0.6, 0.0])
+                    },
                     SpotLight {
                         color: [1.0; 3],
                         intensity: 40.0,
                         range: 40.0,
-                        direction: [1.0, -0.6, 0.0],
+                        inner_angle: soft_edge(0.35),
                         outer_angle: 0.35,
+                        ..SpotLight::default()
                     },
                 ));
             })
@@ -11784,6 +12271,274 @@ fn a_thin_slab_near_a_spot_light_of_long_range_casts_its_shadow_beside_it() {
             stray, 0,
             "{backend:?}: the floor and the slab's top do not shadow themselves"
         );
+    }
+}
+
+/// The way the sun of `two_shadows` travels.
+const TWO_SHADOWS_SUN: Vec3 = Vec3::new(-0.4, -0.7, -0.59);
+
+/// A white ball on a floor seen from +Z, under a sun and a spot that are as they come: no shadow
+/// setting of either is touched. Each light has a small ball of its own in its way, so the sun's
+/// shadow lands high on the big ball's right and the spot's in the middle of it, apart.
+fn two_shadows(backend: Backend, size: u32) -> Option<App> {
+    let mut app = new_app(backend, size)?;
+    let ball = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let floor = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.9, 0.9, 0.9, 1.0],
+        roughness: 0.6,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 4.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    let sun = TWO_SHADOWS_SUN.normalize();
+    for (mesh, translation, scale) in [
+        (ball, [0.0; 3], [1.0; 3]),
+        // In the spot's way, on the line from it to the big ball's front.
+        (ball, [1.0, 0.0, 1.5], [0.25; 3]),
+        // In the sun's way, a meter up the line that lands on the big ball where it faces the sun.
+        (ball, (-2.0 * sun).to_array(), [0.25; 3]),
+        (floor, [0.0, -1.5, 0.0], [8.0, 0.5, 8.0]),
+    ] {
+        app.registry.spawn((
+            Transform {
+                translation,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale,
+            },
+            MeshInstance { mesh, material },
+        ));
+    }
+    app.registry.spawn((
+        Transform::looking_along(sun.to_array()),
+        DirectionalLight {
+            illuminance: 2.0,
+            ..DirectionalLight::default()
+        },
+    ));
+    app.registry.spawn((
+        Transform {
+            translation: [2.0, 0.0, 2.0],
+            ..Transform::looking_along([-2.0, 0.0, -1.0])
+        },
+        SpotLight {
+            intensity: 20.0,
+            range: 20.0,
+            inner_angle: 0.4,
+            outer_angle: 0.5,
+            ..SpotLight::default()
+        },
+    ));
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// The frame `app` draws once `sun` has changed its directional lights and `spot` its spots.
+fn lit_by(
+    app: &mut App,
+    sun: impl Fn(&mut DirectionalLight),
+    spot: impl Fn(&mut SpotLight),
+) -> Image {
+    each(app, sun);
+    each(app, spot);
+    app.update();
+    app.update();
+    frame(app)
+}
+
+/// Places in a frame, as column and row.
+type Pixels = Vec<(u32, u32)>;
+
+/// The pixels of `with` darker than the same pixel of `without` by more than a rounding step.
+fn shadowed(without: &Image, with: &Image) -> Pixels {
+    (0..without.height)
+        .flat_map(|y| (0..without.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)))
+        .collect()
+}
+
+/// Where each of two shadows falls with no part of the other: the pixels `first_only` darkens
+/// that the second shadow leaves as they were, with the first shadow there and without it, and
+/// the same the other way round. `both` is the frame with the two shadows.
+fn shadows_apart(
+    none: &Image,
+    (first_only, second_only): (&Image, &Image),
+    both: &Image,
+) -> (Pixels, Pixels) {
+    let same = |a: &Image, b: &Image, (x, y): (u32, u32)| {
+        luminance(a.pixel(x, y)).abs_diff(luminance(b.pixel(x, y))) <= 2
+    };
+    let alone = |own: &Image, other: &Image| -> Pixels {
+        (shadowed(none, own).into_iter())
+            .filter(|&p| same(none, other, p) && same(own, both, p))
+            .collect()
+    };
+    (
+        alone(first_only, second_only),
+        alone(second_only, first_only),
+    )
+}
+
+/// The mean luminance of `image` over `pixels`.
+fn mean_luminance(image: &Image, pixels: &[(u32, u32)]) -> f32 {
+    let sum: u32 = pixels
+        .iter()
+        .map(|&(x, y)| luminance(image.pixel(x, y)))
+        .sum();
+    sum as f32 / pixels.len().max(1) as f32
+}
+
+#[test]
+fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = two_shadows(backend, 2 * SIZE) else {
+            continue;
+        };
+        // Nothing has set a shadow field of either light.
+        let untouched = frame(&mut app);
+        let passes_untouched = stats(&mut app)["shadow_passes"].as_u64().unwrap();
+        let none = lit_by(
+            &mut app,
+            |l| l.cast_shadows = false,
+            |l| l.cast_shadows = false,
+        );
+        let s = stats(&mut app);
+        assert_eq!(
+            (s["shadow_passes"].as_u64(), s["shadow_maps"].as_u64()),
+            (Some(0), Some(0)),
+            "{backend:?}: no light casts, so no cascade is drawn or held"
+        );
+        let describe = app.invoke("render.frame.describe", json!({})).unwrap();
+        let spot_passes = |describe: &serde_json::Value| {
+            let passes = describe["passes"].as_array().unwrap();
+            (passes.iter())
+                .filter(|p| p["name"].as_str().unwrap().starts_with("spot_shadow"))
+                .count()
+        };
+        assert_eq!(
+            spot_passes(&describe),
+            0,
+            "{backend:?}: no spot casts, so no spot map is drawn"
+        );
+        let sun_only = lit_by(&mut app, |l| l.cast_shadows = true, |_| {});
+        let spot_only = lit_by(
+            &mut app,
+            |l| l.cast_shadows = false,
+            |l| l.cast_shadows = true,
+        );
+        let describe = app.invoke("render.frame.describe", json!({})).unwrap();
+        assert!(spot_passes(&describe) > 0, "{backend:?}: the spot casts");
+        // A strength of nothing is the other way to cast none: the same frame.
+        let zero = lit_by(
+            &mut app,
+            |l| {
+                l.cast_shadows = true;
+                l.shadow_strength = 0.0;
+            },
+            |l| l.shadow_strength = 0.0,
+        );
+        let (sun_alone, spot_alone) = shadows_apart(&none, (&sun_only, &spot_only), &untouched);
+        let both = shadowed(&none, &untouched);
+        let missing = (sun_alone.iter().chain(&spot_alone))
+            .filter(|p| !both.contains(p))
+            .count();
+        println!(
+            "{backend:?}: {} pixels in the sun's shadow alone, {} in the spot's alone, {} in \
+             either as the lights come ({missing} of the first two missing), {passes_untouched} \
+             cascade passes",
+            sun_alone.len(),
+            spot_alone.len(),
+            both.len()
+        );
+        assert!(
+            sun_alone.len() > 60 && spot_alone.len() > 60,
+            "{backend:?}: each light casts a shadow of its own, {} and {} pixels",
+            sun_alone.len(),
+            spot_alone.len()
+        );
+        assert!(
+            passes_untouched > 0 && missing == 0,
+            "{backend:?}: both shadows are there with no setting touched, {missing} pixels are not"
+        );
+        // A light that does not cast adds no shadow, as one whose shadow has no strength.
+        assert_eq!(
+            (shadowed(&zero, &none).len(), shadowed(&none, &zero).len()),
+            (0, 0),
+            "{backend:?}: lights that do not cast shade as lights whose shadows have no strength"
+        );
+    }
+}
+
+#[test]
+fn a_sun_and_a_spot_differ_in_shadow_strength_in_one_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = two_shadows(backend, 2 * SIZE) else {
+            continue;
+        };
+        let strengths = |app: &mut App, sun: f32, spot: f32| {
+            lit_by(
+                app,
+                move |l| l.shadow_strength = sun,
+                move |l| l.shadow_strength = spot,
+            )
+        };
+        let none = strengths(&mut app, 0.0, 0.0);
+        let (sun_only, spot_only) = (strengths(&mut app, 1.0, 0.0), strengths(&mut app, 0.0, 1.0));
+        let both = strengths(&mut app, 1.0, 1.0);
+        let (sun_alone, spot_alone) = shadows_apart(&none, (&sun_only, &spot_only), &both);
+        assert!(
+            sun_alone.len() > 60 && spot_alone.len() > 60,
+            "{backend:?}: {} and {} pixels",
+            sun_alone.len(),
+            spot_alone.len()
+        );
+        // One frame, the two lights set apart, each way round: the light at full strength shades
+        // its shadow as it does alone, and the one at half strength leaves half its light there.
+        for (name, sun, spot) in [("spot", 1.0, 0.5), ("sun", 0.5, 1.0)] {
+            let mixed = strengths(&mut app, sun, spot);
+            let (halved, whole, whole_alone) = match name {
+                "spot" => (&spot_alone, &sun_alone, &sun_only),
+                _ => (&sun_alone, &spot_alone, &spot_only),
+            };
+            let halved_alone = match name {
+                "spot" => &spot_only,
+                _ => &sun_only,
+            };
+            let (lit, dark, half) = (
+                mean_luminance(&none, halved),
+                mean_luminance(halved_alone, halved),
+                mean_luminance(&mixed, halved),
+            );
+            let (full, full_alone) = (
+                mean_luminance(&mixed, whole),
+                mean_luminance(whole_alone, whole),
+            );
+            println!(
+                "{backend:?}, the {name}'s shadow halved: {dark:.0} < {half:.0} < {lit:.0} in it, \
+                 the other light's {full:.0} against {full_alone:.0} alone"
+            );
+            assert!(
+                dark + 12.0 < half && half + 12.0 < lit,
+                "{backend:?}: the {name}'s shadow at half strength is between none and all, \
+                 {dark} < {half} < {lit}"
+            );
+            assert!(
+                (full - full_alone).abs() < 3.0,
+                "{backend:?}: the other light's shadow keeps its own strength, {full} against \
+                 {full_alone}"
+            );
+        }
     }
 }
 
@@ -12500,9 +13255,9 @@ fn a_caster_that_moves_takes_its_shadow_with_it() {
                 },
                 first.unwrap(),
             ));
+            set_shadow_strength(&mut app, 1.0);
+            set_shadow_distance(&mut app, 30.0);
             set_fx(&mut app, |fx| {
-                fx.shadow_strength = 1.0;
-                fx.shadow_distance = 30.0;
                 fx.bloom_intensity = 0.0;
             });
             app.update();
@@ -12582,9 +13337,9 @@ fn a_still_scene_stops_redrawing_its_cascades() {
             },
             first.unwrap(),
         ));
+        set_shadow_strength(&mut app, 1.0);
+        set_shadow_distance(&mut app, 30.0);
         set_fx(&mut app, |fx| {
-            fx.shadow_strength = 1.0;
-            fx.shadow_distance = 30.0;
             fx.bloom_intensity = 0.0;
         });
         app.update();
@@ -12651,9 +13406,9 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
                 range: 2.0,
             },),
         );
+        set_shadow_strength(&mut app, 1.0);
+        set_shadow_distance(&mut app, 30.0);
         set_fx(&mut app, |fx| {
-            fx.shadow_strength = 1.0;
-            fx.shadow_distance = 30.0;
             fx.bloom_intensity = 0.0;
             fx.antialiasing = 2;
         });
@@ -13103,11 +13858,11 @@ fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
             },
             ground,
         ));
+        set_shadow_distance(&mut app, 30.0);
         set_fx(&mut app, |fx| {
             fx.fog_density = 0.06;
             fx.fog_start = 0.0;
             fx.fog_color = [0.01, 0.01, 0.01];
-            fx.shadow_distance = 30.0;
             fx.bloom_intensity = 0.0;
         });
         let draw = |app: &mut App, view: u32, strength: f32| {
@@ -13115,7 +13870,7 @@ fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
                 s.debug_view = view;
                 s.fog_shadows = true;
             });
-            set_fx(app, |fx| fx.shadow_strength = strength);
+            set_shadow_strength(app, strength);
             app.update();
             app.update();
             frame(app)

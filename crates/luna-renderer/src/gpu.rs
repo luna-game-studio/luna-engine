@@ -85,20 +85,25 @@ struct ViewGpu {
     output: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
-    /// The first directional light: xyz the way it travels, w 1 when there is one.
+    /// The sun: xyz the way it travels, w 1 when there is one.
     sun_direction: [f32; 4],
-    /// That light's colour, with its illuminance already folded in.
+    /// That light's colour, with its illuminance already folded in, then the share of its shadow
+    /// distance over which its shadow fades out.
     sun_colour: [f32; 4],
     /// The sky the forward pass lights transparency with: xyz the sky's colour, w its strength.
     ambient: [f32; 4],
-    /// The first spot light's shadow map, seen from that light.
+    /// The shadowing spot's shadow map, seen from that light.
     spot_shadow_from_world: [f32; 16],
     /// Its strength (0 turns it off), its reach in metres, how wide one texel is for each metre
     /// of distance from the light, extra bias.
     spot_shadow: [f32; 4],
-    /// Which light that map was drawn for, so no other light is blocked by it, then how many
-    /// decals and how many probes the frame has.
-    spot_shadow_light: [u32; 4],
+    /// Which light that map was drawn for, so no other light is blocked by it.
+    spot_shadow_light: u32,
+    /// How many decals and how many probes the frame has.
+    decal_count: u32,
+    probe_count: u32,
+    /// The sky's switches: bit 0 the atmosphere, bit 1 the cloud layer.
+    sky_switches: u32,
 }
 
 #[repr(C)]
@@ -710,35 +715,53 @@ impl ViewState {
         Ok(())
     }
 
-    /// The four cascade maps, made once and kept: a new set when there were none, otherwise the
-    /// ones already holding the last frame's shadows.
-    fn ensure_shadow_maps(&mut self, device: &mut Device) -> Result<ShadowMaps> {
+    /// The cascade maps, `count` of them `size` texels a side, made once and kept: a new set when
+    /// there were none or the ones held are of another size or number, otherwise the ones already
+    /// holding the last frame's shadows.
+    fn ensure_shadow_maps(
+        &mut self,
+        device: &mut Device,
+        size: u32,
+        count: usize,
+    ) -> Result<ShadowMaps> {
         if let Some(maps) = self.shadows {
-            return Ok(maps);
+            if maps.desc.width == size && maps.count == count {
+                return Ok(maps);
+            }
+            self.drop_shadow_maps(device)?;
         }
         let desc = TextureDesc::d2(
             TextureFormat::Depth32Float,
-            SHADOW_MAP_SIZE,
-            SHADOW_MAP_SIZE,
+            size,
+            size,
             TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
         );
-        let textures = [
-            device.create_texture(&desc)?,
-            device.create_texture(&desc)?,
-            device.create_texture(&desc)?,
-            device.create_texture(&desc)?,
-        ];
-        let maps = ShadowMaps { textures, desc };
+        // The lighting declares four maps however many cascades there are: the places past the
+        // last cascade name that cascade's map again.
+        let mut textures = [device.create_texture(&desc)?; SHADOW_CASCADES];
+        for i in 1..SHADOW_CASCADES {
+            textures[i] = match i < count {
+                true => device.create_texture(&desc)?,
+                false => textures[i - 1],
+            };
+        }
+        let maps = ShadowMaps {
+            textures,
+            count,
+            desc,
+        };
         self.shadows = Some(maps);
         Ok(maps)
     }
 
+    /// Gives the cascade maps back. New ones hold nothing until a frame has drawn them.
     fn drop_shadow_maps(&mut self, device: &mut Device) -> Result<()> {
         if let Some(maps) = self.shadows.take() {
-            for texture in maps.textures {
+            for &texture in &maps.textures[..maps.count] {
                 device.destroy(texture)?;
             }
         }
+        self.shadows_drawn = false;
         Ok(())
     }
 
@@ -796,6 +819,8 @@ impl ViewState {
         geometry_changed: bool,
         // The frame's lights, for which tile each reaches.
         lights: &[LightGpu],
+        // The side of this view's cascade maps, in texels.
+        shadow_map_size: u32,
     ) -> Result<(Hzb, Mat4, PostFxGpu)> {
         self.frame = self.frame.wrapping_add(1);
         let settings = &common.settings;
@@ -846,18 +871,32 @@ impl ViewState {
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
         let shadow = common.shadow.as_ref();
-        // The scene's own directional shadow, fitted to what this camera can see: four cascades,
-        // each twice as long as the one before it, so the nearest eighth of the range is the densest.
-        let reach = fx.shadow_distance.max(cam.near);
-        let split = cascade_splits(reach);
-        let scene_shadow = match (fx.shadow_strength > 0.0, common.sun) {
-            (true, Some(sun)) => {
+        // The scene's own directional shadow, fitted to what this camera can see: as many cascades
+        // as the settings ask for, each twice as long as the one before it, so the nearest is the
+        // densest.
+        // The shadow is the sun's own: how far it reaches, how dark it is and whether there is one
+        // at all are that light's settings.
+        let sun = common.sun.as_ref();
+        let sun_direction =
+            sun.map(|l| Vec3::from_slice(&l.position[..3]).normalize_or(Vec3::NEG_Z));
+        let reach = sun.map_or(0.0, |l| l.cone[0]).max(cam.near);
+        let cascade_count = (settings.shadow_cascades as usize).clamp(1, SHADOW_CASCADES);
+        let split = cascade_splits(reach, cascade_count);
+        let scene_shadow = match (sun.filter(|l| l.casts_shadows()), sun_direction) {
+            (Some(_), Some(direction)) => {
                 let mut from = 0.0;
-                let mut cascades = Vec::with_capacity(SHADOW_CASCADES);
-                for to in split {
-                    // Fitted without the jitter, so a still camera keeps the same four boxes.
-                    cascades.push(scene_shadow_view(sun, eye, &unjittered, (from, to)));
-                    from = to;
+                let mut cascades = Vec::with_capacity(cascade_count);
+                for to in &split[..cascade_count] {
+                    // Fitted without the jitter, so a still camera keeps the same boxes.
+                    let range = (from, *to);
+                    cascades.push(scene_shadow_view(
+                        direction,
+                        eye,
+                        &unjittered,
+                        range,
+                        shadow_map_size,
+                    ));
+                    from = *to;
                 }
                 Some(cascades)
             }
@@ -865,13 +904,12 @@ impl ViewState {
         };
         self.shadow = scene_shadow.is_some();
         self.spot = common.spot.is_some();
-        // The four maps are held only while this view casts the sun's shadow: they are far too
-        // large to keep for an effect that is off, and new ones hold nothing yet.
+        // The maps are held only while this view casts the sun's shadow: they are far too large
+        // to keep for an effect that is off.
         if self.shadow {
-            self.ensure_shadow_maps(device)?;
+            self.ensure_shadow_maps(device, shadow_map_size, cascade_count)?;
         } else {
             self.drop_shadow_maps(device)?;
-            self.shadows_drawn = false;
         }
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
@@ -906,9 +944,7 @@ impl ViewState {
             extra: [
                 common.materials,
                 settings.backface_culling as u32,
-                // A bitfield: the sky's own switches, so they share one word. Bit 0 is the
-                // atmosphere and bit 1 the cloud layer.
-                settings.atmosphere as u32 | (settings.clouds as u32) << 1,
+                0,
                 settings.fog_shadows as u32,
             ],
             shadow_from_world: shadow
@@ -929,12 +965,15 @@ impl ViewState {
                 jitter.x - previous_jitter.x,
                 jitter.y - previous_jitter.y,
             ],
-            sun_direction: common.sun_light.map_or([0.0; 4], |(direction, _)| {
-                [direction.x, direction.y, direction.z, 1.0]
+            sun_direction: sun_direction.map_or([0.0; 4], |d| [d.x, d.y, d.z, 1.0]),
+            sun_colour: sun.map_or([0.0; 4], |l| {
+                [
+                    l.color[0],
+                    l.color[1],
+                    l.color[2],
+                    l.cone[1].clamp(0.0, 1.0),
+                ]
             }),
-            sun_colour: common
-                .sun_light
-                .map_or([0.0; 4], |(_, colour)| [colour.x, colour.y, colour.z, 0.0]),
             ambient: [
                 common.ambient.x,
                 common.ambient.y,
@@ -942,27 +981,15 @@ impl ViewState {
                 fx.sky_ambient.max(0.0),
             ],
             spot_shadow_from_world: common.spot.map_or([0.0; 16], |(m, ..)| m.to_cols_array()),
-            // A spot's shadow obeys the same strength and bias the sun's does, so one setting
-            // controls every shadow in the frame.
-            spot_shadow: match common.spot {
-                Some((_, texel, reach, _)) => [
-                    fx.shadow_strength.clamp(0.0, 1.0),
-                    reach,
-                    texel,
-                    fx.shadow_bias.max(0.0),
-                ],
-                None => [0.0; 4],
-            },
-            spot_shadow_light: [
-                common.spot.map_or(0, |(.., light)| light),
-                common.decals,
-                common.probes,
-                0,
-            ],
-            scene_shadow: shadow_params(scene_shadow.as_ref(), 0, fx, settings.shadow_blend),
-            scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, fx, settings.shadow_blend),
-            scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, fx, settings.shadow_blend),
-            scene_shadow_c3: shadow_params(scene_shadow.as_ref(), 3, fx, settings.shadow_blend),
+            spot_shadow: common.spot.map_or([0.0; 4], |(_, lanes, _)| lanes),
+            spot_shadow_light: common.spot.map_or(0, |(.., light)| light),
+            decal_count: common.decals,
+            probe_count: common.probes,
+            sky_switches: settings.atmosphere as u32 | (settings.clouds as u32) << 1,
+            scene_shadow: shadow_params(scene_shadow.as_ref(), 0, sun),
+            scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, sun),
+            scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, sun),
+            scene_shadow_c3: shadow_params(scene_shadow.as_ref(), 3, sun),
             scene_shadow_split: match scene_shadow.is_some() {
                 true => split,
                 false => [0.0; 4],
@@ -982,10 +1009,11 @@ impl ViewState {
         };
         // The cascades hold what the visible triangles looked like from the sun. They are still
         // right when nothing that feeds them moved, which is a frame that wrote no geometry and
-        // whose whole view block -- the four fitted cascades included -- is the same as last
-        // frame's. Anything else redraws: a stale shadow is worse than a repeated pass. The
-        // sub-pixel jitter is left out of the comparison, and with it everything derived from the
-        // jittered projection: it moves every frame and moves no shadow.
+        // whose whole view block -- the fitted cascades included -- is the same as last frame's.
+        // Anything else redraws, and so do maps no frame has drawn yet: a stale shadow is worse
+        // than a repeated pass. The sub-pixel jitter is left out of the comparison, and with it
+        // everything derived from the jittered projection: it moves every frame and moves no
+        // shadow.
         let drawn_from = ViewGpu {
             clip_from_world: unjittered.to_cols_array(),
             world_from_clip: [0.0; 16],
@@ -994,12 +1022,13 @@ impl ViewState {
             jitter: [0.0; 4],
             ..view
         };
-        self.redraw_shadows = geometry_changed || self.shadows_from != Some(drawn_from);
+        self.redraw_shadows =
+            geometry_changed || !self.shadows_drawn || self.shadows_from != Some(drawn_from);
         self.shadows_from = Some(drawn_from);
         // What the graph build sees: whether the contents are already there.
         self.shadows_drawn_before = self.shadows_drawn;
         self.shadow_passes = match (self.redraw_shadows, self.shadow) {
-            (true, true) => SHADOW_CASCADES as u32,
+            (true, true) => cascade_count as u32,
             _ => 0,
         };
         if self.redraw_shadows && self.shadow {
@@ -1158,16 +1187,16 @@ struct ViewCommon {
     shadow: Option<crate::debug_draw::ShadowView>,
     /// Seconds since the renderer started; only the film grain's clock reads it.
     time: f32,
-    /// The way the first directional light travels, when there is one.
-    sun: Option<Vec3>,
-    /// That light's direction and the colour it shines with, its illuminance already folded in: the
-    /// passes that cannot bind the light list still light what they draw.
-    sun_light: Option<(Vec3, Vec3)>,
+    /// The sun's record, when there is a directional light: the way it travels, the colour it
+    /// shines with and the shadow it casts. The passes that cannot bind the light list still light
+    /// what they draw with it.
+    sun: Option<LightGpu>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
-    /// The first spot light's shadow map: its projection, how wide one texel is for each metre of
-    /// distance from the light, its range, and which light it is.
-    spot: Option<(Mat4, f32, f32, u32)>,
+    /// The shadowing spot's shadow map: its projection, the view block's `spot_shadow` lanes (the
+    /// shadow's strength, the light's range, how wide one texel is for each metre of distance
+    /// from the light, the extra bias), and which light it is.
+    spot: Option<(Mat4, [f32; 4], u32)>,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
@@ -1289,7 +1318,7 @@ struct Pipelines {
     scene_shadow_far: Render,
     scene_shadow_c2: Render,
     scene_shadow_c3: Render,
-    /// The first spot light's shadow map: the same triangles, seen from that light down its cone.
+    /// The shadowing spot's shadow map: the same triangles, seen from that light down its cone.
     scene_shadow_spot: Render,
     /// Puts a depth slice's transparent entries in order after the gather.
     sort_transparent: Compute,
@@ -1301,7 +1330,7 @@ struct Pipelines {
     raster_all: Render,
     resolve: Compute,
     lighting: Compute,
-    /// Lighting whose first directional light the scene's own shadow map can block.
+    /// Lighting whose sun the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
     /// Per-pixel motion between this frame and the last.
     velocity: Compute,
@@ -1338,9 +1367,21 @@ fn jitter_pixels(i: u32) -> (f32, f32) {
     (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
 }
 
-/// Side of the scene's directional shadow map, in texels: the same map the fitting in
-/// `debug_draw` computes one texel of.
-const SHADOW_MAP_SIZE: u32 = crate::debug_draw::SHADOW_MAP_SIZE;
+/// The side of a view's cascade maps, in texels: what the settings ask for, between a map too
+/// small to filter and the largest side every backend's device takes.
+fn shadow_map_size(setting: u32) -> u32 {
+    setting.clamp(16, 8192)
+}
+
+/// The side of the cascade maps of a view drawn into a `width` x `height` texture: the smaller of
+/// the setting and twice the texture's longer side, rounded up to a power of two. A cascade's map
+/// is between one and one and a half times as wide as the view is at the far end of the cascade's
+/// range, so at twice the view's pixels a texel is about as wide as a pixel of the view where the
+/// cascade's range starts and narrower from there on: a larger map holds detail the view has no
+/// pixels to show.
+fn texture_view_shadow_map_size(setting: u32, width: u32, height: u32) -> u32 {
+    shadow_map_size(setting.min((2 * width.max(height)).next_power_of_two()))
+}
 
 const UNIFORM: BindingKind = BindingKind::UniformBuffer {
     dynamic_offset: false,
@@ -1372,7 +1413,7 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKin
     kinds.push(SKY_KIND);
     // The probes a surface may stand in, so the ambient term can take one.
     kinds.push(READ);
-    // The first spot light's map, after the probes, so the bindings before it keep their numbers.
+    // The shadowing spot's map, after the probes, so the bindings before it keep their numbers.
     if spot {
         kinds.push(sampled(SampleType::Depth));
     }
@@ -2094,11 +2135,12 @@ impl Output {
     }
 }
 
-/// The four cascade maps, kept between frames so a still scene does not redraw what has not moved.
-/// `valid` says the contents still describe the frame about to be drawn.
+/// The cascade maps, kept between frames so a still scene does not redraw what has not moved.
 #[derive(Clone, Copy)]
 struct ShadowMaps {
+    /// One map for each of the `count` cascades; the places past them repeat the last one.
     textures: [TextureHandle; SHADOW_CASCADES],
+    count: usize,
     desc: TextureDesc,
 }
 
@@ -2167,7 +2209,7 @@ struct SkyKey {
     sun_colour: [f32; 4],
     /// The atmosphere and the cloud layer.
     switches: u32,
-    /// The first light of the list, which the sun term brightens the sky around.
+    /// The head of the light list, where the sun sits: the sun term brightens the sky around it.
     first_light: Option<[f32; 4]>,
     sun_term: f32,
 }
@@ -2178,7 +2220,7 @@ impl SkyKey {
             colour: view.sky,
             sun_direction: view.sun_direction,
             sun_colour: view.sun_colour,
-            switches: view.extra[2],
+            switches: view.sky_switches,
             first_light: lights.first().map(|l| l.position),
             sun_term: fx.fog[3],
         }
@@ -2465,18 +2507,15 @@ mod post_fx_block_tests {
     use super::*;
     use luna_ecs::{Component, Registry};
 
-    /// Settings the CPU acts on itself: the eye adaptation's limits and speeds, which passes a
-    /// frame records, and the shadow numbers, which travel in the view's own block.
-    const NOT_IN_THE_BLOCK: [&str; 9] = [
+    /// Settings the CPU acts on itself: the eye adaptation's limits and speeds, and which passes
+    /// a frame records.
+    const NOT_IN_THE_BLOCK: [&str; 6] = [
         "exposure_min",
         "exposure_max",
         "adapt_to_bright",
         "adapt_to_dark",
         "antialiasing",
         "motion_vectors",
-        "shadow_strength",
-        "shadow_distance",
-        "shadow_bias",
     ];
 
     fn block(settings: &PostFxSettings, frame: u32) -> PostFxGpu {
@@ -2666,6 +2705,8 @@ fn scene_shadow_view(
     eye: Vec3,
     clip_from_world: &Mat4,
     range: (f32, f32),
+    // The side of the map, in texels.
+    size: u32,
 ) -> crate::debug_draw::ShadowView {
     let (from, to) = (range.0.max(0.0), range.1);
     // The lens is read off the matrix's rows, which hold no position: a ray unprojected from a
@@ -2691,7 +2732,7 @@ fn scene_shadow_view(
         let along = (from + to) / (2.0 * cosine);
         (along, (along * along - from * to).sqrt())
     };
-    crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius)
+    crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius, size)
 }
 
 /// Half the field of view a spot light's shadow map is drawn with: its cone's outer angle, and
@@ -2776,7 +2817,7 @@ pub(crate) const TRANSPARENT_SLICE_HEADER: u32 = 260;
 /// the same number. A cluster holds at least one triangle, so this many is all a view can blend.
 pub(crate) const BLENDED_CLUSTERS: u32 = TRANSPARENT_TOTAL;
 
-/// The first spot light's shadow map: square, and fine enough to see the edge of what it lights.
+/// The shadowing spot's shadow map: square, and fine enough to see the edge of what it lights.
 const SPOT_SHADOW_SIZE: u32 = 1024;
 const SPOT_SHADOW_MAP_NAME: &str = "spot_shadow_map";
 const SPOT_SHADOW_PASS_NAME: &str = "spot_shadow";
@@ -2936,7 +2977,8 @@ impl LightGrid {
     }
 }
 
-/// How many cascades the scene's directional shadow is split into.
+/// The most cascades the scene's directional shadow is split into, which is how many maps the
+/// lighting declares and how many transforms the view block carries.
 const SHADOW_CASCADES: usize = 4;
 
 /// One graph pass name per cascade, and the name of the second pass occlusion culling adds. Two
@@ -2960,47 +3002,52 @@ const SHADOW_MAP_NAMES: [&str; SHADOW_CASCADES] = [
     "scene_shadow_map_c3",
 ];
 
-/// Where each cascade ends, in meters from the eye: an eighth, a quarter, a half and all of the
-/// range, so each one covers twice the distance of the previous one at the same map resolution and
-/// is therefore half as dense. Every boundary is a fraction of the distance the shadows reach, never
-/// of the scene's contents, so nothing crawls when geometry enters or leaves the view.
-fn cascade_splits(distance: f32) -> [f32; SHADOW_CASCADES] {
-    // Never less than 0.8 m in all, so the first cascade is at least 10 cm long: a shorter range
-    // would hand an object close to the eye a cascade too thin to hold it.
+/// Where each of `count` cascades ends, in meters from the eye: the last at the whole range and
+/// each one before it at half of the next, so with four they end at an eighth, a quarter, a half
+/// and all of it. Each one covers twice the distance of the previous one at the same map
+/// resolution and is therefore half as dense. Every boundary is a fraction of the distance the
+/// shadows reach, never of the scene's contents, so nothing crawls when geometry enters or leaves
+/// the view. The places past the last cascade hold the whole range again, so a pixel is never sent
+/// to a cascade there is not.
+fn cascade_splits(distance: f32, count: usize) -> [f32; SHADOW_CASCADES] {
+    // Never less than 0.8 m in all, so the first of four cascades is at least 10 cm long: a
+    // shorter range would hand an object close to the eye a cascade too thin to hold it.
     let distance = distance.max(0.8);
-    [distance / 8.0, distance / 4.0, distance / 2.0, distance]
+    let last = count.clamp(1, SHADOW_CASCADES) - 1;
+    std::array::from_fn(|i| distance / (1u32 << last.saturating_sub(i)) as f32)
 }
 
-/// The `index`-th cascade's view, or the identity while the shadows are off.
+/// The `index`-th cascade's view, or the identity while the shadows are off. A place past the last
+/// cascade holds the last one's, as its map does.
 fn cascade(
     cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
     index: usize,
     field: impl Fn(&crate::debug_draw::ShadowView) -> Mat4,
 ) -> Mat4 {
-    cascades.map_or(Mat4::IDENTITY, |c| match c.get(index) {
+    cascades.map_or(Mat4::IDENTITY, |c| match c.get(index).or(c.last()) {
         Some(c) => field(c),
         None => Mat4::IDENTITY,
     })
 }
 
-/// One cascade's uniform lanes: strength, the share of its range that fades into the next
-/// cascade, one texel in meters, extra bias.
+/// One cascade's uniform lanes, from the sun that casts into it: the shadow's strength, the share
+/// of the cascade's range that fades into the next cascade, one texel in meters, extra bias.
 fn shadow_params(
     cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
     index: usize,
-    fx: &PostFxSettings,
-    blend: f32,
+    sun: Option<&LightGpu>,
 ) -> [f32; 4] {
-    cascades.map_or([0.0; 4], |c| match c.get(index) {
-        Some(c) => [
-            fx.shadow_strength.clamp(0.0, 1.0),
-            // The share of this cascade's range that fades into the next one.
-            blend.clamp(0.0, 0.9),
-            c.texel,
-            fx.shadow_bias.max(0.0),
-        ],
-        None => [0.0; 4],
-    })
+    cascades
+        .zip(sun)
+        .map_or([0.0; 4], |(c, sun)| match c.get(index).or(c.last()) {
+            Some(c) => [
+                sun.shadow[0],
+                sun.cone[2].clamp(0.0, 0.9),
+                c.texel,
+                sun.shadow[1],
+            ],
+            None => [0.0; 4],
+        })
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
@@ -4727,22 +4774,18 @@ impl Gpu {
                 .probes
                 .write(&mut self.device, bytemuck::cast_slice(&probes))?;
         }
-        // A spot must be searched for: a directional light, when there is one, is moved to index 0,
-        // so `first` never finds a spot in a scene that also has a sun.
-        let spot = lights.iter().enumerate().find(|(_, l)| l.is_spot());
-        let spot = spot.map(|(index, l)| {
+        // The one spot whose shadow the frame draws, with the strength and the bias that light
+        // sets for itself.
+        let spot = self.extract.lights.shadowing_spot().map(|index| {
+            let l = &lights[index as usize];
             let reach = l.color[3].max(0.1);
             let texel = 2.0 * spot_shadow_half_angle(l).tan() / SPOT_SHADOW_SIZE as f32;
-            (spot_shadow_matrix(l), texel, reach, index as u32)
+            let lanes = [l.shadow[0], reach, texel, l.shadow[1]];
+            (spot_shadow_matrix(l), lanes, index)
         });
-        let sun = lights.first().filter(|l| l.is_directional());
-        let sun_light = sun.map(|l| {
-            (
-                Vec3::from_slice(&l.position[..3]),
-                Vec3::new(l.color[0], l.color[1], l.color[2]),
-            )
-        });
-        let sun = sun.map(|l| Vec3::from_slice(&l.position[..3]));
+        // The list keeps the sun at its head.
+        let sun_record = lights.first().filter(|l| l.is_directional()).copied();
+        let sun = sun_record.map(|l| Vec3::from_slice(&l.position[..3]));
 
         // Without line sets the overlay adds no pass and uploads nothing.
         let scene = self
@@ -4801,8 +4844,7 @@ impl Gpu {
             spot,
             decals: decals.len() as u32,
             probes: probes.len() as u32,
-            sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
-            sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
+            sun: sun_record,
             ambient: Vec3::from_array(SKY),
         };
         let mut kept = vec![];
@@ -4843,6 +4885,7 @@ impl Gpu {
                 (&fx_settings, 0.0),
                 geometry_changed,
                 lights,
+                texture_view_shadow_map_size(settings.shadow_map_size, desc.width, desc.height),
             )?;
             let view_sky = SkyKey::of(view.written.as_ref().expect("just written"), &fx, lights);
             views.push(ViewPlan {
@@ -4887,6 +4930,7 @@ impl Gpu {
             (&fx_settings, self.exposure.ev),
             geometry_changed,
             lights,
+            shadow_map_size(settings.shadow_map_size),
         )?;
         let view_sky = SkyKey::of(
             self.main.written.as_ref().expect("just written"),
@@ -5092,7 +5136,7 @@ impl Gpu {
             commands,
             shadow_passes: self.last_views.iter().map(|v| v.shadow_passes).sum(),
             shadow_maps: (self.last_views.iter())
-                .map(|v| v.shadows.map_or(0, |maps| maps.textures.len() as u32))
+                .map(|v| v.shadows.map_or(0, |maps| maps.count as u32))
                 .sum(),
             history_images: (self.targets.iter().map(|t| &t.1))
                 .chain([&self.main])
@@ -5998,7 +6042,7 @@ impl Gpu {
         let mut scene_shadow_map = None;
         let mut spot_shadow_map = None;
         // A frame that casts no sun shadow may still cast a spot one, so either opens this block.
-        if (state.shadow || state.spot) && plan.fx_settings.shadow_strength > 0.0 {
+        if state.shadow || state.spot {
             let pipelines = [
                 p.scene_shadow,
                 p.scene_shadow_far,
@@ -6021,9 +6065,15 @@ impl Gpu {
             // takes them as attachments, and one that does not takes the same textures and only
             // reads them, so the lighting and forward passes see last frame's shadows.
             let maps: Vec<TextureId> = match plan.shadows {
-                Some(cache) => (0..SHADOW_CASCADES)
-                    .map(|i| cache.import(g, i, plan.shadows_drawn))
-                    .collect(),
+                Some(cache) => {
+                    let own: Vec<TextureId> = (0..cache.count)
+                        .map(|i| cache.import(g, i, plan.shadows_drawn))
+                        .collect();
+                    // The places past the last cascade read that cascade's map.
+                    (0..SHADOW_CASCADES)
+                        .map(|i| own[i.min(own.len() - 1)])
+                        .collect()
+                }
                 // A spot with no sun: the lighting pass still declares four cascade maps, and
                 // with the split at zero it reads none of them.
                 None => {
@@ -6085,7 +6135,8 @@ impl Gpu {
                         }
                     });
             };
-            for (index, map) in maps.iter().enumerate().filter(|_| state.shadow) {
+            let cascade_count = plan.shadows.map_or(0, |cache| cache.count);
+            for (index, map) in maps.iter().enumerate().take(cascade_count) {
                 // A cascade is skipped while its map still holds what it would draw.
                 if plan.redraw_shadows {
                     shadow(g, SHADOW_PASS_NAMES[index], false, pipelines[index], *map);
@@ -7349,6 +7400,7 @@ mod light_grid_tests {
             position: [0.0, 0.0, -10.0, 1.0],
             color: [1.0, 1.0, 1.0, 1.0],
             cone: [0.0; 4],
+            shadow: [0.0; 4],
         }
     }
 
@@ -7385,6 +7437,7 @@ mod light_grid_tests {
             position: [0.0, -1.0, 0.0, 0.0],
             color: [1.0; 4],
             cone: [0.0; 4],
+            shadow: [0.0; 4],
         };
         // Half a meter behind the eye with a meter's range: it reaches half a meter ahead, which
         // is the first slice, across the whole screen.
@@ -7437,6 +7490,9 @@ mod light_grid_tests {
 mod fit_tests {
     use super::*;
 
+    /// The side of the maps the fits are measured for, in texels.
+    const MAP: u32 = 2048;
+
     #[test]
     fn the_first_cascade_is_eight_times_as_dense_as_one_map_over_the_whole_range() {
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
@@ -7448,12 +7504,12 @@ mod fit_tests {
         let clip = projection * glam::Mat4::from_translation(-eye);
         let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
         let reach = 40.0;
-        let splits = cascade_splits(reach);
-        let whole = scene_shadow_view(sun, eye, &clip, (0.0, reach));
+        let splits = cascade_splits(reach, 4);
+        let whole = scene_shadow_view(sun, eye, &clip, (0.0, reach), MAP);
         let mut from = 0.0;
         let mut texels = vec![];
         for to in splits {
-            texels.push(scene_shadow_view(sun, eye, &clip, (from, to)).texel);
+            texels.push(scene_shadow_view(sun, eye, &clip, (from, to), MAP).texel);
             from = to;
         }
         // The first cascade covers an eighth of the range in the same map: a texel covers an eighth
@@ -7481,12 +7537,19 @@ mod fit_tests {
     fn no_cascade_is_thinner_than_a_hand_however_short_the_range() {
         // A range of a centimeter would otherwise give a first cascade of about a millimeter.
         let mut from = 0.0;
-        for to in cascade_splits(0.01) {
+        for to in cascade_splits(0.01, 4) {
             assert!(to - from >= 0.1, "a cascade from {from} to {to}");
             from = to;
         }
         // A range long enough to need no floor is split as it always was.
-        assert_eq!(cascade_splits(40.0), [5.0, 10.0, 20.0, 40.0]);
+        assert_eq!(cascade_splits(40.0, 4), [5.0, 10.0, 20.0, 40.0]);
+        // Fewer cascades keep the rule, and the places past the last one hold the whole range.
+        assert_eq!(cascade_splits(40.0, 3), [10.0, 20.0, 40.0, 40.0]);
+        assert_eq!(cascade_splits(40.0, 2), [20.0, 40.0, 40.0, 40.0]);
+        assert_eq!(cascade_splits(40.0, 1), [40.0; 4]);
+        // A count the view block has no room for is the nearest one it has.
+        assert_eq!(cascade_splits(40.0, 0), cascade_splits(40.0, 1));
+        assert_eq!(cascade_splits(40.0, 9), cascade_splits(40.0, 4));
     }
 
     #[test]
@@ -7504,6 +7567,7 @@ mod fit_tests {
             eye,
             &clip_from_world,
             (0.0, 30.0),
+            MAP,
         );
         assert!(
             fit.shadow_from_world
@@ -7532,7 +7596,7 @@ mod fit_tests {
         let eye = Vec3::new(0.0, 1.0, 5.0);
         let clip = projection * glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Z, Vec3::Y);
         let world_from_clip = clip.inverse();
-        let splits = cascade_splits(40.0);
+        let splits = cascade_splits(40.0, 4);
         for sun in [
             Vec3::new(0.0, -1.0, 0.0),
             Vec3::new(0.3, -0.8, -0.5),
@@ -7542,7 +7606,7 @@ mod fit_tests {
         ] {
             let mut from = 0.0;
             for (index, to) in splits.into_iter().enumerate() {
-                let fit = scene_shadow_view(sun.normalize(), eye, &clip, (from, to));
+                let fit = scene_shadow_view(sun.normalize(), eye, &clip, (from, to), MAP);
                 // Along the view axis and just inside each corner of the frame.
                 for (x, y) in [
                     (0.0, 0.0),
@@ -7588,24 +7652,23 @@ mod fit_tests {
         let clip = camera(eye, turn);
         let mut from = 0.0;
         let fit = |to: f32| {
-            let fit = scene_shadow_view(sun, eye, &clip, (from, to));
+            let fit = scene_shadow_view(sun, eye, &clip, (from, to), MAP);
             from = to;
             fit
         };
-        cascade_splits(40.0).into_iter().map(fit).collect()
+        cascade_splits(40.0, 4).into_iter().map(fit).collect()
     }
 
     /// Where `p` falls in the map `fit` draws, in texels.
     fn texel_of(fit: &crate::debug_draw::ShadowView, p: Vec3) -> glam::Vec2 {
         let q = fit.shadow_from_world * p.extend(1.0);
-        glam::Vec2::new(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5)
-            * crate::debug_draw::SHADOW_MAP_SIZE as f32
+        glam::Vec2::new(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5) * MAP as f32
     }
 
     #[test]
     fn the_cascades_cover_the_shadow_distance_with_no_gap_and_no_overlap() {
         let reach = 40.0;
-        let splits = cascade_splits(reach);
+        let splits = cascade_splits(reach, 4);
         // Each cascade starts where the one before it ends, the first at the eye, and the last ends
         // where the shadows do: every distance in the range belongs to exactly one of them.
         assert!(splits[0] > 0.0 && splits.windows(2).all(|pair| pair[0] < pair[1]));
@@ -7740,7 +7803,7 @@ mod shadow_depth_tests {
     #[test]
     fn both_balls_land_inside_the_fitted_shadow_map() {
         let (clip_from_world, eye) = setup();
-        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0));
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0), 2048);
         for p in [Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8)] {
             let q = fit.shadow_from_world * p.extend(1.0);
             let (u, v) = (q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
@@ -7755,7 +7818,7 @@ mod shadow_depth_tests {
     #[test]
     fn the_far_ball_is_deeper_along_the_sun_and_inside_the_near_ones_shadow() {
         let (clip_from_world, eye) = setup();
-        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0));
+        let fit = scene_shadow_view(SUN.normalize(), eye, &clip_from_world, (0.0, 30.0), 2048);
         let (near, far) = (Vec3::new(-1.1, 0.0, 0.6), Vec3::new(1.1, 0.0, -1.8));
         // The front of each ball, seen from the sun, is where the map stores its depth.
         let front = |p: Vec3| fit.shadow_from_world * (p - SUN.normalize() * 0.9).extend(1.0);
@@ -7778,6 +7841,7 @@ mod spot_projection_tests {
             position: [2.0, 0.0, 2.0, 2.0],
             color: [1.0, 1.0, 1.0, 20.0],
             cone: [-2.0, 0.0, -1.0, 0.5f32.cos()],
+            shadow: [1.0, 0.0, 1.0, 0.0],
         }
     }
 

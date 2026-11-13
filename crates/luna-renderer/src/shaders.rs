@@ -44,10 +44,10 @@ struct View {
     // visible triangle budget, nonzero when the HZB holds the previous frame's depth, node queue
     // capacity, mesh count
     budgets: vec4u,
-    // material count, nonzero when back-face culling is on, the sky's switches (bit 0 the
-    // atmosphere, bit 1 the cloud layer), nonzero when the fog's glow is shadowed
+    // material count, nonzero when back-face culling is on, unused, nonzero when the fog's glow
+    // is shadowed
     extra: vec4u,
-    // clip space of the debug shadow map, seen from the first directional light (depth 0 to 1)
+    // clip space of the debug shadow map, seen from the sun (depth 0 to 1)
     shadow_from_world: mat4x4f,
     // shadow map depth bias, receiver offset along its normal in meters, unused, unused
     shadow: vec4f,
@@ -72,19 +72,25 @@ struct View {
     output: vec4f,
     // this frame's sub-pixel jitter in NDC, then how much it moved since the last frame
     jitter: vec4f,
-    // the first directional light: xyz the way it travels, w 1 when there is one
+    // the sun: xyz the way it travels, w 1 when there is one
     sun_direction: vec4f,
-    // that light's colour with its illuminance folded in, xyz, unused in w
+    // that light's colour with its illuminance folded in, xyz, then the share of its shadow
+    // distance over which its shadow fades out
     sun_colour: vec4f,
     // the sky the forward pass lights with: xyz its colour, w its strength
     ambient: vec4f,
-    // the first spot light's shadow, seen from that light
+    // the shadowing spot's shadow, seen from that light
     spot_shadow_from_world: mat4x4f,
     // strength (0 turns it off), its reach in metres, texel in meters, extra bias in meters
     spot_shadow: vec4f,
-    // which light that map was drawn for, then how many decals and how many probes the frame has:
-    // their buffers only grow, so what lies past these counts is left over from an earlier frame
-    spot_shadow_light: vec4u,
+    // which light that map was drawn for, so no other light is blocked by it
+    spot_shadow_light: u32,
+    // how many decals and how many probes the frame has: their buffers only grow, so what lies
+    // past these counts is left over from an earlier frame
+    decal_count: u32,
+    probe_count: u32,
+    // the sky's switches: bit 0 the atmosphere, bit 1 the cloud layer
+    sky_switches: u32,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -244,19 +250,23 @@ struct Light {
     position: vec4f,
     // rgb radiance scale, w = range (point and spot lights)
     color: vec4f,
-    // a spot's xyz direction and the cosine of its outer angle in w; zero for the other kinds
+    // a spot's xyz direction and the cosine of its outer angle in w; a directional light's shadow
+    // range, which only the CPU reads; zero for a point light
     cone: vec4f,
+    // the shadow the light casts: x its strength (0 casts none), y extra bias in meters; then z,
+    // the cosine of a spot's inner angle
+    shadow: vec4f,
 }
 
-// How much of a spot's cone reaches a point: full inside, nothing outside, and softened over the
-// last quarter of the angle so the edge falls off rather than cutting. The inner cosine is a
-// fraction of the outer one rather than a second setting.
+// How much of a spot's cone reaches a point: whole inside the inner angle, nothing outside the
+// outer one, and falling off between the two, so an inner angle of nothing falls off across the
+// whole cone and one that meets the outer angle cuts.
 fn spot_cone(light: Light, to_light: vec3f) -> f32 {
     if light.position.w < 1.5 {
         return 1.0;
     }
     let outer = light.cone.w;
-    let inner = mix(outer, 1.0, 0.25);
+    let inner = max(light.shadow.z, outer + 1e-4);
     // The cone points the way the light travels, so the direction towards the light is reversed.
     let cos_angle = dot(normalize(-to_light), light.cone.xyz);
     return smoothstep(outer, inner, cos_angle);
@@ -1436,7 +1446,7 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     if in.unlit == 0u {
         return over_the_bent_scene(vec4f(base.rgb + emissive, base.a), n, in.position.xy, in.distortion);
     }
-    // The sky's ambient and the first directional light arrive in the view uniform; every other
+    // The sky's ambient and the sun arrive in the view uniform; every other
     // light is read from the light list, further down.
     let ambient = mix(view.sky.rgb, view.ambient.rgb, 0.5)
         * view.ambient.w
@@ -1473,7 +1483,7 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         var towards = -normalize(light.position.xyz);
         var radiance = light.color.rgb;
         if light.position.w == 0.0 {
-            // The first directional light is the sun, shaded above with its shadow.
+            // The light at the head of the list is the sun, shaded above with its shadow.
             if i == 0u {
                 continue;
             }
@@ -1686,14 +1696,14 @@ fn cloud_cover(direction: vec3f) -> f32 {
 
 fn sky_colour(direction: vec3f) -> vec3f {
     var sky = view.sky.rgb;
-    if (view.extra.z & 1u) != 0u {
+    if (view.sky_switches & 1u) != 0u {
         sky = scattered(direction);
     }
     if view.counts.y > 0u && lights[0].position.w == 0.0 {
         let sun = -normalize(lights[0].position.xyz);
         sky += post.fog.w * max(dot(direction, sun), 0.0) * view.sky.rgb;
     }
-    if (view.extra.z & 2u) != 0u {
+    if (view.sky_switches & 2u) != 0u {
         // The cloud is lit by the sun it is between the eye and, so it takes the sun's colour and
         // brightens towards it; below its own edge it thins out.
         var cloud_shade = view.sky.rgb * 0.9 + vec3f(0.15);
@@ -1958,7 +1968,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // Decals repaint the surface here, where the lighting pass already has the world position, the
     // normal and the albedo in hand: a decal changes what a surface is made of, so it has to land
     // before the light does.
-    for (var i = 0u; i < view.spot_shadow_light.y; i++) {
+    for (var i = 0u; i < view.decal_count; i++) {
         let d = decals[i];
         let l = d.local_from_world * vec4f(position, 1.0);
         if any(abs(l.xyz) > vec3f(1.0)) {
@@ -1988,11 +1998,11 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // A probe the surface stands in has measured what is around it, which the sky term cannot know:
     // its radiance replaces the sky's own, mixed by how much of it there is.
     var ambient = indirect(n);
-    if view.spot_shadow_light.z > 0u {
+    if view.probe_count > 0u {
         let found = probe_total(position);
         if found.x > 0.0 {
             var sum = vec3f(0.0);
-            for (var i = 0u; i < view.spot_shadow_light.z; i++) {
+            for (var i = 0u; i < view.probe_count; i++) {
                 let p = probes[i];
                 let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
                 if d >= 1.0 {
@@ -2194,7 +2204,7 @@ struct Probe {
 fn probe_total(point: vec3f) -> vec2f {
     var total = 0.0;
     var coverage = 0.0;
-    for (var i = 0u; i < view.spot_shadow_light.z; i++) {
+    for (var i = 0u; i < view.probe_count; i++) {
         let p = probes[i];
         let d = length(point - p.centre.xyz) / max(p.centre.w, 1e-4);
         if d >= 1.0 {
@@ -2254,7 +2264,7 @@ const SCENE_SHADOW_MAPS: &str = r#"
 /// Reading those maps: `cascade_of`, the cascade test, and the visibility a surface takes from it.
 /// No declarations, so a pass can put the maps wherever its own bindings leave room.
 const CASCADE_BODIES: &str = r#"
-// The share of the first directional light reaching `position`: a bilinear-weighted 4 x 4 filter of
+// The share of the sun reaching `position`: a bilinear-weighted 4 x 4 filter of
 // the shadow map, mixed by the effect's strength so a low strength only darkens.
 //
 // The bias has to grow where the surface grazes the light, or the surface shadows itself in stripes;
@@ -2331,7 +2341,7 @@ fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     return mix(1.0, lit / 9.0, strength);
 }
 
-// The share of the first directional light reaching `position`: the cascade whose range holds the
+// The share of the sun reaching `position`: the cascade whose range holds the
 // pixel, which is the one fitted to that distance and so the sharpest that reaches it.
 // Which cascade shades a point, by its distance from the eye, and where in the last share of that
 // cascade's range it sits: 0 nowhere near the next one, rising to 1 at the split.
@@ -2371,12 +2381,13 @@ fn cascade_of(position: vec3f) -> Cascade {
     );
 }
 
-// The share of the first directional light reaching `position`. Shadows end where they are set to:
-// over the last tenth of the range they fade out, and past it nothing is tested, though the last
+// The share of the sun reaching `position`. Shadows end where the sun sets them to: over the last
+// share of the range it names they fade out, and past it nothing is tested, though the last
 // cascade's map reaches further than the range it was fitted to.
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     let range = view.scene_shadow_split.w;
-    let left = (range - length(position - view.eye.xyz)) / (0.1 * range);
+    // A fade of nothing ends the shadows at the range without a ramp.
+    let left = (range - length(position - view.eye.xyz)) / max(view.sun_colour.w * range, 1e-6);
     // Written this way round so a view with no range, where the division has no answer, is lit.
     if !(left > 0.0) {
         return 1.0;
@@ -2408,7 +2419,7 @@ fn cascaded_visibility(position: vec3f, n: vec3f) -> f32 {
 }
 "#;
 
-/// Lighting with the first directional light blocked by the debug shadow casters.
+/// Lighting with the sun blocked by the debug shadow casters.
 const SHADOWED: &str = r#"
 @group(0) @binding(9) var debug_shadow: texture_depth_2d;
 
@@ -2418,7 +2429,7 @@ fn cascade_of(position: vec3f) -> Cascade {
     return Cascade(0u, 0.0);
 }
 
-// The share of the first directional light reaching `position` past the shadow casters, from the
+// The share of the sun reaching `position` past the shadow casters, from the
 // shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
 // smooth; outside the map or where no caster wrote depth it is lit.
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
@@ -2731,7 +2742,7 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         var sum = vec3f(0.0);
         var total = 0.0;
         var coverage = 0.0;
-        for (var i = 0u; i < view.spot_shadow_light.z; i++) {
+        for (var i = 0u; i < view.probe_count; i++) {
             let p = probes[i];
             let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
             if d >= 1.0 {
@@ -4577,7 +4588,7 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
 }
 "#;
 
-/// The first spot light's map, at the binding after the probes' own.
+/// The shadowing spot's map, at the binding after the probes' own.
 const SPOT_AT_15: &str = r#"
 @group(0) @binding(15) var spot_shadow_map: texture_depth_2d;
 
@@ -4587,7 +4598,7 @@ const SPOT_AT_15: &str = r#"
 fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
     let settings = view.spot_shadow;
     let strength = clamp(settings.x, 0.0, 1.0);
-    if strength <= 0.0 || light != view.spot_shadow_light.x {
+    if strength <= 0.0 || light != view.spot_shadow_light {
         return 1.0;
     }
     let size = vec2i(textureDimensions(spot_shadow_map));
@@ -5008,7 +5019,7 @@ fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
 pub(crate) fn lighting(v: Variant) -> Shader {
     lit(v, LIGHTING_PARTS, 11)
 }
-/// Lighting whose first directional light the debug shadow map can block.
+/// Lighting whose sun the debug shadow map can block.
 pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
     lit(v, LIGHTING_SHADOWED_PARTS, 12)
 }

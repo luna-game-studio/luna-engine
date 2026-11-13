@@ -82,9 +82,6 @@ component! {
         pub dof_focus: f32,
         pub dof_range: f32,
         pub dof_blur: f32,
-        pub shadow_strength: f32,
-        pub shadow_distance: f32,
-        pub shadow_bias: f32,
         pub sky_ambient: f32,
         pub ambient_occlusion: f32,
         pub ao_radius: f32,
@@ -151,23 +148,20 @@ impl PostFxSettings {
     pub const DOF_FOCUS: u64 = 1 << 48;
     pub const DOF_RANGE: u64 = 1 << 49;
     pub const DOF_BLUR: u64 = 1 << 50;
-    pub const SHADOW_STRENGTH: u64 = 1 << 51;
-    pub const SHADOW_DISTANCE: u64 = 1 << 52;
-    pub const SHADOW_BIAS: u64 = 1 << 53;
-    pub const SKY_AMBIENT: u64 = 1 << 54;
-    pub const AMBIENT_OCCLUSION: u64 = 1 << 55;
-    pub const AO_RADIUS: u64 = 1 << 56;
-    pub const MOTION_VECTORS: u64 = 1 << 57;
-    pub const MOTION_BLUR: u64 = 1 << 58;
-    pub const MOTION_BLUR_MAX: u64 = 1 << 59;
-    pub const REFLECTIONS: u64 = 1 << 60;
-    pub const REFLECTION_DISTANCE: u64 = 1 << 61;
-    pub const REFLECTION_ROUGHNESS: u64 = 1 << 62;
-    pub const REFLECTION_TEMPORAL: u64 = 1 << 63;
+    pub const SKY_AMBIENT: u64 = 1 << 51;
+    pub const AMBIENT_OCCLUSION: u64 = 1 << 52;
+    pub const AO_RADIUS: u64 = 1 << 53;
+    pub const MOTION_VECTORS: u64 = 1 << 54;
+    pub const MOTION_BLUR: u64 = 1 << 55;
+    pub const MOTION_BLUR_MAX: u64 = 1 << 56;
+    pub const REFLECTIONS: u64 = 1 << 57;
+    pub const REFLECTION_DISTANCE: u64 = 1 << 58;
+    pub const REFLECTION_ROUGHNESS: u64 = 1 << 59;
+    pub const REFLECTION_TEMPORAL: u64 = 1 << 60;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 64;
+    pub const FIELD_COUNT: u32 = 61;
     /// Every field marked.
-    pub const ALL: u64 = u64::MAX;
+    pub const ALL: u64 = (1 << 61) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -224,11 +218,6 @@ impl PostFxSettings {
         dof_focus: 10.0,
         dof_range: 5.0,
         dof_blur: 0.0,
-        shadow_strength: 0.0,
-        shadow_distance: 40.0,
-        // The offsets that keep a surface out of its own shadow come from the map's texel, so
-        // nothing is added to them: a constant here hides the shadow of anything thinner than it.
-        shadow_bias: 0.0,
         // Half of the flux the constant it replaces gave a surface, so a horizontal one matches.
         sky_ambient: 0.06,
         ambient_occlusion: 0.0,
@@ -309,9 +298,6 @@ impl PostFxSettings {
             "dof_focus": self.dof_focus,
             "dof_range": self.dof_range,
             "dof_blur": self.dof_blur,
-            "shadow_strength": self.shadow_strength,
-            "shadow_distance": self.shadow_distance,
-            "shadow_bias": self.shadow_bias,
             "sky_ambient": self.sky_ambient,
             "ambient_occlusion": self.ambient_occlusion,
             "ao_radius": self.ao_radius,
@@ -580,9 +566,6 @@ impl PostFxSettings {
             dof_focus => DOF_FOCUS,
             dof_range => DOF_RANGE,
             dof_blur => DOF_BLUR,
-            shadow_strength => SHADOW_STRENGTH,
-            shadow_distance => SHADOW_DISTANCE,
-            shadow_bias => SHADOW_BIAS,
             sky_ambient => SKY_AMBIENT,
             ambient_occlusion => AMBIENT_OCCLUSION,
             ao_radius => AO_RADIUS,
