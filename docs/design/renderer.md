@@ -84,7 +84,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; `upscale`; then the debug overlay, the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; `upscale`; then the debug overlay, the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
 
 ### Debug views
 
@@ -765,44 +765,85 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   see-through surface behind an opaque one is hidden and see-through surfaces do not hide each
   other; the colour target blends source-alpha-over. A frame whose materials are all opaque
   records none of the passes in this section.
-- **Back to front, in depth slices.** Blending is order-dependent, so a gather pass
-  (`transparent_gather`, and `transparent_gather_2` with occlusion culling) puts the blended
+- **Back to front, in depth slices.** Blending is order-dependent, so a gather puts the blended
   triangles into two hundred and fifty-six slices of depth. A triangle takes its depth from its
-  cluster's cull sphere, projected: a cluster — a small piece of a mesh — is the unit of
-  ordering. Reverse-Z depth is the near plane's distance over the surface's, so slicing on it
-  directly would spend nearly every slice close to the eye; the slice is taken from its fourth
-  root, which keeps the order and spreads the slices over the distances a scene has. Slice 0 is
-  the farthest and is drawn first. A slice holds 1024 triangles and drops what does not fit;
-  `render.stats` counts them as `dropped_transparent_triangles`.
+  own middle — the mean of its three corners, projected — so the triangle is the unit of
+  ordering, wherever the rest of its mesh is. Reverse-Z depth is the near plane's distance over
+  the surface's, so slicing on it directly would spend nearly every slice close to the eye; the
+  slice is taken from its fourth root, which keeps the order and spreads the slices over the
+  distances a scene has. Slice 0 is the farthest and is drawn first. A slice holds 1024 triangles
+  and drops what does not fit; `render.stats` counts them as `dropped_transparent_triangles`.
+- **The gather is two stages.** Telling which clusters are blended takes the counters, the
+  visible clusters, the instances and the materials; a triangle's own depth takes the clusters,
+  the vertices, the indices and the meshes — a vertex is stored quantised against its mesh's
+  bounds, so a corner cannot be decoded without the mesh. With the two buffers the gather writes
+  that is ten storage buffers, and a stage may declare eight. So two compute passes share one
+  indirect dispatch, a workgroup per visible cluster. `transparent_clusters` writes one word per
+  cluster: 1 when its material is blended, 0 otherwise. `transparent_gather` reads that word in
+  place of the counters and the materials, and for a blended cluster decodes each triangle and
+  appends it to its slice, one thread per triangle. It declares exactly eight storage buffers; a
+  unit test counts both stages' declarations. The dispatch covers the clusters of both cull
+  passes at once: the second pass's finalize step writes its arguments beside the others, and a
+  frame without occlusion culling uses the first pass's, which then covers every cluster. So the
+  gather is two passes whether or not occlusion culling is on.
 - **In order inside a slice.** The gather appends with an atomic, so entries land in a slice in
   whatever order the threads ran. `transparent_sort`, one workgroup per slice, gives each entry
   its place by counting the entries of its slice that sort before it: by depth, and at equal
-  depth — which every triangle of one cluster has — by instance, then cluster, then the
-  triangle's index. Nothing in that key depends on arrival, so a scene draws the same image
-  every run.
-- **One buffer, three regions.** The transparent buffer holds three regions of slices × capacity
-  words: the entries as gathered, their depths, and the entries in order. The sort reads the
-  first two and writes the third, so no thread reads what another writes. The forward vertex
-  shader reads `transparent[vertex_index / 3]` and a draw's `vertex_index` starts at the
-  arguments' `first_vertex`, so the gather writes that field for each slice:
+  depth — which the triangles either side of a mesh's own symmetry have — by instance, then
+  cluster, then the triangle's index. Nothing in that key depends on arrival, so a scene draws
+  the same image every run.
+- **One buffer: three regions and a list.** The transparent buffer holds three regions of
+  slices × capacity words: the entries as gathered, their depths, and the entries in order. The
+  sort reads the first two and writes the third, so no thread reads what another writes. The
+  forward vertex shader reads `transparent[vertex_index / 3]` and a draw's `vertex_index` starts
+  at the arguments' `first_vertex`, so the gather writes that field for each slice:
   `3 · capacity · (2 · slices + slice)`, the slice's place in the third region. The pass makes
-  one indirect draw per slice.
+  one indirect draw per slice. After the regions comes the first stage's list, one word per
+  cluster the view may hold visible.
+- **Memory, per view.** The three regions are 3 MiB (3 × 256 × 1024 words). The list is four
+  bytes per cluster of `max_visible_clusters`: 4 MiB at the default budget of 2²⁰ clusters, beside
+  the 16 MiB the visible clusters themselves take at that budget. The draw arguments and slice
+  counts are 5 KiB. The transparent buffer exists only in a frame that has a see-through
+  material: no pass names it otherwise, and the graph makes no buffer that no pass uses.
 - **What the slicing delivers, measured.** Two half-transparent balls three and six meters from a
   camera at four land in different slices, and swapping their depths swaps the pixel exactly:
-  `[50, 13, 225]` with the blue one in front against `[225, 13, 51]` with it behind, identical on all
+  `[50, 13, 224]` with the blue one in front against `[225, 13, 47]` with it behind, identical on all
   three backends. So the sort and the per-slice draw order are right when the surfaces are a slice
   apart.
-- **The order is by cluster, not by triangle.** The depth comes from a cluster's centre, so two
-  surfaces whose clusters interleave in depth — one nested inside another, or a cluster that
-  spans a range of depth — are ordered by those centres and can blend in the wrong order. The
-  order is still total and the same every frame, so the result does not flicker.
-  Per-triangle slicing does not fit in one gather stage at all, and that is now known rather than
-  guessed. It needs `vertices`, `triangles` and `meshes` — a vertex is stored quantised against its
-  mesh's bounds, so a corner cannot be decoded without the mesh — which puts the stage at nine
-  against the eight it may declare. Merging the triangle list with the draw arguments would have
-  bought one back, and the graph refuses it: a pass may not use one buffer as both `IndirectArgs` and
-  a shader read. So the way forward is a second gather stage, where stage A walks the clusters and
-  writes a triangle work list with world positions already decoded and stage B reads only that list.
+- **Surfaces that interleave, measured.** A red ball of radius 2 and a blue one of radius 1.2, a
+  metre apart on the camera's axis, so the small one sits mostly inside the large one and pokes
+  out of it by two tenths. The middle pixel reads `[126, 13, 220]` with the blue one poking out
+  towards the camera and `[219, 17, 139]` with it poking out behind: the front of whichever is
+  nearer is the last thing blended. Identical on all three backends, with occlusion culling on
+  and off. The middles of the balls and of their clusters are all inside the large ball, so an
+  order taken from them reads red both ways.
+- **What a triangle's middle does not settle.** A triangle has one depth, so it blends whole.
+  Two triangles that cross blend one over the other, which is wrong on one side of the line they
+  cross along. A triangle larger than the gap between two surfaces — a wall-sized pane close in
+  front of small pieces, a long triangle seen nearly edge-on — can have its middle behind a
+  neighbour it is in front of, and then blends under it. Surfaces at the same depth blend by
+  instance. Getting those right takes an order per pixel, which is not here. The order is total
+  and the same every frame, so what is wrong does not flicker.
+- **What a full slice drops, measured.** A triangle lands in the slice of its own depth, so a
+  dense mesh spreads over the slices its depth range covers. The ball of the overflow test, 24 m
+  from the camera at full detail (12 288 triangles over about two metres of depth), drops 549.
+- **What it costs, measured.** The renderer reports no time per pass, so this is whole frames on
+  the build machine: 512 × 512, two see-through balls filling the frame, 300 frames timed to the
+  end of the GPU's work, the median of nine runs, in milliseconds a frame.
+
+  | Frame | Vulkan | wgpu | wgpu, binding arrays |
+  |---|---|---|---|
+  | 5 971 see-through triangles | 0.760 | 2.375 | 26.19 |
+  | 12 265 see-through triangles | 0.867 | 2.428 | 25.80 |
+  | the same balls opaque, 5 971 triangles | 0.441 | 1.626 | 22.74 |
+  | 5 971 see-through, occlusion culling off | 0.596 | 1.631 | 11.52 |
+
+  Ordering by cluster instead — one gather stage that never reads a vertex — measured 0.769,
+  2.348 and 25.97 for the first row and 0.857, 2.418 and 30.97 (25.57 at its fastest) for the
+  second: the difference is inside what two runs of one build differ by, which the opaque row
+  puts at 3 % on Vulkan and wgpu and 8 % with binding arrays. With occlusion culling off the second stage is one pass more than ordering
+  by cluster took, and that row measured 0.581, 1.594 and 11.05: 0.015, 0.04 and 0.5 ms more. A
+  frame with no see-through material records none of these passes.
 - **Vertex pulling, again.** The pass reads the same pools the deferred path does, and the vertex
   shader sends every triangle whose material is not blended off the clip volume, so no second cull
   exists.
@@ -855,10 +896,12 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   what is behind it further than its middle does, and a shift past the frame reads the frame's
   edge. The surface's own shaded colour is mixed over what it read by its alpha, so it keeps its
   tint and its light, and the result is written whole.
-- **Not here.** Per-triangle order, so nested see-through surfaces can blend wrongly, and order
-  independence. A distorting surface reads the scene from before the pass, so a see-through
-  surface behind it is not in what it shows and is overwritten. See-through surfaces take no fog
-  and no decals, and their shadows are those of solid triangles ("Directional shadows").
+- **Not here.** Order inside a triangle — crossing triangles, and a triangle larger than the gap
+  between two surfaces, blend by their middles — and order independence. A slice past 1024
+  triangles drops the rest. A distorting surface reads the scene from before the pass, so a
+  see-through surface behind it is not in what it shows and is overwritten. See-through surfaces
+  take no fog and no decals, and their shadows are those of solid triangles ("Directional
+  shadows").
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
   records exactly one. GPU, on wgpu, wgpu with binding arrays and (with `--features vulkan`)
   Vulkan, every assertion on every backend: a transparent ball against the sky with the sun on and
@@ -867,12 +910,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   the pixel past the bare red ball towards blue; the same ball at alpha 1 hides it completely; the
   same ball placed behind the red one changes nothing; and alpha 0 also changes nothing. Two
   overlapping transparent balls, one blue and one red, swap which colour dominates when their
-  depths swap. Surfaces inside one slice give the same whole frame on every run, and a slice
-  filled past its capacity reports what it dropped. A transmitting surface is brighter than a lit
-  one with the sun behind it and equal to it with the sun in front. A distorting surface keeps its
-  tint, bends the same whichever way the camera faces, and reads inside the frame at its edge. A
-  cutout is drawn once and never blended over itself, and without an image is kept or dropped
-  whole. A see-through surface reads roughness from green and metalness from blue.
+  depths swap. A ball mostly inside a larger one blends over it when it pokes out towards the
+  camera and under it when it pokes out behind, with occlusion culling on and off. Surfaces
+  inside one slice give the same whole frame on every run, and a slice filled past its capacity
+  reports what it dropped. A transmitting surface is brighter than a lit one with the sun behind
+  it and equal to it with the sun in front. A distorting surface keeps its tint, bends the same
+  whichever way the camera faces, and reads inside the frame at its edge. A cutout is drawn once
+  and never blended over itself, and without an image is kept or dropped whole. A see-through
+  surface reads roughness from green and metalness from blue.
 
 ## Debug draw overlay
 
