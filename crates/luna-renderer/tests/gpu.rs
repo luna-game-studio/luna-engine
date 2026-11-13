@@ -4658,7 +4658,9 @@ fn the_longest_smear_is_a_share_of_the_frames_height_whatever_its_size() {
         let (Some(small), Some(large)) = (smeared(SIZE), smeared(2 * SIZE)) else {
             continue;
         };
-        println!("{backend:?}: the smear changes {small} pixels of a row at {SIZE}, {large} at twice that");
+        println!(
+            "{backend:?}: the smear changes {small} pixels of a row at {SIZE}, {large} at twice that"
+        );
         assert!(
             small >= 8,
             "{backend:?}: an eighth of {SIZE} rows is a smear of twelve pixels, {small} changed"
@@ -5518,9 +5520,9 @@ fn a_reflection_shows_nothing_of_a_ball_the_mirror_ray_passes_behind() {
         // behind the ball as the eye sees it and miss it. The depth buffer says only that they
         // went behind something, so a ray taken to have met whatever it went behind paints the
         // ball's edge along its whole way past it.
-        let Some(mut app) = ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| {
-            fx.reflection_temporal = 0.0
-        }) else {
+        let Some(mut app) =
+            ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| fx.reflection_temporal = 0.0)
+        else {
             continue;
         };
         let image = frame(&mut app);
@@ -5560,8 +5562,14 @@ fn a_reflection_shows_nothing_of_a_ball_the_mirror_ray_passes_behind() {
             "{backend:?}: {shown} pixels of the floor show the ball, {stray} of them where the \
              ray passes it by more than a tenth of its radius"
         );
-        assert!(shown > 500, "{backend:?}: the floor shows the ball, {shown}");
-        assert_eq!(stray, 0, "{backend:?}: the ball shows where no ray meets it");
+        assert!(
+            shown > 500,
+            "{backend:?}: the floor shows the ball, {shown}"
+        );
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: the ball shows where no ray meets it"
+        );
     }
 }
 
@@ -5662,7 +5670,10 @@ fn a_reflection_leaves_no_trail_behind_a_reflected_object_that_moves() {
             .filter(|&(x, y)| averaged.pixel(x, y)[0] > plain.pixel(x, y)[0].saturating_add(40))
             .count();
         println!("{backend:?}: the ball's image covers {image} pixels, its trail {trail}");
-        assert!(image > 500, "{backend:?}: the floor shows the ball, {image}");
+        assert!(
+            image > 500,
+            "{backend:?}: the floor shows the ball, {image}"
+        );
         assert!(
             trail * 10 < image,
             "{backend:?}: {trail} pixels of trail behind an image of {image}"
@@ -7059,15 +7070,14 @@ fn the_prefiltered_sky_follows_a_setting_changed_while_the_scene_runs() {
             luminance(center(&frame(&mut app)))
         };
         let (flat, bright, flat_again) = (lit(0.0), lit(3.0), lit(0.0));
-        println!("{backend:?}: indirect light {flat}, {bright} with the glow, {flat_again} without");
+        println!(
+            "{backend:?}: indirect light {flat}, {bright} with the glow, {flat_again} without"
+        );
         assert!(
             bright > flat + 2,
             "{backend:?}: the glow reaches the ball, {bright} against {flat}"
         );
-        assert_eq!(
-            flat_again, flat,
-            "{backend:?}: and leaves it again"
-        );
+        assert_eq!(flat_again, flat, "{backend:?}: and leaves it again");
     }
 }
 

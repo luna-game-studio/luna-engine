@@ -365,11 +365,7 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
         "raster_2",
     ]))
     .chain(hzb("next_hzb"))
-    .chain(names(&[
-        "material_resolve",
-        "lighting",
-        "tonemap",
-    ]))
+    .chain(names(&["material_resolve", "lighting", "tonemap"]))
     .collect();
     assert_eq!(live_passes(&mut app), expected);
 }
@@ -1334,7 +1330,11 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
     app.update();
     let views = live_passes(&mut app);
     assert_eq!(views.iter().filter(|p| *p == "lighting").count(), 2);
-    assert_eq!(prefilters(&mut app), 0, "nothing the sky is made of changed");
+    assert_eq!(
+        prefilters(&mut app),
+        0,
+        "nothing the sky is made of changed"
+    );
     // The sun moves: the sky is made again, once for both views.
     let mut suns = vec![];
     app.registry
@@ -1345,7 +1345,11 @@ fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_change
         .unwrap()
         .direction = [0.0, -1.0, -1.0];
     app.update();
-    assert_eq!(prefilters(&mut app), 1, "the sun moved: once for both views");
+    assert_eq!(
+        prefilters(&mut app),
+        1,
+        "the sun moved: once for both views"
+    );
     // In the first view, right before the lighting that reads it.
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
@@ -1375,14 +1379,22 @@ fn the_temporal_histories_are_held_only_while_their_effect_is_on() {
     assert_eq!(held(&mut app), 0, "no temporal effect: no history is held");
     post_fx(&mut app).antialiasing = 2;
     app.update();
-    assert_eq!(held(&mut app), 2, "the two images the resolve takes turns on");
+    assert_eq!(
+        held(&mut app),
+        2,
+        "the two images the resolve takes turns on"
+    );
     post_fx(&mut app).reflections = 1.0;
     post_fx(&mut app).reflection_temporal = 0.9;
     app.update();
     assert_eq!(held(&mut app), 4, "and the reflection resolve's two");
     post_fx(&mut app).antialiasing = 0;
     app.update();
-    assert_eq!(held(&mut app), 2, "antialiasing off: its history is given back");
+    assert_eq!(
+        held(&mut app),
+        2,
+        "antialiasing off: its history is given back"
+    );
     post_fx(&mut app).reflection_temporal = 0.0;
     app.update();
     assert_eq!(held(&mut app), 0, "nothing averaged: the reflections' too");
