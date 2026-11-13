@@ -9520,9 +9520,10 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
 
 #[test]
 fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of_them() {
-    // Twenty small lights strung across the frame, and the sun. The second scene adds seventeen
-    // lights that give off nothing and cover everything, one more than a cluster lists, so every
-    // pixel of it walks every light: the image a grid has to reproduce while walking far fewer.
+    // Twenty small lights strung across the frame, one around the eye that reaches the ball, and
+    // the sun. The second scene adds seventeen lights that give off nothing and cover everything,
+    // one more than a cluster lists, so every pixel of it walks every light: the image a grid has
+    // to reproduce while walking far fewer.
     let _gpu = one_at_a_time();
     for backend in backends() {
         let build = |every_light: bool, view: DebugView| -> Option<Image> {
@@ -9540,8 +9541,10 @@ fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of
                 [0.0, 0.0, -1.0],
             );
             let small = (0..20).map(|i| ([-4.0 + 8.0 * (i as f32) / 19.0, 0.0, 1.0], 8.0, 0.6));
+            let around = [([0.3, 0.2, 3.5], 6.0, 4.0)];
             let dark = (0..17).map(|_| ([0.0, 0.0, 1.0], 0.0, 4000.0));
-            for (at, intensity, range) in small.chain(dark.filter(|_| every_light)) {
+            let lights = small.chain(around).chain(dark.filter(|_| every_light));
+            for (at, intensity, range) in lights {
                 let light = app.registry.spawn((Transform::from_translation(at),));
                 app.registry.insert(
                     light,
@@ -9570,12 +9573,12 @@ fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of
         let all = lights_shown(center(&walked_all)[0]);
         let changed = differing(&lit, &lit_by_all);
         println!(
-            "{backend:?}: of 21 lights the middle pixel walks {few}; of 38 with every cluster \
+            "{backend:?}: of 22 lights the middle pixel walks {few}; of 39 with every cluster \
              full it walks {all} or more; {changed} pixels differ between the two lit frames"
         );
         assert!(
-            few < 21,
-            "{backend:?}: the middle pixel walks {few} of 21 lights"
+            few < 22,
+            "{backend:?}: the middle pixel walks {few} of 22 lights"
         );
         // The view stops counting at 32.
         assert_eq!(

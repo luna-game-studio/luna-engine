@@ -2548,9 +2548,10 @@ struct LightGrid {
 impl LightGrid {
     /// Worked out here rather than on the GPU: the assignment is a projection and a rectangle per
     /// light, and doing it on the CPU keeps it unit-testable and off the second compute pass.
-    /// Over-assignment is free -- the per-pixel range and cone tests still run -- so the only thing
-    /// that would be wrong is a *missing* light, which is why a light that cannot be projected
-    /// lands in every tile.
+    /// Over-assignment costs time and never light -- the per-pixel range and cone tests still run
+    /// -- so the only thing that would be wrong is a *missing* light, which is why a light whose
+    /// box crosses the eye's plane, and so has no rectangle, lands in every tile of the slices it
+    /// reaches.
     fn assign(lights: &[LightGpu], clip_from_world: Mat4) -> Self {
         let tiles = LIGHT_CLUSTERS as usize;
         let mut counts = vec![0u32; tiles];
@@ -2591,7 +2592,7 @@ impl LightGrid {
             // can reach: `clip.w` is the distance along the view axis.
             let mut near = f32::INFINITY;
             let mut far = f32::NEG_INFINITY;
-            let mut behind = false;
+            let mut behind = 0;
             for corner in 0..8 {
                 let offset = Vec3::new(
                     if corner & 1 == 0 { -radius } else { radius },
@@ -2599,23 +2600,24 @@ impl LightGrid {
                     if corner & 4 == 0 { -radius } else { radius },
                 );
                 let clip = clip_from_world * (centre + offset).extend(1.0);
+                far = far.max(clip.w);
                 if clip.w <= 1e-3 {
-                    // Straddling the eye: no rectangle describes it, so every tile has it.
-                    behind = true;
-                    break;
+                    behind += 1;
+                    continue;
                 }
                 let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
                 lo = lo.min(ndc);
                 hi = hi.max(ndc);
                 near = near.min(clip.w);
-                far = far.max(clip.w);
             }
-            if behind {
-                for tile in 0..tiles {
-                    push(tile, i);
-                }
-                tile_only += LIGHT_TILES * LIGHT_TILES;
+            // Wholly behind the eye: nothing the view draws is in its range.
+            if behind == 8 {
                 continue;
+            }
+            // Straddling the eye: no rectangle describes it, so every tile has it, from the eye
+            // out to as deep as its range goes.
+            if behind > 0 {
+                (lo, hi, near) = (Vec2::splat(-1.0), Vec2::splat(1.0), 0.0);
             }
             let to_tile = |v: Vec2| {
                 let t = (v * 0.5 + Vec2::splat(0.5)) * LIGHT_TILES as f32;
@@ -6892,18 +6894,35 @@ mod light_grid_tests {
     }
 
     #[test]
-    fn a_sun_and_a_light_around_the_eye_are_in_every_cluster() {
+    fn a_sun_is_in_every_cluster_and_a_light_around_the_eye_in_the_slices_it_reaches() {
         let sun = LightGpu {
             position: [0.0, -1.0, 0.0, 0.0],
             color: [1.0; 4],
             cone: [0.0; 4],
         };
+        // Half a meter behind the eye with a meter's range: it reaches half a meter ahead, which
+        // is the first slice, across the whole screen.
         let around = LightGpu {
             position: [0.0, 0.0, 0.5, 1.0],
             ..lamp()
         };
+        assert_eq!((light_slice(0.5), light_slice(3.0)), (0, 1));
         let grid = LightGrid::assign(&[sun, around], clip());
-        assert!(grid.counts.iter().all(|&n| n == 2), "{:?}", grid.counts);
+        let first = (LIGHT_TILES * LIGHT_TILES) as usize;
+        assert!(grid.counts[..first].iter().all(|&n| n == 2), "the slice it reaches");
+        assert!(grid.counts[first..].iter().all(|&n| n == 1), "the slices past it");
+    }
+
+    #[test]
+    fn a_light_wholly_behind_the_eye_is_in_no_cluster() {
+        let behind = LightGpu {
+            position: [0.0, 0.0, 10.0, 1.0],
+            ..lamp()
+        };
+        let grid = LightGrid::assign(&[behind], clip());
+        let listed = grid.counts.iter().filter(|&&n| n != 0).count();
+        assert_eq!(listed, 0, "clusters that list it");
+        assert_eq!(grid.entries(1), (0, LIGHT_CLUSTERS, 0, 0));
     }
 
     #[test]
