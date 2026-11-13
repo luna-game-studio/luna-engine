@@ -116,9 +116,9 @@ impl ProbeGpu {
 /// part of that fall which does the mixing. The coverage is the largest weight, so a reflection that
 /// mixes the result with the sky sees a probe fade into it at the radius instead of stopping at it.
 ///
-/// This is the reference the reflection shader mirrors. The shader cannot call it, so its own copy
-/// is what a frame runs and nothing checks the two agree -- which is why this one is kept and
-/// measured: the properties below are stated once, precisely, against code that can be tested.
+/// This is the reference the shaders' `probe_radiance` mirrors. The shader cannot call it, so its
+/// own copy is what a frame runs and nothing checks the two agree -- which is why this one is kept
+/// and measured: the properties below are stated once, precisely, against code that can be tested.
 #[cfg(test)]
 pub(crate) fn probe_environment(probes: &[ProbeGpu], point: Vec3) -> Option<([f32; 3], f32)> {
     let mut sum = Vec3::ZERO;

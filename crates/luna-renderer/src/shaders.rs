@@ -1709,10 +1709,10 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 }
 "#;
 
-/// The sky function, shared by the lighting pass and the reflection fallback: it reads `view`,
-/// `lights` and `post`, which every part that includes it declares.
+/// The sky function, shared by the lighting pass and the environment a surface reflects: it reads
+/// `view`, `lights` and `post`, which every part that includes it declares.
 const SKY: &str = r#"// The sky in a direction: the view's colour, brighter around the sun. The lighting pass draws it for
-// pixels no triangle covered, and a reflection that finds nothing on screen falls back to it.
+// pixels no triangle covered, and a mirror reflects it.
 // Rayleigh and Mie scattering along the view ray, in the shape a sky has: the light that reaches the
 // eye is the sun's own colour, scattered in by the air the ray passes through. Short wavelengths
 // scatter most, so the sky is blue, and the more air the more of it: the zenith is deep where the
@@ -2069,29 +2069,18 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     let v = normalize(view.eye.xyz - position);
-    // Occlusion removes indirect light, never the emissive the surface gives off itself.
     // A probe the surface stands in has measured what is around it, which the sky term cannot know:
-    // its radiance replaces the sky's own, mixed by how much of it there is.
-    var ambient = indirect(n);
-    if view.probe_count > 0u {
-        let found = probe_total(position);
-        if found.x > 0.0 {
-            var sum = vec3f(0.0);
-            for (var i = 0u; i < view.probe_count; i++) {
-                let p = probes[i];
-                let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
-                if d >= 1.0 {
-                    continue;
-                }
-                let band = max(p.color.w, 1e-4);
-                let edge = clamp((1.0 - d) / band, 0.0, 1.0);
-                sum += p.color.rgb * edge * edge;
-            }
-            // The probe stands in for the sky, so the strength of the sky's light is its strength.
-            ambient = mix(ambient, post.fog_color.w * sum / found.x, found.y);
-        }
-    }
-    var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
+    // its radiance replaces the sky's own, mixed by how much of it there is. The probe stands in
+    // for the sky, so the strength of the sky's light is its strength.
+    let probe = probe_radiance(position);
+    let ambient = mix(indirect(n), post.fog_color.w * probe.rgb, probe.a);
+    // The environment's light splits as direct light does: what the surface reflects along its
+    // mirror direction, and what it does not reflect scattered, which a metal does not do.
+    let reflects = environment_brdf(mix(vec3f(0.04), am.rgb, am.a), nr.a, max(dot(n, v), 0.0));
+    let specular = reflects * environment(position, reflect(-v, n), nr.a);
+    let diffuse = am.rgb * ambient * (1.0 - reflects) * (1.0 - am.a);
+    // Occlusion removes indirect light, never the emissive the surface gives off itself.
+    var color = (diffuse + specular) * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
     // by, which the light complexity view shows beside the ones the loop walked.
@@ -2268,15 +2257,19 @@ fn sky_radiance(n: vec3f, level: f32) -> vec3f {
 }
 "#;
 
-const PROBE_LOOKUP: &str = r#"// A sphere carrying an environment. The same shape the reflection fallback reads, so the ambient
-// term can take one by the same rule: full at the centre, nothing at the radius, and `blend` narrows
-// the part of that fall which does the mixing.
+const PROBE_LOOKUP: &str = r#"// A sphere that carries an environment: xyz its centre, w its radius, rgb the radiance it
+// carries and a how much of the radius fades into a neighbour.
 struct Probe {
     centre: vec4f,
     color: vec4f,
 }
 
-fn probe_total(point: vec3f) -> vec2f {
+// The probes' radiance at `point`, averaged by weight, and in the alpha their coverage there, the
+// largest weight: 0 outside every probe. A probe weighs fully at its centre and nothing at its
+// radius, and `blend` narrows the part of that fall which does the mixing. The rule is the one
+// `probe_environment` in `views.rs` carries, which the unit tests measure.
+fn probe_radiance(point: vec3f) -> vec4f {
+    var sum = vec3f(0.0);
     var total = 0.0;
     var coverage = 0.0;
     for (var i = 0u; i < view.probe_count; i++) {
@@ -2288,10 +2281,47 @@ fn probe_total(point: vec3f) -> vec2f {
         let band = max(p.color.w, 1e-4);
         let edge = clamp((1.0 - d) / band, 0.0, 1.0);
         let weight = edge * edge;
+        sum += p.color.rgb * weight;
         total += weight;
         coverage = max(coverage, weight);
     }
-    return vec2f(total, coverage);
+    if total <= 0.0 {
+        return vec4f(0.0);
+    }
+    return vec4f(sum / total, coverage);
+}
+"#;
+
+/// The environment a surface reflects, which the lighting pass adds to every surface and the
+/// reflection pass replaces where it finds something on screen: one copy for both.
+const ENVIRONMENT: &str = r#"// The share of the environment a surface reflects towards the eye: the specular half of its
+// BRDF integrated over the hemisphere, for a reflectance `f0` head on. Karis's analytic fit of that
+// integral for mobile, so there is no table to bake or bind. A smooth surface reflects f0 head on
+// and nearly all of it at a grazing angle; a rough one less at a grazing angle.
+fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
+    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    let ab = vec2f(-1.04, 1.04) * a + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+// The light the environment sends a surface at `position` along its mirror direction, at the
+// strength `sky_ambient` gives indirect light. What it sees there is the sky, which is a function
+// of direction, so it needs no capture. A mirror sees the sky itself, which is exact where the
+// prefiltered copy is a few texels a face, and a rough surface sees it blurred: the roughness is a
+// place along the mip chain, whose first mip stands for a roughness of one mip's share and whose
+// last for 1. Below the first mip the sky itself is mixed in, so the blur grows with the roughness
+// from a mirror on and never steps. That blur is the lobe already, so it is read along the mirror
+// direction. A probe the surface stands in has measured what is around it, which the sky cannot
+// know: it is taken, mixed by how much of it there is.
+fn environment(position: vec3f, mirror: vec3f, roughness: f32) -> vec3f {
+    let level = roughness * f32(SKY_MIPS);
+    var sky = sky_radiance(mirror, level - 1.0);
+    if level < 1.0 {
+        sky = mix(sky_colour(mirror), sky, level);
+    }
+    let probe = probe_radiance(position);
+    return post.fog_color.w * mix(sky, probe.rgb, probe.a);
 }
 "#;
 
@@ -2593,13 +2623,6 @@ const SSR: &str = r#"
 @group(0) @binding(5) var lit: texture_2d<f32>;
 @group(0) @binding(6) var reflected: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var<storage, read> lights: array<Light>;
-
-// A sphere that carries an environment: xyz its centre, w its radius, rgb the radiance it carries
-// and a how much of the radius fades into a neighbour.
-struct Probe {
-    centre: vec4f,
-    color: vec4f,
-}
 @group(0) @binding(9) var<storage, read> probes: array<Probe>;
 
 const SSR_STEPS: u32 = 24u;
@@ -2695,9 +2718,13 @@ fn fetch_lit(uv: vec2f) -> vec3f {
 }
 
 // Screen-space reflections: march the reflected view ray through the depth buffer and take what it
-// hits, where it hits it: the step that goes behind a surface is narrowed down to the crossing. A
-// ray that leaves the screen, or finds nothing within its reach, takes the sky and the probes
-// instead.
+// hits, where it hits it: the step that goes behind a surface is narrowed down to the crossing.
+// What a hit shows replaces the environment the lighting pass reflected there, by how confident
+// the hit is, so the pass writes the difference: the hit less the environment, times the share
+// the surface reflects and the confidence. A ray that leaves the screen, or finds nothing within
+// its reach, changes nothing. The alpha says the pixel was marched, so a miss is averaged over
+// frames with the hits around it. The reflections view shows what a surface reflects on its own,
+// so there the pass writes the environment as well, before ambient occlusion.
 @compute @workgroup_size(8, 8)
 fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(scene_depth);
@@ -2708,14 +2735,30 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     let strength = post.reflections.x;
     let z = textureLoad(scene_depth, gid.xy, 0);
     let rough = textureLoad(normal_rough, gid.xy, 0).a;
-    // Sky, a rough surface, or no reflections asked for: nothing to do.
-    if strength <= 0.0 || z <= 0.0 || rough > post.reflections.z {
+    // The sky reflects nothing.
+    if z <= 0.0 {
         textureStore(reflected, gid.xy, vec4f(0.0, 0.0, 0.0, 0.0));
         return;
     }
     let position = world_at(uv, z);
     let n = normalize(textureLoad(normal_rough, gid.xy, 0).xyz);
     let v = normalize(position - view.eye.xyz);
+    // The share of the environment the surface reflects, as the lighting pass weighs it.
+    // shortcut: the albedo is the one before decals repaint the surface, and the environment the
+    // one before ambient occlusion, so a confident hit on a decal or under occlusion lands off by
+    // what they change; read both here once the occlusion has a target of its own.
+    let am = textureLoad(albedo_metal, gid.xy, 0);
+    let f0 = mix(vec3f(0.04), am.rgb, am.a);
+    let reflects = environment_brdf(f0, rough, clamp(dot(-v, n), 0.0, 1.0));
+    var shown = vec3f(0.0);
+    if view.counts.z == 6u {
+        shown = reflects * environment(position, reflect(v, n), rough);
+    }
+    // A surface rougher than the limit, or no reflections asked for: nothing to march.
+    if strength <= 0.0 || rough > post.reflections.z {
+        textureStore(reflected, gid.xy, vec4f(shown, 0.0));
+        return;
+    }
     // One sample of the GGX lobe per pixel per frame, seeded by where the pixel is and which frame
     // this is: the temporal resolve averages the frames into the lobe's reflection.
     let seed = noise(gid.x * 1973u + gid.y * 9277u + u32(post.lens.w) * 26699u);
@@ -2796,52 +2839,17 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     if !found {
-        // Nothing on screen along the ray: what a reflection sees there is the sky, which is a
-        // function of direction, so it needs no capture. This is the fallback Flax and Unreal take
-        // from a captured environment. A mirror sees the sky itself, which is exact where the
-        // prefiltered copy is a few texels a face, and a rough surface sees it blurred: the
-        // roughness is a place along the mip chain, whose first mip stands for a roughness of one
-        // mip's share and whose last for 1. Below the first mip the sky itself is mixed in, so
-        // the blur grows with the roughness from a mirror on and never steps. That blur is the
-        // lobe already, so it is read along the mirror direction and not along this frame's
-        // sample of the lobe, which would put the sample's noise back into it.
-        let mirror = reflect(v, n);
-        let level = rough * f32(SKY_MIPS);
-        var env = sky_radiance(mirror, level - 1.0);
-        if level < 1.0 {
-            env = mix(sky_colour(mirror), env, level);
-        }
-        // A probe the surface stands in has measured what is around it, which the sky cannot know:
-        // take it, mixed by how much of it there is. The rule here is the one `probe_environment`
-        // in `views.rs` carries, and that one is the version the tests measure.
-        var sum = vec3f(0.0);
-        var total = 0.0;
-        var coverage = 0.0;
-        for (var i = 0u; i < view.probe_count; i++) {
-            let p = probes[i];
-            let d = length(position - p.centre.xyz) / max(p.centre.w, 1e-4);
-            if d >= 1.0 {
-                continue;
-            }
-            let band = max(p.color.w, 1e-4);
-            let edge = clamp((1.0 - d) / band, 0.0, 1.0);
-            let weight = edge * edge;
-            sum += p.color.rgb * weight;
-            total += weight;
-            coverage = max(coverage, weight);
-        }
-        if total > 0.0 {
-            env = mix(env, sum / total, coverage);
-        }
-        hit = env;
+        textureStore(reflected, gid.xy, vec4f(shown, 1.0));
+        return;
     }
-    // Fresnel: a surface facing the eye reflects little, a grazing one reflects a lot. The ray's
-    // own length fades it out, so a reflection does not reach across the whole scene.
-    let fresnel = pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 5.0);
-    let metal = textureLoad(albedo_metal, gid.xy, 0).a;
-    let weight = strength * (0.3 + 0.7 * fresnel + 0.5 * metal)
-        * (1.0 - clamp(travelled / reach, 0.0, 1.0));
-    textureStore(reflected, gid.xy, vec4f(hit * weight, weight));
+    // How far the hit can be trusted: less the further the ray went, nothing at its reach, where a
+    // ray that went further finds nothing and shows the environment; and less over the last quarter
+    // of the roughness below the limit, nothing at the limit, where the march stops.
+    let limit = post.reflections.z;
+    let fade = clamp((limit - rough) / max(limit * 0.25, 1e-4), 0.0, 1.0);
+    let confidence = strength * fade * (1.0 - clamp(travelled / reach, 0.0, 1.0));
+    let replaced = hit - environment(position, reflect(v, n), rough);
+    textureStore(reflected, gid.xy, vec4f(shown + confidence * reflects * replaced, 1.0));
 }
 "#;
 
@@ -2850,7 +2858,8 @@ const SSR_ADD: &str = r#"
 @group(0) @binding(1) var reflected: texture_2d<f32>;
 @group(0) @binding(2) var combined: texture_storage_2d<rgba16float, write>;
 
-// What the reflection pass found, added to what the pixel already shows.
+// What the reflection pass puts in the environment's place, added to what the pixel already shows:
+// a difference, so it darkens where the hit is darker than the environment.
 @compute @workgroup_size(8, 8)
 fn ssr_add(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(combined);
@@ -2906,8 +2915,8 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let now = textureLoad(sample_now, gid.xy, 0);
-    // A pixel that reflects nothing, the sky or a rough surface, has no reflection to keep: its
-    // weight, in the alpha, is zero.
+    // A pixel the reflection pass did not march, the sky or a surface rougher than the limit, has
+    // no reflection to keep: its alpha is zero.
     if now.a <= 0.0 {
         textureStore(resolved, gid.xy, now);
         return;
@@ -2922,7 +2931,9 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
         held = motion_trust(motion, vec2f(size));
     }
     // What this frame allows the last one to be: the reflections of its own 3 x 3
-    // neighbourhood. A neighbour that reflects nothing says nothing about it. Where the history
+    // neighbourhood, channel by channel. They are differences from the environment, negative
+    // where a hit is darker, and the bounds are their least and greatest, signs and all. A
+    // neighbour that was not marched says nothing about it. Where the history
     // is not all there, the same neighbours stand in for it: those on this pixel's own surface,
     // about as far from the eye and facing about the same way, are other samples of the
     // reflection this pixel has one sample of.
@@ -3513,7 +3524,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
     } else if view.counts.z == 6u {
-        // What the reflection pass found, on its own: black is "nothing reflected".
+        // What each pixel reflects, on its own: black is "nothing reflected".
         color = textureLoad(reflected, p, 0).rgb;
     } else if view.counts.z == 5u {
         // Motion: grey is still, red and green are motion to the right and upward. The sky moves
@@ -4593,7 +4604,15 @@ const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, MOTION, TAA];
-const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR, SKY_AT_8, SKY_LOOKUP];
+const SSR_PARTS: &[&str] = &[
+    PRELUDE,
+    SKY,
+    SSR,
+    SKY_AT_8,
+    SKY_LOOKUP,
+    PROBE_LOOKUP,
+    ENVIRONMENT,
+];
 const SSR_ADD_PARTS: &[&str] = &[PRELUDE, SSR_ADD];
 const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, MOTION, SSR_RESOLVE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
@@ -4625,6 +4644,7 @@ const LIGHTING_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_10,
     PROBE_LOOKUP,
+    ENVIRONMENT,
     SPOT_NONE,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
@@ -4639,6 +4659,7 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_11,
     PROBE_LOOKUP,
+    ENVIRONMENT,
     SPOT_NONE,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
@@ -4654,6 +4675,7 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SKY_LOOKUP,
     PROBE_AT_14,
     PROBE_LOOKUP,
+    ENVIRONMENT,
     SPOT_AT_15,
 ];
 /// A lighting variant that binds no spot map: nothing blocks a spot's light.

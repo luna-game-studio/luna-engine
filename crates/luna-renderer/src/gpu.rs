@@ -1932,7 +1932,7 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
                     READ,
-                    // The prefiltered sky, its fallback where the ray leaves the screen.
+                    // The prefiltered sky, the environment a hit replaces.
                     BindingKind::SampledTexture {
                         sample_type: SampleType::UnfilterableFloat,
                         dimension: ViewDimension::D2Array,

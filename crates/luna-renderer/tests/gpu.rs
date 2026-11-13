@@ -4159,8 +4159,9 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // A mirror ball in focus: depth of field has nothing to blur on it, so what it shows is
-        // what the passes before it made, reflections included.
-        let build = |reflections: f32, blur: f32| -> Option<App> {
+        // what the passes before it made, reflections included. Without indirect light it
+        // reflects no environment.
+        let build = |sky_ambient: f32, blur: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
                 base_color: [0.9, 0.9, 0.9, 1.0],
@@ -4177,7 +4178,8 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
                 [0.0, 0.0, -1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
+                fx.reflections = 1.0;
+                fx.sky_ambient = sky_ambient;
                 fx.reflection_roughness = 0.4;
                 fx.dof_focus = 3.0;
                 fx.dof_range = 4.0;
@@ -4188,7 +4190,7 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
             Some(app)
         };
         let (Some(mut plain), Some(mut reflecting), Some(mut focused)) =
-            (build(0.0, 6.0), build(1.0, 0.0), build(1.0, 6.0))
+            (build(0.0, 6.0), build(0.06, 0.0), build(0.06, 6.0))
         else {
             continue;
         };
@@ -6617,19 +6619,12 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
         let (plain, shiny) = (frame(&mut off), frame(&mut on));
         // The shiny ball's right shoulder: the pixels that gained red.
         let mut gained_red = 0;
-        let mut gained_blue = 0;
         for y in 0..SIZE {
             for x in 0..SIZE {
                 let (a, b) = (plain.pixel(x, y), shiny.pixel(x, y));
-                let (r0, g0, b0) = (i32::from(a[0]), i32::from(a[1]), i32::from(a[2]));
-                let (r1, g1, b1) = (i32::from(b[0]), i32::from(b[1]), i32::from(b[2]));
-                let _ = g0;
-                let _ = g1;
+                let (r0, r1, b1) = (i32::from(a[0]), i32::from(b[0]), i32::from(b[2]));
                 if r1 > r0 + 12 && r1 > b1 + 8 {
                     gained_red += 1;
-                }
-                if b1 > b0 + 12 && b1 > r1 + 8 {
-                    gained_blue += 1;
                 }
             }
         }
@@ -6643,8 +6638,7 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
             .filter(|&(x, y)| shiny.pixel(x, y) != plain.pixel(x, y))
             .count();
         println!(
-            "{backend:?}: {gained_red} pixels gained red, {gained_blue} gained blue, max +{max_red}, \
-             {changed} changed"
+            "{backend:?}: {gained_red} pixels gained red, max +{max_red}, {changed} changed"
         );
         // A ball is a mirror only near its silhouette, and the neighbour is small, so the reflection
         // is a handful of pixels — but they are strongly red.
@@ -6652,20 +6646,15 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
             gained_red >= 4 && max_red > 40,
             "{backend:?}: the shiny ball reflects the red one, {gained_red} pixels, +{max_red}"
         );
-        // The change stays on the reflector: the sky showing up in a mirror is correct, so what
-        // matters is that nothing *else* moved. The red ball is the nearest non-reflector.
+        // The change stays on the reflector. The red ball is the nearest non-reflector.
         let (rx, ry) = pixel_of(0.68, 0.42);
         assert_eq!(
             plain.pixel(rx, ry),
             shiny.pixel(rx, ry),
             "{backend:?}: the red ball is not a reflector"
         );
-        // The rest of what changed is the sky showing in the mirror, and all of it is on the
-        // shiny ball.
-        assert!(
-            gained_blue > 400,
-            "{backend:?}: the mirror shows the sky, {gained_blue} pixels"
-        );
+        // All of what changed is on the shiny ball. The sky it reflects is the environment's,
+        // which it shows with reflections off as well.
         let (bx, by) = pixel_from(
             Vec3::new(0.0, 0.0, 3.0),
             glam::Quat::IDENTITY,
@@ -6856,12 +6845,13 @@ fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
 }
 
 #[test]
-fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
+fn a_lone_mirror_ball_reflects_the_sky_with_or_without_screen_space_reflections() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A metallic ball alone: the march has nothing to hit, so the buffer is the fallback's work.
-        // The debug view shows that buffer directly, so nothing here depends on the exposure or on
-        // the mirror's own shading.
+        // A metallic ball alone: the march has nothing to hit, so what the ball reflects is the
+        // environment, which the lighting pass gives every surface. The debug view shows what a
+        // surface reflects on its own, so nothing here depends on the exposure or on the
+        // mirror's other shading.
         let build = |reflections: f32, view: bool| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -6897,7 +6887,7 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
         let (Some(mut off), Some(mut on)) = (build(0.0, true), build(1.0, true)) else {
             continue;
         };
-        let (nothing, reflected) = (frame(&mut off), frame(&mut on));
+        let (without, reflected) = (frame(&mut off), frame(&mut on));
         // Every pixel the ball covers reflects the sky, so it is blue and not black.
         let mut lit = 0;
         let mut blue = 0;
@@ -6921,14 +6911,33 @@ fn the_reflection_buffer_holds_the_sky_where_the_march_finds_nothing() {
             blue * 10 > lit * 9,
             "{backend:?}: what it reflects is the blue sky, {blue} of {lit}"
         );
-        // With reflections off the buffer is empty, so the debug view is black.
-        let dark = (0..SIZE)
-            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
-            .filter(|&(x, y)| luminance(nothing.pixel(x, y)) > 20)
-            .count();
+        // Screen-space reflections find nothing to put in the environment's place, so turning
+        // them off changes nothing inside the ball's outline. On the outline itself a ray can
+        // pass behind the ball's own edge, which the depth buffer cannot tell from meeting it.
+        let rim = |x: u32, y: u32| {
+            [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)].iter().any(|&(dx, dy)| {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                nx < 0
+                    || ny < 0
+                    || nx >= SIZE as i32
+                    || ny >= SIZE as i32
+                    || luminance(reflected.pixel(nx as u32, ny as u32)) <= 20
+            })
+        };
+        let (mut changed, mut inside) = (0, 0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                if without.pixel(x, y) != reflected.pixel(x, y) {
+                    changed += 1;
+                    inside += usize::from(!rim(x, y));
+                }
+            }
+        }
+        println!("{backend:?}: {changed} pixels change with screen-space reflections, {inside} inside");
         assert_eq!(
-            dark, 0,
-            "{backend:?}: nothing reflects with reflections off"
+            inside, 0,
+            "{backend:?}: {inside} pixels inside the outline reflect otherwise with screen-space \
+             reflections off"
         );
     }
 }
@@ -6971,6 +6980,157 @@ const FACING_WALL: Transform = Transform {
 
 const GREY: [f32; 4] = [0.9, 0.9, 0.9, 1.0];
 
+/// A metal floor of `roughness` a meter below the eye, and on it, three meters ahead, a wall that
+/// glows red up to half a meter and green above, with `f` applied to the post-process block after
+/// reflections are turned on. Neither part of the wall is smooth enough to reflect.
+fn floor_and_wall(
+    backend: Backend,
+    size: u32,
+    roughness: f32,
+    f: impl FnOnce(&mut PostFxSettings),
+) -> Option<App> {
+    let mirror = Material {
+        base_color: GREY,
+        metallic: 1.0,
+        roughness,
+        ..Material::default()
+    };
+    let floor = Transform {
+        translation: [0.0, -1.05, 0.0],
+        scale: [6.0, 0.05, 6.0],
+        ..Transform::IDENTITY
+    };
+    let app = new_app(backend, size)?;
+    let mut app = scene_in(app, box_mesh(), mirror, floor, 3.0, [0.3, -1.0, -0.5]);
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    // The wall's two parts, each given as the height of its middle, half its height and what it
+    // gives off.
+    for (middle, half, emissive) in [
+        (-0.75, 0.25, [1.0, 0.0, 0.0]),
+        (0.75, 1.25, [0.0, 1.0, 0.0]),
+    ] {
+        let material = Some(app.registry.spawn((Material {
+            base_color: [0.0, 0.0, 0.0, 1.0],
+            emissive,
+            roughness: 1.0,
+            ..Material::default()
+        },)));
+        let part = Transform {
+            translation: [0.0, middle, -0.05],
+            scale: [4.0, half, 0.05],
+            ..Transform::IDENTITY
+        };
+        app.registry.spawn((part, MeshInstance { mesh, material }));
+    }
+    set_shadow_strength(&mut app, 0.0);
+    set_fx(&mut app, |fx| {
+        fx.reflections = 1.0;
+        fx.bloom_intensity = 0.0;
+        f(fx);
+    });
+    app.update();
+    Some(app)
+}
+
+/// The light, in linear values summed over the three channels, of the floor of `floor_and_wall`
+/// where it shows the wall at the height of the eye: the middle columns of the row 2 meters under
+/// the eye on the wall's plane, written without a tone curve. A ray reflected there travels 1.80
+/// meters to the wall.
+fn floor_under_the_eye(app: &mut App) -> [f32; 3] {
+    set_fx(app, |fx| fx.tonemap = 2);
+    app.update();
+    let image = frame(app);
+    let row = ((0.5 + 2.0 / 3.0 / (FOV / 2.0).tan() * 0.5) * SIZE as f32) as u32;
+    let linear = |c: u8| {
+        let v = f32::from(c) / 255.0;
+        match v <= 0.04045 {
+            true => v / 12.92,
+            false => ((v + 0.055) / 1.055).powf(2.4),
+        }
+    };
+    let mut sum = [0.0; 3];
+    for y in row - 2..=row + 2 {
+        for x in SIZE / 2 - 4..SIZE / 2 + 4 {
+            let p = image.pixel(x, y);
+            for c in 0..3 {
+                sum[c] += linear(p[c]) / 40.0;
+            }
+        }
+    }
+    sum
+}
+
+/// How far apart two readings of `floor_under_the_eye` are, over the three channels.
+fn apart(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|c| (a[c] - b[c]).abs()).sum()
+}
+
+#[test]
+fn a_reflection_met_at_its_reach_reads_as_the_environment_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The floor under the eye reflects the wall 1.80 meters away. A reach a tenth short of it
+        // finds nothing and shows the environment; a reach a tenth past it meets the wall at its
+        // very end, and the reflection's confidence is spent there, so it shows nearly the same.
+        // Four times the distance meets the wall a quarter of the way along, confidently.
+        let at = |reach: f32| -> Option<[f32; 3]> {
+            let mut app = floor_and_wall(backend, SIZE, 0.0, |fx| fx.reflection_distance = reach)?;
+            Some(floor_under_the_eye(&mut app))
+        };
+        let travel = 0.5 * 13.0f32.sqrt();
+        let (Some(missed), Some(at_reach), Some(near)) =
+            (at(travel * 0.9), at(travel * 1.1), at(travel * 4.0))
+        else {
+            continue;
+        };
+        let (edge, confident) = (apart(at_reach, missed), apart(near, missed));
+        println!(
+            "{backend:?}: missed {missed:?}, met at the reach {at_reach:?}, met near {near:?}: \
+             {edge:.3} and {confident:.3} from the environment"
+        );
+        assert!(
+            confident > 0.3,
+            "{backend:?}: a confident reflection of the wall differs from the environment, {confident:.3}"
+        );
+        assert!(
+            edge * 4.0 < confident,
+            "{backend:?}: a reflection met at its reach steps away from the environment beside it \
+             by {edge:.3}, where a confident one differs by {confident:.3}"
+        );
+    }
+}
+
+#[test]
+fn a_reflection_fades_out_towards_the_roughness_limit_without_a_step() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The limit is 0.3: a floor just under it and one just over it show nearly the same, and
+        // one well under it the wall's reflection in full.
+        let at = |roughness: f32| -> Option<[f32; 3]> {
+            let mut app = floor_and_wall(backend, SIZE, roughness, |fx| {
+                fx.reflection_roughness = 0.3
+            })?;
+            Some(floor_under_the_eye(&mut app))
+        };
+        let (Some(smooth), Some(under), Some(over)) = (at(0.1), at(0.29), at(0.31)) else {
+            continue;
+        };
+        let (step, whole) = (apart(under, over), apart(smooth, over));
+        println!(
+            "{backend:?}: roughness 0.1 {smooth:?}, 0.29 {under:?}, 0.31 {over:?}: {step:.3} across \
+             the limit of {whole:.3} in all"
+        );
+        assert!(
+            whole > 0.3,
+            "{backend:?}: a smooth floor reflects the wall, {whole:.3}"
+        );
+        assert!(
+            step * 4.0 < whole,
+            "{backend:?}: the reflection steps by {step:.3} across the limit, of {whole:.3} in all"
+        );
+    }
+}
+
 #[test]
 fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
     let _gpu = one_at_a_time();
@@ -6980,48 +7140,10 @@ fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
         // line between the two colours lies in the reflection where its mirror image is: a meter
         // and a half below the eye, on one row of the frame. A ray taken to have met the wall
         // anywhere but where it meets it reads the wall at another height, and the line moves.
-        let Some(app) = new_app(backend, WALL_SIZE) else {
+        let Some(mut app) = floor_and_wall(backend, WALL_SIZE, 0.0, |_| {}) else {
             continue;
         };
-        let mirror = Material {
-            base_color: GREY,
-            metallic: 1.0,
-            roughness: 0.0,
-            ..Material::default()
-        };
-        let floor = Transform {
-            translation: [0.0, -1.05, 0.0],
-            scale: [6.0, 0.05, 6.0],
-            ..Transform::IDENTITY
-        };
-        let mut app = scene_in(app, box_mesh(), mirror, floor, 3.0, [0.3, -1.0, -0.5]);
-        let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
-        // The wall's two parts, each given as the height of its middle, half its height and what
-        // it gives off. Neither is smooth enough to reflect.
-        for (middle, half, emissive) in [
-            (-0.75, 0.25, [1.0, 0.0, 0.0]),
-            (0.75, 1.25, [0.0, 1.0, 0.0]),
-        ] {
-            let material = Some(app.registry.spawn((Material {
-                base_color: [0.0, 0.0, 0.0, 1.0],
-                emissive,
-                roughness: 1.0,
-                ..Material::default()
-            },)));
-            let part = Transform {
-                translation: [0.0, middle, -0.05],
-                scale: [4.0, half, 0.05],
-                ..Transform::IDENTITY
-            };
-            app.registry.spawn((part, MeshInstance { mesh, material }));
-        }
-        set_shadow_strength(&mut app, 0.0);
-        set_fx(&mut app, |fx| {
-            fx.reflections = 1.0;
-            fx.bloom_intensity = 0.0;
-        });
         set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
-        app.update();
         app.update();
         let image = frame(&mut app);
         // The row a point of the wall's plane at height `y` shows on.
@@ -7471,10 +7593,11 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // A mirror ball, and between it and the eye a black pane that lets a tenth through. What
-        // the reflections add to the middle of the ball has to come through the pane as the ball
-        // itself does: a tenth of it. The frame is written without a tone curve and two stops
-        // down, so a pixel decodes to the light it stands for.
-        let middle = |reflections: f32, pane: bool| -> Option<f32> {
+        // the reflection of the environment adds to the middle of the ball, against a ball with
+        // no indirect light to reflect, has to come through the pane as the ball itself does: a
+        // tenth of it. The frame is written without a tone curve and two stops down, so a pixel
+        // decodes to the light it stands for.
+        let middle = |sky_ambient: f32, pane: bool| -> Option<f32> {
             let mirror = Material {
                 base_color: [0.9, 0.9, 0.9, 1.0],
                 metallic: 1.0,
@@ -7505,7 +7628,8 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
                 ));
             }
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
+                fx.reflections = 1.0;
+                fx.sky_ambient = sky_ambient;
                 fx.reflection_roughness = 0.4;
                 fx.bloom_intensity = 0.0;
                 fx.tonemap = 2;
@@ -7537,7 +7661,7 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
         };
         let (bare, through) = (bare_on - bare_off, pane_on - pane_off);
         println!(
-            "{backend:?}: reflections add {bare:.4} to the bare mirror ({bare_off:.4} to \
+            "{backend:?}: the reflection adds {bare:.4} to the bare mirror ({bare_off:.4} to \
              {bare_on:.4}) and {through:.4} through the pane ({pane_off:.4} to {pane_on:.4})"
         );
         assert!(
@@ -8807,18 +8931,20 @@ fn a_reflection_of_the_sky_blurs_a_little_more_with_every_bit_of_roughness() {
 }
 
 #[test]
-fn a_mirror_shows_the_sky_as_the_sky_is() {
+fn a_mirror_shows_the_sky_as_the_sky_is_with_or_without_screen_space_reflections() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The sky under an overhead sun depends only on how high a direction points, and a mirror
         // wall facing the camera reflects each view ray to one just as high. So the wall shows, at
         // every pixel, the sky that pixel shows without the wall, at the share a mirror reflects
-        // head on. The tonemap is off so the two can be compared in linear light.
-        let shoot = |wall: bool| -> Option<Image> {
+        // head on. The indirect light is at the sky's own strength, and the tonemap is off so the
+        // two can be compared in linear light. Screen-space reflections find nothing here, so
+        // the mirror is the same with them and without.
+        let shoot = |wall: bool, reflections: f32| -> Option<Image> {
             let mut app = new_app(backend, SIZE)?;
             if wall {
                 let material = app.registry.spawn((Material {
-                    base_color: [0.0, 0.0, 0.0, 1.0],
+                    base_color: [1.0, 1.0, 1.0, 1.0],
                     metallic: 1.0,
                     roughness: 0.0,
                     ..Material::default()
@@ -8858,7 +8984,8 @@ fn a_mirror_shows_the_sky_as_the_sky_is() {
             set(&mut app, |s| s.atmosphere = true);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
+                fx.reflections = reflections;
+                fx.sky_ambient = 1.0;
                 // Shorter than the way to the camera, so no sample of the march lands behind it.
                 fx.reflection_distance = 2.0;
                 fx.tonemap = 2;
@@ -8868,11 +8995,13 @@ fn a_mirror_shows_the_sky_as_the_sky_is() {
             app.update();
             Some(frame(&mut app))
         };
-        let (Some(sky), Some(mirror)) = (shoot(false), shoot(true)) else {
+        let (Some(sky), Some(off), Some(on)) =
+            (shoot(false, 0.0), shoot(true, 0.0), shoot(true, 1.0))
+        else {
             continue;
         };
-        // A metal mirror seen head on reflects this share of what reaches it.
-        const HEAD_ON: f32 = 0.8;
+        // A white metal mirror seen head on reflects all of what reaches it.
+        const HEAD_ON: f32 = 1.0;
         let linear = |c: u8| {
             let v = c as f32 / 255.0;
             match v <= 0.04045 {
@@ -8884,37 +9013,185 @@ fn a_mirror_shows_the_sky_as_the_sky_is() {
             true => v * 12.92 * 255.0,
             false => (1.055 * v.powf(1.0 / 2.4) - 0.055) * 255.0,
         };
-        // The rows around the horizon, where the sky changes fastest from one row to the next, and
-        // the columns near the middle, where the mirror is seen close to head on.
-        let (mut total, mut worst, mut n, mut steepest) = (0.0f32, 0.0f32, 0, 0u8);
-        for y in SIZE / 2 - 16..SIZE / 2 {
-            for x in SIZE / 2 - 12..SIZE / 2 + 12 {
-                let (direct, below) = (sky.pixel(x, y), sky.pixel(x, y + 1));
-                let reflected = mirror.pixel(x, y);
-                // Red and green: the blue of a horizon under this sun is past what the image holds.
-                for c in 0..2 {
-                    steepest = steepest.max(direct[c].abs_diff(below[c]));
-                    let off = (encoded(linear(direct[c]) * HEAD_ON) - reflected[c] as f32).abs();
-                    total += off;
-                    worst = worst.max(off);
-                    n += 1;
+        for (mirror, ssr) in [(&off, "off"), (&on, "on")] {
+            // The rows around the horizon, where the sky changes fastest from one row to the
+            // next, and the columns near the middle, where the mirror is seen close to head on.
+            let (mut total, mut worst, mut n, mut steepest) = (0.0f32, 0.0f32, 0, 0u8);
+            for y in SIZE / 2 - 16..SIZE / 2 {
+                for x in SIZE / 2 - 12..SIZE / 2 + 12 {
+                    let (direct, below) = (sky.pixel(x, y), sky.pixel(x, y + 1));
+                    let reflected = mirror.pixel(x, y);
+                    // Red and green: the blue of a horizon under this sun is past what the image
+                    // holds.
+                    for c in 0..2 {
+                        steepest = steepest.max(direct[c].abs_diff(below[c]));
+                        let off =
+                            (encoded(linear(direct[c]) * HEAD_ON) - reflected[c] as f32).abs();
+                        total += off;
+                        worst = worst.max(off);
+                        n += 1;
+                    }
                 }
             }
+            let mean = total / n as f32;
+            println!(
+                "{backend:?}, screen-space reflections {ssr}: the mirror is off the sky by \
+                 {mean:.2} on average and {worst:.1} at most, where the sky steps by up to \
+                 {steepest} a row"
+            );
+            assert!(
+                steepest >= 3,
+                "{backend:?}: the sky has to change from row to row to say anything, {steepest}"
+            );
+            // The mean and not the worst pixel: a mirror's lobe is narrow but it is not a line,
+            // so the odd sample leaves the mirror direction by a fraction of a row. A sky looked
+            // up in a small prefiltered copy is off at every pixel, by 1.86 on average here and
+            // 7.2 at most.
+            assert!(
+                mean <= 0.8,
+                "{backend:?}, screen-space reflections {ssr}: the mirror shows something other \
+                 than the sky, off by {mean:.2} on average"
+            );
         }
-        let mean = total / n as f32;
-        println!(
-            "{backend:?}: the mirror is off the sky by {mean:.2} on average and {worst:.1} at most, where the sky steps by up to {steepest} a row"
+    }
+}
+
+#[test]
+fn a_gold_balls_reflection_is_gold_and_a_chrome_balls_is_not() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A gold ball and a chrome one under the sky, the sun behind them, so what the camera sees
+        // of each is what it reflects. Gold reflects a third as much blue as red; chrome all of
+        // both. Measured in linear light, with screen-space reflections off and on.
+        let mean = |base: [f32; 3], reflections: f32| -> Option<[f32; 3]> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [base[0], base[1], base[2], 1.0],
+                    metallic: 1.0,
+                    roughness: 0.2,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, 1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.sky_ambient = 1.0;
+                fx.tonemap = 2;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            let linear = |c: u8| {
+                let v = f32::from(c) / 255.0;
+                match v <= 0.04045 {
+                    true => v / 12.92,
+                    false => ((v + 0.055) / 1.055).powf(2.4),
+                }
+            };
+            let mut sum = [0.0f32; 3];
+            for y in SIZE / 2 - 6..SIZE / 2 + 6 {
+                for x in SIZE / 2 - 6..SIZE / 2 + 6 {
+                    let p = image.pixel(x, y);
+                    for c in 0..3 {
+                        sum[c] += linear(p[c]);
+                    }
+                }
+            }
+            Some(sum)
+        };
+        for reflections in [0.0, 1.0] {
+            let (Some(gold), Some(chrome)) = (
+                mean([1.0, 0.77, 0.34], reflections),
+                mean([1.0, 1.0, 1.0], reflections),
+            ) else {
+                continue;
+            };
+            let tint = |m: [f32; 3]| m[2] / m[0].max(1e-6);
+            println!(
+                "{backend:?}, reflections {reflections}: gold {gold:?}, chrome {chrome:?}, blue over \
+                 red {:.3} and {:.3}",
+                tint(gold),
+                tint(chrome)
+            );
+            assert!(
+                chrome[0] > 1.0,
+                "{backend:?}: the chrome ball reflects the sky, {chrome:?}"
+            );
+            assert!(
+                tint(gold) < 0.5 * tint(chrome),
+                "{backend:?}, reflections {reflections}: the gold ball's reflection is not gold: \
+                 blue over red {:.3} against chrome's {:.3}",
+                tint(gold),
+                tint(chrome)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A white ball that is not a metal, inside a probe that holds the same radiance in every
+        // direction, the sun behind it: it scatters what it does not reflect, so wherever it is
+        // seen, head on or at its rim, it shows the probe's radiance. Reflecting on top of
+        // scattering everything would brighten it most at the rim.
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, 1.0]) else {
+            continue;
+        };
+        let mut material = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &Material)>()
+            .for_each(&mut app.registry, |(e, _)| material = Some(e));
+        *app.registry.get_mut::<Material>(material.unwrap()).unwrap() = Material {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            roughness: 0.5,
+            ..Material::default()
+        };
+        let probe = app.registry.spawn((Transform {
+            scale: [30.0; 3],
+            ..Transform::IDENTITY
+        },));
+        app.registry.insert(
+            probe,
+            (Probe {
+                color: [0.5, 0.5, 0.5, 1.0],
+                blend: 0.01,
+            },),
         );
+        set_fx(&mut app, |fx| {
+            fx.sky_ambient = 1.0;
+            fx.tonemap = 2;
+            fx.bloom_intensity = 0.0;
+        });
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // 0.5 in linear light, as the frame encodes it.
+        let expected = 188u8;
+        let mut worst = 0u8;
+        let mut seen = 0;
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let p = image.pixel(x, y);
+                // The ball's pixels: the sky around it is far from grey.
+                if p[0].abs_diff(p[2]) > 12 {
+                    continue;
+                }
+                seen += 1;
+                worst = worst.max(p[0].abs_diff(expected));
+            }
+        }
+        println!("{backend:?}: {seen} pixels of the ball, at most {worst} off the probe's radiance");
+        assert!(seen > 400, "{backend:?}: the ball is in the frame, {seen}");
         assert!(
-            steepest >= 3,
-            "{backend:?}: the sky has to change from row to row to say anything, {steepest}"
-        );
-        // The mean and not the worst pixel: a mirror's lobe is narrow but it is not a line, so the
-        // odd sample leaves the mirror direction by a fraction of a row. A sky looked up in a small
-        // prefiltered copy is off at every pixel, by 1.86 on average here and 7.2 at most.
-        assert!(
-            mean <= 0.8,
-            "{backend:?}: the mirror shows something other than the sky, off by {mean:.2} on average"
+            worst <= 2,
+            "{backend:?}: a white surface gives back more or less than it takes, by {worst}"
         );
     }
 }

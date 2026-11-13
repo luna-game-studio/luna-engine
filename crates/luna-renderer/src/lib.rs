@@ -425,7 +425,8 @@ pub enum DebugView {
     Lod = 4,
     /// Where each pixel's surface was in the previous frame: grey means it did not move.
     Velocity = 5,
-    /// What each pixel reflects, before it is added to the image: black means it reflected nothing.
+    /// What each pixel reflects, on its own: the environment, with what screen-space reflections
+    /// put in its place where they found something. Black means it reflects nothing, as the sky.
     Reflections = 6,
     /// Which of the four directional-shadow cascades shades each pixel: red rises with the cascade
     /// index, a quarter for the nearest and full for the fourth, and green is how far the pixel is
