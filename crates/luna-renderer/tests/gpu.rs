@@ -3663,6 +3663,121 @@ fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camer
 }
 
 #[test]
+fn the_motion_view_shows_a_surface_that_went_down_darker_in_green() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.motion_vectors = 1);
+        set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+        let camera = camera_of(&mut app);
+        app.update();
+        // The camera rises, so every surface moved down on screen.
+        app.registry
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = [0.0, 0.4, 3.0];
+        app.update();
+        let centre = frame(&mut app).pixel(SIZE / 2, SIZE / 2);
+        println!("{backend:?}: centre {centre:?}");
+        assert!(
+            centre[1] < 176 && centre[0].abs_diff(188) < 12,
+            "{backend:?}: green is upward motion, and the surface went down, {centre:?}"
+        );
+    }
+}
+
+#[test]
+fn motion_vectors_follow_the_camera_with_occlusion_culling_off() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.motion_vectors = 1);
+        set(&mut app, |s| {
+            s.debug_view = DebugView::Velocity as u32;
+            s.occlusion = false;
+        });
+        let camera = camera_of(&mut app);
+        app.update();
+        app.update();
+        // The camera slides right, so every surface moved left on screen.
+        app.registry
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = [0.4, 0.0, 3.0];
+        app.update();
+        let centre = frame(&mut app).pixel(SIZE / 2, SIZE / 2);
+        println!("{backend:?}: centre {centre:?}");
+        assert!(
+            centre[0] < 176 && centre[1].abs_diff(188) < 12,
+            "{backend:?}: the surface moved left, {centre:?}"
+        );
+    }
+}
+
+#[test]
+fn a_still_dynamic_mesh_has_no_velocity_while_an_instance_beside_it_moves() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        // A dynamic ball in the middle and a small instanced one up in a corner.
+        let ((vertices, indices), material) = dynamic_sphere();
+        let material = Some(app.registry.spawn((material,)));
+        let dynamic = app.registry.spawn((DynamicMesh { material },));
+        set_dynamic_mesh(&mut app.registry, dynamic, &vertices, &indices);
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let corner = Transform {
+            translation: [-1.6, 1.4, 0.0],
+            scale: [0.3; 3],
+            ..Transform::IDENTITY
+        };
+        let small = app
+            .registry
+            .spawn((corner, MeshInstance { mesh, material }));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        set_fx(&mut app, |fx| fx.motion_vectors = 1);
+        set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+        app.update();
+        app.update();
+        app.registry
+            .get_mut::<Transform>(small)
+            .unwrap()
+            .translation = [-1.2, 1.4, 0.0];
+        app.update();
+        let image = frame(&mut app);
+        let centre = image.pixel(SIZE / 2, SIZE / 2);
+        let (sx, sy) = pixel_from(
+            Vec3::new(0.0, 0.0, 3.0),
+            glam::Quat::IDENTITY,
+            Vec3::new(-1.2, 1.4, 0.0),
+        );
+        let moved = image.pixel(sx, sy);
+        println!("{backend:?}: dynamic ball {centre:?}, moved instance {moved:?}");
+        assert!(
+            moved[0] > 200,
+            "{backend:?}: the instance went right, {moved:?}"
+        );
+        assert!(
+            centre[0].abs_diff(188) < 6 && centre[1].abs_diff(188) < 6,
+            "{backend:?}: the dynamic ball did not move, {centre:?}"
+        );
+    }
+}
+
+#[test]
 fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -3859,6 +3974,155 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
         assert!(
             drift < 40,
             "{backend:?}: no ghost is left behind, {reference:?} against {leftover:?}"
+        );
+    }
+}
+
+/// `scene` with the ball wearing wide diagonal stripes, for effects that are judged on detail.
+fn striped_ball(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option<App> {
+    let mut app = new_app(backend, SIZE)?;
+    let mut rgba = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let shade = if (x + y) / 8 % 2 == 0 { 235 } else { 20 };
+            rgba.extend_from_slice(&[shade, shade, shade, 255]);
+        }
+    }
+    let texture = spawn_texture(&mut app.registry, 64, 64, rgba);
+    let material = Material {
+        base_color: [1.0; 4],
+        base_color_tex: Some(texture),
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        f(fx);
+    });
+    app.update();
+    Some(app)
+}
+
+/// The mean difference in luminance between two frames.
+fn mean_difference(a: &Image, b: &Image) -> f64 {
+    let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+    let total: u32 = pixels
+        .map(|(x, y)| luminance(a.pixel(x, y)).abs_diff(luminance(b.pixel(x, y))))
+        .sum();
+    f64::from(total) / f64::from(SIZE * SIZE)
+}
+
+#[test]
+fn temporal_anti_aliasing_follows_a_camera_moving_up_or_diagonally_as_well_as_sideways() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // How far the resolved frame is from the same frame without anti-aliasing, while the
+        // camera drifts by `step` a frame: a history fetched from the wrong place blurs the
+        // stripes, one fetched from the right place leaves them where they are.
+        let error = |step: [f32; 2]| -> Option<f64> {
+            let mut frames = vec![];
+            for mode in [0, 2] {
+                let mut app = striped_ball(backend, |fx| fx.antialiasing = mode)?;
+                let camera = camera_of(&mut app);
+                for i in 1..=10 {
+                    let at = [step[0] * i as f32, step[1] * i as f32, 3.0];
+                    app.registry
+                        .get_mut::<Transform>(camera)
+                        .unwrap()
+                        .translation = at;
+                    app.update();
+                }
+                frames.push(frame(&mut app));
+            }
+            Some(mean_difference(&frames[0], &frames[1]))
+        };
+        let (Some(sideways), Some(up), Some(diagonal)) = (
+            error([0.06, 0.0]),
+            error([0.0, 0.06]),
+            error([0.045, 0.045]),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: resolve error {sideways:.2} sideways, {up:.2} up, {diagonal:.2} diagonal"
+        );
+        assert!(
+            up < sideways * 1.25 + 0.5 && diagonal < sideways * 1.25 + 0.5,
+            "{backend:?}: every direction resolves alike: {sideways:.2} sideways, {up:.2} up, \
+             {diagonal:.2} diagonal"
+        );
+    }
+}
+
+#[test]
+fn motion_blur_smears_the_stripes_it_travels_across_and_keeps_the_ones_it_travels_along() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The stripes' contrast inside the ball: the difference between pixels two apart on the
+        // screen diagonal `(1, dy)`, over a patch around `centre`.
+        let contrast = |image: &Image, centre: (u32, u32), dy: i32| -> f64 {
+            let mut total = 0;
+            for y in centre.1 as i32 - 7..=centre.1 as i32 + 7 {
+                for x in centre.0 as i32 - 7..=centre.0 as i32 + 7 {
+                    let a = image.pixel(x as u32, y as u32);
+                    let b = image.pixel((x + 2) as u32, (y + 2 * dy) as u32);
+                    total += luminance(a).abs_diff(luminance(b));
+                }
+            }
+            f64::from(total)
+        };
+        // Which way the stripes run on screen: the diagonal along which nothing changes.
+        let Some(mut still) = striped_ball(backend, |_| {}) else {
+            continue;
+        };
+        let image = frame(&mut still);
+        let middle = (SIZE / 2, SIZE / 2);
+        let stripes = match contrast(&image, middle, 1) < contrast(&image, middle, -1) {
+            true => 1,
+            false => -1,
+        };
+        // How much of that contrast is left after the ball jumps along the screen diagonal
+        // `(1, dy)`. On screen y points down, in the world it points up.
+        let kept = |dy: i32| -> Option<f64> {
+            let jump = [0.4, -0.4 * dy as f32, 0.0];
+            let mut frames = vec![];
+            for blur in [0.0, 1.0] {
+                let mut app = striped_ball(backend, |fx| {
+                    fx.motion_blur = blur;
+                    fx.motion_blur_max = 40.0;
+                })?;
+                let mut instances = vec![];
+                app.registry
+                    .query::<(luna_ecs::Entity, &MeshInstance)>()
+                    .for_each(&mut app.registry, |(e, _)| instances.push(e));
+                app.registry
+                    .get_mut::<Transform>(instances[0])
+                    .unwrap()
+                    .translation = jump;
+                app.update();
+                frames.push(frame(&mut app));
+            }
+            let front = Vec3::new(jump[0], jump[1], 1.0);
+            let centre = pixel_from(Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY, front);
+            Some(contrast(&frames[1], centre, -stripes) / contrast(&frames[0], centre, -stripes))
+        };
+        let (Some(along), Some(across)) = (kept(stripes), kept(-stripes)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: contrast kept {along:.2} travelling along the stripes, {across:.2} across"
+        );
+        assert!(
+            across * 1.5 < along,
+            "{backend:?}: the smear runs along the travel: {along:.2} kept along the stripes, \
+             {across:.2} across them"
         );
     }
 }

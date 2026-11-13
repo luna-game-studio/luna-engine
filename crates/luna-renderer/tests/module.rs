@@ -1295,7 +1295,20 @@ fn the_velocity_pass_runs_only_when_it_is_asked_for() {
     // A consumer only reads the map: the frame is otherwise the one it was.
     assert!(with.iter().any(|p| p == "lighting"), "{with:?}");
     assert_eq!(with.iter().filter(|p| *p == "velocity").count(), 1);
+    let recorded = |app: &mut App| {
+        app.invoke("render.stats", json!({})).unwrap()["motion_vector_passes"].clone()
+    };
+    assert_eq!(recorded(&mut app), 1, "the stats count the pass");
     post_fx(&mut app).motion_vectors = 0;
+    app.update();
+    assert_eq!(recorded(&mut app), 0);
+    // Reflections averaged over frames reproject with it too.
+    post_fx(&mut app).reflections = 1.0;
+    post_fx(&mut app).reflection_temporal = 0.9;
+    app.update();
+    assert_eq!(recorded(&mut app), 1, "the resolve asked for one");
+    post_fx(&mut app).reflections = 0.0;
+    post_fx(&mut app).reflection_temporal = 0.0;
     app.update();
     assert_eq!(
         live_passes(&mut app),

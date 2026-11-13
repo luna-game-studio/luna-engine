@@ -1097,7 +1097,6 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
     var v = vec2f(0.0);
     let z = textureLoad(scene_depth, gid.xy, 0);
     let id = textureLoad(vis, gid.xy, 0).x;
-    let slot = visible[id >> 7u].x;
     if z > 0.0 {
         let ndc = vec2f(
             (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
@@ -1105,12 +1104,18 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
         );
         let h = view.world_from_clip * vec4f(ndc, z, 1.0);
         let world = h.xyz / h.w;
-        // Through local space, so a moved transform and an animated mesh both come out right. The
-        // instance already carries `inverse(world)` transposed for the normals: turn it back rather
-        // than inverting a matrix per pixel.
-        let inst = instances[slot];
-        let local = transpose(inst.normal_from_local) * vec4f(world, 1.0);
-        let prev = view.prev_clip_from_world * (inst.prev_world_from_local * local);
+        // Where the point was a frame ago. A dynamic mesh is written in world space and keeps no
+        // previous pose, so only the camera's motion is known for it; its id names no instance.
+        var before = vec4f(world, 1.0);
+        if id < DYNAMIC_MESH {
+            // Through local space, so a moved transform and an animated mesh both come out right.
+            // The instance already carries `inverse(world)` transposed for the normals: turn it
+            // back rather than inverting a matrix per pixel.
+            let inst = instances[visible[id >> 7u].x];
+            let local = transpose(inst.normal_from_local) * vec4f(world, 1.0);
+            before = inst.prev_world_from_local * local;
+        }
+        let prev = view.prev_clip_from_world * before;
         let now = view.clip_from_world * vec4f(world, 1.0);
         if prev.w > 0.0 && now.w > 0.0 {
             // The projection is jittered per frame for temporal anti-aliasing; the motion a consumer
@@ -2499,15 +2504,16 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
     }
     let now = textureLoad(sample_now, gid.xy, 0);
     let keep = post.reflections.w;
-    let moved = length(textureLoad(velocity, gid.xy, 0).xy * vec2f(size));
-    let trust = clamp(1.0 - moved / REFLECTION_TRUST, 0.0, 1.0) * keep;
-    // Where this pixel's surface was last frame: the reflection there is the one to keep.
-    let previous = vec2i(vec2f(gid.xy) - textureLoad(velocity, gid.xy, 0).xy * vec2f(size));
-    var past = vec4f(0.0);
+    let motion = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
+    let trust = clamp(1.0 - length(motion) / REFLECTION_TRUST, 0.0, 1.0) * keep;
+    // Where this pixel's surface was last frame: the reflection there is the one to keep. A surface
+    // that came in from outside the frame has none, and keeps only what this frame found.
+    let previous = vec2i(floor(vec2f(gid.xy) + vec2f(0.5) - motion));
+    var kept = now;
     if all(previous >= vec2i(0)) && all(previous < vec2i(size)) {
-        past = textureLoad(history, previous, 0);
+        kept = mix(now, textureLoad(history, previous, 0), trust);
     }
-    textureStore(resolved, gid.xy, mix(now, past, trust));
+    textureStore(resolved, gid.xy, kept);
 }
 "#;
 
@@ -2560,8 +2566,9 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
-    // The velocity points back along the way the surface came, so subtract it in uv space.
-    let past = uv - textureLoad(velocity, gid.xy, 0).xy * 0.5;
+    // Where this pixel's surface was in the previous frame.
+    let motion = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
+    let past = uv - motion / vec2f(size);
     if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
         textureStore(resolved, gid.xy, vec4f(fresh, alpha));
         return;
@@ -2584,7 +2591,7 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
     let previous = clamp(fetch_bilinear(past), low, high);
     // A pixel that moved far trusts this frame more: its reprojection is the least reliable where a
     // silhouette has swept across, and a still pixel is the one an eight-sample resolve is for.
-    let speed = length(textureLoad(velocity, gid.xy, 0).xy * 0.5 * vec2f(size));
+    let speed = length(motion);
     let weight = clamp(post.motion.w, 0.0, 0.95) * (1.0 - clamp(speed / MOTION_TRUST, 0.0, 1.0));
     textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), alpha));
 }
@@ -2618,8 +2625,8 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
-    // NDC velocity to pixels, pointing back along the way the surface came.
-    let v = textureLoad(velocity, gid.xy, 0).xy * vec2f(size) * 0.5;
+    // The way this pixel's surface travelled since the last frame.
+    let v = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
     let length_px = length(v);
     if length_px < 0.5 {
         textureStore(blurred, gid.xy, vec4f(color, alpha));
@@ -3096,7 +3103,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // Motion: grey is still, red and green are motion to the right and upward. The sky counts as
         // still, so this view covers every pixel rather than only the ones a triangle hit.
         let v = textureLoad(velocity, p, 0);
-        let shown = clamp(vec2f(v.x, -v.y) * 8.0, vec2f(-0.5), vec2f(0.5));
+        let shown = clamp(v.xy * 8.0, vec2f(-0.5), vec2f(0.5));
         color = vec3f(vec2f(0.5) + shown, 0.5);
     } else {
         color = aces(color);
@@ -4231,11 +4238,11 @@ const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
-const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION_BLUR];
-const TAA_PARTS: &[&str] = &[PRELUDE, TAA];
+const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION, MOTION_BLUR];
+const TAA_PARTS: &[&str] = &[PRELUDE, MOTION, TAA];
 const SSR_PARTS: &[&str] = &[PRELUDE, SKY, SSR, SKY_AT_8, SKY_LOOKUP];
 const SSR_ADD_PARTS: &[&str] = &[PRELUDE, SSR_ADD];
-const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, SSR_RESOLVE];
+const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, MOTION, SSR_RESOLVE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];

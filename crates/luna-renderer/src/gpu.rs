@@ -329,7 +329,9 @@ struct ViewState {
     hzb_views: Vec<TextureViewHandle>,
     /// What the HZB was rendered with: the last frame's camera and view.
     camera: Option<Entity>,
-    prev_clip_from_world: Mat4,
+    /// The last frame's projection, which motion is measured against whether or not that frame
+    /// left an HZB worth testing; none before the first frame.
+    prev_clip_from_world: Option<Mat4>,
     /// What `view` holds; it is written only when it changes.
     written: Option<ViewGpu>,
     /// Two words the luminance measure of this view accumulates into: a fixed-point sum and a
@@ -439,7 +441,7 @@ impl ViewState {
             shadow_passes: 0,
             hzb_views: vec![],
             camera: None,
-            prev_clip_from_world: Mat4::IDENTITY,
+            prev_clip_from_world: None,
             written: None,
             exposure: GpuBuffer::new(
                 device,
@@ -853,10 +855,10 @@ impl ViewState {
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
-            prev_clip_from_world: if hzb.valid {
-                self.prev_clip_from_world
-            } else {
-                clip_from_world
+            // A camera cut, or the first frame, has no previous frame to have moved from.
+            prev_clip_from_world: match self.prev_clip_from_world {
+                Some(previous) if camera == self.camera => previous,
+                _ => clip_from_world,
             }
             .to_cols_array(),
             planes: planes.map(|p| p.to_array()),
@@ -1029,7 +1031,7 @@ impl ViewState {
             ..hzb
         });
         self.camera = camera;
-        self.prev_clip_from_world = clip;
+        self.prev_clip_from_world = Some(clip);
     }
 }
 
@@ -4316,11 +4318,7 @@ impl Gpu {
                 exposure_ev: fx.tone[0],
                 fx_settings,
                 debug_view: settings.debug_view,
-                motion_vectors: (fx_settings.motion_vectors != 0
-                    || fx_settings.motion_blur > 0.0
-                    || fx_settings.antialiasing == 2
-                    || settings.debug_view == DebugView::Velocity as u32)
-                    as u32,
+                motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
                 shadows: view.shadows,
                 redraw_shadows: view.redraw_shadows,
                 shadows_drawn: view.shadows_drawn_before,
@@ -4362,7 +4360,7 @@ impl Gpu {
             exposure_ev: fx.tone[0],
             fx_settings,
             debug_view: settings.debug_view,
-            motion_vectors: 0,
+            motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
             shadows: self.main.shadows,
             redraw_shadows: self.main.redraw_shadows,
             shadows_drawn: self.main.shadows_drawn_before,
@@ -5358,13 +5356,8 @@ impl Gpu {
 
         // Motion between this frame and the last, for anything that reprojects: the debug view asks
         // for it directly, and a temporal effect will.
-        let wants_velocity = plan.fx_settings.motion_vectors != 0
-            || plan.fx_settings.motion_blur > 0.0
-            || plan.fx_settings.antialiasing == 2
-            || (plan.fx_settings.reflections > 0.0 && plan.fx_settings.reflection_temporal > 0.0)
-            || plan.debug_view == DebugView::Velocity as u32;
         let mut velocity = None;
-        if wants_velocity {
+        if plan.motion_vectors != 0 {
             let map = g.create_texture(
                 "velocity",
                 TextureDesc::d2(
