@@ -91,6 +91,10 @@ struct View {
     probe_count: u32,
     // the sky's switches: bit 0 the atmosphere, bit 1 the cloud layer
     sky_switches: u32,
+    // what a material image's gradients are multiplied by: the frame's size over the target's
+    // where the temporal resolve scales the frame up, so the image is sampled at the mip a pixel
+    // of the target selects, and 1 everywhere else; then unused
+    texture_scale: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -5139,7 +5143,8 @@ fn material_fetch(v: Variant, first: usize) -> String {
 @group(0) @binding({sampler}) var material_sampler: sampler;
 
 fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
-    return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx, ddy);
+    let s = view.texture_scale.x;
+    return textureSampleGrad(material_textures, material_sampler, uv, texture, ddx * s, ddy * s);
 }}
 ",
             sampler = first + 1
@@ -5150,7 +5155,8 @@ fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
 @group(0) @binding({sampler}) var material_samplers: binding_array<sampler, 1>;
 
 fn sample_material(texture: u32, uv: vec2f, ddx: vec2f, ddy: vec2f) -> vec4f {{
-    return textureSampleGrad(material_textures[texture], material_samplers[0], uv, ddx, ddy);
+    let s = view.texture_scale.x;
+    return textureSampleGrad(material_textures[texture], material_samplers[0], uv, ddx * s, ddy * s);
 }}
 ",
             material = material_binding(),

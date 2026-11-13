@@ -104,6 +104,8 @@ struct ViewGpu {
     probe_count: u32,
     /// The sky's switches: bit 0 the atmosphere, bit 1 the cloud layer.
     sky_switches: u32,
+    /// What a material image's gradients are multiplied by, then unused.
+    texture_scale: [f32; 4],
 }
 
 #[repr(C)]
@@ -865,6 +867,14 @@ impl ViewState {
             }
         };
         let clip_from_world = Mat4::from_translation(jitter.extend(0.0)) * unjittered;
+        // A frame the temporal resolve scales up samples its material images as finely as the
+        // target's pixels would, a mip bias of the scale's logarithm: the jitter moves its samples
+        // across those pixels, so the history gathers the image's detail as it gathers the
+        // edges'. Every other frame samples at its own mip.
+        let texture_scale = self
+            .taa
+            .as_ref()
+            .map_or(1.0, |taa| width as f32 / taa.size.0 as f32);
         // Which lights reach each tile of this view, from this view's own projection: the grid is
         // per view because a light's screen extent depends on the camera looking at it. Without
         // the jitter, which moves no light to another tile and would rebuild the grid every frame.
@@ -997,6 +1007,7 @@ impl ViewState {
             decal_count: common.decals,
             probe_count: common.probes,
             sky_switches: settings.atmosphere as u32 | (settings.clouds as u32) << 1,
+            texture_scale: [texture_scale, 0.0, 0.0, 0.0],
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, sun),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, sun),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, sun),

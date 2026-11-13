@@ -6714,6 +6714,119 @@ fn a_ball_crossing_a_frame_scaled_up_by_the_temporal_resolve_leaves_no_longer_a_
     }
 }
 
+/// Texels of `striped_sheet`'s image across, and how many of them make one stripe.
+const SHEET_TEXELS: u32 = 128;
+const SHEET_STRIPE: u32 = 2;
+
+/// `sheet_mesh` wearing upright light and dark stripes, square to a camera three meters off,
+/// lit from the front and drawn into a `size` square target at `render_scale` with
+/// `antialiasing`. The sheet is as large in the world whatever `size` is: on a `GRATING_SIZE`
+/// target a stripe pair is `GRATING_PERIOD` pixels and the sheet the middle half of the frame.
+fn striped_sheet(backend: Backend, size: u32, antialiasing: u32, render_scale: f32) -> Option<App> {
+    let mut app = new_app(backend, size)?;
+    let mut rgba = Vec::with_capacity((SHEET_TEXELS * SHEET_TEXELS * 4) as usize);
+    for _ in 0..SHEET_TEXELS {
+        for x in 0..SHEET_TEXELS {
+            let shade = if x / SHEET_STRIPE % 2 == 0 { 235 } else { 20 };
+            rgba.extend_from_slice(&[shade, shade, shade, 255]);
+        }
+    }
+    let texture = spawn_texture(&mut app.registry, SHEET_TEXELS, SHEET_TEXELS, rgba);
+    let material = Material {
+        base_color: [1.0; 4],
+        base_color_tex: Some(texture),
+        roughness: 0.9,
+        ..Material::default()
+    };
+    // One pixel of a `GRATING_SIZE` target in the sheet's plane, and the sheet's half width.
+    let pixel = 3.0 * (FOV / 2.0).tan() / (GRATING_SIZE as f32 / 2.0);
+    let texel = pixel * GRATING_PERIOD as f32 / (2 * SHEET_STRIPE) as f32;
+    let half = texel * SHEET_TEXELS as f32 / 2.0;
+    let mut app = scene_in(
+        app,
+        sheet_mesh(),
+        material,
+        Transform {
+            scale: [half, half, 1.0],
+            ..Transform::IDENTITY
+        },
+        3.0,
+        [0.0, 0.0, -1.0],
+    );
+    set_fx(&mut app, |fx| {
+        fx.antialiasing = antialiasing;
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+    });
+    set(&mut app, |s| s.render_scale = render_scale);
+    app.update();
+    Some(app)
+}
+
+/// How much the luminance of a `striped_sheet` frame spreads over the middle of the sheet: the
+/// standard deviation, in levels of 765, over the sheet's middle third of each axis.
+fn spread(image: &Image) -> f64 {
+    let (from, to) = (image.width * 3 / 8, image.width * 5 / 8);
+    let values: Vec<f64> = (from..to)
+        .flat_map(|y| (from..to).map(move |x| (x, y)))
+        .map(|(x, y)| f64::from(luminance(image.pixel(x, y))))
+        .collect();
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
+}
+
+#[test]
+fn a_texture_scaled_up_by_the_temporal_resolve_is_sampled_as_finely_as_the_target() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The stripes after the history settled. Sampled at the mip a pixel of the half-size
+        // frame selects, a texel pair is averaged with the next and the stripes are mostly gone
+        // before the resolve sees them; sampled at the target's, they are there to gather.
+        let settled = |render_scale: f32| -> Option<Image> {
+            let mut app = striped_sheet(backend, GRATING_SIZE, 2, render_scale)?;
+            for _ in 0..64 {
+                app.update();
+            }
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (settled(1.0), settled(0.5)) else {
+            continue;
+        };
+        let (full, half) = (wave(&full, GRATING_PERIOD), wave(&half, GRATING_PERIOD));
+        println!(
+            "{backend:?}: the texture's stripes show at {half:.1} scaled up by the resolve, {full:.1} \
+             at full size"
+        );
+        assert!(
+            half > 0.7 * full,
+            "{backend:?}: the texture is sampled for the target's pixels, {half:.1} against {full:.1}"
+        );
+
+        // Every other antialiasing samples at the frame's own mip: the frame drawn at half of
+        // this target is the one a target of half the size draws, and its stripes spread as much.
+        for mode in [0, 1] {
+            let shown = |size: u32, render_scale: f32| -> Option<f64> {
+                let mut app = striped_sheet(backend, size, mode, render_scale)?;
+                app.update();
+                Some(spread(&frame(&mut app)))
+            };
+            let (Some(scaled), Some(small)) =
+                (shown(GRATING_SIZE, 0.5), shown(GRATING_SIZE / 2, 1.0))
+            else {
+                continue;
+            };
+            println!(
+                "{backend:?}: mode {mode}, the stripes spread {scaled:.1} scaled up and {small:.1} \
+                 drawn at that size"
+            );
+            assert!(
+                scaled < 1.2 * small && scaled > 0.8 * small,
+                "{backend:?}: mode {mode} samples at the frame's mip, {scaled:.1} against {small:.1}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_temporal_scale_up_with_no_history_shows_its_one_frame_scaled_up() {
     let _gpu = one_at_a_time();
