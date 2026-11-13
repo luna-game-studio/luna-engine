@@ -76,8 +76,8 @@ pub(crate) fn register(
                  with binding arrays) or bind a group per pass. `texture_bytes` is the resident \
                  material textures' bytes, `texture_budget_bytes` the `luna-resource` VRAM \
                  budget in bytes, `texture_uploads` and `texture_evicted` the uploads and \
-                 evictions since the renderer started, and `texture_over_budget` whether pinned \
-                 textures keep the cache over its budget. `error` is the last frame's \
+                 evictions since the renderer started, and `texture_over_budget` whether the \
+                 resident textures weigh more than that budget. `error` is the last frame's \
                  error, if any.",
             )
         },

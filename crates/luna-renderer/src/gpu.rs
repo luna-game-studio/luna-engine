@@ -2906,7 +2906,7 @@ pub(crate) struct FrameStats {
     pub texture_budget_bytes: u64,
     pub texture_uploads: u64,
     pub texture_evicted: u64,
-    /// Whether pinned resident textures keep the cache over its budget.
+    /// Whether the resident textures weigh more than the budget.
     pub texture_over_budget: bool,
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
     pub slot_passes: u32,

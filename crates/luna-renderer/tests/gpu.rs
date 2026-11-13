@@ -9370,7 +9370,7 @@ fn depth_slices_separate_lights_that_share_a_tile() {
     let stats = stats(&mut app);
     // What a pixel walks is the pairs divided by the clusters that hold any: slices hold a light
     // in more clusters but each pixel reads only its own, so the per-cluster figure is the measure.
-    // Sixteen lights strung over 20 m, so a cluster sees the ones at its own depth.
+    // Sixteen lights strung over 3 m, so a cluster sees the ones at its own depth.
     let sliced = stats["light_entries"].as_u64().unwrap() as f32;
     let occupied = stats["light_occupied"].as_u64().unwrap() as f32;
     let per_cluster = sliced / occupied.max(1.0);
