@@ -6069,6 +6069,9 @@ impl Gpu {
             sampled_targets.push(id);
         }
         // What casts into the shadow maps besides the clusters, imported once for every view.
+        // shortcut: the atlas tiles are drawn in the frame's first view, so with a camera target
+        // drawn before the main view they read strand positions before the main view's slot passes
+        // write them, a frame late; draw the tiles after the slot passes if a scene shows it.
         let casters = Casters {
             dynamic: dynamic.map(|d| {
                 let buffers = d.import(&mut g);
