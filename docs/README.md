@@ -62,7 +62,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0024](adr/0024-wasm-hot-modules-are-removed.md) wasm hot modules are removed; hot modules are native shared libraries.
 - [0025](adr/0025-one-sectioned-text-format-short-random-ids-and-imports-as-regenerable-caches.md) One sectioned text format for every pre-packaging file, 10-character random asset ids, and imports as regenerable caches.
 - [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.
-- [0028](adr/0028-grant-checks-guard-untrusted-modules-not-static-ones.md) Grant checks guard untrusted modules, not static ones.
+- [0028](adr/0028-grant-checks-sit-at-host-boundaries-not-on-static-modules.md) Grant checks sit where a host boundary exists, not on static modules.
 - [0029](adr/0029-post-fx-settings-are-registry-data-folded-per-view.md) Post-process settings are Registry data, folded per view from volumes.
 - [0030](adr/0030-directional-shadows-draw-the-visible-triangle-list.md) Directional shadows draw the frame's own visible triangle list (the single map is superseded by 0033).
 - [0031](adr/0031-indirect-light-is-one-irradiance-term-in-the-lighting-pass.md) Indirect light is an irradiance term in the lighting pass, and ambient occlusion multiplies it.

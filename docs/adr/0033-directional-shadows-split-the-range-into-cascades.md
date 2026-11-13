@@ -2,8 +2,11 @@
 
 One shadow map fitted to the whole range has to serve two jobs it cannot both do: be sharp where
 the camera's own geometry is, and still reach the hillside behind it. Widening `shadow_distance`
-coarsens every texel; narrowing it drops the distance. Cascaded shadow maps are the standard answer
-and Flax splits the same light the same way.
+coarsens every texel; narrowing it drops the distance. Cascaded shadow maps are the standard
+answer. Flax uses them with a different split: each directional light carries its own cascade
+count (four by default) and its own split fractions (0.05, 0.15, 0.5 and 1 of the range by
+default, against luna's fixed eighth, quarter, half and whole), and it blends between cascades
+only where the project allows it, which is off by default.
 
 The split is the cheapest one that changes what a viewer sees: **four cascades, each the map the
 renderer already had**, fitted to an eighth, a quarter, a half and all of the range. Each boundary
