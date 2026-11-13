@@ -6617,6 +6617,35 @@ fn indirect_light_follows_the_prefiltered_sky() {
 }
 
 #[test]
+fn the_prefiltered_sky_follows_a_setting_changed_while_the_scene_runs() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The prefiltered sky is kept from frame to frame while nothing it is made of changes.
+        // The sun is overhead, so the ball's indirect light is the sky's glow around it: turning
+        // that glow up and down again in one running scene has to reach the ball both times.
+        let Some(mut app) = scene(backend, 4.0, [0.0, -1.0, 0.0]) else {
+            continue;
+        };
+        let mut lit = |sun: f32| {
+            set_fx(&mut app, |fx| fx.sky_sun = sun);
+            app.update();
+            app.update();
+            luminance(center(&frame(&mut app)))
+        };
+        let (flat, bright, flat_again) = (lit(0.0), lit(3.0), lit(0.0));
+        println!("{backend:?}: indirect light {flat}, {bright} with the glow, {flat_again} without");
+        assert!(
+            bright > flat + 2,
+            "{backend:?}: the glow reaches the ball, {bright} against {flat}"
+        );
+        assert_eq!(
+            flat_again, flat,
+            "{backend:?}: and leaves it again"
+        );
+    }
+}
+
+#[test]
 fn indirect_light_changes_smoothly_across_a_ball() {
     let _gpu = one_at_a_time();
     for backend in backends() {

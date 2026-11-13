@@ -20,13 +20,21 @@ fn sized_config(width: u32, height: u32) -> RendererConfig {
     }
 }
 
-/// A scene with a camera, a light and one sphere instance, rendered once.
+/// A scene with a camera, a light and one sphere instance, rendered twice: the first frame makes
+/// what the frames after it keep (the prefiltered sky), so the second is what a frame records.
 fn scene() -> App {
     scene_sized(32, 24)
 }
 
 /// `scene` drawing into a `width` x `height` frame.
 fn scene_sized(width: u32, height: u32) -> App {
+    let mut app = first_frame(width, height);
+    app.update();
+    app
+}
+
+/// `scene_sized` after its first frame alone: the one that uploads the scene.
+fn first_frame(width: u32, height: u32) -> App {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
     app.add_module(RendererModule::new(sized_config(width, height)))
@@ -70,7 +78,7 @@ fn mesh_of(app: &mut App) -> luna_ecs::Entity {
 #[test]
 fn adding_a_mesh_uploads_only_that_mesh() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
-    let mut app = scene();
+    let mut app = first_frame(32, 24);
     let first = stats(&mut app);
     assert_eq!(
         (&first["meshes"], &first["uploaded_meshes"]),
@@ -164,7 +172,7 @@ fn renderer_capabilities_pass_the_capability_check() {
 
 #[test]
 fn stats_report_the_backend_and_the_instances_of_the_last_frame() {
-    let mut app = scene();
+    let mut app = first_frame(32, 24);
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["backend"], "Null");
     assert_eq!(stats["frames"], 1);
@@ -359,7 +367,6 @@ fn describe_frame_lists_the_deferred_passes_in_order() {
     .chain(hzb("next_hzb"))
     .chain(names(&[
         "material_resolve",
-        "sky_prefilter",
         "lighting",
         "tonemap",
     ]))
@@ -385,7 +392,6 @@ fn without_occlusion_culling_the_frame_has_one_cull_and_raster_pass() {
             "expand",
             "raster",
             "material_resolve",
-            "sky_prefilter",
             "lighting",
             "tonemap"
         ]
@@ -639,8 +645,6 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
     let passes = live_passes(&mut few);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("strands"), at("lighting") + 1);
-    // The prefiltered sky is built before the lighting pass, which is what lets lighting read it.
-    assert_eq!(at("sky_prefilter"), at("lighting") - 1);
     assert_eq!(commands(&mut few), commands(&mut many));
     assert!(commands(&mut few) > commands(&mut plain));
     let s = stats(&mut many);
@@ -739,9 +743,7 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
     let passes = live_passes(&mut few);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert_eq!(at("dynamic_meshes"), at("material_resolve") + 1);
-    // The prefiltered sky is built between the dynamic meshes and the lighting that reads it.
-    assert_eq!(at("sky_prefilter"), at("dynamic_meshes") + 1);
-    assert_eq!(at("lighting"), at("sky_prefilter") + 1);
+    assert_eq!(at("lighting"), at("dynamic_meshes") + 1);
     assert_eq!(commands(&mut few), commands(&mut many));
     assert!(commands(&mut few) > commands(&mut plain));
     let s = stats(&mut many);
@@ -834,10 +836,7 @@ fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
     app.update();
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
-    // The overlay's shadow, then the prefiltered sky, then lighting: the prefilter reads only the
-    // view and the lights, so it may sit between the two.
-    assert_eq!(at("debug_shadow") + 1, at("sky_prefilter"), "{passes:?}");
-    assert_eq!(at("sky_prefilter") + 1, at("lighting"), "{passes:?}");
+    assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
     // A batch draw casts too; without sets the frame is the plain frame again.
     let batch = spawn_debug_batch(
         &mut app.registry,
@@ -1308,6 +1307,63 @@ fn the_cascade_maps_are_held_only_while_the_shadows_are_on_and_start_from_nothin
     post_fx(&mut app).shadow_strength = 1.0;
     app.update();
     assert_eq!(enters(&mut app), "Undefined", "and the new ones start over");
+}
+
+#[test]
+fn the_sky_is_prefiltered_once_for_every_view_of_a_frame_and_only_when_it_changed() {
+    let mut app = scene();
+    let prefilters = |app: &mut App| {
+        let passes = live_passes(app);
+        passes.iter().filter(|p| *p == "sky_prefilter").count()
+    };
+    assert_eq!(prefilters(&mut app), 0, "the frame before made the sky");
+    // A second view: a camera drawing into a texture.
+    let target = app.registry.spawn((GpuTexture {
+        width: 32,
+        height: 24,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    app.update();
+    let views = live_passes(&mut app);
+    assert_eq!(views.iter().filter(|p| *p == "lighting").count(), 2);
+    assert_eq!(prefilters(&mut app), 0, "nothing the sky is made of changed");
+    // The sun moves: the sky is made again, once for both views.
+    let mut suns = vec![];
+    app.registry
+        .query::<(luna_ecs::Entity, &DirectionalLight)>()
+        .for_each(&mut app.registry, |(e, _)| suns.push(e));
+    app.registry
+        .get_mut::<DirectionalLight>(suns[0])
+        .unwrap()
+        .direction = [0.0, -1.0, -1.0];
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the sun moved: once for both views");
+    // In the first view, right before the lighting that reads it.
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("sky_prefilter") + 1, at("lighting"), "{passes:?}");
+    app.update();
+    assert_eq!(prefilters(&mut app), 0, "a still frame makes none");
+    // Each of the sky's own settings makes it again.
+    set(&mut app, |s| s.atmosphere = true);
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the atmosphere came on");
+    set(&mut app, |s| s.clouds = true);
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the clouds came on");
+    post_fx(&mut app).sky_sun = 2.0;
+    app.update();
+    assert_eq!(prefilters(&mut app), 1, "the glow around the sun changed");
+    app.update();
+    assert_eq!(prefilters(&mut app), 0);
 }
 
 #[test]

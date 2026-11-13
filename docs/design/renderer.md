@@ -84,7 +84,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; `upscale`; then the debug overlay, the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; `upscale`; then the debug overlay, the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds.
 
 ### Debug views
 
@@ -244,7 +244,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   its 0.18 middle-grey contrast pivot; the whole image, then the shadow, midtone and highlight
   ranges blended by luma), the tone mapping mode, vignette, grain, fade, then the sRGB encode.
   Debug views keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect
-  at its neutral value records the scene passes and `sky_prefilter` only.
+  at its neutral value records the scene passes only, and `sky_prefilter` when the sky changed.
 - **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
   `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
   answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
@@ -449,10 +449,14 @@ the `lighting` function.
   octaves of value noise on a plane, projected along the ray so it compresses towards the horizon,
   nothing below the horizon, shaded by the sky colour and brightened by the sun's colour towards
   the sun. The layer does not move, so two frames of one scene are equal.
-- **The prefiltered sky.** Every frame the `sky_prefilter` compute pass writes `sky_faces`, a
-  transient `Rgba16Float` texture of six 32 × 32 layers, one per cube face, with six mips: one
-  dispatch per mip, each mip declared as its own subresource, the face taken from the
-  invocation's z. Mip 0 is `sky_colour` itself. Each coarser mip averages it over a wider cone —
+- **The prefiltered sky.** The `sky_prefilter` compute pass writes `sky_faces`, an
+  `Rgba16Float` texture the renderer keeps, of six 32 × 32 layers, one per cube face, with six
+  mips: one dispatch per mip, each mip declared as its own subresource, the face taken from the
+  invocation's z. The prefilter reads nothing of a camera, so the views of a frame share the
+  texture, and the pass runs only in a view that finds another sky in it than its own: what the
+  sky is made of is the sun, the sky's colour, the atmosphere and cloud switches and `sky_sun`
+  (`SkyKey`). A still frame records no prefilter, a frame whose sun moved records one for all its
+  views, and two views that differ in `sky_sun` each make theirs before their lighting. Mip 0 is `sky_colour` itself. Each coarser mip averages it over a wider cone —
   16 taps on a golden-angle spiral, spread so that their plain mean is the cosine-weighted mean —
   up to the last, one texel per face, which is the whole hemisphere around that face's axis: the
   sky's irradiance over pi. Consumers read it as an array with `textureLoad`, so no sampler and no
