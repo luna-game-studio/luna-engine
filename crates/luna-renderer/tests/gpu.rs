@@ -6637,9 +6637,7 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
             .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
             .filter(|&(x, y)| shiny.pixel(x, y) != plain.pixel(x, y))
             .count();
-        println!(
-            "{backend:?}: {gained_red} pixels gained red, max +{max_red}, {changed} changed"
-        );
+        println!("{backend:?}: {gained_red} pixels gained red, max +{max_red}, {changed} changed");
         // A ball is a mirror only near its silhouette, and the neighbour is small, so the reflection
         // is a handful of pixels — but they are strongly red.
         assert!(
@@ -6915,14 +6913,16 @@ fn a_lone_mirror_ball_reflects_the_sky_with_or_without_screen_space_reflections(
         // them off changes nothing inside the ball's outline. On the outline itself a ray can
         // pass behind the ball's own edge, which the depth buffer cannot tell from meeting it.
         let rim = |x: u32, y: u32| {
-            [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)].iter().any(|&(dx, dy)| {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                nx < 0
-                    || ny < 0
-                    || nx >= SIZE as i32
-                    || ny >= SIZE as i32
-                    || luminance(reflected.pixel(nx as u32, ny as u32)) <= 20
-            })
+            [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)]
+                .iter()
+                .any(|&(dx, dy)| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    nx < 0
+                        || ny < 0
+                        || nx >= SIZE as i32
+                        || ny >= SIZE as i32
+                        || luminance(reflected.pixel(nx as u32, ny as u32)) <= 20
+                })
         };
         let (mut changed, mut inside) = (0, 0);
         for y in 0..SIZE {
@@ -6933,7 +6933,9 @@ fn a_lone_mirror_ball_reflects_the_sky_with_or_without_screen_space_reflections(
                 }
             }
         }
-        println!("{backend:?}: {changed} pixels change with screen-space reflections, {inside} inside");
+        println!(
+            "{backend:?}: {changed} pixels change with screen-space reflections, {inside} inside"
+        );
         assert_eq!(
             inside, 0,
             "{backend:?}: {inside} pixels inside the outline reflect otherwise with screen-space \
@@ -7107,9 +7109,8 @@ fn a_reflection_fades_out_towards_the_roughness_limit_without_a_step() {
         // The limit is 0.3: a floor just under it and one just over it show nearly the same, and
         // one well under it the wall's reflection in full.
         let at = |roughness: f32| -> Option<[f32; 3]> {
-            let mut app = floor_and_wall(backend, SIZE, roughness, |fx| {
-                fx.reflection_roughness = 0.3
-            })?;
+            let mut app =
+                floor_and_wall(backend, SIZE, roughness, |fx| fx.reflection_roughness = 0.3)?;
             Some(floor_under_the_eye(&mut app))
         };
         let (Some(smooth), Some(under), Some(over)) = (at(0.1), at(0.29), at(0.31)) else {
@@ -9187,7 +9188,9 @@ fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
                 worst = worst.max(p[0].abs_diff(expected));
             }
         }
-        println!("{backend:?}: {seen} pixels of the ball, at most {worst} off the probe's radiance");
+        println!(
+            "{backend:?}: {seen} pixels of the ball, at most {worst} off the probe's radiance"
+        );
         assert!(seen > 400, "{backend:?}: the ball is in the frame, {seen}");
         assert!(
             worst <= 2,
