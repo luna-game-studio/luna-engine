@@ -6885,8 +6885,8 @@ fn surfaces_in_different_slices_blend_back_to_front() {
             app.update();
             Some(app)
         };
-        // Three meters and six meters from a camera at four: buckets 8 and 4 of 256, and the camera
-        // sits outside both balls.
+        // Three meters and six meters from a camera at four: thousands of depth slices apart, and
+        // the camera sits outside both balls.
         let (Some(mut blue_near), Some(mut blue_far)) = (build(1.0, -2.0), build(-2.0, 1.0)) else {
             continue;
         };
@@ -8705,7 +8705,7 @@ fn the_depth_view_shows_the_ball_brighter_nearer_and_the_sky_black() {
 }
 
 #[test]
-fn surfaces_inside_one_slice_resolve_the_same_way_every_frame() {
+fn overlapping_see_through_surfaces_resolve_the_same_way_every_frame() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         let blue = Material {
@@ -11648,10 +11648,9 @@ fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
 fn far_transparency_blends_in_the_right_order() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // Two see-through balls twenty metres out, the blue one nearer the camera. Slicing on
-        // reverse-Z depth alone put everything past 12.8 m in one unordered slice, so the two
-        // blended in whichever order the gather's atomics produced. Four runs: the answer has to be
-        // the same every time as well as right.
+        // Two see-through balls twenty metres out, the blue one nearer the camera: reverse-Z
+        // depth changes little out there, and the order has to hold all the same. Four runs: the
+        // answer has to be the same every time as well as right.
         let mut frames = vec![];
         for _ in 0..4 {
             let app = new_app(backend, SIZE).unwrap();
@@ -11693,8 +11692,7 @@ fn far_transparency_blends_in_the_right_order() {
         let readings: Vec<_> = frames.iter().map(center).collect();
         println!("{backend:?}: far pair {readings:?}");
         // The nearer ball is blue, so blue has to dominate: blending the other way would leave red
-        // the brighter of the two. And every run has to agree, which is what slicing on the raw
-        // reverse-Z depth could not do once the pair was past the last slice boundary.
+        // the brighter of the two. And every run has to agree.
         for r in &readings {
             assert!(
                 r[2] > r[0] + 40,
@@ -11711,13 +11709,12 @@ fn far_transparency_blends_in_the_right_order() {
 }
 
 #[test]
-fn transparency_in_one_slice_still_blends_in_order() {
+fn see_through_surfaces_a_centimetre_apart_far_away_blend_in_order() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // Two see-through balls twenty metres out, the front of the red one a centimetre behind
-        // the back of the blue one: the slice covers about 1.4 m there, so the two surfaces land
-        // in the same one and only the per-slice sort can order them. Four renders: the answer
-        // must be right and the same every time.
+        // the back of the blue one: a few depth slices apart, where one is two millimetres thick.
+        // Four renders: the answer must be right and the same every time.
         let mut frames = vec![];
         for _ in 0..4 {
             let app = new_app(backend, SIZE).unwrap();
@@ -11774,13 +11771,199 @@ fn transparency_in_one_slice_still_blends_in_order() {
 }
 
 #[test]
-fn render_stats_count_the_transparent_triangles_a_full_slice_drops() {
+fn a_detailed_see_through_ball_far_away_draws_whole_and_drops_no_triangle() {
+    let _gpu = one_at_a_time();
+    const SIZE: u32 = 256;
+    for backend in backends() {
+        // A see-through ball twenty-four metres out, drawn at full detail through a long lens:
+        // thousands of triangles within two metres of depth. A triangle that is not drawn leaves
+        // the sky showing through the ball, so every pixel well inside it has to be tinted, and
+        // the count of dropped triangles has to be zero.
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let material = Some(app.registry.spawn((Material {
+            base_color: [0.9, 0.35, 0.1, 0.75],
+            ..Material::default()
+        },)));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 4.0]),
+            Camera {
+                fov_y: 0.1,
+                near: 0.1,
+                active: 1,
+                target: None,
+            },
+        ));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, -20.0]),
+            MeshInstance { mesh, material },
+        ));
+        set(&mut app, |s| s.lod_threshold_px = 0.01);
+        app.update();
+        app.update();
+        let dropped = count(&stats(&mut app), "dropped_transparent_triangles");
+        let image = frame(&mut app);
+        let sky = image.pixel(2, 2);
+        // The ball's radius is 0.83 of the half frame; the disc checked is well inside it.
+        let (middle, reach) = (SIZE as i32 / 2, SIZE as i32 * 3 / 10);
+        let mut holes = 0;
+        for y in middle - reach..middle + reach {
+            for x in middle - reach..middle + reach {
+                let (dx, dy) = (x - middle, y - middle);
+                if dx * dx + dy * dy < reach * reach && image.pixel(x as u32, y as u32) == sky {
+                    holes += 1;
+                }
+            }
+        }
+        println!("{backend:?}: {dropped} triangles dropped, {holes} pixels of sky inside the ball");
+        assert_eq!(
+            dropped, 0,
+            "{backend:?}: every triangle of the ball is drawn"
+        );
+        assert_eq!(holes, 0, "{backend:?}: no sky shows through the ball");
+    }
+}
+
+/// See-through sheets tiling a square two metres across before a camera at z = 1.5: a red one and
+/// a blue one at each place of a `side` x `side` grid, both at depth `z(place)`, four triangles a
+/// place. The reds are spawned before the blues. `None` without a device.
+fn sheets_at_one_depth(backend: Backend, side: u32, z: impl Fn(u32) -> f32) -> Option<App> {
+    let glass = |r: f32, b: f32| Material {
+        base_color: [r, 0.0, b, 0.75],
+        roughness: 1.0,
+        ..Material::default()
+    };
+    let cell = 2.0 / side as f32;
+    let place = |i: u32| Transform {
+        translation: [
+            ((i % side) as f32 + 0.5) * cell - 1.0,
+            ((i / side) as f32 + 0.5) * cell - 1.0,
+            z(i),
+        ],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [cell / 2.0; 3],
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sheet_mesh(),
+        glass(0.9, 0.0),
+        place(0),
+        1.5,
+        [0.0, 0.0, -1.0],
+    );
+    let mesh = Some(spawn_mesh(&mut app.registry, &sheet_mesh()));
+    let red = Some(app.registry.spawn((glass(0.9, 0.0),)));
+    let blue = Some(app.registry.spawn((glass(0.0, 0.9),)));
+    for material in [red, blue] {
+        // The first red sheet is the scene's own.
+        for i in u32::from(material == red)..side * side {
+            app.registry
+                .spawn((place(i), MeshInstance { mesh, material }));
+        }
+    }
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.sky_ambient = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(app)
+}
+
+#[test]
+fn thousands_of_see_through_triangles_at_one_depth_all_draw_in_the_same_order_every_run() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A see-through ball twenty-four metres out, drawn at full detail: thousands of triangles
-        // in the one or two slices that cover it, and a slice holds 1024. What does not fit is not
-        // drawn, so the count has to say so. The same ball up close at its usual detail fits.
-        let dropped = |z: f32, threshold: f32| -> Option<u64> {
+        // 2304 red sheets tiling a square and 2304 blue ones on the same places, all at one depth:
+        // 9216 triangles no division by depth can tell apart. All of them draw, and at one depth
+        // the order is the instances', so blue is laid over red everywhere. Four renders, each in
+        // a new renderer: the frames have to be the same byte for byte.
+        let mut frames = vec![];
+        for _ in 0..4 {
+            let Some(mut app) = sheets_at_one_depth(backend, 48, |_| 0.0) else {
+                break;
+            };
+            let dropped = count(&stats(&mut app), "dropped_transparent_triangles");
+            assert_eq!(dropped, 0, "{backend:?}: every sheet is drawn");
+            frames.push(frame(&mut app));
+        }
+        let Some(first) = frames.first() else {
+            continue;
+        };
+        // The square is 62 pixels across in the middle of the frame.
+        let mut red_over_blue = 0;
+        for y in SIZE / 2 - 28..SIZE / 2 + 28 {
+            for x in SIZE / 2 - 28..SIZE / 2 + 28 {
+                let p = first.pixel(x, y);
+                if p[2] < p[0] + 60 {
+                    red_over_blue += 1;
+                }
+            }
+        }
+        println!(
+            "{backend:?}: the middle reads {:?}, {red_over_blue} pixels are not blue over red",
+            center(first)
+        );
+        assert_eq!(
+            red_over_blue, 0,
+            "{backend:?}: the blue sheet is the last thing blended at every place"
+        );
+        assert!(
+            frames.windows(2).all(|w| w[0].rgba == w[1].rgba),
+            "{backend:?}: the same scene draws the same frame every run"
+        );
+    }
+}
+
+#[test]
+fn render_stats_count_the_see_through_triangles_past_what_one_depth_can_order() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Ordering the triangles of one depth compares each with every other, and a frame has
+        // 2^28 of those comparisons: 16 384 triangles at one depth, or several depths whose
+        // squares add up to it. What is past that is not drawn and is counted. 17 424 triangles
+        // at one depth leave 1040 out. A near group of 10 000 and a far one of 14 336 cost more
+        // together than the frame has: the near one is whole and the far one keeps the 12 978
+        // the rest pays for.
+        let dropped = |side: u32, z: &dyn Fn(u32) -> f32| -> Option<u64> {
+            let mut app = sheets_at_one_depth(backend, side, z)?;
+            Some(count(&stats(&mut app), "dropped_transparent_triangles"))
+        };
+        let (Some(one), Some(two)) = (
+            dropped(66, &|_| 0.0),
+            // The first 2500 places of 78 x 78 near, the other 3584 far.
+            dropped(78, &|i| if i < 2500 { 0.5 } else { -0.5 }),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: {one} dropped at one depth, {two} at two");
+        assert_eq!(
+            one,
+            4 * 66 * 66 - 16384,
+            "{backend:?}: one depth past the bound"
+        );
+        assert_eq!(
+            two,
+            14336 - 12978,
+            "{backend:?}: the nearer depth is whole and the farther keeps what is left"
+        );
+    }
+}
+
+#[test]
+fn render_stats_count_the_see_through_triangles_past_the_views_total() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Balls of 12 288 triangles at full detail, both faces drawn, twenty-four metres out and
+        // spread over depth. A view blends 262 144 triangles: twenty-one balls fit and draw
+        // whole, and the twenty-second is 8192 triangles too many.
+        let dropped = |balls: u32| -> Option<u64> {
+            let place = |i: u32| {
+                let (x, y) = ((i % 6) as f32 - 2.5, (i / 6) as f32 - 1.5);
+                Transform::from_translation([2.5 * x, 2.5 * y, -20.0 - 0.3 * i as f32])
+            };
             let mut app = scene_in(
                 new_app(backend, SIZE)?,
                 sphere_mesh(),
@@ -11788,25 +11971,133 @@ fn render_stats_count_the_transparent_triangles_a_full_slice_drops() {
                     base_color: [0.2, 0.4, 0.9, 0.5],
                     ..Material::default()
                 },
-                Transform::from_translation([0.0, 0.0, z]),
+                place(0),
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set(&mut app, |s| s.lod_threshold_px = threshold);
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.9, 0.4, 0.2, 0.5],
+                ..Material::default()
+            },)));
+            for i in 1..balls {
+                app.registry
+                    .spawn((place(i), MeshInstance { mesh, material }));
+            }
+            set(&mut app, |s| {
+                s.lod_threshold_px = 0.0001;
+                s.backface_culling = false;
+            });
             app.update();
             app.update();
-            let count = stats(&mut app)["dropped_transparent_triangles"].as_u64();
-            Some(count.expect("render.stats counts the transparent triangles dropped"))
+            Some(count(&stats(&mut app), "dropped_transparent_triangles"))
         };
-        let (Some(far), Some(near)) = (dropped(-20.0, 0.01), dropped(0.0, 1.0)) else {
+        let (Some(fits), Some(over)) = (dropped(21), dropped(22)) else {
             continue;
         };
-        println!("{backend:?}: {far} transparent triangles dropped far away, {near} up close");
-        assert!(
-            far > 0,
-            "{backend:?}: a slice past its capacity reports what it dropped"
+        println!("{backend:?}: {fits} dropped of 21 balls, {over} of 22");
+        assert_eq!(
+            fits, 0,
+            "{backend:?}: 258 048 triangles are within the total"
         );
-        assert_eq!(near, 0, "{backend:?}: a slice with room drops nothing");
+        assert_eq!(
+            over,
+            22 * 12288 - 262144,
+            "{backend:?}: what is past the total is counted"
+        );
+    }
+}
+
+#[test]
+fn a_view_lists_more_blended_clusters_than_one_dimension_of_a_dispatch_holds() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Seventy thousand see-through sheets, each a cluster of two triangles and each at a
+        // depth of its own: more clusters than a dispatch is long in one dimension, and well
+        // within the triangles a view blends. Every one is listed and none is dropped.
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let place = |i: u32| Transform {
+            translation: [
+                (i % 280) as f32 * 0.02 - 2.8,
+                (i / 280) as f32 * 0.02 - 2.5,
+                -0.0005 * i as f32,
+            ],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [0.01; 3],
+        };
+        let glass = Material {
+            base_color: [0.2, 0.4, 0.9, 0.5],
+            ..Material::default()
+        };
+        let mut app = scene_in(app, sheet_mesh(), glass, place(0), 4.0, [0.0, 0.0, -1.0]);
+        let mesh = Some(spawn_mesh(&mut app.registry, &sheet_mesh()));
+        let material = Some(app.registry.spawn((glass,)));
+        for i in 1..70_000 {
+            app.registry
+                .spawn((place(i), MeshInstance { mesh, material }));
+        }
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        let read = [
+            "blended_clusters",
+            "dropped_clusters",
+            "dropped_transparent_triangles",
+        ]
+        .map(|key| count(&s, key));
+        println!("{backend:?}: (blended clusters, dropped clusters, dropped triangles) {read:?}");
+        assert_eq!(
+            read,
+            [70_000, 0, 0],
+            "{backend:?}: every sheet is listed and drawn"
+        );
+    }
+}
+
+#[test]
+fn a_see_through_instance_out_of_sight_changes_no_pixel_and_drops_nothing() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A glass ball behind the camera: the frame records the passes that order and blend
+        // see-through triangles, and they have nothing to do. The frame is the one drawn once the
+        // ball is gone and those passes with it.
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material::default(),
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let material = Some(app.registry.spawn((Material {
+            base_color: [0.2, 0.4, 0.9, 0.5],
+            ..Material::default()
+        },)));
+        let ball = app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 50.0]),
+            MeshInstance { mesh, material },
+        ));
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        let read = ["blended_clusters", "dropped_transparent_triangles"].map(|key| count(&s, key));
+        let with = frame(&mut app);
+        app.registry.despawn(ball);
+        app.update();
+        app.update();
+        let without = frame(&mut app);
+        println!("{backend:?}: (blended clusters, dropped triangles) {read:?}");
+        assert_eq!(read, [0, 0], "{backend:?}: nothing see-through is in sight");
+        assert!(
+            with.rgba == without.rgba,
+            "{backend:?}: the frame is the same with the ball out of sight and without it"
+        );
     }
 }
 

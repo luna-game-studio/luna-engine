@@ -1014,9 +1014,13 @@ fn a_transparent_material_adds_one_forward_pass() {
 
 /// The passes of the last frame that only see-through surfaces need.
 fn transparent_passes(app: &mut App) -> Vec<String> {
-    const NAMES: [&str; 6] = [
-        "transparent_clusters",
+    const NAMES: [&str; 10] = [
+        "transparent_clear",
         "transparent_gather",
+        "transparent_count",
+        "transparent_sum",
+        "transparent_place",
+        "transparent_scatter",
         "transparent_sort",
         "depth_copy",
         "behind_copy",
@@ -1063,7 +1067,12 @@ fn the_transparent_passes_are_recorded_only_while_an_instance_is_blended() {
     assert_eq!(
         transparent_passes(&mut app),
         [
+            "transparent_clear",
             "transparent_gather",
+            "transparent_count",
+            "transparent_sum",
+            "transparent_place",
+            "transparent_scatter",
             "transparent_sort",
             "behind_copy",
             "forward"

@@ -23,10 +23,9 @@ const NO_TRIANGLE: u32 = 0xffffffffu;
 const DYNAMIC_MESH: u32 = 0xfffffffeu;
 const NO_TEXTURE: u32 = 0xffffffffu;
 // The blended clusters a view lists for the gather, which runs one workgroup for each: as many
-// as one dimension of a dispatch holds, so the dispatch covers the list and nothing past it.
-// shortcut: a view with more blended clusters in sight drops the rest and counts them as dropped
-// clusters; dispatch a grid and bound it once the slices can hold that many triangles.
-const BLENDED_CLUSTERS: u32 = 65535u;
+// as the triangles a view blends, since a cluster holds at least one, so the list is never what
+// runs out first. A view with more in sight drops the rest and counts them as dropped clusters.
+const BLENDED_CLUSTERS: u32 = 262144u;
 
 struct View {
     clip_from_world: mat4x4f,
@@ -842,11 +841,9 @@ fn instance_args() {
     dispatch_args(24u, (counters.instance_candidates + 63u) / 64u);
 }
 
-// The gather's dispatch: a workgroup for each blended cluster listed so far, in one dimension.
+// The gather's dispatch: a workgroup for each blended cluster listed so far.
 fn gather_args() {
-    args[32] = min(counters.blended, BLENDED_CLUSTERS);
-    args[33] = 1u;
-    args[34] = 1u;
+    dispatch_args(32u, min(counters.blended, BLENDED_CLUSTERS));
 }
 
 // Cutouts fill the triangle list from its end down, so a pass's cutouts start where the list of
@@ -913,21 +910,49 @@ fn expand_second(
 }
 "#;
 
-/// The depth slices of the transparent triangles, for the gather.
+/// How the transparent triangles are laid out, for the passes that gather and order them.
 const TRANSPARENT_SLICES: &str = r#"
-// The transparent triangles, sorted into depth slices so the forward pass can blend them back to
-// front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
-// the eye and thick ones far away, and drawing slice 0 first puts the farthest surfaces down first.
-const TRANSPARENT_BUCKETS: u32 = 256u;
-// Triangles per slice: past this a slice drops what does not fit, and the surface does not blend;
-// the slice sort counts what was dropped. Sized by what a slice can actually hold, not by rounding:
-// the count has to cover the triangles nearest the eye, which are the ones packed into the first
-// slices.
-const TRANSPARENT_CAPACITY: u32 = 1024u;
+// The transparent triangles, put in order so the forward pass can blend them back to front: the
+// gather lists them, they are counted by slice of depth, each slice is given the room it counted,
+// they are moved there, and each slice is put in order.
+//
+// Triangles a view blends: one budget, shared by every depth. What is past it is counted.
+const TRANSPARENT_TOTAL: u32 = 262144u;
+// Slices of depth, evenly spaced in the logarithm of distance from the near plane to the farthest
+// triangle gathered. A triangle's key is its place in that range in 24 bits, and its slice the
+// top 16 of them, so slice 0 is the nearest.
+const TRANSPARENT_BUCKETS: u32 = 65536u;
+// Comparisons the ordering of the slices may make in a frame: a slice of n triangles makes n
+// squared. One slice alone may hold 16 384.
+const TRANSPARENT_SORT_BUDGET: u32 = 268435456u;
+
+// The list: a header, then four regions of TRANSPARENT_TOTAL words. The header holds how many
+// triangles the gather met, the bits of the smallest depth among them inverted (so that zero is
+// none and an atomic maximum finds it), and how many blended clusters the cull listed.
+const LIST_GATHERED: u32 = 0u;
+const LIST_FARTHEST: u32 = 1u;
+const LIST_BLENDED: u32 = 2u;
+// The entries as gathered, which the ordering replaces from the region's end down with the
+// entries in the order they are drawn; each entry's depth, which the count replaces with its key;
+// the entries moved to their slices; and their keys.
+const LIST_ENTRIES: u32 = 16u;
+const LIST_KEYS: u32 = LIST_ENTRIES + TRANSPARENT_TOTAL;
+const LIST_PLACED: u32 = LIST_ENTRIES + 2u * TRANSPARENT_TOTAL;
+const LIST_PLACED_KEYS: u32 = LIST_ENTRIES + 3u * TRANSPARENT_TOTAL;
+
+// The slices: the forward pass's draw (vertex count, instance count, first vertex, first
+// instance); two words for each of the 128 threads that give the slices their room, which are
+// how many triangles its slices counted together and what ordering them costs; then three words
+// a slice: how many triangles it counted, which becomes where the next one moved into it goes,
+// where its room starts, and how many it keeps.
+const SLICE_SUMS: u32 = 4u;
+const SLICE_COUNTS: u32 = 260u;
+const SLICE_BEGINS: u32 = SLICE_COUNTS + TRANSPARENT_BUCKETS;
+const SLICE_KEPT: u32 = SLICE_COUNTS + 2u * TRANSPARENT_BUCKETS;
 "#;
 
-/// The triangles of the blended clusters the cull listed, sorted into depth slices: the gathering
-/// half of the forward pass.
+/// The triangles of the blended clusters the cull listed, each with its depth: the gathering half
+/// of the forward pass.
 const TRANSPARENT: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> visible: array<vec4u>;
@@ -936,22 +961,27 @@ const TRANSPARENT: &str = r#"
 @group(0) @binding(4) var<storage, read> triangles: array<u32>;
 @group(0) @binding(5) var<storage, read> instances: array<Instance>;
 @group(0) @binding(6) var<storage, read> meshes: array<Mesh>;
-// One slice after another: `bucket * TRANSPARENT_CAPACITY` is where a slice starts. Three regions
-// of that shape: the entries as they arrived, their depths, and the entries in order.
-@group(0) @binding(7) var<storage, read_write> transparent: array<u32>;
-// A draw's four arguments per slice, then how many triangles each slice holds: the counts start at
-// `4 * TRANSPARENT_BUCKETS`, one buffer because a stage may declare only eight storage buffers and
-// this one declares all eight.
+// The list of transparent triangles. Atomic here because the gather counts in its header.
+@group(0) @binding(7) var<storage, read_write> transparent: array<atomic<u32>>;
+// Two dispatches: of the passes that walk the gathered list, 128 entries a workgroup, and of the
+// two that give the slices their room, one workgroup once anything is gathered. A buffer of its
+// own: a pass cannot bind the buffer its dispatch is read from, and those passes read the list.
 @group(0) @binding(8) var<storage, read_write> transparent_args: array<atomic<u32>>;
 
-// One workgroup per blended cluster, one thread per triangle of the cluster. The dispatch is as
-// long as the list the cull left after the slots of what the visibility pass draws.
+// One workgroup per blended cluster, one thread per triangle of the cluster. The dispatch is a
+// grid at least as long as the list the cull left after the slots of what the visibility pass
+// draws.
 @compute @workgroup_size(128)
 fn transparent_gather(
     @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let slot = view.counts.w + wg.x;
+    let listed = workgroup_index(wg, groups_count);
+    if listed >= min(atomicLoad(&transparent[LIST_BLENDED]), BLENDED_CLUSTERS) {
+        return;
+    }
+    let slot = view.counts.w + listed;
     let v = visible[slot];
     if lane >= v.w {
         return;
@@ -966,33 +996,26 @@ fn transparent_gather(
         + vertex_position(corner(c, lane, 1u), mesh)
         + vertex_position(corner(c, lane, 2u), mesh)) / 3.0;
     let clip = view.clip_from_world * (inst.world_from_local * vec4f(middle, 1.0));
-    // Reverse-Z makes depth `near / distance`, so slicing on it straight would spend 255 of the
-    // 256 slices on the first 12.8 m and leave everything past that in one unordered slice. The
-    // fourth root is still monotonic -- order is what slicing is for -- but spreads the slices over
-    // the distances a scene actually has.
-    let depth = clamp(clip.z / max(clip.w, 1e-6), 0.0, 1.0);
-    let spread = pow(depth, 0.25);
-    let bucket = min(u32(spread * f32(TRANSPARENT_BUCKETS)), TRANSPARENT_BUCKETS - 1u);
-    let at = atomicAdd(&transparent_args[4u * TRANSPARENT_BUCKETS + bucket], 1u);
-    if at >= TRANSPARENT_CAPACITY {
+    // Reverse-Z makes depth `near / distance`: 1 at the near plane, and never zero here, so its
+    // logarithm is finite. A positive number's bits order as the number does.
+    let depth = bitcast<u32>(clamp(clip.z / max(clip.w, 1e-6), 1e-30, 1.0));
+    // The farthest counts whether or not the triangle is kept, so it is the same every run.
+    atomicMax(&transparent[LIST_FARTHEST], ~depth);
+    let at = atomicAdd(&transparent[LIST_GATHERED], 1u);
+    if at >= TRANSPARENT_TOTAL {
         return;
     }
-    transparent[bucket * TRANSPARENT_CAPACITY + at] = (slot << 7u) | lane;
-    // The depth goes in the second region of the same buffer: the append above puts the entry
-    // wherever the atomic happened to land, and a slice can only be ordered if each entry's depth
-    // is known.
-    let depth_at = TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY + bucket * TRANSPARENT_CAPACITY + at;
-    transparent[depth_at] = bitcast<u32>(depth);
-    // Three vertices per triangle and one instance: the draw reads the slice's own argument slot.
-    atomicMax(&transparent_args[bucket * 4u], 3u * (at + 1u));
-    atomicMax(&transparent_args[bucket * 4u + 1u], 1u);
-    // Where this slice starts once it is in order, as a vertex ordinal: the sort writes the ordered
-    // slices to the third region, the forward pass reads `transparent[vertex_index / 3]`, and a
-    // draw's `vertex_index` begins at its `first_vertex`. Many threads store the same value.
-    atomicStore(
-        &transparent_args[bucket * 4u + 2u],
-        3u * TRANSPARENT_CAPACITY * (2u * TRANSPARENT_BUCKETS + bucket),
-    );
+    atomicStore(&transparent[LIST_ENTRIES + at], (slot << 7u) | lane);
+    atomicStore(&transparent[LIST_KEYS + at], depth);
+    atomicMax(&transparent_args[0], at / 128u + 1u);
+    // What does not depend on the count is written by the one thread that was first.
+    if at == 0u {
+        atomicStore(&transparent_args[1], 1u);
+        atomicStore(&transparent_args[2], 1u);
+        atomicStore(&transparent_args[4], 1u);
+        atomicStore(&transparent_args[5], 1u);
+        atomicStore(&transparent_args[6], 1u);
+    }
 }
 "#;
 
@@ -4613,29 +4636,160 @@ fn spot_visibility(position: vec3f, n: vec3f, light: u32) -> f32 {
 }
 "#;
 
-const SORT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, SORT_TRANSPARENT];
+const ORDER_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, ORDER_TRANSPARENT];
+const SORT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, SORT_TRANSPARENT];
 
-/// One workgroup per depth slice, putting that slice's entries in depth order.
-///
-/// The gather appends with an atomic, so an entry sits wherever the atomics happened to resolve and
-/// blending is order-dependent -- which makes two runs of one scene differ from each other. This
-/// gives each entry a place counted from the entries themselves, so the order stops coming from the
-/// atomics.
-const SORT_TRANSPARENT: &str = r#"
-const SORT_BUCKETS: u32 = 256u;
-const SORT_CAPACITY: u32 = 1024u;
+/// Counts the gathered triangles by slice of depth, gives each slice its room, and moves each
+/// triangle into the room of its slice.
+const ORDER_TRANSPARENT: &str = r#"
 // Where the frame's counters keep `dropped_transparent`.
 const DROPPED_TRANSPARENT: u32 = 22u;
 
-// The gather's entries, then their depths, then the entries in order: read from the first two
-// regions and written to the third, so no thread reads what another is writing.
-@group(0) @binding(0) var<storage, read_write> slices: array<u32>;
-// The counts are read from the same buffer the gather keeps them in.
-@group(0) @binding(1) var<storage, read> counts: array<u32>;
+@group(0) @binding(0) var<storage, read_write> list: array<u32>;
+@group(0) @binding(1) var<storage, read_write> slices: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> counters: array<atomic<u32>>;
+
+// One thread per gathered triangle: its depth becomes its key, and its slice counts it.
+@compute @workgroup_size(128)
+fn transparent_count(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if i >= min(list[LIST_GATHERED], TRANSPARENT_TOTAL) {
+        return;
+    }
+    // Depth is `near / distance`, so its logarithm over the farthest triangle's is how far along
+    // the range the triangle is, in the logarithm of distance: 0 at the near plane, 1 at the
+    // farthest. The key is computed here and nowhere else, so every later pass reads the same one.
+    let span = log(bitcast<f32>(~list[LIST_FARTHEST]));
+    var along = 0.0;
+    if span < 0.0 {
+        along = clamp(log(bitcast<f32>(list[LIST_KEYS + i])) / span, 0.0, 1.0);
+    }
+    let key = min(u32(along * 16777216.0), 16777215u);
+    list[LIST_KEYS + i] = key;
+    atomicAdd(&slices[SLICE_COUNTS + (key >> 8u)], 1u);
+}
+
+// What ordering a slice of `n` triangles costs, in comparisons. Past the largest slice the budget
+// pays for it is more than the whole budget, and the square of that still fits a word.
+fn sort_cost(n: u32) -> u32 {
+    let m = min(n, 16385u);
+    return m * m;
+}
+
+// The largest whole number whose square is at most `x`.
+fn whole_root(x: u32) -> u32 {
+    var r = u32(sqrt(f32(x)));
+    while r * r > x {
+        r -= 1u;
+    }
+    while (r + 1u) * (r + 1u) <= x {
+        r += 1u;
+    }
+    return r;
+}
+
+// Gives each slice its room, nearest first, in two passes of one workgroup, each thread taking
+// 512 slices in a row. This one adds up what a thread's slices hold and what ordering them costs,
+// so the next can tell where a thread's slices start without walking the nearer ones.
+@compute @workgroup_size(128)
+fn transparent_sum(@builtin(local_invocation_index) lane: u32) {
+    let first = lane * (TRANSPARENT_BUCKETS / 128u);
+    var triangles = 0u;
+    var cost = 0u;
+    for (var s = first; s < first + TRANSPARENT_BUCKETS / 128u; s++) {
+        let n = atomicLoad(&slices[SLICE_COUNTS + s]);
+        triangles += n;
+        cost = min(cost + sort_cost(n), TRANSPARENT_SORT_BUDGET + 1u);
+    }
+    atomicStore(&slices[SLICE_SUMS + 2u * lane], triangles);
+    atomicStore(&slices[SLICE_SUMS + 2u * lane + 1u], cost);
+}
+
+// A slice starts where the nearer ones end. The comparisons are paid for nearest first as well:
+// a slice the budget still covers keeps every triangle, the first one it does not cover keeps as
+// many as what is left pays for, and the slices behind that one keep none. What is not kept is
+// counted.
+@compute @workgroup_size(128)
+fn transparent_place(@builtin(local_invocation_index) lane: u32) {
+    let gathered = list[LIST_GATHERED];
+    let first = lane * (TRANSPARENT_BUCKETS / 128u);
+    // Where this thread's slices start, and what the nearer ones spent. While that is within the
+    // budget every nearer slice kept all it counted, so the start is the sum of the counts.
+    var begin = 0u;
+    var spent = 0u;
+    for (var t = 0u; t < lane; t++) {
+        begin += atomicLoad(&slices[SLICE_SUMS + 2u * t]);
+        let cost = atomicLoad(&slices[SLICE_SUMS + 2u * t + 1u]);
+        spent = min(spent + cost, TRANSPARENT_SORT_BUDGET + 1u);
+    }
+    var kept = 0u;
+    var dropped = 0u;
+    for (var s = first; s < first + TRANSPARENT_BUCKETS / 128u; s++) {
+        let n = atomicLoad(&slices[SLICE_COUNTS + s]);
+        var keep = 0u;
+        if spent <= TRANSPARENT_SORT_BUDGET {
+            let after = spent + sort_cost(n);
+            if after <= TRANSPARENT_SORT_BUDGET {
+                keep = n;
+            } else {
+                keep = whole_root(TRANSPARENT_SORT_BUDGET - spent);
+            }
+            spent = min(after, TRANSPARENT_SORT_BUDGET + 1u);
+        }
+        atomicStore(&slices[SLICE_BEGINS + s], begin + kept);
+        atomicStore(&slices[SLICE_KEPT + s], keep);
+        // The count is spent; the same word now tells the next triangle moved in where it goes.
+        atomicStore(&slices[SLICE_COUNTS + s], 0u);
+        kept += keep;
+        dropped += n - keep;
+    }
+    // The forward pass's draw. The ordered list ends where its region does, farthest first, so
+    // the draw starts as many triangles before that end as are kept: each thread takes its own
+    // off, and the first puts the end in. The word wraps on the way and ends right.
+    atomicAdd(&slices[0], 3u * kept);
+    atomicSub(&slices[2], 3u * kept);
+    if lane == 0u {
+        atomicStore(&slices[1], 1u);
+        atomicAdd(&slices[2], 3u * (LIST_ENTRIES + TRANSPARENT_TOTAL));
+        // What the gather met past the total was never listed.
+        dropped += gathered - min(gathered, TRANSPARENT_TOTAL);
+    }
+    atomicAdd(&counters[DROPPED_TRANSPARENT], dropped);
+}
+
+// One thread per gathered triangle: it takes the next place in its slice's room. A triangle its
+// slice does not keep goes nowhere. The place within the slice is whichever the atomic gave: the
+// pass after this one puts the slice in order.
+@compute @workgroup_size(128)
+fn transparent_scatter(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if i >= min(list[LIST_GATHERED], TRANSPARENT_TOTAL) {
+        return;
+    }
+    let key = list[LIST_KEYS + i];
+    let s = key >> 8u;
+    let at = atomicAdd(&slices[SLICE_COUNTS + s], 1u);
+    if at >= atomicLoad(&slices[SLICE_KEPT + s]) {
+        return;
+    }
+    let place = atomicLoad(&slices[SLICE_BEGINS + s]) + at;
+    list[LIST_PLACED + place] = list[LIST_ENTRIES + i];
+    list[LIST_PLACED_KEYS + place] = key;
+}
+"#;
+
+/// Puts each slice's entries in depth order.
+///
+/// The gather and the move into slices both place with an atomic, so an entry sits wherever the
+/// atomics happened to resolve and blending is order-dependent -- which makes two runs of one
+/// scene differ from each other. This gives each entry a place counted from the entries
+/// themselves, so the order stops coming from the atomics.
+const SORT_TRANSPARENT: &str = r#"
+@group(0) @binding(0) var<storage, read_write> list: array<u32>;
+@group(0) @binding(1) var<storage, read> slices: array<u32>;
 // What an entry's cluster slot holds. The slot is wherever the culling pass's atomics put the
 // cluster; the instance and the cluster it names are the scene's own.
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
-@group(0) @binding(3) var<storage, read_write> counters: array<atomic<u32>>;
 
 // Whether entry `a` is drawn before entry `b` at the same depth, which the triangles either side
 // of a mesh's own symmetry are: by instance, then cluster, then the triangle's place in it. None
@@ -4653,32 +4807,28 @@ fn tie_before(a: u32, b: u32) -> bool {
     return (a & 127u) < (b & 127u);
 }
 
+// One thread per kept triangle. Its place in the frame's order is how many are drawn after it:
+// every triangle of a nearer slice, which is where its own slice begins, and those of its own
+// slice with a smaller key, or the same key and a later turn. The list is written from the end of
+// its region down, so the forward pass reads it farthest first.
 @compute @workgroup_size(128)
-fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u) {
-    let bucket = group.x;
-    let gathered = counts[4u * SORT_BUCKETS + bucket];
-    // What the gather counted past the slice's capacity it did not keep: said once per slice.
-    if local.x == 0u && gathered > SORT_CAPACITY {
-        atomicAdd(&counters[DROPPED_TRANSPARENT], gathered - SORT_CAPACITY);
+fn transparent_sort(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if i >= slices[0] / 3u {
+        return;
     }
-    let count = min(gathered, SORT_CAPACITY);
-    let base = bucket * SORT_CAPACITY;
-    let depths = SORT_BUCKETS * SORT_CAPACITY;
-    let sorted = 2u * depths;
-    // Where this entry belongs: how many of the slice's entries sort before it. Depths are in
-    // [0, 1], so their bit patterns compare as the numbers they are.
-    for (var i = local.x; i < count; i += 128u) {
-        let entry = slices[base + i];
-        let depth = slices[depths + base + i];
-        var rank = 0u;
-        for (var j = 0u; j < count; j++) {
-            let other = slices[depths + base + j];
-            if other < depth || (other == depth && tie_before(slices[base + j], entry)) {
-                rank += 1u;
-            }
+    let entry = list[LIST_PLACED + i];
+    let key = list[LIST_PLACED_KEYS + i];
+    let first = slices[SLICE_BEGINS + (key >> 8u)];
+    let end = first + slices[SLICE_KEPT + (key >> 8u)];
+    var after = first;
+    for (var j = first; j < end; j++) {
+        let other = list[LIST_PLACED_KEYS + j];
+        if other < key || (other == key && tie_before(entry, list[LIST_PLACED + j])) {
+            after += 1u;
         }
-        slices[sorted + base + rank] = entry;
     }
+    list[LIST_ENTRIES + TRANSPARENT_TOTAL - 1u - after] = entry;
 }
 "#;
 
@@ -4883,8 +5033,12 @@ pub(crate) fn motion_blur(v: Variant) -> Shader {
 pub(crate) fn shadow(v: Variant) -> Shader {
     variant(v, SHADOW_PARTS)
 }
-/// Puts one depth slice's transparent entries in order, so blending does not depend on the order the
-/// gather's atomics produced.
+/// Counts the gathered transparent triangles by depth slice and moves each into its slice's room.
+pub(crate) fn order_transparent(v: Variant) -> Shader {
+    variant(v, ORDER_TRANSPARENT_PARTS)
+}
+/// Puts each depth slice's transparent entries in order, so blending does not depend on the order
+/// the atomics before it produced.
 pub(crate) fn sort_transparent(v: Variant) -> Shader {
     variant(v, SORT_TRANSPARENT_PARTS)
 }
@@ -4950,6 +5104,9 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("cull", cull(v)),
         ("finalize", finalize(v)),
         ("expand", expand(v)),
+        ("transparent", transparent(v)),
+        ("order_transparent", order_transparent(v)),
+        ("sort_transparent", sort_transparent(v)),
         ("hzb_from_depth", hzb_from_depth(v)),
         ("hzb_from_mip", hzb_from_mip(v)),
         ("raster", raster(v)),
@@ -5295,7 +5452,7 @@ mod tests {
 
     #[test]
     fn the_transparent_slicing_matches_the_shader() {
-        // The gather shader indexes its own slices, and the renderer sizes the buffers from these
+        // The shaders index the list and the slices, and the renderer sizes the buffers from these
         // numbers. Changing one side alone indexes past the buffer, which does not fail loudly: the
         // forward pass simply draws nothing. So the two are held together here.
         let declared = |name: &str| -> u32 {
@@ -5316,10 +5473,28 @@ mod tests {
             "the shader's slice count and the buffer's agree"
         );
         assert_eq!(
-            declared("TRANSPARENT_CAPACITY"),
-            crate::gpu::TRANSPARENT_CAPACITY,
-            "the shader's slice capacity and the buffer's agree"
+            declared("TRANSPARENT_TOTAL"),
+            crate::gpu::TRANSPARENT_TOTAL,
+            "the shader's total and the buffer's agree"
         );
+        assert_eq!(
+            declared("LIST_ENTRIES"),
+            crate::gpu::TRANSPARENT_LIST_HEADER,
+            "the list's regions start after the header the buffer has room for"
+        );
+        assert_eq!(
+            declared("SLICE_COUNTS"),
+            crate::gpu::TRANSPARENT_SLICE_HEADER,
+            "the slices' words start after the draw the buffer has room for"
+        );
+        // The pass that gives the slices their room runs 128 threads over them, and a key's low
+        // eight bits are its place inside a slice.
+        assert_eq!(declared("TRANSPARENT_BUCKETS"), 1 << 16);
+        // One slice alone may cost the whole budget and no more: the cost of a larger one is
+        // taken as that of one triangle more, which has to be past the budget.
+        let budget = u64::from(declared("TRANSPARENT_SORT_BUDGET"));
+        assert_eq!(budget, 16384 * 16384);
+        assert!(ORDER_TRANSPARENT.contains("min(n, 16385u)"));
         // The cull writes the blended clusters after the visible ones, in room the renderer adds
         // to that buffer.
         assert!(

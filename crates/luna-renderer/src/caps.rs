@@ -67,8 +67,10 @@ pub(crate) fn register(
                  `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
                  closer geometry; `backfacing_clusters` were in the LOD cut and the frustum but \
                  faced away from the eye; `dropped_*` exceeded the per-frame budgets, and \
-                 `dropped_transparent_triangles` were not blended because their depth slice was \
-                 full. `blended_clusters` of the `visible_clusters` are drawn with a blended \
+                 `dropped_transparent_triangles` were not blended: they were past the 262 144 \
+                 see-through triangles a view blends, or past the 2^28 comparisons a frame \
+                 spends putting those of one depth in order (16 384 triangles at one depth). \
+                 `blended_clusters` of the `visible_clusters` are drawn with a blended \
                  material: the forward pass draws them, and `visible_triangles` counts only the \
                  triangles of the others, which the visibility and shadow passes draw. \
                  `uploaded_instances` were written to the GPU this frame (only changed ones), \

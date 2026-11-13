@@ -1256,8 +1256,14 @@ struct Pipelines {
     finalize_second: Compute,
     expand_first: Compute,
     expand_second: Compute,
-    /// Puts the triangles of the clusters the cull listed as blended into depth slices.
+    /// Lists the triangles of the clusters the cull listed as blended, each with its depth.
     transparent_gather: Compute,
+    /// Count the gathered triangles by depth slice, give each slice its room, and move each
+    /// triangle into the room of its slice.
+    transparent_count: Compute,
+    transparent_sum: Compute,
+    transparent_place: Compute,
+    transparent_scatter: Compute,
     hzb_from_depth: Compute,
     sky_prefilter: Compute,
     hzb_from_mip: Compute,
@@ -1928,12 +1934,42 @@ impl Pipelines {
             scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
             scene_shadow_c3: shadow(device, "shadow_c3_vs")?,
             scene_shadow_spot: shadow(device, "shadow_spot_vs")?,
+            // The list and the slices; the pass that gives the slices their room also counts what
+            // it drops.
+            transparent_count: compute(
+                device,
+                v,
+                shaders::order_transparent,
+                "transparent_count",
+                &[WRITE, WRITE],
+            )?,
+            transparent_sum: compute(
+                device,
+                v,
+                shaders::order_transparent,
+                "transparent_sum",
+                &[WRITE, WRITE],
+            )?,
+            transparent_place: compute(
+                device,
+                v,
+                shaders::order_transparent,
+                "transparent_place",
+                &[WRITE, WRITE, WRITE],
+            )?,
+            transparent_scatter: compute(
+                device,
+                v,
+                shaders::order_transparent,
+                "transparent_scatter",
+                &[WRITE, WRITE],
+            )?,
             sort_transparent: compute(
                 device,
                 v,
                 shaders::sort_transparent,
-                "sort_slice",
-                &[WRITE, READ, READ, WRITE],
+                "transparent_sort",
+                &[WRITE, READ, READ],
             )?,
             resolve: compute(
                 device,
@@ -2712,14 +2748,17 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-/// Depth slices the transparent triangles are sorted into. The gather shader declares the same
-/// number; `the_transparent_slicing_matches_the_shader` holds them together.
-pub(crate) const TRANSPARENT_BUCKETS: u32 = 256;
-/// Triangles per depth slice.
-pub(crate) const TRANSPARENT_CAPACITY: u32 = 1024;
+/// Depth slices the transparent triangles are sorted into. The shaders declare the same numbers;
+/// `the_transparent_slicing_matches_the_shader` holds them together.
+pub(crate) const TRANSPARENT_BUCKETS: u32 = 65536;
+/// Transparent triangles a view blends: one budget, shared by every depth.
+pub(crate) const TRANSPARENT_TOTAL: u32 = 262144;
+/// Words before the first region of the transparent list, and before the first slice's words.
+pub(crate) const TRANSPARENT_LIST_HEADER: u32 = 16;
+pub(crate) const TRANSPARENT_SLICE_HEADER: u32 = 260;
 /// Blended clusters a view lists for the gather, after its visible clusters; the shaders declare
-/// the same number.
-pub(crate) const BLENDED_CLUSTERS: u32 = 65535;
+/// the same number. A cluster holds at least one triangle, so this many is all a view can blend.
+pub(crate) const BLENDED_CLUSTERS: u32 = TRANSPARENT_TOTAL;
 
 /// The first spot light's shadow map: square, and fine enough to see the edge of what it lights.
 const SPOT_SHADOW_SIZE: u32 = 1024;
@@ -5341,27 +5380,35 @@ impl Gpu {
                 usage: BufferUsage::STORAGE,
             },
         );
-        // The transparent triangles, in TRANSPARENT_BUCKETS depth slices of TRANSPARENT_CAPACITY.
-        // Both numbers also live in the gather shader, which sizes its own indexing by them; a test
-        // holds the two in step, because changing one and not the other writes past these buffers
-        // and the forward pass then silently draws nothing.
-        let buckets = u64::from(TRANSPARENT_BUCKETS);
+        // The transparent triangles: a header, then four regions of TRANSPARENT_TOTAL words -- the
+        // entries as gathered (in the end, in the order they are drawn), their depths (then keys),
+        // the entries moved to their slices, and those entries' keys. The shaders index by the
+        // same numbers; a test holds the two in step, because changing one and not the other
+        // writes past these buffers and the forward pass then silently draws nothing.
         let transparent = g.create_buffer(
             "transparent",
-            // Three times the entries: the second region holds each entry's depth, so a slice can
-            // be put in order without a binding the gather's stage does not have, and the third
-            // the entries in order, which is the one the forward pass draws from.
             BufferDesc {
-                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY),
-                usage: BufferUsage::STORAGE,
+                size: 4 * u64::from(TRANSPARENT_LIST_HEADER + 4 * TRANSPARENT_TOTAL),
+                usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
             },
         );
-        // A draw's arguments per slice, then how many triangles each slice holds. One buffer, because
-        // the gather stage has an eight-binding budget and needs the slot.
+        // The dispatches of the passes that put the list in order, which the gather writes. Apart
+        // from the list, because a pass cannot bind the buffer its dispatch is read from.
         let transparent_args = g.create_buffer(
             "transparent_args",
             BufferDesc {
-                size: 20 * buckets,
+                size: 32,
+                usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
+            },
+        );
+        // The forward pass's draw and the sums of the pass that gives the slices their room,
+        // then three words a slice: its count, where its room starts and how many it keeps. The
+        // draw and the counts start every frame at zero.
+        let slices_cleared = 4 * u64::from(TRANSPARENT_SLICE_HEADER + TRANSPARENT_BUCKETS);
+        let transparent_slices = g.create_buffer(
+            "transparent_slices",
+            BufferDesc {
+                size: 4 * u64::from(TRANSPARENT_SLICE_HEADER + 3 * TRANSPARENT_BUCKETS),
                 usage: BufferUsage::STORAGE | BufferUsage::INDIRECT | BufferUsage::COPY_DST,
             },
         );
@@ -5412,21 +5459,12 @@ impl Gpu {
         g.add_pass("clear", PassKind::Transfer)
             .buffer(counters, Access::CopyDst)
             .buffer(measured, Access::CopyDst)
-            .buffer(transparent_args, Access::CopyDst)
             .record(move |ctx| {
                 let buffer = ctx.buffer(counters);
                 ctx.push(Command::ClearBuffer {
                     buffer,
                     offset: 0,
                     size: 128,
-                });
-                // The slices start empty every frame: the four arguments of each draw and, after
-                // them, how many triangles each slice holds.
-                let args = ctx.buffer(transparent_args);
-                ctx.push(Command::ClearBuffer {
-                    buffer: args,
-                    offset: 0,
-                    size: 20 * buckets,
                 });
                 let measured = ctx.buffer(measured);
                 ctx.push(Command::ClearBuffer {
@@ -6274,10 +6312,39 @@ impl Gpu {
                 && self.instances.uses_material(index as u32)
         });
         if any_transparent {
-            // Gather the transparent triangles into their depth slices, once both culling passes
-            // have listed the blended clusters after the visible ones: a workgroup per listed
-            // cluster, each triangle sliced by its own depth. The last finalize pass sized the
-            // dispatch.
+            // The list, the slices' counts and the dispatch start empty, and the list's header
+            // takes how many blended clusters the cull listed, now that both culling passes have
+            // run: the gather's dispatch is a grid, which can be longer than that list.
+            g.add_pass("transparent_clear", PassKind::Transfer)
+                .buffer(counters, Access::CopySrc)
+                .buffer(transparent, Access::CopyDst)
+                .buffer(transparent_args, Access::CopyDst)
+                .buffer(transparent_slices, Access::CopyDst)
+                .record(move |ctx| {
+                    let list = ctx.buffer(transparent);
+                    for (buffer, size) in [
+                        (list, 4 * u64::from(TRANSPARENT_LIST_HEADER)),
+                        (ctx.buffer(transparent_args), 32),
+                        (ctx.buffer(transparent_slices), slices_cleared),
+                    ] {
+                        ctx.push(Command::ClearBuffer {
+                            buffer,
+                            offset: 0,
+                            size,
+                        });
+                    }
+                    // Word 23 of the counters to word 2 of the header.
+                    ctx.push(Command::CopyBufferToBuffer {
+                        src: ctx.buffer(counters),
+                        src_offset: 92,
+                        dst: list,
+                        dst_offset: 8,
+                        size: 4,
+                    });
+                    Ok(())
+                });
+            // Gather the transparent triangles, each with its depth: a workgroup per listed
+            // cluster. The last finalize pass sized the dispatch.
             g.add_pass("transparent_gather", PassKind::Compute)
                 .buffer(args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(CS))
@@ -6314,27 +6381,54 @@ impl Gpu {
                         Ok(())
                     }
                 });
-            // The slices hold their entries in the order the atomics landed, so put each one in
-            // depth order before anything blends it: one workgroup per slice. Equal depths are
-            // ordered by what `visible` says each entry is, and the counters take what a full
-            // slice dropped.
+            // Put the list in the order it is drawn: count the triangles by depth slice, give
+            // each slice the room it counted (two passes of one workgroup), move each triangle
+            // into its slice's room, and put each slice in order -- equal depths by what `visible`
+            // says each entry is. The gather wrote the dispatches of all five, so a frame that
+            // gathered nothing dispatches no workgroup.
+            let order = |g: &mut RenderGraph<'static>,
+                         name: &'static str,
+                         pipeline: Compute,
+                         offset: u64,
+                         counted: bool| {
+                let mut ids = vec![transparent, transparent_slices];
+                // The pass that settles what each slice keeps counts what it drops.
+                ids.extend(counted.then_some(counters));
+                let mut pass = g
+                    .add_pass(name, PassKind::Compute)
+                    .buffer(transparent_args, Access::IndirectArgs);
+                for &id in &ids {
+                    pass = pass.buffer(id, Access::StorageWrite(CS));
+                }
+                pass.record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &ids);
+                        let buffer = ctx.buffer(transparent_args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::DispatchIndirect { buffer, offset });
+                        Ok(())
+                    }
+                });
+            };
+            order(g, "transparent_count", p.transparent_count, 0, false);
+            order(g, "transparent_sum", p.transparent_sum, 16, false);
+            order(g, "transparent_place", p.transparent_place, 16, true);
+            order(g, "transparent_scatter", p.transparent_scatter, 0, false);
             g.add_pass("transparent_sort", PassKind::Compute)
+                .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(transparent, Access::StorageWrite(CS))
-                .buffer(transparent_args, Access::StorageRead(CS))
+                .buffer(transparent_slices, Access::StorageRead(CS))
                 .buffer(visible, Access::StorageRead(CS))
-                .buffer(counters, Access::StorageWrite(CS))
                 .record({
                     let binder = binder.clone();
                     move |ctx| {
-                        let ids = [transparent, transparent_args, visible, counters];
-                        let res = buffers(ctx, &ids);
+                        let res = buffers(ctx, &[transparent, transparent_slices, visible]);
+                        let buffer = ctx.buffer(transparent_args);
                         ctx.push(Command::SetComputePipeline(p.sort_transparent.1));
                         binder.bind(ctx, p.sort_transparent.0, &res)?;
-                        ctx.push(Command::Dispatch {
-                            x: TRANSPARENT_BUCKETS,
-                            y: 1,
-                            z: 1,
-                        });
+                        ctx.push(Command::DispatchIndirect { buffer, offset: 0 });
                         Ok(())
                     }
                 });
@@ -6419,7 +6513,7 @@ impl Gpu {
                 p.forward_all
             };
             g.add_pass("forward", PassKind::Render)
-                .buffer(transparent_args, Access::IndirectArgs)
+                .buffer(transparent_slices, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
                 .buffer(transparent, Access::StorageRead(VS))
                 .buffer(visible, Access::StorageRead(VS))
@@ -6467,16 +6561,14 @@ impl Gpu {
                         }
                         ctx.push(Command::SetRenderPipeline(forward.1));
                         binder.bind(ctx, forward.0, &res)?;
-                        // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
-                        // far ones down first, so the near ones blend over them.
-                        let buffer = ctx.buffer(transparent_args);
-                        for bucket in 0..buckets {
-                            ctx.push(Command::DrawIndirect {
-                                buffer,
-                                offset: 16 * bucket,
-                                count: 1,
-                            });
-                        }
+                        // One draw of the whole list, which is in order farthest first: a draw
+                        // rasterises its triangles in the order they are listed, so the far ones
+                        // are laid down first and the near ones blend over them.
+                        ctx.push(Command::DrawIndirect {
+                            buffer: ctx.buffer(transparent_slices),
+                            offset: 0,
+                            count: 1,
+                        });
                         Ok(())
                     }
                 });
