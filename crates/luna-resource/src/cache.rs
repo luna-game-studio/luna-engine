@@ -267,8 +267,10 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
         .then_some(r.index)
     }
 
-    /// Drops one reference to `r`. Returns whether an entry was pinned.
-    pub fn release(&mut self, r: ResourceRef) -> bool {
+    /// Drops one reference to `r`. Returns whether an entry was pinned. The last reference
+    /// going marks the entry used at `now`: its idle time and its place in the LRU order run
+    /// from the end of its use, not from the start.
+    pub fn release(&mut self, r: ResourceRef, now: u64) -> bool {
         let Some(entry) = self.entry_mut(r) else {
             return false;
         };
@@ -277,6 +279,7 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
         }
         entry.refs -= 1;
         if entry.refs == 0 {
+            entry.last_used = now;
             self.pinned -= 1;
         }
         true
@@ -394,10 +397,11 @@ impl<K: Copy + Eq + Hash, V> ResourceCache<K, V> {
     }
 
     /// Whether the cache's interval since the last sweep has passed, so an owner can do its own
-    /// bookkeeping before sweeping, or not at all.
+    /// bookkeeping before sweeping, or not at all. A `now` before the last sweep is due too: that
+    /// sweep was timed on another clock, and waiting for this one to catch up could take forever.
     pub fn sweep_due(&self, now: u64) -> bool {
         self.swept
-            .is_none_or(|last| now.saturating_sub(last) >= self.sweep_interval())
+            .is_none_or(|last| now < last || now - last >= self.sweep_interval())
     }
 
     /// Sweeps when [`ResourceCache::sweep_due`] says so. `None` says the cache was swept too

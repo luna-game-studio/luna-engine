@@ -81,14 +81,43 @@ fn releasing_the_last_reference_lets_the_entry_go() {
     assert_eq!(c.acquire(r, 0), Some(&"a".to_string()));
     // Two references on one entry: the entry is pinned once.
     assert_eq!(c.stats().pinned, 1);
-    assert!(c.release(r));
+    assert!(c.release(r, 0));
     assert_eq!(c.stats().pinned, 1);
-    assert!(c.release(r2));
+    assert!(c.release(r2, 0));
     assert_eq!(c.stats().pinned, 0);
-    assert!(!c.release(r));
+    assert!(!c.release(r, 0));
     let evicted = c.sweep(0);
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].reason, EvictReason::Budget);
+}
+
+#[test]
+fn idle_time_runs_from_the_release_of_the_last_reference() {
+    let mut c = cache(0, 500);
+    let r = c.insert(1, "a".into(), 10, 0);
+    c.acquire(r, 0);
+    c.acquire(r, 0);
+    // Still held once: letting one reference go is not the end of its use.
+    assert!(c.release(r, 5_000));
+    assert!(c.release(r, 10_000));
+    assert!(c.sweep(10_499).is_empty(), "idle for 499 ms only");
+    let evicted = c.sweep(10_500);
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].reason, EvictReason::Idle);
+}
+
+#[test]
+fn the_budget_takes_the_entry_released_longest_ago() {
+    let mut c = cache(15, 0);
+    let a = c.insert(1, "a".into(), 10, 0);
+    let b = c.insert(2, "b".into(), 10, 0);
+    c.acquire(a, 0);
+    c.acquire(b, 0);
+    c.release(b, 100);
+    c.release(a, 200);
+    let evicted = c.sweep(300);
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].key, 2, "`b` was let go first");
 }
 
 #[test]
@@ -123,7 +152,7 @@ fn a_stale_reference_does_not_reach_a_reused_slot() {
     assert_eq!(c.get(old), None);
     assert_eq!(c.get(reused), Some(&"b".to_string()));
     assert!(!c.touch(old, 2));
-    assert!(!c.release(old));
+    assert!(!c.release(old, 0));
     assert_eq!(c.acquire(old, 3), None);
 }
 
@@ -291,7 +320,7 @@ fn evicting_one_of_two_entries_leaves_the_pins_of_the_other() {
     assert_eq!(c.get(a), None);
     assert_eq!(c.get(b), Some(&"b".to_string()));
     assert_eq!(c.stats().pinned, 1);
-    assert!(c.release(b));
+    assert!(c.release(b, 2));
     assert_eq!(c.stats().pinned, 0);
 }
 
@@ -358,4 +387,17 @@ fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
     c.sweep_where(500, keep_all);
     assert!(!c.sweep_due(999), "a filtered sweep counts too");
     assert!(c.sweep_due(1_000));
+}
+
+#[test]
+fn a_sweep_is_due_when_the_clock_reads_earlier_than_the_last_sweep() {
+    let mut c = cache(0, 1_000);
+    c.sweep(1_000_000);
+    assert!(
+        c.sweep_due(10),
+        "a time before the last sweep is another clock, not a short wait"
+    );
+    c.sweep(10);
+    assert!(!c.sweep_due(20));
+    assert!(c.sweep_due(510));
 }

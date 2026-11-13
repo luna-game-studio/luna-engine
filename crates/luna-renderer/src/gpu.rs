@@ -3219,7 +3219,8 @@ impl Gpu {
         ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         let slot = self.texture_slots.insert(e);
-        let now = self.now_ms();
+        // The clock the RAM cache is swept on, so both caches agree on what is idle.
+        let now = luna_resource::now_ms();
         let mut ram_ref = luna_resource::ResourceRef::NONE;
         let mut flat: Option<Vec<u8>> = None;
         if let Some(store) = ram {
@@ -3347,7 +3348,7 @@ impl Gpu {
         if !r.is_none()
             && let Some(store) = ram
         {
-            store.lock().unwrap().release(r);
+            store.lock().unwrap().release(r, luna_resource::now_ms());
         }
     }
 
@@ -3387,16 +3388,13 @@ impl Gpu {
         Ok(uploaded)
     }
 
-    fn now_ms(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
-    }
-
     /// Once per idle interval, pins the textures live materials name, releases the rest, and
     /// evicts unpinned textures by the resource policy. Textures no material ever named (UI
     /// images and render targets) stay out of the policy. Returns whether a texture was freed,
     /// which makes material rows and the portable array stale.
     fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
-        let now = self.now_ms();
+        // The clock the RAM cache is swept on, so both caches agree on what is idle.
+        let now = luna_resource::now_ms();
         let policy = luna_resource::settings(registry);
         if !self.textures.sweep_due(now) {
             return Ok(false);
@@ -3409,7 +3407,7 @@ impl Gpu {
             .map(|(e, r)| (*e, *r))
             .collect();
         for (e, r) in unused {
-            self.textures.release(r);
+            self.textures.release(r, now);
             self.texture_refs.remove(&e);
         }
         for &e in &used {

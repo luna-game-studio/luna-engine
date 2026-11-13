@@ -72,12 +72,15 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
     assert_eq!(s["texture_evicted"], 0, "{s}");
     assert!(s["texture_bytes"].as_u64().unwrap() > 0);
 
-    // Nothing names it any more: the idle sweep evicts it.
+    // Nothing names it any more: the sweep that notices lets it go, and its idle time runs
+    // from then, so the sweep after that evicts it.
     app.registry
         .get_mut::<Material>(mat)
         .unwrap()
         .base_color_tex = None;
     app.update();
+    settle(&mut app);
+    assert_eq!(stats(&mut app)["texture_evicted"], 0);
     settle(&mut app);
     let s = stats(&mut app);
     assert_eq!(s["texture_evicted"], 1, "{s}");
@@ -153,6 +156,52 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
     assert!(s["texture_bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
     assert_eq!(s["texture_over_budget"], false, "{s}");
     assert_eq!(s["textures"], 3, "{s}");
+}
+
+#[test]
+fn the_budget_evicts_the_texture_let_go_longest_ago() {
+    let mut app = app();
+    // No idle eviction and no budget yet: nothing is evicted while the materials go.
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    {
+        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
+        settings.idle_ms = 0;
+        settings.vram_budget_mb = 0;
+    }
+    let mut textures = Vec::new();
+    let mut materials = Vec::new();
+    for _ in 0..4 {
+        let tex = texture(&mut app, 256, 256);
+        textures.push(tex);
+        materials.push(material(&mut app, Some(tex)));
+    }
+    let sweep = |app: &mut App| {
+        std::thread::sleep(Duration::from_millis(1_050));
+        app.update();
+    };
+    app.update();
+    sweep(&mut app);
+    // The second texture is let go first, the first one a sweep later.
+    app.registry.despawn(materials[1]);
+    sweep(&mut app);
+    app.registry.despawn(materials[0]);
+    sweep(&mut app);
+    assert_eq!(stats(&mut app)["texture_evicted"], 0);
+
+    // 1 MiB holds three of the four chains: one of the two unpinned textures has to go.
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .vram_budget_mb = 1;
+    sweep(&mut app);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+
+    // It was the second: naming the first again uploads nothing.
+    material(&mut app, Some(textures[0]));
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 4);
 }
 
 #[test]

@@ -8,10 +8,9 @@ use luna_app::{
     ModuleManifest,
 };
 use luna_ecs::{Registry, Stage};
-use luna_platform::Instant;
 use serde_json::json;
 
-use crate::contract::{CACHES, RESOURCE, RamCache, ResourceSettings, ram_stats, settings};
+use crate::contract::{CACHES, RESOURCE, RamCache, ResourceSettings, now_ms, ram_stats, settings};
 
 fn stats(app: &App) -> Result<serde_json::Value, CapError> {
     let settings = settings(&app.registry);
@@ -35,11 +34,9 @@ fn stats(app: &App) -> Result<serde_json::Value, CapError> {
     }))
 }
 
-/// What the module remembers across a Registry: its RAM cache and the clock its sweep measures
-/// from.
+/// What the module remembers across a Registry: its RAM cache.
 pub struct ResourceModule {
     cache: Arc<Mutex<RamCache>>,
-    started: Instant,
 }
 
 impl Default for ResourceModule {
@@ -50,7 +47,6 @@ impl Default for ResourceModule {
                 settings.ram_budget_bytes(),
                 u64::from(settings.idle_ms),
             ))),
-            started: Instant::now(),
         }
     }
 }
@@ -98,10 +94,9 @@ impl Module for ResourceModule {
         }
         CACHES.set(registry, &self.cache);
         let cache = self.cache.clone();
-        let started = self.started;
         ctx.add_system(Stage::Last, "luna.resource.sweep", move |registry| {
             let settings = settings(registry);
-            let now = started.elapsed().as_millis() as u64;
+            let now = now_ms();
             let mut cache = cache.lock().unwrap();
             cache.set_policy(settings.ram_budget_bytes(), u64::from(settings.idle_ms));
             let Some(evicted) = cache.sweep_when_due(now) else {

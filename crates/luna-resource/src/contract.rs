@@ -7,9 +7,10 @@
 //! entries. The renderer owns its VRAM cache because only it can free GPU objects, and reads the
 //! same settings.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_ecs::{Registry, component};
+use luna_platform::Instant;
 
 pub use crate::cache::CacheStats;
 use crate::cache::ResourceCache;
@@ -78,6 +79,14 @@ pub fn settings(registry: &Registry) -> ResourceSettings {
         .unwrap_or_default()
 }
 
+/// Milliseconds on the clock of the engine's resource caches. Whoever stamps an entry and
+/// whoever sweeps it read this one clock, so they agree on how long the entry has been idle
+/// whenever each of them started.
+pub fn now_ms() -> u64 {
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    STARTED.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// The RAM cache's statistics for `registry`, zeroed when the module is not loaded.
 pub fn ram_stats(registry: &Registry) -> CacheStats {
     ram(registry)
@@ -87,8 +96,9 @@ pub fn ram_stats(registry: &Registry) -> CacheStats {
 
 /// Evicts from the module's RAM cache by its policy, now: the caller decides when. The module's
 /// own sweep system asks the cache whether its interval has passed; a consumer that wants the
-/// bytes back sooner sweeps here. Owners of evicted bytes free them; the module's entries are
-/// plain bytes, so it only reports them. Never evicts a pinned entry.
+/// bytes back sooner sweeps here, with `now_ms` read from [`now_ms`]. Owners of evicted bytes
+/// free them; the module's entries are plain bytes, so it only reports them. Never evicts a
+/// pinned entry.
 pub fn sweep(registry: &Registry, now_ms: u64) -> u64 {
     let Some(cache) = ram(registry) else {
         return 0;
