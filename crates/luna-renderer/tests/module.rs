@@ -786,6 +786,21 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
 }
 
 #[test]
+fn dynamic_meshes_write_their_own_motion_right_after_the_motion_pass() {
+    let mut app = scene();
+    post_fx(&mut app).motion_vectors = 1;
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.contains(&"velocity".to_owned()), "{passes:?}");
+    assert!(!passes.contains(&"dynamic_motion".to_owned()), "{passes:?}");
+    dynamic_mesh(&mut app, 1);
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("dynamic_motion"), at("velocity") + 1, "{passes:?}");
+}
+
+#[test]
 fn a_dynamic_mesh_with_an_index_past_its_vertices_is_not_drawn() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();

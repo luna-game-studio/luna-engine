@@ -7458,6 +7458,67 @@ fn a_still_dynamic_mesh_has_no_velocity_while_an_instance_beside_it_moves() {
     }
 }
 
+/// `dynamic_sphere`'s vertices moved by `offset`.
+fn dynamic_sphere_at(offset: Vec3) -> Dynamic {
+    let ((mut vertices, indices), _) = dynamic_sphere();
+    for v in &mut vertices {
+        v.position = (Vec3::from(v.position) + offset).to_array();
+    }
+    (vertices, indices)
+}
+
+#[test]
+fn a_dynamic_mesh_that_moves_writes_its_own_motion_and_one_that_stops_writes_none() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let (_, material) = dynamic_sphere();
+        let material = Some(app.registry.spawn((material,)));
+        let ball = app.registry.spawn((DynamicMesh { material },));
+        let (vertices, indices) = dynamic_sphere_at(Vec3::ZERO);
+        set_dynamic_mesh(&mut app.registry, ball, &vertices, &indices);
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        set_fx(&mut app, |fx| fx.motion_vectors = 1);
+        set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+        let (cx, cy) = (SIZE / 2, SIZE / 2);
+        app.update();
+        app.update();
+        let still = frame(&mut app).pixel(cx, cy);
+        // The owner writes the ball half a metre to the left: it went left on screen.
+        let (vertices, indices) = dynamic_sphere_at(Vec3::new(-0.5, 0.0, 0.0));
+        set_dynamic_mesh(&mut app.registry, ball, &vertices, &indices);
+        app.update();
+        let moving = frame(&mut app).pixel(cx, cy);
+        // Then writes it where it is again: it stopped.
+        set_dynamic_mesh(&mut app.registry, ball, &vertices, &indices);
+        app.update();
+        let stopped = frame(&mut app).pixel(cx, cy);
+        println!("{backend:?}: still {still:?}, moving {moving:?}, stopped {stopped:?}");
+        assert!(
+            still[0].abs_diff(188) < 6,
+            "{backend:?}: a still dynamic ball reprojects onto itself, {still:?}"
+        );
+        assert!(
+            moving[0] < 176 && moving[1].abs_diff(188) < 12,
+            "{backend:?}: the dynamic ball went left, so its x velocity is negative, {moving:?}"
+        );
+        assert!(
+            stopped[0].abs_diff(188) < 6,
+            "{backend:?}: a dynamic ball that stopped has no velocity, {stopped:?}"
+        );
+    }
+}
+
 #[test]
 fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
     let _gpu = one_at_a_time();
@@ -8154,25 +8215,48 @@ fn a_grating_finer_than_the_frame_shows_once_the_temporal_resolve_has_scaled_the
 /// How many pixels of a `dark_ball` frame, drawn at `render_scale` and resolved over time, still
 /// show the ball where it has been once it has crossed the frame at ten pixels a frame.
 fn trail_behind_a_crossing_ball(backend: Backend, render_scale: f32) -> Option<usize> {
+    Some(trail_behind_a_crossing(backend, render_scale, false)?.0)
+}
+
+/// `trail_behind_a_crossing_ball`, with the ball an instance or, when `dynamic`, a dynamic mesh its
+/// owner writes where the ball is each frame; then how many pixels of the last frame lie between
+/// the ball's tone and the sky's, which the resolve puts along the ball's outline.
+fn trail_behind_a_crossing(
+    backend: Backend,
+    render_scale: f32,
+    dynamic: bool,
+) -> Option<(usize, u32)> {
     const STEP: f32 = 0.17;
     let mut app = dark_ball(backend, 2)?;
     set(&mut app, |s| s.render_scale = render_scale);
-    let ball = {
+    let (ball, material) = {
         let mut instances = vec![];
         app.registry
             .query::<(luna_ecs::Entity, &MeshInstance)>()
-            .for_each(&mut app.registry, |(e, _)| instances.push(e));
+            .for_each(&mut app.registry, |(e, m)| instances.push((e, m.material)));
         instances[0]
     };
+    let soft = app.registry.spawn((DynamicMesh { material },));
+    let place = |app: &mut App, x: f32| match dynamic {
+        false => app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0],
+        true => {
+            let (vertices, indices) = dynamic_sphere_at(Vec3::new(x, 0.0, 0.0));
+            set_dynamic_mesh(&mut app.registry, soft, &vertices, &indices);
+        }
+    };
+    if dynamic {
+        // The instance goes far out of view; the dynamic ball takes its place.
+        app.registry.get_mut::<Transform>(ball).unwrap().translation = [100.0, 0.0, 0.0];
+    }
     let mut x = 0.9;
-    app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+    place(&mut app, x);
     // The history holds the ball where it starts before it sets off.
     for _ in 0..8 {
         app.update();
     }
     for _ in 0..10 {
         x -= STEP;
-        app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+        place(&mut app, x);
         app.update();
     }
     let image = frame(&mut app);
@@ -8185,7 +8269,7 @@ fn trail_behind_a_crossing_ball(backend: Backend, render_scale: f32) -> Option<u
         .filter(|&(px, py)| (px as f32 - middle).hypot(py as f32 - half) > 68.0)
         .filter(|&(px, py)| luminance(image.pixel(px, py)).abs_diff(sky) > 40)
         .count();
-    Some(trail)
+    Some((trail, in_between(&image)))
 }
 
 #[test]
@@ -8205,6 +8289,38 @@ fn a_ball_crossing_a_frame_scaled_up_by_the_temporal_resolve_leaves_no_longer_a_
             half <= full,
             "{backend:?}: the scaled-up frame leaves {half} pixels of the ball behind, {full} at \
              full size"
+        );
+    }
+}
+
+#[test]
+fn a_dynamic_ball_crossing_the_frame_leaves_no_trail_and_stays_as_smooth_as_an_instance() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(instance), Some(dynamic)) = (
+            trail_behind_a_crossing(backend, 1.0, false),
+            trail_behind_a_crossing(backend, 1.0, true),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: trail and smoothed outline pixels {instance:?} behind an instance, \
+             {dynamic:?} behind a dynamic ball"
+        );
+        assert!(
+            dynamic.0 <= instance.0 + 20,
+            "{backend:?}: the dynamic ball leaves {} pixels behind, the instance {}",
+            dynamic.0,
+            instance.0
+        );
+        // The history follows the ball only where the motion says it went: taken for still, the
+        // dynamic ball's history is clamped away along its outline, which comes out with a fifth
+        // fewer smoothed pixels than the instance's.
+        assert!(
+            dynamic.1 * 10 >= instance.1 * 9,
+            "{backend:?}: the dynamic ball's outline keeps {} smoothed pixels, the instance's {}",
+            dynamic.1,
+            instance.1
         );
     }
 }

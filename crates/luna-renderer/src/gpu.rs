@@ -19,7 +19,7 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 use crate::assets::{EntitySlots, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
-use crate::dynamic_meshes::{DynamicFrame, DynamicGpu, DynamicMesh, Packed};
+use crate::dynamic_meshes::{DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, Packed};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::post_fx::PostFxVolumes;
@@ -5495,7 +5495,12 @@ impl Gpu {
                 let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
                 Some(gpu.prepare(&mut self.device, packed, |e| material(e).unwrap_or(0))?)
             }
-            true => None,
+            true => {
+                if let Some(gpu) = &mut self.dynamic {
+                    gpu.forget();
+                }
+                None
+            }
         };
         let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
         let lists = draw_lists(registry);
@@ -5965,6 +5970,10 @@ impl Gpu {
             let sampled = &sampled_targets;
             self.view_passes(&mut g, &scene, plan, &mut imports, sampled, extras, &none);
         }
+        let dynamic = dynamic.map(|d| {
+            let buffers = d.import(&mut g);
+            (d, buffers)
+        });
         let extras = (surface, debug, strands, dynamic, ui);
         let sampled = &sampled_targets;
         self.view_passes(&mut g, &scene, main, &mut imports, sampled, extras, slots);
@@ -6544,9 +6553,9 @@ impl Gpu {
                 }
             });
 
-        if let Some(dynamic) = dynamic {
+        if let Some((dynamic, buffers)) = &dynamic {
             let gbuffer = [albedo, normal, emissive];
-            dynamic.add_pass(g, binder, view, materials, gbuffer, vis, depth);
+            dynamic.add_pass(g, binder, view, materials, *buffers, gbuffer, vis, depth);
         }
         let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
@@ -6560,7 +6569,7 @@ impl Gpu {
                     TextureFormat::Rg32Float,
                     f.width,
                     f.height,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED | TextureUsage::RENDER_TARGET,
                 ),
             );
             g.add_pass("velocity", PassKind::Compute)
@@ -6592,6 +6601,10 @@ impl Gpu {
                         Ok(())
                     }
                 });
+            // A dynamic mesh moves by its own vertices, which only its own draw knows.
+            if let Some((dynamic, buffers)) = &dynamic {
+                dynamic.add_motion_pass(g, binder, (view, materials), *buffers, map, depth);
+            }
             velocity = Some(map);
         }
         // The tonemap's debug branch reads it; a frame without one binds a 1 x 1 placeholder so the
@@ -7943,7 +7956,7 @@ type Extras = (
     Option<(SurfaceFrame, Render)>,
     Option<DebugFrame>,
     Option<StrandFrame>,
-    Option<DynamicFrame>,
+    Option<(DynamicFrame, DynamicBuffers)>,
     Option<(UiFrame, UiImports)>,
 );
 

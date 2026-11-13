@@ -1360,8 +1360,8 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
     // a camera's turning moves across the frame and its travel does not.
     let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
     var world = vec4f(far.xyz / far.w - view.eye.xyz, 0.0);
-    // Where the point was a frame ago. A dynamic mesh is written in world space and keeps no
-    // previous pose, so only the camera's motion is known for it; its id names no instance.
+    // Where the point was a frame ago. A dynamic mesh's id names no instance: the camera's motion
+    // is written for it here, and the pass after this one writes its own over it.
     var before = world;
     if z > 0.0 {
         let h = view.world_from_clip * vec4f(ndc, z, 1.0);
@@ -4853,12 +4853,23 @@ const DYNAMIC_MESHES: &str = r#"
 @group(0) @binding(2) var<storage, read> dynamic_vertices: array<f32>;
 // Three per triangle, into the vertices of every dynamic mesh.
 @group(0) @binding(3) var<storage, read> dynamic_indices: array<u32>;
+// The vertices of the frame before, packed as that frame packed them.
+@group(0) @binding(4) var<storage, read> dynamic_previous: array<f32>;
+// Two per draw: its material, then how far before its vertices it finds them in the frame before
+// (a signed count of vertices), or NO_PREVIOUS for a mesh that frame did not draw as it is.
+@group(0) @binding(5) var<storage, read> dynamic_draws: array<u32>;
+
+const NO_PREVIOUS: u32 = 0x80000000u;
 
 struct DynamicOut {
-    @builtin(position) position: vec4f,
+    // The motion pass draws the meshes again and keeps the fragments the depth already holds, so
+    // both passes have to put each one at the same depth.
+    @builtin(position) @invariant position: vec4f,
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) @interpolate(flat) material: u32,
+    // Where the point was a frame ago: where it is for a mesh with no frame before.
+    @location(3) before: vec3f,
 }
 
 struct GBuffer {
@@ -4868,13 +4879,35 @@ struct GBuffer {
     @location(3) vis: u32,
 }
 
-// The draw's first instance is its material.
+// The draw's first instance is its place in `dynamic_draws`.
 @vertex
-fn dynamic_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) material: u32) -> DynamicOut {
-    let v = 6u * dynamic_indices[index];
+fn dynamic_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) draw: u32) -> DynamicOut {
+    let vertex = dynamic_indices[index];
+    let v = 6u * vertex;
     let p = vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
     let n = vec3f(dynamic_vertices[v + 3u], dynamic_vertices[v + 4u], dynamic_vertices[v + 5u]);
-    return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material);
+    let back = dynamic_draws[2u * draw + 1u];
+    var before = p;
+    if back != NO_PREVIOUS {
+        let w = 6u * u32(i32(vertex) + bitcast<i32>(back));
+        before = vec3f(dynamic_previous[w], dynamic_previous[w + 1u], dynamic_previous[w + 2u]);
+    }
+    let material = dynamic_draws[2u * draw];
+    return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material, before);
+}
+
+// The mesh's own motion, written over what the motion pass wrote for its pixels, which is the
+// camera's alone: as that pass writes it, this frame's place less last frame's, without the
+// frames' jitter.
+@fragment
+fn dynamic_motion_fs(in: DynamicOut) -> @location(0) vec4f {
+    let now = view.clip_from_world * vec4f(in.world, 1.0);
+    let prev = view.prev_clip_from_world * vec4f(in.before, 1.0);
+    var v = vec2f(0.0);
+    if prev.w > 0.0 && now.w > 0.0 {
+        v = now.xy / now.w - prev.xy / prev.w - view.jitter.zw;
+    }
+    return vec4f(v, 0.0, 1.0);
 }
 
 @fragment
