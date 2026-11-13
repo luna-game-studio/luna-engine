@@ -2713,7 +2713,8 @@ fn cascade(
     })
 }
 
-/// One cascade's uniform lanes: strength, unused, one texel in meters, extra bias.
+/// One cascade's uniform lanes: strength, the share of its range that fades into the next
+/// cascade, one texel in meters, extra bias.
 fn shadow_params(
     cascades: Option<&Vec<crate::debug_draw::ShadowView>>,
     index: usize,

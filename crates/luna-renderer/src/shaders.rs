@@ -40,7 +40,8 @@ struct View {
     // visible triangle budget, nonzero when the HZB holds the previous frame's depth, node queue
     // capacity, mesh count
     budgets: vec4u,
-    // material count, nonzero when back-face culling is on, unused, unused
+    // material count, nonzero when back-face culling is on, the sky's switches (bit 0 the
+    // atmosphere, bit 1 the cloud layer), nonzero when the fog's glow is shadowed
     extra: vec4u,
     // clip space of the debug shadow map, seen from the first directional light (depth 0 to 1)
     shadow_from_world: mat4x4f,
@@ -48,9 +49,10 @@ struct View {
     shadow: vec4f,
     // the near cascade of the scene's directional shadow, seen from the sun (depth 0 nearest)
     scene_shadow_from_world: mat4x4f,
-    // scene shadow strength (0 turns it off), unused, texel in meters, extra bias in meters
+    // scene shadow strength (0 turns it off), the share of this cascade's range that fades into
+    // the next one, texel in meters, extra bias in meters
     scene_shadow: vec4f,
-    // the far cascade: the same four lanes, over the half of the range past `scene_shadow_split`
+    // the second cascade: the same four lanes
     scene_shadow_far_from_world: mat4x4f,
     scene_shadow_far: vec4f,
     // the third and fourth cascades, the same lanes again, each over a range twice as long
@@ -67,9 +69,9 @@ struct View {
     jitter: vec4f,
     // the first directional light: xyz the way it travels, w 1 when there is one
     sun_direction: vec4f,
-    // that light's colour, then the sky ambient the forward pass shades with
+    // that light's colour with its illuminance folded in, xyz, unused in w
     sun_colour: vec4f,
-    // the sky ambient tint the forward pass uses, xyz, unused in w
+    // the sky the forward pass lights with: xyz its colour, w its strength
     ambient: vec4f,
     // the first spot light's shadow, seen from that light
     spot_shadow_from_world: mat4x4f,
@@ -1695,9 +1697,9 @@ const SHADING: &str = r#"// The ground bounces only what it receives: a fraction
 // atmosphere is.
 const GROUND_BOUNCE: f32 = 0.35;
 
-// Indirect light: the share of the hemisphere a surface sees, lit by the sky above it and by the
-// bounced atmosphere below. Ambient occlusion multiplies this, and it is the body a prefiltered sky
-// or a screen-space bounce would replace.
+// Indirect light: the share of the hemisphere a surface sees, lit by the prefiltered sky's
+// irradiance above it and by the bounced atmosphere below. Ambient occlusion multiplies this, and
+// it is the body a screen-space bounce or a probe grid would replace.
 fn indirect(n: vec3f) -> vec3f {
     let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ground = post.fog_color.rgb * GROUND_BOUNCE;

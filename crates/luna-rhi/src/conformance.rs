@@ -1852,8 +1852,9 @@ pub fn copy_texture_to_texture_copies_a_region_into_an_array_layer(device: &mut 
     assert_eq!(pixel(device, out, 0, 0), [9; 4], "above the region");
 }
 
-/// A six-layer texture is a cubemap: it can be viewed as one, each face can be written on its own,
-/// and a cube view samples it. This is the whole path an environment probe or a sky needs.
+/// A six-layer texture is a cubemap: a cube view can be created over it, each face can be written
+/// on its own, and a face reads back through a 2D view of its layer. Sampling through the cube
+/// view is `cube_view_is_sampled_by_direction`.
 pub fn cube_texture_honours_a_cube_view(device: &mut Device) {
     const FACE: u32 = 4;
     let faces = 6u32;
@@ -1951,7 +1952,7 @@ pub fn cube_texture_honours_a_cube_view(device: &mut Device) {
         texels.iter().all(|&t| t == expected),
         "face 3: {texels:x?} against {expected:x}"
     );
-    // The cube view is a real one: it is usable as a binding.
+    // The cube view was created, which is all this check asks of it: nothing here binds it.
     let _ = cube;
 }
 
