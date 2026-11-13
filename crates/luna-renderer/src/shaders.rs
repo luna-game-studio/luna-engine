@@ -251,6 +251,25 @@ fn spot_cone(light: Light, to_light: vec3f) -> f32 {
     return smoothstep(outer, inner, cos_angle);
 }
 
+// A point or spot light as a point in the world sees it.
+struct Arriving {
+    // the unit direction from the point towards the light
+    towards: vec3f,
+    // what arrives there, before the surface's own response; zero where the light does not reach
+    radiance: vec3f,
+}
+
+// The one rule every pass shades a point or spot light by: its intensity over the square of the
+// distance, inside a window that takes it to nothing at its range, times a spot's cone.
+fn local_light(light: Light, position: vec3f) -> Arriving {
+    let to_light = light.position.xyz - position;
+    let d2 = max(dot(to_light, to_light), 1e-4);
+    let range = light.color.w;
+    let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+    let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
+    return Arriving(to_light / sqrt(d2), radiance);
+}
+
 struct CounterValues {
     // visible cluster slots taken, reserved triangles, kept triangles, dropped clusters and
     // triangles, clusters culled by occlusion
@@ -1376,27 +1395,23 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
         let through = max(dot(-n, to_sun), 0.0);
         color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, -n);
     }
-    // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
-    // front of a window should show through it.
+    // Every other light, by the rule the lighting pass shades it by: a lamp in front of a window
+    // should show through it, and a second directional light lights glass as it lights a wall.
     for (var i = 0u; i < view.counts.y; i++) {
         let light = lights[i];
+        var towards = -normalize(light.position.xyz);
+        var radiance = light.color.rgb;
         if light.position.w == 0.0 {
-            continue;
+            // The first directional light is the sun, shaded above with its shadow.
+            if i == 0u {
+                continue;
+            }
+        } else {
+            let arriving = local_light(light, in.world);
+            towards = arriving.towards;
+            radiance = arriving.radiance;
         }
-        let to_light = light.position.xyz - in.world;
-        let d2 = max(dot(to_light, to_light), 1e-4);
-        let range = light.color.w;
-        let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-        let radiance = light.color.rgb * window * window / d2 * spot_cone(light, to_light);
-        color += shade(
-            n,
-            v_dir,
-            to_light / sqrt(d2),
-            radiance,
-            base.rgb,
-            metal_rough.x,
-            metal_rough.y,
-        );
+        color += shade(n, v_dir, towards, radiance, base.rgb, metal_rough.x, metal_rough.y);
     }
     return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
 }
@@ -1933,20 +1948,15 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             reaching += 1u;
             color += visible * shade(n, v, -normalize(light.position.xyz), light.color.rgb, am.rgb, am.a, nr.a);
         } else {
-            let to_light = light.position.xyz - position;
-            let d2 = max(dot(to_light, to_light), 1e-4);
-            let range = light.color.w;
-            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let cone = spot_cone(light, to_light);
+            let arriving = local_light(light, position);
             // A light whose range or cone does not cover this surface contributes nothing, and its
             // radiance is exactly zero, so the shading below is skipped rather than multiplied by
             // that zero: the BRDF is the most expensive thing this loop does.
-            if window <= 0.0 || cone <= 0.0 {
+            if all(arriving.radiance <= vec3f(0.0)) {
                 continue;
             }
             reaching += 1u;
-            let radiance = light.color.rgb * window * window / d2 * cone;
-            color += shade(n, v, to_light / sqrt(d2), radiance, am.rgb, am.a, nr.a)
+            color += shade(n, v, arriving.towards, arriving.radiance, am.rgb, am.a, nr.a)
                 * spot_visibility(position, n, i);
         }
     }
@@ -4179,12 +4189,8 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
         if light.position.w == 0.0 {
             color += kajiya_kay(t, v, -normalize(light.position.xyz), light.color.rgb, albedo);
         } else {
-            let to_light = light.position.xyz - in.world;
-            let d2 = max(dot(to_light, to_light), 1e-4);
-            let range = light.color.w;
-            let window = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
-            let radiance = light.color.rgb * window * window / d2;
-            color += kajiya_kay(t, v, to_light / sqrt(d2), radiance, albedo);
+            let arriving = local_light(light, in.world);
+            color += kajiya_kay(t, v, arriving.towards, arriving.radiance, albedo);
         }
     }
     return vec4f(color, 1.0);

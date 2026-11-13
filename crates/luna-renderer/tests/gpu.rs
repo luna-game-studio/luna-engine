@@ -1444,6 +1444,11 @@ fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
 /// strand of 8 segments from y = -2 to 2 through the view's center at depth `z`, 0.3 m wide,
 /// read from `GpuBuffer` entities.
 fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
+    Some(frame(&mut strand_scene(backend, z)?))
+}
+
+/// The lit sphere with a vertical ribbon of strands `z` in front of its middle, or none.
+fn strand_scene(backend: Backend, z: Option<f32>) -> Option<App> {
     let material = Material {
         base_color: [0.9, 0.2, 0.2, 1.0],
         roughness: 0.6,
@@ -1481,7 +1486,50 @@ fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
         app.update();
         assert_eq!(stats(&mut app)["strand_segments"], 8);
     }
-    Some(frame(&mut app))
+    Some(app)
+}
+
+#[test]
+fn a_spot_light_lights_a_strand_only_inside_its_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A spot a metre in front of the ribbon, in range of it. Aimed at the ribbon it lights it;
+        // aimed off to one side the ribbon is outside the cone and reads as it does with no spot.
+        let build = |direction: Option<[f32; 3]>| -> Option<[u8; 4]> {
+            let mut app = strand_scene(backend, Some(1.5))?;
+            if let Some(direction) = direction {
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 2.5]),
+                    SpotLight {
+                        color: [1.0, 1.0, 1.0],
+                        intensity: 40.0,
+                        range: 12.0,
+                        direction,
+                        outer_angle: 0.35,
+                    },
+                ));
+            }
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(none), Some(away), Some(at)) = (
+            build(None),
+            build(Some([1.0, 0.0, 0.0])),
+            build(Some([0.0, 0.0, -1.0])),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: strand with no spot {none:?}, spot aimed away {away:?}, at it {at:?}");
+        assert!(
+            luminance(at) > luminance(none) + 30,
+            "{backend:?}: a spot aimed at the strand lights it, {at:?} against {none:?}"
+        );
+        assert_eq!(
+            away, none,
+            "{backend:?}: a spot aimed away leaves the strand as it was"
+        );
+    }
 }
 
 #[test]
@@ -6120,6 +6168,61 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
         assert!(
             a[1] > b[1] + 20,
             "{backend:?}: the near lamp lights the glass green, {a:?} against {b:?}"
+        );
+    }
+}
+
+#[test]
+fn a_second_directional_light_lights_a_transparent_surface() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A see-through ball under two directional lights: the scene's own, which gives off
+        // nothing here, and a red one beside it. No ambient, so any red the ball gains when the
+        // second one is turned on is that light on the glass.
+        let build = |second: f32| -> Option<[u8; 4]> {
+            let glass = Material {
+                base_color: [0.2, 0.2, 0.2, 0.6],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                glass,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            app.registry.spawn((DirectionalLight {
+                direction: [0.0, 0.0, -1.0],
+                color: [1.0, 0.1, 0.1],
+                illuminance: second,
+            },));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(off), Some(on)) = (build(0.0), build(3.0)) else {
+            continue;
+        };
+        println!("{backend:?}: the glass with the second light off {off:?}, on {on:?}");
+        assert!(
+            on[0] > off[0] + 20,
+            "{backend:?}: the second directional light lights the glass red, {on:?} against {off:?}"
         );
     }
 }
