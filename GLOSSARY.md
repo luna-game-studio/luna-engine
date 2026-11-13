@@ -433,9 +433,13 @@ The sky rendered into six cube faces with a mip chain, each mip the sky averaged
 Indirect light reads that last mip around the surface's own normal, and the Environment Specular reads it along the mirror direction at the place along the chain the roughness stands for, mixed from the two mips around that place.
 _Avoid_: Skybox, env cubemap, specular probe
 
-**Translucency**:
-How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes; 1 for lit by the sun under its shadow, the point and spot lights and the sky; and 2 for lit and transmitting, where every light also arrives through the surface from its far side. A material with an alpha cutoff is a cutout and not translucent: each fragment is either drawn opaque or dropped.
-_Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
+**Blend**:
+How a material's surface covers what is behind it, a named value on the material: opaque, drawn whole whatever its alpha; cutout, each fragment drawn whole or dropped by the material's alpha cutoff; blend, laid over what is behind by its alpha, in depth order; add, its light times its alpha added to what is behind, which it never darkens. Nothing else makes a surface see-through: no alpha, in a colour or in an image, chooses it.
+_Avoid_: Alpha mode (glTF's name, which the importer maps to it), transparency (the ordering and blending of what blends)
+
+**Shading**:
+How light reaches a material's surface, a named value on the material that holds for any blend: lit, by the sun under its shadow, the point and spot lights and the sky; unlit, showing exactly its base colour and emission and nothing the scene contributes; transmitting, lit, and every light also arriving through the surface from its far side, under that side's shadow.
+_Avoid_: Translucency, lighting mode, glass mode
 
 **Render Scale**:
 The fraction of the target's own size a view is drawn at. Under temporal antialiasing the temporal resolve scales the frame back up into its history, which is the target's size, and the passes after it work at that size; otherwise a filter pass after the tonemap, antialiasing and the debug overlay does, and every pass that reads its sources by pixel index runs at the smaller size, so that pass is the one place the two sizes meet.
