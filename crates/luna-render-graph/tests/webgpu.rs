@@ -209,3 +209,123 @@ fn compute_generated_indirect_draw_is_rendered_and_read_back() {
     }
     pool.clear(&mut device);
 }
+
+#[test]
+fn a_pass_that_loads_its_attachment_and_draws_into_a_rectangle_keeps_the_other_texels() {
+    let mut device = match pollster::block_on(Device::webgpu()) {
+        Ok(device) => device,
+        Err(RhiError::NoAdapter) => return println!("skipping: no GPU adapter"),
+        Err(e) => panic!("device creation failed: {e}"),
+    };
+    // One red triangle that covers all of clip space.
+    let shader = device
+        .create_shader(
+            "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                 return vec4f(vec2f(vec2u(i & 1u, i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
+             }
+             @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }",
+        )
+        .unwrap();
+    let layout = device.create_pipeline_layout(&[]).unwrap();
+    let fill = device
+        .create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(shader, "vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(shader, "fs")),
+            color_targets: vec![ColorTarget {
+                format: TextureFormat::Rgba8Unorm,
+                blend: BlendMode::Replace,
+            }],
+            primitive: PrimitiveState::default(),
+            depth: None,
+        })
+        .unwrap();
+    let readback_desc = BufferDesc {
+        size: (ROW * SIZE) as u64,
+        usage: BufferUsage::COPY_DST | BufferUsage::COPY_SRC,
+    };
+    let readback = device.create_buffer(&readback_desc).unwrap();
+    let mut pool = TransientPool::default();
+
+    let mut graph = RenderGraph::new();
+    let atlas = graph.create_texture(
+        "atlas",
+        TextureDesc::d2(
+            TextureFormat::Rgba8Unorm,
+            SIZE,
+            SIZE,
+            TextureUsage::RENDER_TARGET | TextureUsage::COPY_SRC,
+        ),
+    );
+    let out = graph.import_buffer(
+        "readback",
+        readback,
+        readback_desc,
+        ResourceState::Undefined,
+        ResourceState::CopyDst,
+    );
+    graph
+        .add_pass("clear", PassKind::Render)
+        .color_attachment(atlas, LoadOp::Clear([0.0, 0.0, 1.0, 1.0]), StoreOp::Store)
+        .record(|_| Ok(()));
+    // Columns 16..48 of rows 32..48.
+    graph
+        .add_pass("tile", PassKind::Render)
+        .color_attachment(atlas, LoadOp::Load, StoreOp::Store)
+        .record(|ctx| {
+            ctx.push(Command::SetRenderPipeline(fill))
+                .push(Command::SetViewport {
+                    x: 16,
+                    y: 32,
+                    width: 32,
+                    height: 16,
+                })
+                .push(Command::Draw {
+                    vertex_count: 3,
+                    instance_count: 1,
+                    first_vertex: 0,
+                    first_instance: 0,
+                });
+            Ok(())
+        });
+    graph
+        .add_pass("readback", PassKind::Transfer)
+        .texture(atlas, Access::CopySrc)
+        .buffer(out, Access::CopyDst)
+        .record(|ctx| {
+            let src = TextureRegion {
+                texture: ctx.texture(atlas),
+                mip: 0,
+                origin: [0, 0, 0],
+                size: [SIZE, SIZE, 1],
+            };
+            let dst = ctx.buffer(out);
+            ctx.push(Command::CopyTextureToBuffer {
+                src,
+                dst,
+                dst_offset: 0,
+                bytes_per_row: ROW,
+            });
+            Ok(())
+        });
+    graph
+        .compile()
+        .unwrap()
+        .execute(&mut device, &mut pool)
+        .unwrap();
+
+    let bytes = device.read_buffer(readback, 0, readback_desc.size).unwrap();
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * SIZE + x) * 4) as usize;
+        <[u8; 4]>::try_from(&bytes[i..i + 4]).unwrap()
+    };
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    for (x, y) in [(16, 32), (47, 32), (16, 47), (47, 47)] {
+        assert_eq!(pixel(x, y), red, "({x}, {y}) is a corner of the rectangle");
+    }
+    for (x, y) in [(15, 32), (48, 32), (16, 31), (47, 48), (0, 0), (63, 63)] {
+        assert_eq!(pixel(x, y), blue, "({x}, {y}) is outside the rectangle");
+    }
+    pool.clear(&mut device);
+}
