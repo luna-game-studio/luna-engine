@@ -834,23 +834,27 @@ pub fn multi_draw_indirect_draws_every_argument_block(device: &mut Device) {
 }
 
 /// `DrawIndirectCount` draws as many argument blocks as the count word in a buffer says, up to
-/// `max_count`: of two blocks that both draw, a count of 1 draws only the first. Skipped without
-/// `draw_indirect_count`.
+/// `max_count`: of two blocks that both draw, a count of 1 draws only the first. Without
+/// `draw_indirect_count` the command is refused as invalid and reaches no backend.
 pub fn draw_indirect_count_reads_the_draw_count_from_a_buffer(device: &mut Device) {
+    // Two draw blocks, then the count word at byte 32.
+    let words = [3, 1, 0, 0, 3, 1, 3, 0, 1];
+    let draw = |args| Command::DrawIndirectCount {
+        buffer: args,
+        offset: 0,
+        count_buffer: args,
+        count_offset: 32,
+        max_count: 2,
+    };
     if !device.capabilities().draw_indirect_count {
-        println!("skipping draw_indirect_count_reads_the_draw_count_from_a_buffer: no capability");
+        let refused = try_draw_halves(device, &words, draw);
+        assert!(
+            matches!(refused, Err(RhiError::Validation(_))),
+            "{refused:?}"
+        );
         return;
     }
-    // Two draw blocks, then the count word at byte 32.
-    let [drawn, skipped] = draw_halves(device, &[3, 1, 0, 0, 3, 1, 3, 0, 1], |args| {
-        Command::DrawIndirectCount {
-            buffer: args,
-            offset: 0,
-            count_buffer: args,
-            count_offset: 32,
-            max_count: 2,
-        }
-    });
+    let [drawn, skipped] = draw_halves(device, &words, draw);
     assert_eq!(
         drawn,
         [0, 255, 0, 255],
@@ -871,6 +875,15 @@ fn draw_halves(
     args_words: &[u32],
     draw: impl Fn(BufferHandle) -> Command,
 ) -> [[u8; 4]; 2] {
+    try_draw_halves(device, args_words, draw).unwrap()
+}
+
+/// As `draw_halves`; the error is the submit's.
+fn try_draw_halves(
+    device: &mut Device,
+    args_words: &[u32],
+    draw: impl Fn(BufferHandle) -> Command,
+) -> Result<[[u8; 4]; 2]> {
     let (texture, view) = target(device, TextureFormat::Rgba8Unorm);
     let positions: [f32; 12] = [
         1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
@@ -949,11 +962,11 @@ fn draw_halves(
         .push(draw(args))
         .push(Command::EndRenderPass);
     let out = copy_out(device, &mut list, texture, ResourceState::ColorTarget);
-    device.submit(&list).unwrap();
-    [
+    device.submit(&list)?;
+    Ok([
         pixel(device, out, SIZE - 2, 1),
         pixel(device, out, 1, SIZE - 2),
-    ]
+    ])
 }
 
 /// A visibility-buffer style pass: full 32-bit ids written to an R32Uint target with a reverse-Z
