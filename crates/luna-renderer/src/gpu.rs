@@ -349,6 +349,8 @@ struct ViewState {
     sun_view: GpuBuffer,
     sun_counters: GpuBuffer,
     sun_args: GpuBuffer,
+    /// What `sun_view` holds; it is written only when it changes.
+    sun_written: Option<ViewGpu>,
     /// Whether any earlier frame has drawn into them.
     shadows_drawn: bool,
     /// Cascade passes this frame records, for `render.stats`.
@@ -473,6 +475,7 @@ impl ViewState {
             sun_view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
             sun_counters,
             sun_args: GpuBuffer::new(device, 176, storage | BufferUsage::INDIRECT)?,
+            sun_written: None,
             shadows_drawn: false,
             shadows_drawn_before: false,
             shadow_passes: 0,
@@ -1104,7 +1107,10 @@ impl ViewState {
                 extra: [view.extra[0], 0, 1, view.extra[3]],
                 ..view
             };
-            self.sun_view.write(device, bytemuck::bytes_of(&sun_view))?;
+            if self.sun_written != Some(sun_view) {
+                self.sun_view.write(device, bytemuck::bytes_of(&sun_view))?;
+                self.sun_written = Some(sun_view);
+            }
         }
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
