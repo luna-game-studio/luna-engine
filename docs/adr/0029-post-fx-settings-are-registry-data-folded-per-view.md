@@ -49,14 +49,15 @@ other component, rather than a renderer-private list of actors.
   drew with and how many volumes blended into it, so an agent sees the answer without pixels.
 - `luna_renderer::post_fx_at` answers the same question for any point without a GPU, which is how the
   fold is tested.
-- A frame's cost follows the volumes that changed (change logs) and, per view, the volumes in reach.
+- A frame's cost follows the volumes that changed (change logs) and, per view, every volume there
+  is: the fold tests each one's box against the eye before it blends the ones in reach.
   A frame with no volume and no effect at a non-neutral value records exactly the passes it recorded
   before post-processing existed.
 - Effects are drawn from the block throughout the frame: in the lighting pass (fog, the shadow
   settings, indirect light and ambient occlusion), in the passes between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve, the bloom chain), in the tonemap
   itself (exposure, tone mapping mode, grading, vignette, grain, chromatic aberration, fade), and in
-  FXAA or the morphological pass after it.
+  FXAA after it.
 - The settings block is where an effect lands once its pass exists. Of the effects this record
   first listed as waiting, only colour-grading LUTs still wait, for a 3D LUT path.
 - Grading happens in linear light in the display primaries, without Flax's sRGB→ACEScg round trip, so

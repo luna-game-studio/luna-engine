@@ -1007,9 +1007,109 @@ fn a_transparent_material_adds_one_forward_pass() {
         1,
         "one forward pass for the whole frame: {passes:?}"
     );
-    // It comes after the lighting pass and before reflections.
+    // It comes after the lighting pass.
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
     assert!(at("forward") > at("lighting"));
+}
+
+/// The passes of the last frame that only see-through surfaces need.
+fn transparent_passes(app: &mut App) -> Vec<String> {
+    const NAMES: [&str; 6] = [
+        "transparent_clusters",
+        "transparent_gather",
+        "transparent_sort",
+        "depth_copy",
+        "behind_copy",
+        "forward",
+    ];
+    let mut passes = live_passes(app);
+    passes.retain(|p| NAMES.contains(&p.as_str()));
+    passes
+}
+
+#[test]
+fn the_transparent_passes_are_recorded_only_while_an_instance_is_blended() {
+    let mut app = scene();
+    let mesh = mesh_of(&mut app);
+    // A see-through material nothing is drawn with.
+    let glass = app.registry.spawn((Material {
+        base_color: [1.0, 1.0, 1.0, 0.5],
+        ..Material::default()
+    },));
+    // A cutout whose own alpha is below 1: kept or dropped per fragment, never blended.
+    let cutout = app.registry.spawn((Material {
+        base_color: [1.0, 1.0, 1.0, 0.5],
+        alpha_cutoff: 0.3,
+        ..Material::default()
+    },));
+    let leaf = app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, -1.0]),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(cutout),
+        },
+    ));
+    app.update();
+    app.update();
+    assert_eq!(
+        transparent_passes(&mut app),
+        [""; 0],
+        "an unused see-through material and a cutout in use blend nothing"
+    );
+    // The same instance drawn with the see-through material.
+    app.registry.get_mut::<MeshInstance>(leaf).unwrap().material = Some(glass);
+    app.update();
+    app.update();
+    assert_eq!(
+        transparent_passes(&mut app),
+        [
+            "transparent_clusters",
+            "transparent_gather",
+            "transparent_sort",
+            "behind_copy",
+            "forward"
+        ],
+        "an instance drawn with it does"
+    );
+    app.registry.despawn(leaf);
+    app.update();
+    app.update();
+    assert_eq!(
+        transparent_passes(&mut app),
+        [""; 0],
+        "and no longer once that instance is gone"
+    );
+}
+
+#[test]
+fn reflections_are_added_before_the_see_through_surfaces_and_the_strands_are_drawn() {
+    let mut app = scene();
+    let mesh = mesh_of(&mut app);
+    let glass = app.registry.spawn((Material {
+        base_color: [1.0, 1.0, 1.0, 0.5],
+        ..Material::default()
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, -1.0]),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(glass),
+        },
+    ));
+    add_strands(&mut app, 10);
+    post_fx(&mut app).reflections = 1.0;
+    app.update();
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert!(
+        at("lighting") < at("ssr") && at("ssr_add") < at("behind_copy"),
+        "what the glass bends and covers already holds the reflections: {passes:?}"
+    );
+    assert!(
+        at("ssr_add") < at("forward") && at("ssr_add") < at("strands"),
+        "glass and strands are drawn over the reflections: {passes:?}"
+    );
 }
 
 #[test]
@@ -1049,6 +1149,17 @@ fn bloom_adds_its_chain_between_the_post_process_slot_and_the_tonemap() {
     );
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["bloom_passes"], 7, "bright, 3 down, 3 up");
+}
+
+#[test]
+fn the_bloom_chain_of_a_large_frame_halves_all_the_way_down_to_sixteen_pixels() {
+    // A 4096 x 2048 frame has a 2048 x 1024 bloom chain, whose smaller side halves from 1024 to
+    // 16 in six steps: 7 mips.
+    let mut app = scene_sized(4096, 2048);
+    post_fx(&mut app).bloom_intensity = 1.0;
+    app.update();
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats["bloom_passes"], 13, "bright, 6 down, 6 up");
 }
 
 #[test]
@@ -1099,7 +1210,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "exposure_measure"));
-    post_fx(&mut app).auto_exposure = 1;
+    post_fx(&mut app).auto_exposure = 1.0;
     app.update();
     let with = live_passes(&mut app);
 
@@ -1109,7 +1220,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
         .position(|p| p == "exposure_measure")
         .expect("a measure pass with adaptation on");
     assert_eq!(with[measure + 1], "tonemap");
-    post_fx(&mut app).auto_exposure = 0;
+    post_fx(&mut app).auto_exposure = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
@@ -1130,7 +1241,7 @@ fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
             ..Camera::default()
         },
     ));
-    post_fx(&mut app).auto_exposure = 1;
+    post_fx(&mut app).auto_exposure = 1.0;
     app.update();
     let passes = live_passes(&mut app);
     let count = |name: &str| passes.iter().filter(|p| *p == name).count();
@@ -1171,7 +1282,7 @@ fn a_render_target_is_copied_for_materials_only_once_one_names_it() {
 fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     let mut app = scene();
     let fx = post_fx(&mut app);
-    fx.auto_exposure = 1;
+    fx.auto_exposure = 1.0;
     fx.antialiasing = 1;
     fx.dof_blur = 6.0;
     fx.motion_blur = 1.0;

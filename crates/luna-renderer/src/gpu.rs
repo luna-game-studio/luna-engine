@@ -79,7 +79,7 @@ struct ViewGpu {
     scene_shadow_c3_from_world: [f32; 16],
     scene_shadow_c3: [f32; 4],
     scene_shadow_split: [f32; 4],
-    output_size: [f32; 4],
+    output: [f32; 4],
     /// This frame's sub-pixel jitter in NDC, then how much it moved since the last frame.
     jitter: [f32; 4],
     /// The first directional light: xyz the way it travels, w 1 when there is one.
@@ -124,7 +124,8 @@ struct MaterialGpu {
     /// 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a
     /// cutout's cutoff in 255ths above it.
     translucency: u32,
-    /// How far the surface bends what is behind it; the shader's struct pads to 64 bytes.
+    /// The index of refraction minus one: how far the surface bends the opaque scene behind it;
+    /// the shader's struct pads to 64 bytes.
     distortion: f32,
     /// The baked light the surface carries, `NO_TEXTURE` for none.
     lightmap_tex: u32,
@@ -197,7 +198,7 @@ pub(crate) struct GpuBuffer {
 /// Smallest buffer size: a storage binding must hold at least one element of the array the
 /// shader declares, also while its pool is empty. The post-process block is the biggest struct any
 /// shader binds whole, so this follows it.
-pub(crate) const MIN_BUFFER_SIZE: u64 = 288;
+pub(crate) const MIN_BUFFER_SIZE: u64 = 272;
 
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
@@ -455,7 +456,13 @@ impl ViewState {
                 8,
                 BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
             )?,
-            fx: GpuBuffer::new(device, size_of::<PostFxGpu>() as u64, BufferUsage::STORAGE)?,
+            // A uniform on the portable path, where a stage's storage buffers are counted, and
+            // an element of the buffer array on the bindless one.
+            fx: GpuBuffer::new(
+                device,
+                size_of::<PostFxGpu>() as u64,
+                BufferUsage::UNIFORM | BufferUsage::STORAGE,
+            )?,
             fx_written: None,
             bloom: None,
             bloom_views: vec![],
@@ -951,12 +958,16 @@ impl ViewState {
                 false => [0.0; 4],
             },
             // z is how strongly the lens flares, w how hard the scale-up sharpens: the two effects
-            // that live in the passes after this one.
-            output_size: [
+            // that live in the passes after this one. A debug view shows data, which is not
+            // sharpened.
+            output: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
                 settings.lens_flare.max(0.0),
-                settings.sharpen.max(0.0),
+                match lit {
+                    true => settings.sharpen.max(0.0),
+                    false => 0.0,
+                },
             ],
         };
         // The cascades hold what the visible triangles looked like from the sun. They are still
@@ -1007,16 +1018,7 @@ impl ViewState {
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
             },
-            Look {
-                // The scale-up sharpens, so the tonemap must not: two passes steepening the same
-                // edge would overshoot. When the frame is drawn at the target's own size there is
-                // no scale-up pass, and the tonemap keeps the job.
-                sharpened: match (width, height) == output {
-                    true => settings.sharpen,
-                    false => 0.0,
-                },
-                white: [settings.white_temp, settings.white_tint],
-            },
+            [settings.white_temp, settings.white_tint],
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -1081,7 +1083,8 @@ impl Exposure {
             self.adapting = true;
             self.ev = target;
         }
-        self.ev = crate::post_fx::adapt_exposure(self.ev, target, s.adapt_up, s.adapt_down, dt);
+        self.ev =
+            crate::post_fx::adapt_exposure(self.ev, target, s.adapt_to_bright, s.adapt_to_dark, dt);
     }
 
     /// Takes the reads that arrived.
@@ -1194,6 +1197,8 @@ struct ViewPlan {
     exposure_ev: f32,
     /// The debug view this frame draws, so a pass that only serves one can skip itself.
     debug_view: u32,
+    /// Whether the renderer sharpens, which a lit view does in the scale-up pass.
+    sharpens: bool,
     /// 1 when the view recorded a motion-vector pass.
     motion_vectors: u32,
     /// The four cascade maps this view keeps between frames.
@@ -1258,8 +1263,6 @@ struct Pipelines {
     bloom_up: Compute,
     exposure_measure: Compute,
     fxaa: Render,
-    /// The morphological antialias, chosen by `antialiasing == 3`.
-    morpho: Render,
     dof: Compute,
     /// Back faces culled.
     raster: Render,
@@ -1274,6 +1277,8 @@ struct Pipelines {
     sort_transparent: Compute,
     /// Transparent geometry, blended over the lit image.
     forward: Render,
+    /// The forward pipeline with back faces drawn.
+    forward_all: Render,
     /// Every triangle drawn, with back-face culling off.
     raster_all: Render,
     resolve: Compute,
@@ -1336,7 +1341,7 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     sampled(SampleType::Float),
     sampled(SampleType::Float),
     READ,
-    READ,
+    UNIFORM,
     READ,
     storage_texture(TextureFormat::Rgba16Float),
 ];
@@ -1622,6 +1627,63 @@ impl Pipelines {
                 },
             )
         };
+        // The forward pipeline, culling back faces or drawing both: a see-through surface shows the
+        // faces an opaque one would.
+        let forward = |device: &mut Device, cull| {
+            render(
+                device,
+                v,
+                RenderDesc {
+                    shader: shaders::forward,
+                    vertex: "forward_vs",
+                    fragment: Some("forward_fs"),
+                    stages: VS | FS,
+                    // The vertex stage takes the geometry and the material, the fragment stage the
+                    // lights and the post-process block: two sets of bindings, one per stage.
+                    fragment_from: Some(9),
+                    // The four cascade maps, then the light list and the post-process block.
+                    kinds: &[
+                        UNIFORM,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        READ,
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        sampled(SampleType::Depth),
+                        READ,
+                        UNIFORM,
+                        sampled(SampleType::Depth),
+                        // The scene before this pass drew, which a distorting surface bends.
+                        sampled(SampleType::UnfilterableFloat),
+                        // The images the materials name, so a see-through surface can show its own
+                        // art instead of one flat colour.
+                        BindingKind::SampledTexture {
+                            sample_type: SampleType::Float,
+                            dimension: ViewDimension::D2Array,
+                        },
+                        BindingKind::Sampler(SamplerKind::Filtering),
+                    ],
+                    target: TextureFormat::Rgba16Float,
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        // The scene's own depth, read but not written: a transparent surface behind
+                        // an opaque one is hidden, and transparent surfaces do not hide each other.
+                        write: false,
+                        compare: CompareFn::GreaterEqual,
+                    }),
+                    cull,
+                    // The fragment stage multiplies by its alpha itself: a surface that bends the
+                    // scene weighs what it adds and what it keeps of the attachment separately.
+                    blend: BlendMode::PremultipliedAlpha,
+                },
+            )
+        };
         Ok(Pipelines {
             instance_cull_first: instance(device, "instance_cull_first")?,
             instance_cull_second: instance(device, "instance_cull_second")?,
@@ -1688,7 +1750,7 @@ impl Pipelines {
                 &[
                     UNIFORM,
                     READ,
-                    READ,
+                    UNIFORM,
                     BindingKind::StorageTexture {
                         format: TextureFormat::Rgba16Float,
                         access: StorageAccess::WriteOnly,
@@ -1702,14 +1764,14 @@ impl Pipelines {
                 v,
                 shaders::bloom_bright,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_down: compute(
                 device,
                 v,
                 shaders::bloom_down,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_up: compute(
                 device,
@@ -1717,7 +1779,7 @@ impl Pipelines {
                 shaders::bloom_up,
                 "main",
                 &[
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Float),
                     sampled(SampleType::Float),
                     bloom_mip,
@@ -1737,27 +1799,11 @@ impl Pipelines {
                 "dof",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::Float),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
-            )?,
-            morpho: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::morpho,
-                    vertex: "fullscreen",
-                    fragment: Some("morpho"),
-                    stages: FS,
-                    kinds: &[sampled(SampleType::Float)],
-                    target: OUTPUT_FORMAT,
-                    depth: None,
-                    cull: CullMode::None,
-                    blend: BlendMode::Replace,
-                    fragment_from: None,
-                },
             )?,
             fxaa: render(
                 device,
@@ -1798,7 +1844,7 @@ impl Pipelines {
                 "ssr",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1832,7 +1878,7 @@ impl Pipelines {
                 "ssr_resolve",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1849,7 +1895,7 @@ impl Pipelines {
                 "taa",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1864,64 +1910,15 @@ impl Pipelines {
                 "motion_blur",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
             )?,
-            forward: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::forward,
-                    vertex: "forward_vs",
-                    fragment: Some("forward_fs"),
-                    stages: VS | FS,
-                    // The vertex stage takes the geometry and the material, the fragment stage the
-                    // lights and the post-process block: two sets of bindings, one per stage.
-                    fragment_from: Some(9),
-                    // The four cascade maps, then the light list and the post-process block.
-                    kinds: &[
-                        UNIFORM,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        READ,
-                        READ,
-                        sampled(SampleType::Depth),
-                        // The scene before this pass drew, which a distorting surface bends.
-                        sampled(SampleType::UnfilterableFloat),
-                        // The images the materials name, so a see-through surface can show its own
-                        // art instead of one flat colour.
-                        BindingKind::SampledTexture {
-                            sample_type: SampleType::Float,
-                            dimension: ViewDimension::D2Array,
-                        },
-                        BindingKind::Sampler(SamplerKind::Filtering),
-                    ],
-                    target: TextureFormat::Rgba16Float,
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        // The scene's own depth, read but not written: a transparent surface behind
-                        // an opaque one is hidden, and transparent surfaces do not hide each other.
-                        write: false,
-                        compare: CompareFn::GreaterEqual,
-                    }),
-                    cull: CullMode::None,
-                    blend: BlendMode::Alpha,
-                },
-            )?,
+            forward: forward(device, CullMode::Back)?,
+            forward_all: forward(device, CullMode::None)?,
             scene_shadow: shadow(device, "shadow_vs")?,
             scene_shadow_far: shadow(device, "shadow_far_vs")?,
             scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
@@ -2010,7 +2007,7 @@ impl Pipelines {
                         READ,
                         READ,
                         READ,
-                        READ,
+                        UNIFORM,
                         sampled(SampleType::Float),
                         sampled(SampleType::UnfilterableFloat),
                         sampled(SampleType::UnfilterableFloat),
@@ -2184,24 +2181,25 @@ pub(crate) struct PostFxGpu {
     pub bloom: [f32; 4],
     /// Base mip mix, high mip mix, mip 0 width, mip count.
     pub bloom_mips: [f32; 4],
-    /// Exposure in EV, tone mapping mode, saturation, contrast.
+    /// The artist's exposure in EV, tone mapping mode, what the eye adaptation multiplies the scene
+    /// by (1 while it is off), 1 when the image is balanced or graded at all and 0 when it is not.
     pub tone: [f32; 4],
-    /// Gamma, gain, offset, vignette intensity.
-    pub grade: [f32; 4],
+    /// What the white balance multiplies the image by, and the vignette's intensity.
+    pub white: [f32; 4],
     /// Vignette shape, film grain, grain particle size, grain speed.
     pub artifacts: [f32; 4],
     /// Chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
     /// reflections do not sample).
     pub lens: [f32; 4],
-    /// Shadow range: saturation, contrast, gamma, gain.
+    /// Shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain.
     pub shadows: [f32; 4],
     /// Shadow range: offset, luma where shadows end, ambient occlusion strength, its radius.
     pub shadows_end: [f32; 4],
-    /// Midtone range: saturation, contrast, gamma, gain.
+    /// Midtone range, folded the same way: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
-    /// Midtone range: offset, how much the tonemap sharpens, unused, unused.
+    /// Midtone range: offset, then unused.
     pub midtones_extra: [f32; 4],
-    /// Highlight range: saturation, contrast, gamma, gain.
+    /// Highlight range, folded the same way: saturation, contrast, gamma, gain.
     pub highlights: [f32; 4],
     /// Highlight range: offset, luma where highlights start, unused, unused.
     pub highlights_start: [f32; 4],
@@ -2217,18 +2215,39 @@ pub(crate) struct PostFxGpu {
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
     pub reflections: [f32; 4],
-    /// The temperature the image is shown at in kelvin, its green-magenta tint, then unused.
-    pub white: [f32; 4],
 }
 
-/// What the tonemap pass is given that no other block holds: how hard the scale-up already steepened
-/// the edge, and the white point the image is shown at.
-#[derive(Clone, Copy)]
-struct Look {
-    /// How much the scale-up sharpened, which the tonemap's own mask stands down for.
-    sharpened: f32,
-    /// The white temperature in kelvin, and its green-magenta tint.
-    white: [f32; 2],
+/// A blackbody's colour at a temperature in kelvin, from Helland's fit: red is at full below
+/// 6600 K and blue at full above it, and green runs between the two.
+fn kelvin_rgb(temp: f32) -> [f32; 3] {
+    let t = temp / 100.0;
+    let r = match t > 66.0 {
+        true => 329.698_73 * (t - 60.0).powf(-0.133_204_76),
+        false => 255.0,
+    };
+    let g = match t > 66.0 {
+        true => 288.122_17 * (t - 60.0).powf(-0.075_514_85),
+        false => 99.470_8 * t.ln() - 161.119_57,
+    };
+    let b = match t {
+        t if t >= 66.0 => 255.0,
+        t if t > 19.0 => 138.517_73 * (t - 10.0).ln() - 305.044_8,
+        _ => 0.0,
+    };
+    [r, g, b].map(|c| c.clamp(0.0, 255.0) / 255.0)
+}
+
+/// What the white balance multiplies the image by. `temp` and `tint` are the white the image is
+/// balanced for, as the settings are in Flax and Unreal: the colour of the light that should come
+/// out white. Balancing for a hotter, bluer light warms the image, for a cooler one cools it, and
+/// for a greener one (a positive tint) leans it magenta. The default's own colour over itself
+/// makes 6500 K with no tint exactly one. Below 2000 K the fit has no blue left to divide by.
+fn white_balance(temp: f32, tint: f32) -> [f32; 3] {
+    let tint = tint.clamp(-1.0, 1.0);
+    let lean = [1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint];
+    let neutral = kelvin_rgb(6500.0);
+    let white = kelvin_rgb(temp.clamp(2000.0, 40000.0));
+    std::array::from_fn(|i| neutral[i] / (white[i] * lean[i]))
 }
 
 /// What the temporal effects of a view have to work with this frame: each one's history, and the
@@ -2243,7 +2262,9 @@ struct Temporal {
 }
 
 impl PostFxGpu {
-    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long.
+    /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long. `white` is
+    /// the temperature in kelvin of the white the image is balanced for, and its green-magenta
+    /// tint.
     fn new(
         s: &PostFxSettings,
         bloom_width: u32,
@@ -2251,8 +2272,44 @@ impl PostFxGpu {
         time: f32,
         adapted_ev: f32,
         temporal: Temporal,
-        look: Look,
+        white: [f32; 2],
     ) -> PostFxGpu {
+        // The grade of the whole image is multiplied into each tonal range here, and its offset
+        // added, as Flax does: the shader then corrects each range once, and a gain over the whole
+        // image cannot move a pixel from one range into another.
+        let range = |saturation: f32, contrast: f32, gamma: f32, gain: f32| {
+            [
+                s.saturation * saturation,
+                s.contrast * contrast,
+                s.gamma * gamma,
+                s.gain * gain,
+            ]
+        };
+        let ranges = [
+            range(
+                s.saturation_shadows,
+                s.contrast_shadows,
+                s.gamma_shadows,
+                s.gain_shadows,
+            ),
+            range(
+                s.saturation_midtones,
+                s.contrast_midtones,
+                s.gamma_midtones,
+                s.gain_midtones,
+            ),
+            range(
+                s.saturation_highlights,
+                s.contrast_highlights,
+                s.gamma_highlights,
+                s.gain_highlights,
+            ),
+        ];
+        let offsets =
+            [s.offset_shadows, s.offset_midtones, s.offset_highlights].map(|o| s.offset + o);
+        let white = white_balance(white[0], white[1]);
+        // A look that changes nothing is skipped in the shader instead of being computed.
+        let graded = white != [1.0; 3] || ranges != [[1.0; 4]; 3] || offsets != [0.0; 3];
         PostFxGpu {
             bloom: [
                 s.bloom_intensity.max(0.0),
@@ -2266,18 +2323,16 @@ impl PostFxGpu {
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
-            // The artist's exposure shift plus what the eye adaptation added, in EV.
             tone: [
-                s.exposure
-                    + match s.auto_exposure != 0 {
-                        true => adapted_ev,
-                        false => 0.0,
-                    },
+                s.exposure,
                 s.tonemap as f32,
-                s.saturation,
-                s.contrast,
+                // Apart from the artist's exposure: the bloom's threshold is a level of the
+                // adapted scene, so this one is applied before it and that one after. As much of
+                // the adaptation as `auto_exposure` says, so a volume fades it in.
+                (adapted_ev * s.auto_exposure.clamp(0.0, 1.0)).exp2(),
+                graded as u8 as f32,
             ],
-            grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
+            white: [white[0], white[1], white[2], s.vignette.clamp(0.0, 1.0)],
             artifacts: [
                 s.vignette_shape,
                 s.grain.max(0.0),
@@ -2299,37 +2354,17 @@ impl PostFxGpu {
                     0.0
                 },
             ],
-            shadows: [
-                s.saturation_shadows,
-                s.contrast_shadows,
-                s.gamma_shadows,
-                s.gain_shadows,
-            ],
+            shadows: ranges[0],
             shadows_end: [
-                s.offset_shadows,
+                offsets[0],
                 s.shadows_max.max(1e-3),
                 s.ambient_occlusion.clamp(0.0, 1.0),
                 s.ao_radius.max(1e-3),
             ],
-            midtones: [
-                s.saturation_midtones,
-                s.contrast_midtones,
-                s.gamma_midtones,
-                s.gain_midtones,
-            ],
-            midtones_extra: [s.offset_midtones, look.sharpened.max(0.0), 0.0, 0.0],
-            highlights: [
-                s.saturation_highlights,
-                s.contrast_highlights,
-                s.gamma_highlights,
-                s.gain_highlights,
-            ],
-            highlights_start: [
-                s.offset_highlights,
-                s.highlights_min.clamp(0.0, 1.0),
-                0.0,
-                0.0,
-            ],
+            midtones: ranges[1],
+            midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
+            highlights: ranges[2],
+            highlights_start: [offsets[2], s.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
             dof_blur_range: [
                 s.dof_focus.max(0.0),
                 s.dof_range.max(1e-3),
@@ -2355,12 +2390,6 @@ impl PostFxGpu {
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
             ],
-            white: [
-                look.white[0].clamp(1000.0, 40000.0),
-                look.white[1].clamp(-1.0, 1.0),
-                0.0,
-                0.0,
-            ],
             reflections: [
                 s.reflections.clamp(0.0, 1.0),
                 s.reflection_distance.max(0.1),
@@ -2379,6 +2408,11 @@ impl PostFxGpu {
     fn blooms(&self) -> bool {
         self.bloom[0] > 0.0
     }
+
+    /// The exposure the view draws with, in EV: the artist's plus what the eye adaptation added.
+    fn exposure_ev(&self) -> f32 {
+        self.tone[0] + self.tone[2].log2()
+    }
 }
 
 #[cfg(test)]
@@ -2391,8 +2425,8 @@ mod post_fx_block_tests {
     const NOT_IN_THE_BLOCK: [&str; 9] = [
         "exposure_min",
         "exposure_max",
-        "adapt_up",
-        "adapt_down",
+        "adapt_to_bright",
+        "adapt_to_dark",
         "antialiasing",
         "motion_vectors",
         "shadow_strength",
@@ -2406,11 +2440,7 @@ mod post_fx_block_tests {
             reflections: true,
             frame,
         };
-        let look = Look {
-            sharpened: 0.0,
-            white: [6500.0, 0.0],
-        };
-        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, look)
+        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, [6500.0, 0.0])
     }
 
     #[test]
@@ -2457,6 +2487,106 @@ mod post_fx_block_tests {
                 "`{name}` and the block the shaders read"
             );
         }
+    }
+
+    #[test]
+    fn a_neutral_block_asks_for_no_grading_and_any_grading_setting_asks_for_it() {
+        let neutral = PostFxSettings::NEUTRAL;
+        assert_eq!(block(&neutral, 0).tone[3], 0.0);
+        let graded = [
+            PostFxSettings {
+                saturation: 0.5,
+                ..neutral
+            },
+            PostFxSettings {
+                offset: 0.1,
+                ..neutral
+            },
+            PostFxSettings {
+                gamma_shadows: 2.0,
+                ..neutral
+            },
+            PostFxSettings {
+                contrast_midtones: 1.5,
+                ..neutral
+            },
+            PostFxSettings {
+                gain_highlights: 0.5,
+                ..neutral
+            },
+        ];
+        for settings in graded {
+            assert_eq!(block(&settings, 0).tone[3], 1.0, "{settings:?}");
+        }
+        // The cutoffs between the ranges grade nothing by themselves.
+        let cut = PostFxSettings {
+            shadows_max: 0.3,
+            highlights_min: 0.7,
+            ..neutral
+        };
+        assert_eq!(block(&cut, 0).tone[3], 0.0);
+    }
+
+    #[test]
+    fn the_block_takes_as_much_of_the_adapted_exposure_as_the_settings_ask_for() {
+        // `block` adapts by one stop.
+        let with = |auto_exposure: f32| {
+            let settings = PostFxSettings {
+                auto_exposure,
+                ..PostFxSettings::NEUTRAL
+            };
+            block(&settings, 0).tone[2]
+        };
+        assert_eq!(with(0.0), 1.0);
+        assert_eq!(with(1.0), 2.0);
+        assert_eq!(with(0.5), 0.5f32.exp2());
+        assert_eq!(with(3.0), 2.0, "an amount above one is all of it");
+    }
+
+    #[test]
+    fn the_white_balance_reaches_the_block_as_what_it_multiplies_the_image_by() {
+        let with = |white: [f32; 2]| {
+            let temporal = Temporal {
+                antialiasing: false,
+                reflections: false,
+                frame: 0,
+            };
+            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, white)
+        };
+        let neutral = with([6500.0, 0.0]);
+        assert_eq!(neutral.white[..3], [1.0; 3], "the neutral white is exact");
+        assert_eq!(neutral.tone[3], 0.0, "and asks for no pass over the image");
+        // Balanced for a hotter light the image warms: red up against blue.
+        let warm = with([12000.0, 0.0]);
+        assert!(warm.white[0] > warm.white[2], "{:?}", warm.white);
+        assert_eq!(warm.tone[3], 1.0);
+        // Balanced for a greener one it leans magenta: red and blue up against green.
+        let magenta = with([6500.0, 1.0]);
+        assert_eq!(magenta.white[..3], [2.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn the_master_grade_is_folded_into_each_tonal_range() {
+        let settings = PostFxSettings {
+            saturation: 0.5,
+            contrast: 1.5,
+            gamma: 2.0,
+            gain: 4.0,
+            offset: 0.1,
+            saturation_shadows: 0.5,
+            contrast_midtones: 2.0,
+            gamma_highlights: 0.5,
+            gain_shadows: 0.5,
+            offset_midtones: 0.2,
+            ..PostFxSettings::NEUTRAL
+        };
+        let b = block(&settings, 0);
+        assert_eq!(b.shadows, [0.25, 1.5, 2.0, 2.0]);
+        assert_eq!(b.midtones, [0.5, 3.0, 2.0, 4.0]);
+        assert_eq!(b.highlights, [0.5, 1.5, 1.0, 4.0]);
+        assert_eq!(b.shadows_end[0], 0.1);
+        assert_eq!(b.midtones_extra[0], 0.1 + 0.2);
+        assert_eq!(b.highlights_start[0], 0.1);
     }
 
     #[test]
@@ -2812,12 +2942,12 @@ fn shadow_params(
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
-/// most 16 pixels, and never more than 6.
+/// most 16 pixels, so the widest mip covers the same share of a frame of any size.
 fn bloom_mips(width: u32, height: u32) -> u32 {
     // The chain starts at half the view, so its mip 0 is half the smaller dimension.
     let mut smallest = width.div_ceil(2).max(1).min(height.div_ceil(2).max(1));
     let mut mips = 1;
-    while smallest > 16 && mips < 6 {
+    while smallest > 16 {
         smallest /= 2;
         mips += 1;
     }
@@ -4499,9 +4629,10 @@ impl Gpu {
                     true => bloom_mips(size.0, size.1),
                     false => 0,
                 },
-                exposure_ev: fx.tone[0],
+                exposure_ev: fx.exposure_ev(),
                 fx_settings,
                 debug_view: settings.debug_view,
+                sharpens: settings.sharpen > 0.0,
                 motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
                 shadows: view.shadows,
                 redraw_shadows: view.redraw_shadows,
@@ -4547,9 +4678,10 @@ impl Gpu {
                 true => bloom_mips(size.0, size.1),
                 false => 0,
             },
-            exposure_ev: fx.tone[0],
+            exposure_ev: fx.exposure_ev(),
             fx_settings,
             debug_view: settings.debug_view,
+            sharpens: settings.sharpen > 0.0,
             motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
             shadows: self.main.shadows,
             redraw_shadows: self.main.redraw_shadows,
@@ -4674,7 +4806,7 @@ impl Gpu {
         // measured for drives the next step's limits and speeds.
         if let Some(view) = views.last() {
             self.exposure.settings = view.fx_settings;
-            if view.fx_settings.auto_exposure != 0 {
+            if view.fx_settings.auto_exposure > 0.0 {
                 let buffer = self.main.exposure.handle;
                 self.exposure.read(&mut self.device, buffer);
             }
@@ -5830,7 +5962,7 @@ impl Gpu {
                 .add_pass("sky_prefilter", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(lights, Access::StorageRead(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS));
+                .buffer(fx_buffer, Access::Uniform(CS));
             for mip in 0..shaders::SKY_MIPS {
                 pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
             }
@@ -5870,7 +6002,7 @@ impl Gpu {
             .texture(normal, Access::Sampled(CS))
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .buffer(fx_buffer, Access::StorageRead(CS))
+            .buffer(fx_buffer, Access::Uniform(CS))
             .buffer(decals, Access::StorageRead(CS))
             .buffer(light_counts, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
@@ -5919,10 +6051,155 @@ impl Gpu {
             }
         });
 
+        // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
+        // into a buffer of its own, then add it. Two passes, so the reflection alone can be looked
+        // at (the debug view) and denoised later without touching the lit image. They are added
+        // before anything see-through is drawn, so glass and strands cover a reflection as they
+        // cover the surface that carries it, and the scene a distorting surface bends holds it.
+        let mut reflection_buffer = None;
+        let wants_reflections =
+            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
+        let hdr = if wants_reflections {
+            let found = g.create_texture(
+                "ssr",
+                TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    f.width,
+                    f.height,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            );
+            // The frame from here on, so it is made as `hdr` is: the forward pass and the strands
+            // draw into it, and a slot's passes find it as the HDR image.
+            let hdr_desc = targets[FrameTarget::Hdr as usize].unwrap().1;
+            let combined = g.create_texture("hdr_ssr", hdr_desc);
+            targets[FrameTarget::Hdr as usize] = Some((combined, hdr_desc));
+            let binder = binder.clone();
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = hdr;
+            let binder_add = binder.clone();
+            let binder_resolve = binder.clone();
+            g.add_pass("ssr", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(normal, Access::Sampled(CS))
+                .texture(albedo, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
+                .texture(found, Access::StorageWrite(CS))
+                .buffer(lights, Access::StorageRead(CS))
+                .texture(sky_faces, Access::Sampled(CS))
+                .buffer(probes, Access::StorageRead(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                    res.push(tex(ctx, depth)?);
+                    res.push(tex(ctx, normal)?);
+                    res.push(tex(ctx, albedo)?);
+                    res.push(tex(ctx, source)?);
+                    res.push(tex(ctx, found)?);
+                    res.push(BindingResource::whole(ctx.buffer(lights)));
+                    // Every mip: the roughness picks one per pixel, so a single-mip view will not do.
+                    res.push(BindingResource::TextureView(ctx.texture_view(
+                        sky_faces,
+                        ViewDimension::D2Array,
+                        TextureRange::ALL,
+                    )?));
+                    res.push(BindingResource::whole(ctx.buffer(probes)));
+                    ctx.push(Command::SetComputePipeline(p.ssr.1));
+                    binder.bind(ctx, p.ssr.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            // One sample per frame is noise until the frames are averaged: the resolve blends this
+            // frame's reflections with the last frame's, taken where this pixel's surface was.
+            let mut reflected = found;
+            if let Some(history) = state.reflections.as_ref()
+                && plan.fx_settings.reflection_temporal > 0.0
+                && let Some(map) = velocity
+            {
+                let desc = TextureDesc::d2(
+                    TextureFormat::Rgba16Float,
+                    history.size.0,
+                    history.size.1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                );
+                let (read, _) = history.images[history.read()];
+                let (written, _) = history.images[history.write()];
+                let past = g.import_texture(
+                    "ssr_history",
+                    read,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                let kept = g.import_texture(
+                    "ssr_history_out",
+                    written,
+                    desc,
+                    ResourceState::ShaderRead(CS),
+                    ResourceState::ShaderRead(CS),
+                );
+                g.add_pass("ssr_resolve", PassKind::Compute)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
+                    .texture(map, Access::Sampled(CS))
+                    .texture(found, Access::Sampled(CS))
+                    .texture(past, Access::Sampled(CS))
+                    .texture(kept, Access::StorageWrite(CS))
+                    .texture(depth, Access::Sampled(CS))
+                    .texture(normal, Access::Sampled(CS))
+                    .record(move |ctx| {
+                        let mut res = buffers(ctx, &[view]);
+                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
+                        res.push(tex(ctx, map)?);
+                        res.push(tex(ctx, found)?);
+                        res.push(tex(ctx, past)?);
+                        res.push(tex(ctx, kept)?);
+                        res.push(tex(ctx, depth)?);
+                        res.push(tex(ctx, normal)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
+                        binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    });
+                // What the resolve wrote is both the next frame's history and this frame's
+                // reflection.
+                reflected = kept;
+            }
+            g.add_pass("ssr_add", PassKind::Compute)
+                .texture(source, Access::Sampled(CS))
+                .texture(reflected, Access::Sampled(CS))
+                .texture(combined, Access::StorageWrite(CS))
+                .side_effect()
+                .record({
+                    move |ctx| {
+                        let mut res = buffers(ctx, &[]);
+                        res.push(tex(ctx, source)?);
+                        res.push(tex(ctx, reflected)?);
+                        res.push(tex(ctx, combined)?);
+                        ctx.push(Command::SetComputePipeline(p.ssr_add.1));
+                        binder_add.bind(ctx, p.ssr_add.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    }
+                });
+            reflection_buffer = Some(reflected);
+            combined
+        } else {
+            hdr
+        };
+
         // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
         // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
-        // only transparent geometry; a frame whose materials are all opaque adds no pass at all.
-        let any_transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
+        // only transparent geometry; a frame adds these passes only while an instance is drawn
+        // with a material the shaders blend: alpha below 1 and no cutoff, by the row as the shader
+        // reads it. A see-through material nothing names, or a cutout, adds none.
+        let any_transparent = self.materials.iter().enumerate().any(|(index, m)| {
+            m.base_color[3] < 1.0
+                && m.translucency >> 8 == 0
+                && self.instances.uses_material(index as u32)
+        });
         if any_transparent {
             // Gather the transparent triangles into their depth slices, once both culling passes
             // have filled `visible`. Two stages over one dispatch, a workgroup per visible
@@ -6072,6 +6349,14 @@ impl Gpu {
                     });
                 copy
             };
+            // Back faces as the raster pass has them: the cull dropped the clusters that face
+            // wholly away, so drawing the back faces of the rest would put a second layer on
+            // patches of a closed surface and not on others.
+            let forward = if f.backface_culling {
+                p.forward
+            } else {
+                p.forward_all
+            };
             g.add_pass("forward", PassKind::Render)
                 .buffer(transparent_args, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
@@ -6088,7 +6373,7 @@ impl Gpu {
                 .texture(forward_maps[2], Access::Sampled(FS))
                 .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
-                .buffer(fx_buffer, Access::StorageRead(FS))
+                .buffer(fx_buffer, Access::Uniform(FS))
                 .texture(depth_copy, Access::Sampled(FS))
                 .texture(behind, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
@@ -6119,8 +6404,8 @@ impl Gpu {
                             res.push(BindingResource::TextureView(view));
                             res.push(BindingResource::Sampler(sampler));
                         }
-                        ctx.push(Command::SetRenderPipeline(p.forward.1));
-                        binder.bind(ctx, p.forward.0, &res)?;
+                        ctx.push(Command::SetRenderPipeline(forward.1));
+                        binder.bind(ctx, forward.0, &res)?;
                         // Slice 0 holds the farthest surfaces: drawing the slices in order lays the
                         // far ones down first, so the near ones blend over them.
                         let buffer = ctx.buffer(transparent_args);
@@ -6143,144 +6428,6 @@ impl Gpu {
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
         let mut scene_hdr = hdr;
-        // Screen-space reflections: march each shiny pixel's reflected ray through the depth buffer
-        // into a buffer of its own, then add it. Two passes, so the reflection alone can be looked
-        // at (the debug view) and denoised later without touching the lit image.
-        let mut reflection_buffer = None;
-        let wants_reflections =
-            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
-        if wants_reflections {
-            let found = g.create_texture(
-                "ssr",
-                TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    f.width,
-                    f.height,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                ),
-            );
-            let combined = g.create_texture(
-                "hdr_ssr",
-                TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    f.width,
-                    f.height,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                ),
-            );
-            let binder = binder.clone();
-            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
-            let source = scene_hdr;
-            let binder_add = binder.clone();
-            let binder_resolve = binder.clone();
-            g.add_pass("ssr", PassKind::Compute)
-                .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
-                .texture(depth, Access::Sampled(CS))
-                .texture(normal, Access::Sampled(CS))
-                .texture(albedo, Access::Sampled(CS))
-                .texture(source, Access::Sampled(CS))
-                .texture(found, Access::StorageWrite(CS))
-                .buffer(lights, Access::StorageRead(CS))
-                .texture(sky_faces, Access::Sampled(CS))
-                .buffer(probes, Access::StorageRead(CS))
-                .record(move |ctx| {
-                    let mut res = buffers(ctx, &[view]);
-                    res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                    res.push(tex(ctx, depth)?);
-                    res.push(tex(ctx, normal)?);
-                    res.push(tex(ctx, albedo)?);
-                    res.push(tex(ctx, source)?);
-                    res.push(tex(ctx, found)?);
-                    res.push(BindingResource::whole(ctx.buffer(lights)));
-                    // Every mip: the roughness picks one per pixel, so a single-mip view will not do.
-                    res.push(BindingResource::TextureView(ctx.texture_view(
-                        sky_faces,
-                        ViewDimension::D2Array,
-                        TextureRange::ALL,
-                    )?));
-                    res.push(BindingResource::whole(ctx.buffer(probes)));
-                    ctx.push(Command::SetComputePipeline(p.ssr.1));
-                    binder.bind(ctx, p.ssr.0, &res)?;
-                    ctx.push(Command::Dispatch { x, y, z: 1 });
-                    Ok(())
-                });
-            // One sample per frame is noise until the frames are averaged: the resolve blends this
-            // frame's reflections with the last frame's, taken where this pixel's surface was.
-            let mut reflected = found;
-            if let Some(history) = state.reflections.as_ref()
-                && plan.fx_settings.reflection_temporal > 0.0
-                && let Some(map) = velocity
-            {
-                let desc = TextureDesc::d2(
-                    TextureFormat::Rgba16Float,
-                    history.size.0,
-                    history.size.1,
-                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
-                );
-                let (read, _) = history.images[history.read()];
-                let (written, _) = history.images[history.write()];
-                let past = g.import_texture(
-                    "ssr_history",
-                    read,
-                    desc,
-                    ResourceState::ShaderRead(CS),
-                    ResourceState::ShaderRead(CS),
-                );
-                let kept = g.import_texture(
-                    "ssr_history_out",
-                    written,
-                    desc,
-                    ResourceState::ShaderRead(CS),
-                    ResourceState::ShaderRead(CS),
-                );
-                g.add_pass("ssr_resolve", PassKind::Compute)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(fx_buffer, Access::StorageRead(CS))
-                    .texture(map, Access::Sampled(CS))
-                    .texture(found, Access::Sampled(CS))
-                    .texture(past, Access::Sampled(CS))
-                    .texture(kept, Access::StorageWrite(CS))
-                    .texture(depth, Access::Sampled(CS))
-                    .texture(normal, Access::Sampled(CS))
-                    .record(move |ctx| {
-                        let mut res = buffers(ctx, &[view]);
-                        res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                        res.push(tex(ctx, map)?);
-                        res.push(tex(ctx, found)?);
-                        res.push(tex(ctx, past)?);
-                        res.push(tex(ctx, kept)?);
-                        res.push(tex(ctx, depth)?);
-                        res.push(tex(ctx, normal)?);
-                        ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
-                        binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
-                        ctx.push(Command::Dispatch { x, y, z: 1 });
-                        Ok(())
-                    });
-                // What the resolve wrote is both the next frame's history and this frame's
-                // reflection.
-                reflected = kept;
-            }
-            g.add_pass("ssr_add", PassKind::Compute)
-                .texture(source, Access::Sampled(CS))
-                .texture(reflected, Access::Sampled(CS))
-                .texture(combined, Access::StorageWrite(CS))
-                .side_effect()
-                .record({
-                    move |ctx| {
-                        let mut res = buffers(ctx, &[]);
-                        res.push(tex(ctx, source)?);
-                        res.push(tex(ctx, reflected)?);
-                        res.push(tex(ctx, combined)?);
-                        ctx.push(Command::SetComputePipeline(p.ssr_add.1));
-                        binder_add.bind(ctx, p.ssr_add.0, &res)?;
-                        ctx.push(Command::Dispatch { x, y, z: 1 });
-                        Ok(())
-                    }
-                });
-            scene_hdr = combined;
-            reflection_buffer = Some(reflected);
-        }
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.
@@ -6299,7 +6446,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("dof", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(blurred, Access::StorageWrite(CS))
@@ -6338,7 +6485,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("motion_blur", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
@@ -6393,7 +6540,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("taa", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(history, Access::Sampled(CS))
@@ -6427,7 +6574,7 @@ impl Gpu {
                 let (w, h) = (bloom.desc.width, bloom.desc.height);
                 let bright = g
                     .add_pass("bloom_bright", PassKind::Compute)
-                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
                     .texture(scene_hdr, Access::Sampled(CS))
                     .subresource(down, TextureRange::mip(0), Access::StorageWrite(CS));
                 let dst = mip[0];
@@ -6453,7 +6600,7 @@ impl Gpu {
                     let (src, dst) = (mip[m - 1], mip[m]);
                     let pass = g
                         .add_pass(Name::indexed("bloom_down_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(down, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6482,7 +6629,7 @@ impl Gpu {
                     };
                     let pass = g
                         .add_pass(Name::indexed("bloom_up_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(up, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6507,9 +6654,10 @@ impl Gpu {
             _ => None,
         };
 
-        // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
-        // frames later and the block's exposure follows. Only the main view's measurement is read.
-        if plan.fx_settings.auto_exposure != 0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
+        // Eye adaptation measures the lit image as the post-process slot left it: with the
+        // reflections in it, and before depth of field, motion blur and the temporal resolve. The CPU reads the mean back some frames later and the block's exposure follows.
+        // Only the main view's measurement is read.
+        if plan.fx_settings.auto_exposure > 0.0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
             let binder = binder.clone();
             let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
             g.add_pass("exposure_measure", PassKind::Compute)
@@ -6532,12 +6680,13 @@ impl Gpu {
         // transient and the pass that follows fills the output. A frame drawn below the target's size
         // needs that second image for the same reason -- it is where the scale-up happens, since the
         // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
-        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height);
-        // 1 is FXAA and 3 the morphological pass, both after the tonemap; 2 is the temporal
-        // resolve before it, which needs no pass here.
+        // The same pass sharpens, so a sharpened frame runs it at the target's own size too.
+        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height)
+            || (plan.sharpens && plan.lit());
+        // 1 is FXAA, after the tonemap; 2 is the temporal resolve before it, which needs no pass
+        // here; every other value is off.
         let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
             (1, true) => Some((p.fxaa, "fxaa")),
-            (3, true) => Some((p.morpho, "morpho")),
             _ => None,
         };
         // A frame with no motion vectors or reflections still binds maps of the right type; the
@@ -6566,17 +6715,13 @@ impl Gpu {
         });
         // The tonemap reads its sources by pixel index, so it writes at the frame's own size; the
         // pass after it is the seam where that size becomes the target's.
-        let intermediate = |g: &mut RenderGraph<'static>, name| {
-            g.create_texture(
-                name,
-                TextureDesc::d2(
-                    OUTPUT_FORMAT,
-                    f.width,
-                    f.height,
-                    TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-                ),
-            )
-        };
+        let ldr_desc = TextureDesc::d2(
+            OUTPUT_FORMAT,
+            f.width,
+            f.height,
+            TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
+        );
+        let intermediate = |g: &mut RenderGraph<'static>, name| g.create_texture(name, ldr_desc);
         let tonemap_target = match smoothing.is_some() || upscaled {
             true => intermediate(g, "ldr"),
             false => out,
@@ -6584,7 +6729,7 @@ impl Gpu {
         g.add_pass("tonemap", PassKind::Render)
             .texture(sky_faces, Access::Sampled(FS))
             .buffer(view, Access::Uniform(FS))
-            .buffer(fx_buffer, Access::StorageRead(FS))
+            .buffer(fx_buffer, Access::Uniform(FS))
             .texture(scene_hdr, Access::Sampled(FS))
             .texture(albedo, Access::Sampled(FS))
             .texture(normal, Access::Sampled(FS))
@@ -6648,9 +6793,21 @@ impl Gpu {
                 });
             filtered = next;
         }
+        // The debug overlay and the overlay slot draw where the depth they test against is: into
+        // the image at the frame's own size, before the scale-up, so they land where the scene
+        // put them.
+        targets[FrameTarget::Output as usize] = Some(match upscaled {
+            true => (filtered, ldr_desc),
+            false => (out, out_desc),
+        });
+        if let Some((debug, buffers)) = debug {
+            debug.add_pass(g, binder, view, buffers, filtered, depth);
+        }
+        let [.., overlaid] = slot(g, Slot::Overlay, &mut targets, imports);
+        targets[FrameTarget::Output as usize] = Some((out, out_desc));
         if upscaled {
             let binder = binder.clone();
-            let source = filtered;
+            let source = overlaid;
             g.add_pass("upscale", PassKind::Render)
                 .buffer(view, Access::Uniform(FS))
                 .texture(source, Access::Sampled(FS))
@@ -6664,11 +6821,6 @@ impl Gpu {
                     Ok(())
                 });
         }
-
-        if let Some((debug, buffers)) = debug {
-            debug.add_pass(g, binder, view, buffers, out, depth);
-        }
-        slot(g, Slot::Overlay, &mut targets, imports);
 
         if let Some((ui, imported)) = ui {
             ui.add_passes(g, binder, &imported, (out, out_desc));

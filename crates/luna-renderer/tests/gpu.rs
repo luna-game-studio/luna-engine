@@ -1652,6 +1652,146 @@ fn debug_lines_and_text_draw_over_the_sky() {
 }
 
 #[test]
+fn a_debug_line_sits_in_the_same_place_when_the_frame_is_drawn_at_half_size() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |scale: f32| {
+            let mut app = scene_with(
+                backend,
+                SIZE,
+                sphere_mesh(),
+                Transform::from_translation([100.0, 0.0, 0.0]),
+                3.0,
+                [0.0, 0.0, -1.0],
+            )?;
+            set(&mut app, |s| s.render_scale = scale);
+            // A level red line above the middle and an upright green one left of it, both tested
+            // against the scene's depth.
+            overlay(&mut app, |_, d| {
+                d.line(
+                    Vec3::new(-1.0, 0.5, 0.0),
+                    Vec3::new(1.0, 0.5, 0.0),
+                    RED,
+                    true,
+                );
+                d.line(
+                    Vec3::new(-0.6, -1.0, 0.0),
+                    Vec3::new(-0.6, 1.0, 0.0),
+                    GREEN,
+                    true,
+                );
+            });
+            app.update();
+            stats(&mut app);
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        // The row the red line is on and the column the green one is on: the middle of what each
+        // adds to the sky, which has more blue than green and more green than red.
+        let place = |image: &Image| {
+            let (mut red, mut row, mut green, mut column) = (0.0, 0.0, 0.0, 0.0);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let p = image.pixel(x, y);
+                    let r = (p[0] as f32 - p[1] as f32).max(0.0);
+                    let g = (p[1] as f32 - p[2] as f32).max(0.0);
+                    red += r;
+                    row += r * (y as f32 + 0.5);
+                    green += g;
+                    column += g * (x as f32 + 0.5);
+                }
+            }
+            (row / red, column / green, red, green)
+        };
+        let (a, b) = (place(&full), place(&half));
+        println!(
+            "{backend:?}: row, column and how much of each line: {a:?} at full size, {b:?} at half"
+        );
+        // Three meters off, half a meter up and 0.6 to the left.
+        let scale = SIZE as f32 / 2.0 / (3.0 * (FOV / 2.0).tan());
+        let (row, column) = (
+            SIZE as f32 / 2.0 - 0.5 * scale,
+            SIZE as f32 / 2.0 - 0.6 * scale,
+        );
+        for (size, at) in [("full", a), ("half", b)] {
+            // A pixel of the frame drawn at half size is two of the image's.
+            assert!(
+                (at.0 - row).abs() < 1.0 && (at.1 - column).abs() < 1.0,
+                "{backend:?}: at {size} size the lines are at row {} and column {}, not at \
+                 {row} and {column}",
+                at.0,
+                at.1
+            );
+            assert!(at.2 > 1000.0 && at.3 > 1000.0, "{backend:?}: {at:?}");
+        }
+    }
+}
+
+#[test]
+fn an_overlay_pass_reads_the_frames_depth_where_it_draws_when_the_frame_is_drawn_at_half_size() {
+    // Paints green wherever the scene's depth holds a surface (reverse-Z: the sky is at 0).
+    const MARK: &str = "
+@group(0) @binding(0) var depth: texture_depth_2d;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    if textureLoad(depth, vec2i(p.xy), 0) <= 0.0 {
+        discard;
+    }
+    return vec4f(0.0, 1.0, 0.0, 1.0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |scale: f32| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set(&mut app, |s| s.render_scale = scale);
+            slot_pass(
+                &mut app,
+                Slot::Overlay,
+                RenderPass::FULLSCREEN,
+                MARK,
+                &[Binding::Target(FrameTarget::Depth)],
+            );
+            app.update();
+            app.update();
+            assert_eq!(stats(&mut app)["slot_passes"], 1, "{backend:?}");
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        // The marked pixels: how many, and their middle.
+        let marked = |image: &Image| {
+            let (mut n, mut x, mut y) = (0.0, 0.0, 0.0);
+            for py in 0..SIZE {
+                for px in 0..SIZE {
+                    if is_green(image.pixel(px, py)) {
+                        n += 1.0;
+                        x += px as f32 + 0.5;
+                        y += py as f32 + 0.5;
+                    }
+                }
+            }
+            (n, x / n, y / n)
+        };
+        let (a, b) = (marked(&full), marked(&half));
+        println!("{backend:?}: the mark is {a:?} at full size and {b:?} at half");
+        let middle = SIZE as f32 / 2.0;
+        for (size, at) in [("full", a), ("half", b)] {
+            assert!(
+                (at.1 - middle).abs() < 1.0 && (at.2 - middle).abs() < 1.0,
+                "{backend:?}: at {size} size the mark is not on the ball: {at:?}"
+            );
+        }
+        assert!(
+            b.0 > a.0 * 0.8 && b.0 < a.0 * 1.25,
+            "{backend:?}: the mark is not the ball's size: {a:?} at full size, {b:?} at half"
+        );
+    }
+}
+
+#[test]
 fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -2259,6 +2399,93 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
     }
 }
 
+#[test]
+fn a_camera_with_a_target_takes_the_volume_it_stands_in_and_the_main_camera_does_not() {
+    // Shows a texture over the output, texel for pixel.
+    const SHOW: &str = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(p.xy), 0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shown = |volume: bool| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            // The main camera steps well away and turns its back; a second camera where it stood
+            // renders into a texture that an overlay pass shows.
+            let mut main = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &Camera)>()
+                .for_each(&mut app.registry, |(e, _)| main = Some(e));
+            *app.registry.get_mut::<Transform>(main.unwrap()).unwrap() = Transform {
+                translation: [0.0, 0.0, 30.0],
+                rotation: glam::Quat::from_rotation_y(std::f32::consts::PI).to_array(),
+                ..Transform::IDENTITY
+            };
+            let target = app.registry.spawn((GpuTexture {
+                width: SIZE,
+                height: SIZE,
+                format: GpuTexture::RGBA8,
+                usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+            },));
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: Some(target),
+                },
+            ));
+            // A box around the second camera alone, which takes the colour out.
+            if volume {
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 3.0]),
+                    PostFxVolume {
+                        half_extents: [1.0; 3],
+                        ..PostFxVolume::default()
+                    },
+                    PostFxSettings {
+                        saturation: 0.0,
+                        ..PostFxSettings::overriding(&[PostFxSettings::SATURATION])
+                    },
+                ));
+            }
+            slot_pass(
+                &mut app,
+                Slot::Overlay,
+                RenderPass::FULLSCREEN,
+                SHOW,
+                &[Binding::Resource(target)],
+            );
+            app.update();
+            app.update();
+            let stats = stats(&mut app);
+            assert_eq!(stats["views"], 2, "{backend:?}");
+            assert_eq!(
+                stats["post_fx_volumes"], 0,
+                "{backend:?}: no volume reaches the main camera"
+            );
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(plain), Some(inside)) = (shown(false), shown(true)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the target view shows the ball as {plain:?}, and {inside:?} in the volume"
+        );
+        assert!(
+            plain[0] > plain[1] + 40,
+            "{backend:?}: the ball is red: {plain:?}"
+        );
+        assert!(
+            inside[0].abs_diff(inside[1]) <= 2 && inside[1].abs_diff(inside[2]) <= 2,
+            "{backend:?}: the volume around the target's camera takes its colour out: {inside:?}"
+        );
+    }
+}
+
 /// The renderer's default post-process block on its singleton.
 fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFxSettings)) {
     let singleton = app.registry.singleton(RENDERER);
@@ -2687,6 +2914,153 @@ fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
     }
 }
 
+/// A scene whose whole HDR image is `colour`, drawn with `f` applied to its post-process block.
+fn flat_frame(
+    backend: Backend,
+    colour: [f32; 3],
+    f: impl FnOnce(&mut PostFxSettings),
+) -> Option<Image> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    let [r, g, b] = colour;
+    let flat = format!(
+        "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+    return vec4f(vec3f({r:?}, {g:?}, {b:?}) + textureLoad(hdr, vec2i(p.xy), 0).rgb * 0.0, 1.0);
+}}"
+    );
+    slot_pass(
+        &mut app,
+        Slot::PostProcess,
+        RenderPass::FULLSCREEN,
+        &flat,
+        &[Binding::Target(FrameTarget::Hdr)],
+    );
+    set_fx(&mut app, f);
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// The linear value an sRGB-encoded byte stands for.
+fn linear(byte: u8) -> f32 {
+    let c = byte as f32 / 255.0;
+    match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    }
+}
+
+#[test]
+fn a_master_gain_scales_the_graded_image_without_moving_the_shadow_range() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A dim red frame inside the shadow range, which is graded grey: the range takes most of
+        // the red out. A master gain of four scales that result; it does not lift the frame out of
+        // the range that was grading it.
+        let graded = |gain: f32| {
+            flat_frame(backend, [0.3, 0.05, 0.05], |fx| {
+                fx.tonemap = 2;
+                fx.saturation_shadows = 0.0;
+                fx.shadows_max = 0.4;
+                fx.gain = gain;
+            })
+        };
+        let (Some(one), Some(four)) = (graded(1.0), graded(4.0)) else {
+            continue;
+        };
+        let (a, b) = (center(&one), center(&four));
+        println!("{backend:?}: gain 1 {a:?}, gain 4 {b:?}");
+        for c in 0..3 {
+            let (dim, bright) = (linear(a[c]), linear(b[c]));
+            assert!(
+                (bright / dim - 4.0).abs() < 0.3,
+                "{backend:?}: gain 4 is four times gain 1 in channel {c}: {a:?} against {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_midtones_and_highlights_ranges_each_grade_their_own_part_of_the_image() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Three flat grey frames, one in each range (the shadows end at 0.09 and the highlights
+        // start at 0.5 and are whole from 1), shown without a tone curve so a pixel is the graded
+        // value. An offset in one range moves that range's frame by that much and no other.
+        let shown = |level: f32, f: fn(&mut PostFxSettings)| {
+            let image = flat_frame(backend, [level; 3], |fx| {
+                fx.tonemap = 2;
+                f(fx);
+            })?;
+            Some(linear(center(&image)[0]))
+        };
+        let mut graded = vec![];
+        for level in [0.0, 0.3, 1.0] {
+            let (Some(plain), Some(midtones), Some(highlights)) = (
+                shown(level, |_| {}),
+                shown(level, |fx| fx.offset_midtones = 0.2),
+                shown(level, |fx| fx.offset_highlights = -0.5),
+            ) else {
+                break;
+            };
+            graded.push([plain, midtones, highlights]);
+        }
+        let [dark, middle, bright] = graded[..] else {
+            continue;
+        };
+        println!(
+            "{backend:?}: plain, midtones lifted, highlights lowered: dark {dark:?}, middle \
+             {middle:?}, bright {bright:?}"
+        );
+        let near = |a: f32, b: f32| (a - b).abs() < 0.02;
+        assert!(
+            near(middle[0], 0.3) && near(middle[1], 0.5),
+            "{backend:?}: the midtones' offset lifts the middle frame: {middle:?}"
+        );
+        assert!(
+            dark[1] == dark[0] && bright[1] == bright[0],
+            "{backend:?}: and no other: dark {dark:?}, bright {bright:?}"
+        );
+        assert!(
+            near(bright[0], 1.0) && near(bright[2], 0.5),
+            "{backend:?}: the highlights' offset lowers the bright frame: {bright:?}"
+        );
+        assert!(
+            dark[2] == dark[0] && middle[2] == middle[0],
+            "{backend:?}: and no other: dark {dark:?}, middle {middle:?}"
+        );
+    }
+}
+
+#[test]
+fn the_neutral_tone_mapping_mode_draws_its_own_curve() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Hable's curve with the Neutral mode's constants and a white point of 5.3, worked out
+        // by hand for three grey levels: middle grey stays where it is, 1.0 lands on the
+        // shoulder at 0.631, and the white point is white. ACES puts 1.0 at 232 and no curve at
+        // 255, so 208 is this mode's alone.
+        let mut bytes = vec![];
+        for level in [0.18, 1.0, 5.3] {
+            let Some(image) = flat_frame(backend, [level; 3], |fx| fx.tonemap = 1) else {
+                break;
+            };
+            bytes.push(center(&image)[0]);
+        }
+        let [grey, one, white] = bytes[..] else {
+            continue;
+        };
+        println!("{backend:?}: 0.18, 1.0 and 5.3 draw as {grey}, {one} and {white}");
+        for (drawn, wanted) in [(grey, 118u8), (one, 208), (white, 255)] {
+            assert!(
+                drawn.abs_diff(wanted) <= 2,
+                "{backend:?}: {grey}, {one}, {white} against 118, 208, 255"
+            );
+        }
+    }
+}
+
 #[test]
 fn film_grain_adds_noise_without_moving_the_brightness() {
     let _gpu = one_at_a_time();
@@ -2836,6 +3210,67 @@ fn chromatic_aberration_shifts_the_colour_channels_apart() {
 }
 
 #[test]
+fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |aberration: f32, flare: f32, sharpen: f32| {
+            let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.chromatic_aberration = aberration;
+            });
+            set(&mut app, |s| {
+                s.lens_flare = flare;
+                s.sharpen = sharpen;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(plain), Some(plain_flare), Some(split), Some(split_flare), Some(split_sharp)) = (
+            shot(0.0, 0.0, 0.0),
+            shot(0.0, 1.0, 0.0),
+            shot(0.2, 0.0, 0.0),
+            shot(0.2, 1.0, 0.0),
+            shot(0.2, 0.0, 1.0),
+        ) else {
+            continue;
+        };
+        // The middle of the second ghost, over flat sky: the aberration has nothing to shift
+        // there, so what the flare adds is the same with it and without it.
+        // The sun is 0.55 / tan(FOV / 2) of half the frame left of the middle, and that ghost 0.7
+        // times as far to the right.
+        let x = (SIZE as f32 * (0.5 + 0.7 * 0.5 * 0.55 / (FOV / 2.0).tan())) as u32;
+        let y = SIZE / 2;
+        let gain = |a: &Image, b: &Image| {
+            let (a, b) = (a.pixel(x, y), b.pixel(x, y));
+            [0, 1, 2].map(|c| b[c] as i32 - a[c] as i32)
+        };
+        let (without, with) = (gain(&plain, &plain_flare), gain(&split, &split_flare));
+        println!("{backend:?}: the flare adds {without:?}, and {with:?} under aberration");
+        assert!(without[0] > 8 && without[2] > 4, "{backend:?}: {without:?}");
+        for c in 0..3 {
+            assert!(
+                (without[c] - with[c]).abs() <= 2,
+                "{backend:?}: the aberration changes what the flare adds: {without:?} to {with:?}"
+            );
+        }
+        // Sharpening steepens the ball's edge in every channel, the two the aberration reads
+        // apart included.
+        let red = (0..SIZE * SIZE)
+            .filter(|i| {
+                split.pixel(i % SIZE, i / SIZE)[0] != split_sharp.pixel(i % SIZE, i / SIZE)[0]
+            })
+            .count();
+        println!("{backend:?}: sharpening moves the red of {red} pixels under aberration");
+        assert!(
+            red > 20,
+            "{backend:?}: the aberration drops the sharpening's red, {red} pixels"
+        );
+    }
+}
+
+#[test]
 fn a_screen_fade_takes_the_frame_to_black() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -2940,7 +3375,7 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
         let Some(mut steady) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        set_fx(&mut steady, |fx| fx.auto_exposure = 0);
+        set_fx(&mut steady, |fx| fx.auto_exposure = 0.0);
         steady.update();
         let fixed = frame(&mut steady);
 
@@ -2986,9 +3421,9 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.auto_exposure = 1;
-        fx.adapt_up = speed;
-        fx.adapt_down = speed;
+        fx.auto_exposure = 1.0;
+        fx.adapt_to_bright = speed;
+        fx.adapt_to_dark = speed;
         fx.exposure_min = -8.0;
         fx.exposure_max = 8.0;
     });
@@ -3063,7 +3498,93 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
         }
         let s = stats(&mut app);
         assert_eq!(s["exposure_ev"], json!(0.0), "{backend:?}: no adaptation");
-        assert_eq!(s["post_fx"]["auto_exposure"], json!(0), "{backend:?}");
+        assert_eq!(s["post_fx"]["auto_exposure"], json!(0.0), "{backend:?}");
+    }
+}
+
+/// The lit sphere with every HDR value multiplied by `light`, blooming and adapting to it.
+fn adapted_bloom_scene(backend: Backend, light: f32) -> Option<App> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    let scaled = format!(
+        "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+    let c = textureLoad(hdr, vec2i(p.xy), 0);
+    return vec4f(c.rgb * {light:.1}, c.a);
+}}"
+    );
+    slot_pass(
+        &mut app,
+        Slot::PostProcess,
+        RenderPass::FULLSCREEN,
+        &scaled,
+        &[Binding::Target(FrameTarget::Hdr)],
+    );
+    set_fx(&mut app, |fx| {
+        fx.auto_exposure = 1.0;
+        fx.adapt_to_bright = 200.0;
+        fx.adapt_to_dark = 200.0;
+        fx.bloom_intensity = 1.0;
+        fx.bloom_threshold = 0.3;
+    });
+    Some(app)
+}
+
+#[test]
+fn a_scene_eight_times_brighter_looks_the_same_once_the_eye_has_adapted() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(mut dim), Some(mut bright)) = (
+            adapted_bloom_scene(backend, 1.0),
+            adapted_bloom_scene(backend, 8.0),
+        ) else {
+            continue;
+        };
+        let mut ev = [0.0; 2];
+        for _ in 0..40 {
+            for (app, ev) in [&mut dim, &mut bright].into_iter().zip(&mut ev) {
+                app.update();
+                *ev = stats(app)["exposure_ev"].as_f64().unwrap();
+            }
+        }
+        assert!(
+            (ev[0] - ev[1] - 3.0).abs() < 0.05,
+            "{backend:?}: eight times the light is three stops less exposure: {ev:?}"
+        );
+        assert!(
+            stats(&mut dim)["bloom_passes"].as_u64().unwrap() > 0,
+            "{backend:?}"
+        );
+        let (a, b) = (frame(&mut dim), frame(&mut bright));
+        let mut worst = (0, 0, 0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+                let off = (0..3).map(|c| p[c].abs_diff(q[c])).max().unwrap();
+                if off > worst.0 {
+                    worst = (off, x, y);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: {:.2} and {:.2} EV, centre {:?} and {:?}, the worst pixel is {} apart at {}, {}",
+            ev[0],
+            ev[1],
+            center(&a),
+            center(&b),
+            worst.0,
+            worst.1,
+            worst.2
+        );
+        // What is left is the rounding of the half-float images the two frames went through.
+        assert!(
+            worst.0 <= 3,
+            "{backend:?}: the bright scene blooms as the dim one does: pixel {}, {} is {} apart",
+            worst.1,
+            worst.2,
+            worst.0
+        );
     }
 }
 
@@ -5910,6 +6431,108 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
 
 /// A red and a blue see-through ball on the camera's axis, each given as (z, radius), with the
 /// camera at z = 4 and the sun alone lighting them. `None` when the backend has no device here.
+/// A square two metres across in the XY plane with one face, towards +Z.
+fn sheet_mesh() -> VgMesh {
+    builder::build(&builder::SourceMesh {
+        positions: vec![
+            [-1.0, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+        ],
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        uvs: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        materials: vec![],
+    })
+}
+
+#[test]
+fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror ball, and between it and the eye a black pane that lets a tenth through. What
+        // the reflections add to the middle of the ball has to come through the pane as the ball
+        // itself does: a tenth of it. The frame is written without a tone curve and two stops
+        // down, so a pixel decodes to the light it stands for.
+        let middle = |reflections: f32, pane: bool| -> Option<f32> {
+            let mirror = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.05,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                mirror,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            if pane {
+                let mesh = spawn_mesh(&mut app.registry, &sheet_mesh());
+                let material = app.registry.spawn((Material {
+                    base_color: [0.0, 0.0, 0.0, 0.9],
+                    translucency: 0,
+                    ..Material::default()
+                },));
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 2.0]),
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(material),
+                    },
+                ));
+            }
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.reflection_roughness = 0.4;
+                fx.bloom_intensity = 0.0;
+                fx.tonemap = 2;
+                fx.exposure = -2.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            let patch = (SIZE / 2 - 4..SIZE / 2 + 4)
+                .flat_map(|y| (SIZE / 2 - 4..SIZE / 2 + 4).map(move |x| (x, y)));
+            let light = patch
+                .map(|(x, y)| {
+                    let c = f32::from(image.pixel(x, y)[1]) / 255.0;
+                    match c <= 0.04045 {
+                        true => c / 12.92,
+                        false => ((c + 0.055) / 1.055).powf(2.4),
+                    }
+                })
+                .sum::<f32>();
+            Some(light / 64.0)
+        };
+        let (Some(bare_off), Some(bare_on), Some(pane_off), Some(pane_on)) = (
+            middle(0.0, false),
+            middle(1.0, false),
+            middle(0.0, true),
+            middle(1.0, true),
+        ) else {
+            continue;
+        };
+        let (bare, through) = (bare_on - bare_off, pane_on - pane_off);
+        println!(
+            "{backend:?}: reflections add {bare:.4} to the bare mirror ({bare_off:.4} to \
+             {bare_on:.4}) and {through:.4} through the pane ({pane_off:.4} to {pane_on:.4})"
+        );
+        assert!(
+            bare > 0.03 && bare_on < 0.95,
+            "{backend:?}: the mirror reflects, inside the range the frame holds: {bare_off} to \
+             {bare_on}"
+        );
+        assert!(
+            through > 0.05 * bare && through < 0.2 * bare,
+            "{backend:?}: the pane lets a tenth of the reflection through, {through} of {bare}"
+        );
+    }
+}
+
 fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Option<App> {
     let glass = |r: f32, b: f32| Material {
         base_color: [r, 0.0, b, 0.8],
@@ -6183,6 +6806,107 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
     }
 }
 
+/// The middle of a transmitting ball that lets next to nothing of the sky through, under `light`
+/// alone: no ambient and no shadows, so the pixel is what that one light does to one layer.
+fn transmitting_ball(
+    backend: Backend,
+    translucency: u32,
+    sun: [f32; 3],
+    light: impl FnOnce(&mut App),
+) -> Option<[u8; 4]> {
+    let material = Material {
+        base_color: [0.5, 0.5, 0.5, 0.999],
+        roughness: 0.8,
+        translucency,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        4.0,
+        sun,
+    );
+    light(&mut app);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+        fx.sky_ambient = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(center(&frame(&mut app)))
+}
+
+#[test]
+fn a_backlit_transmitting_surface_is_no_brighter_than_the_same_surface_lit_from_the_front() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // What comes through a surface is at most what fell on its far side, spread as the lit
+        // side spreads it; the lit side also has its highlight. So the same sun straight behind
+        // the surface cannot make it brighter than straight in front of it.
+        let (Some(backlit), Some(front)) = (
+            transmitting_ball(backend, 2, [0.0, 0.0, 1.0], |_| {}),
+            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], |_| {}),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: the sun behind the surface {backlit:?}, in front of it {front:?}");
+        assert!(
+            luminance(backlit) > 30,
+            "{backend:?}: the sun comes through, {backlit:?}"
+        );
+        assert!(
+            luminance(backlit) <= luminance(front) + 3,
+            "{backend:?}: more comes through than fell on it, {backlit:?} against {front:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lamp_behind_a_transmitting_surface_lights_its_near_side() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A green lamp two metres behind the ball and a sun that gives off nothing: the side
+        // facing the eye faces away from the lamp, so only what comes through the surface can
+        // light it.
+        let lamp = |app: &mut App| {
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            app.registry.spawn((
+                PointLight {
+                    color: [0.1, 0.9, 0.1],
+                    intensity: 24.0,
+                    range: 8.0,
+                },
+                Transform::from_translation([0.0, 0.0, -2.0]),
+            ));
+        };
+        let (Some(lit), Some(through)) = (
+            transmitting_ball(backend, 1, [0.0, 0.0, -1.0], lamp),
+            transmitting_ball(backend, 2, [0.0, 0.0, -1.0], lamp),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: a lamp behind a lit surface {lit:?}, behind a transmitting one {through:?}"
+        );
+        assert!(
+            through[1] > lit[1] + 20,
+            "{backend:?}: the lamp does not come through, {through:?} against {lit:?}"
+        );
+    }
+}
+
 #[test]
 fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
     let _gpu = one_at_a_time();
@@ -6257,6 +6981,56 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
                 "{backend:?}: the flares are not drawn with {name} on, {with} pixels"
             );
         }
+    }
+}
+
+#[test]
+fn a_lens_flare_is_ghosts_on_the_line_from_the_sun_through_the_middle_of_the_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun is left of the middle at the frame's own height, so the line from it through
+        // the middle is the middle row: the ghosts sit on that row and nowhere else.
+        let shot = |flare: f32| {
+            let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set(&mut app, |s| s.lens_flare = flare);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(off), Some(on)) = (shot(0.0), shot(1.0)) else {
+            continue;
+        };
+        let changed = |x: u32, y: u32| off.pixel(x, y) != on.pixel(x, y);
+        let rows = |from: u32, to: u32| {
+            (from..to)
+                .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+                .filter(|&(x, y)| changed(x, y))
+                .count() as u32
+        };
+        let (moved, away) = (
+            rows(0, SIZE),
+            rows(0, SIZE / 4) + rows(SIZE - SIZE / 4, SIZE),
+        );
+        println!(
+            "{backend:?}: the flare moves {moved} pixels, {away} of them in the top and bottom \
+             quarters; above the middle {:?} -> {:?}",
+            off.pixel(SIZE / 2, SIZE / 8),
+            on.pixel(SIZE / 2, SIZE / 8)
+        );
+        assert!(
+            moved > 100,
+            "{backend:?}: no ghost is drawn, {moved} pixels"
+        );
+        assert!(
+            moved < SIZE * SIZE / 2,
+            "{backend:?}: the flare is a brightening of the frame, {moved} pixels"
+        );
+        assert!(
+            !changed(SIZE / 2, SIZE / 8),
+            "{backend:?}: a pixel off the line is changed by the flare"
+        );
+        assert_eq!(away, 0, "{backend:?}: ghosts far off the line");
     }
 }
 
@@ -6588,6 +7362,99 @@ fn a_distorting_surface_bends_the_same_whichever_way_the_camera_faces() {
             bent < flat + 80,
             "{backend:?}: the bend follows the camera, {bent} pixels against {flat}"
         );
+    }
+}
+
+#[test]
+fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A wall that gives off one white, a red see-through sheet before it, and before that a
+        // small ball that bends and has next to no colour of its own. Wall and sheet are each one
+        // colour all over, so shifting them shows the same thing: through the ball the frame
+        // reads as it does when the ball does not bend, which is the wall through red.
+        let shot = |distortion: f32| -> Option<Image> {
+            let wall = Material {
+                base_color: [0.0, 0.0, 0.0, 1.0],
+                emissive: [0.8; 3],
+                roughness: 1.0,
+                ..Material::default()
+            };
+            let slab = |z: f32, depth: f32| Transform {
+                translation: [0.0, 0.0, z],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [8.0, 8.0, depth],
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                box_mesh(),
+                wall,
+                slab(-3.0, 0.1),
+                4.0,
+                // From behind the wall, so nothing but what the wall gives off is in the frame.
+                [0.0, 0.0, 1.0],
+            );
+            let sheet = spawn_mesh(&mut app.registry, &box_mesh());
+            let red = app.registry.spawn((Material {
+                base_color: [0.9, 0.1, 0.1, 0.75],
+                translucency: 0,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                slab(-1.0, 0.02),
+                MeshInstance {
+                    mesh: Some(sheet),
+                    material: Some(red),
+                },
+            ));
+            let ball = spawn_mesh(&mut app.registry, &sphere_mesh());
+            let bending = app.registry.spawn((Material {
+                base_color: [1.0, 1.0, 1.0, 0.02],
+                translucency: 0,
+                distortion,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 0.0, 1.5],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.6; 3],
+                },
+                MeshInstance {
+                    mesh: Some(ball),
+                    material: Some(bending),
+                },
+            ));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(flat), Some(bent)) = (shot(0.0), shot(0.3)) else {
+            continue;
+        };
+        // Off the ball's middle, where it faces the eye and shifts nothing, and inside its
+        // silhouette, eleven pixels from its middle to its rim.
+        for (x, y) in [
+            (SIZE / 2 + 5, SIZE / 2),
+            (SIZE / 2, SIZE / 2 + 5),
+            (SIZE / 2 - 4, SIZE / 2 - 4),
+        ] {
+            let (a, b) = (flat.pixel(x, y), bent.pixel(x, y));
+            println!("{backend:?}: at ({x}, {y}) {a:?} without the bend and {b:?} with it");
+            assert!(
+                i32::from(a[0]) > i32::from(a[1]) + 40,
+                "{backend:?}: the wall shows through red, {a:?}"
+            );
+            assert!(
+                (0..3).all(|c| a[c].abs_diff(b[c]) <= 4),
+                "{backend:?}: the bend loses the red sheet behind it, {b:?} against {a:?}"
+            );
+        }
     }
 }
 
@@ -7146,6 +8013,43 @@ fn indirect_light_changes_smoothly_across_a_ball() {
 }
 
 #[test]
+fn the_sky_view_shows_the_irradiance_the_lighting_reads_and_not_one_tone_a_face() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun stands to the right, so the sky is brighter that way. The light a surface takes
+        // from the sky turns with its normal, mixing the faces the normal leans towards; one texel
+        // of the nearest face is a single tone across almost all of this view, which looks down
+        // one face.
+        let Some(mut app) = scene(backend, 4.0, [-1.0, 0.0, 0.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| fx.sky_sun = 2.0);
+        set(&mut app, |s| s.debug_view = DebugView::Sky as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        // Along the middle row of the right half, which shows the irradiance.
+        let row: Vec<u32> = (SIZE / 2 + 2..SIZE - 4)
+            .map(|x| luminance(image.pixel(x, SIZE / 2)))
+            .collect();
+        let (first, last) = (row[0], row[row.len() - 1]);
+        let steepest = row.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
+        println!(
+            "{backend:?}: the irradiance runs from {first} to {last} across the right half, \
+             {steepest} at its steepest"
+        );
+        assert!(
+            last > first + 10,
+            "{backend:?}: the irradiance does not turn towards the sun: {first} to {last}"
+        );
+        assert!(
+            steepest <= 6,
+            "{backend:?}: and it turns smoothly, not in steps of {steepest}"
+        );
+    }
+}
+
+#[test]
 fn the_prefiltered_sky_is_sharper_at_its_first_mip_than_at_its_last() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -7161,23 +8065,16 @@ fn the_prefiltered_sky_is_sharper_at_its_first_mip_than_at_its_last() {
         app.update();
         app.update();
         let frame = frame(&mut app);
-        let spread = |left: u32, right: u32| {
-            let (mut lo, mut hi) = (u32::MAX, 0u32);
-            for y in 2..SIZE - 2 {
-                for x in left..right {
-                    let l = luminance(frame.pixel(x, y));
-                    lo = lo.min(l);
-                    hi = hi.max(l);
-                }
-            }
-            hi - lo
-        };
-        // The debug view puts the fine mip on the left half and the coarse one on the right.
-        let (fine, coarse) = (spread(2, SIZE / 2 - 2), spread(SIZE / 2 + 2, SIZE - 2));
-        println!("{backend:?}: the first mip spreads {fine}, the last {coarse}");
+        // The debug view puts the fine mip on the left half and the light read from the coarse one
+        // on the right, so the two sides of the middle of the frame both look at the sun. The first
+        // mip holds the sun's glow there; the last mip holds the mean of the half of the sky around
+        // it, which is dimmer.
+        let fine = luminance(frame.pixel(SIZE / 2 - 2, SIZE / 2));
+        let coarse = luminance(frame.pixel(SIZE / 2 + 1, SIZE / 2));
+        println!("{backend:?}: towards the sun the first mip is {fine}, the last {coarse}");
         assert!(
-            coarse + 4 < fine,
-            "{backend:?}: the coarse mip is flatter, {coarse} against {fine}"
+            coarse + 8 < fine,
+            "{backend:?}: the coarse mip spreads the glow out, {coarse} against {fine}"
         );
     }
 }
@@ -7186,8 +8083,10 @@ fn the_prefiltered_sky_is_sharper_at_its_first_mip_than_at_its_last() {
 fn a_transparent_surface_takes_the_suns_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A caster in front of a see-through receiver, lit by the sun alone. With shadows on, the
-        // sun's contribution to the receiver has to drop; with them off it must not.
+        // A caster between the sun and a see-through receiver, lit by the sun alone. The sun comes
+        // from up and to the left of the camera, so the caster's shadow lands on the middle of the
+        // side of the ball the camera sees, beside the caster and not behind it. With shadows on,
+        // the sun's contribution to the receiver has to drop; with them off it must not.
         let build = |strength: f32| -> Option<App> {
             let glass = Material {
                 base_color: [0.8, 0.8, 0.8, 0.6],
@@ -7200,7 +8099,7 @@ fn a_transparent_surface_takes_the_suns_shadow() {
                 glass,
                 Transform::IDENTITY,
                 4.0,
-                [0.0, 0.0, -1.0],
+                [1.0, -1.0, -1.0],
             );
             // A caster between the sun and the ball.
             let caster = Material {
@@ -7212,9 +8111,9 @@ fn a_transparent_surface_takes_the_suns_shadow() {
             let material = app.registry.spawn((caster,));
             app.registry.spawn((
                 Transform {
-                    translation: [-0.6, 0.6, 0.6],
+                    translation: [-0.8, 0.8, 1.8],
                     rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [0.5, 0.5, 0.5],
+                    scale: [0.3, 0.3, 0.3],
                 },
                 MeshInstance {
                     mesh: Some(mesh),
@@ -7405,6 +8304,127 @@ fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
         assert!(
             after > before,
             "{backend:?}: sharpening steepens the edge, {after} against {before}"
+        );
+    }
+}
+
+#[test]
+fn sharpening_a_full_size_frame_is_limited_by_the_contrast_around_each_pixel() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let amount = 2.0;
+        let (Some(plain), Some(crisp)) = (
+            scaled_up_ball(backend, 1.0, 0.0),
+            scaled_up_ball(backend, 1.0, amount),
+        ) else {
+            continue;
+        };
+        // The filter a frame drawn smaller is sharpened with never moves a pixel by more than a
+        // quarter of the spread among it and the four around it, times the amount: a frame drawn
+        // at full size is sharpened by the same filter, so it keeps the same limit.
+        let (mut moved, mut over, mut worst) = (0, 0, 0.0f32);
+        for y in 1..SIZE - 1 {
+            for x in 1..SIZE - 1 {
+                let cross = [(x, y), (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
+                for c in 0..3 {
+                    let around = cross.map(|(x, y)| plain.pixel(x, y)[c]);
+                    let spread = around.iter().max().unwrap() - around.iter().min().unwrap();
+                    let limit = 0.25 * amount * spread as f32 + 1.0;
+                    let step = plain.pixel(x, y)[c].abs_diff(crisp.pixel(x, y)[c]) as f32;
+                    moved += (step > 0.0) as u32;
+                    over += (step > limit) as u32;
+                    worst = worst.max(step - limit);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: sharpening moves {moved} values, {over} of them past the limit, the \
+             worst by {worst}"
+        );
+        assert!(moved > 100, "{backend:?}: nothing was sharpened");
+        assert_eq!(over, 0, "{backend:?}: the worst is {worst} past its limit");
+    }
+}
+
+#[test]
+fn a_data_view_is_not_sharpened_and_scales_up_without_mixing_its_values() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let clusters = |render_scale: f32, sharpen: f32| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set(&mut app, |s| {
+                s.debug_view = DebugView::Clusters as u32;
+                s.render_scale = render_scale;
+                s.sharpen = sharpen;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(plain), Some(sharpened), Some(half)) =
+            (clusters(1.0, 0.0), clusters(1.0, 2.0), clusters(0.5, 2.0))
+        else {
+            continue;
+        };
+        assert_eq!(
+            differing(&plain, &sharpened),
+            0,
+            "{backend:?}: sharpening changed a view that shows data"
+        );
+        // Drawn at half size, each pixel of the frame is a block of four of the image: a filter
+        // that mixed neighbours would put colours between two clusters' that stand for neither.
+        let mut mixed = 0;
+        for y in (0..SIZE).step_by(2) {
+            for x in (0..SIZE).step_by(2) {
+                let block = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+                mixed += block
+                    .iter()
+                    .any(|&(bx, by)| half.pixel(bx, by) != half.pixel(x, y))
+                    as u32;
+            }
+        }
+        // And the view still shows the ball against the sky.
+        let colours: std::collections::BTreeSet<[u8; 4]> = (0..SIZE * SIZE)
+            .map(|i| half.pixel(i % SIZE, i / SIZE))
+            .collect();
+        println!(
+            "{backend:?}: {mixed} blocks hold a mixed colour, {} colours in all",
+            colours.len()
+        );
+        assert!(colours.len() > 1, "{backend:?}: {colours:?}");
+        assert_eq!(mixed, 0, "{backend:?}: the scale-up mixed cluster colours");
+    }
+}
+
+#[test]
+fn the_depth_view_tells_a_surface_forty_meters_away_from_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball large enough to cover the middle of the frame from forty meters.
+        let Some(mut app) = scene_with(
+            backend,
+            SIZE,
+            sphere_mesh(),
+            Transform {
+                scale: [10.0; 3],
+                ..Transform::IDENTITY
+            },
+            50.0,
+            [0.0, 0.0, -1.0],
+        ) else {
+            continue;
+        };
+        set(&mut app, |s| s.debug_view = DebugView::Depth as u32);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let (ball, sky) = (center(&image), image.pixel(2, 2));
+        println!("{backend:?}: a ball forty meters away {ball:?}, the sky {sky:?}");
+        assert!(sky[0] < 8, "{backend:?}: the sky is black, {sky:?}");
+        // The fourth root of near / distance, 0.05 / 40, is 0.19: a grey of about 120.
+        assert!(
+            (100..=140).contains(&ball[0]),
+            "{backend:?}: the ball stands out from the sky, {ball:?}"
         );
     }
 }
@@ -7784,6 +8804,33 @@ fn the_fade_mixes_in_the_next_cascade_where_the_two_disagree() {
 }
 
 #[test]
+fn the_cascades_view_gives_the_nearest_cascade_a_colour_of_its_own() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 2.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| {
+            fx.shadow_strength = 1.0;
+            fx.shadow_distance = 40.0;
+        });
+        set(&mut app, |s| {
+            s.debug_view = DebugView::Cascades as u32;
+            s.shadow_blend = 0.0;
+        });
+        app.update();
+        app.update();
+        let ball = center(&frame(&mut app));
+        println!("{backend:?}: the ball, a meter off in the first of four cascades, is {ball:?}");
+        // A quarter of full red, which is 137 once encoded, and no green outside a fade.
+        assert!(
+            (127..=147).contains(&ball[0]) && ball[1] == 0 && ball[2] == 0,
+            "{backend:?}: the nearest cascade is a quarter red, {ball:?}"
+        );
+    }
+}
+
+#[test]
 fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -7829,7 +8876,7 @@ fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
         app.update();
         app.update();
         let image = frame(&mut app);
-        // Red is the cascade index over three, so a scene spanning more than one cascade shows more
+        // Red rises with the cascade index, so a scene spanning more than one cascade shows more
         // than one red value. The fade rides in green and is 0 until a blend width is set, so this
         // measures the cascade and not the fade.
         let mut reds = std::collections::BTreeSet::new();
@@ -8273,6 +9320,160 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
     }
 }
 
+/// A frame `size` pixels square of an unlit red surface of alpha 0.5 at the origin, seen from
+/// 2.5 m, before a wall that gives off one white and takes no light. `None` for the surface
+/// leaves the wall alone.
+fn red_glass_before_a_white_wall(
+    backend: Backend,
+    size: u32,
+    surface: Option<(VgMesh, Transform)>,
+    backface_culling: bool,
+) -> Option<Image> {
+    let wall = Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [0.8; 3],
+        roughness: 1.0,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, size)?,
+        box_mesh(),
+        wall,
+        Transform {
+            translation: [0.0, 0.0, -3.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [8.0, 8.0, 0.1],
+        },
+        2.5,
+        // From behind the wall, so nothing but what the wall gives off is in the frame.
+        [0.0, 0.0, 1.0],
+    );
+    if let Some((mesh, pose)) = surface {
+        let mesh = spawn_mesh(&mut app.registry, &mesh);
+        let material = app.registry.spawn((Material {
+            base_color: [0.9, 0.1, 0.1, 0.5],
+            translucency: 0,
+            ..Material::default()
+        },));
+        app.registry.spawn((
+            pose,
+            MeshInstance {
+                mesh: Some(mesh),
+                material: Some(material),
+            },
+        ));
+    }
+    set(&mut app, |s| s.backface_culling = backface_culling);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.sky_ambient = 0.0;
+        fx.shadow_strength = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// The least and the greatest green inside the middle three quarters of a see-through ball's
+/// silhouette: a ball a unit across its radius in `red_glass_before_a_white_wall`.
+fn tint_inside_a_see_through_ball(backend: Backend, backface_culling: bool) -> Option<(u8, u8)> {
+    const SIZE: u32 = 256;
+    let ball = Some((sphere_mesh(), Transform::IDENTITY));
+    let image = red_glass_before_a_white_wall(backend, SIZE, ball, backface_culling)?;
+    // The silhouette of a unit ball 2.5 m away, in pixels.
+    let rim = (1.0f32 / 2.5).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+    let inside = (0.75 * rim) as i32;
+    let mut range = (u8::MAX, u8::MIN);
+    for y in -inside..=inside {
+        for x in -inside..=inside {
+            if x * x + y * y <= inside * inside {
+                let middle = (SIZE / 2) as i32;
+                let green = image.pixel((middle + x) as u32, (middle + y) as u32)[1];
+                range = (range.0.min(green), range.1.max(green));
+            }
+        }
+    }
+    Some(range)
+}
+
+#[test]
+fn a_closed_see_through_ball_is_one_tint_inside_its_silhouette() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The eye looks through the ball's near half and, where back faces are drawn, its far
+        // half too. Either is a tint; some patches through one layer and others through two is
+        // not. With back-face culling the far half is not drawn, so the ball is lighter than
+        // without it, and each is one tint all over.
+        let (Some(culled), Some(both)) = (
+            tint_inside_a_see_through_ball(backend, true),
+            tint_inside_a_see_through_ball(backend, false),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: green inside the ball from {} to {} with back-face culling, from {} to \
+             {} without",
+            culled.0, culled.1, both.0, both.1
+        );
+        for (name, range) in [("with", culled), ("without", both)] {
+            assert!(
+                range.1 - range.0 <= 3,
+                "{backend:?}: {name} back-face culling the ball is one tint, green from {} to {}",
+                range.0,
+                range.1
+            );
+        }
+        assert!(
+            culled.0 > both.1 + 20,
+            "{backend:?}: one layer lets more of the wall through than two, {culled:?} against \
+             {both:?}"
+        );
+    }
+}
+
+#[test]
+fn a_one_sided_see_through_sheet_shows_from_behind_only_without_back_face_culling() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A sheet with one face, as an opaque sheet has: from its front it tints the wall, and
+        // from behind it is drawn only when back faces are.
+        let half_turn = Transform {
+            translation: [0.0; 3],
+            rotation: [0.0, 1.0, 0.0, 0.0],
+            scale: [1.0; 3],
+        };
+        let middle = |pose: Option<Transform>, backface_culling: bool| {
+            let sheet = pose.map(|pose| (sheet_mesh(), pose));
+            let image = red_glass_before_a_white_wall(backend, SIZE, sheet, backface_culling)?;
+            Some(center(&image))
+        };
+        let (Some(wall), Some(front), Some(behind), Some(behind_drawn)) = (
+            middle(None, true),
+            middle(Some(Transform::IDENTITY), true),
+            middle(Some(half_turn), true),
+            middle(Some(half_turn), false),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the wall {wall:?}, through the sheet's front {front:?}, from behind \
+             {behind:?}, from behind with back faces drawn {behind_drawn:?}"
+        );
+        assert!(
+            wall[1] > front[1] + 15,
+            "{backend:?}: the sheet tints the wall, {front:?} against {wall:?}"
+        );
+        assert_eq!(
+            behind, wall,
+            "{backend:?}: a culled back face draws nothing"
+        );
+        assert_eq!(
+            behind_drawn, front,
+            "{backend:?}: a back face that is drawn tints as the front does"
+        );
+    }
+}
+
 #[test]
 fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
     let _gpu = one_at_a_time();
@@ -8643,70 +9844,6 @@ fn a_probe_gives_no_light_when_the_ambient_light_is_turned_off() {
     }
 }
 
-#[test]
-fn the_morphological_pass_puts_intermediate_values_along_an_edge() {
-    let _gpu = one_at_a_time();
-    for backend in backends() {
-        // An antialiaser's whole job is to turn a step into a ramp: count the pixels whose
-        // luminance is strictly between the two sides of the ball's silhouette. With the pass off
-        // there are almost none, because a rasterised edge lands on one side or the other.
-        let ramped = |antialiasing: u32| -> Option<u32> {
-            let mut app = scene_in(
-                new_app(backend, SIZE)?,
-                sphere_mesh(),
-                // Emissive and black, so the ball is one flat tone: the only ramp in the frame is
-                // then the one the antialiaser makes at its silhouette. A lit ball has a gradient of
-                // its own across the whole surface, which swamps the count.
-                Material {
-                    base_color: [0.0, 0.0, 0.0, 1.0],
-                    emissive: [0.02, 0.02, 0.02],
-                    roughness: 0.9,
-                    ..Material::default()
-                },
-                Transform::IDENTITY,
-                4.0,
-                [0.0, 0.0, -1.0],
-            );
-            set_fx(&mut app, |fx| {
-                fx.antialiasing = antialiasing;
-                fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
-            });
-            app.update();
-            app.update();
-            let frame = frame(&mut app);
-            // The ball is dark and the sky bright: count the pixels that are neither.
-            let mut mid = 0;
-            for y in 2..SIZE - 2 {
-                for x in 2..SIZE - 2 {
-                    let l = luminance(frame.pixel(x, y));
-                    if l > 150 && l < 450 {
-                        mid += 1;
-                    }
-                }
-            }
-            Some(mid)
-        };
-        let (Some(off), Some(fxaa), Some(morpho)) = (ramped(0), ramped(1), ramped(3)) else {
-            continue;
-        };
-        println!(
-            "{backend:?}: {off} in-between pixels without antialiasing, {fxaa} with FXAA, {morpho} with the morphological pass"
-        );
-        // Both antialiasers put a ramp along the edge; what says the new one is actually chosen is
-        // that its ramp is not FXAA's. Comparing against no antialiasing alone would pass with FXAA,
-        // which is what the first version of this test did.
-        assert!(
-            morpho > off + 20,
-            "{backend:?}: the morphological pass adds no ramp, {morpho} against {off}"
-        );
-        assert!(
-            morpho != fxaa,
-            "{backend:?}: antialiasing 3 ran FXAA rather than its own pass, {morpho}"
-        );
-    }
-}
-
 /// A flat dark slab filling the lower half of the frame under a flat sky, drawn at `render_scale`
 /// of the target's size with `antialiasing`. Its top edge lies between the two middle rows of
 /// pixels when `rise` is 0, and otherwise climbs `rise` meters to each side of the middle, which is
@@ -8759,65 +9896,27 @@ fn slab_under_the_sky(
 }
 
 #[test]
-fn the_morphological_pass_leaves_a_level_edge_alone_and_ramps_the_steps_of_a_sloped_one() {
+fn an_antialiasing_mode_past_the_last_one_draws_as_antialiasing_off() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let (Some(level), Some(level_smoothed), Some(stepped), Some(smoothed)) = (
-            slab_under_the_sky(backend, 0.0, 0, 1.0),
-            slab_under_the_sky(backend, 0.0, 3, 1.0),
+        // A sloped edge is a staircase, which any antialiasing pass would change.
+        let (Some(off), Some(three), Some(nine)) = (
             slab_under_the_sky(backend, 0.5, 0, 1.0),
             slab_under_the_sky(backend, 0.5, 3, 1.0),
+            slab_under_the_sky(backend, 0.5, 9, 1.0),
         ) else {
             continue;
         };
         let (sky, slab) = (
-            luminance(level.pixel(SIZE / 2, 4)),
-            luminance(level.pixel(SIZE / 2, SIZE - 4)),
+            luminance(off.pixel(SIZE / 2, 4)),
+            luminance(off.pixel(SIZE / 2, SIZE - 4)),
         );
         assert!(
             sky > slab + 100,
             "the slab has to stand out: {slab} under {sky}"
         );
-        // A level edge has no staircase to remove, and blending across it would only soften it.
-        assert_eq!(
-            differing(&level, &level_smoothed),
-            0,
-            "{backend:?}: an edge that lies along the pixel rows is left as it was drawn"
-        );
-        // A sloped edge is a staircase: each row holds one step, with a run of sixteen pixels to
-        // either side of it. The pass turns the step into a ramp along the row and leaves the run
-        // alone.
-        let mut steps = 0;
-        for y in 1..SIZE - 1 {
-            for x in 4..SIZE - 5 {
-                let (a, b) = (
-                    luminance(stepped.pixel(x, y)),
-                    luminance(stepped.pixel(x + 1, y)),
-                );
-                if a.abs_diff(b) < 100 {
-                    continue;
-                }
-                steps += 1;
-                let (p, q) = (
-                    luminance(smoothed.pixel(x, y)),
-                    luminance(smoothed.pixel(x + 1, y)),
-                );
-                let (lo, hi) = (a.min(b), a.max(b));
-                assert!(
-                    lo < p && p < hi && lo < q && q < hi && (p < q) == (a < b),
-                    "{backend:?}: the step at {x}, {y} from {a} to {b} becomes a ramp, {p} then {q}"
-                );
-                for run in [x - 3, x + 4] {
-                    assert_eq!(
-                        smoothed.pixel(run, y),
-                        stepped.pixel(run, y),
-                        "{backend:?}: the run beside the step at {x}, {y} is left as it was drawn"
-                    );
-                }
-            }
-        }
-        println!("{backend:?}: {steps} steps along the sloped edge");
-        assert!(steps >= 3, "{backend:?}: the edge has to step, {steps}");
+        assert_eq!(differing(&off, &three), 0, "{backend:?}: mode 3");
+        assert_eq!(differing(&off, &nine), 0, "{backend:?}: mode 9");
     }
 }
 
@@ -9393,8 +10492,11 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [0.1, 0.2, 0.9, 0.45],
-                    roughness: 0.2,
+                    // One layer of it covers what the eye sees: the ball's far half is culled.
+                    base_color: [0.1, 0.2, 0.9, 0.7],
+                    // Rough, so the middle of the ball shows its colour and not the sun's
+                    // highlight.
+                    roughness: 0.9,
                     base_color_tex: texture,
                     ..Material::default()
                 },
@@ -9443,7 +10545,8 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [0.1, 0.1, 0.1, 0.6],
+                    // One layer of it covers what the eye sees: the ball's far half is culled.
+                    base_color: [0.1, 0.1, 0.1, 0.84],
                     emissive: [0.5, 0.5, 0.5],
                     emissive_tex: texture,
                     translucency: 0,
@@ -9468,6 +10571,68 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
         assert!(
             b[1] > b[0] + 30 && b[1] > b[2] + 30,
             "{backend:?}: the image's green is what it gives off, {b:?} against {a:?}"
+        );
+    }
+}
+
+#[test]
+fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
+    let _gpu = one_at_a_time();
+    const SIZE: u32 = 256;
+    for backend in backends() {
+        // A ball of 192 triangles whose vertices carry the sphere's own normals, lit from the
+        // side. Shaded with those it is a smooth gradient; shaded with each triangle's own facing
+        // it is facets, a step at every edge. The largest step between two neighbouring pixels,
+        // well inside the ball, tells the two apart.
+        let step = |alpha: f32| -> Option<u32> {
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                builder::build(&builder::cube_sphere(4)),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, alpha],
+                    roughness: 0.8,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                2.5,
+                [-1.0, -0.3, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            // Seven tenths of the silhouette of a unit ball 2.5 m away, in pixels.
+            let rim = (1.0f32 / 2.5).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+            let inside = (0.7 * rim) as i32;
+            let middle = (SIZE / 2) as i32;
+            let at =
+                |x: i32, y: i32| luminance(image.pixel((middle + x) as u32, (middle + y) as u32));
+            let mut largest = 0;
+            for y in -inside..=inside {
+                for x in -inside..inside {
+                    if x * x + y * y <= inside * inside
+                        && (x + 1) * (x + 1) + y * y <= inside * inside
+                    {
+                        largest = largest.max(at(x, y).abs_diff(at(x + 1, y)));
+                    }
+                }
+            }
+            Some(largest)
+        };
+        let (Some(opaque), Some(see_through)) = (step(1.0), step(0.95)) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the largest step between neighbours is {opaque} on the opaque ball and \
+             {see_through} on the see-through one"
+        );
+        assert!(
+            see_through <= opaque + 10,
+            "{backend:?}: the see-through ball has edges the opaque one does not, a step of \
+             {see_through} against {opaque}"
         );
     }
 }
@@ -10332,7 +11497,9 @@ fn transparency_in_one_slice_still_blends_in_order() {
                 app,
                 sphere_mesh(),
                 Material {
-                    base_color: [1.0, 0.0, 0.0, 0.5],
+                    // One layer of each ball covers what the eye sees: their far halves are
+                    // culled.
+                    base_color: [1.0, 0.0, 0.0, 0.75],
                     roughness: 0.9,
                     ..Material::default()
                 },
@@ -10341,7 +11508,7 @@ fn transparency_in_one_slice_still_blends_in_order() {
                 [0.0, 0.0, -1.0],
             );
             let blue = app.registry.spawn((Material {
-                base_color: [0.0, 0.0, 1.0, 0.5],
+                base_color: [0.0, 0.0, 1.0, 0.75],
                 roughness: 0.9,
                 ..Material::default()
             },));
@@ -10417,8 +11584,10 @@ fn render_stats_count_the_transparent_triangles_a_full_slice_drops() {
 
 #[test]
 fn white_balance_warms_and_cools_a_neutral_surface() {
-    // A grey ball under the sun, shown at three white points. The neutral one must not move the
-    // image at all; a low temperature warms it, a high one cools it, and the tint leans it green.
+    // A grey ball under the sun, balanced for three whites. The neutral one must not move the
+    // image at all. The setting is the white of the light the image is balanced for, as it is in
+    // Flax and Unreal: balancing for a hotter, bluer light warms the image, for a cooler one
+    // cools it, and for a greener one (a positive tint) leans it magenta.
     let _gpu = one_at_a_time();
     let shown = |backend: Backend, temp: f32, tint: f32| -> Option<[u8; 3]> {
         let app = new_app(backend, SIZE)?;
@@ -10449,10 +11618,12 @@ fn white_balance_warms_and_cools_a_neutral_surface() {
         let Some(neutral) = shown(backend, 6500.0, 0.0) else {
             continue;
         };
-        let warm = shown(backend, 2500.0, 0.0).unwrap();
-        let cool = shown(backend, 12000.0, 0.0).unwrap();
-        let green = shown(backend, 6500.0, 1.0).unwrap();
-        println!("{backend:?}: neutral {neutral:?} warm {warm:?} cool {cool:?} green {green:?}");
+        let warm = shown(backend, 12000.0, 0.0).unwrap();
+        let cool = shown(backend, 2500.0, 0.0).unwrap();
+        let magenta = shown(backend, 6500.0, 1.0).unwrap();
+        println!(
+            "{backend:?}: neutral {neutral:?} warm {warm:?} cool {cool:?} magenta {magenta:?}"
+        );
         // The default is the identity: it must read exactly as the shipped default block does.
         let base = shown(backend, 6500.0, 0.0).unwrap();
         assert_eq!(neutral, base, "6500 K is the neutral white point");
@@ -10461,19 +11632,19 @@ fn white_balance_warms_and_cools_a_neutral_surface() {
         let w = warm[0] as i32 - warm[2] as i32;
         let c = cool[0] as i32 - cool[2] as i32;
         let ng = neutral[1] as i32 - (neutral[0] as i32 + neutral[2] as i32) / 2;
-        let gg = green[1] as i32 - (green[0] as i32 + green[2] as i32) / 2;
+        let mg = magenta[1] as i32 - (magenta[0] as i32 + magenta[2] as i32) / 2;
         assert!(
             w > n,
-            "{backend:?}: 2500 K should read warmer, {warm:?} against {neutral:?}"
+            "{backend:?}: 12000 K should read warmer, {warm:?} against {neutral:?}"
         );
         assert!(
             c < n,
-            "{backend:?}: 12000 K should read cooler, {cool:?} against {neutral:?}"
+            "{backend:?}: 2500 K should read cooler, {cool:?} against {neutral:?}"
         );
-        // The tint pushes green against red and blue together.
+        // The tint pushes red and blue together against green.
         assert!(
-            gg > ng,
-            "{backend:?}: a green tint should lean green, {green:?} against {neutral:?}"
+            mg < ng,
+            "{backend:?}: a positive tint should lean magenta, {magenta:?} against {neutral:?}"
         );
     }
 }

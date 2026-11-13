@@ -39,6 +39,8 @@ pub(crate) struct Instances {
     moved: Vec<u32>,
     /// Live instances per mesh slot.
     per_mesh: Vec<u32>,
+    /// Live instances per material index: the index an instance names, the first of its slots.
+    per_material: Vec<u32>,
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
     /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `Prefab` and `Disabled`; `None`
     /// makes the next sync look at every instance.
@@ -59,6 +61,13 @@ impl Instances {
 
     pub fn per_mesh(&self) -> &[u32] {
         &self.per_mesh
+    }
+
+    /// Whether a live instance names the material at `index`.
+    pub fn uses_material(&self, index: u32) -> bool {
+        self.per_material
+            .get(index as usize)
+            .is_some_and(|&n| n > 0)
     }
 
     pub fn bytes(&self, slots: Range<u32>) -> &[u8] {
@@ -141,7 +150,7 @@ impl Instances {
             let world_from_local = t.world_from_local();
             let slot = match self.slots.get(&e) {
                 Some(&slot) => {
-                    self.count(self.shadow[slot as usize].mesh, false);
+                    self.count(slot, false);
                     slot
                 }
                 None => self.allocate(e),
@@ -161,8 +170,8 @@ impl Instances {
                 mesh,
                 pad: 0,
             };
-            self.count(mesh, true);
             self.shadow[slot as usize] = instance;
+            self.count(slot, true);
             if instance.prev_world_from_local != instance.world_from_local {
                 self.moved.push(slot);
             }
@@ -185,20 +194,27 @@ impl Instances {
     fn release(&mut self, e: Entity, slot: u32) {
         self.slots.remove(&e);
         self.entities[slot as usize] = None;
-        self.count(self.shadow[slot as usize].mesh, false);
+        self.count(slot, false);
         self.shadow[slot as usize] = free_slot();
         self.free.push(slot);
     }
 
-    fn count(&mut self, mesh: u32, add: bool) {
+    /// Counts the instance in `slot` in or out of its mesh's and its material's instances.
+    fn count(&mut self, slot: u32, add: bool) {
+        let InstanceGpu { mesh, material, .. } = self.shadow[slot as usize];
         if mesh == NO_MESH {
             return;
         }
-        if self.per_mesh.len() <= mesh as usize {
-            self.per_mesh.resize(mesh as usize + 1, 0);
+        for (counts, index) in [
+            (&mut self.per_mesh, mesh),
+            (&mut self.per_material, material),
+        ] {
+            if counts.len() <= index as usize {
+                counts.resize(index as usize + 1, 0);
+            }
+            let n = &mut counts[index as usize];
+            *n = if add { *n + 1 } else { *n - 1 };
         }
-        let n = &mut self.per_mesh[mesh as usize];
-        *n = if add { *n + 1 } else { *n - 1 };
     }
 }
 

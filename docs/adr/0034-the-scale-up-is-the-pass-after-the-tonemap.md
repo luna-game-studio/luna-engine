@@ -39,6 +39,12 @@ filtering problem and no filtering change fixes it.
 Amended 2026-11-12.
 
 - The filter is Catmull-Rom over four texels on each axis, sixteen loads, where this record first described bilinear weights from four. The reason for loads rather than a sampler is unchanged.
-- The pass also sharpens, by `RenderSettings::sharpen`, after its filter, limited by the contrast of the source texels around the pixel; in a frame that is scaled up the tonemap's own sharpening stands down, so one edge is not steepened twice.
-- The morphological antialias (`antialiasing` 3) reads by pixel index like FXAA and stays on the frame's side of the seam with it.
+- The pass also sharpens, by `RenderSettings::sharpen`, after its filter, limited by the contrast of the source texels around the pixel.
 - An output pixel's centre maps to the same place in the source, so the scaled image stays where it was drawn.
+
+Amended 2026-11-13.
+
+- Sharpening is this pass's alone, with one filter at every render scale. A frame drawn at the target's own size with `sharpen` above 0 records the pass too, each pixel reading its own texel, and the tonemap sharpens nothing: a `render_scale` that crosses 1.0 keeps the same sharpening on both sides.
+- The debug overlay and the `overlay` slot draw into the frame-sized image, with the frame's depth, before this pass. The order is tonemap, antialiasing, overlay, scale-up, UI.
+- "A game chooses it per frame as the load changes" overstates what a change costs. A new scale is a new frame size, which re-creates the view's images and drops the temporal histories (antialiasing, reflections) for that frame, so a scale that moves every frame has no history to resolve against.
+- "It needs jittered history and motion vectors at the frame's resolution" is not what keeps a temporal scale-up out: `antialiasing` 2 has both. What it lacks is a history at the target's size and a resolve that resamples the frame into it. Flax's default places the scale-up there, inside temporal antialiasing; this renderer's is the spatial one after it.

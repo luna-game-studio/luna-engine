@@ -200,10 +200,13 @@ component! {
 }
 
 component! {
-    /// Parameters of an opaque surface. Texture fields name [`Texture`] entities, or
-    /// [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots draw into,
-    /// sampled as drawn this frame), sampled with the mesh's texture coordinates; none, or an
-    /// entity that is no texture, counts as none.
+    /// Parameters of a surface. It is opaque unless the alpha of `base_color` is below 1 or its
+    /// base-colour [`Texture`] holds a texel that is not opaque: then it is see-through and
+    /// blended, or a cutout when `alpha_cutoff` is above 0. Texture fields name [`Texture`]
+    /// entities, or [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots
+    /// draw into, sampled as drawn this frame), sampled with the mesh's texture coordinates;
+    /// none, or an entity that is no texture, counts as none. A render target's alpha is never
+    /// looked at, so it makes no surface see-through.
     /// Every cluster slot of a mesh drawn with it draws this material; [`MaterialSlots`] gives
     /// each slot its own.
     /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
@@ -226,15 +229,20 @@ component! {
         // An image multiplied into `emissive`, so what a surface gives off can vary across it.
         pub emissive_tex: Option<Entity>,
         // A cutout: a fragment whose alpha is below this is not drawn at all, rather than blended.
-        // 0 draws every fragment, which is what a material without a cutout wants. A cutout is
-        // never blended, so a cutoff under 1/255, too small to drop anything, draws the surface
-        // whole whatever alpha its image holds.
+        // 0 draws every fragment, which is what a material without a cutout wants. From 1/255 up
+        // the surface is a cutout and never blended. Below that it drops nothing and stops an
+        // image's alpha from making the surface see-through, so a surface whose `base_color` alpha
+        // is 1 is drawn whole; one whose `base_color` alpha is below 1 is blended all the same.
         pub alpha_cutoff: f32,
-        // 0 unlit, 1 lit by the sun and the sky, 2 lit and transmitting: a surface the light also
-        // reaches from the far side, as a leaf or a lampshade does.
+        // How a see-through surface is lit: 0 unlit, 1 lit by every light and the sky, 2 lit and
+        // transmitting, where every light also reaches the eye from the far side, as through a
+        // leaf or a lampshade. Read for a blended surface only: an opaque surface and a cutout are
+        // always lit and never transmit.
         pub translucency: u32,
-        // How far this material bends what is behind it, as a fraction of the frame: a transparent
-        // surface with distortion set shows the scene shifted rather than straight through it.
+        // How far a see-through surface bends the opaque scene behind it: its index of refraction
+        // minus one. The scene is read shifted by the surface's facing as the eye sees it times
+        // this, in fractions of the frame's size. 0 shows the scene straight through. Read for a
+        // blended surface only.
         pub distortion: f32,
     }
 }
@@ -362,13 +370,16 @@ pub enum DebugView {
     Velocity = 5,
     /// What each pixel reflects, before it is added to the image: black means it reflected nothing.
     Reflections = 6,
-    /// Which of the four directional-shadow cascades shades each pixel, red through to white as
-    /// the cascade index rises, and green for the part of a cascade that fades into the next one.
+    /// Which of the four directional-shadow cascades shades each pixel: red rises with the cascade
+    /// index, a quarter for the nearest and full for the fourth, and green is how far the pixel is
+    /// into its cascade's fade into the next one.
     Cascades = 7,
-    /// The scene's depth, brightest nearest the eye and black where nothing was drawn.
+    /// The scene's depth as the fourth root of the near plane over the distance: brightest nearest
+    /// the eye, still grey a hundred meters away, and black where nothing was drawn.
     Depth = 8,
     /// The prefiltered sky: the left half of the frame is its finest mip, the sky itself, and the
-    /// right half its coarsest, the irradiance over pi.
+    /// right half the irradiance over pi the lighting reads from its coarsest, around each
+    /// direction as a normal.
     Sky = 9,
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
@@ -424,19 +435,21 @@ component! {
     /// a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth
     /// pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose
     /// normal cone faces away from the eye and back-facing triangles, which does not change the
-    /// image of closed meshes.
+    /// image of closed opaque meshes; a closed see-through mesh is one layer with it and two
+    /// without.
     pub struct RenderSettings {
         pub debug_view: u32,
         pub lod_threshold_px: f32,
         pub occlusion: bool,
         pub backface_culling: bool,
         // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
-        // the tonemap brings it back to the target's size.
+        // the tonemap, antialiasing and the debug overlay brings it back to the target's size.
         pub render_scale: f32,
         // Share of a cascade's own range over which it fades into the next one.
         pub shadow_blend: f32,
-        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass when the
-        // frame is rendered below the target's size, and by the tonemap when it is not.
+        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass, with one
+        // filter at every render scale, limited by the contrast around each pixel. A frame
+        // rendered at the target's size runs that pass for the sharpening alone.
         pub sharpen: f32,
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.
@@ -451,10 +464,12 @@ component! {
         // the sun through the middle of the frame, drawn only while the sun is actually in view and
         // nothing solid covers it.
         pub lens_flare: f32,
-        // The temperature the image is shown at, in kelvin. 6500 is the neutral white a scene is
-        // lit and graded against; a lower value warms the image and a higher one cools it.
+        // The white the image is balanced for, in kelvin, as the setting of this name is in Flax
+        // and Unreal: the temperature of the light that should come out white. 6500 is neutral; a
+        // higher value warms the image and a lower one cools it, from 2000 up.
         pub white_temp: f32,
-        // How far the white point leans green (positive) or magenta (negative), from -1 to 1.
+        // How far that white leans green (positive) or magenta (negative), from -1 to 1: balancing
+        // for a greener light leans the image magenta.
         pub white_tint: f32,
     }
 }
