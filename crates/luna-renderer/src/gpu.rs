@@ -3609,10 +3609,7 @@ impl Gpu {
     /// Drops the RAM mip chain of `e` when its texels changed.
     fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
         if let Some(store) = ram {
-            store
-                .lock()
-                .unwrap()
-                .remove_key(&(MIP_CHAINS, e.to_bits()));
+            store.lock().unwrap().remove_key(&(MIP_CHAINS, e.to_bits()));
         }
     }
 

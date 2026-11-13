@@ -940,7 +940,10 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
         }
         let (b, r, s) = cells(&mut app, "evicted");
         assert_eq!(s["texture_evicted"], 1, "{backend:?}: {s}");
-        assert!(close(b, [255; 4]) && close(r, [255; 4]), "{backend:?}: {b:?} {r:?}");
+        assert!(
+            close(b, [255; 4]) && close(r, [255; 4]),
+            "{backend:?}: {b:?} {r:?}"
+        );
 
         // Named again, it is uploaded into the index it left.
         app.registry
@@ -954,7 +957,10 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
         // Its entity goes while the material still names it.
         app.registry.despawn(checker_tex);
         let (b, r, _) = cells(&mut app, "despawned");
-        assert!(close(b, [255; 4]) && close(r, [255; 4]), "{backend:?}: {b:?} {r:?}");
+        assert!(
+            close(b, [255; 4]) && close(r, [255; 4]),
+            "{backend:?}: {b:?} {r:?}"
+        );
     }
 }
 

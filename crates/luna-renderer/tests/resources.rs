@@ -260,7 +260,10 @@ fn a_texture_is_uploaded_when_a_material_first_names_it() {
     let s = stats(&mut app);
     assert_eq!(s["texture_uploads"], 0, "{s}");
     assert_eq!(s["texture_bytes"], 0, "{s}");
-    assert_eq!(app.invoke("resource.stats", json!({})).unwrap()["ram"]["entries"], 0);
+    assert_eq!(
+        app.invoke("resource.stats", json!({})).unwrap()["ram"]["entries"],
+        0
+    );
 
     let mat = material(&mut app, None);
     app.update();
