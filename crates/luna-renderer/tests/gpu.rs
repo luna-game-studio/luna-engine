@@ -6904,6 +6904,9 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
             fx.antialiasing = 2;
             fx.bloom_intensity = 0.0;
         });
+        // A view into a texture this small holds cascade maps of 256 texels where the main view
+        // holds the setting's: at that size both views draw the sun's shadow into the same maps.
+        set(&mut app, |s| s.shadow_map_size = 256);
         for _ in 0..16 {
             app.update();
         }
