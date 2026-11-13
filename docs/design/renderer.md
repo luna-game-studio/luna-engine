@@ -29,6 +29,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `inner_angle: f32`, `outer_angle: f32` (the cone's half-angles, radians), and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`; position from the entity's pose, and the cone points down its own −Z ("Lights") |
 | `Decal` | `color: [f32;4]`, `normal_threshold: f32`, `mode: u32` (0 mix, 1 add, 2 multiply), `texture: Option<Entity>`; a box placed by the entity's pose ("Decals") |
 | `Probe` | `color: [f32;4]`, `blend: f32`; a sphere placed by the entity's pose ("Probes") |
+| `Fog` | `density: f32`, `color: [f32;3]`, `height: f32` (world meters), `height_falloff: f32`, `start_distance: f32`, `max_opacity: f32`, `cutoff_distance: f32` (0 for no end); one per scene, the lowest entity id of several ("Sky, atmosphere and fog") |
 | `LineSet` | `depth_test`, `cast_shadow: bool`; debug geometry in blobs `lines`, `triangles`, `text`, `batch_draws` ("Debug draw overlay") |
 | `DebugBatch` | tag; triangles in local space for line sets to draw: blobs `batch_vertices`, `batch_indices` |
 | `DynamicMesh` | `material: Option<Entity>`; world-space triangles in blobs `dynamic_vertices`, `dynamic_indices` ("Dynamic meshes") |
@@ -71,7 +72,7 @@ Meshes and textures can also be imported as assets (R11-35, `docs/design/paradig
    - decode `vis` into the triangle, fetch its 3 vertices, transform them, and compute barycentrics from the pixel ray;
    - interpolate the normal and uv;
    - write the G-buffer: `albedo_metal: Rgba8Unorm`, `normal_rough: Rgba16Float` (world normal xyz + roughness), `emissive: Rgba16Float`.
-7. **lighting** (compute, per pixel): decals repaint the albedo ("Decals"), then GGX/Lambert for the directional, point and spot lights ("Lights"), plus indirect light ("Indirect light") and fog ("Sky, atmosphere and fog") → `hdr: Rgba16Float`. Background pixels get the sky, with alpha 0 where every drawn pixel has 1.
+7. **lighting** (compute, per pixel): decals repaint the albedo ("Decals"), then GGX/Lambert for the directional, point and spot lights ("Lights"), plus indirect light ("Indirect light") and fog ("Sky, atmosphere and fog") → `hdr: Rgba16Float`. Background pixels get the sky seen through the fog, with alpha 0 where every drawn pixel has 1.
    Clusters the forward pass blends are never in the raster pass's triangle list; they are
    drawn after the lighting pass (see Transparency).
 8. **tonemap** (render, fullscreen triangle): tonemap of `hdr` into the output target, which is the surface frame or an offscreen `Rgba8Unorm` target for headless runs and tests. With a debug view it instead shows data (see "Debug views").
@@ -100,7 +101,7 @@ The effect families described below add passes around these eight. A frame with 
 | 7 `cascades` | red is the cascade index plus one over four, so the nearest cascade is a quarter red and the fourth full red; green the share of the fade into the next cascade ("Directional shadows") |
 | 8 `depth` | the fourth root of the reverse-Z depth (the near plane over the distance): white at the near plane, a mid grey a meter away, still grey at a hundred meters, black where nothing was drawn |
 | 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame; on the right the irradiance the lighting reads from its coarsest mip, by the same lookup, around each direction as a normal ("Sky, atmosphere and fog") |
-| 10 `fog` | with fog on, the fog's own radiance at each surface, before it is mixed into the colour |
+| 10 `fog` | with fog on, the fog's own radiance along each pixel's ray, before it is mixed into the colour: to the nearest see-through surface or strand where one covers the pixel (the forward pass and the strands write theirs), to the opaque surface or out into the sky elsewhere ("Sky, atmosphere and fog") |
 | 11 `light complexity` | two counts, each out of 32: red is how many lights the pixel's loop walks, green how many of them reach it, so red without green is a light walked for nothing ("Lights") |
 
 The cascade, depth, fog and light complexity views are written by the *lighting* pass, not the tonemap: each needs the depth buffer, or the world position rebuilt from it, and the tonemap binds no depth. Cascades, depth and light complexity are data, so the tonemap shows them as written instead of tone mapping them.
@@ -205,13 +206,13 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `bloom_high_mix`), `exposure` in EV, `tonemap` (0 ACES, 1 Neutral, 2 None), grading
   (`saturation`, `contrast`, `gamma`, `gain`, `offset`, and the same five per tonal range), and
   `vignette` / `vignette_shape`, then the fields of the families that came after: grain, chromatic
-  aberration and fade, fog, eye adaptation, `antialiasing`, depth of field, ambient occlusion,
+  aberration and fade, eye adaptation, `antialiasing`, depth of field, ambient occlusion,
   motion vectors and motion blur, and reflections. Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
   `REFLECTION_TEMPORAL`, `ALL`), so a holder changes only what it means to change. On the
   `luna.renderer` singleton the block is the project's look and its mask is ignored; on an entity
   with a `PostFxVolume` it is that volume's contribution.
-  The mask is a `u64` with 59 bits taken. The settings that are not a view's look are
-  `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
+55 bits taken. The fog is scene data, a `Fog` component, and no
+  volume blends it ("Sky, atmosphere and fog")  `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
   `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`,
   `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's ("Directional
   shadows") and the sky's are its `Sky` component's ("Sky, atmosphere and fog"), so no volume
@@ -269,8 +270,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `*_highlights` with `shadows_max` / `highlights_min`), `grain` / `grain_size` (the particle's
   size in pixels) / `grain_speed`, `chromatic_aberration` (the red and blue channels read apart,
   growing from the middle of the image; a fraction of a pixel still fringes, since the fetches are
-  bilinear) and `fade` in the tonemap; `fog_density` / `fog_start` / `fog_height_falloff` /
-  `fog_color` in the lighting pass ("Sky, atmosphere and fog"); depth of field
+  bilinear) and `fade` in the tonemap; depth of field
   (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
@@ -629,7 +629,7 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
 ## Sky, atmosphere and fog
 
 `Sky` in `src/lib.rs`; `sky_colour`, `sun_disc` and `sky_prefilter` in
-`crates/luna-renderer/src/shaders.rs`, and the fog at the end of the `lighting` function.
+`crates/luna-renderer/src/shaders.rs`, and the `FOG` part (`fog_along`, `fogged`); `Fog` in `src/lib.rs` and `fog_of` in `src/gpu.rs`.
 
 - **The sky is a component.** A `Sky` holds what the sky is: `zenith` and `horizon` colours,
   `atmosphere`, `sun_disc`, `cloud_coverage`, `cloud_scale` and `cloud_speed`. One per scene:
@@ -702,24 +702,60 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   no pixel of the ball or of the sky away from it; the upper sky changes between two frames a
   second apart with a wind and not without one; a cloud layer gives the sky structure; the
   atmosphere's colour changes from the zenith to the horizon where a flat sky's does not.
-- **Fog.** `fog_density` (0 off) fogs every lit surface in the lighting pass by the optical depth
-  along the ray from the eye, starting `fog_start` meters out and thinned with height by
-  `fog_height_falloff` (the exponential's integral between the eye's height and the surface's).
-  The surface's colour is mixed towards the fog's radiance by `1 − exp(−depth)`.
-- **The fog scatters the sun.** The fog's radiance is `fog_color` plus the sun's colour times a
-  forward Henyey-Greenstein phase (g = 0.6), so fog glows towards the sun and not away from it.
+- **Fog is a component.** `Fog { density, color, height, height_falloff, start_distance,
+  max_opacity, cutoff_distance }` on an entity; a scene has one, and with several the one on the
+  entity with the lowest id is used (`fog_of`, the sun's tie-break). It is scene data, not part
+  of the post-process block, so no volume blends it, and every view of the scene looks through
+  it: the frame reads it once into `ViewCommon` and each view block carries it (`fog`,
+  `fog_colour`, `fog_reach`), which is how the strands, which bind no post-process block, see it.
+  No `Transform` is read: `height` is in world meters.
+- **One function.** `fogged(colour, direction, distance)` in the `FOG` part is the fog, called by
+  the lighting pass for every surface and for every sky pixel, by the forward pass for every
+  see-through fragment, lit or unlit, and by the strands, on every lighting variant. It mixes
+  the colour towards the fog's radiance by the fog's opacity along the ray, and in
+  `DebugView::Fog` returns the radiance alone; a see-through surface or a strand then shows its
+  own fog over what is behind it.
+- **Density and opacity.** The density is `density · exp(−height_falloff · (y − height))`, so
+  0 falloff is even fog. The fog fills the ray from `start_distance` to `cutoff_distance` (0 for
+  no end); the height changes linearly along a ray, so the optical depth over that stretch has a
+  closed form (`fog_depth`), and the opacity is `1 − exp(−depth)`, capped at `max_opacity`. A
+  ray that meets nothing runs to `FOG_ENDLESS` (10⁹ m): even fog hides the sky at every
+  elevation, and fog that thins with height leaves the zenith nearly its own colour, since the
+  integral straight up converges to `density / height_falloff`.
+- **The fog scatters the sun.** The fog's radiance is `color` plus the sun's colour times a
+  forward Henyey-Greenstein phase (g = 0.6, `fog_phase`), so fog glows towards the sun and not
+  away from it.
 - **Fog shadows.** `RenderSettings::fog_shadows` (on by default) multiplies that sun term by the
-  share of the fog along the ray that the sun reaches: `light_visibility` at eight midpoints of
-  the part of the ray that holds fog, from `fog_start` to the surface, each weighted by the fog's
-  density at its height and read from the cascades ("Directional shadows"). A shadow in clear air
-  takes nothing away. A beam through a gap is
-  bright and the air behind a wall is not; without cascades the share is 1. `DebugView::Fog`
-  shows the fog's radiance alone.
-- **Not here.** A froxel volume: the fog is one analytic integral per pixel along the ray to the
-  opaque surface, so only the sun lights it, the sky's own pixels take none, and see-through
-  surfaces are not fogged. The device support exists (`compute_writes_3d_storage_texture` in the
-  RHI conformance suite writes a 3D storage texture in one compute pass and reads it in the next).
-  Volumetric clouds, a precomputed atmosphere, and a cloud layer's height or seed: every sky's
+  share of the fog along the ray that the sun reaches: the variant's own `light_visibility` at
+  eight points, each where an equal share of the ray's opacity has gathered (the inverse of the
+  optical depth), so each counts the same and the points crowd where the fog is thick and near:
+  a shadow in clear air, or behind fog that already hides it, takes nothing away. In the lighting
+  variant with cascades it reads the cascades ("Directional shadows"), in the overlay's variant
+  the overlay's map, and with none the share is 1; the forward pass reads the cascades, and the
+  strands bind no shadow map, so their fog takes the whole sun.
+- **Lamps scatter in it.** Every point and spot light whose range the ray crosses adds its glow:
+  the light grid's run of the ray's tile in each depth slice, each light integrated over the
+  stretch of the ray inside that slice and inside its range, so no light counts twice and none
+  the ray crosses is missed. The inverse square is integrated in closed form
+  (`(atan((b − c)/h) − atan((a − c)/h)) / h` for a ray passing `h` from the light, nearest at `c`);
+  the density, what the fog in front hides, the range window, a spot's cone and the phase are
+  taken where the stretch passes nearest the light. The glow ends at the light's range and keeps
+  to a spot's cone. The sum is radiance added in front of what lies behind, divided by the opacity
+  so the one mix carries it. A frame whose only light is the sun walks no slice.
+- **Cost.** The lighting pass at 1920 × 1080 on the build machine, timed with timestamps around
+  it, a floor and thirty balls, the sun casting four cascades, fog with a height falloff: 0.06 to
+  0.07 ms with fog off, 0.30 to 0.38 ms with fog and the sun only (almost all of it the eight cascade
+  reads), 0.51 to 0.64 ms with 64 lamps in view (0.09 to 0.12 ms with them and no fog). Reading
+  the lights of each of the eight points' clusters instead, with `local_light` at each point,
+  cost 0.66 to 0.70 ms with the 64 lamps, and it misses a narrow beam that crosses the ray
+  between two points.
+- **Not here.** A froxel volume (a 3D texture of the fog's light, lit per cell, with a history
+  per view): the fog is evaluated along each pixel's ray, so a lamp's glow is not shadowed
+  (neither by its own spot map nor by the sun's), a spot's cone is tested at one point of the
+  stretch (a ray crossing the beam far from where it passes nearest the light misses the glow),
+  and the sun's shadow in the fog is eight samples, which band on a long ray through a narrow
+  beam. The froxel volume needs a 3D binding class on the bindless variant first. Volumetric
+  clouds, a precomputed atmosphere, and a cloud layer's height or seed: every sky's
   clouds are the same noise.
 
 ## Probes
@@ -1601,7 +1637,7 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   that surface is dimmed with the scene. Measured with a pane that lets a tenth through, before
   a black ball on a wall giving off 0.8, and a clear distorting ball before the pane: where the
   shift moves the wall onto the ball the pixel reads 0.81, and 0.10 would be right. See-through
-  surfaces take no fog and no decals, and cast no shadow ("Directional shadows"). Alpha is read on cluster meshes alone: a dynamic mesh is drawn opaque
+  surfaces take no decals, and cast no shadow ("Directional shadows"). Alpha is read on cluster meshes alone: a dynamic mesh is drawn opaque
   whatever its material's alpha or cutoff, and strands have no transparency.
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
   records exactly one; an unused see-through material and a cutout in use record none of this

@@ -361,7 +361,7 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
 
 **Post FX Settings**:
-The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, fog, shadows, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. The mask is full, so a look setting added since is a `RenderSettings` field that no volume blends.
+The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, shadows, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. A look setting added while the mask was full is a `RenderSettings` field that no volume blends, and the fog is scene data, which no volume blends either.
 _Avoid_: Post-process material, effects list
 
 **Post FX Volume**:
@@ -419,6 +419,10 @@ _Avoid_: Stamp, projector (the term is Decal; it does project, along its box's o
 A sphere carrying an environment, so the reflection and the indirect light of a surface inside it can be taken from it rather than from the sky.
 The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
 _Avoid_: Reflection capture, envmap, IBL probe
+
+**Fog**:
+The scene's one height fog, a component whose density thins exponentially above a height of its own, and which every view's rays pass through on their way to the sky, an opaque surface, a see-through one or a strand alike, all fogged by one function. Its light is its own colour plus the sun and the lamps scattered towards the eye, each where it reaches the air the ray crosses.
+_Avoid_: Distance fog (the fog is also a height fog), volumetric fog (that is a froxel volume, which is not built), atmosphere (the sky's own scattering)
 
 **Sky**:
 The scene's `Sky` component, what is drawn where no surface is: a horizon-to-zenith gradient, an atmosphere scattering the Sun's light, the Sun's disc and a drifting cloud layer. One per scene, the lowest entity's; a scene with none has the default one. It lights every surface at the radiance it is drawn with, through the Prefiltered Sky, which holds all of it but the disc.

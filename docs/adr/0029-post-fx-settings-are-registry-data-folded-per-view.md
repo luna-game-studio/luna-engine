@@ -53,7 +53,7 @@ other component, rather than a renderer-private list of actors.
   is: the fold tests each one's box against the eye before it blends the ones in reach.
   A frame with no volume and no effect at a non-neutral value records exactly the passes it recorded
   before post-processing existed.
-- Effects are drawn from the block throughout the frame: in the lighting pass (fog, the shadow
+- Effects are drawn from the block throughout the frame: in the lighting pass (the shadow
   settings, indirect light and ambient occlusion), in the passes between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve, the bloom chain), in the tonemap
   itself (exposure, tone mapping mode, grading, vignette, grain, chromatic aberration, fade), and in
@@ -71,3 +71,5 @@ Amended 2026-11-12. "Nothing else decides an effect's parameters" held until the
 Superseded in part by ADR 0036. The block has no shadow field: a shadow's strength, distance and bias are fields of the light that casts it, `shadow_blend` with them, and no volume blends them. The mask has 61 fields and three bits free.
 
 The two consequences about where effects are drawn and what waits were rewritten on the same date. They had said that effects are drawn in two places, the bloom chain and the tonemap, and that depth of field, motion blur, screen-space reflections, temporal anti-aliasing, lens flares and FXAA waited for motion vectors, a history buffer, a cubemap or a second image; all of those are built.
+
+Amended 2026-11-13. The fog is not part of the block: it is scene data, a `luna-renderer::Fog` component, one per scene, which every view looks through and no volume blends.
