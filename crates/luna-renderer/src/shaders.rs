@@ -1036,24 +1036,34 @@ fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
     return from_world * (m * vec4f(p, 1.0));
 }
 
+// A cascade's box starts at the part of the view it is fitted to, but what shadows that part may
+// stand anywhere between it and the sun. Such a caster is flattened onto the front of the box
+// instead of being clipped away: it is nearer than every receiver in the box either way.
+// shortcut: flattened per vertex, so a triangle reaching from in front of the box deep into it
+// reads nearer than it is between its corners; clamp depth per fragment if meshes get that large.
+fn cascade_position(index: u32, from_world: mat4x4f) -> vec4f {
+    let clip = shadow_position(index, from_world);
+    return vec4f(clip.xy, max(clip.z, 0.0), clip.w);
+}
+
 @vertex
 fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return shadow_position(index, view.scene_shadow_from_world);
+    return cascade_position(index, view.scene_shadow_from_world);
 }
 
 @vertex
 fn shadow_far_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return shadow_position(index, view.scene_shadow_far_from_world);
+    return cascade_position(index, view.scene_shadow_far_from_world);
 }
 
 @vertex
 fn shadow_c2_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return shadow_position(index, view.scene_shadow_c2_from_world);
+    return cascade_position(index, view.scene_shadow_c2_from_world);
 }
 
 @vertex
 fn shadow_c3_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return shadow_position(index, view.scene_shadow_c3_from_world);
+    return cascade_position(index, view.scene_shadow_c3_from_world);
 }
 
 @vertex
@@ -2042,7 +2052,7 @@ const CASCADE_BODIES: &str = r#"
 // it is `length` of the row, and the offset a texel needs is divided by the cosine.
 // One cascade's shadow test: `index` picks which of the four maps and their parameters, and the map
 // is the one that index was fitted to, so a pixel past a split is never tested with a transform that
-// does not cover it.
+// does not cover it. A point the map does not hold has no answer here, which is -1.
 fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     var settings = view.scene_shadow_c3;
     var m = view.scene_shadow_c3_from_world;
@@ -2074,7 +2084,7 @@ fn cascade_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
     let p = m * vec4f(position + 1.5 * texel * n, 1.0);
     let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
-        return 1.0;
+        return -1.0;
     }
     var size = vec2i(textureDimensions(scene_shadow_map));
     if index == 1u {
@@ -2151,11 +2161,24 @@ fn cascade_of(position: vec3f) -> Cascade {
 
 fn light_visibility(position: vec3f, n: vec3f) -> f32 {
     let chosen = cascade_of(position);
-    let own = cascade_visibility(position, n, chosen.index);
-    if chosen.fade <= 0.0 || chosen.index >= 3u {
+    // A point its own cascade's map does not hold is answered by the next one that holds it, and
+    // is lit only when none does.
+    var index = chosen.index;
+    var own = cascade_visibility(position, n, index);
+    while own < 0.0 && index < 3u {
+        index++;
+        own = cascade_visibility(position, n, index);
+    }
+    if own < 0.0 {
+        return 1.0;
+    }
+    if chosen.fade <= 0.0 || index >= 3u {
         return own;
     }
-    let next = cascade_visibility(position, n, chosen.index + 1u);
+    let next = cascade_visibility(position, n, index + 1u);
+    if next < 0.0 {
+        return own;
+    }
     return mix(own, next, chosen.fade);
 }
 "#;

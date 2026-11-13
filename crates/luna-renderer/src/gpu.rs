@@ -2302,8 +2302,9 @@ impl PostFxGpu {
     }
 }
 
-/// The sun's view of everything a camera can see up to `distance`: an orthographic box around the
-/// camera's frustum, so the map spends its texels on what is on screen.
+/// The sun's view of everything a camera can see between `range.0` and `range.1` meters from the
+/// eye: an orthographic box around that part of the camera's frustum, so the map spends its texels
+/// on what is on screen.
 fn scene_shadow_view(
     sun: Vec3,
     eye: Vec3,
@@ -2312,6 +2313,8 @@ fn scene_shadow_view(
 ) -> crate::debug_draw::ShadowView {
     let world_from_clip = clip_from_world.inverse();
     let (from, to) = range;
+    let middle = world_from_clip * glam::Vec4::new(0.0, 0.0, 1.0, 1.0);
+    let forward = (middle.truncate() / middle.w - eye).normalize_or(Vec3::NEG_Z);
     let mut corners = Vec::with_capacity(8);
     for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         // Reverse-Z puts the near plane at z = 1; the far plane is at infinity, so the corners of a
@@ -2319,8 +2322,11 @@ fn scene_shadow_view(
         let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
         let near = near.truncate() / near.w;
         let ray = (near - eye).normalize_or(Vec3::NEG_Z);
+        // A cascade is chosen by distance from the eye, so the box has to hold every point of
+        // the view that far away. The nearest of them are `from` along the corner rays; the
+        // farthest are `to` straight ahead, which is further along a corner ray than `to`.
         corners.push(eye + ray * from.max(0.0));
-        corners.push(eye + ray * to);
+        corners.push(eye + ray * (to / ray.dot(forward).max(1e-3)));
     }
     crate::debug_draw::shadow_view(sun, corners.into_iter())
 }
@@ -6628,6 +6634,56 @@ mod fit_tests {
             (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
             "{u} {v}"
         );
+    }
+
+    #[test]
+    fn every_point_a_cascade_is_chosen_for_lands_inside_its_own_map() {
+        // A wide camera, because the corners of a wide view are where a slice measured along the
+        // rays and a slice measured from the eye differ most.
+        let projection =
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(1.6, 1.0, 0.05);
+        let eye = Vec3::new(0.0, 1.0, 5.0);
+        let clip = projection * glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Z, Vec3::Y);
+        let world_from_clip = clip.inverse();
+        let splits = cascade_splits(40.0);
+        for sun in [
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.3, -0.8, -0.5),
+            Vec3::new(0.8, 0.0, -1.0),
+            Vec3::new(0.0, -1.0, 1.0),
+            Vec3::new(-1.0, -0.2, 0.1),
+        ] {
+            let mut from = 0.0;
+            for (index, to) in splits.into_iter().enumerate() {
+                let fit = scene_shadow_view(sun.normalize(), eye, &clip, (from, to));
+                // Along the view axis and just inside each corner of the frame.
+                for (x, y) in [
+                    (0.0, 0.0),
+                    (0.99, 0.99),
+                    (-0.99, 0.99),
+                    (0.99, -0.99),
+                    (-0.99, -0.99),
+                ] {
+                    let near = world_from_clip * glam::Vec4::new(x, y, 1.0, 1.0);
+                    let ray = (near.truncate() / near.w - eye).normalize();
+                    // The shader picks a cascade by distance from the eye, so every distance in
+                    // this cascade's range is one it has to answer for.
+                    for distance in [from, 0.7 * to, 0.9 * to, to] {
+                        let q = fit.shadow_from_world * (eye + ray * distance).extend(1.0);
+                        let (u, v) = (q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+                        assert!(
+                            (0.0..1.0).contains(&u)
+                                && (0.0..1.0).contains(&v)
+                                && (0.0..=1.0).contains(&q.z),
+                            "sun {sun}, cascade {index}, {distance} m along ({x}, {y}): u {u} v \
+                             {v} z {}",
+                            q.z
+                        );
+                    }
+                }
+                from = to;
+            }
+        }
     }
 }
 

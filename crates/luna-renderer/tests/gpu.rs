@@ -2897,6 +2897,93 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
 }
 
 #[test]
+fn a_tall_caster_far_ahead_shadows_the_ground_at_the_cameras_feet() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The camera stands a meter over the ground and looks at a pole nine meters ahead, with
+        // the sun low in front of it. The top of the pole is far outside the slice of the view the
+        // first cascade is fitted to -- nearer the sun than anything in it -- and its shadow lands
+        // two and a half meters from the eye, well inside that slice.
+        let build = |strength: f32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            },)));
+            app.registry.spawn((
+                Transform::IDENTITY,
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            // The ground: a ball flattened until its top is level, a meter below the eye.
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, -1.05, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [30.0, 0.05, 30.0],
+                },
+                MeshInstance { mesh, material },
+            ));
+            // The pole, from the ground to nine meters up.
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 4.0, -9.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.5, 5.0, 0.5],
+                },
+                MeshInstance { mesh, material },
+            ));
+            app.registry.spawn((DirectionalLight {
+                direction: [0.0, -1.0, 1.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = strength;
+                fx.shadow_distance = 40.0;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        // The ground two and a half meters ahead, straight under the line to the pole, and the
+        // same ground well to one side of the pole's shadow.
+        let (under, beside) = ((SIZE / 2, 67), (SIZE / 2 + 30, 67));
+        let read = |image: &Image, (x, y): (u32, u32)| luminance(image.pixel(x, y));
+        println!(
+            "{backend:?}: the ground under the pole's shadow {} -> {}, beside it {} -> {}",
+            read(&without, under),
+            read(&with, under),
+            read(&without, beside),
+            read(&with, beside)
+        );
+        assert!(
+            read(&with, under) + 25 < read(&without, under),
+            "{backend:?}: the top of the pole shadows the ground near the eye, {} against {}",
+            read(&with, under),
+            read(&without, under)
+        );
+        assert!(
+            read(&with, beside) + 25 >= read(&without, beside),
+            "{backend:?}: the ground beside the shadow keeps the sun, {} against {}",
+            read(&with, beside),
+            read(&without, beside)
+        );
+    }
+}
+
+#[test]
 fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
     let _gpu = one_at_a_time();
     for backend in backends() {
