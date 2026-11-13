@@ -6727,7 +6727,11 @@ fn striped_sheet(backend: Backend, size: u32, antialiasing: u32, render_scale: f
     let mut rgba = Vec::with_capacity((SHEET_TEXELS * SHEET_TEXELS * 4) as usize);
     for _ in 0..SHEET_TEXELS {
         for x in 0..SHEET_TEXELS {
-            let shade = if x / SHEET_STRIPE % 2 == 0 { 235 } else { 20 };
+            let shade = if (x / SHEET_STRIPE).is_multiple_of(2) {
+                235
+            } else {
+                20
+            };
             rgba.extend_from_slice(&[shade, shade, shade, 255]);
         }
     }
