@@ -267,7 +267,8 @@ component! {
         // How the decal lands on what is under it: 0 mixes by the colour's alpha as paint does,
         // 1 adds the colour scaled by that alpha, 2 multiplies what is there by it.
         pub mode: u32,
-        // The image the decal projects through its box's own XY, or `None` for a flat colour.
+        // The image the decal projects through its box's own XY, or `None` for a flat colour. Not
+        // sampled yet: every decal draws its flat colour.
         pub texture: Option<Entity>,
     }
 }
@@ -419,11 +420,13 @@ component! {
         pub lod_threshold_px: f32,
         pub occlusion: bool,
         pub backface_culling: bool,
-        // Fraction of the target's size the frame is rendered at before the tonemap scales it up.
+        // Fraction of the target's size the frame is rendered at. Below 1 a scale-up pass after
+        // the tonemap brings it back to the target's size.
         pub render_scale: f32,
         // Share of a cascade's own range over which it fades into the next one.
         pub shadow_blend: f32,
-        // How hard the lit image is sharpened before the tonemap, 0 to leave it alone.
+        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass when the
+        // frame is rendered below the target's size, and by the tonemap when it is not.
         pub sharpen: f32,
         // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
         // default: a beam through a gap is bright and the air behind a wall is not.
@@ -913,6 +916,8 @@ impl Module for RendererModule {
                 "Mesh",
                 "Material",
                 "MaterialSlots",
+                "Decal",
+                "Probe",
                 "Texture",
                 "RenderSettings",
                 "PostFxSettings",
@@ -958,6 +963,8 @@ impl Module for RendererModule {
         registry.register::<Mesh>();
         registry.register::<Material>();
         registry.register::<MaterialSlots>();
+        registry.register::<Decal>();
+        registry.register::<Probe>();
         registry.register::<Texture>();
         registry.register::<RenderSettings>();
         registry.register::<PostFxSettings>();
