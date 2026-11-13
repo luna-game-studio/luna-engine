@@ -13,8 +13,8 @@ use luna_rhi::{
 /// Structs mirroring the Rust GPU structs, and helpers that only take parameters.
 const PRELUDE: &str = r#"// The sky's face size in texels and how many mips its chain has: a mip is read back from the
 // view's dimensions, so these turn a size into a mip index. One layer per cube face.
-const SKY_FACE_SIZE: f32 = 32.0;
-const SKY_MIPS: u32 = 6u;
+const SKY_FACE_SIZE: f32 = 16.0;
+const SKY_MIPS: u32 = 5u;
 const SKY_FACES: u32 = 6u;
 
 const PI: f32 = 3.14159265;
@@ -1642,8 +1642,8 @@ fn sky_colour(direction: vec3f) -> vec3f {
 /// is, holding the sky averaged over the lobe that mip's roughness stands for.
 /// The face's size in texels, the mip count of its chain, and how many faces a cube has: the shader
 /// declares the same three, and the guard test holds the first two together.
-pub(crate) const SKY_FACE_SIZE: u32 = 32;
-pub(crate) const SKY_MIPS: u32 = 6;
+pub(crate) const SKY_FACE_SIZE: u32 = 16;
+pub(crate) const SKY_MIPS: u32 = 5;
 pub(crate) const SKY_FACES: u32 = 6;
 
 const SKY_PREFILTER: &str = r#"// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
@@ -1708,7 +1708,9 @@ fn sky_prefilter(@builtin(global_invocation_id) gid: vec3u) {
     // The mip is the view's own size against the face's base size, so nothing has to carry it.
     let mip = u32(round(log2(f32(SKY_FACE_SIZE) / f32(size.x))));
     let uv = (vec2f(gid.xy) + 0.5) / f32(size.x) * 2.0 - 1.0;
-    let spread = f32(mip) / f32(SKY_MIPS - 1u);
+    // The chain starts one step into the blur and ends at the whole hemisphere: the sky with no
+    // blur at all is `sky_colour`, which whoever wants it calls, so no mip is spent on it.
+    let spread = f32(mip + 1u) / f32(SKY_MIPS);
     let colour = sky_lobe(face_direction(gid.z, uv), spread);
     textureStore(dst, gid.xy, gid.z, vec4f(colour, 1.0));
 }
@@ -2051,26 +2053,19 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
 // number is per variant: 9 with none, 10 with the overlay's one map, 13 after the four cascades.
 // The lookup a cube in a flat array needs: the dominant axis picks the face and the other two give
 // the texel. It reads `sky_cube`, which each shader that uses it declares for itself.
-const SKY_LOOKUP: &str = r#"// The prefiltered sky in a direction: the face is the dominant axis and the texel comes from the
-// other two, which is the cube lookup a `D2Array` needs.
-fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
-    let a = abs(n);
-    var face = 0u;
-    var st = vec2f(0.0);
-    if a.x >= a.y && a.x >= a.z {
-        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
-        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
-    } else if a.y >= a.z {
-        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
-        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
-    } else {
-        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
-        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
-    }
-    let dims = vec2f(textureDimensions(sky_cube, mip));
-    let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
-    let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
-    return textureLoad(sky_cube, texel, face, mip).rgb;
+const SKY_LOOKUP: &str = r#"// One mip of the prefiltered sky at a place on a face, mixed from the four texels around it.
+// shortcut: the four texels stop at the face's edge, so a faint seam is left where two faces meet;
+// read the neighbouring face there when a reflection shows it.
+fn sky_face(face: u32, st: vec2f, mip: u32) -> vec3f {
+    let last = vec2i(textureDimensions(sky_cube, mip)) - vec2i(1);
+    let f = (st * 0.5 + 0.5) * vec2f(last + vec2i(1)) - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let a = textureLoad(sky_cube, clamp(base, vec2i(0), last), face, mip).rgb;
+    let b = textureLoad(sky_cube, clamp(base + vec2i(1, 0), vec2i(0), last), face, mip).rgb;
+    let c = textureLoad(sky_cube, clamp(base + vec2i(0, 1), vec2i(0), last), face, mip).rgb;
+    let d = textureLoad(sky_cube, clamp(base + vec2i(1, 1), vec2i(0), last), face, mip).rgb;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
 // The sky's irradiance over pi around a unit normal. The last mip is one texel a face, each the
@@ -2086,6 +2081,33 @@ fn sky_irradiance(n: vec3f) -> vec3f {
     return x * w.x + y * w.y + z * w.z;
 }
 
+// The prefiltered sky in a direction at a place along the mip chain: the face is the dominant
+// axis and the place on it comes from the other two, which is the cube lookup a `D2Array` needs,
+// and `level` mixes the two mips it lies between, so the blur grows with it and never steps.
+fn sky_radiance(n: vec3f, level: f32) -> vec3f {
+    let a = abs(n);
+    var face = 0u;
+    var st = vec2f(0.0);
+    if a.x >= a.y && a.x >= a.z {
+        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
+        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
+    } else if a.y >= a.z {
+        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
+        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
+    } else {
+        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
+        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
+    }
+    let last = SKY_MIPS - 1u;
+    let at = clamp(level, 0.0, f32(last));
+    let fine = min(u32(at), last - 1u);
+    // The last mip is one texel a face: read as the irradiance is, mixed over three faces.
+    var coarse = sky_irradiance(n);
+    if fine + 1u < last {
+        coarse = sky_face(face, st, fine + 1u);
+    }
+    return mix(sky_face(face, st, fine), coarse, at - f32(fine));
+}
 "#;
 
 const PROBE_LOOKUP: &str = r#"// A sphere carrying an environment. The same shape the reflection fallback reads, so the ambient
@@ -2557,12 +2579,14 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
         // Nothing on screen along the ray: what a reflection sees there is the sky, which is a
         // function of direction, so it needs no capture. This is the fallback Flax and Unreal take
         // from a captured environment. A mirror sees the sky itself, which is exact where the
-        // prefiltered copy is a few dozen texels a face, and a rough surface sees it blurred: the
-        // mip its roughness stands for, so a satin finish keeps only the glow around the sun.
-        let lod = u32(round(rough * f32(SKY_MIPS - 1u)));
-        var env = sky_colour(ray);
-        if lod > 0u {
-            env = sky_radiance(ray, lod);
+        // prefiltered copy is a few texels a face, and a rough surface sees it blurred: the
+        // roughness is a place along the mip chain, whose first mip stands for a roughness of one
+        // mip's share and whose last for 1. Below the first mip the sky itself is mixed in, so
+        // the blur grows with the roughness from a mirror on and never steps.
+        let level = rough * f32(SKY_MIPS);
+        var env = sky_radiance(ray, level - 1.0);
+        if level < 1.0 {
+            env = mix(sky_colour(ray), env, level);
         }
         // A probe the surface stands in has measured what is around it, which the sky cannot know:
         // take it, mixed by how much of it there is. The rule here is the one `probe_environment`
@@ -3212,8 +3236,8 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             }
         }
     }
-    // A debug view of the prefiltered sky: the left half is mip 0, the sky itself, and the right
-    // half the last mip, its irradiance. A sky with the sun in frame varies across the left and is
+    // A debug view of the prefiltered sky: the left half is its finest mip and the right half the
+    // last mip, its irradiance. A sky with the sun in frame varies across the left and is
     // flat across the right, which is what a lobe widening with the mip produces.
     if view.counts.z == 9u {
         let ndc = vec2f(p) / view.viewport.xy * 2.0 - 1.0;
@@ -5211,9 +5235,9 @@ mod tests {
     fn the_sky_prefilter_face_has_exactly_the_mips_it_declares() {
         // The prefilter reads a face's mip back out of the destination view's own dimensions
         // (`log2(SKY_FACE_SIZE / size)`), which only gives a correct index while the chain really
-        // has SKY_MIPS levels: a face of 32 texels has 32, 16, 8, 4, 2 and 1, which is 6. If either
-        // number moved alone the widest mip would stop being the irradiance and the narrowest would
-        // stop being the sky, neither of which fails loudly.
+        // has SKY_MIPS levels: a face of 16 texels has 16, 8, 4, 2 and 1, which is 5. If either
+        // number moved alone the widest mip would stop being the irradiance, which does not fail
+        // loudly.
         let number = |name: &str| -> f32 {
             let line = PRELUDE
                 .lines()

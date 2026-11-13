@@ -6480,6 +6480,74 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
 }
 
 #[test]
+fn a_reflection_of_the_sky_blurs_a_little_more_with_every_bit_of_roughness() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A polished ball alone under a clouded sky, so every ray misses and the reflection buffer
+        // is the sky's work: how much the reflection varies across the ball, which falls as the
+        // surface gets rougher and the clouds blur out.
+        let variance = |roughness: f32| -> Option<f64> {
+            let mut app = scene_in(
+                new_app(backend, WALL_SIZE)?,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.5, 0.5, 0.5, 1.0],
+                    roughness,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                2.5,
+                [0.3, -0.5, -1.0],
+            );
+            set(&mut app, |s| {
+                s.atmosphere = true;
+                s.clouds = true;
+                s.debug_view = DebugView::Reflections as u32;
+            });
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                fx.reflection_roughness = 1.0;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            let image = frame(&mut app);
+            let lit: Vec<f64> = (0..WALL_SIZE)
+                .flat_map(|y| (0..WALL_SIZE).map(move |x| (x, y)))
+                .map(|(x, y)| f64::from(luminance(image.pixel(x, y))))
+                .filter(|&l| l > 8.0)
+                .collect();
+            let mean = lit.iter().sum::<f64>() / lit.len() as f64;
+            Some(lit.iter().map(|l| (l - mean) * (l - mean)).sum::<f64>() / lit.len() as f64)
+        };
+        let at: Option<Vec<f64>> = [0.0, 0.09, 0.11, 0.29, 0.31, 0.5]
+            .into_iter()
+            .map(variance)
+            .collect();
+        let Some(at) = at else { continue };
+        println!(
+            "{backend:?}: variance {:.0} at roughness 0, {:.0} at 0.09, {:.0} at 0.11, {:.0} at 0.29, \
+             {:.0} at 0.31, {:.0} at 0.5",
+            at[0], at[1], at[2], at[3], at[4], at[5]
+        );
+        let whole = at[0] - at[5];
+        assert!(
+            whole > 100.0,
+            "{backend:?}: the clouds have to blur out between a mirror and a satin ball, {whole:.0}"
+        );
+        // A fiftieth of the roughness between the two ends: nowhere near a quarter of the change.
+        for (lower, upper, roughness) in [(at[1], at[2], 0.1), (at[3], at[4], 0.3)] {
+            assert!(
+                (lower - upper).abs() * 4.0 < whole,
+                "{backend:?}: the reflection steps at roughness {roughness}: {lower:.0} to \
+                 {upper:.0} of a change of {whole:.0} from a mirror to roughness 0.5"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_mirror_shows_the_sky_as_the_sky_is() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -6710,7 +6778,7 @@ fn indirect_light_changes_smoothly_across_a_ball() {
 }
 
 #[test]
-fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
+fn the_prefiltered_sky_is_sharper_at_its_first_mip_than_at_its_last() {
     let _gpu = one_at_a_time();
     for backend in backends() {
         // The sun is put in front of the camera, so the sky has a bright middle and dimmer edges.
@@ -6738,7 +6806,7 @@ fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
         };
         // The debug view puts the fine mip on the left half and the coarse one on the right.
         let (fine, coarse) = (spread(2, SIZE / 2 - 2), spread(SIZE / 2 + 2, SIZE - 2));
-        println!("{backend:?}: mip 0 spreads {fine}, last mip spreads {coarse}");
+        println!("{backend:?}: the first mip spreads {fine}, the last {coarse}");
         assert!(
             coarse + 4 < fine,
             "{backend:?}: the coarse mip is flatter, {coarse} against {fine}"

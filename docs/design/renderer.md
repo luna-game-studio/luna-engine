@@ -450,18 +450,21 @@ the `lighting` function.
   nothing below the horizon, shaded by the sky colour and brightened by the sun's colour towards
   the sun. The layer does not move, so two frames of one scene are equal.
 - **The prefiltered sky.** The `sky_prefilter` compute pass writes `sky_faces`, an
-  `Rgba16Float` texture the renderer keeps, of six 32 × 32 layers, one per cube face, with six
+  `Rgba16Float` texture the renderer keeps, of six 16 × 16 layers, one per cube face, with five
   mips: one dispatch per mip, each mip declared as its own subresource, the face taken from the
   invocation's z. The prefilter reads nothing of a camera, so the views of a frame share the
   texture, and the pass runs only in a view that finds another sky in it than its own: what the
   sky is made of is the sun, the sky's colour, the atmosphere and cloud switches and `sky_sun`
   (`SkyKey`). A still frame records no prefilter, a frame whose sun moved records one for all its
-  views, and two views that differ in `sky_sun` each make theirs before their lighting. Mip 0 is `sky_colour` itself. Each coarser mip averages it over a wider cone —
-  16 taps on a golden-angle spiral, spread so that their plain mean is the cosine-weighted mean —
-  up to the last, one texel per face, which is the whole hemisphere around that face's axis: the
-  sky's irradiance over pi. Consumers read it as an array with `textureLoad`, so no sampler and no
-  cube view is bound. `sky_radiance` reads one mip at the face of the direction's dominant axis:
-  a rough reflection that finds nothing on screen reads the mip its roughness stands for.
+  views, and two views that differ in `sky_sun` each make theirs before their lighting. The sky with no blur is `sky_colour`, which whoever wants it calls, so the chain holds none:
+  each mip averages `sky_colour` over a cone, a fifth of the way to the hemisphere wider than the
+  mip before it — 16 taps on a golden-angle spiral, spread so that their plain mean is the
+  cosine-weighted mean — up to the last, one texel per face, which is the whole hemisphere around
+  that face's axis: the sky's irradiance over pi. Consumers read it as an array with
+  `textureLoad`, so no sampler and no cube view is bound. `sky_radiance` reads it at a place
+  along the chain: four texels of the face of the direction's dominant axis, mixed bilinearly,
+  in each of the two mips the place lies between (the last one read as the irradiance is).
+  The four texels stop at the face's edge, so a faint seam is left where two faces meet.
   `sky_irradiance` reads the last mip for `indirect`: it mixes the three faces the normal leans
   towards by the squares of the normal's components, so the term has no step where the normal
   passes from one face to the next. `DebugView::Sky` shows the first mip and the last.
@@ -559,10 +562,11 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   lets `DebugView::Reflections` show the buffer directly and what the resolve works on without
   touching the image.
 - **What it falls back to.** A ray that leaves the screen or finds nothing reads the sky in its
-  own direction. The mip is the one the surface's roughness stands for (`round(roughness · 5)`):
-  at mip 0, a mirror, it is `sky_colour` itself, which is exact where the prefiltered copy is 32
-  texels a face; a rougher surface reads the prefiltered sky at its mip and keeps only the glow
-  around the sun. A probe the surface stands
+  own direction. The roughness is a place along the prefiltered chain (`roughness · 5`, the
+  first mip standing for 0.2 and the last for 1): a mirror reads `sky_colour` itself, which is
+  exact where the prefiltered copy is 16 texels a face, a surface up to 0.2 mixes that with the
+  first mip, and a rougher one reads the two mips around its place, so the blur grows with the
+  roughness and never steps, and a satin finish keeps only the glow around the sun. A probe the surface stands
   in replaces that by its coverage ("Probes"). That is the fallback Flax and Unreal take from a
   captured environment. Off-screen *geometry* still does not appear in a reflection, and a
   reflection of the reflector itself is limited by the depth buffer's one layer.

@@ -411,7 +411,7 @@ _Avoid_: Reflection capture, envmap, IBL probe
 
 **Prefiltered Sky**:
 The sky rendered into six cube faces with a mip chain, each mip the sky averaged over a lobe that widens until the last is the irradiance over pi.
-Indirect light reads that last mip around the surface's own normal, and a rough reflection whose ray leaves the frame reads the mip its roughness stands for.
+Indirect light reads that last mip around the surface's own normal, and a rough reflection whose ray finds nothing on screen reads it at the place along the chain its roughness stands for, mixed from the two mips around that place.
 _Avoid_: Skybox, env cubemap, specular probe
 
 **Translucency**:
