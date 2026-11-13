@@ -2459,6 +2459,57 @@ fn film_grain_adds_noise_without_moving_the_brightness() {
 }
 
 #[test]
+fn film_grain_comes_in_particles_as_big_as_its_size() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // How many pixels of the sky's top rows are the same as their right-hand neighbour: a
+        // particle several pixels across makes most of them so, a one-pixel particle few.
+        let alike = |size: f32| -> Option<u32> {
+            let mut app = post_fx_scene(backend, |fx| {
+                fx.grain = 0.3;
+                fx.grain_size = size;
+            })?;
+            let image = frame(&mut app);
+            let pairs = (0..12).flat_map(|y| (0..SIZE - 1).map(move |x| (x, y)));
+            Some(
+                pairs
+                    .filter(|&(x, y)| image.pixel(x, y) == image.pixel(x + 1, y))
+                    .count() as u32,
+            )
+        };
+        let (Some(fine), Some(coarse)) = (alike(1.0), alike(4.0)) else {
+            continue;
+        };
+        let pairs = 12 * (SIZE - 1);
+        println!("{backend:?}: {fine} of {pairs} neighbours alike at size 1, {coarse} at size 4");
+        assert!(
+            coarse * 2 > pairs && coarse > fine * 2,
+            "{backend:?}: bigger particles, {fine} against {coarse} of {pairs}"
+        );
+    }
+}
+
+#[test]
+fn a_weak_chromatic_aberration_still_fringes_the_edges() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Weak enough that no channel moves a whole pixel anywhere in the frame.
+        let (Some(mut off), Some(mut on)) = (
+            post_fx_scene(backend, |_| {}),
+            post_fx_scene(backend, |fx| fx.chromatic_aberration = 0.2),
+        ) else {
+            continue;
+        };
+        let changed = differing(&frame(&mut off), &frame(&mut on));
+        println!("{backend:?}: {changed} pixels show a fringe");
+        assert!(
+            changed > 20,
+            "{backend:?}: the ball's edge fringes, {changed} pixels changed"
+        );
+    }
+}
+
+#[test]
 fn chromatic_aberration_shifts_the_colour_channels_apart() {
     let _gpu = one_at_a_time();
     for backend in backends() {

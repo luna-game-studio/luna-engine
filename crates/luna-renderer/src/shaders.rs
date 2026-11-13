@@ -2935,7 +2935,8 @@ fn grade(c: vec3f) -> vec3f {
     let x = correct(c, post.tone.z, post.tone.w, post.grade.x, post.grade.y, post.grade.z);
     let l = luminance(x);
     let w_shadows = 1.0 - smoothstep(0.0, max(post.shadows_end.y, 1e-3), l);
-    let w_highlights = smoothstep(min(post.highlights_start.y, 1.0), 1.0, l);
+    // Kept below 1: a smoothstep between two equal edges is undefined.
+    let w_highlights = smoothstep(min(post.highlights_start.y, 1.0 - 1e-3), 1.0, l);
     let w_midtones = max(1.0 - w_shadows - w_highlights, 0.0);
     let shadows = correct(x, post.shadows.x, post.shadows.y, post.shadows.z, post.shadows.w, post.shadows_end.x);
     let midtones = correct(x, post.midtones.x, post.midtones.y, post.midtones.z, post.midtones.w, post.midtones_extra.x);
@@ -2947,14 +2948,15 @@ fn hash21(p: vec2f) -> f32 {
     return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
 }
 
-// Film grain: noise on an animated grid, faded out where the image is already bright.
+// Film grain: noise on an animated grid whose cells are `size` pixels across, faded out where the
+// image is already bright.
 fn grain(c: vec3f, px: vec2f) -> vec3f {
     if post.artifacts.y <= 0.0 {
         return c;
     }
     let t = post.lens.z * post.artifacts.w;
     let size = max(post.artifacts.z, 0.01);
-    let n = hash21(px * size + vec2f(t, -t)) - 0.5;
+    let n = hash21(floor(px / size) + vec2f(t, -t)) - 0.5;
     return c + n * post.artifacts.y * saturate(1.0 - luminance(c));
 }
 
@@ -2970,6 +2972,19 @@ fn hash_color(x: u32) -> vec3f {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     return vec3f(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0;
+}
+
+// The HDR image at `at`, counted in texels from the centre of texel 0 and so between texels: a
+// bilinear fetch, made of four loads.
+fn hdr_between(at: vec2f) -> vec3f {
+    let last = vec2i(textureDimensions(hdr)) - vec2i(1);
+    let base = vec2i(floor(at));
+    let t = fract(at);
+    let a = textureLoad(hdr, vec2u(clamp(base, vec2i(0), last)), 0).rgb;
+    let b = textureLoad(hdr, vec2u(clamp(base + vec2i(1, 0), vec2i(0), last)), 0).rgb;
+    let c = textureLoad(hdr, vec2u(clamp(base + vec2i(0, 1), vec2i(0), last)), 0).rgb;
+    let d = textureLoad(hdr, vec2u(clamp(base + vec2i(1, 1), vec2i(0), last)), 0).rgb;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
 // The output holds sRGB-encoded values. Bloom, exposure, grading and the vignette apply to the
@@ -3035,12 +3050,10 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // Chromatic aberration: the red and blue channels are read slightly apart, growing with
         // the distance from the middle of the image.
         if post.lens.x > 0.0 {
-            let size = vec2i(textureDimensions(hdr));
             let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
+            // A fraction of a pixel near the middle, so the fetches are between texels.
             let offset = uv * post.lens.x * 8.0;
-            let red = vec2u(clamp(vec2i(p) + vec2i(offset), vec2i(0), size - vec2i(1)));
-            let blue = vec2u(clamp(vec2i(p) - vec2i(offset), vec2i(0), size - vec2i(1)));
-            color = vec3f(textureLoad(hdr, red, 0).r, color.g, textureLoad(hdr, blue, 0).b);
+            color = vec3f(hdr_between(vec2f(p) + offset).r, color.g, hdr_between(vec2f(p) - offset).b);
         }
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
