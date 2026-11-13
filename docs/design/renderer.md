@@ -1230,9 +1230,11 @@ probe from the scene.
   its quarter turn, so for any direction the lookup gives that face, all sixteen taps are in its
   own tile: what lies past the seam is drawn there too, from the same light. A shadow edge
   crossing the seam at 45° shows no step larger than the filter's own: measured along the rows of
-  a frame twelve centimetres across, the largest step between neighbouring pixels is 49 of 765
-  within 24 pixels of the seam and 48 further away; drawn exactly a quarter turn wide, the taps
-  past the edge clamp to it and the step at the seam is 78. Each tap finding its own face would
+  a frame twelve centimetres across with a black sky, the largest step between neighbouring
+  pixels is 45 of 765 within four pixels of the seam and 48 in the 24 beside it on either side,
+  where the face looking along +X, which sees the edge at a shallower angle to its texels, makes
+  steeper steps than the face looking down; drawn exactly a quarter turn wide, the taps past the
+  edge clamp to it and the step at the seam is 72. Each tap finding its own face would
   answer the same seam with a face choice and a projection per tap, sixteen of each per lookup;
   the guard band costs one, and eight of the 1024 texels across a face.
 - **Drawing a tile.** Each tile has a view block of its own (`tile_view`): the face's projection

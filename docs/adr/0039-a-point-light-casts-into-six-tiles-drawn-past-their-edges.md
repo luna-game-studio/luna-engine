@@ -21,8 +21,9 @@ it clamps. Each face is drawn as wide as a quarter turn plus four texels on ever
 lookup picks the face from the surface's own direction, so every one of its sixteen taps lies in
 the face's tile, and what lies past the seam is there, drawn from the same light. Measured with a
 shadow edge crossing the seam between the faces looking down and along +X at 45°, in a frame where
-a pixel is a quarter of a texel: the largest step between neighbouring pixels along a row is 49 of
-765 near the seam and 48 away from it; with the faces drawn exactly a quarter turn wide it is 78.
+a pixel is a quarter of a texel and the sky is black: the largest step between neighbouring pixels
+along a row is 45 of 765 at the seam and 48 beside it, where each face's own filter makes the
+steps; with the faces drawn exactly a quarter turn wide it is 72 at the seam.
 
 **The budget stays eight tiles, and points and spots share one ranking.** Down the ranking, each
 light is in while the atlas has as many tiles left as it takes, so one point light and two spots,

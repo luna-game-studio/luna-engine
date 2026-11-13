@@ -15327,14 +15327,19 @@ fn a_point_lights_shadow_edge_that_crosses_from_one_face_to_the_next_has_no_step
             },
         ));
         set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        // The point light alone: the sky's light would fill the shadow and flatten its edge.
+        black_sky(&mut app);
         app.update();
         app.update();
         let image = frame(&mut app);
-        // The largest step between neighbours along each row, in the columns around the seam
-        // (which the offset off the floor moves a few pixels left of the middle) and in those
-        // well away from it on either side.
-        let middle = SEAM as i64 / 2;
-        let (mut at_seam, mut away) = (0, 0);
+        // The largest step between neighbours along each row, in the columns around the seam and
+        // in those beside it on either side, where each face's own filter makes the steps: the
+        // face looking along +X sees the edge at a shallower angle to its texels than the face
+        // looking down, so its soft edge is narrower and its steps larger. The receiver is moved
+        // 3.4 mm up off the floor before its face is chosen, which puts the seam seven pixels of
+        // 0.47 mm left of the middle.
+        let seam = SEAM as i64 / 2 - 7;
+        let (mut at_seam, mut beside) = (0, 0);
         let (mut darkest, mut lightest) = (u32::MAX, 0);
         for y in 0..SEAM {
             for x in 0..SEAM - 1 {
@@ -15343,9 +15348,9 @@ fn a_point_lights_shadow_edge_that_crosses_from_one_face_to_the_next_has_no_step
                     luminance(image.pixel(x + 1, y)),
                 );
                 let step = a.abs_diff(b);
-                match (x as i64 - middle).abs() {
-                    0..24 => at_seam = at_seam.max(step),
-                    40.. => away = away.max(step),
+                match (x as i64 - seam).abs() {
+                    0..4 => at_seam = at_seam.max(step),
+                    8..32 => beside = beside.max(step),
                     _ => {}
                 }
                 darkest = darkest.min(a);
@@ -15354,16 +15359,17 @@ fn a_point_lights_shadow_edge_that_crosses_from_one_face_to_the_next_has_no_step
         }
         println!(
             "{backend:?}: from {darkest} to {lightest}, the largest step along a row {at_seam} \
-             at the seam and {away} away from it"
+             at the seam and {beside} beside it"
         );
         assert!(
             lightest > darkest + 150,
             "{backend:?}: the frame holds the lit floor and its shadow, {darkest} to {lightest}"
         );
+        // A level of rounding in each of the three channels.
         assert!(
-            at_seam <= away + 3,
+            at_seam <= beside + 3,
             "{backend:?}: the edge crosses the seam with no step larger than the filter's own, \
-             {at_seam} against {away}"
+             {at_seam} against {beside}"
         );
     }
 }
