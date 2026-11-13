@@ -14437,9 +14437,9 @@ fn three_spots(backend: Backend, size: u32) -> Option<(App, Vec<luna_ecs::Entity
     }
     set_fx(&mut app, |fx| {
         fx.bloom_intensity = 0.0;
-        fx.sky_ambient = 0.0;
         fx.tonemap = 2;
     });
+    black_sky(&mut app);
     app.update();
     Some((app, spots))
 }
