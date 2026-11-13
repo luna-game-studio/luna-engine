@@ -163,3 +163,29 @@ fn module_crates_depend_on_each_other_only_through_their_contract() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// `test-all` and `clippy-all` run every backend only while their feature lists name every crate
+/// that has a `vulkan` feature: a crate left out is tested and linted on the WebGPU paths alone,
+/// and nothing fails.
+#[test]
+fn the_whole_workspace_aliases_turn_on_the_vulkan_feature_of_every_crate_that_has_one() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.cargo/config.toml");
+    let config = std::fs::read_to_string(path).unwrap();
+    let packages = packages();
+    let with_vulkan: Vec<String> = (packages.iter())
+        .filter(|p| p["features"].get("vulkan").is_some())
+        .map(|p| format!("{}/vulkan", p["name"].as_str().unwrap()))
+        .collect();
+    assert!(with_vulkan.len() >= 2, "{with_vulkan:?}");
+    for alias in ["test-all", "clippy-all"] {
+        let line = (config.lines())
+            .find(|l| l.starts_with(&format!("{alias} = ")))
+            .unwrap_or_else(|| panic!("no `{alias}` alias in {path}"));
+        let features = line.split("--features ").nth(1).unwrap_or_default();
+        let listed: Vec<&str> = features.trim_end_matches('"').split(',').collect();
+        let missing: Vec<&String> = (with_vulkan.iter())
+            .filter(|f| !listed.contains(&f.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "`{alias}` leaves out {missing:?}");
+    }
+}
