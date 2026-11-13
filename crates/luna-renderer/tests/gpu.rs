@@ -4987,10 +4987,9 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
             Some(frame(&mut app))
         };
         let Some(frame) = shoot() else { continue };
-        // The widest ramp across the ball's left edge on the middle row.
+        // The middle row crosses the ball, so it has to hold an edge: its own extremes say so,
+        // whichever of the ball and the sky is the brighter.
         let row = SIZE / 2;
-        // The band is taken from the row's own extremes: the ball is *darker* than the sky here, so
-        // assuming a bright ball would put the band nowhere and measure nothing.
         let mut lo = u32::MAX;
         let mut hi = 0;
         for x in 0..SIZE {
@@ -4999,12 +4998,6 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
             hi = hi.max(l);
         }
         assert!(hi > lo + 60, "the row has no edge to measure: {lo} to {hi}");
-        let (from, to) = (lo + (hi - lo) * 2 / 10, lo + (hi - lo) * 8 / 10);
-        let inside = |x: u32| {
-            let l = luminance(frame.pixel(x, row));
-            l > from && l < to
-        };
-        let _ = inside;
         // The steepest step between neighbouring pixels: a filter that reconstructs more of the
         // original edge makes that step larger, where a flatter one spreads the change out.
         let mut steepest = 0;

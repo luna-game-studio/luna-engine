@@ -1182,9 +1182,9 @@ pub fn render_target_is_sampled_then_copied(device: &mut Device) {
             group,
             dynamic_offsets: vec![],
         })
-        // One workgroup of `SIZE x SIZE` threads: the shader writes one texel each, so dispatching
-        // six of them -- which is what this did, left over from a cubemap version -- leaves all but
-        // the first few texels unwritten.
+        // One workgroup of `SIZE x SIZE` threads covers every texel, one thread each. A second
+        // workgroup along x would carry ids past the texture's width: its loads are out of range,
+        // and its writes land on the entries of the rows after its own, over what the first wrote.
         .push(Command::Dispatch { x: 1, y: 1, z: 1 })
         .push(Command::EndComputePass);
     list.push(Command::Barrier {

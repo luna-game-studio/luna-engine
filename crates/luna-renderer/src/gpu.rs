@@ -2476,7 +2476,7 @@ fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
     projection * view
 }
 
-/// Every decal with the pose that places it.
+/// Every probe with the pose that places it.
 fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)> {
     let mut found = vec![];
     registry
@@ -2485,6 +2485,7 @@ fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)>
     found
 }
 
+/// Every decal with the pose that places it.
 fn decals_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Decal)> {
     let mut found = vec![];
     registry

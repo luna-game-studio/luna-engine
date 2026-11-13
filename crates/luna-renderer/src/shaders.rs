@@ -1504,9 +1504,10 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
 const SKY: &str = r#"// The sky in a direction: the view's colour, brighter around the sun. The lighting pass draws it for
 // pixels no triangle covered, and a reflection that finds nothing on screen falls back to it.
 // Rayleigh and Mie scattering along the view ray, in the shape a sky has: the light that reaches the
-// eye is the sun's own colour, filtered by how much air it came through. Short wavelengths scatter
-// most, so the zenith is deep blue where the column is thin and the horizon pales where it is thick;
-// the Mie lobe puts the sun's own disc and its halo back in.
+// eye is the sun's own colour, scattered in by the air the ray passes through. Short wavelengths
+// scatter most, so the sky is blue, and the more air the more of it: the zenith is deep where the
+// column is thin and the horizon bright where it is thick. Nothing takes light out again along the
+// way, so the horizon brightens without paling. The Mie lobe adds the glow around the sun.
 fn scattered(direction: vec3f) -> vec3f {
     if view.sun_direction.w == 0.0 {
         return view.sky.rgb;
@@ -3193,7 +3194,6 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             switch view.counts.z {
                 case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
                 case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
-                case 7u: { color = textureLoad(hdr, p, 0).rgb; }
                 case 3u, 4u: {
                     if id == DYNAMIC_MESH {
                         color = textureLoad(albedo_metal, p, 0).rgb;
