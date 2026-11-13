@@ -1394,7 +1394,7 @@ const FORWARD: &str = r#"
 // The fragment stage's own two: the geometry above is the vertex stage's, and the two stages of a
 // pipeline may declare different bindings.
 // The light list and the post-process block sit after the four maps the shadowed part declares,
-// and the shadow atlas is the pass's last binding.
+// and the shadow atlas and the probes are the pass's last two bindings.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
 @group(0) @binding(14) var<uniform> post: PostFx;
 @group(0) @binding(15) var depth: texture_depth_2d;
@@ -1405,7 +1405,8 @@ const FORWARD: &str = r#"
 
 // The forward pass: the triangles of the clusters the cull listed as blended, which no other pass
 // draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
-// binds only the lights as storage buffers, which keeps the pass under the eight a stage allows.
+// binds only the lights, the light grid and the probes as storage buffers, which keeps the pass
+// under the eight a stage allows.
 struct ForwardOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) color: vec4f,
@@ -1561,9 +1562,11 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
         }
         return over_the_bent_scene(vec4f(shown, base.a), n, in.position.xy, in.distortion);
     }
-    // The sky's light, by the rule every lit surface takes it by, and the sun from the view
-    // uniform; every other light is read from the light list, further down.
-    var color = base.rgb * indirect(n) * ssao(in.world, n, in.position.xy);
+    // The light of what is around the surface, by the rule the lighting pass lights an opaque one
+    // by, and the sun from the view uniform; every other light is read from the light list,
+    // further down.
+    var color = environment_light(in.world, n, v_dir, base.rgb, metal_rough.x, metal_rough.y)
+        * ssao(in.world, n, in.position.xy);
     if view.sun_direction.w > 0.0 {
         // The sun is the one light the scene's cascades can block, so it takes the visibility test
         // the lighting pass runs; with no shadow map bound it returns 1 and shades as before.
@@ -2327,17 +2330,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     let v = normalize(view.eye.xyz - position);
-    // A probe the surface stands in has measured what is around it, which the sky term cannot know:
-    // its radiance replaces the sky's own, mixed by how much of it there is.
-    let probe = probe_radiance(position);
-    let ambient = mix(indirect(n), probe.rgb, probe.a);
-    // The environment's light splits as direct light does: what the surface reflects along its
-    // mirror direction, and what it does not reflect scattered, which a metal does not do.
-    let reflects = environment_brdf(mix(vec3f(0.04), am.rgb, am.a), nr.a, max(dot(n, v), 0.0));
-    let specular = reflects * environment(position, reflect(-v, n), nr.a);
-    let diffuse = am.rgb * ambient * (1.0 - reflects) * (1.0 - am.a);
     // Occlusion removes indirect light, never the emissive the surface gives off itself.
-    var color = (diffuse + specular) * ssao(position, n, vec2f(gid.xy))
+    var color = environment_light(position, n, v, am.rgb, am.a, nr.a)
+        * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
     // by, which the light complexity view shows beside the ones the loop walked.
@@ -2507,6 +2502,31 @@ fn environment(position: vec3f, mirror: vec3f, roughness: f32) -> vec3f {
     }
     let probe = probe_radiance(position);
     return mix(sky, probe.rgb, probe.a);
+}
+"#;
+
+/// The light a surface takes from what is around it, by one rule for the lighting pass's opaque
+/// surfaces and the forward pass's see-through ones. It needs `indirect` and the environment.
+const ENVIRONMENT_LIGHT: &str = r#"// The light of everything around a surface at `position`, facing `n`, seen along `v`
+// towards the eye. A probe the surface stands in has measured what is around it, which the sky term
+// cannot know: its radiance replaces the sky's own, mixed by how much of it there is. That light
+// splits as direct light does: what the surface reflects along its mirror direction, and what it
+// does not reflect scattered, which a metal does not do.
+fn environment_light(
+    position: vec3f,
+    n: vec3f,
+    v: vec3f,
+    albedo: vec3f,
+    metallic: f32,
+    roughness: f32,
+) -> vec3f {
+    let probe = probe_radiance(position);
+    let around = mix(indirect(n), probe.rgb, probe.a);
+    let f0 = mix(vec3f(0.04), albedo, metallic);
+    let reflects = environment_brdf(f0, roughness, max(dot(n, v), 0.0));
+    let specular = reflects * environment(position, reflect(-v, n), roughness);
+    let diffuse = albedo * around * (1.0 - reflects) * (1.0 - metallic);
+    return diffuse + specular;
 }
 "#;
 
@@ -4953,6 +4973,10 @@ const FORWARD_PARTS: &[&str] = &[
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
     SKY_LOOKUP,
+    SKY,
+    PROBE_LOOKUP,
+    ENVIRONMENT,
+    ENVIRONMENT_LIGHT,
 ];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW, CUTOUT];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
@@ -4971,6 +4995,7 @@ const LIGHTING_PARTS: &[&str] = &[
     PROBE_AT_10,
     PROBE_LOOKUP,
     ENVIRONMENT,
+    ENVIRONMENT_LIGHT,
     UNSHADOWED_LOCAL,
 ];
 const LIGHTING_SHADOWED_PARTS: &[&str] = &[
@@ -4987,6 +5012,7 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     PROBE_AT_11,
     PROBE_LOOKUP,
     ENVIRONMENT,
+    ENVIRONMENT_LIGHT,
     UNSHADOWED_LOCAL,
 ];
 const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
@@ -5004,6 +5030,7 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     PROBE_AT_14,
     PROBE_LOOKUP,
     ENVIRONMENT,
+    ENVIRONMENT_LIGHT,
 ];
 /// A lighting variant that binds no shadow atlas: nothing blocks a local light.
 const UNSHADOWED_LOCAL: &str = r#"
@@ -5468,16 +5495,22 @@ pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
 /// The forward pass: the light grid at 17 and 18, the prefiltered sky at 19, then the material
-/// images (20 and 21 on the portable variant), then the shadow atlas last, so on the bindless path
-/// the slot table ends at 20.
+/// images (20 and 21 on the portable variant), then the shadow atlas and the probes last, so on the
+/// bindless path the slot table ends at 21.
 const FORWARD_GRID: usize = 17;
 pub(crate) fn forward(v: Variant) -> Shader {
-    let atlas = local_shadows(match v {
+    let atlas_at = match v {
         Variant::Portable => FORWARD_GRID + 5,
         Variant::Bindless => FORWARD_GRID + 3,
-    });
+    };
+    let atlas = local_shadows(atlas_at);
+    let probes = format!(
+        "@group(0) @binding({}) var<storage, read> probes: array<Probe>;\n",
+        atlas_at + 1
+    );
     let mut parts = FORWARD_PARTS.to_vec();
     parts.push(&atlas);
+    parts.push(&probes);
     let mut shader = lit(v, &parts, FORWARD_GRID);
     shader.source += &material_fetch(v, FORWARD_GRID + 3);
     shader

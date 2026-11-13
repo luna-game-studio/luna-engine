@@ -13967,6 +13967,133 @@ fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
 }
 
 #[test]
+fn a_ball_all_but_opaque_is_lit_as_the_same_ball_opaque() {
+    let _gpu = one_at_a_time();
+    const SIZE: u32 = 128;
+    const EYE: f32 = 2.5;
+    // A glossy grey ball, opaque and at alpha 0.999: the one is drawn by the deferred path and the
+    // other by the forward pass, and a thousandth of what is behind is below what eight bits show.
+    // Each place adds to a sunlit scene what puts the ball in it. Screen-space reflection and
+    // ambient occlusion stay off: they read the opaque surfaces' depth, which a see-through surface
+    // is not in.
+    let solid = |app: &mut App, mesh: &VgMesh, at: [f32; 3], scale: [f32; 3]| {
+        let mesh = Some(spawn_mesh(&mut app.registry, mesh));
+        let material = Some(app.registry.spawn((Material::default(),)));
+        app.registry.spawn((
+            Transform {
+                translation: at,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale,
+            },
+            MeshInstance { mesh, material },
+        ));
+    };
+    // A place: its name, where the sun comes from, and what puts the ball in it.
+    type Place<'a> = (&'a str, [f32; 3], &'a dyn Fn(&mut App));
+    let places: [Place; 5] = [
+        ("in the sun", [-1.0, -0.5, -1.0], &|_| {}),
+        // A slab over the left half of the ball, the sun coming down past it.
+        ("in a cascade shadow", [0.0, -1.0, -0.4], &|app| {
+            solid(app, &box_mesh(), [-1.5, 2.0, 0.0], [1.5, 0.05, 1.5])
+        }),
+        ("inside a probe", [-1.0, -0.5, -1.0], &|app| {
+            spawn_probe(app, [1.0, 0.1, 0.1, 1.0]);
+        }),
+        ("in fog", [-1.0, -0.5, -1.0], &|app| {
+            set_fog(
+                app,
+                Fog {
+                    density: 0.3,
+                    color: [0.2, 0.5, 0.9],
+                    ..Fog::default()
+                },
+            )
+        }),
+        // A dim sun and a spot over the front of the ball, with a small ball in its way whose
+        // shadow lands on the big one from the spot's tile in the atlas.
+        ("near a spot", [-1.0, -0.5, -1.0], &|app| {
+            each::<DirectionalLight>(app, |l| l.illuminance = 0.2);
+            app.registry.spawn((
+                Transform {
+                    translation: [0.0, 2.5, 1.5],
+                    ..Transform::looking_along([0.0, -2.5, -1.5])
+                },
+                SpotLight {
+                    intensity: 20.0,
+                    outer_angle: 0.6,
+                    inner_angle: soft_edge(0.6),
+                    ..SpotLight::default()
+                },
+            ));
+            solid(app, &sphere_mesh(), [0.25, 1.84, 1.1], [0.2; 3]);
+        }),
+    ];
+    for backend in backends() {
+        let mut lit_differently = vec![];
+        for &(place, sun, add) in &places {
+            let draw = |alpha: f32| -> Option<Image> {
+                let mut app = scene_in(
+                    new_app(backend, SIZE)?,
+                    sphere_mesh(),
+                    Material {
+                        base_color: [0.8, 0.8, 0.8, alpha],
+                        roughness: 0.35,
+                        ..Material::default()
+                    },
+                    Transform::IDENTITY,
+                    EYE,
+                    sun,
+                );
+                add(&mut app);
+                set_fx(&mut app, |fx| {
+                    fx.bloom_intensity = 0.0;
+                    fx.reflections = 0.0;
+                    fx.ambient_occlusion = 0.0;
+                });
+                // The shadows the lit passes read are the frame before's.
+                app.update();
+                app.update();
+                Some(frame(&mut app))
+            };
+            let (Some(opaque), Some(see_through)) = (draw(1.0), draw(0.999)) else {
+                continue;
+            };
+            // The ball's pixels, short of its rim, where a pixel is all ball in both.
+            let rim = (1.0f32 / EYE).asin().tan() / (FOV / 2.0).tan() * SIZE as f32 / 2.0;
+            let inside = (0.85 * rim) as i32;
+            let middle = (SIZE / 2) as i32;
+            let mut ball = 0;
+            let mut largest = 0;
+            for y in -inside..=inside {
+                for x in -inside..=inside {
+                    if x * x + y * y > inside * inside {
+                        continue;
+                    }
+                    let (px, py) = ((middle + x) as u32, (middle + y) as u32);
+                    let (a, b) = (opaque.pixel(px, py), see_through.pixel(px, py));
+                    ball += 1;
+                    largest = (0..3).fold(largest, |m, c| m.max(a[c].abs_diff(b[c])));
+                }
+            }
+            println!(
+                "{backend:?} {place}: over {ball} pixels the largest difference is {largest}, \
+                 the middle {:?} opaque and {:?} see-through",
+                opaque.pixel(middle as u32, middle as u32),
+                see_through.pixel(middle as u32, middle as u32)
+            );
+            // Every channel of every pixel within 2 of 255: the blend's rounding, and no more.
+            if largest > 2 {
+                lit_differently.push((place, largest));
+            }
+        }
+        assert!(
+            lit_differently.is_empty(),
+            "{backend:?}: the see-through ball is lit differently, by up to {lit_differently:?}"
+        );
+    }
+}
+
+#[test]
 fn a_see_through_surface_takes_the_normal_its_image_carries() {
     let _gpu = one_at_a_time();
     for backend in backends() {

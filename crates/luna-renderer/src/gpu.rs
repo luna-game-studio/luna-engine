@@ -1784,9 +1784,9 @@ impl Pipelines {
                     // The four cascade maps, then the light list, the post-process block, the
                     // depth, the scene behind, the light grid's two and the prefiltered sky. The
                     // vertex stage binds eight storage buffers of the eight a stage may, the
-                    // fragment stage three: the lights and the light grid's two. Bindless, the
-                    // pass's slot table holds bindings 0 to 20 of its 24; the material images are
-                    // the global arrays' own.
+                    // fragment stage four: the lights, the light grid's two and the probes.
+                    // Bindless, the pass's slot table holds bindings 0 to 21 of its 24; the
+                    // material images are the global arrays' own.
                     kinds: &[
                         UNIFORM,
                         READ,
@@ -1821,6 +1821,8 @@ impl Pipelines {
                         // The shadow atlas, so a local light's shadow darkens glass as it darkens
                         // a wall.
                         sampled(SampleType::Depth),
+                        // The probes, so glass takes the light of the place it stands in.
+                        READ,
                     ],
                     target: TextureFormat::Rgba16Float,
                     depth: Some(DepthState {
@@ -7327,6 +7329,7 @@ impl Gpu {
                 .buffer(light_indices, Access::StorageRead(FS))
                 .texture(sky_faces, Access::Sampled(FS))
                 .texture(atlas, Access::Sampled(FS))
+                .buffer(probes, Access::StorageRead(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -7364,6 +7367,7 @@ impl Gpu {
                         }
                         // Last, after the material images the portable variant binds.
                         res.push(tex(ctx, atlas)?);
+                        res.push(BindingResource::whole(ctx.buffer(probes)));
                         ctx.push(Command::SetRenderPipeline(forward.1));
                         binder.bind(ctx, forward.0, &res)?;
                         // One draw of the whole list, which is in order farthest first: a draw
