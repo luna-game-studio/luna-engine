@@ -95,6 +95,16 @@ impl Transform {
         }
     }
 
+    /// A pose at the origin turned so that its own -Z, the way a camera looks and a light
+    /// shines, points along `direction`. A direction of no length leaves it unturned.
+    pub fn looking_along(direction: [f32; 3]) -> Self {
+        let direction = Vec3::from_array(direction).normalize_or(Vec3::NEG_Z);
+        Transform {
+            rotation: Quat::from_rotation_arc(Vec3::NEG_Z, direction).to_array(),
+            ..Self::IDENTITY
+        }
+    }
+
     pub fn affine(&self) -> Affine3A {
         Affine3A::from_scale_rotation_translation(
             Vec3::from_array(self.scale),

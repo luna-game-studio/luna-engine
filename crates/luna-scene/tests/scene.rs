@@ -31,6 +31,26 @@ fn the_scene_capabilities_are_described_and_their_examples_run() {
 }
 
 #[test]
+fn a_pose_looking_along_a_direction_points_its_own_minus_z_there() {
+    // Straight back is the one direction with no shortest turn to it, and a length of zero has no
+    // direction at all.
+    for direction in [
+        [0.3, -0.8, -0.5],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+        [0.0, -2.0, 0.0],
+    ] {
+        let pose = Transform::looking_along(direction);
+        let aim = pose.world_from_local().transform_vector3(glam::Vec3::NEG_Z);
+        let wanted = glam::Vec3::from_array(direction).normalize();
+        assert!((aim - wanted).length() < 1e-5, "{direction:?}: {aim}");
+        assert_eq!((pose.translation, pose.scale), ([0.0; 3], [1.0; 3]));
+    }
+    assert_eq!(Transform::looking_along([0.0; 3]), Transform::IDENTITY);
+}
+
+#[test]
 fn moving_a_parent_moves_its_childs_global_transform() {
     let mut app = app();
     let parent = app
