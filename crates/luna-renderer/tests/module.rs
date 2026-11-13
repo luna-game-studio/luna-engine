@@ -1492,7 +1492,10 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
         [(2, 2); 8],
         "a cutout in use: a second draw, with the pipeline that samples its image"
     );
-    app.registry.get_mut::<Material>(cutout).unwrap().alpha_cutoff = 0.0;
+    app.registry
+        .get_mut::<Material>(cutout)
+        .unwrap()
+        .alpha_cutoff = 0.0;
     app.update();
     assert_eq!(shadow_draws(&app), [(1, 1); 8], "no cutout again");
 }
