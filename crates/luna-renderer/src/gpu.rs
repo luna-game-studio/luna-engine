@@ -122,7 +122,8 @@ struct MaterialGpu {
     /// 0 unlit, 1 lit by every light and the sky, 2 lit and transmitting, in the low byte; a
     /// cutout's cutoff in 255ths above it.
     translucency: u32,
-    /// How far the surface bends what is behind it; the shader's struct pads to 64 bytes.
+    /// The index of refraction minus one: how far the surface bends the opaque scene behind it;
+    /// the shader's struct pads to 64 bytes.
     distortion: f32,
     /// The baked light the surface carries, `NO_TEXTURE` for none.
     lightmap_tex: u32,

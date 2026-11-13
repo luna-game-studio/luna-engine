@@ -415,7 +415,7 @@ Indirect light reads that last mip around the surface's own normal, and a rough 
 _Avoid_: Skybox, env cubemap, specular probe
 
 **Translucency**:
-How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes; 1 for lit by the sun under its shadow, the point and spot lights and the sky; and 2 for lit and transmitting, where the sun also arrives through the surface from its far side. A material with an alpha cutoff is a cutout and not translucent: each fragment is either drawn opaque or dropped.
+How a surface with alpha below 1.0 is lit, as a number on its material: 0 for unlit, so a fragment shows exactly its base colour and emissive and nothing the scene contributes; 1 for lit by the sun under its shadow, the point and spot lights and the sky; and 2 for lit and transmitting, where every light also arrives through the surface from its far side. A material with an alpha cutoff is a cutout and not translucent: each fragment is either drawn opaque or dropped.
 _Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
 
 **Render Scale**:

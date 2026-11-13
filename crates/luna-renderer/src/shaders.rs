@@ -199,7 +199,8 @@ struct Material {
     // cutoff in 255ths above it. The fields from here on are scalars rather than one `vec3u`: a
     // vector aligns to 16, which would push the struct's 64 bytes to 80.
     translucency: u32,
-    // how far the surface bends what is behind it, as a fraction of the frame
+    // the index of refraction minus one: how far the surface bends the opaque scene behind it, in
+    // fractions of the frame
     distortion: f32,
     // light baked into an image at the surface's own texture coordinates, NO_TEXTURE when absent
     lightmap_tex: u32,
