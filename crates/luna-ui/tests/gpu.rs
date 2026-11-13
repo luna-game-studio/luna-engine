@@ -204,6 +204,56 @@ fn a_filled_rect_covers_exactly_its_pixels() {
 }
 
 #[test]
+fn ui_over_a_frame_the_temporal_resolve_scaled_up_is_drawn_at_the_targets_size() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rect, a hairline and a line of text over the sky, the frame under them drawn at
+        // `render_scale` and resolved over time.
+        let shot = |render_scale: f32| -> Option<Image> {
+            let mut app = app(backend)?;
+            let renderer = app.registry.singleton(luna_renderer::RENDERER);
+            app.registry
+                .get_mut::<luna_renderer::RenderSettings>(renderer)
+                .unwrap()
+                .render_scale = render_scale;
+            app.registry
+                .get_mut::<luna_renderer::PostFxSettings>(renderer)
+                .unwrap()
+                .antialiasing = 2;
+            let mut l = DrawList::new();
+            l.rect([8.0, 32.0, 16.0, 8.0], RED, true, -1.0, false);
+            l.line([4.0, 58.5], [60.0, 58.5], BLUE, -1.0, false);
+            canvas(&mut app, &l);
+            text_label(&mut app, "luna", None, 16.0);
+            for _ in 0..4 {
+                app.update();
+            }
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        assert_eq!((half.width, half.height), (SIZE, SIZE), "{backend:?}");
+        let sky = half.pixel(63, 0);
+        // The rect ends on its own pixel and the hairline is one row.
+        assert_eq!(half.pixel(23, 39), [255, 0, 0, 255], "{backend:?}");
+        assert_eq!(half.pixel(24, 39), sky, "{backend:?}: right of the rect");
+        assert_eq!(half.pixel(30, 58), [0, 0, 255, 255], "{backend:?}");
+        assert_eq!(half.pixel(30, 57), sky, "{backend:?}: above the hairline");
+        assert_eq!(half.pixel(30, 59), sky, "{backend:?}: below the hairline");
+        assert!(ink(&half, 0, 64) > 200, "{backend:?}: the text is there");
+        // A scaled-up frame is under the UI and nothing of the UI was scaled with it.
+        let differing = (0..SIZE * SIZE)
+            .filter(|i| half.pixel(i % SIZE, i / SIZE) != full.pixel(i % SIZE, i / SIZE))
+            .count();
+        assert_eq!(
+            differing, 0,
+            "{backend:?}: the UI is pixel for pixel what it is over a full-size frame"
+        );
+    }
+}
+
+#[test]
 fn boxes_round_their_corners_draw_borders_and_circles_are_exact() {
     for (b, image) in render("box", |_| {
         let mut l = DrawList::new();

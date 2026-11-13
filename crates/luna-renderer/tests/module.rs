@@ -1815,6 +1815,106 @@ fn the_temporal_histories_are_held_only_while_their_effect_is_on() {
     assert_eq!(held(&mut app), 0, "nothing averaged: the reflections' too");
 }
 
+/// The width and height of the texture `name` of the last frame's graph; `None` when the frame
+/// has no such texture.
+fn texture_size(app: &mut App, name: &str) -> Option<(u64, u64)> {
+    let frame = app.invoke("render.frame.describe", json!({})).unwrap();
+    let resources = frame["resources"].as_array().unwrap();
+    let found = resources.iter().find(|r| r["name"] == name)?;
+    Some((found["size"][0].as_u64()?, found["size"][1].as_u64()?))
+}
+
+#[test]
+fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no_pass_after_it() {
+    let mut app = scene_sized(64, 48);
+    set(&mut app, |s| s.render_scale = 0.5);
+    post_fx(&mut app).antialiasing = 2;
+    post_fx(&mut app).bloom_intensity = 0.5;
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.iter().any(|p| p == "taa"), "{passes:?}");
+    assert!(
+        !passes.iter().any(|p| p == "upscale"),
+        "the resolve scaled the frame up, so no pass after the tonemap does: {passes:?}"
+    );
+    // The frame keeps its size up to the resolve; the history and everything after it have the
+    // target's.
+    assert_eq!(texture_size(&mut app, "depth"), Some((32, 24)));
+    assert_eq!(texture_size(&mut app, "hdr"), Some((32, 24)));
+    assert_eq!(texture_size(&mut app, "taa_history"), Some((64, 48)));
+    assert_eq!(texture_size(&mut app, "hdr_taa"), Some((64, 48)));
+    assert_eq!(
+        texture_size(&mut app, "bloom_downsample"),
+        Some((32, 24)),
+        "the bloom chain starts at half the target"
+    );
+    assert_eq!(
+        texture_size(&mut app, "ldr"),
+        None,
+        "the tonemap writes the output itself"
+    );
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    assert_eq!(stats(&mut app)["history_images"], 2);
+
+    // Sharpening is the pass after the tonemap, as it is for a frame drawn at the target's size.
+    set(&mut app, |s| s.sharpen = 1.0);
+    app.update();
+    assert!(live_passes(&mut app).iter().any(|p| p == "upscale"));
+    assert_eq!(texture_size(&mut app, "ldr"), Some((64, 48)));
+    set(&mut app, |s| s.sharpen = 0.0);
+
+    // The debug overlay tests against the scene's depth, which is as large as the frame: it gets
+    // that depth at the target's size, in a frame that draws the overlay and in no other.
+    assert!(!live_passes(&mut app).iter().any(|p| p == "overlay_depth"));
+    let mut d = DebugDraw::default();
+    d.line(glam::Vec3::ZERO, glam::Vec3::X, [255; 4], true);
+    let sets = draw(&mut app, &d);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert_eq!(
+        &passes[passes.len() - 3..],
+        ["tonemap", "overlay_depth", "debug_draw"]
+    );
+    assert_eq!(texture_size(&mut app, "overlay_depth"), Some((64, 48)));
+    for e in sets {
+        app.registry.despawn(e);
+    }
+
+    // Every other antialiasing, and a debug view, keep the filter after the tonemap.
+    for mode in [0, 1] {
+        post_fx(&mut app).antialiasing = mode;
+        app.update();
+        let passes = live_passes(&mut app);
+        assert!(passes.iter().any(|p| p == "upscale"), "mode {mode}");
+        assert!(!passes.iter().any(|p| p == "taa"), "mode {mode}");
+        assert_eq!(texture_size(&mut app, "ldr"), Some((32, 24)), "mode {mode}");
+        assert_eq!(
+            texture_size(&mut app, "bloom_downsample"),
+            Some((16, 12)),
+            "mode {mode}"
+        );
+    }
+    post_fx(&mut app).antialiasing = 2;
+    set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.iter().any(|p| p == "upscale"), "{passes:?}");
+    assert!(!passes.iter().any(|p| p == "taa"), "{passes:?}");
+    assert_eq!(stats(&mut app)["history_images"], 0);
+
+    // A frame drawn at the target's size resolves as it did: nothing is scaled.
+    set(&mut app, |s| {
+        s.debug_view = DebugView::Lit as u32;
+        s.render_scale = 1.0;
+    });
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(passes.iter().any(|p| p == "taa"), "{passes:?}");
+    assert!(!passes.iter().any(|p| p == "upscale"), "{passes:?}");
+    assert_eq!(texture_size(&mut app, "hdr"), Some((64, 48)));
+    assert_eq!(texture_size(&mut app, "hdr_taa"), Some((64, 48)));
+}
+
 #[test]
 fn the_velocity_pass_runs_only_when_it_is_asked_for() {
     let mut app = scene();

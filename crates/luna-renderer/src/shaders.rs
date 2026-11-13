@@ -3007,39 +3007,57 @@ fn fetch_bilinear(uv: vec2f) -> vec3f {
 // Resolves one frame into the history: the previous frame, moved to where this pixel's surface was,
 // clamped to what this frame's neighbourhood allows so a wrong reprojection cannot smear a ghost
 // across the screen, blended with the new sample.
+//
+// The history is as large as the image being written. A frame drawn smaller is scaled up here:
+// each frame's samples fall in other places of the history's texels, since the jitter moves them,
+// and a texel takes each one in by how near its centre the sample was taken, so over the frames
+// the history holds detail finer than one frame's texels.
 @compute @workgroup_size(8, 8)
 fn taa(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(resolved);
     if gid.x >= size.x || gid.y >= size.y {
         return;
     }
-    // The alpha passes through untouched: it marks the sky for the lens flare.
-    let alpha = textureLoad(current, gid.xy, 0).a;
-    let fresh = textureLoad(current, gid.xy, 0).rgb;
-    // History is off for the frame after a camera cut or a resize; `post.motion.z` says so.
-    if post.motion.z <= 0.0 {
-        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
-        return;
-    }
+    let frame = textureDimensions(current);
+    let scaled = any(frame != size);
     let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
-    // What this frame allows the previous one to be: its own 3 x 3 neighbourhood. The same nine
-    // pixels say whose motion this pixel follows: the surface nearest the eye among them, since
-    // the ramp along a silhouette lies a pixel outside the surface that makes it and has to move
-    // with it. Depth is reverse-Z, so the nearest is the largest.
-    var low = fresh;
-    var high = fresh;
-    var nearest = vec2i(gid.xy);
-    var nearest_z = textureLoad(scene_depth, gid.xy, 0);
+    // Where this texel's centre lies in the frame, in the frame's texels. A frame as large as the
+    // history is taken texel for texel: the jitter moves each sample inside its own texel, and
+    // the frames average it out. A smaller frame is read where its samples were taken: the jitter
+    // moved the whole image, so the frame's texel `k` holds the scene at `k + 0.5` less the
+    // jitter.
+    var at = vec2f(gid.xy) + vec2f(0.5);
+    if scaled {
+        at = (uv + vec2f(view.jitter.x, -view.jitter.y) * 0.5) * vec2f(frame);
+    }
+    let base = vec2i(floor(at));
+    let last = vec2i(frame) - vec2i(1);
+    // The frame's sample nearest this texel's centre. Its alpha passes through untouched: it
+    // marks the sky for the lens flare.
+    let here = clamp(base, vec2i(0), last);
+    let sample = textureLoad(current, here, 0);
+    // What this frame allows the previous one to be: the 3 x 3 neighbourhood of that sample. The
+    // same nine texels say whose motion this pixel follows: the surface nearest the eye among
+    // them, since the ramp along a silhouette lies a pixel outside the surface that makes it and
+    // has to move with it. Depth is reverse-Z, so the nearest is the largest. And they hold this
+    // frame alone at this texel's centre: the four around it, each by how near it is, which is
+    // the sample itself where the frame is as large as the history.
+    var fresh = vec3f(0.0);
+    var low = sample.rgb;
+    var high = sample.rgb;
+    var nearest = here;
+    var nearest_z = textureLoad(scene_depth, here, 0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            let p = clamp(
-                vec2i(gid.xy) + vec2i(x, y),
-                vec2i(0),
-                vec2i(size) - vec2i(1),
-            );
+            let p = clamp(base + vec2i(x, y), vec2i(0), last);
             let c = textureLoad(current, p, 0).rgb;
             low = min(low, c);
             high = max(high, c);
+            let apart = abs(vec2f(base + vec2i(x, y)) + vec2f(0.5) - at);
+            let share = max(1.0 - apart.x, 0.0) * max(1.0 - apart.y, 0.0);
+            if share > 0.0 {
+                fresh += c * share;
+            }
             let z = textureLoad(scene_depth, p, 0);
             if z > nearest_z {
                 nearest_z = z;
@@ -3047,16 +3065,38 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
             }
         }
     }
+    // History is off for the frame after a camera cut or a resize; `post.motion.z` says so. Such
+    // a frame is its own samples, mixed up to the history's size.
+    if post.motion.z <= 0.0 {
+        textureStore(resolved, gid.xy, vec4f(fresh, sample.a));
+        return;
+    }
     // Where this pixel's surface was in the previous frame.
     let motion = motion_pixels(textureLoad(velocity, nearest, 0).xy, vec2f(size));
     let past = uv - motion / vec2f(size);
     if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
-        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
+        textureStore(resolved, gid.xy, vec4f(fresh, sample.a));
         return;
     }
-    let previous = clamp(fetch_bilinear(past), low, high);
-    let weight = clamp(post.motion.w, 0.0, 0.95) * motion_trust(motion, vec2f(size));
-    textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), alpha));
+    var previous = clamp(fetch_bilinear(past), low, high);
+    let trust = motion_trust(motion, vec2f(size));
+    var weight = clamp(post.motion.w, 0.0, 0.95) * trust;
+    if scaled {
+        // A texel of the history has a sample of its own only in some frames: one in as many as
+        // the frame's texel covers of the history's. So the history takes the nearest sample in
+        // by how far from this texel's centre it was taken, in the history's texels -- wholly on
+        // the centre, a tenth of that one texel away -- and by as much more as the samples are
+        // rarer, which keeps the history as long, counted in frames, as it is at full size. What
+        // is left where the history cannot be trusted is this frame mixed up to size.
+        let texels = vec2f(size) / vec2f(frame);
+        let off = (vec2f(here) + vec2f(0.5) - at) * texels;
+        let near = exp(-2.29 * dot(off, off));
+        let rarer = texels.x * texels.y;
+        let taken = (1.0 - pow(clamp(post.motion.w, 0.0, 0.95), rarer)) * near;
+        previous = mix(previous, sample.rgb, taken);
+        weight = trust;
+    }
+    textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), sample.a));
 }
 "#;
 
@@ -3269,6 +3309,22 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 }
 "#;
 
+const OVERLAY_DEPTH: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var scene_depth: texture_depth_2d;
+
+// The scene's depth at the size of the image being written, for what is drawn over a frame the
+// temporal resolve scaled up: a pass's attachments are one size, and the scene's depth is the
+// frame's. Each pixel takes the depth of the frame's texel it lies in, with the jitter still in
+// it, as what is drawn over it is projected.
+@fragment
+fn overlay_depth(@builtin(position) frag: vec4f) -> @builtin(frag_depth) f32 {
+    let size = vec2f(textureDimensions(scene_depth));
+    let texel = vec2i(frag.xy * size / view.output.xy);
+    return textureLoad(scene_depth, clamp(texel, vec2i(0), vec2i(size) - vec2i(1)), 0);
+}
+"#;
+
 const FXAA: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
@@ -3444,14 +3500,16 @@ fn hdr_between(at: vec2f) -> vec3f {
 @fragment
 fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let p = vec2u(frag.xy);
-    let id = textureLoad(vis, p, 0).r;
+    // The size of the image being tonemapped: the frame's, or the target's when the temporal
+    // resolve scaled the frame up, which `view.viewport` does not say.
+    let size = vec2f(textureDimensions(hdr));
     let here = textureLoad(hdr, p, 0).rgb;
     var color = here;
     // Chromatic aberration: the red and blue channels are read slightly apart, growing with the
     // distance from the middle of the image. It reads the scene, so it comes before what the lens
     // adds to it.
     if view.counts.z == 0u && post.lens.x > 0.0 {
-        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy - vec2f(0.5);
+        let uv = (vec2f(p) + vec2f(0.5)) / size - vec2f(0.5);
         // A fraction of a pixel near the middle, so the fetches are between texels.
         let offset = uv * post.lens.x * 8.0;
         color = vec3f(hdr_between(vec2f(p) + offset).r, here.g, hdr_between(vec2f(p) - offset).b);
@@ -3469,12 +3527,12 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         if clip.w > 0.0 {
             let sun_uv = vec2f(clip.x, -clip.y) / clip.w * 0.5 + vec2f(0.5);
             if all(sun_uv > vec2f(0.0)) && all(sun_uv < vec2f(1.0)) {
-                let spot = textureLoad(hdr, vec2u(sun_uv * view.viewport.xy), 0);
+                let spot = textureLoad(hdr, vec2u(sun_uv * size), 0);
                 if spot.a < 0.5 {
                     let centre = vec2f(0.5);
-                    let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
+                    let uv = (vec2f(p) + vec2f(0.5)) / size;
                     // Distances in frame heights, so a ghost is round whatever the frame's shape.
-                    let aspect = vec2f(view.viewport.x / view.viewport.y, 1.0);
+                    let aspect = vec2f(size.x / size.y, 1.0);
                     var ghosts = 0.0;
                     for (var i = 1u; i <= 5u; i++) {
                         let at = centre + (sun_uv - centre) * (-f32(i) * 0.35);
@@ -3518,7 +3576,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         }
         color = tone_map(color, u32(post.tone.y));
         if post.white.w > 0.0 {
-            color *= vignette((vec2f(p) + vec2f(0.5)) / view.viewport.xy);
+            color *= vignette((vec2f(p) + vec2f(0.5)) / size);
         }
         color = grain(color, vec2f(p));
         // Screen fade, for transitions: everything to black.
@@ -3538,7 +3596,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         if view.counts.z == 7u || view.counts.z == 8u || view.counts.z == 11u {
             // These views are data, so they are shown as written rather than tonemapped.
             color = textureLoad(hdr, p, 0).rgb;
-        } else if id != NO_TRIANGLE {
+        } else if textureLoad(vis, p, 0).r != NO_TRIANGLE {
+            // A debug view is never scaled up before this pass, so the G-buffer is this size.
+            let id = textureLoad(vis, p, 0).r;
             switch view.counts.z {
                 case 1u: { color = textureLoad(albedo_metal, p, 0).rgb; }
                 case 2u: { color = textureLoad(normal_rough, p, 0).xyz * 0.5 + 0.5; }
@@ -4600,6 +4660,7 @@ const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
+const OVERLAY_DEPTH_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, OVERLAY_DEPTH];
 const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION, MOTION_BLUR];
@@ -4997,7 +5058,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 35] = [
+const ALL_PARTS: [&[&str]; 36] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -5033,6 +5094,7 @@ const ALL_PARTS: [&[&str]; 35] = [
     SSR_RESOLVE_PARTS,
     UPSCALE_PARTS,
     SKY_PREFILTER_PARTS,
+    OVERLAY_DEPTH_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -5175,6 +5237,9 @@ pub(crate) fn exposure_measure(v: Variant) -> Shader {
 pub(crate) fn upscale(v: Variant) -> Shader {
     variant(v, UPSCALE_PARTS)
 }
+pub(crate) fn overlay_depth(v: Variant) -> Shader {
+    variant(v, OVERLAY_DEPTH_PARTS)
+}
 
 pub(crate) fn fxaa(v: Variant) -> Shader {
     variant(v, FXAA_PARTS)
@@ -5233,6 +5298,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
         ("fxaa", fxaa(v)),
+        ("overlay_depth", overlay_depth(v)),
     ]
 }
 

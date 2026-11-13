@@ -6500,6 +6500,407 @@ fn temporal_anti_aliasing_follows_a_camera_moving_up_or_diagonally_as_well_as_si
     }
 }
 
+/// How wide the frames are that judge a scale-up on a grating.
+const GRATING_SIZE: u32 = 192;
+/// The grating's period in pixels of the target, a third of a cycle a pixel. A frame drawn at
+/// half size has a pixel and a half to a period, fewer than the two a period needs, so no filter
+/// over one such frame can show these bars; the target has three, which is enough.
+const GRATING_PERIOD: u32 = 3;
+
+/// Flat dark upright bars over the flat sky, three meters from the camera: one every
+/// `GRATING_PERIOD` pixels of a `GRATING_SIZE` square target and half a period wide, across the
+/// middle half of the frame, drawn at `render_scale` with `antialiasing`. One frame has been
+/// drawn with those settings.
+fn grating(backend: Backend, antialiasing: u32, render_scale: f32) -> Option<App> {
+    let mut app = new_app(backend, GRATING_SIZE)?;
+    let material = app.registry.spawn((Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [0.02, 0.02, 0.02],
+        ..Material::default()
+    },));
+    // One pixel of the target, in meters, in the bars' plane.
+    let pixel = 3.0 * (FOV / 2.0).tan() / (GRATING_SIZE as f32 / 2.0);
+    let (mut vertices, mut indices) = (vec![], vec![]);
+    for bar in 0..GRATING_SIZE / 2 / GRATING_PERIOD {
+        // Off the pixel grid, so no bar's edge runs along a column of sample points.
+        let left = ((bar * GRATING_PERIOD) as f32 - GRATING_SIZE as f32 / 4.0 + 0.37) * pixel;
+        let right = left + GRATING_PERIOD as f32 / 2.0 * pixel;
+        let first = vertices.len() as u32;
+        for (x, y) in [(left, -0.9), (right, -0.9), (left, 0.9), (right, 0.9)] {
+            vertices.push(DynamicVertex {
+                position: [x, y, 0.0],
+                normal: [0.0, 0.0, 1.0],
+            });
+        }
+        indices.extend([0, 1, 2, 1, 3, 2].map(|i| first + i));
+    }
+    let bars = app.registry.spawn((DynamicMesh {
+        material: Some(material),
+    },));
+    set_dynamic_mesh(&mut app.registry, bars, &vertices, &indices);
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    set_fx(&mut app, |fx| {
+        fx.antialiasing = antialiasing;
+        fx.bloom_intensity = 0.0;
+    });
+    set(&mut app, |s| s.render_scale = render_scale);
+    app.update();
+    Some(app)
+}
+
+/// How strongly a `grating` frame shows a wave of `period` pixels across its bars: the amplitude
+/// of that wave in the luminance of each row through the bars, averaged over those rows.
+fn wave(image: &Image, period: u32) -> f64 {
+    let columns = GRATING_SIZE / 4..GRATING_SIZE * 3 / 4;
+    let rows = GRATING_SIZE / 2 - 16..GRATING_SIZE / 2 + 16;
+    let mut total = 0.0;
+    for y in rows.clone() {
+        let (mut re, mut im) = (0.0f64, 0.0f64);
+        for x in columns.clone() {
+            let l = f64::from(luminance(image.pixel(x, y)));
+            let phase = std::f64::consts::TAU * f64::from(x) / f64::from(period);
+            re += l * phase.cos();
+            im += l * phase.sin();
+        }
+        total += re.hypot(im) * 2.0 / columns.len() as f64;
+    }
+    total / rows.len() as f64
+}
+
+#[test]
+fn a_grating_finer_than_the_frame_shows_once_the_temporal_resolve_has_scaled_the_frame_up() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The bars after `frames` more frames, which is what lets a history settle.
+        let shown = |antialiasing: u32, render_scale: f32, frames: u32| -> Option<Image> {
+            let mut app = grating(backend, antialiasing, render_scale)?;
+            for _ in 0..frames {
+                app.update();
+            }
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(spatial), Some(first), Some(temporal)) = (
+            shown(2, 1.0, 64),
+            shown(0, 0.5, 1),
+            shown(2, 0.5, 0),
+            shown(2, 0.5, 64),
+        ) else {
+            continue;
+        };
+        // The bars themselves, and the wave of twice their period that a frame of half the size
+        // shows in their place.
+        let measure =
+            |image: &Image| (wave(image, GRATING_PERIOD), wave(image, 2 * GRATING_PERIOD));
+        let (full, spatial, first, temporal) = (
+            measure(&full),
+            measure(&spatial),
+            measure(&first),
+            measure(&temporal),
+        );
+        println!(
+            "{backend:?}: contrast at a third of a cycle a pixel, and at a sixth: {full:.1?} at \
+             full size, {spatial:.1?} scaled up by the filter, {first:.1?} by the resolve's first \
+             frame, {temporal:.1?} by the resolve once settled"
+        );
+        assert!(
+            temporal.0 > 2.0 * spatial.0,
+            "{backend:?}: the resolve shows the bars the filter cannot, {:.1} against {:.1}",
+            temporal.0,
+            spatial.0
+        );
+        assert!(
+            temporal.0 > 0.5 * full.0,
+            "{backend:?}: and at half or more of their contrast at full size, {:.1} against {:.1}",
+            temporal.0,
+            full.0
+        );
+        assert!(
+            temporal.1 < 0.5 * spatial.1,
+            "{backend:?}: without the wave a half-size frame shows in their place, {:.1} against \
+             {:.1}",
+            temporal.1,
+            spatial.1
+        );
+        assert!(
+            first.0 < 0.5 * temporal.0,
+            "{backend:?}: one frame alone cannot show them, {:.1} against {:.1}",
+            first.0,
+            temporal.0
+        );
+    }
+}
+
+/// How many pixels of a `dark_ball` frame, drawn at `render_scale` and resolved over time, still
+/// show the ball where it has been once it has crossed the frame at ten pixels a frame.
+fn trail_behind_a_crossing_ball(backend: Backend, render_scale: f32) -> Option<usize> {
+    const STEP: f32 = 0.17;
+    let mut app = dark_ball(backend, 2)?;
+    set(&mut app, |s| s.render_scale = render_scale);
+    let ball = {
+        let mut instances = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &MeshInstance)>()
+            .for_each(&mut app.registry, |(e, _)| instances.push(e));
+        instances[0]
+    };
+    let mut x = 0.9;
+    app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+    // The history holds the ball where it starts before it sets off.
+    for _ in 0..8 {
+        app.update();
+    }
+    for _ in 0..10 {
+        x -= STEP;
+        app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+        app.update();
+    }
+    let image = frame(&mut app);
+    let sky = luminance(image.pixel(2, 2));
+    // Everything further from the ball's middle than its outline and a few pixels of ramp.
+    let half = EDGE_SIZE as f32 / 2.0;
+    let middle = half + x / 4.0 / (FOV / 2.0).tan() * half;
+    let trail = (0..EDGE_SIZE)
+        .flat_map(|y| (0..EDGE_SIZE).map(move |x| (x, y)))
+        .filter(|&(px, py)| (px as f32 - middle).hypot(py as f32 - half) > 68.0)
+        .filter(|&(px, py)| luminance(image.pixel(px, py)).abs_diff(sky) > 40)
+        .count();
+    Some(trail)
+}
+
+#[test]
+fn a_ball_crossing_a_frame_scaled_up_by_the_temporal_resolve_leaves_no_longer_a_trail() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(full), Some(half)) = (
+            trail_behind_a_crossing_ball(backend, 1.0),
+            trail_behind_a_crossing_ball(backend, 0.5),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: {full} pixels of trail at full size, {half} drawn at half and scaled up"
+        );
+        assert!(
+            half <= full,
+            "{backend:?}: the scaled-up frame leaves {half} pixels of the ball behind, {full} at \
+             full size"
+        );
+    }
+}
+
+#[test]
+fn a_temporal_scale_up_with_no_history_shows_its_one_frame_scaled_up() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The frame that starts a history and the one after a camera cut, which has none to use
+        // either. The same two frames through the filter after the tonemap are what one frame
+        // alone, scaled up, looks like.
+        let run = |antialiasing: u32| -> Option<[Image; 2]> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.antialiasing = antialiasing;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| s.render_scale = 0.5);
+            app.update();
+            let started = frame(&mut app);
+            for _ in 0..16 {
+                app.update();
+            }
+            // Another camera takes over, from where the ball is elsewhere in the frame.
+            let old = camera_of(&mut app);
+            app.registry.get_mut::<Camera>(old).unwrap().active = 0;
+            app.registry.spawn((
+                Transform::from_translation([1.2, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            app.update();
+            Some([started, frame(&mut app)])
+        };
+        let (Some(spatial), Some(temporal)) = (run(0), run(2)) else {
+            continue;
+        };
+        let moved = mean_difference(&temporal[0], &temporal[1]);
+        let (started, cut) = (
+            mean_difference(&spatial[0], &temporal[0]),
+            mean_difference(&spatial[1], &temporal[1]),
+        );
+        println!(
+            "{backend:?}: from the filter's frame, the resolve's first is {started:.2} off and \
+             its first after a cut {cut:.2}; the cut itself moved the image by {moved:.2}"
+        );
+        assert!(moved > 10.0, "{backend:?}: the cut has to move the ball");
+        assert!(
+            started < 4.0 && cut < 4.0,
+            "{backend:?}: a frame with no history is that frame scaled up: {started:.2} off at \
+             the start, {cut:.2} after a cut"
+        );
+    }
+}
+
+#[test]
+fn a_camera_with_a_target_scales_up_in_its_own_resolve_and_an_overlay_pass_draws_at_full_size() {
+    // Shows a texture over the output, texel for pixel.
+    const SHOW: &str = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(p.xy), 0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [-0.3, -0.4, -1.0]) else {
+            continue;
+        };
+        set_fx(&mut app, |fx| {
+            fx.antialiasing = 2;
+            fx.bloom_intensity = 0.0;
+        });
+        for _ in 0..16 {
+            app.update();
+        }
+        // The scene as the resolve shows it at the target's own size.
+        let expected = frame(&mut app);
+        // Every view now draws at half size. The main camera turns its back on the ball; a second
+        // camera where it stood renders into a texture that an overlay pass shows.
+        set(&mut app, |s| s.render_scale = 0.5);
+        let main = camera_of(&mut app);
+        let turned = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
+        app.registry.get_mut::<Transform>(main).unwrap().rotation = turned;
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: Some(target),
+            },
+        ));
+        let image = [Binding::Resource(target)];
+        slot_pass(
+            &mut app,
+            Slot::Overlay,
+            RenderPass::FULLSCREEN,
+            SHOW,
+            &image,
+        );
+        for _ in 0..64 {
+            app.update();
+        }
+        let counted = stats(&mut app);
+        assert_eq!(counted["views"], 2, "{backend:?}");
+        assert_eq!(
+            counted["history_images"], 4,
+            "{backend:?}: each view resolves into a history of its own"
+        );
+        let shown = frame(&mut app);
+        // The ball's outline is the one place a frame of half the size can differ.
+        let off = (0..SIZE * SIZE)
+            .filter(|i| {
+                let (a, b) = (
+                    shown.pixel(i % SIZE, i / SIZE),
+                    expected.pixel(i % SIZE, i / SIZE),
+                );
+                a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 24)
+            })
+            .count();
+        let mean = mean_difference(&shown, &expected);
+        println!(
+            "{backend:?}: the target view scaled up is {mean:.2} off the scene at full size, \
+             {off} pixels by more than 24 levels"
+        );
+        assert!(
+            mean < 3.0 && off < 200,
+            "{backend:?}: the target view shows the scene at the texture's size: {mean:.2} off, \
+             {off} pixels far off"
+        );
+    }
+}
+
+#[test]
+fn the_debug_overlay_draws_at_the_targets_size_over_a_frame_the_temporal_resolve_scaled_up() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shot = |scale: f32| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set_fx(&mut app, |fx| {
+                fx.antialiasing = 2;
+                fx.bloom_intensity = 0.0;
+            });
+            set(&mut app, |s| s.render_scale = scale);
+            // A green quad behind the ball and a level red line in front of it, both tested
+            // against the scene's depth.
+            overlay(&mut app, |_, d| {
+                quad(d, -2.0, 3.0, GREEN, true);
+                d.line(
+                    Vec3::new(-3.0, 0.52, 1.2),
+                    Vec3::new(3.0, 0.52, 1.2),
+                    RED,
+                    true,
+                );
+            });
+            for _ in 0..12 {
+                app.update();
+            }
+            stats(&mut app);
+            Some(frame(&mut app))
+        };
+        let (Some(full), Some(half)) = (shot(1.0), shot(0.5)) else {
+            continue;
+        };
+        // The rows of a column the red line covers.
+        let is_red = |p: [u8; 4]| p[0] > 200 && p[1] < 40 && p[2] < 40;
+        let line = |image: &Image, x: u32| -> Vec<u32> {
+            (0..SIZE).filter(|&y| is_red(image.pixel(x, y))).collect()
+        };
+        for (size, image) in [("full", &full), ("half", &half)] {
+            let c = center(image);
+            assert!(
+                c[0] > c[1] + 20 && c[0] > c[2] + 20,
+                "{backend:?}: at {size} size the ball hides the quad behind it, {c:?}"
+            );
+            assert!(
+                is_green(image.pixel(25, SIZE / 2)),
+                "{backend:?}: at {size} size the quad shows beside the ball"
+            );
+        }
+        // Beside the ball and over it, the line is as thin as at full size and within a pixel of
+        // the same row: the jitter moves it by less than a pixel of the frame.
+        for x in [8, SIZE / 2] {
+            let (a, b) = (line(&full, x), line(&half, x));
+            println!(
+                "{backend:?}: column {x}, the line covers rows {a:?} at full size, {b:?} at half"
+            );
+            assert_eq!(a.len(), 1, "{backend:?}: column {x} at full size");
+            assert_eq!(
+                b.len(),
+                1,
+                "{backend:?}: column {x}: a line drawn at the target's size is one pixel thick"
+            );
+            assert!(a[0].abs_diff(b[0]) <= 1, "{backend:?}: column {x}");
+        }
+    }
+}
+
 #[test]
 fn motion_blur_smears_the_stripes_it_travels_across_and_keeps_the_ones_it_travels_along() {
     let _gpu = one_at_a_time();

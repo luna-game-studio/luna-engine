@@ -534,6 +534,12 @@ impl ViewState {
         Ok(bloom)
     }
 
+    /// The size of the image the passes after the temporal resolve read: the history's while a
+    /// view resolves, which is its target's, and otherwise the size of the `frame` as drawn.
+    fn resolved_size(&self, frame: (u32, u32)) -> (u32, u32) {
+        self.taa.as_ref().map_or(frame, |taa| taa.size)
+    }
+
     /// The history image of temporal anti-aliasing, re-created (and emptied) on a resize.
     fn ensure_taa(
         &mut self,
@@ -835,10 +841,15 @@ impl ViewState {
         let lit = settings.debug_view == DebugView::Lit as u32;
         let (jitter, previous_jitter) = match fx.antialiasing {
             2 if lit => {
-                let taa = self.ensure_taa(device, (width, height), camera == self.camera)?;
-                let now = jitter_pixels(taa.frame);
+                // The history is as large as the image being written: a frame drawn smaller is
+                // scaled up as it is resolved into it.
+                let output = (output.0.max(1), output.1.max(1));
+                let taa = self.ensure_taa(device, output, camera == self.camera)?;
+                // Eight samples to a texel of the history, however many frames that takes.
+                let samples = (8 * output.0 * output.1).div_ceil(width * height);
+                let now = jitter_pixels(taa.frame, samples);
                 taa.frame = taa.frame.wrapping_add(1);
-                let past = jitter_pixels(taa.frame.wrapping_sub(2));
+                let past = jitter_pixels(taa.frame.wrapping_sub(2), samples);
                 (
                     Vec2::new(now.0, now.1) * Vec2::new(2.0 / width as f32, 2.0 / height as f32),
                     Vec2::new(past.0, past.1) * Vec2::new(2.0 / width as f32, 2.0 / height as f32),
@@ -846,7 +857,7 @@ impl ViewState {
             }
             _ => {
                 // A history nobody resolves into is not the previous frame any more, and two
-                // images the size of the frame are too much to keep for an effect that is off.
+                // images the size of the target are too much to keep for an effect that is off.
                 if let Some(taa) = self.taa.take() {
                     taa.destroy(device)?;
                 }
@@ -1041,9 +1052,15 @@ impl ViewState {
             self.written = Some(view);
         }
         // No bloom chain and no grading reach a debug view either.
-        let bloom_width = width.div_ceil(2).max(1);
+        // The bloom is collected from what the resolve wrote, at the size it wrote it.
+        let resolved = self.resolved_size((width, height));
+        let bloom_width = resolved.0.div_ceil(2).max(1);
         let mips = match lit && fx.bloom_intensity > 0.0 {
-            true => self.ensure_bloom(device, width, height)?.desc.mip_count,
+            true => {
+                self.ensure_bloom(device, resolved.0, resolved.1)?
+                    .desc
+                    .mip_count
+            }
             false => 0,
         };
         let fx = PostFxGpu::new(
@@ -1346,14 +1363,18 @@ struct Pipelines {
     ssr_resolve: Compute,
     tonemap: Render,
     upscale: Render,
+    /// The scene's depth at the target's size, for the debug overlay over a frame the temporal
+    /// resolve scaled up.
+    overlay_depth: Render,
 }
 
 /// How much of the resolved history a temporal anti-aliasing frame keeps.
 const TAA_HISTORY: f32 = 0.9;
 
-/// The jitter of frame `i` in pixels: a Halton(2, 3) sequence, which spreads eight samples evenly
-/// over a pixel and then repeats.
-fn jitter_pixels(i: u32) -> (f32, f32) {
+/// The jitter of frame `i` in pixels of the frame: a Halton(2, 3) sequence, which spreads its
+/// `samples` evenly over a pixel and then repeats. Eight cover a pixel resolved at its own size; a
+/// frame scaled up as it is resolved takes as many times more as it has fewer pixels.
+fn jitter_pixels(i: u32, samples: u32) -> (f32, f32) {
     fn halton(mut i: u32, base: u32) -> f32 {
         let mut f = 1.0;
         let mut r = 0.0;
@@ -1364,7 +1385,7 @@ fn jitter_pixels(i: u32) -> (f32, f32) {
         }
         r
     }
-    let i = i % 8 + 1;
+    let i = i % samples + 1;
     (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
 }
 
@@ -2084,6 +2105,31 @@ impl Pipelines {
                     "lighting",
                     &kinds,
                 )?
+            },
+            overlay_depth: {
+                let (module, layout, pipeline_layout) = v.layouts(
+                    device,
+                    shaders::overlay_depth,
+                    FS,
+                    &[UNIFORM, sampled(SampleType::Depth)],
+                )?;
+                let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
+                    layout: pipeline_layout,
+                    vertex: ShaderEntry::new(module, "fullscreen"),
+                    vertex_buffers: vec![],
+                    fragment: Some(ShaderEntry::new(module, "overlay_depth")),
+                    color_targets: vec![],
+                    primitive: PrimitiveState {
+                        cull: CullMode::None,
+                        ..PrimitiveState::default()
+                    },
+                    depth: Some(DepthState {
+                        format: TextureFormat::Depth32Float,
+                        write: true,
+                        compare: CompareFn::Always,
+                    }),
+                })?;
+                (layout, pipeline)
             },
             upscale: render(
                 device,
@@ -4923,9 +4969,9 @@ impl Gpu {
                 of: ViewOf::Camera(e),
                 hzb,
                 target: ViewTarget::Texture(target),
-                mips: match fx.blooms() {
-                    true => bloom_mips(size.0, size.1),
-                    false => 0,
+                mips: match (fx.blooms(), view.resolved_size(size)) {
+                    (true, (width, height)) => bloom_mips(width, height),
+                    (false, _) => 0,
                 },
                 exposure_ev: fx.exposure_ev(),
                 fx_settings,
@@ -4973,9 +5019,9 @@ impl Gpu {
             of: ViewOf::Main,
             hzb,
             target: ViewTarget::Output(output),
-            mips: match fx.blooms() {
-                true => bloom_mips(size.0, size.1),
-                false => 0,
+            mips: match (fx.blooms(), self.main.resolved_size(size)) {
+                (true, (width, height)) => bloom_mips(width, height),
+                (false, _) => 0,
             },
             exposure_ev: fx.exposure_ev(),
             fx_settings,
@@ -6872,7 +6918,10 @@ impl Gpu {
 
         // Temporal anti-aliasing: blend this frame with the reprojected last one. The two history
         // images take turns, so the resolve never reads what it writes; `post.motion.z` says
-        // whether the one it reads holds a frame worth blending with.
+        // whether the one it reads holds a frame worth blending with. They are as large as the
+        // target, so a frame drawn smaller leaves this pass scaled up, and every pass after it
+        // works at `resolved_size`.
+        let mut resolved_size = (f.width, f.height);
         if plan.fx_settings.antialiasing == 2
             && plan.lit()
             && let Some(taa) = state.taa.as_ref()
@@ -6901,7 +6950,7 @@ impl Gpu {
                 ResourceState::ShaderRead(CS),
             );
             let binder = binder.clone();
-            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let (x, y) = (taa.size.0.div_ceil(8), taa.size.1.div_ceil(8));
             let source = scene_hdr;
             g.add_pass("taa", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
@@ -6925,6 +6974,7 @@ impl Gpu {
                     Ok(())
                 });
             scene_hdr = resolved;
+            resolved_size = taa.size;
         }
 
         // Bloom: a bright pass into mip 0 at half resolution, a downsample chain, then an
@@ -7042,12 +7092,14 @@ impl Gpu {
         }
 
         // FXAA needs a second image: it reads what the tonemap wrote, so the tonemap writes a
-        // transient and the pass that follows fills the output. A frame drawn below the target's size
-        // needs that second image for the same reason -- it is where the scale-up happens, since the
-        // pass after the tonemap reads by normalised coordinate while the tonemap reads by pixel.
-        // The same pass sharpens, so a sharpened frame runs it at the target's own size too.
-        let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height)
-            || (plan.sharpens && plan.lit());
+        // transient and the pass that follows fills the output. A frame that reaches the tonemap
+        // below the target's size needs that second image for the same reason -- it is where the
+        // scale-up happens, since the pass after the tonemap reads by normalised coordinate while
+        // the tonemap reads by pixel. A frame the temporal resolve scaled up is the target's size
+        // already. The same pass sharpens, so a sharpened frame runs it at the target's own size
+        // too.
+        let upscaled =
+            resolved_size != (out_desc.width, out_desc.height) || (plan.sharpens && plan.lit());
         // 1 is FXAA, after the tonemap; 2 is the temporal resolve before it, which needs no pass
         // here; every other value is off.
         let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
@@ -7078,12 +7130,12 @@ impl Gpu {
                 ),
             )
         });
-        // The tonemap reads its sources by pixel index, so it writes at the frame's own size; the
-        // pass after it is the seam where that size becomes the target's.
+        // The tonemap reads its sources by pixel index, so it writes at the size they reach it
+        // in; the pass after it is the seam where that size becomes the target's.
         let ldr_desc = TextureDesc::d2(
             OUTPUT_FORMAT,
-            f.width,
-            f.height,
+            resolved_size.0,
+            resolved_size.1,
             TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
         );
         let intermediate = |g: &mut RenderGraph<'static>, name| g.create_texture(name, ldr_desc);
@@ -7136,8 +7188,8 @@ impl Gpu {
                 }
             });
 
-        // Antialiasing runs at the frame's own size, where its pixel-index fetches line up with
-        // what it reads; the scale-up is the last step and writes the target.
+        // FXAA runs at the frame's own size, where its pixel-index fetches line up with what it
+        // reads; the scale-up is the last step and writes the target.
         let mut filtered = tonemap_target;
         if let Some(chosen) = smoothing {
             let next = match upscaled {
@@ -7158,14 +7210,45 @@ impl Gpu {
                 });
             filtered = next;
         }
-        // The debug overlay and the overlay slot draw where the depth they test against is: into
-        // the image at the frame's own size, before the scale-up, so they land where the scene
-        // put them.
+        // The debug overlay and the overlay slot draw into the tonemapped image, before a
+        // scale-up after it: at the frame's own size, where the depth they test against is, so
+        // they land where the scene put them, or at the target's when the temporal resolve
+        // scaled the frame up.
         targets[FrameTarget::Output as usize] = Some(match upscaled {
             true => (filtered, ldr_desc),
             false => (out, out_desc),
         });
         if let Some((debug, buffers)) = debug {
+            // A pass's attachments are one size, and the scene's depth is the frame's: over an
+            // image the resolve scaled up, the overlay tests against that depth brought to the
+            // image's size.
+            let depth = match resolved_size == (f.width, f.height) {
+                true => depth,
+                false => {
+                    let scaled = g.create_texture(
+                        "overlay_depth",
+                        TextureDesc::d2(
+                            TextureFormat::Depth32Float,
+                            resolved_size.0,
+                            resolved_size.1,
+                            TextureUsage::RENDER_TARGET,
+                        ),
+                    );
+                    let binder = binder.clone();
+                    g.add_pass("overlay_depth", PassKind::Render)
+                        .buffer(view, Access::Uniform(FS))
+                        .texture(depth, Access::Sampled(FS))
+                        .depth_attachment(scaled, LoadOp::Clear(0.0), StoreOp::Store, true)
+                        .record(move |ctx| {
+                            let res = [BindingResource::whole(ctx.buffer(view)), tex(ctx, depth)?];
+                            ctx.push(Command::SetRenderPipeline(p.overlay_depth.1));
+                            binder.bind(ctx, p.overlay_depth.0, &res)?;
+                            ctx.push(fullscreen());
+                            Ok(())
+                        });
+                    scaled
+                }
+            };
             debug.add_pass(g, binder, view, buffers, filtered, depth);
         }
         let [.., overlaid] = slot(g, Slot::Overlay, &mut targets, imports);
