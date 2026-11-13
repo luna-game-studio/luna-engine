@@ -44,7 +44,8 @@ struct View {
     // visible triangle budget, nonzero when the HZB holds the previous frame's depth, node queue
     // capacity, mesh count
     budgets: vec4u,
-    // material count, nonzero when back-face culling is on, unused, nonzero when the fog's glow
+    // material count, nonzero when back-face culling is on, nonzero in a view that lists no
+    // blended cluster (a shadow view's, which has no room for them), nonzero when the fog's glow
     // is shadowed
     extra: vec4u,
     // clip space of the debug shadow map, seen from the sun (depth 0 to 1)
@@ -701,6 +702,9 @@ fn faces_away(inst: Instance, c: Cluster) -> bool {
 fn draw(item: vec2u, c: Cluster, material: Material) {
     let n = triangle_count(c);
     if blended(material) {
+        if view.extra.z != 0u {
+            return;
+        }
         let listed = atomicAdd(&counters.blended, 1u);
         if listed >= BLENDED_CLUSTERS {
             atomicAdd(&counters.dropped_clusters, 1u);

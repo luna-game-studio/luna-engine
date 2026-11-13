@@ -828,6 +828,13 @@ impl Renderer {
         gpu.counters().map_err(|e| e.to_string())
     }
 
+    /// The counts of the main view's sun cull chain, of the last frame that ran it. Native only
+    /// (blocking readback).
+    pub fn shadow_counters(&mut self) -> Result<GpuCounters, String> {
+        let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
+        gpu.shadow_counters().map_err(|e| e.to_string())
+    }
+
     /// Reads the last frame back. Native only (blocking readback).
     pub fn read_frame(&mut self) -> Result<Image, String> {
         let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
@@ -870,6 +877,7 @@ impl Renderer {
         let (backend, adapter) = (format!("{:?}", caps.backend), caps.adapter_name.clone());
         let s = gpu.stats;
         let count = |f: fn(&GpuCounters) -> u32| gpu.recent_counters.as_ref().map(f);
+        let sun = |f: fn(&GpuCounters) -> u32| gpu.recent_shadow_counters.as_ref().map(f);
         json!({
             "backend": backend,
             "adapter": adapter,
@@ -902,6 +910,10 @@ impl Renderer {
             "backfacing_clusters": count(|c| c.backfacing_clusters),
             "dropped_transparent_triangles": count(|c| c.dropped_transparent_triangles),
             "blended_clusters": count(|c| c.blended_clusters),
+            "shadow_visible_clusters": sun(|c| c.visible_clusters),
+            "shadow_visible_triangles": sun(|c| c.visible_triangles),
+            "shadow_dropped_clusters": sun(|c| c.dropped_clusters),
+            "shadow_dropped_triangles": sun(|c| c.dropped_triangles),
             "lights": s.lights,
             "debug_lines": s.debug_lines,
             "debug_triangles": s.debug_triangles,

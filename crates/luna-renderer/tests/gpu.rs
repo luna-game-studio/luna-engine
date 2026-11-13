@@ -133,17 +133,26 @@ fn new_app(backend: Backend, size: u32) -> Option<App> {
 
 /// `new_app`, on the bindless path only when `bindless` and the device has binding arrays.
 fn new_app_with(backend: Backend, size: u32, bindless: bool) -> Option<App> {
+    new_app_configured(backend, size, |c| c.bindless = bindless)
+}
+
+/// `new_app`, with `configure` given the renderer's configuration before the renderer starts.
+fn new_app_configured(
+    backend: Backend,
+    size: u32,
+    configure: impl FnOnce(&mut RendererConfig),
+) -> Option<App> {
     let mut app = App::new();
     app.add_module(SceneModule).unwrap();
-    let config = RendererConfig {
+    let mut config = RendererConfig {
         target: Target::Offscreen {
             width: size,
             height: size,
         },
         backend,
-        bindless,
         ..RendererConfig::default()
     };
+    configure(&mut config);
     match app.add_module(RendererModule::new(config)) {
         Ok(()) => Some(app),
         Err(ModuleError::Failed(e)) if e.contains("adapter") => {
@@ -266,6 +275,15 @@ fn stats(app: &mut App) -> serde_json::Value {
             "dropped_transparent_triangles",
             c.dropped_transparent_triangles,
         ),
+    ] {
+        stats[key] = json!(n);
+    }
+    let c = renderer(app, |r| r.shadow_counters()).unwrap();
+    for (key, n) in [
+        ("shadow_visible_clusters", c.visible_clusters),
+        ("shadow_visible_triangles", c.visible_triangles),
+        ("shadow_dropped_clusters", c.dropped_clusters),
+        ("shadow_dropped_triangles", c.dropped_triangles),
     ] {
         stats[key] = json!(n);
     }
@@ -4859,11 +4877,6 @@ fn a_shadows_edge_holds_still_while_the_camera_creeps_forward() {
             shadowed > 100,
             "{backend:?}: the ball shadows the wall, {shadowed} pixels"
         );
-        // The maps hold what this camera sees, so each move has to draw them again.
-        assert!(
-            redrawn[1..].iter().all(|&passes| passes > 0),
-            "{backend:?}: a camera that moved kept its old cascade maps, {redrawn:?}"
-        );
         assert_eq!(
             flickering, 0,
             "{backend:?}: the shadow's edge flickers as the camera creeps, the widest swing \
@@ -5499,6 +5512,358 @@ fn a_tall_caster_far_ahead_shadows_the_ground_at_the_cameras_feet() {
             read(&without, beside)
         );
     }
+}
+
+/// A camera at `eye` looking at `at`, `fov` radians tall, with the world's up at the top of the
+/// frame.
+fn camera_at(eye: Vec3, at: Vec3, fov: f32) -> (Transform, Camera) {
+    let view = glam::camera::rh::view::look_to_mat4(eye, at - eye, Vec3::Y);
+    let (_, rotation, _) = view.inverse().to_scale_rotation_translation();
+    let pose = Transform {
+        translation: eye.to_array(),
+        rotation: rotation.to_array(),
+        scale: [1.0; 3],
+    };
+    let camera = Camera {
+        fov_y: fov,
+        near: NEAR,
+        active: 1,
+        target: None,
+    };
+    (pose, camera)
+}
+
+/// The side of the frames of the tests of what casts the sun's shadow.
+const CASTERS_SIZE: u32 = 256;
+
+/// Grey ground with its top at y = 0 and the `casters` on it, under a sun travelling along `sun`
+/// whose shadows are `strength` dark and reach 40 m, seen from `camera`; `tweak` runs before the
+/// first frame, and two frames are drawn.
+fn ground_scene(
+    backend: Backend,
+    camera: (Transform, Camera),
+    sun: [f32; 3],
+    casters: Vec<(VgMesh, Transform)>,
+    strength: f32,
+    tweak: impl FnOnce(&mut App),
+) -> Option<App> {
+    let mut app = new_app(backend, CASTERS_SIZE)?;
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    app.registry.spawn(camera);
+    let ground = Transform {
+        translation: [0.0, -0.5, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [30.0, 0.5, 30.0],
+    };
+    for (mesh, place) in std::iter::once((box_mesh(), ground)).chain(casters) {
+        let mesh = Some(spawn_mesh(&mut app.registry, &mesh));
+        app.registry.spawn((place, MeshInstance { mesh, material }));
+    }
+    app.registry.spawn((
+        Transform::looking_along(sun),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
+    set_shadow_strength(&mut app, strength);
+    set_shadow_distance(&mut app, 40.0);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+    });
+    tweak(&mut app);
+    app.update();
+    app.update();
+    Some(app)
+}
+
+/// Pixels `with` shows clearly darker than `without`.
+fn darkened_pixels(without: &Image, with: &Image) -> usize {
+    (0..with.height)
+        .flat_map(|y| (0..with.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)))
+        .count()
+}
+
+/// Pixels in which two frames differ at all.
+fn differing_pixels(a: &Image, b: &Image) -> usize {
+    (0..a.height)
+        .flat_map(|y| (0..a.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y))
+        .count()
+}
+
+/// A ball of radius `radius` resting `height` meters over the ground, its centre at `x`, `z`.
+fn ball_at(x: f32, height: f32, z: f32, radius: f32) -> (VgMesh, Transform) {
+    let place = Transform {
+        translation: [x, height, z],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [radius; 3],
+    };
+    (sphere_mesh(), place)
+}
+
+#[test]
+fn a_balls_ground_shadow_is_whole_from_either_side_of_the_shadow_axis() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball lit from the side, its shadow lying along +X, seen from in front of that line
+        // and from behind it. The ball is drawn at its finest level of detail, so it is many
+        // clusters and the half facing away from the camera is a set of whole ones. However the
+        // camera culls what it draws -- clusters facing away from it, clusters the ball's own front
+        // hides -- the whole ball casts, so the shadow is the one a camera that culls nothing
+        // gets, and the same seen from either side.
+        let shadow = |side: f32, culling: bool| -> Option<usize> {
+            let camera = camera_at(
+                Vec3::new(0.6, 2.5, 4.0 * side),
+                Vec3::new(0.6, 0.0, 0.0),
+                0.6,
+            );
+            let build = |strength: f32| -> Option<Image> {
+                let ball = vec![ball_at(0.0, 0.6, 0.0, 0.5)];
+                let mut app =
+                    ground_scene(backend, camera, [1.0, -1.0, 0.0], ball, strength, |app| {
+                        set(app, |s| {
+                            s.occlusion = culling;
+                            s.backface_culling = culling;
+                            s.lod_threshold_px = 0.25;
+                        })
+                    })?;
+                Some(frame(&mut app))
+            };
+            Some(darkened_pixels(&build(0.0)?, &build(1.0)?))
+        };
+        let Some(front) = shadow(1.0, true) else {
+            continue;
+        };
+        let read = [
+            front,
+            shadow(1.0, false).unwrap(),
+            shadow(-1.0, true).unwrap(),
+            shadow(-1.0, false).unwrap(),
+        ];
+        println!(
+            "{backend:?}: shadow pixels (in front culling, in front not, behind culling, behind \
+             not) {read:?}"
+        );
+        assert!(read.iter().all(|&n| n > 150), "{backend:?}: {read:?}");
+        // The sun's list does not depend on the camera's culling at all; what is left is the
+        // ball's own pixels, a few of them differently rounded from either side.
+        let close = |a: usize, b: usize| a.abs_diff(b) <= a.max(b) / 100;
+        assert!(
+            close(read[0], read[1]) && close(read[2], read[3]),
+            "{backend:?}: what the camera culls changes the ball's shadow, {read:?}"
+        );
+        assert!(
+            close(read[0], read[2]),
+            "{backend:?}: the shadow differs between the two sides, {read:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pillar_hidden_behind_a_wall_casts_its_shadow_past_the_wall() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A wall four meters tall between the camera and a pillar, with the sun low from the left:
+        // the pillar's long shadow reaches out past the wall's end onto ground the camera sees. The
+        // pillar stands far from that end, so the depth pyramid's coarse texels around it see
+        // nothing but the wall. The
+        // pillar is drawn at its finest level of detail, so it is many clusters, which the
+        // camera's occlusion test finds hidden one by one. The camera is moved a little after the
+        // first frames, so the cascades are drawn again by a frame whose camera already knows the
+        // pillar is hidden. The shadow is the one a camera that tests no occlusion gets.
+        let eye = Vec3::new(0.0, 3.0, 6.0);
+        let at = Vec3::new(1.5, 0.0, -3.0);
+        let build = |pillar: bool, strength: f32, occlusion: bool| -> Option<Image> {
+            let wall = Transform {
+                translation: [-2.0, 2.0, -1.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [4.0, 2.0, 0.1],
+            };
+            let mut casters = vec![(box_mesh(), wall)];
+            if pillar {
+                let place = Transform {
+                    translation: [-2.0, 1.25, -3.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [0.3, 1.25, 0.6],
+                };
+                casters.push((sphere_mesh(), place));
+            }
+            let camera = camera_at(eye, at, 1.0);
+            let sun = [1.0, -0.25, 0.0];
+            let mut app = ground_scene(backend, camera, sun, casters, strength, |app| {
+                set(app, |s| {
+                    s.occlusion = occlusion;
+                    s.lod_threshold_px = 0.25;
+                })
+            })?;
+            let mut cameras = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &Camera)>()
+                .for_each(&mut app.registry, |(e, _)| cameras.push(e));
+            app.registry
+                .get_mut::<Transform>(cameras[0])
+                .unwrap()
+                .translation = (eye + Vec3::new(0.05, 0.0, 0.0)).to_array();
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let Some(without) = build(false, 1.0, true) else {
+            continue;
+        };
+        let hidden = differing_pixels(
+            &build(false, 0.0, true).unwrap(),
+            &build(true, 0.0, true).unwrap(),
+        );
+        let shadow = darkened_pixels(&without, &build(true, 1.0, true).unwrap());
+        let seen_through = darkened_pixels(
+            &build(false, 1.0, false).unwrap(),
+            &build(true, 1.0, false).unwrap(),
+        );
+        println!(
+            "{backend:?}: the pillar changes {hidden} pixels unshadowed and shadows {shadow} \
+             pixels of ground past the wall, {seen_through} without occlusion culling"
+        );
+        assert_eq!(hidden, 0, "{backend:?}: the wall hides the pillar");
+        assert!(
+            seen_through > 60,
+            "{backend:?}: the pillar's shadow is out of view, {seen_through} pixels"
+        );
+        assert!(
+            shadow.abs_diff(seen_through) <= seen_through / 20,
+            "{backend:?}: the hidden pillar casts {shadow} pixels of shadow, not {seen_through}"
+        );
+    }
+}
+
+#[test]
+fn a_ball_behind_the_camera_casts_its_shadow_into_view() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The camera looks ahead and down; a ball stands behind it, outside its view, and the sun
+        // comes in low over the camera's shoulder, so the ball's shadow lands in front of it.
+        let camera = camera_at(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 0.0, -4.0), 0.8);
+        let build = |ball: bool, strength: f32| -> Option<App> {
+            let casters = match ball {
+                true => vec![ball_at(0.0, 2.0, 4.0, 0.6)],
+                false => vec![],
+            };
+            ground_scene(
+                backend,
+                camera,
+                [0.0, -0.3, -1.0],
+                casters,
+                strength,
+                |_| {},
+            )
+        };
+        let Some(mut without) = build(false, 1.0) else {
+            continue;
+        };
+        let mut with = build(true, 1.0).unwrap();
+        let unshadowed = differing_pixels(
+            &frame(&mut build(false, 0.0).unwrap()),
+            &frame(&mut build(true, 0.0).unwrap()),
+        );
+        let shadow = darkened_pixels(&frame(&mut without), &frame(&mut with));
+        println!(
+            "{backend:?}: the ball changes {unshadowed} pixels unshadowed and shadows {shadow}"
+        );
+        assert_eq!(unshadowed, 0, "{backend:?}: the ball is out of view");
+        assert!(
+            shadow > 100,
+            "{backend:?}: the ball behind the camera casts no shadow, {shadow} pixels"
+        );
+        let listed = |app: &mut App| count(&stats(app), "shadow_visible_clusters");
+        let (alone, both) = (listed(&mut without), listed(&mut with));
+        assert!(
+            both > alone,
+            "{backend:?}: the sun lists {alone} clusters without the ball and {both} with it"
+        );
+    }
+}
+
+#[test]
+fn the_suns_list_has_a_budget_of_its_own_and_counts_what_it_drops() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball seen from the front, with the sun behind the camera: the camera lists the half
+        // facing it, the sun the whole ball. With a camera budget twice what it lists, the sun's
+        // quarter of it is half the camera's list, so the sun drops clusters and the camera none.
+        let build = |budget: Option<u32>| -> Option<App> {
+            let app = new_app_configured(backend, SIZE, |c| {
+                if let Some(budget) = budget {
+                    c.max_visible_clusters = budget;
+                }
+            })?;
+            let material = Material::default();
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set(&mut app, |s| s.occlusion = false);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let Some(mut free) = build(None) else {
+            continue;
+        };
+        let camera = count(&stats(&mut free), "visible_clusters");
+        let mut tight = build(Some(2 * camera as u32)).unwrap();
+        let s = stats(&mut tight);
+        let read = [
+            "visible_clusters",
+            "dropped_clusters",
+            "shadow_visible_clusters",
+            "shadow_dropped_clusters",
+        ]
+        .map(|key| count(&s, key));
+        println!(
+            "{backend:?}: the camera lists {camera} clusters; with a budget of twice that \
+                  (camera listed, dropped, sun listed, dropped) {read:?}"
+        );
+        assert_eq!(
+            read[..2],
+            [camera, 0],
+            "{backend:?}: the camera keeps its whole list"
+        );
+        assert_eq!(
+            read[2],
+            camera / 2,
+            "{backend:?}: the sun lists a quarter of the budget"
+        );
+        assert!(
+            read[3] > 0,
+            "{backend:?}: the sun drops what is past its budget"
+        );
+        // The capability reports the same numbers without waiting, a few frames later.
+        let mut reported = json!(null);
+        for _ in 0..100 {
+            tight.update();
+            reported = app_stats(&mut tight)["shadow_dropped_clusters"].clone();
+            if reported == json!(read[3]) {
+                break;
+            }
+        }
+        assert_eq!(reported, json!(read[3]), "{backend:?}");
+    }
+}
+
+/// `render.stats` as the capability answers it.
+fn app_stats(app: &mut App) -> serde_json::Value {
+    app.invoke("render.stats", json!({})).unwrap()
 }
 
 #[test]
@@ -13412,7 +13777,8 @@ fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
         };
         // Nothing has set a shadow field of either light.
         let untouched = frame(&mut app);
-        let passes_untouched = stats(&mut app)["shadow_passes"].as_u64().unwrap();
+        // A still frame redraws no cascade, so what tells that the sun casts is the maps it holds.
+        let maps_untouched = stats(&mut app)["shadow_maps"].as_u64().unwrap();
         let none = lit_by(
             &mut app,
             |l| l.cast_shadows = false,
@@ -13460,8 +13826,8 @@ fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
             .count();
         println!(
             "{backend:?}: {} pixels in the sun's shadow alone, {} in the spot's alone, {} in \
-             either as the lights come ({missing} of the first two missing), {passes_untouched} \
-             cascade passes",
+             either as the lights come ({missing} of the first two missing), {maps_untouched} \
+             cascade maps",
             sun_alone.len(),
             spot_alone.len(),
             both.len()
@@ -13473,7 +13839,7 @@ fn a_sun_and_a_spot_cast_shadows_as_they_come_and_none_with_cast_shadows_off() {
             spot_alone.len()
         );
         assert!(
-            passes_untouched > 0 && missing == 0,
+            maps_untouched > 0 && missing == 0,
             "{backend:?}: both shadows are there with no setting touched, {missing} pixels are not"
         );
         // A light that does not cast adds no shadow, as one whose shadow has no strength.

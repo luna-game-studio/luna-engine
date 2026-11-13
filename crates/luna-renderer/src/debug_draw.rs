@@ -671,7 +671,8 @@ pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -
 /// An orthographic view along `direction` enclosing the sphere of `radius` around `centre`, whose
 /// texels lie still on the world: the map is as large as the sphere whichever way it is seen from,
 /// and it moves across the light's plane a whole texel at a time, so a caster that has not moved is
-/// drawn into the same texels wherever `centre` goes.
+/// drawn into the same texels wherever `centre` goes. Its depth range moves a texel at a time too,
+/// so a `centre` that moves less than a texel any way gives the same view.
 pub(crate) fn sphere_shadow_view(
     direction: Vec3,
     centre: Vec3,
@@ -688,9 +689,11 @@ pub(crate) fn sphere_shadow_view(
     let middle = Vec3::new(
         (q.x / texel).round() * texel,
         (q.y / texel).round() * texel,
-        q.z,
+        (q.z / texel).round() * texel,
     );
-    box_view(light_from_world, middle - half, middle + half)
+    // Half a texel deeper each way, for the half texel the depth range moves by.
+    let extent = Vec3::new(half, half, half + 0.5 * texel);
+    box_view(light_from_world, middle - extent, middle + extent)
 }
 
 /// The light's own frame: it turns with the light and with nothing else.

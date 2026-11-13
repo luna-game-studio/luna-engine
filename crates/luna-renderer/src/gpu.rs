@@ -341,8 +341,14 @@ struct ViewState {
     shadows: Option<ShadowMaps>,
     /// Whether this frame has to draw into them: false when nothing that feeds them changed.
     redraw_shadows: bool,
-    /// The view block they were last drawn from, without its jitter.
-    shadows_from: Option<ViewGpu>,
+    /// What they were last drawn from: the view block's cascade lanes and the level of detail
+    /// the casters were cut at (every other field zero), the maps' side and their number.
+    shadows_from: Option<(ViewGpu, u32, usize)>,
+    /// The sun's cull chain, which lists what the cascades draw: its view block, counters and
+    /// indirect arguments, laid out as the camera's are.
+    sun_view: GpuBuffer,
+    sun_counters: GpuBuffer,
+    sun_args: GpuBuffer,
     /// Whether any earlier frame has drawn into them.
     shadows_drawn: bool,
     /// Cascade passes this frame records, for `render.stats`.
@@ -444,6 +450,9 @@ impl Taa {
 impl ViewState {
     fn new(device: &mut Device) -> Result<Self> {
         let storage = BufferUsage::STORAGE | BufferUsage::COPY_SRC;
+        // Read back before any frame has run the sun's chain: nothing listed yet.
+        let mut sun_counters = GpuBuffer::new(device, 128, storage)?;
+        sun_counters.write(device, &[0; 128])?;
         Ok(ViewState {
             view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
             counters: GpuBuffer::new(device, 128, storage)?,
@@ -461,6 +470,9 @@ impl ViewState {
             shadows: None,
             redraw_shadows: true,
             shadows_from: None,
+            sun_view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
+            sun_counters,
+            sun_args: GpuBuffer::new(device, 176, storage | BufferUsage::INDIRECT)?,
             shadows_drawn: false,
             shadows_drawn_before: false,
             shadow_passes: 0,
@@ -801,6 +813,9 @@ impl ViewState {
             self.fx,
             self.light_counts,
             self.light_indices,
+            self.sun_view,
+            self.sun_counters,
+            self.sun_args,
         ] {
             b.destroy(device)?;
         }
@@ -1029,21 +1044,30 @@ impl ViewState {
                 },
             ],
         };
-        // The cascades hold what the visible triangles looked like from the sun. They are still
-        // right when nothing that feeds them moved, which is a frame that wrote no geometry and
-        // whose whole view block -- the fitted cascades included -- is the same as last frame's.
-        // Anything else redraws, and so do maps no frame has drawn yet: a stale shadow is worse
-        // than a repeated pass. The sub-pixel jitter is left out of the comparison, and with it
-        // everything derived from the jittered projection: it moves every frame and moves no
-        // shadow.
+        // The cascades hold what the sun's own list looked like from the sun. They are still right
+        // when nothing they were drawn from changed: a frame that wrote no geometry and no
+        // material row, whose cascades have the same transforms and lanes (the sun's direction,
+        // distance, strength, fade and bias are in them), whose maps have the same side and
+        // number, and whose casters are cut at the same level of detail. The cascades snap to
+        // their texels, so a camera moving inside a texel of the finest one keeps them. Anything
+        // else in the view block -- the camera's own projection, its jitter, the lights, decals and
+        // probes -- feeds no map. Maps no frame has drawn yet are drawn: a stale shadow is worse
+        // than a repeated pass.
         let drawn_from = ViewGpu {
-            clip_from_world: unjittered.to_cols_array(),
-            world_from_clip: [0.0; 16],
-            prev_clip_from_world: [0.0; 16],
-            planes: [[0.0; 4]; 5],
-            jitter: [0.0; 4],
-            ..view
+            viewport: [0.0, 0.0, view.viewport[2], view.viewport[3]],
+            scene_shadow_from_world: view.scene_shadow_from_world,
+            scene_shadow: view.scene_shadow,
+            scene_shadow_far_from_world: view.scene_shadow_far_from_world,
+            scene_shadow_far: view.scene_shadow_far,
+            scene_shadow_c2_from_world: view.scene_shadow_c2_from_world,
+            scene_shadow_c2: view.scene_shadow_c2,
+            scene_shadow_c3_from_world: view.scene_shadow_c3_from_world,
+            scene_shadow_c3: view.scene_shadow_c3,
+            scene_shadow_split: view.scene_shadow_split,
+            sun_direction: view.sun_direction,
+            ..ViewGpu::zeroed()
         };
+        let drawn_from = (drawn_from, shadow_map_size, cascade_count);
         self.redraw_shadows =
             geometry_changed || !self.shadows_drawn || self.shadows_from != Some(drawn_from);
         self.shadows_from = Some(drawn_from);
@@ -1053,10 +1077,34 @@ impl ViewState {
             (true, true) => cascade_count as u32,
             _ => 0,
         };
-        if self.redraw_shadows && self.shadow {
+        if let (true, Some(cascades)) = (self.redraw_shadows, &scene_shadow) {
             // The frame about to be built is the one that draws them. A frame with the shadows
             // off records no cascade pass, so it leaves the maps as they were.
             self.shadows_drawn = true;
+            // The sun's cull chain is the camera's, run once against the box around every
+            // cascade: the first pass only, since a depth pyramid of the camera's hides nothing
+            // from the sun, and no cone test, since a cluster facing away from the camera may face
+            // the sun. The level-of-detail cut is the camera's -- its eye and projection scale --
+            // so what casts is cut as what receives is. Its lists have budgets of their own and no
+            // room for blended clusters, which cast nothing.
+            let sun_view = ViewGpu {
+                planes: sun_cull_planes(cascades).map(|p| p.to_array()),
+                counts: [
+                    view.counts[0],
+                    view.counts[1],
+                    view.counts[2],
+                    sun_list(common.max_clusters),
+                ],
+                budgets: [
+                    sun_list(common.max_triangles),
+                    0,
+                    view.budgets[2],
+                    view.budgets[3],
+                ],
+                extra: [view.extra[0], 0, 1, view.extra[3]],
+                ..view
+            };
+            self.sun_view.write(device, bytemuck::bytes_of(&sun_view))?;
         }
         if self.written != Some(view) {
             self.view.write(device, bytemuck::bytes_of(&view))?;
@@ -1246,6 +1294,17 @@ enum ViewOf {
     Main,
     /// A camera with a target texture.
     Camera(Entity),
+}
+
+/// The buffers one cull chain writes and the passes after it read: its view block, counters,
+/// indirect arguments, and the visible clusters and triangles it lists.
+#[derive(Clone, Copy)]
+struct Lists {
+    view: BufferId,
+    counters: BufferId,
+    args: BufferId,
+    visible: BufferId,
+    visible_triangles: BufferId,
 }
 
 /// One view of a frame's graph.
@@ -3063,20 +3122,41 @@ impl LightGrid {
 /// lighting declares and how many transforms the view block carries.
 const SHADOW_CASCADES: usize = 4;
 
-/// One graph pass name per cascade, and the name of the second pass occlusion culling adds. Two
-/// passes of one graph may not share a name.
+/// One graph pass name per cascade. Two passes of one graph may not share a name.
 const SHADOW_PASS_NAMES: [&str; SHADOW_CASCADES] = [
     "scene_shadow",
     "scene_shadow_far",
     "scene_shadow_c2",
     "scene_shadow_c3",
 ];
-const SHADOW_PASS_NAMES_CULL: [&str; SHADOW_CASCADES] = [
-    "scene_shadow_2",
-    "scene_shadow_far_2",
-    "scene_shadow_c2_2",
-    "scene_shadow_c3_2",
-];
+
+/// The sun's cull chain lists this share of what a camera's may: its lists are its own, held only
+/// by a frame that redraws the cascades. At the default budgets a quarter is 4 MiB of clusters and
+/// 16 MiB of triangles a view.
+const SUN_LIST_SHARE: u32 = 4;
+
+/// The sun's budget for a list a camera may fill with `camera` entries.
+fn sun_list(camera: u32) -> u32 {
+    (camera / SUN_LIST_SHARE).max(1)
+}
+
+/// The planes the sun's cull chain tests against: the box in the light's frame around every
+/// cascade's, by its four sides and its far end. It is open towards the sun, since anything between
+/// a cascade and the sun can shadow what the cascade holds.
+fn sun_cull_planes(cascades: &[crate::debug_draw::ShadowView]) -> [Vec4; 5] {
+    // Every cascade is the same box turned the same way, so each side of the box around them all
+    // is the farthest out of theirs.
+    let mut planes = frustum_planes(&cascades[0].shadow_from_world);
+    for cascade in &cascades[1..] {
+        let theirs = frustum_planes(&cascade.shadow_from_world);
+        for (plane, other) in planes.iter_mut().zip(theirs) {
+            if other.w > plane.w {
+                *plane = other;
+            }
+        }
+    }
+    planes
+}
 const SHADOW_MAP_NAMES: [&str; SHADOW_CASCADES] = [
     "scene_shadow_map",
     "scene_shadow_map_c1",
@@ -3462,10 +3542,14 @@ pub(crate) struct Gpu {
     /// The eye adaptation the post-process block asks for.
     exposure: Exposure,
     pub stats: FrameStats,
-    /// Cull counters on their way back from earlier frames, oldest first.
-    counter_reads: std::collections::VecDeque<PendingRead>,
+    /// Cull counters on their way back from earlier frames, oldest first: the main view's, then
+    /// those of its sun's cull chain.
+    counter_reads: [std::collections::VecDeque<PendingRead>; 2],
     /// The newest cull counters that arrived.
     pub recent_counters: Option<GpuCounters>,
+    /// The newest counters of the main view's sun cull chain that arrived: those of the last frame
+    /// that ran it.
+    pub recent_shadow_counters: Option<GpuCounters>,
     max_clusters: u32,
     max_triangles: u32,
     /// The debug draw overlay, made on the first frame that draws something.
@@ -3603,6 +3687,7 @@ impl Gpu {
             stats: FrameStats::default(),
             counter_reads: Default::default(),
             recent_counters: None,
+            recent_shadow_counters: None,
             // A visible cluster index must fit in 25 bits of the visibility buffer, below the
             // ids that mark no triangle and dynamic meshes.
             // A cluster's slot shares a word with a triangle's 7 bits, and the blended clusters'
@@ -5314,37 +5399,59 @@ impl Gpu {
     /// Reads the cull pass's counters of the last frame. Native only (blocking readback).
     pub fn counters(&mut self) -> Result<GpuCounters> {
         let bytes = self.device.read_buffer(self.main.counters.handle, 0, 128)?;
-        Ok(self.parse_counters(&bytes))
+        Ok(Self::parse_counters(&bytes, self.max_clusters))
     }
 
-    /// Keeps `recent_counters` up to date without waiting: takes the reads that arrived and starts
-    /// one for the frame just submitted, with at most three in flight.
+    /// Reads the counters of the main view's sun cull chain, as the last frame that ran it left
+    /// them. Native only (blocking readback).
+    pub fn shadow_counters(&mut self) -> Result<GpuCounters> {
+        let bytes = self
+            .device
+            .read_buffer(self.main.sun_counters.handle, 0, 128)?;
+        Ok(Self::parse_counters(&bytes, sun_list(self.max_clusters)))
+    }
+
+    /// Keeps `recent_counters` and `recent_shadow_counters` up to date without waiting: takes the
+    /// reads that arrived and starts one each for the frame just submitted, with at most three of
+    /// each in flight.
     fn read_counters_async(&mut self) {
         // The null backend runs no shaders, so its counters say nothing about visibility.
         if self.device.capabilities().backend == BackendKind::Null {
             return;
         }
         self.device.poll();
-        while let Some(result) = self.counter_reads.front().and_then(PendingRead::take) {
-            self.counter_reads.pop_front();
-            if let Ok(bytes) = result {
-                self.recent_counters = Some(self.parse_counters(&bytes));
+        let lists = [
+            (self.main.counters.handle, self.max_clusters),
+            (self.main.sun_counters.handle, sun_list(self.max_clusters)),
+        ];
+        for (i, (buffer, budget)) in lists.into_iter().enumerate() {
+            let reads = &mut self.counter_reads[i];
+            let mut arrived = None;
+            while let Some(result) = reads.front().and_then(PendingRead::take) {
+                reads.pop_front();
+                arrived = result.ok().or(arrived);
             }
-        }
-        if self.counter_reads.len() < 3
-            && let Ok(read) = self
-                .device
-                .read_buffer_async(self.main.counters.handle, 0, 128)
-        {
-            self.counter_reads.push_back(read);
+            if reads.len() < 3
+                && let Ok(read) = self.device.read_buffer_async(buffer, 0, 128)
+            {
+                reads.push_back(read);
+            }
+            if let Some(bytes) = arrived {
+                let recent = match i {
+                    0 => &mut self.recent_counters,
+                    _ => &mut self.recent_shadow_counters,
+                };
+                *recent = Some(Self::parse_counters(&bytes, budget));
+            }
         }
     }
 
-    fn parse_counters(&self, bytes: &[u8]) -> GpuCounters {
+    /// The counters a cull chain whose visible-cluster budget is `budget` left in `bytes`.
+    fn parse_counters(bytes: &[u8], budget: u32) -> GpuCounters {
         let c: [u32; 32] = bytemuck::pod_read_unaligned(bytes);
         let blended_clusters = c[23].min(BLENDED_CLUSTERS);
         GpuCounters {
-            visible_clusters: c[0].min(self.max_clusters) + blended_clusters,
+            visible_clusters: c[0].min(budget) + blended_clusters,
             // The opaque range and the cutout range.
             visible_triangles: c[2] + c[24],
             dropped_clusters: c[3],
@@ -5723,37 +5830,60 @@ impl Gpu {
                 Ok(())
             });
 
+        // The camera's cull chain, and the sun's further down, bind the same scene with lists of
+        // their own.
+        let camera = Lists {
+            view,
+            counters,
+            args,
+            visible,
+            visible_triangles,
+        };
         // Tests the clusters the traversal queued (pass 2: and those pass 1 left), dispatched
         // indirectly by the last traversal setup.
-        let cull = |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute| {
-            g.add_pass(name, PassKind::Compute)
-                .buffer(args, Access::IndirectArgs)
-                .buffer(view, Access::Uniform(CS))
-                .buffer(clusters, Access::StorageRead(CS))
-                .buffer(groups, Access::StorageRead(CS))
-                .buffer(instances, Access::StorageRead(CS))
-                .buffer(work, Access::StorageWrite(CS))
-                .buffer(visible, Access::StorageWrite(CS))
-                .buffer(counters, Access::StorageWrite(CS))
-                .texture(hzb, Access::Sampled(CS))
-                .buffer(materials, Access::StorageRead(CS))
-                .record({
-                    let binder = binder.clone();
-                    move |ctx| {
-                        let ids = [view, clusters, groups, instances, work, visible, counters];
-                        let mut res = buffers(ctx, &ids);
-                        res.push(BindingResource::TextureView(hzb_view));
-                        res.push(BindingResource::whole(ctx.buffer(materials)));
-                        let buffer = ctx.buffer(args);
-                        ctx.push(Command::SetComputePipeline(pipeline.1));
-                        binder.bind(ctx, pipeline.0, &res)?;
-                        ctx.push(Command::DispatchIndirect { buffer, offset: 32 });
-                        Ok(())
-                    }
-                });
-        };
+        let cull =
+            |g: &mut RenderGraph<'static>, l: Lists, name: &'static str, pipeline: Compute| {
+                let Lists {
+                    view,
+                    counters,
+                    args,
+                    visible,
+                    ..
+                } = l;
+                g.add_pass(name, PassKind::Compute)
+                    .buffer(args, Access::IndirectArgs)
+                    .buffer(view, Access::Uniform(CS))
+                    .buffer(clusters, Access::StorageRead(CS))
+                    .buffer(groups, Access::StorageRead(CS))
+                    .buffer(instances, Access::StorageRead(CS))
+                    .buffer(work, Access::StorageWrite(CS))
+                    .buffer(visible, Access::StorageWrite(CS))
+                    .buffer(counters, Access::StorageWrite(CS))
+                    .texture(hzb, Access::Sampled(CS))
+                    .buffer(materials, Access::StorageRead(CS))
+                    .record({
+                        let binder = binder.clone();
+                        move |ctx| {
+                            let ids = [view, clusters, groups, instances, work, visible, counters];
+                            let mut res = buffers(ctx, &ids);
+                            res.push(BindingResource::TextureView(hzb_view));
+                            res.push(BindingResource::whole(ctx.buffer(materials)));
+                            let buffer = ctx.buffer(args);
+                            ctx.push(Command::SetComputePipeline(pipeline.1));
+                            binder.bind(ctx, pipeline.0, &res)?;
+                            ctx.push(Command::DispatchIndirect { buffer, offset: 32 });
+                            Ok(())
+                        }
+                    });
+            };
 
-        let finalize = |g: &mut RenderGraph<'static>, name: Name, pipeline: Compute| {
+        let finalize = |g: &mut RenderGraph<'static>, l: Lists, name: Name, pipeline: Compute| {
+            let Lists {
+                view,
+                counters,
+                args,
+                ..
+            } = l;
             g.add_pass(name, PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(counters, Access::StorageWrite(CS))
@@ -5773,10 +5903,16 @@ impl Gpu {
         // One indirect pass per BVH level, each after a setup pass that turns the queue counters
         // into its node range; the last setup also sizes the cluster cull.
         let traverse =
-            |g: &mut RenderGraph<'static>, prefix: [&'static str; 2], start, pipeline| {
+            |g: &mut RenderGraph<'static>, l: Lists, prefix: [&'static str; 2], start, pipeline| {
+                let Lists {
+                    view,
+                    counters,
+                    args,
+                    ..
+                } = l;
                 for level in 0..=f.bvh_depth {
                     let setup = if level == 0 { start } else { p.traverse_next };
-                    finalize(g, Name::indexed(prefix[0], level.into()), setup);
+                    finalize(g, l, Name::indexed(prefix[0], level.into()), setup);
                     if level == f.bvh_depth {
                         break;
                     }
@@ -5819,68 +5955,87 @@ impl Gpu {
 
         // Pass 1 covers every instance slot; pass 2 the instances pass 1 left, dispatched
         // indirectly.
-        let instance_cull =
-            |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, second| {
-                let slots = f.instance_slots.div_ceil(64);
-                g.add_pass(name, PassKind::Compute)
-                    .buffer(args, Access::IndirectArgs)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(meshes, Access::StorageRead(CS))
-                    .buffer(instances, Access::StorageRead(CS))
-                    .buffer(node_queue, Access::StorageWrite(CS))
-                    .buffer(instance_candidates, Access::StorageWrite(CS))
-                    .buffer(counters, Access::StorageWrite(CS))
-                    .texture(hzb, Access::Sampled(CS))
-                    .record({
-                        let binder = binder.clone();
-                        move |ctx| {
-                            let ids = [
-                                view,
-                                meshes,
-                                instances,
-                                node_queue,
-                                instance_candidates,
-                                counters,
-                            ];
-                            let mut res = buffers(ctx, &ids);
-                            res.push(BindingResource::TextureView(hzb_view));
-                            let buffer = ctx.buffer(args);
-                            ctx.push(Command::SetComputePipeline(pipeline.1));
-                            binder.bind(ctx, pipeline.0, &res)?;
-                            ctx.push(if second {
-                                Command::DispatchIndirect { buffer, offset: 96 }
-                            } else {
-                                Command::Dispatch {
-                                    x: slots.clamp(1, MAX_GROUPS_PER_DIM),
-                                    y: slots.div_ceil(MAX_GROUPS_PER_DIM).max(1),
-                                    z: 1,
-                                }
-                            });
-                            Ok(())
-                        }
-                    });
-            };
+        let instance_cull = |g: &mut RenderGraph<'static>,
+                             l: Lists,
+                             name: &'static str,
+                             pipeline: Compute,
+                             second| {
+            let Lists {
+                view,
+                counters,
+                args,
+                ..
+            } = l;
+            let slots = f.instance_slots.div_ceil(64);
+            g.add_pass(name, PassKind::Compute)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(meshes, Access::StorageRead(CS))
+                .buffer(instances, Access::StorageRead(CS))
+                .buffer(node_queue, Access::StorageWrite(CS))
+                .buffer(instance_candidates, Access::StorageWrite(CS))
+                .buffer(counters, Access::StorageWrite(CS))
+                .texture(hzb, Access::Sampled(CS))
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let ids = [
+                            view,
+                            meshes,
+                            instances,
+                            node_queue,
+                            instance_candidates,
+                            counters,
+                        ];
+                        let mut res = buffers(ctx, &ids);
+                        res.push(BindingResource::TextureView(hzb_view));
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(if second {
+                            Command::DispatchIndirect { buffer, offset: 96 }
+                        } else {
+                            Command::Dispatch {
+                                x: slots.clamp(1, MAX_GROUPS_PER_DIM),
+                                y: slots.div_ceil(MAX_GROUPS_PER_DIM).max(1),
+                                z: 1,
+                            }
+                        });
+                        Ok(())
+                    }
+                });
+        };
 
-        let expand =
-            |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
-                g.add_pass(name, PassKind::Compute)
-                    .buffer(args, Access::IndirectArgs)
-                    .buffer(view, Access::Uniform(CS))
-                    .buffer(counters, Access::StorageRead(CS))
-                    .buffer(visible, Access::StorageRead(CS))
-                    .buffer(visible_triangles, Access::StorageWrite(CS))
-                    .record({
-                        let binder = binder.clone();
-                        move |ctx| {
-                            let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
-                            let buffer = ctx.buffer(args);
-                            ctx.push(Command::SetComputePipeline(pipeline.1));
-                            binder.bind(ctx, pipeline.0, &res)?;
-                            ctx.push(Command::DispatchIndirect { buffer, offset });
-                            Ok(())
-                        }
-                    });
-            };
+        let expand = |g: &mut RenderGraph<'static>,
+                      l: Lists,
+                      name: &'static str,
+                      pipeline: Compute,
+                      offset| {
+            let Lists {
+                view,
+                counters,
+                args,
+                visible,
+                visible_triangles,
+            } = l;
+            g.add_pass(name, PassKind::Compute)
+                .buffer(args, Access::IndirectArgs)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(counters, Access::StorageRead(CS))
+                .buffer(visible, Access::StorageRead(CS))
+                .buffer(visible_triangles, Access::StorageWrite(CS))
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &[view, counters, visible, visible_triangles]);
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::DispatchIndirect { buffer, offset });
+                        Ok(())
+                    }
+                });
+        };
 
         let (raster, cutout) = if f.backface_culling {
             (p.raster, p.raster_cutout)
@@ -6001,25 +6156,32 @@ impl Gpu {
             }
         };
 
-        instance_cull(g, "instance_cull", p.instance_cull_first, false);
-        traverse(g, ["bvh_args_", "bvh_"], p.traverse_seeds, p.traverse_first);
-        cull(g, "cluster_cull", p.cull_first);
-        finalize(g, "finalize_args".into(), p.finalize_first);
-        expand(g, "expand", p.expand_first, 16);
+        instance_cull(g, camera, "instance_cull", p.instance_cull_first, false);
+        traverse(
+            g,
+            camera,
+            ["bvh_args_", "bvh_"],
+            p.traverse_seeds,
+            p.traverse_first,
+        );
+        cull(g, camera, "cluster_cull", p.cull_first);
+        finalize(g, camera, "finalize_args".into(), p.finalize_first);
+        expand(g, camera, "expand", p.expand_first, 16);
         raster(g, "raster", false);
         if f.occlusion {
             build_hzb(g, "hzb_");
-            finalize(g, "instance_args_2".into(), p.instance_args);
-            instance_cull(g, "instance_cull_2", p.instance_cull_second, true);
+            finalize(g, camera, "instance_args_2".into(), p.instance_args);
+            instance_cull(g, camera, "instance_cull_2", p.instance_cull_second, true);
             traverse(
                 g,
+                camera,
                 ["bvh_2_args_", "bvh_2_"],
                 p.traverse_candidates,
                 p.traverse_second,
             );
-            cull(g, "cluster_cull_2", p.cull_second);
-            finalize(g, "finalize_args_2".into(), p.finalize_second);
-            expand(g, "expand_2", p.expand_second, 48);
+            cull(g, camera, "cluster_cull_2", p.cull_second);
+            finalize(g, camera, "finalize_args_2".into(), p.finalize_second);
+            expand(g, camera, "expand_2", p.expand_second, 48);
             raster(g, "raster_2", true);
             // What the next frame's pass 1 tests against.
             build_hzb(g, "next_hzb_");
@@ -6117,10 +6279,10 @@ impl Gpu {
         // The tonemap's debug branch reads it; a frame without one binds a 1 x 1 placeholder so the
         // binding type does not change.
 
-        // The scene's shadow maps: the same visible triangles, seen from the sun, once per cascade.
-        // Pass 1 of each clears its map, pass 2 (which only exists with occlusion culling on) adds
-        // to it. Each cascade draws through its own entry point, so it projects with the transform
-        // it was fitted to.
+        // The scene's shadow maps: the sun's own list, seen from the sun, once per cascade. Each
+        // cascade draws through its own entry point, so it projects with the transform it was
+        // fitted to. The spot draws the camera's list: pass 1 clears its map, pass 2 (which only
+        // exists with occlusion culling on) adds to it.
         let mut scene_shadow_map = None;
         let mut spot_shadow_map = None;
         // A frame that casts no sun shadow may still cast a spot one, so either opens this block.
@@ -6178,10 +6340,18 @@ impl Gpu {
                 }
             };
             let shadow = |g: &mut RenderGraph<'static>,
+                          l: Lists,
                           name: &'static str,
                           second: bool,
                           (opaque, cutout): (Render, Render),
                           map| {
+                let Lists {
+                    view,
+                    args,
+                    visible,
+                    visible_triangles,
+                    ..
+                } = l;
                 let load = if second {
                     LoadOp::Load
                 } else {
@@ -6232,16 +6402,52 @@ impl Gpu {
                     });
             };
             let cascade_count = plan.shadows.map_or(0, |cache| cache.count);
-            for (index, map) in maps.iter().enumerate().take(cascade_count) {
-                // A cascade is skipped while its map still holds what it would draw.
-                if plan.redraw_shadows {
-                    shadow(g, SHADOW_PASS_NAMES[index], false, pipelines[index], *map);
-                }
-                if f.occlusion && plan.redraw_shadows {
+            // The cascades are skipped, and the sun's cull chain with them, while their maps still
+            // hold what they would draw.
+            if plan.redraw_shadows && cascade_count > 0 {
+                let sun_counters = state.sun_counters.import(g, "sun_counters");
+                g.add_pass("shadow_clear", PassKind::Transfer)
+                    .buffer(sun_counters, Access::CopyDst)
+                    .record(move |ctx| {
+                        let buffer = ctx.buffer(sun_counters);
+                        ctx.push(Command::ClearBuffer {
+                            buffer,
+                            offset: 0,
+                            size: 128,
+                        });
+                        Ok(())
+                    });
+                let list = |g: &mut RenderGraph<'static>, name, size| {
+                    let usage = BufferUsage::STORAGE;
+                    g.create_buffer(name, BufferDesc { size, usage })
+                };
+                let sun = Lists {
+                    view: state.sun_view.import(g, "sun_view"),
+                    counters: sun_counters,
+                    args: state.sun_args.import(g, "sun_args"),
+                    visible: list(
+                        g,
+                        "sun_visible_clusters",
+                        16 * u64::from(sun_list(self.max_clusters)),
+                    ),
+                    visible_triangles: list(
+                        g,
+                        "sun_visible_triangles",
+                        4 * u64::from(sun_list(self.max_triangles)),
+                    ),
+                };
+                let (seeds, first) = (p.traverse_seeds, p.traverse_first);
+                instance_cull(g, sun, "shadow_instance_cull", p.instance_cull_first, false);
+                traverse(g, sun, ["shadow_bvh_args_", "shadow_bvh_"], seeds, first);
+                cull(g, sun, "shadow_cluster_cull", p.cull_first);
+                finalize(g, sun, "shadow_finalize_args".into(), p.finalize_first);
+                expand(g, sun, "shadow_expand", p.expand_first, 16);
+                for (index, map) in maps.iter().enumerate().take(cascade_count) {
                     shadow(
                         g,
-                        SHADOW_PASS_NAMES_CULL[index],
-                        true,
+                        sun,
+                        SHADOW_PASS_NAMES[index],
+                        false,
                         pipelines[index],
                         *map,
                     );
@@ -6251,6 +6457,7 @@ impl Gpu {
             if let Some(spot_map) = spot_map_early {
                 shadow(
                     g,
+                    camera,
                     SPOT_SHADOW_PASS_NAME,
                     false,
                     p.scene_shadow_spot,
@@ -6260,6 +6467,7 @@ impl Gpu {
                 if f.occlusion {
                     shadow(
                         g,
+                        camera,
                         SPOT_SHADOW_PASS_NAME_CULL,
                         true,
                         p.scene_shadow_spot,
@@ -7912,6 +8120,55 @@ mod fit_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_camera_moving_less_than_a_texel_leaves_every_cascade_as_it_was() {
+        // What the cascade cache compares: a camera that stays inside one texel of the finest
+        // cascade, whichever way it moves -- along the sun too -- must give the same transforms.
+        let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
+        let eye = Vec3::new(0.2, 1.0, 5.0);
+        let before = cascades(sun, eye, glam::Quat::IDENTITY);
+        let step = before[0].texel * 1e-3;
+        for shift in [Vec3::X, Vec3::Y, Vec3::Z, sun, Vec3::ONE] {
+            let after = cascades(sun, eye + shift * step, glam::Quat::IDENTITY);
+            for (index, (a, b)) in before.iter().zip(&after).enumerate() {
+                assert_eq!(
+                    a.shadow_from_world, b.shadow_from_world,
+                    "cascade {index} after a move along {shift}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_suns_cull_box_holds_every_cascade_and_everything_between_them_and_the_sun() {
+        let sun = Vec3::new(0.3, -0.8, -0.5).normalize();
+        let eye = Vec3::new(0.0, 1.0, 5.0);
+        let fits = cascades(sun, eye, glam::Quat::IDENTITY);
+        let planes = sun_cull_planes(&fits);
+        let inside = |p: Vec3| planes.iter().all(|q| q.truncate().dot(p) + q.w >= -1e-3);
+        for (index, fit) in fits.iter().enumerate() {
+            // The corners of each cascade's box: the map's four corners at both ends of its depth.
+            let world_from_shadow = fit.shadow_from_world.inverse();
+            for corner in 0..8 {
+                let x = if corner & 1 == 0 { -1.0 } else { 1.0 };
+                let y = if corner & 2 == 0 { -1.0 } else { 1.0 };
+                let z = if corner & 4 == 0 { 0.0 } else { 1.0 };
+                let p = world_from_shadow.project_point3(Vec3::new(x, y, z));
+                assert!(inside(p), "corner {corner} of cascade {index} at {p}");
+                // A kilometre further towards the sun, a caster still shadows that corner.
+                assert!(inside(p - sun * 1000.0), "above corner {corner} of {index}");
+            }
+        }
+        // Further from the sun than every cascade's far end, or beside them all, nothing shadows
+        // what a cascade holds: the cascades of a 40 m range are far less than 100 m across.
+        let last = fits[SHADOW_CASCADES - 1].shadow_from_world.inverse();
+        let far = last.project_point3(Vec3::new(0.0, 0.0, 1.0));
+        assert!(!inside(far + sun * 100.0), "past the far end");
+        let side = last.project_point3(Vec3::new(1.0, 0.0, 0.5));
+        let out = (side - last.project_point3(Vec3::new(0.0, 0.0, 0.5))).normalize();
+        assert!(!inside(side + out * 100.0), "beside the box");
     }
 }
 

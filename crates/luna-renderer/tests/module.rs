@@ -1405,27 +1405,29 @@ fn shadows_add_four_depth_passes_only_while_the_sun_casts_them() {
         .iter()
         .position(|p| p == "scene_shadow")
         .expect("a shadow pass");
-    // Four cascades, each cleared by the first raster pass and added to by the second.
+    // Four cascades, each drawn once from the sun's own list.
     assert_eq!(
-        &with[first..first + 8],
+        &with[first..first + 4],
         [
             "scene_shadow",
-            "scene_shadow_2",
             "scene_shadow_far",
-            "scene_shadow_far_2",
             "scene_shadow_c2",
-            "scene_shadow_c2_2",
             "scene_shadow_c3",
-            "scene_shadow_c3_2",
         ],
-        "each cascade clears then adds across both raster passes"
+        "each cascade is one pass"
     );
-    // The list the pass draws is the one the raster pass just built.
-    let raster = with
+    // The list they draw is the one the sun's cull chain just built: one pass of it, with no
+    // second pass against a depth pyramid.
+    let culled = with
         .iter()
-        .position(|p| p == "raster")
-        .expect("a raster pass");
-    assert!(raster < first, "{with:?}");
+        .position(|p| p == "shadow_cluster_cull")
+        .expect("the sun's cluster cull");
+    let expand = with.iter().position(|p| p == "shadow_expand").unwrap();
+    assert!(culled < expand && expand < first, "{with:?}");
+    assert!(
+        !with.iter().any(|p| p == "shadow_cluster_cull_2"),
+        "{with:?}"
+    );
     assert!(
         with.iter().position(|p| p == "lighting").unwrap() > first + 1,
         "before the lighting that reads the map"
@@ -1433,6 +1435,80 @@ fn shadows_add_four_depth_passes_only_while_the_sun_casts_them() {
     cast_shadows(&mut app, false);
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra passes");
+}
+
+/// The passes of the sun's cull chain the last frame ran.
+fn shadow_cull_passes(app: &mut App) -> Vec<String> {
+    let chain = [
+        "shadow_clear",
+        "shadow_instance_cull",
+        "shadow_cluster_cull",
+    ];
+    (live_passes(app).into_iter())
+        .filter(|p| chain.contains(&p.as_str()) || p.starts_with("shadow_bvh"))
+        .collect()
+}
+
+#[test]
+fn a_frame_that_changes_nothing_runs_no_shadow_cull_and_draws_no_cascade() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    app.update();
+    let passes = |app: &mut App| {
+        let stats = app.invoke("render.stats", json!({})).unwrap();
+        (
+            shadow_cull_passes(app).len(),
+            stats["shadow_passes"].clone(),
+        )
+    };
+    let (culls, drawn) = passes(&mut app);
+    assert!(culls >= 3, "{:?}", live_passes(&mut app));
+    assert_eq!(drawn, 4);
+    app.update();
+    assert_eq!(passes(&mut app), (0, json!(0)), "nothing changed");
+    // A caster that moves culls and draws them again.
+    let mut ball = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, _)| ball = Some(e));
+    app.registry
+        .get_mut::<Transform>(ball.unwrap())
+        .unwrap()
+        .translation[0] = 0.5;
+    app.update();
+    assert_eq!(passes(&mut app), (culls, json!(4)), "a caster moved");
+}
+
+#[test]
+fn a_camera_moving_within_a_shadow_texel_redraws_no_cascade() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    app.update();
+    app.update();
+    let mut camera = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &Camera)>()
+        .for_each(&mut app.registry, |(e, _)| camera = Some(e));
+    let camera = camera.unwrap();
+    let drawn = |app: &mut App, to: [f32; 3]| {
+        app.registry
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = to;
+        app.update();
+        let stats = app.invoke("render.stats", json!({})).unwrap();
+        (
+            stats["shadow_passes"].clone(),
+            shadow_cull_passes(app).len(),
+        )
+    };
+    // A few micrometres every way, the sun's own axis among them: far less than a texel of the
+    // finest cascade, so every cascade's transform is the one the maps were drawn with.
+    assert_eq!(drawn(&mut app, [2e-6, 3e-6, 3.0 - 2e-6]), (json!(0), 0));
+    // A metre to the side moves every cascade.
+    let (moved, culls) = drawn(&mut app, [1.0, 0.0, 3.0]);
+    assert_eq!(moved, 4);
+    assert!(culls >= 3);
 }
 
 /// The pipelines each depth-only pass of the last frame set and the draws it recorded, which are
@@ -1467,10 +1543,10 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
     let mut app = scene();
     cast_shadows(&mut app, true);
     app.update();
-    // Four cascades, each drawn by both raster passes.
+    // Four cascades, each drawn once.
     assert_eq!(
         shadow_draws(&app),
-        [(1, 1); 8],
+        [(1, 1); 4],
         "no cutout: one draw, with the depth-only pipeline"
     );
     let cutout = app.registry.spawn((Material {
@@ -1489,7 +1565,7 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
     app.update();
     assert_eq!(
         shadow_draws(&app),
-        [(2, 2); 8],
+        [(2, 2); 4],
         "a cutout in use: a second draw, with the pipeline that samples its image"
     );
     app.registry
@@ -1497,7 +1573,7 @@ fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
         .unwrap()
         .alpha_cutoff = 0.0;
     app.update();
-    assert_eq!(shadow_draws(&app), [(1, 1); 8], "no cutout again");
+    assert_eq!(shadow_draws(&app), [(1, 1); 4], "no cutout again");
 }
 
 #[test]
@@ -1600,26 +1676,11 @@ fn the_cascade_count_is_how_many_maps_a_view_holds_and_how_many_it_draws() {
             .collect()
     };
     for (count, passes) in [
-        (
-            2,
-            vec![
-                "scene_shadow",
-                "scene_shadow_2",
-                "scene_shadow_far",
-                "scene_shadow_far_2",
-            ],
-        ),
-        (1, vec!["scene_shadow", "scene_shadow_2"]),
+        (2, vec!["scene_shadow", "scene_shadow_far"]),
+        (1, vec!["scene_shadow"]),
         (
             3,
-            vec![
-                "scene_shadow",
-                "scene_shadow_2",
-                "scene_shadow_far",
-                "scene_shadow_far_2",
-                "scene_shadow_c2",
-                "scene_shadow_c2_2",
-            ],
+            vec!["scene_shadow", "scene_shadow_far", "scene_shadow_c2"],
         ),
     ] {
         set(&mut app, |s| s.shadow_cascades = count);
