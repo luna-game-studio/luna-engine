@@ -244,8 +244,14 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   aberration (it reads the scene, so what the next two add is kept in every channel), the lens
   flare, sharpening (in a frame with no scale-up; see "Render scale"), the eye
   adaptation's exposure, `+ bloom·intensity`, `· 2^exposure` (the artist's), white balance, grading (in linear light, Flax's order and
-  its 0.18 middle-grey contrast pivot; the whole image, then the shadow, midtone and highlight
-  ranges blended by luma), the tone mapping mode, vignette, grain, fade, then the sRGB encode.
+  its 0.18 middle-grey contrast pivot: the shadow, midtone and highlight ranges, each corrected
+  once and blended by the luma of the image as it arrives), the tone mapping mode, vignette,
+  grain, fade, then the sRGB encode. The CPU prepares what is the same for every pixel: the
+  white balance arrives as the three numbers the image is multiplied by, and the grade of the
+  whole image is multiplied into each tonal range (its offset added), so a gain over the whole
+  image scales what a range does and never moves a pixel into another range. A block whose
+  white balance and grading are all neutral sets a flag instead, and the shader then skips both
+  rather than computing an identity; a vignette of 0 is skipped the same way.
   Debug views keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect
   at its neutral value records the scene passes and `sky_prefilter` only.
 - **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
@@ -294,7 +300,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   `white_tint` (−1 to 1) are the white the image is balanced for: the colour of the light that
   should come out white, which is what the two settings of these names are in Flax and Unreal.
   The exposed image is multiplied before grading by a blackbody fit's value at 6500 K divided by
-  its value at `white_temp`, the latter leaned green by a positive tint, so a higher temperature
+  its value at `white_temp` (computed once a frame on the CPU), the latter leaned green by a positive tint, so a higher temperature
   warms the image, a positive tint leans it magenta, and the neutral setting multiplies by
   exactly one. It is an RGB gain, not a chromatic adaptation through a cone space.
 - **Render scale and where the scale-up happens.** `RenderSettings::render_scale` (0.05 to 1) is

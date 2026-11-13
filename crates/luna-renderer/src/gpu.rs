@@ -194,7 +194,7 @@ pub(crate) struct GpuBuffer {
 /// Smallest buffer size: a storage binding must hold at least one element of the array the
 /// shader declares, also while its pool is empty. The post-process block is the biggest struct any
 /// shader binds whole, so this follows it.
-pub(crate) const MIN_BUFFER_SIZE: u64 = 288;
+pub(crate) const MIN_BUFFER_SIZE: u64 = 272;
 
 impl GpuBuffer {
     pub fn new(device: &mut Device, size: u64, usage: BufferUsage) -> Result<Self> {
@@ -2133,24 +2133,25 @@ pub(crate) struct PostFxGpu {
     pub bloom: [f32; 4],
     /// Base mip mix, high mip mix, mip 0 width, mip count.
     pub bloom_mips: [f32; 4],
-    /// The artist's exposure in EV, tone mapping mode, saturation, contrast.
+    /// The artist's exposure in EV, tone mapping mode, what the eye adaptation multiplies the scene
+    /// by (1 while it is off), 1 when the image is balanced or graded at all and 0 when it is not.
     pub tone: [f32; 4],
-    /// Gamma, gain, offset, vignette intensity.
-    pub grade: [f32; 4],
+    /// What the white balance multiplies the image by, and the vignette's intensity.
+    pub white: [f32; 4],
     /// Vignette shape, film grain, grain particle size, grain speed.
     pub artifacts: [f32; 4],
     /// Chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
     /// reflections do not sample).
     pub lens: [f32; 4],
-    /// Shadow range: saturation, contrast, gamma, gain.
+    /// Shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain.
     pub shadows: [f32; 4],
     /// Shadow range: offset, luma where shadows end, ambient occlusion strength, its radius.
     pub shadows_end: [f32; 4],
-    /// Midtone range: saturation, contrast, gamma, gain.
+    /// Midtone range, folded the same way: saturation, contrast, gamma, gain.
     pub midtones: [f32; 4],
     /// Midtone range: offset, how much the tonemap sharpens, unused, unused.
     pub midtones_extra: [f32; 4],
-    /// Highlight range: saturation, contrast, gamma, gain.
+    /// Highlight range, folded the same way: saturation, contrast, gamma, gain.
     pub highlights: [f32; 4],
     /// Highlight range: offset, luma where highlights start, unused, unused.
     pub highlights_start: [f32; 4],
@@ -2166,18 +2167,48 @@ pub(crate) struct PostFxGpu {
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
     pub reflections: [f32; 4],
-    /// The temperature the image is shown at in kelvin, its green-magenta tint, what the eye
-    /// adaptation multiplies the scene by (1 while it is off), unused.
-    pub white: [f32; 4],
+}
+
+/// A blackbody's colour at a temperature in kelvin, from Helland's fit: red is at full below
+/// 6600 K and blue at full above it, and green runs between the two.
+fn kelvin_rgb(temp: f32) -> [f32; 3] {
+    let t = temp / 100.0;
+    let r = match t > 66.0 {
+        true => 329.698_73 * (t - 60.0).powf(-0.133_204_76),
+        false => 255.0,
+    };
+    let g = match t > 66.0 {
+        true => 288.122_17 * (t - 60.0).powf(-0.075_514_85),
+        false => 99.470_8 * t.ln() - 161.119_57,
+    };
+    let b = match t {
+        t if t >= 66.0 => 255.0,
+        t if t > 19.0 => 138.517_73 * (t - 10.0).ln() - 305.044_8,
+        _ => 0.0,
+    };
+    [r, g, b].map(|c| c.clamp(0.0, 255.0) / 255.0)
+}
+
+/// What the white balance multiplies the image by. `temp` and `tint` are the white the image is
+/// balanced for, as the settings are in Flax and Unreal: the colour of the light that should come
+/// out white. Balancing for a hotter, bluer light warms the image, for a cooler one cools it, and
+/// for a greener one (a positive tint) leans it magenta. The default's own colour over itself
+/// makes 6500 K with no tint exactly one. Below 2000 K the fit has no blue left to divide by.
+fn white_balance(temp: f32, tint: f32) -> [f32; 3] {
+    let tint = tint.clamp(-1.0, 1.0);
+    let lean = [1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint];
+    let neutral = kelvin_rgb(6500.0);
+    let white = kelvin_rgb(temp.clamp(2000.0, 40000.0));
+    std::array::from_fn(|i| neutral[i] / (white[i] * lean[i]))
 }
 
 /// What the tonemap pass is given that no other block holds: how hard the scale-up already steepened
-/// the edge, and the white point the image is shown at.
+/// the edge, and the white the image is balanced for.
 #[derive(Clone, Copy)]
 struct Look {
     /// How much the scale-up sharpened, which the tonemap's own mask stands down for.
     sharpened: f32,
-    /// The white temperature in kelvin, and its green-magenta tint.
+    /// The temperature in kelvin of the white the image is balanced for, and its green-magenta tint.
     white: [f32; 2],
 }
 
@@ -2203,6 +2234,42 @@ impl PostFxGpu {
         temporal: Temporal,
         look: Look,
     ) -> PostFxGpu {
+        // The grade of the whole image is multiplied into each tonal range here, and its offset
+        // added, as Flax does: the shader then corrects each range once, and a gain over the whole
+        // image cannot move a pixel from one range into another.
+        let range = |saturation: f32, contrast: f32, gamma: f32, gain: f32| {
+            [
+                s.saturation * saturation,
+                s.contrast * contrast,
+                s.gamma * gamma,
+                s.gain * gain,
+            ]
+        };
+        let ranges = [
+            range(
+                s.saturation_shadows,
+                s.contrast_shadows,
+                s.gamma_shadows,
+                s.gain_shadows,
+            ),
+            range(
+                s.saturation_midtones,
+                s.contrast_midtones,
+                s.gamma_midtones,
+                s.gain_midtones,
+            ),
+            range(
+                s.saturation_highlights,
+                s.contrast_highlights,
+                s.gamma_highlights,
+                s.gain_highlights,
+            ),
+        ];
+        let offsets =
+            [s.offset_shadows, s.offset_midtones, s.offset_highlights].map(|o| s.offset + o);
+        let white = white_balance(look.white[0], look.white[1]);
+        // A look that changes nothing is skipped in the shader instead of being computed.
+        let graded = white != [1.0; 3] || ranges != [[1.0; 4]; 3] || offsets != [0.0; 3];
         PostFxGpu {
             bloom: [
                 s.bloom_intensity.max(0.0),
@@ -2216,8 +2283,18 @@ impl PostFxGpu {
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
-            tone: [s.exposure, s.tonemap as f32, s.saturation, s.contrast],
-            grade: [s.gamma, s.gain, s.offset, s.vignette.clamp(0.0, 1.0)],
+            tone: [
+                s.exposure,
+                s.tonemap as f32,
+                // Apart from the artist's exposure: the bloom's threshold is a level of the
+                // adapted scene, so this one is applied before it and that one after.
+                match s.auto_exposure != 0 {
+                    true => adapted_ev.exp2(),
+                    false => 1.0,
+                },
+                graded as u8 as f32,
+            ],
+            white: [white[0], white[1], white[2], s.vignette.clamp(0.0, 1.0)],
             artifacts: [
                 s.vignette_shape,
                 s.grain.max(0.0),
@@ -2239,33 +2316,18 @@ impl PostFxGpu {
                     0.0
                 },
             ],
-            shadows: [
-                s.saturation_shadows,
-                s.contrast_shadows,
-                s.gamma_shadows,
-                s.gain_shadows,
-            ],
+            shadows: ranges[0],
             shadows_end: [
-                s.offset_shadows,
+                offsets[0],
                 s.shadows_max.max(1e-3),
                 s.ambient_occlusion.clamp(0.0, 1.0),
                 s.ao_radius.max(1e-3),
             ],
-            midtones: [
-                s.saturation_midtones,
-                s.contrast_midtones,
-                s.gamma_midtones,
-                s.gain_midtones,
-            ],
-            midtones_extra: [s.offset_midtones, look.sharpened.max(0.0), 0.0, 0.0],
-            highlights: [
-                s.saturation_highlights,
-                s.contrast_highlights,
-                s.gamma_highlights,
-                s.gain_highlights,
-            ],
+            midtones: ranges[1],
+            midtones_extra: [offsets[1], look.sharpened.max(0.0), 0.0, 0.0],
+            highlights: ranges[2],
             highlights_start: [
-                s.offset_highlights,
+                offsets[2],
                 s.highlights_min.clamp(0.0, 1.0),
                 0.0,
                 0.0,
@@ -2295,17 +2357,6 @@ impl PostFxGpu {
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
             ],
-            white: [
-                look.white[0].clamp(2000.0, 40000.0),
-                look.white[1].clamp(-1.0, 1.0),
-                // Apart from the artist's exposure: the bloom's threshold is a level of the
-                // adapted scene, so this one is applied before it and that one after.
-                match s.auto_exposure != 0 {
-                    true => adapted_ev.exp2(),
-                    false => 1.0,
-                },
-                0.0,
-            ],
             reflections: [
                 s.reflections.clamp(0.0, 1.0),
                 s.reflection_distance.max(0.1),
@@ -2327,7 +2378,7 @@ impl PostFxGpu {
 
     /// The exposure the view draws with, in EV: the artist's plus what the eye adaptation added.
     fn exposure_ev(&self) -> f32 {
-        self.tone[0] + self.white[2].log2()
+        self.tone[0] + self.tone[2].log2()
     }
 }
 
@@ -2407,6 +2458,94 @@ mod post_fx_block_tests {
                 "`{name}` and the block the shaders read"
             );
         }
+    }
+
+    #[test]
+    fn a_neutral_block_asks_for_no_grading_and_any_grading_setting_asks_for_it() {
+        let neutral = PostFxSettings::NEUTRAL;
+        assert_eq!(block(&neutral, 0).tone[3], 0.0);
+        let graded = [
+            PostFxSettings {
+                saturation: 0.5,
+                ..neutral
+            },
+            PostFxSettings {
+                offset: 0.1,
+                ..neutral
+            },
+            PostFxSettings {
+                gamma_shadows: 2.0,
+                ..neutral
+            },
+            PostFxSettings {
+                contrast_midtones: 1.5,
+                ..neutral
+            },
+            PostFxSettings {
+                gain_highlights: 0.5,
+                ..neutral
+            },
+        ];
+        for settings in graded {
+            assert_eq!(block(&settings, 0).tone[3], 1.0, "{settings:?}");
+        }
+        // The cutoffs between the ranges grade nothing by themselves.
+        let cut = PostFxSettings {
+            shadows_max: 0.3,
+            highlights_min: 0.7,
+            ..neutral
+        };
+        assert_eq!(block(&cut, 0).tone[3], 0.0);
+    }
+
+    #[test]
+    fn the_white_balance_reaches_the_block_as_what_it_multiplies_the_image_by() {
+        let with = |white: [f32; 2]| {
+            let temporal = Temporal {
+                antialiasing: false,
+                reflections: false,
+                frame: 0,
+            };
+            let look = Look {
+                sharpened: 0.0,
+                white,
+            };
+            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, look)
+        };
+        let neutral = with([6500.0, 0.0]);
+        assert_eq!(neutral.white[..3], [1.0; 3], "the neutral white is exact");
+        assert_eq!(neutral.tone[3], 0.0, "and asks for no pass over the image");
+        // Balanced for a hotter light the image warms: red up against blue.
+        let warm = with([12000.0, 0.0]);
+        assert!(warm.white[0] > warm.white[2], "{:?}", warm.white);
+        assert_eq!(warm.tone[3], 1.0);
+        // Balanced for a greener one it leans magenta: red and blue up against green.
+        let magenta = with([6500.0, 1.0]);
+        assert_eq!(magenta.white[..3], [2.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn the_master_grade_is_folded_into_each_tonal_range() {
+        let settings = PostFxSettings {
+            saturation: 0.5,
+            contrast: 1.5,
+            gamma: 2.0,
+            gain: 4.0,
+            offset: 0.1,
+            saturation_shadows: 0.5,
+            contrast_midtones: 2.0,
+            gamma_highlights: 0.5,
+            gain_shadows: 0.5,
+            offset_midtones: 0.2,
+            ..PostFxSettings::NEUTRAL
+        };
+        let b = block(&settings, 0);
+        assert_eq!(b.shadows, [0.25, 1.5, 2.0, 2.0]);
+        assert_eq!(b.midtones, [0.5, 3.0, 2.0, 4.0]);
+        assert_eq!(b.highlights, [0.5, 1.5, 1.0, 4.0]);
+        assert_eq!(b.shadows_end[0], 0.1);
+        assert_eq!(b.midtones_extra[0], 0.1 + 0.2);
+        assert_eq!(b.highlights_start[0], 0.1);
     }
 
     #[test]

@@ -89,25 +89,26 @@ struct PostFx {
     bloom: vec4f,
     // base mip mix, high mip mix, mip 0 width, mip count
     bloom_mips: vec4f,
-    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), saturation,
-    // contrast
+    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), what the eye
+    // adaptation multiplies the scene by (1 while it is off), nonzero when the image is balanced or
+    // graded at all
     tone: vec4f,
-    // gamma, gain, offset, vignette intensity
-    grade: vec4f,
+    // what the white balance multiplies the image by, and the vignette's intensity
+    white: vec4f,
     // vignette shape, film grain, grain particle size, grain speed
     artifacts: vec4f,
     // chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
     // reflections do not sample)
     lens: vec4f,
-    // shadow range: saturation, contrast, gamma, gain
+    // shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain
     shadows: vec4f,
     // shadow range: offset, luma where shadows end, ambient occlusion strength, its radius
     shadows_end: vec4f,
-    // midtone range: saturation, contrast, gamma, gain
+    // midtone range, folded the same way: saturation, contrast, gamma, gain
     midtones: vec4f,
     // midtone range: offset, how much the tonemap sharpens, unused, unused
     midtones_extra: vec4f,
-    // highlight range: saturation, contrast, gamma, gain
+    // highlight range, folded the same way: saturation, contrast, gamma, gain
     highlights: vec4f,
     // highlight range: offset, luma where highlights start, unused, unused
     highlights_start: vec4f,
@@ -123,9 +124,6 @@ struct PostFx {
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
     reflections: vec4f,
-    // the temperature the image is shown at in kelvin, its green-magenta tint, what the eye
-    // adaptation multiplies the scene by (1 while it is off), unused
-    white: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -3035,60 +3033,27 @@ fn tone_map(x: vec3f, mode: u32) -> vec3f {
     }
 }
 
-// One tonal range's colour correction in linear light: saturation about the luma, contrast about
-// middle grey, then gamma, gain and offset.
-fn correct(c: vec3f, sat: f32, contrast: f32, gamma: f32, gain: f32, offset: f32) -> vec3f {
-    let l = luminance(c);
-    var x = max(mix(vec3f(l), c, sat), vec3f(0.0));
-    x = pow(x * (1.0 / 0.18), vec3f(contrast)) * 0.18;
-    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(gamma, 1e-4)));
-    return x * gain + offset;
+// One tonal range's colour correction in linear light: saturation about the luma `l`, contrast
+// about middle grey, then gamma, gain and offset. `range` holds the first four.
+fn correct(c: vec3f, l: f32, range: vec4f, offset: f32) -> vec3f {
+    var x = max(mix(vec3f(l), c, range.x), vec3f(0.0));
+    x = pow(x * (1.0 / 0.18), vec3f(range.y)) * 0.18;
+    x = pow(max(x, vec3f(0.0)), vec3f(1.0 / max(range.z, 1e-4)));
+    return x * range.w + offset;
 }
 
-// The whole image first, then the shadow, midtone and highlight ranges blended by luma as Flax
-// does: neutral ranges leave the image untouched whatever the weights are.
-// A blackbody's colour at a temperature, from Helland's fit: red is at full below 6600 K and blue
-// at full above it, and green runs between the two.
-fn kelvin_rgb(temp: f32) -> vec3f {
-    let t = temp / 100.0;
-    var r = 255.0;
-    if t > 66.0 {
-        r = 329.698727446 * pow(t - 60.0, -0.1332047592);
-    }
-    var g = 288.1221695283 * pow(t - 60.0, -0.0755148492);
-    if t <= 66.0 {
-        g = 99.4708025861 * log(t) - 161.1195681661;
-    }
-    var b = 0.0;
-    if t >= 66.0 {
-        b = 255.0;
-    } else if t > 19.0 {
-        b = 138.5177312231 * log(t - 10.0) - 305.0447927307;
-    }
-    return clamp(vec3f(r, g, b), vec3f(0.0), vec3f(255.0)) / 255.0;
-}
-
-// The white the image is balanced for, as the setting is in Flax and Unreal: the colour of the
-// light that should come out white. Balancing for a hotter, bluer light warms the image, for a
-// cooler one cools it, and for a greener one (a positive tint) leans it magenta. The default's own
-// colour over itself makes 6500 K with no tint multiply by exactly one, so the neutral setting is
-// not a near miss. Below 2000 K the fit has no blue left to divide by.
-fn white_balance() -> vec3f {
-    let tint = clamp(post.white.y, -1.0, 1.0);
-    let white = kelvin_rgb(clamp(post.white.x, 2000.0, 40000.0)) * vec3f(1.0 - 0.5 * tint, 1.0, 1.0 - 0.5 * tint);
-    return kelvin_rgb(6500.0) / white;
-}
-
+// The shadow, midtone and highlight ranges, blended by the luma of the image as it arrives, as
+// Flax does. The grade of the whole image is already folded into each range, so it changes what a
+// range does and never which range does it.
 fn grade(c: vec3f) -> vec3f {
-    let x = correct(c, post.tone.z, post.tone.w, post.grade.x, post.grade.y, post.grade.z);
-    let l = luminance(x);
+    let l = luminance(c);
     let w_shadows = 1.0 - smoothstep(0.0, max(post.shadows_end.y, 1e-3), l);
     // Kept below 1: a smoothstep between two equal edges is undefined.
     let w_highlights = smoothstep(min(post.highlights_start.y, 1.0 - 1e-3), 1.0, l);
     let w_midtones = max(1.0 - w_shadows - w_highlights, 0.0);
-    let shadows = correct(x, post.shadows.x, post.shadows.y, post.shadows.z, post.shadows.w, post.shadows_end.x);
-    let midtones = correct(x, post.midtones.x, post.midtones.y, post.midtones.z, post.midtones.w, post.midtones_extra.x);
-    let highlights = correct(x, post.highlights.x, post.highlights.y, post.highlights.z, post.highlights.w, post.highlights_start.x);
+    let shadows = correct(c, l, post.shadows, post.shadows_end.x);
+    let midtones = correct(c, l, post.midtones, post.midtones_extra.x);
+    let highlights = correct(c, l, post.highlights, post.highlights_start.x);
     return shadows * w_shadows + midtones * w_midtones + highlights * w_highlights;
 }
 
@@ -3112,7 +3077,7 @@ fn grain(c: vec3f, px: vec2f) -> vec3f {
 fn vignette(uv: vec2f) -> f32 {
     let c = uv * (vec2f(1.0) - uv);
     let shape = pow(max(c.x * c.y * 16.0, 0.0), max(post.artifacts.x, 1e-3));
-    return mix(1.0, shape, clamp(post.grade.w, 0.0, 1.0));
+    return mix(1.0, shape, clamp(post.white.w, 0.0, 1.0));
 }
 
 fn hash_color(x: u32) -> vec3f {
@@ -3210,17 +3175,20 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     if view.counts.z == 0u {
         // The eye's adaptation comes before the bloom, which was collected from the adapted
         // scene, and the artist's exposure after it.
-        color *= post.white.z;
+        color *= post.tone.z;
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
         }
         color *= exp2(post.tone.x);
-        color *= white_balance();
-        color = grade(color);
+        // A neutral look is no pass over the image, rather than one that multiplies it by one.
+        if post.tone.w != 0.0 {
+            color = grade(color * post.white.rgb);
+        }
         color = tone_map(color, u32(post.tone.y));
-        let uv = (vec2f(p) + vec2f(0.5)) / view.viewport.xy;
-        color *= vignette(uv);
+        if post.white.w > 0.0 {
+            color *= vignette((vec2f(p) + vec2f(0.5)) / view.viewport.xy);
+        }
         color = grain(color, vec2f(p));
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
@@ -3275,7 +3243,7 @@ const BLOOM_BRIGHT: &str = r#"
 // scene the eye has adapted to blooms the same however bright its light is.
 fn tap_hdr(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(hdr));
-    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * post.white.z;
+    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * post.tone.z;
 }
 
 // Bright pass into mip 0 at half the view's resolution: a 13-tap average weighted by the inverse

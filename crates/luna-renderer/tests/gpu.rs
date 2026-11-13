@@ -2405,6 +2405,73 @@ fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
     }
 }
 
+/// A scene whose whole HDR image is `colour`, drawn with `f` applied to its post-process block.
+fn flat_frame(
+    backend: Backend,
+    colour: [f32; 3],
+    f: impl FnOnce(&mut PostFxSettings),
+) -> Option<Image> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    let [r, g, b] = colour;
+    let flat = format!(
+        "
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
+    return vec4f(vec3f({r:?}, {g:?}, {b:?}) + textureLoad(hdr, vec2i(p.xy), 0).rgb * 0.0, 1.0);
+}}"
+    );
+    slot_pass(
+        &mut app,
+        Slot::PostProcess,
+        RenderPass::FULLSCREEN,
+        &flat,
+        &[Binding::Target(FrameTarget::Hdr)],
+    );
+    set_fx(&mut app, f);
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// The linear value an sRGB-encoded byte stands for.
+fn linear(byte: u8) -> f32 {
+    let c = byte as f32 / 255.0;
+    match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    }
+}
+
+#[test]
+fn a_master_gain_scales_the_graded_image_without_moving_the_shadow_range() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A dim red frame inside the shadow range, which is graded grey: the range takes most of
+        // the red out. A master gain of four scales that result; it does not lift the frame out of
+        // the range that was grading it.
+        let graded = |gain: f32| {
+            flat_frame(backend, [0.3, 0.05, 0.05], |fx| {
+                fx.tonemap = 2;
+                fx.saturation_shadows = 0.0;
+                fx.shadows_max = 0.4;
+                fx.gain = gain;
+            })
+        };
+        let (Some(one), Some(four)) = (graded(1.0), graded(4.0)) else {
+            continue;
+        };
+        let (a, b) = (center(&one), center(&four));
+        println!("{backend:?}: gain 1 {a:?}, gain 4 {b:?}");
+        for c in 0..3 {
+            let (dim, bright) = (linear(a[c]), linear(b[c]));
+            assert!(
+                (bright / dim - 4.0).abs() < 0.3,
+                "{backend:?}: gain 4 is four times gain 1 in channel {c}: {a:?} against {b:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn film_grain_adds_noise_without_moving_the_brightness() {
     let _gpu = one_at_a_time();
