@@ -7976,21 +7976,85 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
             three > one,
             "{backend:?}: more lights reach the ball, {three} against {one}"
         );
-        // The view is a count, so it is shown as written: the sun and one lamp are two lights of
-        // the eight the ramp spans, which is half-way up its red. A tone curve would bend that.
+        // The view is a count, so it is shown as written: the sun and one lamp are two lights
+        // walked and two reaching, the sun and three lamps four of each. A tone curve would bend
+        // that.
         let (Some(mut one), Some(mut three)) = (build(1), build(3)) else {
             continue;
         };
         let (two, four) = (center(&frame(&mut one)), center(&frame(&mut three)));
         println!("{backend:?}: two lights show {two:?}, four show {four:?}");
-        assert!(
-            two[0].abs_diff(188) <= 1 && two[1] == 0 && two[2] == 0,
-            "{backend:?}: two lights are a quarter of the ramp, {two:?}"
+        assert_eq!(
+            (lights_shown(two[0]), lights_shown(two[1]), two[2]),
+            (2, 2, 0),
+            "{backend:?}: two lights walked and two reaching, {two:?}"
         );
         assert_eq!(
-            [four[0], four[1], four[2]],
-            [255, 0, 0],
-            "{backend:?}: four lights are half of the ramp"
+            (lights_shown(four[0]), lights_shown(four[1]), four[2]),
+            (4, 4, 0),
+            "{backend:?}: four lights walked and four reaching, {four:?}"
+        );
+    }
+}
+
+/// The count one channel of the light complexity view shows: the view writes a count out of 32,
+/// and the frame is sRGB-encoded.
+fn lights_shown(channel: u8) -> u32 {
+    let c = f32::from(channel) / 255.0;
+    let linear = match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    };
+    (linear * 32.0).round() as u32
+}
+
+#[test]
+fn the_light_complexity_view_tells_the_lights_a_pixel_walks_from_the_ones_that_reach_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A sun and a spot whose cone points off to one side of the ball. The middle of the ball
+        // is in the spot's range, so its loop walks both lights, and only the sun reaches it: red
+        // is what the pixel pays for and green is what it is shaded by.
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        let e = app
+            .registry
+            .spawn((Transform::from_translation([0.0, 0.0, 2.5]),));
+        app.registry.insert(
+            e,
+            (SpotLight {
+                color: [1.0, 0.85, 0.6],
+                intensity: 40.0,
+                range: 12.0,
+                direction: [1.0, 0.0, 0.0],
+                outer_angle: 0.35,
+            },),
+        );
+        set(&mut app, |s| {
+            s.debug_view = DebugView::LightComplexity as u32;
+        });
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let shown = center(&frame(&mut app));
+        println!("{backend:?}: a sun and a spot turned away show {shown:?}");
+        assert_eq!(
+            (lights_shown(shown[0]), lights_shown(shown[1]), shown[2]),
+            (2, 1, 0),
+            "{backend:?}: two lights walked and one reaching, {shown:?}"
         );
     }
 }

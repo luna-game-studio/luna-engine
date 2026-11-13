@@ -1914,7 +1914,7 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
         + textureLoad(emissive, gid.xy, 0).rgb;
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
-    // by, which the light complexity view shows.
+    // by, which the light complexity view shows beside the ones the loop walked.
     var reaching = 0u;
     // Only the lights that reach this pixel's tile, which is what stops the loop paying for every
     // light in the frame. A tile that could not list them all says so, and walking every light is
@@ -2016,13 +2016,16 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             color = lit;
         }
     }
-    // The count as a ramp, so a pixel no light reaches is black and a crowded one is white.
+    // Two counts: red is how many lights this pixel's loop walked, which is what it paid, and green
+    // how many of them reached it, which is what it is shaded by. A pixel that pays for lights that
+    // do not reach it is red; one shaded by every light it walked is yellow.
     if view.counts.z == 11u {
-        // Out of a fixed eight rather than out of the lights there are: a scene where every light
-        // reaches every pixel would otherwise read the same however many lights it has.
-        let level = clamp(f32(reaching) / 8.0, 0.0, 1.0);
-        color = vec3f(level * 2.0, level * 2.0 - 1.0, level * 2.0 - 2.0);
-        color = clamp(color, vec3f(0.0), vec3f(1.0));
+        // Out of twice what a cluster lists rather than out of the lights there are, so the counts
+        // read the same in every scene and a cluster too full to list its lights, which walks
+        // every one, stands above a full one.
+        let most = f32(2u * LIGHT_CAP);
+        let counts = vec2f(f32(light_count(run)), f32(reaching)) / most;
+        color = vec3f(clamp(counts, vec2f(0.0), vec2f(1.0)), 0.0);
     }
     textureStore(hdr, gid.xy, vec4f(color, 1.0));
 }

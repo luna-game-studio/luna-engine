@@ -365,8 +365,9 @@ pub enum DebugView {
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
     Fog = 10,
-    /// How many lights reach each pixel, as a ramp from black through red and green to white: the
-    /// shading runs one loop over every light, so this is what a pixel pays for.
+    /// Two counts a pixel, each out of 32: red is how many lights its loop walks, which is what
+    /// the pixel pays for, and green how many of them reach it. Red without green is a light walked
+    /// for nothing.
     LightComplexity = 11,
 }
 

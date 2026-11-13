@@ -101,7 +101,7 @@ The effect families described below add passes around these eight. A frame with 
 | 8 `depth` | the reverse-Z depth as it is: brightest nearest the eye, black where nothing was drawn |
 | 9 `sky` | the prefiltered sky: its finest mip on the left half of the frame, its coarsest on the right ("Sky, atmosphere and fog") |
 | 10 `fog` | with fog on, the fog's own radiance at each surface, before it is mixed into the colour |
-| 11 `light complexity` | how many lights reach the pixel, of the ones its light cluster lists, as a ramp from black through red to yellow at eight or more ("Lights") |
+| 11 `light complexity` | two counts, each out of 32: red is how many lights the pixel's loop walks, green how many of them reach it, so red without green is a light walked for nothing ("Lights") |
 
 The cascade, depth, fog and light complexity views are written by the *lighting* pass, not the tonemap: each needs the depth buffer, or the world position rebuilt from it, and the tonemap binds no depth. Cascades, depth and light complexity are data, so the tonemap shows them as written instead of tone mapping them.
 
@@ -349,7 +349,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   walking every light in every cluster costs, which is what `light_entries` equals on the bindless
   path; `light_entries_tiles`, the same grid with one depth slice; `light_occupied`, clusters
   holding a light; `light_grid_writes`, grids built this frame. `DebugView::LightComplexity` shows
-  the lights that reach each pixel.
+  how many lights each pixel's loop walks and how many of them reach it, read from the shader's
+  own loop: it is the measure the grid is judged by, where `light_entries` only says what was built.
 - **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows").
   Clustered lighting on the bindless path. A second directional light is shaded by the lighting
   pass but not shadowed, and does not light see-through surfaces ("Transparency").
