@@ -3020,8 +3020,6 @@ pub(crate) struct Gpu {
     started: luna_platform::Instant,
     texture_uploads: u64,
     texture_evicted: u64,
-    /// Bindless: the texture at each texture index; a freed index keeps its texture until reused.
-    material_textures: Vec<Option<(TextureHandle, TextureViewHandle)>>,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
@@ -3160,7 +3158,6 @@ impl Gpu {
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
             texture_evicted: 0,
-            material_textures: vec![],
             material_array: None,
             sampler,
             output: None,
@@ -3566,23 +3563,12 @@ impl Gpu {
             }
             ready_for_sampling(d, &[texture])?;
             let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
-            let i = slot as usize;
-            if self.material_textures.len() <= i {
-                self.material_textures.resize(i + 1, None);
-            }
-            if let Some((old, old_view)) = self.material_textures[i].take() {
-                // Frames in flight may still sample the texture this index held.
-                d.wait_idle()?;
-                d.destroy(old_view)?;
-                d.destroy(old)?;
-            }
             if let Binder::Bindless(bindless) = &self.binder {
                 bindless
                     .lock()
                     .unwrap()
                     .set_material_texture(d, slot, view)?;
             }
-            self.material_textures[i] = Some((texture, view));
             Some((texture, view))
         } else {
             None
@@ -3598,17 +3584,28 @@ impl Gpu {
         self.texture_refs.remove(&e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
-            && let Some((texture, view)) = res.texture
+            && let Some(texture) = res.texture
         {
-            self.device.wait_idle()?;
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
-            if let Some(t) = self.material_textures.get_mut(res.slot as usize) {
-                *t = None;
-            }
+            self.destroy_texture(res.slot, texture)?;
         }
         self.texture_slots.remove(e);
         Ok(())
+    }
+
+    /// Destroys the GPU objects of the material texture at index `slot`, which no frame binds
+    /// from here on.
+    fn destroy_texture(
+        &mut self,
+        slot: u32,
+        (texture, view): (TextureHandle, TextureViewHandle),
+    ) -> Result<()> {
+        if let Binder::Bindless(bindless) = &self.binder {
+            bindless.lock().unwrap().clear_material_texture(slot, view);
+        }
+        // Frames in flight may still sample it.
+        self.device.wait_idle()?;
+        self.device.destroy(view)?;
+        self.device.destroy(texture)
     }
 
     /// Drops the RAM mip chain of `e` when its texels changed.
@@ -3704,13 +3701,8 @@ impl Gpu {
         self.texture_evicted += evicted.len() as u64;
         let mut any = false;
         for luna_resource::Evicted { key: e, value, .. } in evicted {
-            if let Some((texture, view)) = value.texture {
-                self.device.wait_idle()?;
-                self.device.destroy(view)?;
-                self.device.destroy(texture)?;
-                if let Some(t) = self.material_textures.get_mut(value.slot as usize) {
-                    *t = None;
-                }
+            if let Some(texture) = value.texture {
+                self.destroy_texture(value.slot, texture)?;
             }
             self.texture_slots.remove(e);
             self.texture_refs.remove(&e);
@@ -3773,12 +3765,8 @@ impl Gpu {
             };
             self.target_copies.insert(slot, copy);
         }
-        if !copies.is_empty() {
-            self.device.wait_idle()?;
-        }
-        for (_, (_, texture, view, _)) in copies {
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
+        for (slot, (_, texture, view, _)) in copies {
+            self.destroy_texture(slot, (texture, view))?;
         }
         if !self.bindless() && !self.target_slots.is_empty() && self.layer_copy.is_none() {
             let d = &mut self.device;

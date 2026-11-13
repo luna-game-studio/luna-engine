@@ -869,6 +869,144 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
     }
 }
 
+#[test]
+fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        app.add_module(luna_resource::ResourceModule::default())
+            .unwrap();
+        let policy = app.registry.singleton(luna_resource::RESOURCE);
+        app.registry
+            .get_mut::<luna_resource::ResourceSettings>(policy)
+            .unwrap()
+            .idle_ms = 1;
+        // The sphere's checker takes texture index 0; a second texture another material names
+        // stays resident behind it the whole time.
+        let checker_tex = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
+        let kept = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [blue, red]));
+        app.registry.spawn((Material {
+            base_color_tex: Some(kept),
+            ..Material::default()
+        },));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(checker_tex),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        let sphere = {
+            let mut found = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(_, i)| found = i.material);
+            found.unwrap()
+        };
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        let cells = |app: &mut App, what: &str| {
+            app.update();
+            let s = stats(app);
+            let image = frame(app);
+            let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+            println!("{backend:?}, {what}: {b:?} and {r:?}");
+            (b, r, s)
+        };
+        let (b, r, s) = cells(&mut app, "named");
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+        assert_eq!(s["texture_uploads"], 2, "{backend:?}");
+
+        // Nothing names the checker: a sweep lets it go and the one after evicts it.
+        app.registry
+            .get_mut::<Material>(sphere)
+            .unwrap()
+            .base_color_tex = None;
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            app.update();
+        }
+        let (b, r, s) = cells(&mut app, "evicted");
+        assert_eq!(s["texture_evicted"], 1, "{backend:?}: {s}");
+        assert!(close(b, [255; 4]) && close(r, [255; 4]), "{backend:?}: {b:?} {r:?}");
+
+        // Named again, it is uploaded into the index it left.
+        app.registry
+            .get_mut::<Material>(sphere)
+            .unwrap()
+            .base_color_tex = Some(checker_tex);
+        let (b, r, s) = cells(&mut app, "named again");
+        assert_eq!(s["texture_uploads"], 3, "{backend:?}: {s}");
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+
+        // Its entity goes while the material still names it.
+        app.registry.despawn(checker_tex);
+        let (b, r, _) = cells(&mut app, "despawned");
+        assert!(close(b, [255; 4]) && close(r, [255; 4]), "{backend:?}: {b:?} {r:?}");
+    }
+}
+
+#[test]
+fn frames_draw_after_a_render_target_a_material_samples_is_despawned() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let plain = center(&frame(&mut app));
+        // A second camera renders the sphere into a texture the sphere's own material samples.
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        let camera = app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: Some(target),
+            },
+        ));
+        let mut materials = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &Material)>()
+            .for_each(&mut app.registry, |(e, _)| materials.push(e));
+        app.registry
+            .get_mut::<Material>(materials[0])
+            .unwrap()
+            .base_color_tex = Some(target);
+        app.update();
+        app.update();
+        assert_eq!(stats(&mut app)["views"], 2, "{backend:?}");
+
+        app.registry.despawn(camera);
+        app.registry.despawn(target);
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["views"], 1, "{backend:?}");
+        // The material's own colour again.
+        let c = center(&frame(&mut app));
+        println!("{backend:?}: {plain:?} -> {c:?}");
+        assert_eq!(c, plain, "{backend:?}");
+    }
+}
+
 /// The image with back-face culling (normal cones of clusters, triangle winding) against the one
 /// without, for a lit scene of `instance`s of a dense sphere.
 fn with_and_without_backface_culling(
