@@ -135,6 +135,26 @@ pub struct TextureDesc {
 }
 
 impl TextureDesc {
+    /// A single-mip volume. `depth` is the number of slices, which a 3D texture has instead of
+    /// layers.
+    pub fn d3(
+        format: TextureFormat,
+        width: u32,
+        height: u32,
+        depth: u32,
+        usage: TextureUsage,
+    ) -> Self {
+        TextureDesc {
+            format,
+            dimension: TextureDimension::D3,
+            width,
+            height,
+            depth_or_layers: depth,
+            mip_count: 1,
+            usage,
+        }
+    }
+
     /// A single-layer, single-mip 2D texture.
     pub fn d2(format: TextureFormat, width: u32, height: u32, usage: TextureUsage) -> Self {
         TextureDesc {

@@ -64,6 +64,11 @@ fn compute_writes_storage_buffer() {
 }
 
 #[test]
+fn compute_writes_3d_storage_texture() {
+    on_gpu(conformance::compute_writes_3d_storage_texture);
+}
+
+#[test]
 fn dispatch_indirect_uses_gpu_written_arguments() {
     on_gpu(conformance::dispatch_indirect_uses_gpu_written_arguments);
 }

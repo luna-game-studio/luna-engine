@@ -285,6 +285,118 @@ pub fn async_readback_does_not_wait_for_the_gpu(device: &mut Device) {
     let _in_flight = device.read_buffer_async(a, 0, 16).unwrap();
 }
 
+/// A compute shader writes a 3D storage texture, one slice per dispatch layer, and a slice reads
+/// back as written. A froxel volume needs this: three dimensions of storage, not a stack of 2D
+/// images, which a second compute pass cannot sample on every driver.
+pub fn compute_writes_3d_storage_texture(device: &mut Device) {
+    const SIDE: u32 = 4;
+    let volume = device
+        .create_texture(&TextureDesc::d3(
+            TextureFormat::Rgba8Unorm,
+            SIDE,
+            SIDE,
+            SIDE,
+            TextureUsage::STORAGE | TextureUsage::COPY_SRC,
+        ))
+        .unwrap();
+    let view = device
+        .create_texture_view(&TextureViewDesc {
+            texture: volume,
+            dimension: ViewDimension::D3,
+            range: TextureRange::ALL,
+        })
+        .unwrap();
+    let entries = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: ShaderStages::COMPUTE,
+        kind: BindingKind::StorageTexture {
+            format: TextureFormat::Rgba8Unorm,
+            access: StorageAccess::WriteOnly,
+            dimension: ViewDimension::D3,
+        },
+        count: None,
+    }];
+    let bgl = device.create_bind_group_layout(&entries).unwrap();
+    let layout = device.create_pipeline_layout(&[bgl]).unwrap();
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: bgl,
+            entries: vec![BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(view),
+            }],
+        })
+        .unwrap();
+    let shader = device
+        .create_shader(
+            "@group(0) @binding(0) var volume: texture_storage_3d<rgba8unorm, write>;
+             @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {
+                 let red = f32(id.z) / 4.0;
+                 textureStore(volume, vec3i(id), vec4f(red, 0.0, 0.0, 1.0));
+             }",
+        )
+        .unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        .push(Command::Dispatch {
+            x: SIDE,
+            y: SIDE,
+            z: SIDE,
+        })
+        .push(Command::EndComputePass);
+    device.submit(&list).unwrap();
+    // The last slice: its red is 3/4 of full, so 191 or 192 depending on the rounding.
+    // A copy out pads every row to the alignment the backend demands, so the buffer is a padded
+    // row per line rather than a tight one.
+    const ROW: u32 = 256;
+    let out = buffer(
+        device,
+        (ROW * SIDE) as u64,
+        BufferUsage::COPY_DST | BufferUsage::COPY_SRC,
+    );
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture: volume,
+            range: TextureRange::ALL,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+    })
+    .push(Command::CopyTextureToBuffer {
+        src: TextureRegion {
+            texture: volume,
+            mip: 0,
+            origin: [0, 0, SIDE - 1],
+            size: [SIDE, SIDE, 1],
+        },
+        dst: out,
+        dst_offset: 0,
+        bytes_per_row: ROW,
+    });
+    device.submit(&list).unwrap();
+    let got = device.read_buffer(out, 0, (ROW * SIDE) as u64).unwrap();
+    let red = got[0];
+    println!("top slice red: {red}");
+    assert!(
+        (188..=195).contains(&red),
+        "the top slice should hold 3/4 red, read {red}"
+    );
+}
+
 /// A compute shader writes every element of a storage buffer.
 pub fn compute_writes_storage_buffer(device: &mut Device) {
     let out = buffer(device, 64 * 4, BufferUsage::STORAGE | BufferUsage::COPY_SRC);
