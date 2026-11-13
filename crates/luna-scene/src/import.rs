@@ -271,8 +271,9 @@ impl Scratch {
 
 /// Runs the importer's `scan`, if it has one, and hands each dependency in as a child of the
 /// source: a file read with `Name` = its path as written and its bytes as blob
-/// [`SOURCE_BLOB`], or an asset imported or loaded first. Adds each to the key and to the
-/// files to watch.
+/// [`SOURCE_BLOB`], or an asset imported or loaded first. Adds each to `deps` as the line the
+/// scan wrote and what it named held (a file's hash, an asset's key), and to the files to
+/// watch.
 #[allow(clippy::too_many_arguments)]
 fn dependencies(
     registry: &mut Registry,
@@ -280,7 +281,7 @@ fn dependencies(
     api: &luna_app::Api,
     path: &str,
     scratch: &mut Scratch,
-    key: &mut Vec<u8>,
+    deps: &mut Vec<(String, Vec<u8>)>,
     files: &mut Vec<String>,
 ) -> Result<(), CapError> {
     let entries = api.description()["functions"]
@@ -322,18 +323,17 @@ fn dependencies(
         } else {
             format!("{dir}/{rel}")
         })?;
-        key.extend_from_slice(line.as_bytes());
-        key.push(0);
-        match kind {
+        let held = match kind {
             "file" => {
                 let root = lock(db).root.clone();
                 let bytes = read(&root, &dep)?;
-                key.extend_from_slice(&fnv1a_128(&bytes).to_le_bytes());
+                let hash = fnv1a_128(&bytes).to_le_bytes().to_vec();
                 let name = registry.intern(rel).0;
                 let child = registry.spawn((Name { name },));
                 let blob = registry.register_blob(SOURCE_BLOB);
                 registry.set_blob(child, blob, bytes);
                 registry.attach(child, source, None).unwrap();
+                hash
             }
             "asset" => {
                 let e = match is_source(&dep) {
@@ -341,12 +341,13 @@ fn dependencies(
                     false => load_path(registry, &dep).map_err(CapError::Failed)?,
                 };
                 let k = registry.get::<Asset>(e).map_or([0; 4], |a| a.key);
-                key.extend(k.iter().flat_map(|w| w.to_le_bytes()));
                 registry.attach(e, source, None).unwrap();
                 scratch.assets.push(e);
+                k.iter().flat_map(|w| w.to_le_bytes()).collect()
             }
             _ => return Err(bad()),
-        }
+        };
+        deps.push((line.to_string(), held));
         files.push(dep);
     }
     Ok(())
@@ -423,6 +424,53 @@ struct Planned {
     current: bool,
 }
 
+/// The key an importer's output is cached under: the hash of everything that output depends
+/// on. That is the source's bytes, the importer's table and version, its settings component
+/// with the resolved settings' bytes, each dependency (the line the scan wrote, and what it
+/// named held: a file's hash, an asset's key) and the binary scene format.
+fn cache_key(
+    source: &[u8],
+    importer: &Importer,
+    settings: Option<&[u8]>,
+    deps: &[(String, Vec<u8>)],
+) -> u128 {
+    let mut key = fnv1a_128(source).to_le_bytes().to_vec();
+    key.extend_from_slice(importer.table.as_bytes());
+    key.push(0);
+    key.extend_from_slice(&importer.version.to_le_bytes());
+    if let (Some(component), Some(row)) = (&importer.settings, settings) {
+        key.extend_from_slice(component.as_bytes());
+        key.push(0);
+        key.extend_from_slice(row);
+    }
+    for (line, held) in deps {
+        key.extend_from_slice(line.as_bytes());
+        key.push(0);
+        key.extend_from_slice(held);
+    }
+    key.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
+    fnv1a_128(&key)
+}
+
+/// The key of the asset an import makes, most significant word first: its cache key hashed
+/// again with the part sections as written, so the asset is up to date when its parts are too.
+fn asset_key(key: u128, sections: &[Section]) -> [u32; 4] {
+    let mut whole = key.to_le_bytes().to_vec();
+    let parts = Document {
+        sections: sections.to_vec(),
+    };
+    whole.extend_from_slice(luna_format::write(&parts).as_bytes());
+    let whole = fnv1a_128(&whole);
+    [96, 64, 32, 0].map(|s| (whole >> s) as u32)
+}
+
+/// Whether the asset the Registry holds is this very import, so that neither the cache nor
+/// the importer is asked for it: the caller wants the asset, forces nothing, and what is held
+/// is `planned` (the same importer, version and key, and `READY`).
+fn is_current(held: Option<&Asset>, planned: &Asset, force: bool, wanted: Wanted) -> bool {
+    wanted == Wanted::Asset && !force && held == Some(planned)
+}
+
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
 /// the file, are imported by the importer the description names, with its resolved settings and
 /// the dependencies its scan names, unless the asset or the import cache already holds that
@@ -452,7 +500,7 @@ pub(crate) fn import(
         return Ok((e, true));
     }
     let target = existing.unwrap_or_else(|| registry.spawn((AssetId { id },)));
-    lock(db).loaded.insert(id, target);
+    lock(db).record_loaded(id, target);
     lock(db).used.insert(id, used(&sections));
     let loaded = output
         .and_then(|output| match sections.is_empty() {
@@ -507,21 +555,7 @@ fn plan(
     force: bool,
     wanted: Wanted,
 ) -> Result<Planned, CapError> {
-    lock(db).enter_import(path)?;
-    let result = plan_one(registry, db, path, bytes, id, force, wanted);
-    lock(db).leave_import();
-    result
-}
-
-fn plan_one(
-    registry: &mut Registry,
-    db: &Shared,
-    path: &str,
-    bytes: Option<Vec<u8>>,
-    id: Option<u64>,
-    force: bool,
-    wanted: Wanted,
-) -> Result<Planned, CapError> {
+    let _importing = database::enter_import(db, path)?;
     let file = format!("{path}.luna");
     let (root, has_files) = {
         let d = lock(db);
@@ -610,29 +644,14 @@ fn plan_one(
         settings: settings.as_ref().map(|s| s.0),
         assets: Vec::new(),
     };
-    let mut key = fnv1a_128(&bytes).to_le_bytes().to_vec();
-    key.extend_from_slice(importer.table.as_bytes());
-    key.push(0);
-    key.extend_from_slice(&importer.version.to_le_bytes());
-    if let (Some(component), Some((_, row))) = (&importer.settings, &settings) {
-        key.extend_from_slice(component.as_bytes());
-        key.push(0);
-        key.extend_from_slice(row);
-    }
+    let mut dep = Vec::new();
     let mut files = vec![path.to_string(), file.clone()];
     files.extend(preset);
     let sections = desc.map_or(Vec::new(), |d| d.doc.sections[1..].to_vec());
     let result =
-        dependencies(registry, db, &api, path, &mut scratch, &mut key, &mut files).map(|()| {
-            key.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
-            let key = fnv1a_128(&key);
-            // The asset is up to date when its parts are too.
-            let mut whole = key.to_le_bytes().to_vec();
-            let parts = Document {
-                sections: sections.clone(),
-            };
-            whole.extend_from_slice(luna_format::write(&parts).as_bytes());
-            let whole = fnv1a_128(&whole);
+        dependencies(registry, db, &api, path, &mut scratch, &mut dep, &mut files).map(|()| {
+            let row = settings.as_ref().map(|s| s.1.as_slice());
+            let key = cache_key(&bytes, &importer, row, &dep);
             lock(db).watched.insert(
                 id,
                 Watched {
@@ -647,15 +666,12 @@ fn plan_one(
                 kind: registry.intern("import").0,
                 importer: registry.intern(&importer.table).0,
                 version: importer.version,
-                key: [96, 64, 32, 0].map(|s| (whole >> s) as u32),
+                key: asset_key(key, &sections),
                 state: Asset::READY,
             };
             let existing = find(registry, id).or_else(|| held(registry, id));
-            // An asset the Registry already holds in this state, with nothing forced, is
-            // current: neither the cache nor the importer is asked for it.
-            let current = wanted == Wanted::Asset
-                && !force
-                && existing.is_some_and(|e| registry.get::<Asset>(e) == Some(&asset));
+            let now = existing.and_then(|e| registry.get::<Asset>(e));
+            let current = is_current(now, &asset, force, wanted);
             let cached = (!force && !current)
                 .then(|| cache::read(&root, id, key))
                 .flatten();
@@ -750,5 +766,90 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key is what cache entries on disk are held under, so its bytes stay as they are.
+    #[test]
+    fn the_cache_key_hashes_what_an_import_depends_on_in_a_fixed_order() {
+        let importer = Importer {
+            extension: "txt".into(),
+            table: "test.text.v2".into(),
+            version: 3,
+            settings: Some("test::TextImport".into()),
+        };
+        let deps = [
+            ("file a.png".to_string(), vec![1; 16]),
+            ("asset b.txt".to_string(), vec![2; 16]),
+        ];
+        let mut bytes = fnv1a_128(b"source").to_le_bytes().to_vec();
+        bytes.extend_from_slice(b"test.text.v2\0");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"test::TextImport\0");
+        bytes.extend_from_slice(&[7, 8]);
+        bytes.extend_from_slice(b"file a.png\0");
+        bytes.extend_from_slice(&[1; 16]);
+        bytes.extend_from_slice(b"asset b.txt\0");
+        bytes.extend_from_slice(&[2; 16]);
+        bytes.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
+        let key = cache_key(b"source", &importer, Some(&[7, 8]), &deps);
+        assert_eq!(key, fnv1a_128(&bytes));
+
+        let plain = Importer {
+            settings: None,
+            ..importer
+        };
+        let mut bytes = fnv1a_128(b"source").to_le_bytes().to_vec();
+        bytes.extend_from_slice(b"test.text.v2\0");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
+        let key = cache_key(b"source", &plain, None, &[]);
+        assert_eq!(key, fnv1a_128(&bytes), "no settings and no dependencies");
+    }
+
+    #[test]
+    fn the_asset_key_changes_with_the_part_sections_and_with_the_cache_key() {
+        let part = |name: &str| Section {
+            kind: "entity".into(),
+            name: Some(name.into()),
+            ..Section::default()
+        };
+        let key = asset_key(1, &[part("root/lid")]);
+        assert_eq!(key, asset_key(1, &[part("root/lid")]), "nothing changed");
+        assert_ne!(key, asset_key(1, &[part("root/base")]), "a part section");
+        assert_ne!(key, asset_key(1, &[]), "no part sections");
+        assert_ne!(key, asset_key(2, &[part("root/lid")]), "the import");
+
+        let whole = fnv1a_128(&7u128.to_le_bytes());
+        let words = [96, 64, 32, 0].map(|s| (whole >> s) as u32);
+        assert_eq!(asset_key(7, &[]), words, "most significant word first");
+    }
+
+    #[test]
+    fn an_asset_the_registry_holds_is_current_for_an_import_and_never_for_a_cook() {
+        let planned = Asset {
+            kind: 1,
+            importer: 2,
+            version: 3,
+            key: [4, 5, 6, 7],
+            state: Asset::READY,
+        };
+        assert!(is_current(Some(&planned), &planned, false, Wanted::Asset));
+        assert!(
+            !is_current(Some(&planned), &planned, false, Wanted::Scene),
+            "a cook wants the scene, which the asset entity does not give"
+        );
+        let other = Asset {
+            key: [4, 5, 6, 8],
+            ..planned
+        };
+        assert!(
+            !is_current(Some(&other), &planned, false, Wanted::Asset),
+            "what is held was made from something else"
+        );
     }
 }

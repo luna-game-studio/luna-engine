@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::PoisonError;
 
 use luna_abi::status;
 use luna_app::{
@@ -296,10 +296,8 @@ impl Module for AssetsModule {
         registry.register_blob(SOURCE_BLOB);
         registry.register_blob(DEPS_BLOB);
         registry.register_blob(KINDS_BLOB);
-        let db: Shared = Arc::new(Mutex::new(Database {
-            root: self.root.clone(),
-            ..Database::default()
-        }));
+        let db = Shared::default();
+        lock(&db).root.clone_from(&self.root);
         registry.register_blob(CONTRACTS_BLOB);
         if self.packs.is_empty() {
             lock(&db).scan();
