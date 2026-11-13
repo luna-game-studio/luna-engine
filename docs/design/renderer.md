@@ -85,7 +85,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `exposure_measure`, `exposure_adapt`; `dof`; `motion_blur`; `taa`; the bloom chain; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
 
 ### Debug views
 
@@ -125,7 +125,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -274,20 +274,35 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
-- **Eye adaptation.** `auto_exposure` above 0 records `exposure_measure` for the main view, and
-  is the share of the adapted shift the view applies. The pass reads the lit image as the
-  `post_process` slot left it, which is with the reflections in it and before depth of field,
-  motion blur and the temporal resolve: one
-  invocation per 8 × 8 block averages the block's luminance, each texel clamped at 16 so one
-  firefly cannot swamp the mean, and the CPU reads the sum back some frames later. The exposure
-  shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is
-  the target; the shift starts at the first measurement's target and then approaches each new one
-  exponentially, at `adapt_to_bright` while the scene got brighter (the exposure falls, default
-  3 per second) and `adapt_to_dark` while it got darker (the exposure rises, default 10): the
-  directions and defaults of Flax's `SpeedUp` and `SpeedDown`. The shift multiplies the scene before the bloom threshold and before the bloom
-  is added; `exposure`, the artist's own, multiplies after. Only the main view is measured and
-  only it renders with the shift: a view into a texture has none. `render.stats` reports the
-  two together as `exposure_ev`.
+- **Eye adaptation.** Every lit view, the main one and each camera with a target, adapts on its
+  own, on the GPU; nothing of it is read back. `auto_exposure` above 0 records two compute passes
+  for the view, and is the share of the adapted exposure the view applies. Both read the lit
+  image as the `post_process` slot left it, which is with the reflections in it and before depth
+  of field, motion blur and the temporal resolve. `exposure_measure` runs one workgroup per
+  64 × 64 tile, each of its 256 invocations summing the log2 luminance of 16 pixels; the group
+  adds its invocations' sums in one word of workgroup memory and then its own sum into the
+  frame's, a 64-bit count of 1/256 stops above -14 in the view's state, with atomic adds.
+  (Workgroup memory is that one word, not an array to halve: naga gives every array type a
+  stride, which Vulkan forbids in workgroup memory.) The luminance is held between 1e-4 (a black
+  pixel is not minus infinity) and 65504, the largest half float, so one firefly weighs its
+  stops and no more: one pixel at 60 000 in a 96 × 96 frame of middle grey moves the exposure
+  by 0.002 EV. A single invocation of `exposure_adapt` divides the sum by the frame's pixels,
+  empties it for the next frame, and takes the exposure that puts middle grey (0.18) on that
+  mean, between `exposure_min` and `exposure_max`, as the target. Any limit is reachable up to
+  what the image can hold: a target runs from -18.5 EV (a frame at 65504) to 10.8 (a frame at
+  1e-4). The view's adapted exposure, a word of its persistent state beside whether a frame has
+  been measured, starts at its first measured frame's target and then approaches each new one
+  exponentially, at
+  `adapt_to_bright` while the scene got brighter (the exposure falls, default 3 per second) and
+  `adapt_to_dark` while it got darker (the exposure rises, default 10), over the time since the
+  frame before: the directions and defaults of Flax's `SpeedUp` and `SpeedDown`. The two passes
+  come before the bloom and the tonemap, which read that word in the same frame: 2 to the power
+  of it times `auto_exposure` multiplies the scene before the bloom threshold and before the
+  bloom is added; `exposure`, the artist's own, multiplies after. The state lives and dies with the view's
+  other state, so a camera that stops drawing into a target drops it and one that comes back
+  starts again from its first frame. A view with `auto_exposure` at 0 records neither pass and
+  keeps what it adapted to, unchanged, for when it is turned on again. Tests read the word back
+  with `Renderer::adapted_exposure`, a blocking readback; `render.stats` does not report it.
 - **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"); any
   other value is off. FXAA runs after the tonemap, reading a transient `ldr` image at the
   frame's size; the temporal resolve runs before bloom and adds no pass after the tonemap, and
@@ -366,8 +381,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     to that size by `overlay_depth`, a pass recorded only in such a frame that draws the overlay:
     each target pixel takes the depth of the frame texel it lies in.
   - *What keeps the frame's size.* The G-buffer, the lighting, the reflections and their history,
-    the forward pass, depth of field, motion blur, the velocity map, and `exposure_measure`, which
-    reads the image as it is before the resolve.
+    the forward pass, depth of field, motion blur, the velocity map, and `exposure_measure` and
+    `exposure_adapt`, which read the image as it is before the resolve.
   - *Debug views.* A debug view is neither jittered nor resolved, so no debug view is affected:
     each goes through the `upscale` pass, taking the nearest texel, at any antialiasing mode.
   - *What it costs.* Memory: the two history images are `Rgba16Float` at the target's size for

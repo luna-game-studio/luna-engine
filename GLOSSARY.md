@@ -442,7 +442,7 @@ The fraction of the target's own size a view is drawn at. Under temporal antiali
 _Avoid_: Resolution scaling, upscale factor
 
 **Eye Adaptation**:
-The shift in exposure a frame applies because its luminance differs from the value it is settling towards, measured as the mean luminance of the main view's frame and eased towards over time; only the first measurement is taken whole. It multiplies the scene before the bloom threshold, apart from the artist's `exposure`, which multiplies after the bloom is added, and `auto_exposure` is how much of it a view takes.
+The shift in exposure a view applies because its luminance differs from the value it is settling towards, measured on the GPU as the mean log luminance of that view's own frame and eased towards over time; each view (the main one, and every camera with a target) keeps its own, and only its first measurement is taken whole. It multiplies the scene before the bloom threshold, apart from the artist's `exposure`, which multiplies after the bloom is added, and `auto_exposure` is how much of it a view takes.
 _Avoid_: Auto exposure (Flax's name for the same thing; the engine says eye adaptation), tonemap exposure
 
 **Bloom**:
