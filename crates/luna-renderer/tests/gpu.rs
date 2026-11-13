@@ -4314,11 +4314,10 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
         let Some(mut adapting) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        let mut ev = 0.0;
         for _ in 0..40 {
             adapting.update();
-            ev = stats(&mut adapting)["exposure_ev"].as_f64().unwrap();
         }
+        let ev = adapted_ev(&adapting, None).unwrap();
         let adapted = frame(&mut adapting);
         let (a, b) = (center(&fixed), center(&adapted));
         println!("{backend:?}: fixed exposure {a:?}, adapted ({ev:.2} EV) {b:?}");
@@ -4335,13 +4334,19 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
 
 /// A scene whose whole HDR image is the grey `level`, adapting to it from an artist's exposure of 0.
 fn grey_frame_adapting(backend: Backend, level: f32, speed: f32) -> Option<App> {
+    frame_adapting(backend, &format!("vec3f({level:?})"), speed)
+}
+
+/// A scene whose HDR image is `colour`, a WGSL expression of the pixel position `p` and the image
+/// `hdr`, adapting to it from an artist's exposure of 0 with limits far apart.
+fn frame_adapting(backend: Backend, colour: &str, speed: f32) -> Option<App> {
     let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
     let grey = format!(
         "
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @fragment
 fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
-    return vec4f(vec3f({level}) + textureLoad(hdr, vec2i(p.xy), 0).rgb * 0.0, 1.0);
+    return vec4f({colour} + textureLoad(hdr, vec2i(p.xy), 0).rgb * 0.0, 1.0);
 }}"
     );
     slot_pass(
@@ -4356,26 +4361,32 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         fx.auto_exposure = 1.0;
         fx.adapt_to_bright = speed;
         fx.adapt_to_dark = speed;
-        fx.exposure_min = -8.0;
-        fx.exposure_max = 8.0;
+        fx.exposure_min = -20.0;
+        fx.exposure_max = 20.0;
     });
     Some(app)
+}
+
+/// The exposure shift eye adaptation holds for the main view (`None`) or for the view of a camera
+/// with a target, in EV; `None` while that view has measured no frame. Read back blocking.
+fn adapted_ev(app: &App, camera: Option<luna_ecs::Entity>) -> Option<f32> {
+    renderer(app, |r| r.adapted_exposure(camera)).unwrap()
 }
 
 #[test]
 fn eye_adaptation_puts_middle_grey_on_the_measured_mean() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // Middle grey needs no shift, and twice as bright needs one stop less.
-        for (level, wanted) in [(0.18, 0.0), (0.36, -1.0)] {
+        // Middle grey needs no shift, twice as bright needs one stop less, and a frame bright
+        // enough to ask for more than twelve stops less gets them.
+        for (level, wanted) in [(0.18, 0.0), (0.36, -1.0), (1000.0, (0.18f32 / 1000.0).log2())] {
             let Some(mut app) = grey_frame_adapting(backend, level, 200.0) else {
                 continue;
             };
-            let mut ev = 0.0;
             for _ in 0..40 {
                 app.update();
-                ev = stats(&mut app)["exposure_ev"].as_f64().unwrap();
             }
+            let ev = adapted_ev(&app, None).unwrap();
             println!("{backend:?}: a frame of {level} adapts to {ev:.3} EV");
             assert!(
                 (ev - wanted).abs() < 0.25,
@@ -4394,15 +4405,134 @@ fn eye_adaptation_starts_at_its_first_measurement() {
         let Some(mut app) = grey_frame_adapting(backend, 0.72, 0.001) else {
             continue;
         };
-        let mut ev = 0.0;
         for _ in 0..40 {
             app.update();
-            ev = stats(&mut app)["exposure_ev"].as_f64().unwrap();
         }
+        let ev = adapted_ev(&app, None).unwrap();
         println!("{backend:?}: a frame of 0.72 starts at {ev:.3} EV");
         assert!(
             (ev + 2.0).abs() < 0.25,
             "{backend:?}: four times middle grey starts two stops down, got {ev}"
+        );
+    }
+}
+
+#[test]
+fn eye_adaptation_stops_at_its_limits() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A frame that asks for twelve stops down and one that asks for twelve up, each held
+        // short of what it asks.
+        for (level, min, max, wanted) in [(1000.0, -10.0, 20.0, -10.0), (4e-5, -20.0, 5.0, 5.0)] {
+            let Some(mut app) = grey_frame_adapting(backend, level, 200.0) else {
+                continue;
+            };
+            set_fx(&mut app, |fx| {
+                fx.exposure_min = min;
+                fx.exposure_max = max;
+            });
+            for _ in 0..40 {
+                app.update();
+            }
+            let ev = adapted_ev(&app, None).unwrap();
+            println!("{backend:?}: a frame of {level} between {min} and {max} EV adapts to {ev:.3}");
+            assert!(
+                (ev - wanted).abs() < 0.01,
+                "{backend:?}: a frame of {level} stops at {wanted} EV, got {ev}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_very_bright_pixel_barely_moves_the_eye_adaptation() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let settle = |colour: &str| {
+            let mut app = frame_adapting(backend, colour, 200.0)?;
+            for _ in 0..40 {
+                app.update();
+            }
+            adapted_ev(&app, None)
+        };
+        let firefly = "select(vec3f(0.18), vec3f(60000.0), all(vec2i(p.xy) == vec2i(40, 50)))";
+        let (Some(plain), Some(bright)) = (settle("vec3f(0.18)"), settle(firefly)) else {
+            continue;
+        };
+        println!("{backend:?}: middle grey adapts to {plain:.4} EV, with one firefly {bright:.4}");
+        // The log-average gives the pixel's eighteen stops a share of one in 9216.
+        assert!(
+            (plain - bright).abs() < 0.005,
+            "{backend:?}: one pixel in {SIZE} x {SIZE} moves the exposure from {plain} to {bright}"
+        );
+    }
+}
+
+#[test]
+fn a_view_into_a_texture_adapts_to_its_own_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two glowing balls far apart under a black sky, each filling the frame of the camera
+        // close to it: the main camera's is bright and the target camera's dim.
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        black_sky(&mut app);
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let ball = |app: &mut App, x: f32, glow: f32| {
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 0.0, 1.0],
+                emissive: [glow; 3],
+                ..Material::default()
+            },)));
+            app.registry.spawn((
+                Transform::from_translation([x, 0.0, 0.0]),
+                MeshInstance { mesh, material },
+            ));
+        };
+        ball(&mut app, 0.0, 3.0);
+        ball(&mut app, 100.0, 0.03);
+        let camera = |target| Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target,
+        };
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 1.2]),
+            camera(None),
+        ));
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE / 2,
+            height: SIZE / 2,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        let mirror = app.registry.spawn((
+            Transform::from_translation([100.0, 0.0, 1.2]),
+            camera(Some(target)),
+        ));
+        set_fx(&mut app, |fx| {
+            fx.auto_exposure = 1.0;
+            fx.adapt_to_bright = 200.0;
+            fx.adapt_to_dark = 200.0;
+            fx.exposure_min = -20.0;
+            fx.exposure_max = 20.0;
+        });
+        for _ in 0..40 {
+            app.update();
+        }
+        let (main, dim) = (adapted_ev(&app, None), adapted_ev(&app, Some(mirror)));
+        println!("{backend:?}: the main view adapts to {main:?} EV, the target's to {dim:?}");
+        // Middle grey is 0.18: the bright ball asks for about four stops down, the dim one for
+        // about two and a half up.
+        assert!(
+            main.is_some_and(|ev| ev < -3.0),
+            "{backend:?}: the main view adapts down to its bright ball, got {main:?}"
+        );
+        assert!(
+            dim.is_some_and(|ev| ev > 2.0),
+            "{backend:?}: the target's view adapts up to its dim ball, got {dim:?}"
         );
     }
 }
@@ -4429,11 +4559,8 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
             app.update();
         }
         let s = stats(&mut app);
-        assert_eq!(
-            s["exposure_ev"], s["post_fx"]["exposure"],
-            "{backend:?}: no adaptation"
-        );
         assert_eq!(s["post_fx"]["auto_exposure"], json!(0.0), "{backend:?}");
+        assert_eq!(adapted_ev(&app, None), None, "{backend:?}: nothing measured");
     }
 }
 
@@ -4476,13 +4603,11 @@ fn a_scene_eight_times_brighter_looks_the_same_once_the_eye_has_adapted() {
         ) else {
             continue;
         };
-        let mut ev = [0.0; 2];
         for _ in 0..40 {
-            for (app, ev) in [&mut dim, &mut bright].into_iter().zip(&mut ev) {
-                app.update();
-                *ev = stats(app)["exposure_ev"].as_f64().unwrap();
-            }
+            dim.update();
+            bright.update();
         }
+        let ev = [&dim, &bright].map(|app| adapted_ev(app, None).unwrap());
         assert!(
             (ev[0] - ev[1] - 3.0).abs() < 0.05,
             "{backend:?}: eight times the light is three stops less exposure: {ev:?}"

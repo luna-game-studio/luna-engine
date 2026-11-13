@@ -1246,19 +1246,19 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     app.update();
     let with = live_passes(&mut app);
 
-    // The measurement sits between the post-process passes and the tonemap.
-    let measure = with
-        .iter()
-        .position(|p| p == "exposure_measure")
-        .expect("a measure pass with adaptation on");
-    assert_eq!(with[measure + 1], "tonemap");
+    // The measurement and the step follow the post-process passes, and come before the tonemap
+    // that reads what they adapted to.
+    let at = |name: &str| with.iter().position(|p| p == name);
+    let measure = at("exposure_measure").expect("a measure pass with adaptation on");
+    assert_eq!(with[measure + 1], "exposure_adapt");
+    assert!(at("tonemap").unwrap() > measure + 1, "{with:?}");
     post_fx(&mut app).auto_exposure = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
 
 #[test]
-fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
+fn every_view_measures_its_own_frame_for_eye_adaptation() {
     let mut app = scene();
     let target = app.registry.spawn((GpuTexture {
         width: 32,
@@ -1278,9 +1278,10 @@ fn only_the_main_view_measures_the_frame_for_eye_adaptation() {
     let passes = live_passes(&mut app);
     let count = |name: &str| passes.iter().filter(|p| *p == name).count();
     assert_eq!(count("tonemap"), 2, "two views: {passes:?}");
-    // One adaptation serves the frame, and it follows the main view: a measurement of the other
-    // view would be read by nobody.
-    assert_eq!(count("exposure_measure"), 1, "{passes:?}");
+    // Each view adapts to what it sees: a mirror in a dark room is not exposed for the bright one
+    // the main camera looks at.
+    assert_eq!(count("exposure_measure"), 2, "{passes:?}");
+    assert_eq!(count("exposure_adapt"), 2, "{passes:?}");
 }
 
 #[test]

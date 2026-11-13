@@ -936,6 +936,14 @@ impl Renderer {
         gpu.shadow_counters().map_err(|e| e.to_string())
     }
 
+    /// The exposure shift in EV that eye adaptation holds for the main view (`camera` `None`) or
+    /// for the view of camera `camera`, which has a target; `None` while that view has measured
+    /// no frame. Native only (blocking readback).
+    pub fn adapted_exposure(&mut self, camera: Option<Entity>) -> Result<Option<f32>, String> {
+        let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
+        gpu.adapted_exposure(camera).map_err(|e| e.to_string())
+    }
+
     /// Reads the last frame back. Native only (blocking readback).
     pub fn read_frame(&mut self) -> Result<Image, String> {
         let gpu = self.gpu.as_mut().ok_or("the device is not ready yet")?;
@@ -1059,7 +1067,6 @@ impl Renderer {
             "post_fx": s.post_fx.to_json(),
             "bloom_passes": s.bloom_passes,
             "motion_vector_passes": s.motion_vector_passes,
-            "exposure_ev": s.exposure_ev,
             "error": error,
         })
     }

@@ -113,9 +113,9 @@ struct PostFx {
     bloom: vec4f,
     // base mip mix, high mip mix, mip 0 width, mip count
     bloom_mips: vec4f,
-    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), what the eye
-    // adaptation multiplies the scene by (1 while it is off), nonzero when the image is balanced or
-    // graded at all
+    // the artist's exposure in EV, tone mapping mode (0 ACES, 1 Neutral, 2 None), how much of the
+    // eye's adapted exposure the view takes (0 to 1), nonzero when the image is balanced or graded
+    // at all
     tone: vec4f,
     // what the white balance multiplies the image by, and the vignette's intensity
     white: vec4f,
@@ -144,6 +144,10 @@ struct PostFx {
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
     reflections: vec4f,
+    // eye adaptation: the lowest and the highest exposure in EV it reaches, and how far towards
+    // its target this frame steps while the scene got brighter and while it got darker, as speed
+    // times seconds
+    adaptation: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -2765,33 +2769,80 @@ fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 
 const EXPOSURE_MEASURE: &str = r#"
 @group(0) @binding(0) var hdr: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read_write> measured: array<atomic<u32>>;
+// The view's eye adaptation: words 2 and 3 are where the frame's sum collects, a 64-bit count of
+// 1/256 stops.
+@group(0) @binding(1) var<storage, read_write> adapted: array<atomic<u32>>;
 
-// One invocation per 8 x 8 block: it averages the block's luminance into a fixed-point sum and
-// counts one sample, so a frame's mean arrives in two words the CPU can read back.
-@compute @workgroup_size(1, 1, 1)
-fn main(@builtin(workgroup_id) block: vec3u) {
-    let size = vec2i(textureDimensions(hdr));
-    let base = vec2i(block.xy) * 8;
+var<workgroup> tile_sum: atomic<u32>;
+
+// One workgroup per 64 x 64 tile, each invocation summing the log2 luminance of 16 of its pixels
+// in 1/256 stops above -14, so every term is positive; the group's sum then joins the frame's.
+// The luminance is held between 1e-4, so a black pixel is not minus infinity, and the largest
+// half float, so a pixel the image cannot hold (infinite, or not a number) cannot spoil the sum.
+// Workgroup memory is a single word: naga gives every array type a stride, which Vulkan forbids in
+// workgroup memory.
+@compute @workgroup_size(16, 16, 1)
+fn main(
+    @builtin(workgroup_id) tile: vec3u,
+    @builtin(local_invocation_id) local: vec3u,
+    @builtin(local_invocation_index) i: u32,
+) {
+    if i == 0u {
+        atomicStore(&tile_sum, 0u);
+    }
+    workgroupBarrier();
+    let size = textureDimensions(hdr);
+    let origin = tile.xy * 64u;
     var sum = 0.0;
-    var count = 0u;
-    for (var y = 0; y < 8; y++) {
-        for (var x = 0; x < 8; x++) {
-            let p = base + vec2i(x, y);
-            if p.x >= size.x || p.y >= size.y {
-                continue;
+    for (var y = 0u; y < 4u; y++) {
+        for (var x = 0u; x < 4u; x++) {
+            let p = origin + local.xy + vec2u(x, y) * 16u;
+            if all(p < size) {
+                let l = luminance(textureLoad(hdr, p, 0).rgb);
+                sum += log2(select(1e-4, min(l, 65504.0), l > 1e-4)) + 14.0;
             }
-            // Clamped so a single firefly cannot swamp the mean, and so the fixed-point sum of a
-            // 4K frame full of them still fits its word.
-            sum += min(luminance(textureLoad(hdr, p, 0).rgb), 16.0);
-            count += 1u;
         }
     }
-    if count > 0u {
-        let average = sum / f32(count);
-        atomicAdd(&measured[0], u32(average * 1024.0));
-        atomicAdd(&measured[1], 1u);
+    atomicAdd(&tile_sum, u32(round(sum * 256.0)));
+    workgroupBarrier();
+    if i == 0u {
+        let add = atomicLoad(&tile_sum);
+        let low = atomicAdd(&adapted[2], add);
+        if low > 0xffffffffu - add {
+            atomicAdd(&adapted[3], 1u);
+        }
     }
+}
+"#;
+
+const EXPOSURE_ADAPT: &str = r#"
+@group(0) @binding(0) var<uniform> post: PostFx;
+@group(0) @binding(1) var hdr: texture_2d<f32>;
+// The view's eye adaptation: its exposure in EV, as bits; 1 once a frame has been measured; and
+// the frame's sum of log2 luminance, which this pass empties for the next frame.
+@group(0) @binding(2) var<storage, read_write> adapted: array<u32>;
+
+// The frame's mean log2 luminance, and the exposure that puts middle grey (0.18) on it is the
+// target. The adapted exposure steps towards it, or starts there on the view's first measured
+// frame.
+@compute @workgroup_size(1, 1, 1)
+fn main() {
+    let size = textureDimensions(hdr);
+    let sum = (f32(adapted[3]) * 4294967296.0 + f32(adapted[2])) / 256.0;
+    let mean = sum / f32(size.x * size.y) - 14.0;
+    let goal = clamp(log2(0.18) - mean, post.adaptation.x, post.adaptation.y);
+    var ev = bitcast<f32>(adapted[0]);
+    if adapted[1] == 0u {
+        ev = goal;
+    }
+    // An exponential approach, at the speed of the way it travels: the exposure falls while the
+    // scene got brighter and rises while it got darker.
+    let rate = select(post.adaptation.z, post.adaptation.w, goal > ev);
+    ev += (goal - ev) * (1.0 - exp(-max(rate, 0.0)));
+    adapted[0] = bitcast<u32>(ev);
+    adapted[1] = 1u;
+    adapted[2] = 0u;
+    adapted[3] = 0u;
 }
 "#;
 
@@ -3579,6 +3630,8 @@ const TONEMAP: &str = r#"
 @group(0) @binding(11) var reflected: texture_2d<f32>;
 // The prefiltered sky, six layers of a mip chain: read with `textureLoad`, so no sampler.
 @group(0) @binding(12) var sky_cube: texture_2d_array<f32>;
+// The view's adapted exposure in EV, which eye adaptation keeps.
+@group(0) @binding(13) var<storage, read> adapted: array<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -3745,7 +3798,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     if view.counts.z == 0u {
         // The eye's adaptation comes before the bloom, which was collected from the adapted
         // scene, and the artist's exposure after it.
-        color *= post.tone.z;
+        color *= exp2(adapted[0] * post.tone.z);
         if post.bloom.x > 0.0 {
             let half_size = textureDimensions(bloom);
             color += textureLoad(bloom, min(p / 2u, half_size - 1u), 0).rgb * post.bloom.x;
@@ -3812,12 +3865,15 @@ const BLOOM: &str = r#"
 const BLOOM_BRIGHT: &str = r#"
 @group(0) @binding(1) var hdr: texture_2d<f32>;
 @group(0) @binding(2) var bloom: texture_storage_2d<rgba16float, write>;
+// The view's adapted exposure in EV, which eye adaptation keeps.
+@group(0) @binding(3) var<storage, read> adapted: array<f32>;
 
 // The scene as the adapted eye sees it: the threshold and the clamp are levels of that image, so a
 // scene the eye has adapted to blooms the same however bright its light is.
 fn tap_hdr(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(hdr));
-    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * post.tone.z;
+    let exposure = exp2(adapted[0] * post.tone.z);
+    return textureLoad(hdr, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb * exposure;
 }
 
 // Bright pass into mip 0 at half the view's resolution: a 13-tap average weighted by the inverse
@@ -4862,6 +4918,7 @@ const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, GEOMETRY, TRAN
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
+const EXPOSURE_ADAPT_PARTS: &[&str] = &[PRELUDE, EXPOSURE_ADAPT];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const OVERLAY_DEPTH_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, OVERLAY_DEPTH];
@@ -5346,7 +5403,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 36] = [
+const ALL_PARTS: [&[&str]; 37] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -5370,6 +5427,7 @@ const ALL_PARTS: [&[&str]; 36] = [
     BLOOM_DOWN_PARTS,
     BLOOM_UP_PARTS,
     EXPOSURE_MEASURE_PARTS,
+    EXPOSURE_ADAPT_PARTS,
     FXAA_PARTS,
     DOF_PARTS,
     SHADOW_PARTS,
@@ -5538,6 +5596,9 @@ pub(crate) fn bloom_up(v: Variant) -> Shader {
 pub(crate) fn exposure_measure(v: Variant) -> Shader {
     variant(v, EXPOSURE_MEASURE_PARTS)
 }
+pub(crate) fn exposure_adapt(v: Variant) -> Shader {
+    variant(v, EXPOSURE_ADAPT_PARTS)
+}
 pub(crate) fn upscale(v: Variant) -> Shader {
     variant(v, UPSCALE_PARTS)
 }
@@ -5603,6 +5664,9 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("sky_prefilter", sky_prefilter(v)),
         ("fxaa", fxaa(v)),
         ("overlay_depth", overlay_depth(v)),
+        ("exposure_measure", exposure_measure(v)),
+        ("exposure_adapt", exposure_adapt(v)),
+        ("bloom_bright", bloom_bright(v)),
     ]
 }
 

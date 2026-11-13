@@ -583,7 +583,8 @@ pub fn post_fx_defaults(registry: &Registry) -> PostFxSettings {
 
 /// The exposure shift in EV that puts middle grey (0.18) on a scene whose average luminance is
 /// `average`, between `min_ev` and `max_ev` (the eye adaptation's limits; the order does not
-/// matter).
+/// matter). Eye adaptation runs this rule on the GPU, with the frame's log-average as `average`;
+/// this is its mirror for tests.
 pub fn target_exposure(average: f32, min_ev: f32, max_ev: f32) -> f32 {
     let target = (0.18 / average.max(1e-4)).log2();
     target.clamp(min_ev.min(max_ev), min_ev.max(max_ev))
@@ -591,7 +592,8 @@ pub fn target_exposure(average: f32, min_ev: f32, max_ev: f32) -> f32 {
 
 /// One step of eye adaptation from `current` toward `target`: an exponential approach that uses
 /// `to_bright` as its speed while the scene got brighter (the exposure falls) and `to_dark` while
-/// it got darker (the exposure rises), `dt` seconds after the last step.
+/// it got darker (the exposure rises), `dt` seconds after the last step. Eye adaptation runs this
+/// rule on the GPU; this is its mirror for tests.
 pub fn adapt_exposure(current: f32, target: f32, to_bright: f32, to_dark: f32, dt: f32) -> f32 {
     let speed = if target > current { to_dark } else { to_bright };
     let step = 1.0 - (-dt.max(0.0) * speed.max(0.0)).exp();
