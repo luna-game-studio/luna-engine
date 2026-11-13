@@ -449,11 +449,11 @@ _Avoid_: Asset cache, pool, allocator
 _Avoid_: Handle, pointer, id (for a resource)
 
 **Pin**:
-A reference a consumer holds while it uses a Runtime Resource; a pinned entry is never evicted.
+A reference a consumer holds while it uses a Runtime Resource; a pinned entry is never evicted. The renderer pins a material texture in the frames that draw it, not while a material names it.
 _Avoid_: Lock, retain, lease
 
 **Idle Eviction**:
-Removing an unpinned Resource Cache entry that nothing used for the cache's idle time, on top of the least-recently-used eviction a byte budget causes.
+Removing an unpinned Resource Cache entry that nothing used for the cache's idle time, on top of the least-recently-used eviction a byte budget causes. For a material texture, used means drawn.
 _Avoid_: Timeout, expiry, garbage collection
 
 **Cache Budget**:
