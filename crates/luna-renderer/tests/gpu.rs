@@ -6862,6 +6862,94 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
     }
 }
 
+/// The fog's own radiance at pixel `at`, over a ball on a floor seen from five meters with the sun
+/// high and a little ahead, and a small ball at `shade` casting a shadow through the air.
+fn fog_glow(
+    backend: Backend,
+    shade: ([f32; 3], f32),
+    (fog_start, fog_height_falloff): (f32, f32),
+    at: (u32, u32),
+) -> Option<u32> {
+    let grey = Material {
+        base_color: [0.7, 0.7, 0.7, 1.0],
+        roughness: 0.9,
+        ..Material::default()
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        grey,
+        Transform::IDENTITY,
+        5.0,
+        [0.0, -1.0, 0.5],
+    );
+    let mut ball = None;
+    app.registry
+        .query::<&MeshInstance>()
+        .for_each(&mut app.registry, |m| ball = Some(*m));
+    let ball = ball.unwrap();
+    for (translation, scale) in [([0.0, -1.4, 0.0], [8.0, 0.3, 8.0]), (shade.0, [shade.1; 3])] {
+        app.registry.spawn((
+            Transform {
+                translation,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale,
+            },
+            ball,
+        ));
+    }
+    set_fx(&mut app, |fx| {
+        fx.fog_density = 0.12;
+        fx.fog_start = fog_start;
+        fx.fog_height_falloff = fog_height_falloff;
+        // Almost black, so the sun's own scattering is what the fog carries.
+        fx.fog_color = [0.02, 0.02, 0.02];
+        fx.shadow_strength = 1.0;
+        fx.shadow_distance = 30.0;
+        fx.bloom_intensity = 0.0;
+    });
+    set(&mut app, |s| s.debug_view = DebugView::Fog as u32);
+    app.update();
+    app.update();
+    Some(luminance(frame(&mut app).pixel(at.0, at.1)))
+}
+
+#[test]
+fn the_fogs_glow_is_shadowed_only_by_what_shades_the_fog_itself() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The middle pixel looks level at the ball, four meters off. The small ball's shadow
+        // crosses that ray between one and two meters out, and the fog starts past it: the air
+        // that is shadowed holds no fog, so the glow is what it is with the small ball out of the
+        // way.
+        let middle = (SIZE / 2, SIZE / 2);
+        let before_the_fog = |x: f32| fog_glow(backend, ([x, 0.9, 3.15], 0.5), (2.6, 0.0), middle);
+        let (Some(shaded), Some(open)) = (before_the_fog(0.0), before_the_fog(3.0)) else {
+            continue;
+        };
+        println!("{backend:?}: fog past a shadow glows {shaded}, with nothing in the way {open}");
+        assert!(open > 60, "{backend:?}: the fog has to glow, {open}");
+        assert!(
+            shaded + 6 >= open,
+            "{backend:?}: a shadow in clear air dims the fog behind it, {shaded} against {open}"
+        );
+        // A pixel that looks down at the floor, through fog that is thin at the eye's height and
+        // thick near the ground. The small ball's shadow crosses the upper part of that ray, where
+        // there is little fog to shade, so the glow loses little.
+        let floor = (SIZE / 2, 66);
+        let in_thin_fog = |x: f32| fog_glow(backend, ([x, 0.8, 3.76], 0.4), (0.0, 4.0), floor);
+        let (Some(shaded), Some(open)) = (in_thin_fog(0.0), in_thin_fog(3.0)) else {
+            continue;
+        };
+        println!("{backend:?}: fog under a shadow in thin air glows {shaded}, in the open {open}");
+        assert!(open > 60, "{backend:?}: the fog has to glow, {open}");
+        assert!(
+            shaded + 12 >= open,
+            "{backend:?}: a shadow in thin fog dims the thick fog below it, {shaded} against {open}"
+        );
+    }
+}
+
 #[test]
 fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
     let _gpu = one_at_a_time();

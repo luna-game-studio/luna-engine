@@ -1947,17 +1947,28 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
             // of it sees, so a sample there makes the air over a shadow as dark as the shadow even
             // though most of that air is in the sun. Eight midpoints are enough for the light to
             // fall off along a beam rather than switch, and none of them sits on the eye or on the
-            // surface.
+            // surface. They cover only the part of the ray that holds fog, which starts at
+            // `fog_start`, and each counts for as much fog as there is at its height: a shadow in
+            // clear air, or in air too thin to glow, takes nothing away.
             var reach = 1.0;
             if view.extra.w == 1u {
                 let start = view.eye.xyz;
                 let along = position - start;
+                let first = clamp(post.fog.y / max(distance, 1e-4), 0.0, 1.0);
+                // The density falls with height. It is taken against the lowest point of the ray, so
+                // the exponent is never positive, and held above the point where every weight
+                // would round to nothing.
+                let lowest = min(view.eye.y, position.y);
                 var sum = 0.0;
+                var total = 0.0;
                 for (var i = 0u; i < 8u; i++) {
-                    let t = (f32(i) + 0.5) / 8.0;
-                    sum += light_visibility(start + along * t, vec3f(0.0));
+                    let t = mix(first, 1.0, (f32(i) + 0.5) / 8.0);
+                    let at = start + along * t;
+                    let weight = exp(max(-k * (at.y - lowest), -30.0));
+                    sum += weight * light_visibility(at, vec3f(0.0));
+                    total += weight;
                 }
-                reach = sum / 8.0;
+                reach = sum / total;
             }
             lit += view.sun_colour.rgb * phase * reach;
         }
