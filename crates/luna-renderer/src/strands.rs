@@ -22,7 +22,9 @@ component! {
     /// packed little-endian `f32` x, y, z per vertex in local space, `segments` one `u32` per
     /// segment, the first of the two consecutive vertices it joins (its size sets the segment
     /// count). `world_from_local` is column major; `color` linear RGB; `width` the ribbon width
-    /// in meters (never drawn thinner than 1.5 pixels).
+    /// in meters (never drawn thinner than 1.5 pixels). Strands cast shadows from every light that
+    /// casts one and are darkened by the shadows of the sun and of every spot and point light that
+    /// holds atlas tiles.
     pub struct StrandSet {
         pub positions: Option<Entity>,
         pub segments: Option<Entity>,

@@ -39,7 +39,10 @@ component! {
     /// A triangle mesh drawn every frame from the entity's [`DYNAMIC_VERTICES_BLOB`] and
     /// [`DYNAMIC_INDICES_BLOB`] with `Material` entity `material` (none: the default material;
     /// its textures are not sampled: dynamic meshes have no texture coordinates). A mesh with an
-    /// index past its vertices, or a count that is not a multiple of three, is not drawn.
+    /// index past its vertices, or a count that is not a multiple of three, is not drawn. It casts
+    /// shadows from every light that casts one, and with motion vectors on it writes its own
+    /// motion from the vertices it had the frame before (none on its first frame or when its
+    /// vertex count changes).
     pub struct DynamicMesh {
         pub material: Option<Entity>,
     }

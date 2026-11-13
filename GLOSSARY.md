@@ -358,7 +358,7 @@ A set of adjacent Clusters simplified together to produce the next coarser LOD l
 A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
 
 **Dynamic Mesh**:
-A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry.
+A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry. It casts shadows into the cascades and the atlas tiles and writes its own motion from last frame's vertices.
 
 **Post FX Settings**:
 The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, shadows, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. A look setting added while the mask was full is a `RenderSettings` field that no volume blends, and the fog is scene data, which no volume blends either.
@@ -400,7 +400,7 @@ What a surface reflects of its environment, in the lighting pass for every opaqu
 _Avoid_: Reflection fallback (it is not what a missed ray falls back to; it is there first), IBL, specular ambient
 
 **Directional Shadow Map**:
-The depth what can shadow a view casts from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Its casters are culled from the sun's own view, once a frame for each camera view and only in a frame that redraws the maps, so a caster outside the frame, facing away from the eye or hidden behind another surface casts too; the maps are kept while nothing they were drawn from changes, a camera moving inside a texel of the nearest cascade included. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
+The depth what can shadow a view casts from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Its casters are culled from the sun's own view, once a frame for each camera view and only in a frame that redraws the maps, so a caster outside the frame, facing away from the eye or hidden behind another surface casts too; the maps are kept while nothing they were drawn from changes, a camera moving inside a texel of the nearest cascade included. Dynamic meshes, strands and the debug overlay's casters, which are in no cluster list, are drawn into it after the cluster casters. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0.
 _Avoid_: Shadow atlas (the cascade maps are each view's own, one per cascade; the Shadow Atlas is the local lights')
 
 **Shadow Atlas**:
