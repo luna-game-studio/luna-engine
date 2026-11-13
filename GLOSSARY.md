@@ -373,7 +373,7 @@ What a shiny surface shows of the scene, found by marching its reflected view ra
 _Avoid_: Mirror (that is the exact case), env map
 
 **Temporal Anti-Aliasing**:
-`antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is clamped to the new frame's neighbourhood, so it never smears a ghost behind a silhouette, and it loses its weight as a pixel's motion in one frame grows from a fiftieth to a fifth of the view's height, so a pan keeps it.
+`antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is the target's size: a frame drawn at a smaller Render Scale is scaled up as it is resolved, its jittered samples falling in other texels of the history from frame to frame, so the history holds detail finer than one frame's pixels. The history is clamped to the new frame's neighbourhood, so it never smears a ghost behind a silhouette, and it loses its weight as a pixel's motion in one frame grows from a fiftieth to a fifth of the view's height, so a pan keeps it.
 _Avoid_: TAA pass (it is a mode), accumulation buffer
 
 **Motion Blur**:
@@ -426,7 +426,7 @@ How a surface with alpha below 1.0 is lit, as a number on its material: 0 for un
 _Avoid_: Transparency (that is the ordering and blending of what alpha below 1.0 draws), glass mode
 
 **Render Scale**:
-The fraction of the target's own size a view is drawn at, with a filter pass after the tonemap, antialiasing and the debug overlay scaling it back up. Every pass that reads its sources by pixel index runs at the smaller size too, so the seam is the one place the two sizes meet.
+The fraction of the target's own size a view is drawn at. Under temporal antialiasing the temporal resolve scales the frame back up into its history, which is the target's size, and the passes after it work at that size; otherwise a filter pass after the tonemap, antialiasing and the debug overlay does, and every pass that reads its sources by pixel index runs at the smaller size, so that pass is the one place the two sizes meet.
 _Avoid_: Resolution scaling, upscale factor
 
 **Eye Adaptation**:
