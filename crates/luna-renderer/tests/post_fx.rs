@@ -477,10 +477,10 @@ fn the_target_exposure_stays_between_its_limits() {
 fn adaptation_uses_the_speed_of_the_direction_it_travels() {
     // Two stops up, as a scene that got darker asks for: a tenth of a second at speed 10 covers
     // 1 - e^-1 of the way.
-    let up = adapt_exposure(0.0, 2.0, 10.0, 1.0, 0.1);
+    let up = adapt_exposure(0.0, 2.0, 1.0, 10.0, 0.1);
     assert!((up - 2.0 * (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{up}");
     // The other way uses the other speed: the same step at speed 1 covers far less.
-    let down = adapt_exposure(2.0, 0.0, 10.0, 1.0, 0.1);
+    let down = adapt_exposure(2.0, 0.0, 1.0, 10.0, 0.1);
     assert!(
         (down - (2.0 - 2.0 * (1.0 - (-0.1f32).exp()))).abs() < 1e-4,
         "{down}"
@@ -488,6 +488,17 @@ fn adaptation_uses_the_speed_of_the_direction_it_travels() {
     // A settled scene does not move, and a zero step is a no-op.
     assert_eq!(adapt_exposure(1.5, 1.5, 3.0, 10.0, 0.1), 1.5);
     assert_eq!(adapt_exposure(1.5, 4.0, 3.0, 10.0, 0.0), 1.5);
+}
+
+#[test]
+fn the_default_speeds_follow_a_brightening_scene_at_three_and_a_darkening_one_at_ten() {
+    let s = PostFxSettings::NEUTRAL;
+    // The scene got a stop brighter, so the exposure falls: a tenth of a second at speed 3.
+    let fell = adapt_exposure(0.0, -1.0, s.adapt_to_bright, s.adapt_to_dark, 0.1);
+    assert!((fell + (1.0 - (-0.3f32).exp())).abs() < 1e-4, "{fell}");
+    // A stop darker, and it rises at speed 10.
+    let rose = adapt_exposure(0.0, 1.0, s.adapt_to_bright, s.adapt_to_dark, 0.1);
+    assert!((rose - (1.0 - (-1.0f32).exp())).abs() < 1e-4, "{rose}");
 }
 
 #[test]

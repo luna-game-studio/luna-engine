@@ -265,8 +265,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   firefly cannot swamp the mean, and the CPU reads the sum back some frames later. The exposure
   shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is
   the target; the shift starts at the first measurement's target and then approaches each new one
-  exponentially, at `adapt_up` while the exposure rises (the scene got darker) and `adapt_down`
-  while it falls. The shift multiplies the scene before the bloom threshold and before the bloom
+  exponentially, at `adapt_to_bright` while the scene got brighter (the exposure falls, default
+  3 per second) and `adapt_to_dark` while it got darker (the exposure rises, default 10): the
+  directions and defaults of Flax's `SpeedUp` and `SpeedDown`. The shift multiplies the scene before the bloom threshold and before the bloom
   is added; `exposure`, the artist's own, multiplies after. Only the main view is measured and
   only it renders with the shift: a view into a texture has none. `render.stats` reports the
   two together as `exposure_ev`.

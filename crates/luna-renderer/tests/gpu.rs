@@ -2705,8 +2705,8 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
     );
     set_fx(&mut app, |fx| {
         fx.auto_exposure = 1;
-        fx.adapt_up = speed;
-        fx.adapt_down = speed;
+        fx.adapt_to_bright = speed;
+        fx.adapt_to_dark = speed;
         fx.exposure_min = -8.0;
         fx.exposure_max = 8.0;
     });
@@ -2806,8 +2806,8 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
     );
     set_fx(&mut app, |fx| {
         fx.auto_exposure = 1;
-        fx.adapt_up = 200.0;
-        fx.adapt_down = 200.0;
+        fx.adapt_to_bright = 200.0;
+        fx.adapt_to_dark = 200.0;
         fx.bloom_intensity = 1.0;
         fx.bloom_threshold = 0.3;
     });

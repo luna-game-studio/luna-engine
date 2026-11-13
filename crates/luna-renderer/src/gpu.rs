@@ -1090,7 +1090,13 @@ impl Exposure {
             self.adapting = true;
             self.ev = target;
         }
-        self.ev = crate::post_fx::adapt_exposure(self.ev, target, s.adapt_up, s.adapt_down, dt);
+        self.ev = crate::post_fx::adapt_exposure(
+            self.ev,
+            target,
+            s.adapt_to_bright,
+            s.adapt_to_dark,
+            dt,
+        );
     }
 
     /// Takes the reads that arrived.
@@ -2335,8 +2341,8 @@ mod post_fx_block_tests {
     const NOT_IN_THE_BLOCK: [&str; 9] = [
         "exposure_min",
         "exposure_max",
-        "adapt_up",
-        "adapt_down",
+        "adapt_to_bright",
+        "adapt_to_dark",
         "antialiasing",
         "motion_vectors",
         "shadow_strength",
