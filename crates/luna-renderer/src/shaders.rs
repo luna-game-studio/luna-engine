@@ -217,8 +217,9 @@ struct Decal {
     local_from_world: mat4x4f,
     // rgb the surface becomes, a how much of it is the decal rather than the surface
     color: vec4f,
-    // xyz the box's outward axis in world space, w its half length: only surfaces facing the axis
-    // take the decal, which is what stops paint landing on the back of a wall
+    // xyz the box's outward axis in world space, w how far a surface may face away from it and
+    // still take the decal: at 0 only surfaces facing the axis do, which is what stops paint
+    // landing on the back of a wall, and at 1 everything inside the box does
     axis: vec4f,
     // x how the decal lands: 0 mixes by its alpha, 1 adds, 2 multiplies
     params: vec4f,
@@ -1832,9 +1833,11 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         if any(abs(l.xyz) > vec3f(1.0)) {
             continue;
         }
-        // The box is a projector, not paint: a surface facing away from its axis keeps its own
-        // colour, or the decal would show through onto the back of whatever it covers.
-        if dot(n, d.axis.xyz) < 0.0 {
+        // The box is a projector, not paint: a surface facing further away from its axis than the
+        // decal allows keeps its own colour, or the decal would show through onto the back of
+        // whatever it covers. The slack keeps a surface that faces straight away inside a
+        // threshold of 1.
+        if dot(n, d.axis.xyz) + d.axis.w < -1e-4 {
             continue;
         }
         // How it lands is the decal's own choice: paint moves the surface towards its colour, an

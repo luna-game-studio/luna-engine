@@ -6333,6 +6333,41 @@ fn a_despawned_decal_stops_repainting_the_surface() {
 }
 
 #[test]
+fn a_decal_reaches_a_surface_facing_away_only_as_far_as_its_threshold_allows() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The box is turned half way round, so its axis points away from the camera and the part of
+        // the ball the camera sees faces straight away from it.
+        let middle = |normal_threshold: f32| -> Option<[u8; 4]> {
+            let mut app = decal_ball(backend)?;
+            let decal = Decal {
+                color: [0.1, 0.9, 0.1, 1.0],
+                normal_threshold,
+                ..Decal::default()
+            };
+            spawn_decal(&mut app, [0.0, 1.0, 0.0, 0.0], decal);
+            Some(middle_after_two_frames(&mut app))
+        };
+        let Some(mut bare) = decal_ball(backend) else {
+            continue;
+        };
+        let bare = middle_after_two_frames(&mut bare);
+        let (Some(strict), Some(through)) = (middle(0.0), middle(1.0)) else {
+            continue;
+        };
+        println!("{backend:?}: bare {bare:?}, threshold 0 {strict:?}, threshold 1 {through:?}");
+        assert_eq!(
+            strict, bare,
+            "{backend:?}: at 0 a surface facing away keeps its colour"
+        );
+        assert!(
+            through[1].saturating_sub(through[0].max(through[2])) > 40,
+            "{backend:?}: at 1 the decal paints whatever is inside the box, {through:?}"
+        );
+    }
+}
+
+#[test]
 fn a_half_size_render_still_fills_the_target_and_shows_the_scene() {
     let _gpu = one_at_a_time();
     for backend in backends() {
