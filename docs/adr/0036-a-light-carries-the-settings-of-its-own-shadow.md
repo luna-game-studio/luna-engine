@@ -47,13 +47,16 @@ Six more decisions travel with the move.
   directional light on an entity with no pose shines down the world's −Z. A spot has an
   `inner_angle` beside its `outer_angle`; the light is whole inside the inner one and falls off to
   the outer one, so the glTF default of 0 falls off across the whole cone.
-- **The sun is chosen by a rule.** It is the brightest directional light that casts a shadow, or
-  the brightest of them all when none casts one, and of two as bright the one with the lower entity
-  id. Brightness is the luminance of the colour times the illuminance. That one light is the sun
-  everywhere: the cascades are drawn from it, and the sky, the fog and the lens flare follow it,
-  because a sky lit from one direction over shadows cast from another is two suns. The list keeps
-  it at its head, where the shaders already look. The one spot whose shadow a frame draws is
-  chosen by the same rule among the spots that cast.
+- **The sun is chosen by a rule in two parts.** The sun is the brightest directional light,
+  whatever its shadow settings, and of two as bright the one with the lower entity id; brightness
+  is the luminance of the colour times the illuminance. The cascades are drawn for the sun only,
+  and only while it casts (`cast_shadows` on and `shadow_strength` above 0): there is one
+  shadowing sun and it is the sun, so a sun that casts none leaves the frame without cascades and
+  no dimmer directional light casts in its place. That one light is the sun everywhere: the sky,
+  the fog and the lens flare follow it, because a sky lit from one direction over shadows cast
+  from another is two suns, and turning a shadow off does not move the sun in the sky. The list
+  keeps it at its head, where the shaders already look. The one spot whose shadow a frame draws
+  is the brightest of the spots that cast, by the same order.
 
 The view block's lanes are named for what they hold: `spot_shadow_light`, `decal_count`,
 `probe_count` and `sky_switches` are four words of their own, where the last three rode in lanes
@@ -74,6 +77,9 @@ of a vector named for the first and of `extra`.
   different frames for the two kinds, is the defect.
 - **The sun is the first directional light.** Rejected: the list is a dense array that moves its
   last entry into a removed one's place, so "first" changes when an unrelated light is removed.
+- **The brightest directional light that casts is the sun.** Rejected: the sky's sun would then
+  depend on shadow settings, and turning a bright sun's shadow off would hand the sky, the fog and
+  the lens flare to a dimmer light from another direction.
 - **A sun index in the view block instead of the head of the list.** Not needed: the list already
   reorders itself on a change, and every shader that asks reads entry 0.
 
@@ -83,9 +89,9 @@ of a vector named for the first and of `extra`.
   the cascade maps of a view and their passes exist as soon as a directional light does. A light
   that should not cast says so with `cast_shadows`.
 - A scene that had two directional lights may have another sun than before: the brighter of the
-  two that cast, not the one spawned first.
-- Setting a light's `shadow_strength` to 0 can make another directional light the sun, since a
-  light of no strength casts no shadow.
+  two, not the one spawned first.
+- A scene whose brightest directional light casts no shadow has no cascades, however many dimmer
+  directional lights cast: to shadow from one of them, it has to be the brightest.
 - With fewer than four cascades the lighting still declares four maps; the repeated ones cost a
   binding each and no memory.
 - More than one shadowing sun or spot, point-light shadows and the atlas are not decided here.

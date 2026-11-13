@@ -393,7 +393,7 @@ What a lit surface receives from the rest of the scene rather than from a light:
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Sun**:
-The one directional light a frame's cascades are drawn from and its sky, fog and lens flare follow: the brightest directional light that casts a shadow, or the brightest of them all when none casts one, and of two as bright the one with the lower entity id. A light casts a shadow when its `cast_shadows` is on and its `shadow_strength` is above 0.
+The one directional light a frame's sky, fog and lens flare follow: the brightest directional light, whatever its shadow settings, and of two as bright the one with the lower entity id. The cascades are drawn from the sun alone, while it casts a shadow (its `cast_shadows` on and its `shadow_strength` above 0); a sun that casts none leaves the frame without cascades, and no other directional light casts in its place.
 _Avoid_: First directional light, main light
 
 **Directional Shadow Map**:

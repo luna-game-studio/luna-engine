@@ -353,13 +353,15 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   camera, and a glTF light, which shines down its node's −Z, needs nothing but the node's
   rotation. A directional light on an entity with no pose shines down the world's −Z.
   `luna_scene::Transform::looking_along` makes the pose that points −Z along a direction.
-- **The sun.** The sun is the brightest directional light that casts a shadow, or the brightest
-  of them all when none casts one, and of two as bright the one with the lower entity id;
-  brightness is the luminance of `color` times `illuminance`, and a light casts a shadow when
-  `cast_shadows` is on and `shadow_strength` is above 0. The list keeps the sun at entry 0, and
-  it is one light everywhere: the cascades are drawn from it, and the sky, the fog and the lens
-  flare follow it. A hidden directional light is not in the list. The choice is made again when
-  a directional light appears, goes or changes, never when another kind of light does.
+- **The sun.** The sun is the brightest directional light, whatever its shadow settings, and of
+  two as bright the one with the lower entity id; brightness is the luminance of `color` times
+  `illuminance`. The list keeps the sun at entry 0, and it is one light everywhere: the sky, the
+  fog and the lens flare follow it, and the cascades are drawn from it while it casts a shadow,
+  which it does when `cast_shadows` is on and `shadow_strength` is above 0. A sun that casts
+  none leaves the frame without cascades: no dimmer directional light casts in its place, so
+  turning a shadow off never moves the sun in the sky. A hidden directional light is not in the
+  list. The choice is made again when a directional light appears, goes or changes, never when
+  another kind of light does. The shadowing spot is the brightest of the spots that cast.
 - **Spot lights.** A spot is a point light times a cone. The light is whole inside `inner_angle`
   and nothing outside `outer_angle`, and between the two it is a smoothstep of the cosine, so an
   `inner_angle` of 0 falls off across the whole cone, which is what a glTF spot that names no
@@ -815,9 +817,11 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   are held only while the sun casts, and new ones enter their first frame undefined; a view into a
   48 x 24 texture holds 128² maps beside the main view's 2048², both follow a smaller
   `shadow_map_size`, and `shadow_cascades` is how many maps a view holds and how many passes it
-  draws; the sky is prefiltered again when another light becomes the sun. CPU: the sun is the
-  brightest directional light that casts, in whatever order the lights arrive, and the lower
-  entity id of two as bright; the shadowing spot is chosen the same way. CPU: the fitted map is finite under an infinite reverse projection,
+  draws; the sky is prefiltered again when another light becomes the sun. Null backend: a bright sun
+  that casts none stays the sun, the sky is not made again when a dimmer light that casts
+  comes, and no cascade is drawn or held. CPU: the sun is the brightest directional light
+  whether or not it casts, in whatever order the lights arrive, and the lower entity id of two
+  as bright; the shadowing spot is the brightest spot that casts. CPU: the fitted map is finite under an infinite reverse projection,
   contains both balls of the test scene, and puts the far one deeper along the sun than the near one.
   GPU (three backends with `--features vulkan`): a near ball darkens 225 pixels of the one behind it, never brightens a pixel,
   leaves the sky alone, and — with nothing to cast onto — changes no pixel of the same ball alone
