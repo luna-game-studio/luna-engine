@@ -81,6 +81,7 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
     assert_eq!(s["texture_uploads"], 1);
     assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
     assert_eq!(s["texture_evicted"], 0);
+    assert_eq!(s["texture_pinned"], 1, "{s}");
 
     // Idle time passes, but the material still names it: it is pinned.
     settle(&mut app);
@@ -96,10 +97,14 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
         .base_color_tex = None;
     app.update();
     settle(&mut app);
-    assert_eq!(stats(&mut app)["texture_evicted"], 0);
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 0, "{s}");
+    assert_eq!(s["texture_pinned"], 0, "{s}");
     settle(&mut app);
     let s = stats(&mut app);
     assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["texture_evicted_idle"], 1, "{s}");
+    assert_eq!(s["texture_evicted_budget"], 0, "{s}");
     assert_eq!(s["texture_bytes"], 0);
 
     // Naming it again uploads it again from its blob.
@@ -317,6 +322,8 @@ fn the_budget_evicts_the_least_recently_used_unpinned_textures() {
     let s = stats(&mut app);
     // Four 256 x 256 chains are 1,398,096 bytes; one eviction brings them under 1 MiB.
     assert_eq!(s["texture_evicted"], 1, "{s}");
+    assert_eq!(s["texture_evicted_budget"], 1, "{s}");
+    assert_eq!(s["texture_pinned"], 2, "{s}");
     assert!(s["texture_bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
     assert_eq!(s["texture_over_budget"], false, "{s}");
     assert_eq!(s["textures"], 3, "{s}");

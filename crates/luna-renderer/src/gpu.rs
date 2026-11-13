@@ -2912,13 +2912,19 @@ pub(crate) struct FrameStats {
     /// Geometry pool bytes up to the last mesh in use.
     pub mesh_pool_bytes: u64,
     pub materials: u32,
+    /// Texture indices in use: the material textures resident in the VRAM cache and the
+    /// render targets a material samples.
     pub textures: u32,
-    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, and the
-    /// uploads and evictions since the renderer started.
+    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, how
+    /// many of them a live material pins, and the uploads and evictions since the renderer
+    /// started, with the evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
+    pub texture_pinned: u64,
     pub texture_uploads: u64,
     pub texture_evicted: u64,
+    pub texture_evicted_idle: u64,
+    pub texture_evicted_budget: u64,
     /// Whether the resident textures weigh more than the budget.
     pub texture_over_budget: bool,
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
@@ -3019,7 +3025,6 @@ pub(crate) struct Gpu {
     textures_with_alpha: HashSet<Entity>,
     started: luna_platform::Instant,
     texture_uploads: u64,
-    texture_evicted: u64,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
@@ -3156,7 +3161,6 @@ impl Gpu {
             textures_with_alpha: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
-            texture_evicted: 0,
             material_array: None,
             sampler,
             output: None,
@@ -3677,9 +3681,7 @@ impl Gpu {
                 self.texture_refs.insert(e, r);
             }
         }
-        let evicted = self.textures.sweep(now);
-        self.texture_evicted += evicted.len() as u64;
-        for luna_resource::Evicted { key: e, value, .. } in evicted {
+        for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
             if let Some(texture) = value.texture {
                 self.destroy_texture(value.slot, texture)?;
             }
@@ -4631,6 +4633,8 @@ impl Gpu {
         self.last_ui = ui;
         let slot_passes = slots.passes();
         self.last_slots = slots;
+        let cache = self.textures.stats();
+        let budget = luna_resource::settings(registry).vram_budget_bytes();
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -4669,14 +4673,14 @@ impl Gpu {
             mesh_pool_bytes: self.mesh_pool_bytes(),
             materials: self.material_index.len() as u32,
             textures: self.texture_slots.len(),
-            texture_bytes: self.textures.bytes(),
-            texture_budget_bytes: luna_resource::settings(registry).vram_budget_bytes(),
+            texture_bytes: cache.bytes,
+            texture_budget_bytes: budget,
+            texture_pinned: cache.pinned,
             texture_uploads: self.texture_uploads,
-            texture_evicted: self.texture_evicted,
-            texture_over_budget: {
-                let budget = luna_resource::settings(registry).vram_budget_bytes();
-                budget > 0 && self.textures.bytes() > budget
-            },
+            texture_evicted: cache.evicted,
+            texture_evicted_idle: cache.evicted_idle,
+            texture_evicted_budget: cache.evicted_budget,
+            texture_over_budget: budget > 0 && cache.bytes > budget,
             slot_passes,
             compiled_slot_passes: self.slots.compiled,
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
