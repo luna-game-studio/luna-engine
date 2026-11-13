@@ -512,6 +512,16 @@ fn storage_array(binding: u32, count: u32) -> BindGroupLayoutEntry {
     }
 }
 
+#[test]
+fn a_texture_wider_than_the_device_limit_is_rejected() {
+    let mut device = Device::null();
+    let limit = device.capabilities().limits.max_texture_dimension_2d;
+    let wide = |width| TextureDesc::d2(TextureFormat::Rgba8Unorm, width, 1, TextureUsage::SAMPLED);
+    assert!(device.create_texture(&wide(limit)).is_ok());
+    let over = device.create_texture(&wide(limit + 1));
+    assert!(matches!(over, Err(RhiError::Validation(_))), "{over:?}");
+}
+
 fn bindless_null() -> Device {
     let mut caps = Capabilities::baseline(BackendKind::Null, "null");
     caps.bindless = true;

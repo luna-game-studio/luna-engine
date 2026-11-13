@@ -393,7 +393,7 @@ What a lit surface receives from the rest of the scene rather than from a light:
 _Avoid_: Ambient (it is a colour and a direction now), GI term
 
 **Directional Shadow Map**:
-The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
+The depth a view's visible triangles cast from the first directional light, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Only what the camera sees casts: a caster outside the frame, facing away from the eye or hidden behind another surface casts nothing. The shadow fades out over the last tenth of `shadow_distance` and ends there. Off at `shadow_strength` 0; the debug overlay keeps its own map for its own casters.
 _Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
 
 **Cascade**:

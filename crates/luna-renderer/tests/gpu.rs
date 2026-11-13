@@ -869,6 +869,238 @@ fn a_checker_textured_sphere_shows_both_checker_colors_on_every_path() {
     }
 }
 
+#[test]
+fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        app.add_module(luna_resource::ResourceModule::default())
+            .unwrap();
+        let policy = app.registry.singleton(luna_resource::RESOURCE);
+        app.registry
+            .get_mut::<luna_resource::ResourceSettings>(policy)
+            .unwrap()
+            .idle_ms = 1;
+        // The sphere's checker takes texture index 0; a second texture another material names
+        // stays resident behind it the whole time.
+        let checker_tex = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
+        let kept = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [blue, red]));
+        app.registry.spawn((Material {
+            base_color_tex: Some(kept),
+            ..Material::default()
+        },));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(checker_tex),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        let sphere = {
+            let mut found = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(_, i)| found = i.material);
+            found.unwrap()
+        };
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        let cells = |app: &mut App, what: &str| {
+            app.update();
+            let s = stats(app);
+            let image = frame(app);
+            let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+            println!("{backend:?}, {what}: {b:?} and {r:?}");
+            (b, r, s)
+        };
+        let (b, r, s) = cells(&mut app, "named");
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+        assert_eq!(s["texture_uploads"], 2, "{backend:?}");
+
+        // Nothing names the checker: a sweep lets it go and the one after evicts it.
+        app.registry
+            .get_mut::<Material>(sphere)
+            .unwrap()
+            .base_color_tex = None;
+        for _ in 0..2 {
+            luna_resource::advance_clock(&app.registry, 150);
+            app.update();
+        }
+        let (b, r, s) = cells(&mut app, "evicted");
+        assert_eq!(s["texture_evicted"], 1, "{backend:?}: {s}");
+        assert!(
+            close(b, [255; 4]) && close(r, [255; 4]),
+            "{backend:?}: {b:?} {r:?}"
+        );
+
+        // Named again, it is uploaded into the index it left.
+        app.registry
+            .get_mut::<Material>(sphere)
+            .unwrap()
+            .base_color_tex = Some(checker_tex);
+        let (b, r, s) = cells(&mut app, "named again");
+        assert_eq!(s["texture_uploads"], 3, "{backend:?}: {s}");
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+
+        // Its entity goes while the material still names it.
+        app.registry.despawn(checker_tex);
+        let (b, r, _) = cells(&mut app, "despawned");
+        assert!(
+            close(b, [255; 4]) && close(r, [255; 4]),
+            "{backend:?}: {b:?} {r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_texture_named_in_the_same_frame_as_a_render_target_keeps_its_own_index() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        // The render target is the older entity, so it takes the first texture index and the
+        // checker the second; the target's view only exists once its frame has drawn.
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        app.registry.spawn((Material {
+            base_color_tex: Some(target),
+            ..Material::default()
+        },));
+        let texture = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(texture),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        app.update();
+        stats(&mut app);
+        let image = frame(&mut app);
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+        println!("{backend:?}: {b:?} and {r:?}");
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
+    }
+}
+
+#[test]
+fn frames_draw_after_a_render_target_a_material_samples_is_despawned() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let plain = center(&frame(&mut app));
+        // A second camera renders the sphere into a texture the sphere's own material samples.
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        let camera = app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: Some(target),
+            },
+        ));
+        let mut materials = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &Material)>()
+            .for_each(&mut app.registry, |(e, _)| materials.push(e));
+        app.registry
+            .get_mut::<Material>(materials[0])
+            .unwrap()
+            .base_color_tex = Some(target);
+        app.update();
+        app.update();
+        assert_eq!(stats(&mut app)["views"], 2, "{backend:?}");
+
+        app.registry.despawn(camera);
+        app.registry.despawn(target);
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["views"], 1, "{backend:?}");
+        // The material's own colour again.
+        let c = center(&frame(&mut app));
+        println!("{backend:?}: {plain:?} -> {c:?}");
+        assert_eq!(c, plain, "{backend:?}");
+    }
+}
+
+#[test]
+fn frames_draw_after_a_material_names_a_texture_too_wide_to_upload() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let bindless = stats(&mut app)["bindless"] == json!(true);
+        let plain = center(&frame(&mut app));
+        // White, and wider than any device's textures.
+        const WIDTH: u32 = 65_537;
+        let wide = spawn_texture(&mut app.registry, WIDTH, 1, vec![255; 4 * WIDTH as usize]);
+        let mut materials = vec![];
+        app.registry
+            .query::<(luna_ecs::Entity, &Material)>()
+            .for_each(&mut app.registry, |(e, _)| materials.push(e));
+        app.registry
+            .get_mut::<Material>(materials[0])
+            .unwrap()
+            .base_color_tex = Some(wide);
+        app.update();
+        let failed = app.invoke("render.stats", json!({})).unwrap()["error"].clone();
+        println!("{backend:?}, bindless {bindless}: {failed}");
+        if bindless {
+            // Its own GPU texture cannot be made: that frame fails and says why.
+            let logged = std::mem::take(&mut *ERRORS.lock().unwrap());
+            assert!(failed.as_str().unwrap().contains("exceeds"), "{backend:?}");
+            assert_eq!(logged.len(), 1, "{backend:?}: {logged:?}");
+        } else {
+            // The portable path scales every texture into a layer of its array.
+            assert_eq!(failed, json!(null), "{backend:?}");
+        }
+
+        // The frames after it draw, and the texture that failed holds no index.
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["textures"], if bindless { 0 } else { 1 }, "{backend:?}");
+        assert_eq!(center(&frame(&mut app)), plain, "{backend:?}");
+    }
+}
+
 /// The image with back-face culling (normal cones of clusters, triangle winding) against the one
 /// without, for a lit scene of `instance`s of a dense sphere.
 fn with_and_without_backface_culling(
@@ -1584,6 +1816,11 @@ fn a_half_transparent_debug_quad_blends_with_the_sky_in_srgb_encoded_values() {
 /// strand of 8 segments from y = -2 to 2 through the view's center at depth `z`, 0.3 m wide,
 /// read from `GpuBuffer` entities.
 fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
+    Some(frame(&mut strand_scene(backend, z)?))
+}
+
+/// The lit sphere with a vertical ribbon of strands `z` in front of its middle, or none.
+fn strand_scene(backend: Backend, z: Option<f32>) -> Option<App> {
     let material = Material {
         base_color: [0.9, 0.2, 0.2, 1.0],
         roughness: 0.6,
@@ -1621,7 +1858,52 @@ fn sphere_with_strand(backend: Backend, z: Option<f32>) -> Option<Image> {
         app.update();
         assert_eq!(stats(&mut app)["strand_segments"], 8);
     }
-    Some(frame(&mut app))
+    Some(app)
+}
+
+#[test]
+fn a_spot_light_lights_a_strand_only_inside_its_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A spot a metre in front of the ribbon, in range of it. Aimed at the ribbon it lights it;
+        // aimed off to one side the ribbon is outside the cone and reads as it does with no spot.
+        let build = |direction: Option<[f32; 3]>| -> Option<[u8; 4]> {
+            let mut app = strand_scene(backend, Some(1.5))?;
+            if let Some(direction) = direction {
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 2.5]),
+                    SpotLight {
+                        color: [1.0, 1.0, 1.0],
+                        intensity: 40.0,
+                        range: 12.0,
+                        direction,
+                        outer_angle: 0.35,
+                    },
+                ));
+            }
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(none), Some(away), Some(at)) = (
+            build(None),
+            build(Some([1.0, 0.0, 0.0])),
+            build(Some([0.0, 0.0, -1.0])),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: strand with no spot {none:?}, spot aimed away {away:?}, at it {at:?}"
+        );
+        assert!(
+            luminance(at) > luminance(none) + 30,
+            "{backend:?}: a spot aimed at the strand lights it, {at:?} against {none:?}"
+        );
+        assert_eq!(
+            away, none,
+            "{backend:?}: a spot aimed away leaves the strand as it was"
+        );
+    }
 }
 
 #[test]
@@ -3505,10 +3787,11 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
 fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The balls sit near five meters out and the range is five, whose splits fall at 0.625, 1.25
-        // and 2.5, so both are wholly inside the last cascade: the shadow can only come out of that
-        // map, drawn with its own transform. With another cascade's transform reaching it, nothing
-        // lands where it should.
+        // The far ball sits five to seven meters out and the range is eight, whose splits fall at
+        // 1, 2 and 4 and whose fade starts at 7.2, so the side of it the eye sees is wholly inside
+        // the last cascade at full strength: the shadow on it can only come out of that map, drawn
+        // with its own transform. With another cascade's transform reaching it, nothing lands
+        // where it should.
         let build = |strength: f32| -> Option<App> {
             let app = new_app(backend, SIZE)?;
             let material = Material {
@@ -3534,7 +3817,7 @@ fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
             ));
             set_fx(&mut app, |fx| {
                 fx.shadow_strength = strength;
-                fx.shadow_distance = 5.0;
+                fx.shadow_distance = 8.0;
             });
             app.update();
             app.update();
@@ -3554,6 +3837,91 @@ fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
         assert!(
             darkened > 100,
             "{backend:?}: the far cascade carries the shadow past the split, {darkened} pixels"
+        );
+    }
+}
+
+#[test]
+fn shadows_fade_out_over_the_last_tenth_of_their_distance_and_end_there() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The pair of the test above: the near ball's shadow covers the far one, whose nearest
+        // point is 5.1 m from the eye. A range of eight shadows that point in full; one of 5.4
+        // has it half-way through the last tenth, where the shadow is fading out; one of five
+        // ends short of the whole far ball, and nothing past it is shadowed, though the last
+        // cascade's map reaches further than the range it was fitted to.
+        let build = |strength: f32, distance: f32| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.85, 0.85, 0.85, 1.0],
+                roughness: 0.7,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::from_translation([-1.1, 0.0, -0.6]),
+                3.0,
+                [0.8, 0.0, -1.0],
+            );
+            let mut first = None;
+            app.registry
+                .query::<&MeshInstance>()
+                .for_each(&mut app.registry, |m| first = Some(*m));
+            app.registry.spawn((
+                Transform::from_translation([1.1, 0.0, -3.0]),
+                first.unwrap(),
+            ));
+            set_fx(&mut app, |fx| {
+                fx.shadow_strength = strength;
+                fx.shadow_distance = distance;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(off), Some(full), Some(fading), Some(ended)) = (
+            build(0.0, 8.0),
+            build(1.0, 8.0),
+            build(1.0, 5.4),
+            build(1.0, 5.0),
+        ) else {
+            continue;
+        };
+        let eye = Vec3::new(0.0, 0.0, 3.0);
+        let ball = Vec3::new(1.1, 0.0, -3.0);
+        let nearest = ball + (eye - ball).normalize();
+        let (x, y) = pixel_from(eye, glam::Quat::IDENTITY, nearest);
+        let at = |image: &Image| luminance(image.pixel(x, y));
+        let past = (0..SIZE)
+            .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+            .filter(|&(x, y)| luminance(ended.pixel(x, y)) + 25 < luminance(off.pixel(x, y)))
+            .count();
+        println!(
+            "{backend:?}: the far ball's nearest point reads {} lit, {} shadowed in full, {} \
+             half-way through the fade; {past} pixels shadowed past a range of five",
+            at(&off),
+            at(&full),
+            at(&fading),
+        );
+        assert!(
+            at(&full) + 100 < at(&off),
+            "{backend:?}: inside the range the point is shadowed, {} against {}",
+            at(&full),
+            at(&off)
+        );
+        assert!(
+            at(&full) + 40 < at(&fading) && at(&fading) + 40 < at(&off),
+            "{backend:?}: in the last tenth the shadow is part of the way out, {} between {} \
+             and {}",
+            at(&fading),
+            at(&full),
+            at(&off)
+        );
+        assert_eq!(
+            past, 0,
+            "{backend:?}: nothing past the range is shadowed, {past} pixels"
         );
     }
 }
@@ -3877,9 +4245,10 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
             brighter, 0,
             "{backend:?}: a shadow only ever darkens, {brighter} brighter"
         );
-        // With nothing to cast onto, the same ball is not shadowed by itself.
-        assert!(
-            acne < 40,
+        // With nothing to cast onto, the same ball is not shadowed by itself, up to where its
+        // surface turns away from the light.
+        assert_eq!(
+            acne, 0,
             "{backend:?}: a lone ball casts no shadow on itself, {acne} pixels changed"
         );
         // The sky is behind every caster, so no shadow reaches it; and a shadowed pixel keeps the
@@ -3898,6 +4267,128 @@ fn a_near_mesh_casts_a_shadow_on_a_far_one() {
         assert!(
             darkest > 0,
             "{backend:?}: a shadow leaves the surface's ambient light, not a hole"
+        );
+    }
+}
+
+/// A cube two meters across with flat faces: the sphere's own grid, pushed back out onto the cube
+/// it was projected from.
+fn box_mesh() -> VgMesh {
+    const AXES: [[f32; 3]; 6] = [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ];
+    let mut source = builder::cube_sphere(2);
+    let per_face = source.positions.len() / 6;
+    let corners = source.positions.iter_mut().zip(&mut source.normals);
+    for (i, (p, n)) in corners.enumerate() {
+        let longest = p.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+        *p = p.map(|c| c / longest);
+        *n = AXES[i / per_face];
+    }
+    builder::build(&source)
+}
+
+/// A slab 3 cm thick and 60 cm square lying on a floor, seen from 40 cm straight above the edge at
+/// x = 0.3, with whatever light `light` spawns and the shadows at `strength`; every other setting
+/// is as the renderer starts. A light travelling along (1, -0.6, 0) puts the slab's shadow on a
+/// strip of floor 5 cm wide past that edge: six pixels wide, down the middle of the frame.
+fn thin_slab(backend: Backend, strength: f32, light: impl FnOnce(&mut App)) -> Option<Image> {
+    let mut app = new_app(backend, SIZE)?;
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    app.registry.spawn((
+        Transform {
+            translation: [0.325, 0.4, 0.0],
+            // Looking straight down, with +X to the right of the frame.
+            rotation: [-half, 0.0, 0.0, half],
+            scale: [1.0; 3],
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    for (translation, scale) in [
+        ([0.0, -0.5, 0.0], [10.0, 0.5, 10.0]),
+        ([0.0, 0.015, 0.0], [0.3, 0.015, 0.3]),
+    ] {
+        app.registry.spawn((
+            Transform {
+                translation,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale,
+            },
+            MeshInstance { mesh, material },
+        ));
+    }
+    light(&mut app);
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = strength;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// Pixels the shadows darken in the thin slab's frame: in the columns its shadow can fall on, and
+/// anywhere else.
+fn thin_slab_shadow(without: &Image, with: &Image) -> (usize, usize) {
+    let strip = SIZE / 2 - 4..SIZE / 2 + 4;
+    let (mut inside, mut outside) = (0, 0);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            if luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)) {
+                match strip.contains(&x) {
+                    true => inside += 1,
+                    false => outside += 1,
+                }
+            }
+        }
+    }
+    (inside, outside)
+}
+
+#[test]
+fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |strength: f32| {
+            thin_slab(backend, strength, |app| {
+                app.registry.spawn((DirectionalLight {
+                    direction: [1.0, -0.6, 0.0],
+                    color: [1.0; 3],
+                    illuminance: 3.0,
+                },));
+            })
+        };
+        let (Some(without), Some(with)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (shadow, stray) = thin_slab_shadow(&without, &with);
+        println!(
+            "{backend:?}: {shadow} pixels of floor beside the slab in its shadow, {stray} darkened \
+             anywhere else"
+        );
+        assert!(
+            shadow > 100,
+            "{backend:?}: a slab 3 cm thick shadows the floor beside it, {shadow} pixels"
+        );
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: the floor and the slab's top do not shadow themselves"
         );
     }
 }
@@ -6726,6 +7217,61 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
 }
 
 #[test]
+fn a_second_directional_light_lights_a_transparent_surface() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A see-through ball under two directional lights: the scene's own, which gives off
+        // nothing here, and a red one beside it. No ambient, so any red the ball gains when the
+        // second one is turned on is that light on the glass.
+        let build = |second: f32| -> Option<[u8; 4]> {
+            let glass = Material {
+                base_color: [0.2, 0.2, 0.2, 0.6],
+                roughness: 0.9,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                new_app(backend, SIZE)?,
+                sphere_mesh(),
+                glass,
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            let mut suns = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &DirectionalLight)>()
+                .for_each(&mut app.registry, |(e, _)| suns.push(e));
+            for e in suns {
+                app.registry
+                    .get_mut::<DirectionalLight>(e)
+                    .unwrap()
+                    .illuminance = 0.0;
+            }
+            app.registry.spawn((DirectionalLight {
+                direction: [0.0, 0.0, -1.0],
+                color: [1.0, 0.1, 0.1],
+                illuminance: second,
+            },));
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.sky_ambient = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(off), Some(on)) = (build(0.0), build(3.0)) else {
+            continue;
+        };
+        println!("{backend:?}: the glass with the second light off {off:?}, on {on:?}");
+        assert!(
+            on[0] > off[0] + 20,
+            "{backend:?}: the second directional light lights the glass red, {on:?} against {off:?}"
+        );
+    }
+}
+
+#[test]
 fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -8623,21 +9169,85 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
             three > one,
             "{backend:?}: more lights reach the ball, {three} against {one}"
         );
-        // The view is a count, so it is shown as written: the sun and one lamp are two lights of
-        // the eight the ramp spans, which is half-way up its red. A tone curve would bend that.
+        // The view is a count, so it is shown as written: the sun and one lamp are two lights
+        // walked and two reaching, the sun and three lamps four of each. A tone curve would bend
+        // that.
         let (Some(mut one), Some(mut three)) = (build(1), build(3)) else {
             continue;
         };
         let (two, four) = (center(&frame(&mut one)), center(&frame(&mut three)));
         println!("{backend:?}: two lights show {two:?}, four show {four:?}");
-        assert!(
-            two[0].abs_diff(188) <= 1 && two[1] == 0 && two[2] == 0,
-            "{backend:?}: two lights are a quarter of the ramp, {two:?}"
+        assert_eq!(
+            (lights_shown(two[0]), lights_shown(two[1]), two[2]),
+            (2, 2, 0),
+            "{backend:?}: two lights walked and two reaching, {two:?}"
         );
         assert_eq!(
-            [four[0], four[1], four[2]],
-            [255, 0, 0],
-            "{backend:?}: four lights are half of the ramp"
+            (lights_shown(four[0]), lights_shown(four[1]), four[2]),
+            (4, 4, 0),
+            "{backend:?}: four lights walked and four reaching, {four:?}"
+        );
+    }
+}
+
+/// The count one channel of the light complexity view shows: the view writes a count out of 32,
+/// and the frame is sRGB-encoded.
+fn lights_shown(channel: u8) -> u32 {
+    let c = f32::from(channel) / 255.0;
+    let linear = match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    };
+    (linear * 32.0).round() as u32
+}
+
+#[test]
+fn the_light_complexity_view_tells_the_lights_a_pixel_walks_from_the_ones_that_reach_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A sun and a spot whose cone points off to one side of the ball. The middle of the ball
+        // is in the spot's range, so its loop walks both lights, and only the sun reaches it: red
+        // is what the pixel pays for and green is what it is shaded by.
+        let Some(app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, -1.0],
+        );
+        let e = app
+            .registry
+            .spawn((Transform::from_translation([0.0, 0.0, 2.5]),));
+        app.registry.insert(
+            e,
+            (SpotLight {
+                color: [1.0, 0.85, 0.6],
+                intensity: 40.0,
+                range: 12.0,
+                direction: [1.0, 0.0, 0.0],
+                outer_angle: 0.35,
+            },),
+        );
+        set(&mut app, |s| {
+            s.debug_view = DebugView::LightComplexity as u32;
+        });
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let shown = center(&frame(&mut app));
+        println!("{backend:?}: a sun and a spot turned away show {shown:?}");
+        assert_eq!(
+            (lights_shown(shown[0]), lights_shown(shown[1]), shown[2]),
+            (2, 1, 0),
+            "{backend:?}: two lights walked and one reaching, {shown:?}"
         );
     }
 }
@@ -9309,6 +9919,7 @@ fn a_cutoff_below_every_alpha_draws_the_surface_whole_whatever_its_image_holds()
 /// when `lamp`.
 struct SpotScene {
     direction: [f32; 3],
+    outer_angle: f32,
     intensity: f32,
     blocker: bool,
     sun: bool,
@@ -9362,7 +9973,7 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
             intensity: scene.intensity,
             range: 20.0,
             direction: scene.direction,
-            outer_angle: 0.5,
+            outer_angle: scene.outer_angle,
         },),
     );
     if scene.lamp {
@@ -9398,9 +10009,10 @@ fn darkened(without: &Image, with: &Image) -> usize {
 
 /// What turning the shadows on does to a spot-lit ball: nothing with no blocker, and with one a
 /// patch around the middle of the frame, where the line from the spot through the blocker lands.
-fn check_spot_shadow(backend: Backend, direction: [f32; 3], sun: bool) {
+fn check_spot_shadow(backend: Backend, direction: [f32; 3], outer_angle: f32, sun: bool) {
     let scene = |blocker| SpotScene {
         direction,
+        outer_angle,
         intensity: 80.0,
         blocker,
         sun,
@@ -9438,7 +10050,7 @@ fn check_spot_shadow(backend: Backend, direction: [f32; 3], sun: bool) {
 fn a_spot_light_casts_a_shadow() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        check_spot_shadow(backend, [-2.0, 0.0, -1.0], true);
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], 0.5, true);
     }
 }
 
@@ -9446,7 +10058,7 @@ fn a_spot_light_casts_a_shadow() {
 fn a_spot_light_casts_a_shadow_in_a_scene_with_no_sun() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        check_spot_shadow(backend, [-2.0, 0.0, -1.0], false);
+        check_spot_shadow(backend, [-2.0, 0.0, -1.0], 0.5, false);
     }
 }
 
@@ -9456,7 +10068,60 @@ fn a_spot_light_shadows_a_surface_away_from_the_middle_of_its_cone() {
     for backend in backends() {
         // Aimed above the ball, so the blocker and the surface behind it sit well off the cone's
         // axis: the lookup has to land where the map was drawn, perspective and all.
-        check_spot_shadow(backend, [-2.0, 0.7, -1.0], true);
+        check_spot_shadow(backend, [-2.0, 0.7, -1.0], 0.5, true);
+    }
+}
+
+#[test]
+fn a_spot_light_as_wide_as_a_half_space_casts_a_shadow() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The widest cone there is: a quarter turn either side of its axis.
+        check_spot_shadow(
+            backend,
+            [-2.0, 0.0, -1.0],
+            std::f32::consts::FRAC_PI_2,
+            true,
+        );
+    }
+}
+
+#[test]
+fn a_thin_slab_near_a_spot_light_of_long_range_casts_its_shadow_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Two meters from the slab's edge and aimed at it, with a range of forty: what a texel of
+        // its map covers at the slab is a twentieth of what it covers at the end of the range.
+        let build = |strength: f32| {
+            thin_slab(backend, strength, |app| {
+                app.registry.spawn((
+                    Transform::from_translation([-1.39, 1.03, 0.0]),
+                    SpotLight {
+                        color: [1.0; 3],
+                        intensity: 40.0,
+                        range: 40.0,
+                        direction: [1.0, -0.6, 0.0],
+                        outer_angle: 0.35,
+                    },
+                ));
+            })
+        };
+        let (Some(without), Some(with)) = (build(0.0), build(1.0)) else {
+            continue;
+        };
+        let (shadow, stray) = thin_slab_shadow(&without, &with);
+        println!(
+            "{backend:?}: {shadow} pixels of floor beside the slab in the spot's shadow, {stray} \
+             darkened anywhere else"
+        );
+        assert!(
+            shadow > 100,
+            "{backend:?}: a slab 3 cm thick shadows the floor beside it, {shadow} pixels"
+        );
+        assert_eq!(
+            stray, 0,
+            "{backend:?}: the floor and the slab's top do not shadow themselves"
+        );
     }
 }
 
@@ -9468,6 +10133,7 @@ fn a_spot_lights_shadow_does_not_darken_a_point_light() {
         // in the frame casts a shadow from that: the spot's map must not touch it.
         let scene = SpotScene {
             direction: [-2.0, 0.0, -1.0],
+            outer_angle: 0.5,
             intensity: 0.0,
             blocker: true,
             sun: false,
@@ -9498,6 +10164,7 @@ fn a_blocker_that_has_just_come_into_view_already_casts_its_spot_shadow() {
     for backend in backends() {
         let scene = SpotScene {
             direction: [-2.0, 0.0, -1.0],
+            outer_angle: 0.5,
             intensity: 80.0,
             blocker: true,
             sun: false,
@@ -9974,7 +10641,6 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
                 stats["light_grid_writes"].as_u64().unwrap(),
             ));
         }
-        let grid = !first["bindless"].as_bool().unwrap();
         println!(
             "{backend:?}: {} cascade passes and {} grid writes, then {later:?}",
             first["shadow_passes"], first["light_grid_writes"]
@@ -9983,11 +10649,10 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
             first["shadow_passes"].as_u64().unwrap() > 0,
             "{backend:?}: the first frame has to draw the cascades"
         );
-        // Only the path whose lighting pass walks the grid ever builds one.
         assert_eq!(
             first["light_grid_writes"].as_u64().unwrap(),
-            u64::from(grid),
-            "{backend:?}: the first frame builds the grid where it is read"
+            1,
+            "{backend:?}: the first frame builds the grid"
         );
         assert_eq!(
             later,
@@ -10100,17 +10765,83 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
         // into 8 depth slices.
         let lights = stats["lights"].as_u64().unwrap();
         assert_eq!(flat, lights * 16 * 16 * 8, "{backend:?}");
-        if stats["bindless"].as_bool().unwrap() {
-            // That path's lighting pass has no grid to walk, and its numbers must not claim one.
-            assert_eq!(
-                held, flat,
-                "{backend:?}: a path that walks every light reports walking every light"
-            );
-            continue;
-        }
         assert!(
             held * 4 < flat,
             "{backend:?}: the grid should cost far less than walking every light, {held} against {flat}"
+        );
+    }
+}
+
+#[test]
+fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of_them() {
+    // Twenty small lights strung across the frame, one around the eye that reaches the ball, and
+    // the sun. The second scene adds seventeen lights that give off nothing and cover everything,
+    // one more than a cluster lists, so every pixel of it walks every light: the image a grid has
+    // to reproduce while walking far fewer.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |every_light: bool, view: DebugView| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 1.0],
+                    roughness: 0.5,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let small = (0..20).map(|i| ([-4.0 + 8.0 * (i as f32) / 19.0, 0.0, 1.0], 8.0, 0.6));
+            let around = [([0.3, 0.2, 3.5], 6.0, 4.0)];
+            let dark = (0..17).map(|_| ([0.0, 0.0, 1.0], 0.0, 4000.0));
+            let lights = small.chain(around).chain(dark.filter(|_| every_light));
+            for (at, intensity, range) in lights {
+                let light = app.registry.spawn((Transform::from_translation(at),));
+                app.registry.insert(
+                    light,
+                    (PointLight {
+                        color: [1.0, 0.9, 0.8],
+                        intensity,
+                        range,
+                    },),
+                );
+            }
+            set(&mut app, |s| s.debug_view = view as u32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(lit), Some(lit_by_all), Some(walked), Some(walked_all)) = (
+            build(false, DebugView::Lit),
+            build(true, DebugView::Lit),
+            build(false, DebugView::LightComplexity),
+            build(true, DebugView::LightComplexity),
+        ) else {
+            continue;
+        };
+        let few = lights_shown(center(&walked)[0]);
+        let all = lights_shown(center(&walked_all)[0]);
+        let changed = differing(&lit, &lit_by_all);
+        println!(
+            "{backend:?}: of 22 lights the middle pixel walks {few}; of 39 with every cluster \
+             full it walks {all} or more; {changed} pixels differ between the two lit frames"
+        );
+        assert!(
+            few < 22,
+            "{backend:?}: the middle pixel walks {few} of 22 lights"
+        );
+        // The view stops counting at 32.
+        assert_eq!(
+            all, 32,
+            "{backend:?}: a pixel whose cluster is too full walks every light"
+        );
+        assert_eq!(
+            changed, 0,
+            "{backend:?}: walking the near lights only changed {changed} pixels"
         );
     }
 }

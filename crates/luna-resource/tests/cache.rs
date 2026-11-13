@@ -325,35 +325,6 @@ fn evicting_one_of_two_entries_leaves_the_pins_of_the_other() {
 }
 
 #[test]
-fn a_sweep_that_is_told_to_keep_an_entry_passes_over_it_for_the_next_one() {
-    let mut c = cache(25, 0);
-    let kept = c.insert(1, "a".into(), 10, 0);
-    let _b = c.insert(2, "b".into(), 10, 10);
-    let _c3 = c.insert(3, "c".into(), 10, 20);
-    // 30 bytes over a 25-byte budget: key 1 was used least recently, but it is kept.
-    let evicted = c.sweep_where(30, |r, _| r == kept);
-    assert_eq!(evicted.len(), 1);
-    assert_eq!(evicted[0].key, 2);
-    assert_eq!(evicted[0].reason, EvictReason::Budget);
-    assert_eq!(
-        c.get(kept),
-        Some(&"a".to_string()),
-        "kept through the sweep"
-    );
-}
-
-#[test]
-fn a_sweep_that_keeps_everything_evicts_nothing_and_leaves_the_stats_alone() {
-    let mut c = cache(0, 500);
-    let a = c.insert(1, "a".into(), 10, 0);
-    let evicted = c.sweep_where(10_000, |_, _| true);
-    assert!(evicted.is_empty());
-    assert_eq!(c.len(), 1);
-    assert_eq!(c.stats().evicted, 0, "nothing counted as evicted");
-    assert_eq!(c.get(a), Some(&"a".to_string()));
-}
-
-#[test]
 fn a_sweep_when_due_runs_once_half_the_idle_time_has_passed() {
     let mut c = cache(0, 1_000);
     let _ = c.insert(1, "a".into(), 10, 0);
@@ -375,6 +346,33 @@ fn a_sweep_when_due_is_a_second_apart_when_idle_eviction_is_off() {
 }
 
 #[test]
+fn a_cache_over_its_budget_sweeps_at_once_while_a_sweep_could_free_something() {
+    let mut c = cache(10, 0);
+    let _ = c.insert(1, "a".into(), 6, 0);
+    assert!(c.sweep_when_due(0).is_some(), "the first call sweeps");
+    assert!(!c.sweep_due(1), "under budget: a second apart");
+    let b = c.insert(2, "b".into(), 6, 1);
+    let evicted = c.sweep_when_due(1).expect("over budget by an insert");
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].key, 1);
+    assert!(!c.sweep_due(2), "under budget again");
+
+    // Pinned entries alone hold it over budget: a sweep would free nothing, so it waits.
+    c.acquire(b, 2);
+    let d = c.insert(3, "c".into(), 6, 2);
+    c.acquire(d, 2);
+    assert!(!c.sweep_due(3));
+    // One of them is released, or the budget shrinks under an unpinned entry: at once.
+    c.release(d, 3);
+    assert!(c.sweep_due(3));
+    assert_eq!(c.sweep(3).len(), 1);
+    c.release(b, 4);
+    assert!(!c.sweep_due(4), "6 bytes under a budget of 10");
+    c.set_policy(5, 0);
+    assert!(c.sweep_due(4));
+}
+
+#[test]
 fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
     let mut c = cache(0, 1_000);
     let _ = c.insert(1, "a".into(), 10, 0);
@@ -382,22 +380,13 @@ fn a_sweep_counts_as_the_last_one_so_the_interval_restarts_from_it() {
     c.sweep(0);
     assert!(!c.sweep_due(499), "the sweep just happened");
     assert!(c.sweep_due(500));
-
-    let keep_all = |_: ResourceRef, _: &u32| true;
-    c.sweep_where(500, keep_all);
-    assert!(!c.sweep_due(999), "a filtered sweep counts too");
-    assert!(c.sweep_due(1_000));
 }
 
 #[test]
-fn a_sweep_is_due_when_the_clock_reads_earlier_than_the_last_sweep() {
+fn a_clock_reading_earlier_than_the_last_sweep_waits_for_the_interval_from_that_sweep() {
     let mut c = cache(0, 1_000);
-    c.sweep(1_000_000);
-    assert!(
-        c.sweep_due(10),
-        "a time before the last sweep is another clock, not a short wait"
-    );
-    c.sweep(10);
-    assert!(!c.sweep_due(20));
-    assert!(c.sweep_due(510));
+    c.sweep(1_000);
+    assert!(!c.sweep_due(10));
+    assert!(!c.sweep_due(1_499));
+    assert!(c.sweep_due(1_500));
 }

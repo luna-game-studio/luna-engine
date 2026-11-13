@@ -52,6 +52,8 @@ const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
 pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
+/// The renderer's entries of the RAM cache: a texture's flattened mip chain, by texture entity.
+const MIP_CHAINS: &str = "luna-renderer.mip_chains";
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -88,7 +90,8 @@ struct ViewGpu {
     ambient: [f32; 4],
     /// The first spot light's shadow map, seen from that light.
     spot_shadow_from_world: [f32; 16],
-    /// Its strength (0 turns it off), its reach in metres, its texel in metres, extra bias.
+    /// Its strength (0 turns it off), its reach in metres, how wide one texel is for each metre
+    /// of distance from the light, extra bias.
     spot_shadow: [f32; 4],
     /// Which light that map was drawn for, so no other light is blocked by it, then how many
     /// decals and how many probes the frame has.
@@ -655,27 +658,14 @@ impl ViewState {
     }
 
     /// Brings this view's light grid up to date with `lights` seen through `clip_from_world`, and
-    /// with it the numbers `render.stats` reports. `read` is whether the lighting pass walks the
-    /// grid at all: a path that walks every light has nothing built or written for it.
+    /// with it the numbers `render.stats` reports.
     fn light_grid(
         &mut self,
         device: &mut Device,
         lights: &[LightGpu],
         clip_from_world: Mat4,
-        read: bool,
     ) -> Result<()> {
         self.light_grid_writes = 0;
-        if !read {
-            // Every pixel walks every light, and the numbers say so.
-            let n = lights.len() as u32;
-            self.light_entries = (
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_TILES * LIGHT_TILES,
-                LIGHT_CLUSTERS * n.min(1),
-            );
-            return Ok(());
-        }
         // Built and written only when the lights or the projection moved: a still frame reuses the
         // grid. Every number the assignment reads goes into the key -- the whole projection, not
         // just where the eye stands, because turning the camera moves every tile's rectangle.
@@ -830,7 +820,7 @@ impl ViewState {
         // Which lights reach each tile of this view, from this view's own projection: the grid is
         // per view because a light's screen extent depends on the camera looking at it. Without
         // the jitter, which moves no light to another tile and would rebuild the grid every frame.
-        self.light_grid(device, lights, unjittered, common.light_grid)?;
+        self.light_grid(device, lights, unjittered)?;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
@@ -1163,15 +1153,13 @@ struct ViewCommon {
     sun_light: Option<(Vec3, Vec3)>,
     /// The sky's colour, for those same passes.
     ambient: Vec3,
-    /// The first spot light's shadow map: its projection, one texel in metres at the far end of its
-    /// range, that range, and which light it is.
+    /// The first spot light's shadow map: its projection, how wide one texel is for each metre of
+    /// distance from the light, its range, and which light it is.
     spot: Option<(Mat4, f32, f32, u32)>,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
     probes: u32,
-    /// Whether the lighting pass walks the light grid, which only the portable path does.
-    light_grid: bool,
 }
 
 /// Where a view's tonemapped image goes.
@@ -2581,13 +2569,21 @@ fn scene_shadow_view(
     crate::debug_draw::sphere_shadow_view(sun, eye + forward * along, radius)
 }
 
+/// Half the field of view a spot light's shadow map is drawn with: its cone's outer angle, and
+/// never more than eighty degrees. A texel's width grows with the tangent of this angle, without
+/// bound towards a quarter turn, so a wider cone casts its shadows inside those eighty degrees and
+/// none in the rim outside them.
+fn spot_shadow_half_angle(light: &LightGpu) -> f32 {
+    let half = light.cone[3].clamp(-1.0, 1.0).acos();
+    half.clamp(0.005, 80f32.to_radians())
+}
+
 /// The projection a spot light's shadow map draws with: its cone is the field of view, so what the
-/// light reaches is exactly what the map covers.
+/// light reaches is what the map covers, up to the widest view a map is drawn with.
 fn spot_shadow_matrix(light: &LightGpu) -> Mat4 {
     let dir = Vec3::new(light.cone[0], light.cone[1], light.cone[2]).normalize_or(Vec3::NEG_Z);
     let eye = Vec3::new(light.position[0], light.position[1], light.position[2]);
-    let half = light.cone[3].clamp(-1.0, 1.0).acos();
-    let fov = (2.0 * half).clamp(0.01, std::f32::consts::PI - 0.01);
+    let fov = 2.0 * spot_shadow_half_angle(light);
     let hint = match dir.y.abs() > 0.99 {
         true => Vec3::Z,
         false => Vec3::Y,
@@ -2648,8 +2644,8 @@ const SPOT_SHADOW_PASS_NAME_CULL: &str = "spot_shadow_2";
 /// is the unit clustered lighting works in: the shader walks the lights assigned to its own tile
 /// instead of every light in the frame.
 pub(crate) const LIGHT_TILES: u32 = 16;
-/// Depth slices each tile is cut into. A light far behind a surface in the same tile is still
-/// visited without them, which is half of what Flax's clusters save.
+/// Depth slices each tile is cut into. Without them a light far behind a surface in the same tile
+/// is still visited.
 pub(crate) const LIGHT_SLICES: u32 = 8;
 /// The most lights one cluster may hold. A cluster with more falls back to walking every light,
 /// which is what a frame did before there was a grid, rather than dropping one.
@@ -2682,9 +2678,10 @@ struct LightGrid {
 impl LightGrid {
     /// Worked out here rather than on the GPU: the assignment is a projection and a rectangle per
     /// light, and doing it on the CPU keeps it unit-testable and off the second compute pass.
-    /// Over-assignment is free -- the per-pixel range and cone tests still run -- so the only thing
-    /// that would be wrong is a *missing* light, which is why a light that cannot be projected
-    /// lands in every tile.
+    /// Over-assignment costs time and never light -- the per-pixel range and cone tests still run
+    /// -- so the only thing that would be wrong is a *missing* light, which is why a light whose
+    /// box crosses the eye's plane, and so has no rectangle, lands in every tile of the slices it
+    /// reaches.
     fn assign(lights: &[LightGpu], clip_from_world: Mat4) -> Self {
         let tiles = LIGHT_CLUSTERS as usize;
         let mut counts = vec![0u32; tiles];
@@ -2725,7 +2722,7 @@ impl LightGrid {
             // can reach: `clip.w` is the distance along the view axis.
             let mut near = f32::INFINITY;
             let mut far = f32::NEG_INFINITY;
-            let mut behind = false;
+            let mut behind = 0;
             for corner in 0..8 {
                 let offset = Vec3::new(
                     if corner & 1 == 0 { -radius } else { radius },
@@ -2733,23 +2730,24 @@ impl LightGrid {
                     if corner & 4 == 0 { -radius } else { radius },
                 );
                 let clip = clip_from_world * (centre + offset).extend(1.0);
+                far = far.max(clip.w);
                 if clip.w <= 1e-3 {
-                    // Straddling the eye: no rectangle describes it, so every tile has it.
-                    behind = true;
-                    break;
+                    behind += 1;
+                    continue;
                 }
                 let ndc = Vec2::new(clip.x / clip.w, clip.y / clip.w);
                 lo = lo.min(ndc);
                 hi = hi.max(ndc);
                 near = near.min(clip.w);
-                far = far.max(clip.w);
             }
-            if behind {
-                for tile in 0..tiles {
-                    push(tile, i);
-                }
-                tile_only += LIGHT_TILES * LIGHT_TILES;
+            // Wholly behind the eye: nothing the view draws is in its range.
+            if behind == 8 {
                 continue;
+            }
+            // Straddling the eye: no rectangle describes it, so every tile has it, from the eye
+            // out to as deep as its range goes.
+            if behind > 0 {
+                (lo, hi, near) = (Vec2::splat(-1.0), Vec2::splat(1.0), 0.0);
             }
             let to_tile = |v: Vec2| {
                 let t = (v * 0.5 + Vec2::splat(0.5)) * LIGHT_TILES as f32;
@@ -3005,7 +3003,7 @@ pub(crate) struct FrameStats {
     /// Clusters holding at least one light, so the pairs divide into what a pixel walks.
     pub light_occupied: u32,
     /// Light grids built and written this frame: none in a frame whose lights and camera stood
-    /// still, and none at all on a path that walks every light.
+    /// still.
     pub light_grid_writes: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
@@ -3029,13 +3027,19 @@ pub(crate) struct FrameStats {
     /// Geometry pool bytes up to the last mesh in use.
     pub mesh_pool_bytes: u64,
     pub materials: u32,
+    /// Texture indices in use: the material textures resident in the VRAM cache and the
+    /// render targets a material samples.
     pub textures: u32,
-    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, and the
-    /// uploads and evictions since the renderer started.
+    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, how
+    /// many of them a live material pins, and the uploads and evictions since the renderer
+    /// started, with the evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
+    pub texture_pinned: u64,
     pub texture_uploads: u64,
     pub texture_evicted: u64,
+    pub texture_evicted_idle: u64,
+    pub texture_evicted_budget: u64,
     /// Whether the resident textures weigh more than the budget.
     pub texture_over_budget: bool,
     /// Render-slot passes the frame recorded, and pass shaders it compiled.
@@ -3132,15 +3136,10 @@ pub(crate) struct Gpu {
     /// Material textures resident in the VRAM cache and the references live materials pin.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
-    /// Textures a material has named at least once: only these the policy evicts.
-    known_material_textures: HashSet<Entity>,
     /// Textures whose texels include transparency, so a material naming one is see-through.
     textures_with_alpha: HashSet<Entity>,
     started: luna_platform::Instant,
     texture_uploads: u64,
-    texture_evicted: u64,
-    /// Bindless: the texture at each texture index; a freed index keeps its texture until reused.
-    material_textures: Vec<Option<(TextureHandle, TextureViewHandle)>>,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// Linear, repeating, mipmapped: how material textures are sampled.
@@ -3274,12 +3273,9 @@ impl Gpu {
             texture_logs: ChangeFeed::default(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
-            known_material_textures: HashSet::new(),
             textures_with_alpha: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
-            texture_evicted: 0,
-            material_textures: vec![],
             material_array: None,
             sampler,
             output: None,
@@ -3327,15 +3323,13 @@ impl Gpu {
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
-        let mut textures_changed = self.sync_textures(registry)?;
-        textures_changed |= self.sync_materials(registry, textures_changed)?;
-        // Evicting a texture changes the texture indices material rows hold, so materials are
-        // written again, and the portable path rebuilds its array.
-        if self.sweep_textures(registry)? {
-            self.sync_materials(registry, true)?;
-            textures_changed = true;
-        }
-        if textures_changed && !self.bindless() {
+        let rows_stale = self.sync_textures(registry)?;
+        let uploaded = self.sync_materials(registry, rows_stale)?;
+        // No live material names a texture the sweep evicts, so no row changes.
+        self.sweep_textures(registry)?;
+        // The portable array is built again when a texture got an index. A texture that left
+        // (evicted, despawned) leaves a layer no row points at.
+        if !self.bindless() && (uploaded || self.material_array.is_none()) {
             let blob = registry.register_blob(PIXELS_BLOB);
             self.rebuild_material_array(registry, blob)?;
         }
@@ -3542,10 +3536,10 @@ impl Gpu {
             .sum()
     }
 
-    /// Gives each `Texture` entity with valid texels a texture index and uploads them into the
-    /// resource cache: bindless, each into its own mipmapped texture at its index of the material
-    /// array; portable, the array texture is rebuilt by [`Gpu::sync_assets`] from the texels.
-    /// Changed or removed textures are freed first. Returns whether anything changed.
+    /// Frees the textures whose `Texture`, texels or `GpuTexture` changed or are gone. A texture
+    /// gets its index, and its texels their upload, when the row of a material that names it is
+    /// written: an image no material names holds nothing here. Returns whether material rows
+    /// have to be looked at again.
     fn sync_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let (texture, blob) = (
             registry.register::<Texture>(),
@@ -3574,49 +3568,41 @@ impl Gpu {
                 all
             }
         };
-        let mut any = !self.bindless() && self.material_array.is_none();
+        let mut any = false;
         let ram = luna_resource::ram(registry);
         for e in changed {
             // The texels changed, or are gone: a cached mip chain of the old ones must not be
             // reused, whether or not the texture is on the GPU now.
             Self::forget_ram(&ram, e);
             if render_target(registry, e) {
-                // Drawn on the GPU: bound or copied into its layer every frame.
-                if self.texture_slots.get(e).is_none() {
-                    self.texture_slots.insert(e);
-                    any = true;
-                }
+                // Drawn on the GPU: one that has an index is bound or copied into its layer
+                // every frame, whatever changed about it.
+                any |= self.texture_slots.get(e).is_none();
                 continue;
             }
-            let texels = texels(registry, e, blob);
             let resident = self.texture_slots.get(e).is_some() || self.textures.find(&e).is_some();
             if resident {
                 self.free_texture(e)?;
-                any = true;
             }
-            let Some((width, height, rgba)) = texels else {
-                continue;
-            };
-            self.upload_texture(e, width, height, rgba, &ram)?;
-            any = true;
+            any |= resident || texels(registry, e, blob).is_some();
         }
         Ok(any)
     }
 
-    /// Uploads texture `e` and inserts it into the resource cache, leaving its flattened mip
-    /// chain in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's budget
-    /// and idle time decide how long a later upload can skip making the chain again. The entity
-    /// must have no slot yet, and has none again when the upload fails.
+    /// Uploads texture `e` and inserts it into the resource cache. Bindless, its flattened mip
+    /// chain is left in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's
+    /// budget and idle time decide how long a later upload can skip making the chain again.
+    /// The entity must have no slot yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
+        registry: &Registry,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         let slot = self.texture_slots.insert(e);
-        let uploaded = self.upload_texture_at(slot, e, width, height, rgba, ram);
+        let uploaded = self.upload_texture_at(registry, slot, e, width, height, rgba);
         if uploaded.is_err() {
             // A texture that is not on the GPU holds no index for a material row to point at.
             self.texture_slots.remove(e);
@@ -3626,19 +3612,22 @@ impl Gpu {
 
     fn upload_texture_at(
         &mut self,
+        registry: &Registry,
         slot: u32,
         e: Entity,
         width: u32,
         height: u32,
         rgba: &[u8],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
     ) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let mut flat: Option<Vec<u8>> = None;
-        if let Some(store) = ram {
+        // The portable array scales the texels into its layer and never reads their chain.
+        if self.bindless()
+            && let Some(store) = luna_resource::ram(registry)
+        {
             let mut store = store.lock().unwrap();
-            let key = e.to_bits();
+            let key = (MIP_CHAINS, e.to_bits());
             if let Some(r) = store.find(&key)
                 && let Some(bytes) = store.get(r)
             {
@@ -3656,9 +3645,11 @@ impl Gpu {
                 flat = Some(bytes);
             }
         }
-        let bytes = flat
-            .as_ref()
-            .map_or_else(|| mip_chain_len(width, height) as u64, |b| b.len() as u64);
+        // What the texture holds on the GPU: its own chain, or its layer of the portable array.
+        let bytes = match self.bindless() {
+            true => mip_chain_len(width, height),
+            false => mip_chain_len(LAYER_SIZE, LAYER_SIZE),
+        } as u64;
         // Whether this image has any transparency at all. Which pass a triangle belongs to is
         // decided from the material row before a texture is ever read, so the only way a texture's
         // alpha can make a surface see-through is for the row to be told about it here, once per
@@ -3685,23 +3676,12 @@ impl Gpu {
             }
             ready_for_sampling(d, &[texture])?;
             let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
-            let i = slot as usize;
-            if self.material_textures.len() <= i {
-                self.material_textures.resize(i + 1, None);
-            }
-            if let Some((old, old_view)) = self.material_textures[i].take() {
-                // Frames in flight may still sample the texture this index held.
-                d.wait_idle()?;
-                d.destroy(old_view)?;
-                d.destroy(old)?;
-            }
             if let Binder::Bindless(bindless) = &self.binder {
                 bindless
                     .lock()
                     .unwrap()
                     .set_material_texture(d, slot, view)?;
             }
-            self.material_textures[i] = Some((texture, view));
             Some((texture, view))
         } else {
             None
@@ -3717,34 +3697,41 @@ impl Gpu {
         self.texture_refs.remove(&e);
         if let Some(r) = self.textures.find(&e)
             && let Some((_, res)) = self.textures.remove(r)
-            && let Some((texture, view)) = res.texture
+            && let Some(texture) = res.texture
         {
-            self.device.wait_idle()?;
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
-            if let Some(t) = self.material_textures.get_mut(res.slot as usize) {
-                *t = None;
-            }
+            self.destroy_texture(res.slot, texture)?;
         }
         self.texture_slots.remove(e);
         Ok(())
     }
 
+    /// Destroys the GPU objects of the material texture at index `slot`, which no frame binds
+    /// from here on.
+    fn destroy_texture(
+        &mut self,
+        slot: u32,
+        (texture, view): (TextureHandle, TextureViewHandle),
+    ) -> Result<()> {
+        if let Binder::Bindless(bindless) = &self.binder {
+            bindless.lock().unwrap().clear_material_texture(slot, view);
+        }
+        // Frames in flight may still sample it.
+        self.device.wait_idle()?;
+        self.device.destroy(view)?;
+        self.device.destroy(texture)
+    }
+
     /// Drops the RAM mip chain of `e` when its texels changed.
     fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
         if let Some(store) = ram {
-            store.lock().unwrap().remove_key(&e.to_bits());
+            store.lock().unwrap().remove_key(&(MIP_CHAINS, e.to_bits()));
         }
     }
 
-    /// Makes the material textures `e` names resident, uploading an evicted texture from its
+    /// Makes `textures`, which a material names, resident: a render target gets its index, any
+    /// other texture not in the cache (never named before, or evicted) is uploaded from its
     /// blob. Returns whether anything was uploaded.
-    fn ensure_textures(
-        &mut self,
-        registry: &mut Registry,
-        textures: &[Entity],
-        ram: &Option<Arc<Mutex<luna_resource::RamCache>>>,
-    ) -> Result<bool> {
+    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<bool> {
         if textures.is_empty() {
             return Ok(false);
         }
@@ -3767,25 +3754,23 @@ impl Gpu {
             if self.texture_slots.get(e).is_some() {
                 self.free_texture(e)?;
             }
-            self.upload_texture(e, width, height, rgba, ram)?;
+            self.upload_texture(registry, e, width, height, rgba)?;
             uploaded = true;
         }
         Ok(uploaded)
     }
 
-    /// Once per idle interval, pins the textures live materials name, releases the rest, and
-    /// evicts unpinned textures by the resource policy. Textures no material ever named (UI
-    /// images and render targets) stay out of the policy. Returns whether a texture was freed,
-    /// which makes material rows and the portable array stale.
-    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<bool> {
+    /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
+    /// and evicts unpinned textures by the resource policy.
+    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<()> {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms();
+        let now = luna_resource::now_ms(registry);
         let policy = luna_resource::settings(registry);
         // Set first: the idle time decides how often the cache is swept.
         self.textures
             .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
         if !self.textures.sweep_due(now) {
-            return Ok(false);
+            return Ok(());
         }
         let used = material_textures(registry);
         let unused: Vec<(Entity, luna_resource::ResourceRef)> = self
@@ -3799,7 +3784,6 @@ impl Gpu {
             self.texture_refs.remove(&e);
         }
         for &e in &used {
-            self.known_material_textures.insert(e);
             if self.texture_refs.contains_key(&e) {
                 continue;
             }
@@ -3809,33 +3793,14 @@ impl Gpu {
                 self.texture_refs.insert(e, r);
             }
         }
-        // A texture that is gone is no material's any more.
-        self.known_material_textures
-            .retain(|e| registry.contains(*e));
-        // Textures that are not a material's are outside the policy while they live: their
-        // consumers (the UI's images, render targets) decide when they go.
-        let named = &self.known_material_textures;
-        let keep = |_: luna_resource::ResourceRef, e: &Entity| !named.contains(e);
-        let evicted = self.textures.sweep_where(now, keep);
-        if evicted.is_empty() {
-            return Ok(false);
-        }
-        self.texture_evicted += evicted.len() as u64;
-        let mut any = false;
-        for luna_resource::Evicted { key: e, value, .. } in evicted {
-            if let Some((texture, view)) = value.texture {
-                self.device.wait_idle()?;
-                self.device.destroy(view)?;
-                self.device.destroy(texture)?;
-                if let Some(t) = self.material_textures.get_mut(value.slot as usize) {
-                    *t = None;
-                }
+        for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
+            if let Some(texture) = value.texture {
+                self.destroy_texture(value.slot, texture)?;
             }
             self.texture_slots.remove(e);
             self.texture_refs.remove(&e);
-            any = true;
         }
-        Ok(any)
+        Ok(())
     }
 
     /// Finds the material texture indices render targets hold this frame and marks their
@@ -3892,12 +3857,8 @@ impl Gpu {
             };
             self.target_copies.insert(slot, copy);
         }
-        if !copies.is_empty() {
-            self.device.wait_idle()?;
-        }
-        for (_, (_, texture, view, _)) in copies {
-            self.device.destroy(view)?;
-            self.device.destroy(texture)?;
+        for (slot, (_, texture, view, _)) in copies {
+            self.destroy_texture(slot, (texture, view))?;
         }
         if !self.bindless() && !self.target_slots.is_empty() && self.layer_copy.is_none() {
             let d = &mut self.device;
@@ -4036,7 +3997,6 @@ impl Gpu {
         // A material names its textures; a texture the policy evicted while no material named it
         // is uploaded again before the row pointing at it is written, so a reference never sees a
         // hole.
-        let ram = luna_resource::ram(registry);
         let mut needed: Vec<Entity> = changed
             .iter()
             .flat_map(|&e| material_textures_of(registry, e))
@@ -4045,8 +4005,7 @@ impl Gpu {
         needed.dedup();
         let mut uploaded = false;
         for e in needed {
-            uploaded |= self.ensure_textures(registry, &[e], &ram)?;
-            self.known_material_textures.insert(e);
+            uploaded |= self.ensure_textures(registry, &[e])?;
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
@@ -4445,8 +4404,7 @@ impl Gpu {
         let spot = lights.iter().enumerate().find(|(_, l)| l.is_spot());
         let spot = spot.map(|(index, l)| {
             let reach = l.color[3].max(0.1);
-            let half = l.cone[3].clamp(-1.0, 1.0).acos();
-            let texel = 2.0 * half.tan() * reach / SPOT_SHADOW_SIZE as f32;
+            let texel = 2.0 * spot_shadow_half_angle(l).tan() / SPOT_SHADOW_SIZE as f32;
             (spot_shadow_matrix(l), texel, reach, index as u32)
         });
         let sun = lights.first().filter(|l| l.is_directional());
@@ -4518,7 +4476,6 @@ impl Gpu {
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
-            light_grid: !self.bindless(),
         };
         let wanted: Vec<_> = self
             .extract
@@ -4788,6 +4745,8 @@ impl Gpu {
         self.last_ui = ui;
         let slot_passes = slots.passes();
         self.last_slots = slots;
+        let cache = self.textures.stats();
+        let budget = luna_resource::settings(registry).vram_budget_bytes();
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
             frame_ms: start.elapsed().as_secs_f32() * 1000.0,
@@ -4826,14 +4785,14 @@ impl Gpu {
             mesh_pool_bytes: self.mesh_pool_bytes(),
             materials: self.material_index.len() as u32,
             textures: self.texture_slots.len(),
-            texture_bytes: self.textures.bytes(),
-            texture_budget_bytes: luna_resource::settings(registry).vram_budget_bytes(),
+            texture_bytes: cache.bytes,
+            texture_budget_bytes: budget,
+            texture_pinned: cache.pinned,
             texture_uploads: self.texture_uploads,
-            texture_evicted: self.texture_evicted,
-            texture_over_budget: {
-                let budget = luna_resource::settings(registry).vram_budget_bytes();
-                budget > 0 && self.textures.bytes() > budget
-            },
+            texture_evicted: cache.evicted,
+            texture_evicted_idle: cache.evicted_idle,
+            texture_evicted_budget: cache.evicted_budget,
+            texture_over_budget: budget > 0 && cache.bytes > budget,
             slot_passes,
             compiled_slot_passes: self.slots.compiled,
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
@@ -5128,7 +5087,6 @@ impl Gpu {
         let hzb_view = state.hzb_views[0];
         let mip_views = &state.hzb_views[1..];
         // The portable resolve binds the material array texture and its sampler.
-        let bindless = self.bindless();
         let material_fetch = match (binder, self.material_array) {
             (Binder::Portable, Some(a)) => Some((a.view, self.sampler)),
             _ => None,
@@ -5986,13 +5944,9 @@ impl Gpu {
                 if scene_shadowed {
                     res.push(tex(ctx, spot_map)?);
                 }
-                // The cluster grid, after everything the variant already declared. Only the
-                // portable variant takes it: a bindless pass shares one pipeline layout and cannot
-                // add a storage binding to it, so its shader walks every light instead.
-                if !bindless {
-                    res.push(BindingResource::whole(ctx.buffer(light_counts)));
-                    res.push(BindingResource::whole(ctx.buffer(light_indices)));
-                }
+                // The cluster grid, after everything the variant already declared.
+                res.push(BindingResource::whole(ctx.buffer(light_counts)));
+                res.push(BindingResource::whole(ctx.buffer(light_indices)));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -7040,18 +6994,41 @@ mod light_grid_tests {
     }
 
     #[test]
-    fn a_sun_and_a_light_around_the_eye_are_in_every_cluster() {
+    fn a_sun_is_in_every_cluster_and_a_light_around_the_eye_in_the_slices_it_reaches() {
         let sun = LightGpu {
             position: [0.0, -1.0, 0.0, 0.0],
             color: [1.0; 4],
             cone: [0.0; 4],
         };
+        // Half a meter behind the eye with a meter's range: it reaches half a meter ahead, which
+        // is the first slice, across the whole screen.
         let around = LightGpu {
             position: [0.0, 0.0, 0.5, 1.0],
             ..lamp()
         };
+        assert_eq!((light_slice(0.5), light_slice(3.0)), (0, 1));
         let grid = LightGrid::assign(&[sun, around], clip());
-        assert!(grid.counts.iter().all(|&n| n == 2), "{:?}", grid.counts);
+        let first = (LIGHT_TILES * LIGHT_TILES) as usize;
+        assert!(
+            grid.counts[..first].iter().all(|&n| n == 2),
+            "the slice it reaches"
+        );
+        assert!(
+            grid.counts[first..].iter().all(|&n| n == 1),
+            "the slices past it"
+        );
+    }
+
+    #[test]
+    fn a_light_wholly_behind_the_eye_is_in_no_cluster() {
+        let behind = LightGpu {
+            position: [0.0, 0.0, 10.0, 1.0],
+            ..lamp()
+        };
+        let grid = LightGrid::assign(&[behind], clip());
+        let listed = grid.counts.iter().filter(|&&n| n != 0).count();
+        assert_eq!(listed, 0, "clusters that list it");
+        assert_eq!(grid.entries(1), (0, LIGHT_CLUSTERS, 0, 0));
     }
 
     #[test]

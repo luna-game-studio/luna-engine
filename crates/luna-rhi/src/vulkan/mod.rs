@@ -1435,6 +1435,7 @@ impl Backend for VulkanBackend {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<TextureHandle> {
+        validate::check_texture(&self.caps, desc)?;
         let (image_type, depth, layers) = match desc.dimension {
             TextureDimension::D2 => (vk::ImageType::TYPE_2D, 1, desc.depth_or_layers),
             TextureDimension::D3 => (vk::ImageType::TYPE_3D, desc.depth_or_layers, 1),

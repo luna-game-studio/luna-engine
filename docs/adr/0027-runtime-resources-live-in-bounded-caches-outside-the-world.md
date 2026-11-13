@@ -15,16 +15,16 @@ We chose this because the renderer kept every derived GPU object until its entit
 
 ## Consequences
 
-- `luna-resource` is a new workspace crate with `ResourceRef`, `ResourceCache` and `CacheStats`, usable by every module; `luna.resource` is a module with policy, a RAM store, a sweep system, a capability and docs.
-- The renderer's material textures gain residency: upload on need, pin while a live material names them, evict on budget or idle, reload from `luna-renderer::pixels`. `render.stats` adds the residency and eviction counters.
-- A texture is freed later than its entity's despawn (after idle) or earlier than the despawn (under budget), so a frame may spend time re-uploading; the budget and idle time are the knobs, and the over-budget counter says when pinned resources exceed the cap.
-- Only textures a material has named are subject to the policy. Textures no material names (UI images, render targets) stay with their entities, because the cache cannot see every consumer; those consumers' own lifetimes still apply.
-- On the portable path (WebGPU without binding arrays) textures share one array texture, so evicting one frees its index but not the array; the byte budget is obeyed in what the cache reports, not in the array's allocation. A later slice can compact the array or bind per texture.
+- `luna-resource` is a workspace crate with `ResourceRef`, `ResourceCache` and `CacheStats`, which any module crate can link; `luna.resource` is a module with policy, a RAM store, a sweep system, a capability and docs. No API table offers the caches to a hot or script module, and the renderer is their one consumer: the VRAM cache is its own, and the references it hands out stay inside it.
+- The renderer's material textures gain residency: upload when a material first names them, pin while a live material names them, evict on budget or idle, reload from `luna-renderer::pixels`. In use means named by a live material, drawn or not. `render.stats` adds the residency and eviction counters.
+- A texture's GPU form is freed at once when its entity is despawned or its texels change, after the idle time once no live material names it, and sooner than that while the cache is over budget. Naming it again uploads it in that frame, so a frame may spend time re-uploading; the budget and idle time are the knobs, and the over-budget counter says when pinned resources exceed the cap.
+- Only textures a material names are uploaded for materials, so every entry of the VRAM cache is subject to the policy. A texture no material names (a UI image) holds nothing there; render targets are never entries.
+- On the portable path (WebGPU without binding arrays) textures share one array texture, so evicting one frees its index but not its layer. The cache counts each texture at the layer it fills (1024 × 1024 with mips, 5,592,404 bytes); the array never shrinks, so the byte budget is obeyed in what the cache reports, not in the array's allocation.
 - Mesh pools, fonts, video frames and physics shapes are not covered yet; their slices reuse the same cache and reference model.
 - Asset payloads do not move; a later map that moves them can reuse `ResourceRef` for the Registry-side handle, which is why the handle is POD and generation-checked now.
 
 ## Status
 
-Amended 2026-11-12. "World" in the title is the ECS container, which the engine names Registry; the file keeps its name so links to it hold.
+Amended 2026-11-13. "World" in the title is the ECS container, which the engine names Registry; the file keeps its name so links to it hold.
 
-Two rules were made exact after the decision. An entry's idle time and its place in the LRU order run from its last use, which includes the release of its last reference, and every cache is stamped and swept on one clock (`luna_resource::now_ms()`). A texture's mip chain in the RAM cache is not pinned by its GPU texture: the chain is kept only as long as the RAM budget and idle time allow, so resident textures cannot hold the RAM cache over its budget.
+Two rules were made exact after the decision. An entry's idle time and its place in the LRU order run from its last use, which includes the release of its last reference, and every cache of a Registry is stamped and swept on one clock (`luna_resource::now_ms(registry)`). A texture's mip chain in the RAM cache is not pinned by its GPU texture: the chain is kept only as long as the RAM budget and idle time allow, so resident textures cannot hold the RAM cache over its budget.

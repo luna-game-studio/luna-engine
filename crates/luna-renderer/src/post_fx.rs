@@ -226,7 +226,9 @@ impl PostFxSettings {
         dof_blur: 0.0,
         shadow_strength: 0.0,
         shadow_distance: 40.0,
-        shadow_bias: 0.05,
+        // The offsets that keep a surface out of its own shadow come from the map's texel, so
+        // nothing is added to them: a constant here hides the shadow of anything thinner than it.
+        shadow_bias: 0.0,
         // Half of the flux the constant it replaces gave a surface, so a horizontal one matches.
         sky_ambient: 0.06,
         ambient_occlusion: 0.0,

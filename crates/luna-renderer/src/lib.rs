@@ -118,7 +118,10 @@ component! {
 }
 
 component! {
-    /// Light arriving from infinitely far along `direction` (the way it travels).
+    /// Light arriving from infinitely far along `direction` (the way it travels), a world
+    /// direction. `color` times `illuminance` is what the light delivers to a surface facing it,
+    /// per unit of area: a white diffuse surface facing it reflects `illuminance` over pi. A glTF
+    /// light's lux are taken as `illuminance` unchanged.
     pub struct DirectionalLight {
         pub direction: [f32; 3],
         #[color(linear)]
@@ -129,6 +132,10 @@ component! {
 
 component! {
     /// Light emitted from the entity's `GlobalTransform` position, fading out at `range`.
+    /// `color` times `intensity` is what the lamp delivers to a surface facing it one meter away;
+    /// at distance `d` it is `intensity` over `d` squared, inside a window
+    /// `(1 - (d / range)^4)^2` that takes it to exactly zero at `range`. A glTF light's candela
+    /// are taken as `intensity` unchanged.
     pub struct PointLight {
         #[color(linear)]
         pub color: [f32; 3],
@@ -141,9 +148,9 @@ component! {
 component! {
     /// The same lamp as a [`PointLight`], but shining only inside a cone: `direction` is the way it
     /// travels in the entity's own axes, so the entity's rotation turns the cone, and
-    /// `outer_angle` is the half-angle of the cone in radians. The edge of the cone is
-    /// softened over the quarter of its cosine range nearest the edge, so it falls off rather than
-    /// cutting.
+    /// `outer_angle` is the half-angle of the cone in radians, at most a quarter turn. The edge
+    /// of the cone is softened over the quarter of its cosine range nearest the edge, so it falls
+    /// off rather than cutting. `intensity` and `range` are a [`PointLight`]'s, inside the cone.
     pub struct SpotLight {
         #[color(linear)]
         pub color: [f32; 3],
@@ -305,10 +312,11 @@ component! {
 
 component! {
     /// A `width` x `height` RGBA8 material texture; its texels are the entity's [`PIXELS_BLOB`]
-    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer builds its
-    /// mips and keeps the GPU texture while a `Material` names it; after the idle time of
-    /// `luna-resource::ResourceSettings` with no material naming it, it is freed and uploaded
-    /// again from the blob the next time one does.
+    /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it
+    /// and builds its mips when a `Material` first names it and keeps the GPU texture while a
+    /// live one does; after the idle time of `luna-resource::ResourceSettings` with no material
+    /// naming it (or sooner over the VRAM budget), it is freed and uploaded again from the blob
+    /// the next time one does.
     pub struct Texture {
         pub width: u32,
         pub height: u32,
@@ -368,8 +376,9 @@ pub enum DebugView {
     /// The fog's own radiance where each surface is, before it is mixed into the colour, so a region
     /// the sun cannot reach reads dimmer than one it can.
     Fog = 10,
-    /// How many lights reach each pixel, as a ramp from black through red and green to white: the
-    /// shading runs one loop over every light, so this is what a pixel pays for.
+    /// Two counts a pixel, each out of 32: red is how many lights its loop walks, which is what
+    /// the pixel pays for, and green how many of them reach it. Red without green is a light walked
+    /// for nothing.
     LightComplexity = 11,
 }
 
@@ -500,6 +509,8 @@ pub enum Backend {
     Vulkan,
     /// No GPU: frames are recorded and validated, nothing is drawn.
     Null,
+    /// As `Null`, reporting binding arrays, so the bindless path is recorded and validated.
+    NullExtended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -590,6 +601,14 @@ async fn create_device(backend: Backend) -> Result<Device, String> {
     let webgpu = async || Device::webgpu().await.map_err(|e| e.to_string());
     match backend {
         Backend::Null => Ok(Device::null()),
+        Backend::NullExtended => {
+            let mut caps = luna_rhi::Capabilities::baseline(BackendKind::Null, "null");
+            caps.bindless = true;
+            caps.limits.max_binding_array_elements = shaders::MATERIAL_SLOTS;
+            caps.limits.max_binding_array_sampler_elements = 1;
+            let null = luna_rhi::NullBackend::with_capabilities(caps);
+            Ok(Device::new(Box::new(null)))
+        }
         Backend::WebGpu => webgpu().await,
         Backend::WebGpuExtended => Device::webgpu_native_extended()
             .await
@@ -828,8 +847,11 @@ impl Renderer {
             "textures": s.textures,
             "texture_bytes": s.texture_bytes,
             "texture_budget_bytes": s.texture_budget_bytes,
+            "texture_pinned": s.texture_pinned,
             "texture_uploads": s.texture_uploads,
             "texture_evicted": s.texture_evicted,
+            "texture_evicted_idle": s.texture_evicted_idle,
+            "texture_evicted_budget": s.texture_evicted_budget,
             "texture_over_budget": s.texture_over_budget,
             "slot_passes": s.slot_passes,
             "compiled_slot_passes": s.compiled_slot_passes,

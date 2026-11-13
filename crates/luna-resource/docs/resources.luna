@@ -18,7 +18,7 @@ details = "Holds the engine's resource policy, `luna-resource::ResourceSettings`
 
 [entry luna-resource::ResourceSettings kind=component]
 summary = "RAM and VRAM budgets and the idle time of the engine's resource caches."
-details = "On the `luna.resource` singleton. `ram_budget_mb` and `vram_budget_mb` bound the bytes the module's RAM cache and the renderer's VRAM cache may hold, 0 for no limit; `idle_ms` is how long an entry nothing references stays before a sweep evicts it, 0 for no idle eviction. Defaults are 256 MiB, 512 MiB and 10 s. The caches evict least recently used unpinned entries while over budget, and pinned entries are never evicted."
+details = "On the `luna.resource` singleton. `ram_budget_mb` and `vram_budget_mb` bound the bytes the module's RAM cache and the renderer's VRAM cache may hold, 0 for no limit; `idle_ms` is how long an entry nothing references stays before a sweep evicts it, 0 for no idle eviction. The VRAM cache holds the renderer's material textures and nothing else: meshes, render targets and UI textures are outside the budget. Defaults are 256 MiB, 512 MiB and 10 s, placeholders no measurement stands behind; without the `luna.resource` module the renderer's cache runs on them and nothing can change them. The caches evict least recently used unpinned entries while over budget, in the frame that finds them so, and pinned entries are never evicted."
 fields = [
     {name = ram_budget_mb, type = u32},
     {name = vram_budget_mb, type = u32},
@@ -35,4 +35,4 @@ code = """
 
 [entry resource.stats kind=capability]
 summary = "The resource policy and the RAM cache's entries, bytes, pins and evictions."
-details = "Read-only. Returns `ram_budget_bytes`, `vram_budget_bytes` and `idle_ms` from `luna-resource::ResourceSettings`, and `ram` with the RAM cache's `entries`, `bytes`, `pinned`, `hits`, `misses`, `inserted`, `evicted`, `evicted_idle`, `evicted_budget` and `evicted_bytes`. The renderer's VRAM counters are in `render.stats`: `texture_bytes`, `texture_uploads`, `texture_evicted` and `texture_over_budget`, since only the renderer can free GPU objects. Never waits for the GPU and never sweeps."
+details = "Read-only. Returns `ram_budget_bytes`, `vram_budget_bytes` and `idle_ms` from `luna-resource::ResourceSettings`, and `ram` with the RAM cache's `entries`, `bytes`, `pinned`, `hits`, `misses`, `inserted`, `evicted`, `evicted_idle`, `evicted_budget` and `evicted_bytes`. The renderer's VRAM counters are in `render.stats`: `texture_bytes`, `texture_pinned`, `texture_uploads`, `texture_evicted` with `texture_evicted_idle` and `texture_evicted_budget`, and `texture_over_budget`, since only the renderer can free GPU objects. Never waits for the GPU and never sweeps."
