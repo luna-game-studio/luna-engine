@@ -3098,7 +3098,7 @@ fn shadow_face(light: &LightGpu, face: usize) -> (Vec3, f32) {
         );
     }
     let mut axis = Vec3::ZERO;
-    axis[face / 2] = if face % 2 == 0 { 1.0 } else { -1.0 };
+    axis[face / 2] = if face.is_multiple_of(2) { 1.0 } else { -1.0 };
     (axis, shaders::POINT_FACE_TAN)
 }
 
