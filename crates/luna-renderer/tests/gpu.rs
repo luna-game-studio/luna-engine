@@ -4962,7 +4962,7 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
     for backend in backends() {
         // A hard edge drawn at a quarter of the target's size and scaled up, so the filter has four
         // times to reconstruct. Measured against the same scene with a bilinear filter -- which is
-        // what this pass did before -- the steepest step across the edge is 84 against 69, so the
+        // what this pass did before -- the steepest step across the edge is 89 against 69, so the
         // assertion sits between the two: a bilinear filter fails it.
         let shoot = || -> Option<Image> {
             let mut app = scene_in(
@@ -5015,7 +5015,7 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
         println!("{backend:?}: the steepest step at quarter size is {steepest}");
         assert!(
             steepest >= 78,
-            "{backend:?}: the scale-up flattens the edge to {steepest}, where a cubic filter keeps it at 84"
+            "{backend:?}: the scale-up flattens the edge to {steepest}, where a cubic filter keeps it at 89"
         );
     }
 }
@@ -7120,6 +7120,84 @@ fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
         assert!(
             after > before,
             "{backend:?}: the scale-up sharpens the edge, {after} against {before}"
+        );
+    }
+}
+
+/// A red ball in the middle of the frame, lit from the front, drawn at `render_scale` of the
+/// target's size and sharpened by `sharpen` as it scales up.
+fn scaled_up_ball(backend: Backend, render_scale: f32, sharpen: f32) -> Option<Image> {
+    let mut app = scene(backend, 4.0, [0.0, 0.0, -1.0])?;
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set(&mut app, |s| {
+        s.render_scale = render_scale;
+        s.sharpen = sharpen;
+    });
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+#[test]
+fn a_frame_scaled_up_stays_where_it_was_drawn() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A level edge through the middle of the frame, drawn at a quarter of the target's size:
+        // it lies between two rows of the small frame, so it belongs between the two middle rows
+        // of the target. A filter centred there leaves those two rows as far above the darker
+        // side as below the brighter one; one that samples half a pixel off puts the edge on a row.
+        let Some(image) = slab_under_the_sky(backend, 0.0, 0, 0.25) else {
+            continue;
+        };
+        let column = |y: u32| luminance(image.pixel(SIZE / 2, y));
+        let (sky, slab) = (column(8), column(SIZE - 8));
+        let (above, below) = (column(SIZE / 2 - 1), column(SIZE / 2));
+        println!(
+            "{backend:?}: the rows either side of the edge read {above} and {below}, between {sky} and {slab}"
+        );
+        assert!(
+            sky > slab + 100,
+            "the slab has to stand out: {slab} under {sky}"
+        );
+        assert!(
+            (above + below).abs_diff(sky + slab) * 8 <= sky - slab,
+            "{backend:?}: the edge moved off the middle, {above} and {below} between {sky} and {slab}"
+        );
+    }
+}
+
+#[test]
+fn the_scale_up_sharpens_a_pixel_that_sits_on_the_middle_of_a_source_texel() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // At a third of the target's size every third pixel's centre is the centre of a source
+        // texel, where the filtered colour is that texel's own: a limit taken from the difference
+        // between the two is zero there, and those pixels are never sharpened.
+        let (Some(plain), Some(crisp)) = (
+            scaled_up_ball(backend, 1.0 / 3.0, 0.0),
+            scaled_up_ball(backend, 1.0 / 3.0, 1.0),
+        ) else {
+            continue;
+        };
+        let centred = |n: u32| n % 3 == 1;
+        let (mut on_centres, mut elsewhere) = (0, 0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                if plain.pixel(x, y) != crisp.pixel(x, y) {
+                    match centred(x) && centred(y) {
+                        true => on_centres += 1,
+                        false => elsewhere += 1,
+                    }
+                }
+            }
+        }
+        println!(
+            "{backend:?}: sharpening moved {on_centres} pixels on texel centres and {elsewhere} others"
+        );
+        assert!(elsewhere > 0, "{backend:?}: nothing was sharpened at all");
+        assert!(
+            on_centres > 0,
+            "{backend:?}: the pixels on texel centres were left unsharpened"
         );
     }
 }

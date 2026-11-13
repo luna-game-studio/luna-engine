@@ -2782,8 +2782,8 @@ const UPSCALE: &str = r#"
 
 // The frame was drawn smaller than the image it goes into. The tonemap reads its sources by pixel
 // index, so it has to write at the frame's own size; this pass is the seam where that size becomes
-// the target's. The four loads make the bilinear filter itself, so the pass needs no sampler and is
-// the same on both paths.
+// the target's. The filter is made of plain loads, so the pass needs no sampler and is the same on
+// both paths.
 fn texel(p: vec2i) -> vec3f {
     let size = vec2i(textureDimensions(src));
     return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
@@ -2806,9 +2806,9 @@ fn cubic(t: f32) -> vec4f {
 @fragment
 fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(src));
-    // The pixel's centre in the source's own texel grid, and where it falls inside the span between
-    // two texels.
-    let f = (frag.xy + vec2f(0.5)) * size / view.output_size.xy - vec2f(0.5);
+    // The pixel's centre, which is what `frag` already is, in the source's own texel grid, and
+    // where it falls inside the span between two texels.
+    let f = frag.xy * size / view.output_size.xy - vec2f(0.5);
     let base = vec2i(floor(f));
     let t = fract(f);
     let wx = cubic(t.x);
@@ -2827,15 +2827,19 @@ fn upscale(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     // a sharpener from ringing, and it is why this is not simply "add the difference".
     let amount = view.output_size.w;
     if amount > 0.0 {
-        let here = texel(vec2i(floor(f + vec2f(0.5))));
-        let lo = min(colour, here);
-        let hi = max(colour, here);
+        // The nearest texel and the cross around it. The contrast is the spread of those five, not
+        // the distance between the filtered colour and the nearest texel: that is zero for a pixel
+        // on a texel's centre, which would then never be sharpened.
+        let near = vec2i(floor(f + vec2f(0.5)));
+        let here = texel(near);
+        let right = texel(near + vec2i(1, 0));
+        let left = texel(near - vec2i(1, 0));
+        let down = texel(near + vec2i(0, 1));
+        let up = texel(near - vec2i(0, 1));
+        let lo = min(here, min(min(left, right), min(up, down)));
+        let hi = max(here, max(max(left, right), max(up, down)));
         let limit = (hi - lo) * 0.25;
-        let correction = colour * 4.0
-            - texel(vec2i(floor(f + vec2f(0.5))) + vec2i(1, 0))
-            - texel(vec2i(floor(f + vec2f(0.5))) - vec2i(1, 0))
-            - texel(vec2i(floor(f + vec2f(0.5))) + vec2i(0, 1))
-            - texel(vec2i(floor(f + vec2f(0.5))) - vec2i(0, 1));
+        let correction = colour * 4.0 - right - left - down - up;
         colour += clamp(correction, -limit, limit) * amount;
     }
     return vec4f(colour, 1.0);
