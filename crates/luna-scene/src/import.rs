@@ -409,7 +409,9 @@ enum Wanted {
 }
 
 /// What planning an import produced: everything either tail needs, and nothing that says which
-/// tail runs. `output` is the imported scene, from the Import Cache or from the importer.
+/// tail runs. `output` is the imported scene, from the Import Cache or from the importer; it
+/// is empty when `current`, which says the Registry already holds this very import of the
+/// asset, so nothing was read or run.
 struct Planned {
     id: u64,
     file: String,
@@ -418,6 +420,7 @@ struct Planned {
     asset: Asset,
     output: Result<Vec<u8>, CapError>,
     from_cache: bool,
+    current: bool,
 }
 
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
@@ -443,12 +446,9 @@ pub(crate) fn import(
         asset,
         output,
         from_cache,
+        current,
     } = planned;
-    // An asset the Registry already holds in this state, with nothing forced, is current.
-    if let Some(e) = existing
-        && !force
-        && registry.get::<Asset>(e) == Some(&asset)
-    {
+    if let (true, Some(e)) = (current, existing) {
         return Ok((e, true));
     }
     let target = existing.unwrap_or_else(|| registry.spawn((AssetId { id },)));
@@ -651,10 +651,18 @@ fn plan_one(
                 state: Asset::READY,
             };
             let existing = find(registry, id).or_else(|| held(registry, id));
-            let cached = (!force).then(|| cache::read(&root, id, key)).flatten();
+            // An asset the Registry already holds in this state, with nothing forced, is
+            // current: neither the cache nor the importer is asked for it.
+            let current = wanted == Wanted::Asset
+                && !force
+                && existing.is_some_and(|e| registry.get::<Asset>(e) == Some(&asset));
+            let cached = (!force && !current)
+                .then(|| cache::read(&root, id, key))
+                .flatten();
             let from_cache = cached.is_some();
             let output = match cached {
                 Some(output) => Ok(output),
+                None if current => Ok(Vec::new()),
                 None => {
                     let fresh = registry.spawn_empty();
                     let input = Import {
@@ -688,6 +696,7 @@ fn plan_one(
                 asset,
                 output,
                 from_cache,
+                current,
             }
         });
     scratch.drop(registry);

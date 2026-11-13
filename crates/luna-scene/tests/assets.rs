@@ -539,6 +539,23 @@ fn a_cache_hit_runs_no_importer_and_gives_the_same_entities() {
 }
 
 #[test]
+fn an_asset_that_is_current_is_not_imported_again_when_its_cache_entry_is_gone() {
+    let root = project("current", &[("a.txt", "hello\nbye")]);
+    let mut app = app(&root);
+    let a = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
+    assert_eq!(runs(&app), 1);
+    std::fs::remove_dir_all(root.join(".luna-cache/imports")).unwrap();
+
+    let out = import(&mut app, "a.txt").unwrap();
+    assert_eq!((entity(&out["asset"]), &out["cached"]), (a, &json!(true)));
+    assert_eq!(runs(&app), 1, "the Registry holds this import already");
+    assert!(
+        !root.join(".luna-cache/imports").exists(),
+        "nothing was imported, so nothing was cached"
+    );
+}
+
+#[test]
 fn changing_the_source_settings_importer_version_or_a_dependency_imports_again_into_the_same_entity()
  {
     let root = project("changes", &[("a.txt", "x\ninclude b.txt"), ("b.txt", "b")]);
