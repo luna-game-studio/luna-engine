@@ -6758,6 +6758,9 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
                 fx.shadow_strength = 0.0;
+                // The indirect light at full strength, whichever source it comes from: at its
+                // default it is a few hundredths of the sun's and the probe would be lost in it.
+                fx.sky_ambient = 1.0;
             });
             app.update();
             app.update();
@@ -6775,15 +6778,16 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
         println!(
             "{backend:?}: ambient reads r{sky_r} b{sky_b} without a probe, r{red_r} b{red_b} inside one"
         );
-        // The probe carries red and nothing else, so red rises and blue does not move: that also
-        // says the probe is replacing the *ambient* rather than being added to the whole frame.
+        // The probe carries red and next to no blue, so red rises and blue falls below what the
+        // sky gave: that also says the probe is replacing the *ambient* rather than being added to
+        // the whole frame.
         assert!(
             red_r > sky_r + 8,
             "{backend:?}: the probe's red does not reach the ambient, {red_r} against {sky_r}"
         );
         assert!(
-            red_b == sky_b,
-            "{backend:?}: the probe tinted more than the ambient, blue {red_b} against {sky_b}"
+            red_b < sky_b,
+            "{backend:?}: the probe is added to the sky's light, blue {red_b} against {sky_b}"
         );
     }
 }
@@ -6852,6 +6856,36 @@ fn a_despawned_probe_stops_lighting_the_surface() {
         assert_eq!(
             none, bare,
             "{backend:?}: with the last probe gone the ball takes the sky's light again"
+        );
+    }
+}
+
+#[test]
+fn a_probe_gives_no_light_when_the_ambient_light_is_turned_off() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // `sky_ambient` is the strength of the indirect light, whichever source it comes from: at 0
+        // a probe adds nothing, as the sky adds nothing.
+        let middle = |sky_ambient: f32, probe: bool| -> Option<[u8; 4]> {
+            let mut app = ball_in_ambient_light(backend, sky_ambient)?;
+            if probe {
+                spawn_probe(&mut app, [1.0, 0.0, 0.0, 1.0]);
+            }
+            Some(middle_after_two_frames(&mut app))
+        };
+        let (Some(dark), Some(off), Some(on)) =
+            (middle(0.0, false), middle(0.0, true), middle(1.0, true))
+        else {
+            continue;
+        };
+        println!("{backend:?}: no ambient {dark:?}, a probe at 0 {off:?}, a probe at 1 {on:?}");
+        assert_eq!(
+            off, dark,
+            "{backend:?}: a probe lights nothing while the ambient light is off"
+        );
+        assert!(
+            on[0].saturating_sub(dark[0]) > 40,
+            "{backend:?}: and lights the ball once it is on, {on:?} against {dark:?}"
         );
     }
 }

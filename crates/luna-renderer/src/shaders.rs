@@ -1871,7 +1871,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
                 let edge = clamp((1.0 - d) / band, 0.0, 1.0);
                 sum += p.color.rgb * edge * edge;
             }
-            ambient = mix(ambient, sum / found.x, found.y);
+            // The probe stands in for the sky, so the strength of the sky's light is its strength.
+            ambient = mix(ambient, post.fog_color.w * sum / found.x, found.y);
         }
     }
     var color = am.rgb * ambient * ssao(position, n, vec2f(gid.xy))
