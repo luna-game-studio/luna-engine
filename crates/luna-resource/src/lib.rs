@@ -11,7 +11,7 @@ pub use cache::{CacheStats, EvictReason, Evicted, ResourceCache, ResourceRef};
 
 mod contract;
 pub use contract::{
-    DEFAULT_IDLE_MS, DEFAULT_RAM_BUDGET_MB, DEFAULT_VRAM_BUDGET_MB, RESOURCE, RamCache,
+    DEFAULT_IDLE_MS, DEFAULT_RAM_BUDGET_MB, DEFAULT_VRAM_BUDGET_MB, RESOURCE, RamCache, RamKey,
     ResourceSettings, advance_clock, now_ms, ram, ram_stats, settings, sweep,
 };
 

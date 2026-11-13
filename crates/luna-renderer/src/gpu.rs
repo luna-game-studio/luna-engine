@@ -52,6 +52,8 @@ const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
 pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
+/// The renderer's entries of the RAM cache: a texture's flattened mip chain, by texture entity.
+const MIP_CHAINS: &str = "luna-renderer.mip_chains";
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -3506,7 +3508,7 @@ impl Gpu {
             && let Some(store) = luna_resource::ram(registry)
         {
             let mut store = store.lock().unwrap();
-            let key = e.to_bits();
+            let key = (MIP_CHAINS, e.to_bits());
             if let Some(r) = store.find(&key)
                 && let Some(bytes) = store.get(r)
             {
@@ -3603,7 +3605,10 @@ impl Gpu {
     /// Drops the RAM mip chain of `e` when its texels changed.
     fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
         if let Some(store) = ram {
-            store.lock().unwrap().remove_key(&e.to_bits());
+            store
+                .lock()
+                .unwrap()
+                .remove_key(&(MIP_CHAINS, e.to_bits()));
         }
     }
 

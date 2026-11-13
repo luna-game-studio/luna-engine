@@ -26,8 +26,12 @@ pub const DEFAULT_VRAM_BUDGET_MB: u32 = 512;
 /// Default idle eviction time in milliseconds (10 s).
 pub const DEFAULT_IDLE_MS: u32 = 10_000;
 
-/// The module's RAM cache: opaque bytes keyed by a number the consumer defines.
-pub type RamCache = ResourceCache<u64, Vec<u8>>;
+/// The key of a RAM cache entry: the consumer's own name for what it stores, and a number
+/// that consumer defines. Two consumers that use the same number hold two entries.
+pub type RamKey = (&'static str, u64);
+
+/// The module's RAM cache: opaque bytes keyed by consumer and number.
+pub type RamCache = ResourceCache<RamKey, Vec<u8>>;
 
 component! {
     /// Budgets and idle time of the engine's resource caches, on the `luna.resource` singleton:

@@ -49,11 +49,25 @@ fn an_app_without_the_module_reads_the_defaults() {
 fn the_module_owns_a_ram_cache_that_stores_and_pins_bytes() {
     let app = app();
     let cache = ram(&app.registry).unwrap();
-    let r = cache.lock().unwrap().insert(7, vec![1, 2, 3, 4], 4, 0);
+    let r = cache.lock().unwrap().insert(("test", 7), vec![1, 2, 3, 4], 4, 0);
     assert_eq!(cache.lock().unwrap().get(r), Some(&vec![1, 2, 3, 4]));
     let cache = ram(&app.registry).unwrap();
     assert_eq!(cache.lock().unwrap().acquire(r, 0), Some(&vec![1, 2, 3, 4]));
     assert_eq!(ram_stats(&app.registry).pinned, 1);
+}
+
+#[test]
+fn two_consumers_that_use_the_same_number_hold_two_entries() {
+    let app = app();
+    let cache = ram(&app.registry).unwrap();
+    let mut cache = cache.lock().unwrap();
+    let chain = cache.insert(("renderer.mip_chains", 7), vec![1], 1, 0);
+    let frame = cache.insert(("video.frames", 7), vec![2, 2], 2, 0);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get(chain), Some(&vec![1]));
+    assert_eq!(cache.get(frame), Some(&vec![2, 2]));
+    cache.remove_key(&("video.frames", 7));
+    assert_eq!(cache.get(chain), Some(&vec![1]), "the other consumer's entry stays");
 }
 
 #[test]
@@ -67,7 +81,7 @@ fn the_sweep_helper_applies_the_policy_before_evicting() {
         .idle_ms = 3_600_000;
     let cache = ram(&app.registry).unwrap();
     let now = now_ms(&app.registry);
-    let r = cache.lock().unwrap().insert(1, vec![0; 10], 10, now);
+    let r = cache.lock().unwrap().insert(("test", 1), vec![0; 10], 10, now);
     assert_eq!(sweep(&app.registry), 0, "used less than an hour ago");
     advance_clock(&app.registry, 3_600_000);
     assert_eq!(sweep(&app.registry), 10);
@@ -76,7 +90,7 @@ fn the_sweep_helper_applies_the_policy_before_evicting() {
 
     // Pinned bytes survive the sweep.
     let now = now_ms(&app.registry);
-    let r = cache.lock().unwrap().insert(2, vec![0; 10], 10, now);
+    let r = cache.lock().unwrap().insert(("test", 2), vec![0; 10], 10, now);
     cache.lock().unwrap().acquire(r, now);
     advance_clock(&app.registry, 3_600_000);
     assert_eq!(sweep(&app.registry), 0);
@@ -108,7 +122,7 @@ fn a_shrunken_budget_is_obeyed_by_the_next_sweep() {
         cache
             .lock()
             .unwrap()
-            .insert(key, Vec::new(), ENTRY, key - 1);
+            .insert(("test", key), Vec::new(), ENTRY, key - 1);
     }
     app.registry
         .get_mut::<ResourceSettings>(singleton)
@@ -125,7 +139,7 @@ fn a_shrunken_budget_is_obeyed_by_the_next_sweep() {
     assert_eq!(ram_stats(&app.registry).evicted_budget, 2);
     let mut cache = cache.lock().unwrap();
     assert_eq!(
-        [1, 2, 3].map(|key| cache.find(&key).is_some()),
+        [1, 2, 3].map(|key| cache.find(&("test", key)).is_some()),
         [false, false, true]
     );
 }
@@ -143,12 +157,12 @@ fn the_periodic_sweep_evicts_once_its_interval_has_passed_on_the_registrys_clock
     app.update();
     let cache = ram(&app.registry).unwrap();
     let now = now_ms(&app.registry);
-    cache.lock().unwrap().insert(1, vec![0; 10], 10, now);
+    cache.lock().unwrap().insert(("test", 1), vec![0; 10], 10, now);
     advance_clock(&app.registry, 3_600_000);
     app.update();
     assert_eq!(ram_stats(&app.registry).evicted_idle, 1);
     // Idle again at once, but the next sweep is half an hour away.
-    cache.lock().unwrap().insert(2, vec![0; 10], 10, 0);
+    cache.lock().unwrap().insert(("test", 2), vec![0; 10], 10, 0);
     app.update();
     assert_eq!(ram_stats(&app.registry).evicted_idle, 1);
     advance_clock(&app.registry, 1_800_000);
@@ -165,7 +179,7 @@ fn resource_stats_reports_the_policy_and_the_ram_cache() {
         .unwrap()
         .ram_budget_mb = 64;
     let cache = ram(&app.registry).unwrap();
-    let r = cache.lock().unwrap().insert(1, vec![0; 12], 12, 0);
+    let r = cache.lock().unwrap().insert(("test", 1), vec![0; 12], 12, 0);
     cache.lock().unwrap().acquire(r, 0);
     sweep(&app.registry);
     let stats = app.invoke("resource.stats", json!({})).unwrap();
@@ -194,7 +208,7 @@ fn the_capability_is_read_only_and_documented() {
 fn unloading_the_module_forgets_the_cache() {
     let mut app = app();
     let cache = ram(&app.registry).unwrap();
-    cache.lock().unwrap().insert(1, vec![0; 4], 4, 0);
+    cache.lock().unwrap().insert(("test", 1), vec![0; 4], 4, 0);
     app.disable_module(RESOURCE).unwrap();
     assert!(ram(&app.registry).is_none());
     assert_eq!(cache.lock().unwrap().bytes(), 0);
