@@ -843,6 +843,14 @@ mod tests {
             !is_current(Some(&planned), &planned, false, Wanted::Scene),
             "a cook wants the scene, which the asset entity does not give"
         );
+        assert!(
+            !is_current(Some(&planned), &planned, true, Wanted::Asset),
+            "a forced import runs again"
+        );
+        assert!(
+            !is_current(None, &planned, false, Wanted::Asset),
+            "the Registry holds no such asset"
+        );
         let other = Asset {
             key: [4, 5, 6, 8],
             ..planned
