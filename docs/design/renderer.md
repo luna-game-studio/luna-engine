@@ -733,7 +733,19 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   many of them as there are cascades, after the raster passes and before `lighting`: the frame's
   visible triangle list, drawn depth-only from the sun into each cascade's own map. All four matrices ride in the view uniform, so no map
   needs a binding of its own: each cascade draws through its own entry point (`shadow_vs`,
-  `shadow_far_vs`, `shadow_c2_vs`, `shadow_c3_vs`) and each pass sets its own pipeline. Swapping a
+  `shadow_far_vs`, `shadow_c2_vs`, `shadow_c3_vs`) and each pass sets its own pipeline. A pass
+  draws the opaque range of the list through a pipeline with no fragment stage and the cutout
+  range through a second one (`shadow_cutout_vs` and its siblings, then `shadow_cutout_fs`) whose
+  fragment stage drops what the raster pass's cutout stage drops, by the same function
+  (`cut_away`, the `CUTOUT` part): the base colour's alpha, the material's times its image's,
+  under the material's cutoff. The two pipelines share one set of bindings, the raster pass's:
+  the geometry, the material table and the material images (the texture array and its sampler on
+  the portable variant, the global arrays on the bindless one). On the portable variant that is
+  eight storage buffers seen by each stage, which is as many as a stage may have. The second draw
+  is recorded only while an instance is drawn with a material whose row carries a cutoff, the
+  test the cull routes by; a frame with no cutout records one draw per pass. A frame that writes a
+  material row redraws the kept cascades, so a changed cutoff or image shows in the next frame.
+  Swapping a
   per-cascade uniform between draws in one command list is not something this renderer can do — a
   resource's contents are fixed once recording starts. Both faces are drawn so the nearest surface
   wins the depth test — culling front faces would store the far side of a closed mesh and shadow
@@ -806,10 +818,8 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   a blended cluster, so it is in no shadow pass ("A cluster's path is settled when it is
   culled"). That is a decision, not a gap: Flax casts a solid shadow where a blended material's
   opacity passes a threshold, which darkens the floor behind a pane as a wall would, and a
-  shadow thinned by the surface's alpha is not built. A cutout casts, and the
-  shadow passes read no material, so it casts the shadow of its whole triangles, cut-out parts
-  included; its triangles are a range of their own in the visible triangle list, which a stage
-  that samples the cutout can draw. One spot casts a shadow, point lights cast
+  shadow thinned by the surface's alpha is not built. A cutout casts the shadow of what is
+  drawn of it ("Passes"). One spot casts a shadow, point lights cast
   none, and a directional light that is not the sun casts none.
 - **Cost and tests.** A frame in which no light casts adds no pass, no texture and keeps the plain
   lighting pipeline. Null backend: four depth passes only while the sun casts (eight with occlusion
@@ -830,7 +840,12 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   whose range is forty, with no other pixel darkened; a spot whose cone is a quarter turn either
   side of its axis casts a blocker's shadow. The same slab as a pane that lets 95 percent
   through darkens no pixel under the sun or under the spot, and the opaque slab stops casting
-  in the frames after its material's alpha is set to 0.05. For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
+  in the frames after its material's alpha is set to 0.05. A square half a meter across, 50 cm
+  over the floor, drawn with a 4 x 4 checker whose light cells are holes at its cutoff, shadows
+  328 to 341 of the 576 pixels the whole square shadows under the sun and 626 to 630 of 1194 under
+  a spot; lowering the cutoff below the holes' alpha makes the next frame's shadow the whole
+  square's, with the camera still. Null backend: each shadow pass records one draw while no
+  instance is drawn with a cutout, two while one is, and one again once its cutoff is 0. For the cascades: the same pair is shadowed with `shadow_distance` 40, 20,
   10 and 6, which put it inside the first, second, third and last cascade in turn, and darkens 225,
   227, 227 and 226 pixels — the same shadow at four densities, each drawn with its own transform. A
   ball past the first three splits and inside the range is shadowed by the last cascade alone, 135
@@ -938,7 +953,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   blended. Its clusters are a range of their own in the visible triangle list, drawn by the
   raster pass's second pipeline, which keeps a fragment whose alpha — the material's times its
   base-colour image's — reaches the cutoff and drops the rest, so what is kept stays in the
-  deferred path with its lighting, occlusion and reflections. Without an image the whole surface is kept or
+  deferred path with its lighting, occlusion and reflections. The shadow passes drop the same
+  fragments, so a cutout casts the shadow of what is drawn of it ("Directional shadows",
+  "Passes"). Without an image the whole surface is kept or
   dropped by the material's own alpha. The row carries the cutoff in 255ths, in the second byte
   of the word whose low byte is the translucency mode. A cutoff below 1/255 is a zero there, so
   the surface is no cutout and drops nothing; the cutoff still keeps an image's alpha from making

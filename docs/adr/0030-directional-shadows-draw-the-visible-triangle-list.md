@@ -46,3 +46,5 @@ Amended 2026-11-12.
 - The shadow passes read no material, so see-through surfaces and the cut-out parts of a cutout cast the shadow of the whole triangle.
 - The maps are no longer transient: a view keeps its cascade maps between frames, redraws them only when geometry or its view block changed, and holds them only while its shadows are on.
 - One spot light casts a shadow from the same visible list, into a map of its own. Point lights cast none.
+
+Amended 2026-11-13: the shadow passes draw the cutout range through a second pipeline that reads the material and drops what is under its cutoff, so a cutout casts the shadow of what is drawn of it. The opaque range keeps the pipeline with no fragment stage.

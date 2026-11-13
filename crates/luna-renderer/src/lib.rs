@@ -257,8 +257,8 @@ component! {
     /// Parameters of a surface. It is opaque unless the alpha of `base_color` is below 1 or its
     /// base-colour [`Texture`] holds a texel that is not opaque: then it is see-through and
     /// blended, or a cutout when `alpha_cutoff` is above 0. A blended surface casts no shadow,
-    /// whatever its alpha; a cutout casts the shadow of its whole triangles, cut-out parts
-    /// included. Texture fields name [`Texture`]
+    /// whatever its alpha; a cutout casts the shadow of what is drawn of it, its cut-out parts
+    /// letting the light through. Texture fields name [`Texture`]
     /// entities, or [`GpuTexture`] render targets with `SAMPLED` usage (what offscreen UI roots
     /// draw into, sampled as drawn this frame), sampled with the mesh's texture coordinates;
     /// none, or an entity that is no texture, counts as none. A render target's alpha is never
