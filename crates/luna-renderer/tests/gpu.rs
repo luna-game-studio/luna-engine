@@ -5536,6 +5536,70 @@ fn indirect_light_follows_the_prefiltered_sky() {
 }
 
 #[test]
+fn indirect_light_changes_smoothly_across_a_ball() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball with the sun straight behind it, so the side the camera sees has only the sky's
+        // indirect light, under an atmosphere, so the sky is bright towards the sun and dim away
+        // from it. The normals along the middle row turn from one side through the camera to the
+        // other, so the light they take changes all the way across -- and it has to change a little
+        // at every pixel, not all at once where the normal passes from one side of a cube to the
+        // next.
+        let Some(app) = new_app(backend, WALL_SIZE) else {
+            continue;
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                roughness: 0.9,
+                ..Material::default()
+            },
+            Transform::IDENTITY,
+            4.0,
+            [0.0, 0.0, 1.0],
+        );
+        set(&mut app, |s| s.atmosphere = true);
+        set_fx(&mut app, |fx| {
+            fx.sky_ambient = 1.0;
+            // The glow around the sun, so the half of the sky behind the ball is much the brighter.
+            fx.sky_sun = 3.0;
+            fx.bloom_intensity = 0.0;
+            fx.shadow_strength = 0.0;
+        });
+        app.update();
+        app.update();
+        let frame = frame(&mut app);
+        // The ball is 32 pixels in radius here, and the normal passes from the side of a cube that
+        // faces the camera to the ones beside it 27 pixels from the middle: the walk covers both
+        // places and stops short of the silhouette.
+        let row = WALL_SIZE / 2;
+        let walk: Vec<u32> = (WALL_SIZE / 2 - 29..WALL_SIZE / 2 + 29)
+            .map(|x| luminance(frame.pixel(x, row)))
+            .collect();
+        let range = walk.iter().max().unwrap() - walk.iter().min().unwrap();
+        let (step, at) = walk
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| (w[0].abs_diff(w[1]), i))
+            .max()
+            .unwrap();
+        println!(
+            "{backend:?}: the row spans {range}, its largest step is {step} at {at}: {walk:?}"
+        );
+        assert!(
+            range >= 24,
+            "{backend:?}: the light has to change across the ball to say anything, {range}"
+        );
+        assert!(
+            step * 4 <= range,
+            "{backend:?}: the light across the ball steps by {step} of a range of {range}"
+        );
+    }
+}
+
+#[test]
 fn the_prefiltered_sky_is_sharper_at_mip_zero_than_at_its_last_mip() {
     let _gpu = one_at_a_time();
     for backend in backends() {

@@ -1613,8 +1613,8 @@ fn face_direction(index: u32, uv: vec2f) -> vec3f {
     }
 }
 
-// The sky over a cone: `spread` 0 is the direction alone, and 1 averages a hemisphere, which is the
-// irradiance the coarsest mip carries.
+// The sky over a cone: `spread` 0 is the direction alone, and 1 is the whole hemisphere around it
+// weighted by the cosine, which is the irradiance over pi the coarsest mip carries.
 fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
     if spread <= 0.0 {
         return sky_colour(direction);
@@ -1625,21 +1625,20 @@ fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
     let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(direction.y) > 0.9);
     let t = normalize(cross(up, direction));
     let b = cross(direction, t);
+    // The sine of the cone's half angle: 1 at the widest, where the cone is the hemisphere.
     let cone = spread * spread;
     var sum = vec3f(0.0);
-    var total = 0.0;
     for (var i = 0u; i < SKY_PREFILTER_TAPS; i++) {
-        // A golden-angle spiral spreads the taps evenly however few there are.
+        // A golden-angle spiral spreads the taps evenly over a disc however few there are, and
+        // lifting the disc onto the sphere above it crowds them towards the normal as the cosine
+        // does. So the plain mean of the taps is the cosine-weighted mean of the sky, and the
+        // widest lobe is irradiance over pi.
         let a = f32(i) * 2.3999632;
         let r = sqrt((f32(i) + 0.5) / f32(SKY_PREFILTER_TAPS)) * cone;
-        let d = normalize(direction + (t * cos(a) + b * sin(a)) * r);
-        // Cosine weighted, so the widest lobe is irradiance over pi and not the plain average of
-        // the hemisphere: a tap near the normal counts for more than one near the horizon.
-        let weight = max(dot(d, direction), 0.0);
-        sum += sky_colour(d) * weight;
-        total += weight;
+        let d = direction * sqrt(max(1.0 - r * r, 0.0)) + (t * cos(a) + b * sin(a)) * r;
+        sum += sky_colour(d);
     }
-    return sum / max(total, 1e-6);
+    return sum / f32(SKY_PREFILTER_TAPS);
 }
 
 @compute @workgroup_size(8, 8)
@@ -1701,7 +1700,7 @@ const GROUND_BOUNCE: f32 = 0.35;
 fn indirect(n: vec3f) -> vec3f {
     let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let ground = post.fog_color.rgb * GROUND_BOUNCE;
-    return post.fog_color.w * mix(ground, sky_radiance(n, 5u), up);
+    return post.fog_color.w * mix(ground, sky_irradiance(n), up);
 }
 
 
@@ -2006,6 +2005,19 @@ fn sky_radiance(n: vec3f, mip: u32) -> vec3f {
     let uv = clamp(st * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)) * dims;
     let texel = vec2i(clamp(uv, vec2f(0.0), dims - vec2f(1.0)));
     return textureLoad(sky_cube, texel, face, mip).rgb;
+}
+
+// The sky's irradiance over pi around a unit normal. The last mip is one texel a face, each the
+// hemisphere around its own axis, and the three the normal leans towards are mixed by the squares
+// of its components, which sum to one. Reading the one texel of the nearest face instead would give
+// a ball six flat tones, with a step where the normal passes from one face to the next.
+fn sky_irradiance(n: vec3f) -> vec3f {
+    let last = SKY_MIPS - 1u;
+    let x = textureLoad(sky_cube, vec2i(0), select(1u, 0u, n.x > 0.0), last).rgb;
+    let y = textureLoad(sky_cube, vec2i(0), select(3u, 2u, n.y > 0.0), last).rgb;
+    let z = textureLoad(sky_cube, vec2i(0), select(5u, 4u, n.z > 0.0), last).rgb;
+    let w = n * n;
+    return x * w.x + y * w.y + z * w.z;
 }
 
 "#;
@@ -3112,7 +3124,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // Reverse-Z with an infinite far plane: at z 0 the point is at infinity, so the matrix
         // product already is the direction and its w is 0 -- dividing by it collapses every ray.
         let h = view.world_from_clip * vec4f(ndc.x, -ndc.y, 0.0, 1.0);
-        color = sky_texel(normalize(h.xyz), select(0u, 5u, ndc.x > 0.0));
+        color = sky_texel(normalize(h.xyz), select(0u, SKY_MIPS - 1u, ndc.x > 0.0));
     }
     // Sharpening: the colour minus a blurred copy of it, added back. Four taps of the cross around
     // the pixel are the blur, which is enough to bring an edge back without ringing around it. The
