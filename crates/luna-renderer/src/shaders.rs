@@ -2446,6 +2446,10 @@ struct Probe {
 const SSR_STEPS: u32 = 24u;
 // How many times the stretch between two steps is halved once the ray has gone behind something.
 const SSR_REFINEMENTS: u32 = 5u;
+// How thick a surface is taken to be, in meters: the depth buffer holds its front and nothing of
+// what is behind it, so a ray that goes behind it by less than this has met it.
+// shortcut: one thickness for every surface, a setting when a scene's scale needs another.
+const SSR_THICKNESS: f32 = 0.25;
 
 // A cheap integer hash: the pixel and the frame number seed this sample's direction, so successive
 // frames explore different parts of the lobe and their average is the reflection.
@@ -2495,9 +2499,7 @@ fn screen_uv(p: vec3f) -> vec2f {
 // Where a point of the ray stands against what the depth buffer holds at its place on screen.
 struct Against {
     uv: vec2f,
-    // The depth buffer's surface there, in the world.
-    surface: vec3f,
-    // How far past that surface the point is along the eye's own ray through it, in meters:
+    // How far past the surface there the point is along the eye's own ray through it, in meters:
     // negative in front of it.
     behind: f32,
     // 0 off the screen, 1 the sky, 2 a surface.
@@ -2505,7 +2507,7 @@ struct Against {
 }
 
 fn against(p: vec3f) -> Against {
-    var a = Against(screen_uv(p), vec3f(0.0), 0.0, 0u);
+    var a = Against(screen_uv(p), 0.0, 0u);
     if any(a.uv < vec2f(0.0)) || any(a.uv >= vec2f(1.0)) {
         return a;
     }
@@ -2513,8 +2515,7 @@ fn against(p: vec3f) -> Against {
     a.kind = 1u;
     if z > 0.0 {
         a.kind = 2u;
-        a.surface = world_at(a.uv, z);
-        a.behind = length(p - view.eye.xyz) - length(a.surface - view.eye.xyz);
+        a.behind = length(p - view.eye.xyz) - length(world_at(a.uv, z) - view.eye.xyz);
     }
     return a;
 }
@@ -2623,18 +2624,12 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
                 front = middle;
             }
         }
-        // It crossed that surface if the point behind lies no deeper under the surface's own
-        // plane than the stretch it was narrowed to, give or take a pixel's span there. A point
-        // deeper than that went behind something nearer the eye, which says nothing about what
-        // the ray meets, and the march goes on.
-        let to_surface = at.surface - view.eye.xyz;
-        var facing = normalize(textureLoad(normal_rough, vec2i(at.uv * vec2f(size)), 0).xyz);
-        if dot(facing, to_surface) > 0.0 {
-            facing = -facing;
-        }
-        let under = dot(at.surface - (origin + ray * back), facing);
-        let span = length(to_surface) / view.viewport.z;
-        if under > -span && under < (back - front) + span {
+        // A ray that crossed the surface's front is behind it there by no more than the stretch
+        // it was narrowed to, and one that came in past the surface's edge is behind it by
+        // however far it passes: within the surface's thickness it has met it too. Further
+        // behind than that it went behind something nearer the eye, which says nothing about
+        // what the ray meets, and the march goes on.
+        if at.behind < SSR_THICKNESS + (back - front) {
             hit = fetch_lit(at.uv);
             found = true;
             travelled = back;

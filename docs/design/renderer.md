@@ -564,11 +564,15 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   behind it. The first step that finds the ray behind a surface is narrowed down: the stretch
   since the last step in front is halved five times, which leaves the last point in front and the
   first behind a 32nd of a step apart (1 cm at the default reach of 8 m). The first point behind
-  is a hit when it lies no deeper under the surface's own plane, taken from the G-buffer normal
-  there, than that stretch plus a pixel's span: the hit is then on the surface to within the last
-  halving. A point deeper than that went behind something nearer the eye, which says nothing
-  about what the ray meets, and the march goes on. A step that leaves the screen or passes behind
-  the eye ends the march. A hit reads the lit image at its place, bilinearly.
+  is a hit when it is behind the surface, along the eye's ray through it, by no more than that
+  stretch plus the 25 cm a surface is taken to be thick: a ray that crossed the surface's front
+  is then on it to within the last halving. A point further behind went behind something nearer
+  the eye, which says nothing about what the ray meets, and the march goes on. The depth buffer
+  holds the front of a surface and nothing of what is behind it, so the one thickness is a
+  guess: a ray that passes less than 25 cm behind an object's outline takes the outline's
+  colour, and a ray that enters an object thicker than that from behind its outline misses it.
+  A step that leaves the screen or passes behind the eye ends the march. A hit reads the lit
+  image at its place, bilinearly.
 - **Where the steps start.** While frames average (`reflection_temporal` above 0) each pixel
   starts at its own point of the first step, another one every frame, so what one frame steps
   over another finds. With nothing to average every pixel takes the same steps: a still
@@ -598,18 +602,20 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
   all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
   it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the
-  exposed image — a lone metallic ball's 830 covered pixels all hold sky blue where the march found
+  exposed image — a lone metallic ball's 832 covered pixels all hold sky blue where the march found
   nothing, while a frame with reflections off holds none. Asserting on the buffer rather than the
   image is deliberate: an earlier attempt to read the fallback off the final image kept failing
   because the mirror was already clipped to white there. The temporal resolve is measured through the
   same buffer, on a rough metal floor reflecting a glowing ball, where rays do hit: its
-  frame-to-frame change falls from 56.0 to 5.8 out of 255 with 90% of the history kept, and a
+  frame-to-frame change falls from 51.6 to 5.3 out of 255 with 90% of the history kept, and a
   rough wall whose every ray misses does not change at all, sampled or not. The same scene
-  measures the rest: the first frame with no history carries a grain of 6.1 where one sample a
-  frame carries 23.1; under a camera crossing ten pixels a frame at 480 the averaged grain is 8.0
-  against 20.6 sampled; a ball rolling over a still mirror floor leaves 235 pixels of trail
-  beside an image of 6721. A mirror floor shows the line between the two colours of a wall on
-  row 189 of 256 where its mirror image lies on row 190.2. The null backend shows `ssr_resolve`
+  measures the rest: the first frame with no history carries a grain of 5.7 where one sample a
+  frame carries 21.7; under a camera crossing ten pixels a frame at 480 the averaged grain is 7.6
+  against 19.3 sampled; a ball rolling over a still mirror floor leaves 171 pixels of trail
+  beside an image of 6405; of the 6296 pixels of a still mirror floor that show the ball, none
+  is one whose mirror ray passes the ball by more than a tenth of its radius. A mirror floor
+  shows the line between the two colours of a wall on row 189 of 256 where its mirror image
+  lies on row 190.2. The null backend shows `ssr_resolve`
   exactly between `ssr` and `ssr_add`, and only while `reflection_temporal` is on.
 
 ## Directional shadows

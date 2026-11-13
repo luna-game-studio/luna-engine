@@ -5511,6 +5511,61 @@ fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
 }
 
 #[test]
+fn a_reflection_shows_nothing_of_a_ball_the_mirror_ray_passes_behind() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror floor under a ball. Beside the ball's image, the floor's mirror rays pass
+        // behind the ball as the eye sees it and miss it. The depth buffer says only that they
+        // went behind something, so a ray taken to have met whatever it went behind paints the
+        // ball's edge along its whole way past it.
+        let Some(mut app) = ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| {
+            fx.reflection_temporal = 0.0
+        }) else {
+            continue;
+        };
+        let image = frame(&mut app);
+        // How near the ball's middle the mirror ray of the floor under a pixel passes, with the
+        // eye three meters from the ball and the floor a meter under both. None for a pixel that
+        // shows no floor.
+        let passes = |x: u32, y: u32| -> Option<f32> {
+            let tan = (FOV / 2.0).tan();
+            let to = |i: u32| ((i as f32 + 0.5) / WALL_SIZE as f32 * 2.0 - 1.0) * tan;
+            let d = [to(x), -to(y), -1.0];
+            if d[1] >= 0.0 {
+                return None;
+            }
+            let t = -1.0 / d[1];
+            let from = [d[0] * t, -1.0, 3.0 + d[2] * t];
+            let ray = [d[0], -d[1], d[2]];
+            let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let along = (-dot(from, ray) / dot(ray, ray)).max(0.0);
+            let nearest = [0, 1, 2].map(|i| from[i] + ray[i] * along);
+            Some(dot(nearest, nearest).sqrt())
+        };
+        let (mut shown, mut stray) = (0, 0);
+        for y in 0..WALL_SIZE {
+            for x in 0..WALL_SIZE {
+                let p = image.pixel(x, y);
+                let Some(distance) = passes(x, y) else {
+                    continue;
+                };
+                if p[0] > p[2].saturating_add(40) {
+                    shown += 1;
+                    // The ball's radius is one.
+                    stray += usize::from(distance > 1.1);
+                }
+            }
+        }
+        println!(
+            "{backend:?}: {shown} pixels of the floor show the ball, {stray} of them where the \
+             ray passes it by more than a tenth of its radius"
+        );
+        assert!(shown > 500, "{backend:?}: the floor shows the ball, {shown}");
+        assert_eq!(stray, 0, "{backend:?}: the ball shows where no ray meets it");
+    }
+}
+
+#[test]
 fn a_reflection_keeps_its_history_under_a_camera_moving_any_way() {
     let _gpu = one_at_a_time();
     for backend in backends() {
