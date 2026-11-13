@@ -5,15 +5,15 @@
 //! A [`StrandSet`] entity draws every frame until changed or despawned. Without strand sets the
 //! frame has no strand pass.
 
-use std::collections::HashMap;
-
 use glam::Mat4;
 use luna_ecs::{Entity, component};
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{
+    Access, BufferId, PassBuilder, PassContext, PassKind, RenderGraph, TextureId,
+};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
-use crate::gpu::{GpuBuffer, Variants};
+use crate::gpu::{GpuBuffer, Variants, caster_pipelines, sampled};
 use crate::shaders;
 use crate::slots::Imports;
 
@@ -66,10 +66,14 @@ impl StrandDraw {
     }
 }
 
-/// The strand pass's pipeline (made on the first frame with strands) and its per-draw items.
+/// The strand pass's pipeline (made on the first frame with strands), the pipelines that draw the
+/// strands depth-only into the shadow maps, and the per-draw items.
 pub(crate) struct StrandGpu {
     layout: Layout,
     pipeline: RenderPipelineHandle,
+    /// One per shadow map, over a layout that binds the view, the items, the positions and the
+    /// segments.
+    shadow: (Layout, [RenderPipelineHandle; 5]),
     items: GpuBuffer,
 }
 
@@ -78,8 +82,16 @@ pub(crate) struct StrandGpu {
 pub(crate) struct StrandFrame {
     layout: Layout,
     pipeline: RenderPipelineHandle,
+    shadow: (Layout, [RenderPipelineHandle; 5]),
     items: GpuBuffer,
     draws: Vec<StrandDraw>,
+}
+
+/// A frame's strand buffers in its graph: the items, then each draw's positions and segments.
+#[derive(Clone)]
+pub(crate) struct StrandBuffers {
+    items: BufferId,
+    draws: Vec<(BufferId, BufferId)>,
 }
 
 impl StrandGpu {
@@ -91,12 +103,14 @@ impl StrandGpu {
             read_only: true,
             dynamic_offset: false,
         };
+        const DEPTH: BindingKind = sampled(SampleType::Depth);
+        let stages = ShaderStages::VERTEX | ShaderStages::FRAGMENT;
         let (module, layout, pipeline_layout) = variants.layouts(
             device,
             shaders::strands,
-            ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-            // The view, the lights, the items, the positions and segments, the light grid's two, and
-            // the prefiltered sky.
+            stages,
+            // The view, the items, the positions and segments, the lights, the light grid's two,
+            // the prefiltered sky, the sun's four cascades and the local lights' atlas.
             &[
                 UNIFORM,
                 READ,
@@ -106,6 +120,11 @@ impl StrandGpu {
                 READ,
                 READ,
                 crate::gpu::SKY_KIND,
+                DEPTH,
+                DEPTH,
+                DEPTH,
+                DEPTH,
+                DEPTH,
             ],
         )?;
         let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
@@ -128,9 +147,23 @@ impl StrandGpu {
                 compare: CompareFn::GreaterEqual,
             }),
         })?;
+        let (shadow_module, shadow_layout, shadow_pipeline_layout) = variants.layouts(
+            device,
+            shaders::strands,
+            stages,
+            &[UNIFORM, READ, READ, READ],
+        )?;
+        let shadow = caster_pipelines(
+            device,
+            shadow_pipeline_layout,
+            shadow_module,
+            "strand",
+            Topology::TriangleList,
+        )?;
         Ok(StrandGpu {
             layout,
             pipeline,
+            shadow: (shadow_layout, shadow),
             items: GpuBuffer::new(device, 16, BufferUsage::STORAGE)?,
         })
     }
@@ -147,6 +180,7 @@ impl StrandGpu {
         Ok(StrandFrame {
             layout: self.layout,
             pipeline: self.pipeline,
+            shadow: self.shadow,
             items: self.items,
             draws,
         })
@@ -160,39 +194,17 @@ impl StrandFrame {
         (self.draws.len() as u32, segments)
     }
 
-    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`, lit by the
-    /// prefiltered sky `sky` as every lit surface is and by `lights` through the view's light grid
-    /// (each cluster's run, and the list). One draw per
-    /// strand set, whatever its strand count. Strand buffers come in and leave in the state
-    /// they rest in, imported once per frame through `imports`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_pass(
-        self,
-        g: &mut RenderGraph<'static>,
-        binder: &Binder,
-        view: BufferId,
-        (lights, (runs, list)): (BufferId, (BufferId, BufferId)),
-        hdr: TextureId,
-        depth: TextureId,
-        sky: TextureId,
-        imports: &mut Imports,
-    ) {
-        const VS: ShaderStages = ShaderStages::VERTEX;
-        const FS: ShaderStages = ShaderStages::FRAGMENT;
-        let items = self.items.import(g, "strand_items");
-        let mut imported: HashMap<BufferHandle, BufferId> = HashMap::new();
+    /// The frame's buffers in `g`: its items, and each draw's strand buffers, which come in and
+    /// leave in the state they rest in, imported once per frame through `imports`.
+    pub fn import(&self, g: &mut RenderGraph<'static>, imports: &mut Imports) -> StrandBuffers {
         let mut import = |g: &mut RenderGraph<'static>, name: &'static str, b: StrandBuffer| {
             let desc = BufferDesc {
                 size: b.size,
                 usage: BufferUsage::STORAGE,
             };
-            let id = imports.buffer(g, name, b.handle, desc, b.state);
-            imported.insert(b.handle, id);
-            id
+            imports.buffer(g, name, b.handle, desc, b.state)
         };
-        let buffers: Vec<(BufferId, BufferId)> = self
-            .draws
-            .iter()
+        let draws = (self.draws.iter())
             .map(|d| {
                 (
                     import(g, "strand_positions", d.positions),
@@ -200,6 +212,31 @@ impl StrandFrame {
                 )
             })
             .collect();
+        StrandBuffers {
+            items: self.items.import(g, "strand_items"),
+            draws,
+        }
+    }
+
+    /// Adds the strand pass: into `hdr`, depth tested against and writing `depth`, lit by the
+    /// prefiltered sky `sky` as every lit surface is and by `lights` through the view's light grid
+    /// (each cluster's run, and the list), the sun blocked by the cascades `maps` and the local
+    /// lights by their tiles of `atlas`. One draw per strand set, whatever its strand count.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_pass(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        view: BufferId,
+        (lights, (runs, list)): (BufferId, (BufferId, BufferId)),
+        buffers: &StrandBuffers,
+        hdr: TextureId,
+        depth: TextureId,
+        (sky, maps, atlas): (TextureId, [TextureId; 4], TextureId),
+    ) {
+        const VS: ShaderStages = ShaderStages::VERTEX;
+        const FS: ShaderStages = ShaderStages::FRAGMENT;
+        let items = buffers.items;
         let mut pass = g
             .add_pass("strands", PassKind::Render)
             .buffer(view, Access::Uniform(VS | FS))
@@ -207,17 +244,33 @@ impl StrandFrame {
             .buffer(runs, Access::StorageRead(FS))
             .buffer(list, Access::StorageRead(FS))
             .buffer(items, Access::StorageRead(VS | FS))
-            .texture(sky, Access::Sampled(FS));
-        for &id in imported.values() {
-            pass = pass.buffer(id, Access::StorageRead(VS));
+            .texture(sky, Access::Sampled(FS))
+            .texture(atlas, Access::Sampled(FS));
+        // A map stands in for the cascades past the last, so it may be listed more than once.
+        let mut sampled = vec![];
+        for map in maps {
+            if !sampled.contains(&map) {
+                sampled.push(map);
+                pass = pass.texture(map, Access::Sampled(FS));
+            }
         }
-        let binder = binder.clone();
+        let mut read = vec![];
+        for &(positions, segments) in &buffers.draws {
+            for id in [positions, segments] {
+                if !read.contains(&id) {
+                    read.push(id);
+                    pass = pass.buffer(id, Access::StorageRead(VS));
+                }
+            }
+        }
+        let (binder, layout, pipeline) = (binder.clone(), self.layout, self.pipeline);
+        let (draws, per_draw) = (self.draws.clone(), buffers.draws.clone());
         pass.color_attachment(hdr, LoadOp::Load, StoreOp::Store)
             .depth_attachment(depth, LoadOp::Load, StoreOp::Store, true)
             .record(move |ctx| {
-                ctx.push(Command::SetRenderPipeline(self.pipeline));
-                for (i, (d, (positions, segments))) in self.draws.iter().zip(&buffers).enumerate() {
-                    let ids = [view, lights, items, *positions, *segments, runs, list];
+                ctx.push(Command::SetRenderPipeline(pipeline));
+                for (i, (d, (positions, segments))) in draws.iter().zip(&per_draw).enumerate() {
+                    let ids = [view, items, *positions, *segments, lights, runs, list];
                     let mut res: Vec<_> = ids
                         .iter()
                         .map(|&id| BindingResource::whole(ctx.buffer(id)))
@@ -227,7 +280,14 @@ impl StrandFrame {
                         ViewDimension::D2Array,
                         TextureRange::ALL,
                     )?));
-                    binder.bind(ctx, self.layout, &res)?;
+                    for t in maps.into_iter().chain([atlas]) {
+                        res.push(BindingResource::TextureView(ctx.texture_view(
+                            t,
+                            ViewDimension::D2,
+                            TextureRange::ALL,
+                        )?));
+                    }
+                    binder.bind(ctx, layout, &res)?;
                     ctx.push(Command::Draw {
                         vertex_count: 6 * d.segment_count(),
                         instance_count: 1,
@@ -237,5 +297,51 @@ impl StrandFrame {
                 }
                 Ok(())
             });
+    }
+
+    /// What the strands' shadow draws read, declared on a pass that draws into a shadow map.
+    pub fn declare_shadow<'g>(
+        pass: PassBuilder<'g, 'static>,
+        buffers: &StrandBuffers,
+    ) -> PassBuilder<'g, 'static> {
+        let mut pass = pass.buffer(buffers.items, Access::StorageRead(ShaderStages::VERTEX));
+        let mut read = vec![];
+        for &(positions, segments) in &buffers.draws {
+            for id in [positions, segments] {
+                if !read.contains(&id) {
+                    read.push(id);
+                    pass = pass.buffer(id, Access::StorageRead(ShaderStages::VERTEX));
+                }
+            }
+        }
+        pass
+    }
+
+    /// Draws every strand set depth-only into shadow map `map` (a place of
+    /// `shaders::CASTER_ENTRIES`), its ribbons turned to the light of the view block `view` the
+    /// pass binds.
+    pub fn record_shadow(
+        &self,
+        ctx: &mut PassContext,
+        binder: &Binder,
+        view: BufferId,
+        buffers: &StrandBuffers,
+        map: usize,
+    ) -> Result<()> {
+        ctx.push(Command::SetRenderPipeline(self.shadow.1[map]));
+        for (i, (d, (positions, segments))) in self.draws.iter().zip(&buffers.draws).enumerate() {
+            let res: Vec<_> = [view, buffers.items, *positions, *segments]
+                .iter()
+                .map(|&id| BindingResource::whole(ctx.buffer(id)))
+                .collect();
+            binder.bind(ctx, self.shadow.0, &res)?;
+            ctx.push(Command::Draw {
+                vertex_count: 6 * d.segment_count(),
+                instance_count: 1,
+                first_vertex: 0,
+                first_instance: i as u32,
+            });
+        }
+        Ok(())
     }
 }

@@ -709,6 +709,47 @@ fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
     assert_eq!(stats(&mut app)["strand_draws"], 0);
 }
 
+/// Cascade passes and atlas tile passes the last frame drew.
+fn maps_drawn(app: &mut App) -> (u64, u64) {
+    let stats = app.invoke("render.stats", json!({})).unwrap();
+    let n = |name: &str| stats[name].as_u64().unwrap();
+    (n("shadow_passes"), n("shadow_tile_passes"))
+}
+
+#[test]
+fn strands_redraw_the_shadow_maps_when_they_or_their_data_change_and_none_while_still() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    spot(&mut app, [0.0, 1.0, 1.0]);
+    let set = add_strands(&mut app, 8);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (0, 0), "still");
+    // The positions written from the CPU.
+    let positions = app
+        .registry
+        .get::<StrandSet>(set)
+        .unwrap()
+        .positions
+        .unwrap();
+    let data = app.registry.register_blob(DATA_BLOB);
+    app.registry.set_blob(positions, data, vec![0; 12 * 9]);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "positions written");
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (0, 0), "still again");
+    app.registry.get_mut::<StrandSet>(set).unwrap().width = 0.02;
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "the set changed");
+    app.registry.despawn(set);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "the set went");
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (0, 0));
+}
+
 #[test]
 fn a_gpu_buffer_reads_back_what_it_holds_and_other_entities_do_not() {
     let mut app = scene();
@@ -786,6 +827,49 @@ fn dynamic_meshes_draw_into_the_g_buffer_with_commands_independent_of_their_size
 }
 
 #[test]
+fn a_dynamic_mesh_redraws_the_shadow_maps_where_it_was_or_is_when_written_and_none_while_still() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    spot(&mut app, [0.0, 1.0, 1.0]);
+    let near = dynamic_mesh(&mut app, 1);
+    app.update();
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (0, 0), "still");
+    // Written again by its owner: the cascades and the spot's tile both reach it.
+    let vertices = |x: f32| {
+        [[0.0, 0.0], [1e-4, 0.0], [0.0, 1e-4]].map(|[dx, dy]| DynamicVertex {
+            position: [x + dx, dy, 0.0],
+            normal: [0.0, 0.0, 1.0],
+        })
+    };
+    set_dynamic_mesh(&mut app.registry, near, &vertices(0.0), &[0, 1, 2]);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "written where the maps reach");
+    // A mesh a kilometre to the side is in no map: written, it redraws none.
+    let far = app.registry.spawn((DynamicMesh { material: None },));
+    set_dynamic_mesh(&mut app.registry, far, &vertices(1000.0), &[0, 1, 2]);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (0, 0), "came where no map reaches");
+    // Moved from there into the maps, and back out: both redraw what it left or entered.
+    set_dynamic_mesh(&mut app.registry, far, &vertices(0.5), &[0, 1, 2]);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "moved in");
+    set_dynamic_mesh(&mut app.registry, far, &vertices(1000.0), &[0, 1, 2]);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "moved out");
+    app.registry.despawn(far);
+    app.update();
+    assert_eq!(
+        maps_drawn(&mut app),
+        (0, 0),
+        "went from where no map reaches"
+    );
+    app.registry.despawn(near);
+    app.update();
+    assert_eq!(maps_drawn(&mut app), (4, 1), "went from inside the maps");
+}
+
+#[test]
 fn dynamic_meshes_write_their_own_motion_right_after_the_motion_pass() {
     let mut app = scene();
     post_fx(&mut app).motion_vectors = 1;
@@ -852,61 +936,60 @@ fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
 }
 
 #[test]
-fn debug_triangles_casting_shadows_add_a_shadow_pass_before_lighting() {
-    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+fn overlay_casters_redraw_the_shadow_maps_when_they_change_and_add_no_pass_of_their_own() {
     let mut app = scene();
-    let plain = stats(&mut app)["commands"].as_u64().unwrap();
+    cast_shadows(&mut app, true);
+    app.update();
+    app.update();
+    assert_eq!(maps_drawn(&mut app).0, 0, "still");
     let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
     let mut sets = vec![];
-    // Without shadow casters there is no shadow pass.
+    let mut write = |app: &mut App, d: DebugDraw| {
+        d.write(&mut app.registry, &mut sets);
+        app.update();
+        let passes = live_passes(app);
+        assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+        maps_drawn(app).0
+    };
+    // A triangle that casts nothing redraws nothing.
     let mut d = DebugDraw::default();
     d.triangle(a, b, c, [255; 4], true);
-    d.write(&mut app.registry, &mut sets);
-    app.update();
-    let passes = live_passes(&mut app);
-    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
-    let mut d = DebugDraw::default();
-    d.triangle_casting_shadow(a, b, c, [255; 4], true);
-    d.write(&mut app.registry, &mut sets);
-    app.update();
-    let passes = live_passes(&mut app);
-    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
-    assert_eq!(at("debug_shadow") + 1, at("lighting"), "{passes:?}");
-    // A batch draw casts too; without sets the frame is the plain frame again.
+    assert_eq!(write(&mut app, d), 0);
+    let caster = |x: f32| {
+        let mut d = DebugDraw::default();
+        let at = glam::Vec3::new(x, 0.0, 0.0);
+        d.triangle_casting_shadow(a + at, b + at, c + at, [255; 4], true);
+        d
+    };
+    assert_eq!(write(&mut app, caster(0.0)), 4, "a caster came");
+    assert_eq!(
+        write(&mut app, caster(0.0)),
+        0,
+        "the same caster written again"
+    );
+    assert_eq!(write(&mut app, caster(0.5)), 4, "the caster moved");
+    // A batch draw casts too, and its transform is what moves it.
     let batch = spawn_debug_batch(
         &mut app.registry,
         &[DebugDrawVertex::default(); 3],
         &[0, 1, 2],
     );
-    let mut d = DebugDraw::default();
-    let m = glam::Mat4::IDENTITY;
-    d.draw_batch_casting_shadow(batch, m, [255; 4], DebugCull::None, true, true);
-    d.write(&mut app.registry, &mut sets);
-    app.update();
-    assert!(live_passes(&mut app).contains(&"debug_shadow".to_owned()));
-    DebugDraw::default().write(&mut app.registry, &mut sets);
-    app.update();
-    assert!(!live_passes(&mut app).contains(&"debug_shadow".to_owned()));
-    assert_eq!(stats(&mut app)["commands"].as_u64().unwrap(), plain);
-}
-
-#[test]
-fn shadow_casting_debug_triangles_without_a_directional_light_add_no_shadow_pass() {
-    let mut app = App::new();
-    app.add_module(SceneModule).unwrap();
-    app.add_module(RendererModule::new(config())).unwrap();
-    app.registry.spawn((
-        Transform::from_translation([0.0, 0.0, 3.0]),
-        Camera::default(),
-    ));
-    let (a, b, c) = (glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y);
-    let mut d = DebugDraw::default();
-    d.triangle_casting_shadow(a, b, c, [255; 4], true);
-    draw(&mut app, &d);
-    app.update();
-    let passes = live_passes(&mut app);
-    assert!(passes.contains(&"debug_draw".to_owned()), "{passes:?}");
-    assert!(!passes.contains(&"debug_shadow".to_owned()), "{passes:?}");
+    let drawn = |x: f32| {
+        let mut d = DebugDraw::default();
+        let m = glam::Mat4::from_translation(glam::Vec3::new(x, 0.0, 0.0));
+        d.draw_batch_casting_shadow(batch, m, [255; 4], DebugCull::None, false, true);
+        d
+    };
+    assert_eq!(
+        write(&mut app, drawn(0.0)),
+        4,
+        "a batch draw took the triangle's place"
+    );
+    assert_eq!(write(&mut app, drawn(0.0)), 0);
+    assert_eq!(write(&mut app, drawn(0.5)), 4);
+    // Without sets the casters are gone, once.
+    assert_eq!(write(&mut app, DebugDraw::default()), 4, "the casters went");
+    assert_eq!(write(&mut app, DebugDraw::default()), 0);
 }
 
 #[test]

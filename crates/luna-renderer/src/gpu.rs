@@ -10,7 +10,8 @@ use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
 use luna_render_graph::{
-    Access, BufferId, Name, PassContext, PassKind, RenderGraph, TextureId, TransientPool,
+    Access, BufferId, Name, PassBuilder, PassContext, PassKind, RenderGraph, TextureId,
+    TransientPool,
 };
 use luna_resource::{ResourceCache, ResourceRef};
 use luna_rhi::*;
@@ -19,13 +20,15 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 use crate::assets::{EntitySlots, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
-use crate::dynamic_meshes::{DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, Packed};
+use crate::dynamic_meshes::{
+    DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
+};
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::post_fx::PostFxVolumes;
 use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
-use crate::strands::{StrandBuffer, StrandDraw, StrandFrame, StrandGpu, StrandSet};
+use crate::strands::{StrandBuffer, StrandBuffers, StrandDraw, StrandFrame, StrandGpu, StrandSet};
 use crate::textures::{
     mip_chain, mip_chain_len, mip_count, ready_for_sampling, resize, write_flat_levels,
     write_levels,
@@ -71,8 +74,6 @@ struct ViewGpu {
     counts: [u32; 4],
     budgets: [u32; 4],
     extra: [u32; 4],
-    shadow_from_world: [f32; 16],
-    shadow: [f32; 4],
     scene_shadow_from_world: [f32; 16],
     scene_shadow: [f32; 4],
     scene_shadow_far_from_world: [f32; 16],
@@ -851,9 +852,8 @@ impl ViewState {
         common: &ViewCommon,
         // The resolved block.
         fx: &PostFxSettings,
-        // Whether any instance or mesh reached the GPU this frame. Every position a shadow depends
-        // on travels through the instance buffer, so a frame that wrote none cannot have moved one.
-        geometry_changed: bool,
+        // What moved among the shadow casters this frame.
+        moved: &Moved,
         // The frame's lights, for which tile each reaches.
         lights: &[LightGpu],
         // The side of this view's cascade maps, in texels.
@@ -920,7 +920,6 @@ impl ViewState {
         let mut hzb = self.ensure_hzb(device, width, height)?;
         // A camera cut leaves nothing for the previous depth to predict.
         hzb.valid &= settings.occlusion && camera == self.camera;
-        let shadow = common.shadow.as_ref();
         // The scene's own directional shadow, fitted to what this camera can see: as many cascades
         // as the settings ask for, each twice as long as the one before it, so the nearest is the
         // densest.
@@ -1004,10 +1003,6 @@ impl ViewState {
                 0,
                 settings.fog_shadows as u32,
             ],
-            shadow_from_world: shadow
-                .map_or(Mat4::IDENTITY, |s| s.shadow_from_world)
-                .to_cols_array(),
-            shadow: shadow.map_or([0.0; 4], |s| s.params),
             scene_shadow_from_world: cascade(scene_shadow.as_ref(), 0, |c| c.shadow_from_world)
                 .to_cols_array(),
             scene_shadow_far_from_world: cascade(scene_shadow.as_ref(), 1, |c| c.shadow_from_world)
@@ -1082,8 +1077,9 @@ impl ViewState {
             ],
         };
         // The cascades hold what the sun's own list looked like from the sun. They are still right
-        // when nothing they were drawn from changed: a frame that wrote no geometry and no
-        // material row, whose cascades have the same transforms and lanes (the sun's direction,
+        // when nothing they were drawn from changed: a frame that moved no caster inside the box
+        // they are culled by and wrote no material row, whose cascades have the same transforms
+        // and lanes (the sun's direction,
         // distance, strength, fade and bias are in them), whose maps have the same side and
         // number, and whose casters are cut at the same level of detail. The cascades snap to
         // their texels, so a camera moving inside a texel of the finest one keeps them. Anything
@@ -1105,6 +1101,8 @@ impl ViewState {
             ..ViewGpu::zeroed()
         };
         let drawn_from = (drawn_from, shadow_map_size, cascade_count);
+        let geometry_changed = (scene_shadow.as_ref())
+            .is_some_and(|cascades| moved.reaches(&sun_cull_planes(cascades)));
         self.redraw_shadows =
             geometry_changed || !self.shadows_drawn || self.shadows_from != Some(drawn_from);
         self.shadows_from = Some(drawn_from);
@@ -1202,6 +1200,24 @@ impl ViewState {
     }
 }
 
+/// What moved among the shadow casters in a frame, for which shadow maps have to be drawn again.
+#[derive(Default)]
+struct Moved {
+    /// Something moved that could be anywhere: every map is drawn again.
+    everywhere: bool,
+    /// Spheres around what moved, where it was and where it is now.
+    spheres: Vec<Vec4>,
+}
+
+impl Moved {
+    /// Whether something moved inside the space `planes` bound, whose normals point inside.
+    fn reaches(&self, planes: &[Vec4; 5]) -> bool {
+        self.everywhere
+            || (self.spheres.iter())
+                .any(|s| (planes.iter()).all(|p| p.truncate().dot(s.truncate()) + p.w >= -s.w))
+    }
+}
+
 /// What every view's uniform shares in a frame.
 struct ViewCommon {
     settings: RenderSettings,
@@ -1214,8 +1230,6 @@ struct ViewCommon {
     node_capacity: u32,
     mesh_slots: u32,
     materials: u32,
-    /// The debug shadow map's view, for the main view.
-    shadow: Option<crate::debug_draw::ShadowView>,
     /// Seconds since the renderer started; only the film grain's clock reads it.
     time: f32,
     /// Seconds since the frame before, which eye adaptation steps over; 0 on the first frame.
@@ -1464,7 +1478,7 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
 ];
 
 /// The lighting layout of a variant: the common kinds, then the variant's own shadow maps, then
-/// the prefiltered sky -- so the sky's binding is 9 with no maps, 10 with one, 13 with four.
+/// the prefiltered sky -- so the sky's binding is 9 with no maps and 13 with four.
 pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKind> {
     let mut kinds = LIGHTING_KINDS.to_vec();
     kinds.extend_from_slice(maps);
@@ -1637,6 +1651,40 @@ struct RenderDesc<'s> {
     /// Bindings from this index on belong to the fragment stage, the ones before it to the vertex
     /// stage. `None` gives every binding both.
     fragment_from: Option<usize>,
+}
+
+/// The depth-only pipelines a caster outside the cluster lists is drawn into the shadow maps
+/// with, one per place of `shaders::CASTER_ENTRIES`, through the entry points
+/// `shaders::caster_entries(name)` makes: every face drawn and the nearer one kept, as the
+/// clusters' own shadow pipelines do.
+pub(crate) fn caster_pipelines(
+    device: &mut Device,
+    layout: PipelineLayoutHandle,
+    module: ShaderHandle,
+    name: &str,
+    topology: Topology,
+) -> Result<[RenderPipelineHandle; 5]> {
+    let mut pipelines = vec![];
+    for entry in shaders::CASTER_ENTRIES {
+        pipelines.push(device.create_render_pipeline(&RenderPipelineDesc {
+            layout,
+            vertex: ShaderEntry::new(module, &format!("{name}_{entry}")),
+            vertex_buffers: vec![],
+            fragment: None,
+            color_targets: vec![],
+            primitive: PrimitiveState {
+                topology,
+                cull: CullMode::None,
+                ..PrimitiveState::default()
+            },
+            depth: Some(DepthState {
+                format: TextureFormat::Depth32Float,
+                write: true,
+                compare: CompareFn::Less,
+            }),
+        })?);
+    }
+    Ok(pipelines.try_into().expect("one pipeline per entry"))
 }
 
 fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Render> {
@@ -2360,14 +2408,14 @@ impl ShadowAtlas {
 
     /// Holds the texture while a light holds a tile, writes the view block of each tile that is
     /// held, and lists the tiles to draw: those whose light, or level of detail, changed since they
-    /// were drawn, and every one in a frame that wrote geometry or a material row, as the cascades
-    /// are. `lights` carry their tiles; `template` is the block every tile's starts from.
+    /// were drawn, and every one whose frustum something `moved` in, as the cascades are kept.
+    /// `lights` carry their tiles; `template` is the block every tile's starts from.
     fn prepare(
         &mut self,
         device: &mut Device,
         lights: &[LightGpu],
         template: &ViewGpu,
-        geometry_changed: bool,
+        moved: &Moved,
     ) -> Result<()> {
         let held = self.holders.iter().any(Option::is_some);
         self.fresh = false;
@@ -2390,8 +2438,9 @@ impl ShadowAtlas {
             }
         }
         self.redraw.clear();
-        // shortcut: any geometry written redraws every held tile; test what was written against
-        // each tile's frustum when scenes with many tiles and moving objects show the cost.
+        // shortcut: an instance, a mesh or a material row written redraws every held tile; test
+        // what was written against each tile's frustum, as a dynamic mesh is, when scenes with
+        // many tiles and moving objects show the cost.
         for light in lights.iter().filter(|l| l.shadow[3] > 0.0) {
             let first = light.shadow[3] as usize - 1;
             let faces = if light.is_spot() { 1 } else { 6 };
@@ -2399,7 +2448,7 @@ impl ShadowAtlas {
                 let tile = first + offset;
                 let block = tile_view(light, face, template);
                 let (buffer, drawn) = &mut self.views[tile];
-                if geometry_changed || *drawn != Some(block) {
+                if moved.reaches(&block.planes.map(Vec4::from_array)) || *drawn != Some(block) {
                     self.redraw.push(tile);
                 }
                 if *drawn != Some(block) {
@@ -3814,8 +3863,14 @@ pub(crate) struct Gpu {
     strands: Option<StrandGpu>,
     /// What the last frame's strand pass drew; `None` when it drew nothing.
     last_strands: Option<StrandFrame>,
+    /// The strand sets the last frame drew, and the change logs of the buffers they read: the
+    /// shadow maps are drawn again when either changes.
+    drawn_strands: Vec<StrandDraw>,
+    strand_logs: ChangeFeed,
     /// The dynamic mesh pass, made on the first frame with dynamic meshes.
     dynamic: Option<DynamicGpu>,
+    /// The dynamic meshes' change logs, for the shadow maps they reach.
+    dynamic_moves: DynamicMoves,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
     last_dynamic: Option<DynamicFrame>,
     /// The `ui` pass, made on the first frame with a `UiDrawList`.
@@ -3957,7 +4012,10 @@ impl Gpu {
             last_debug: None,
             strands: None,
             last_strands: None,
+            drawn_strands: vec![],
+            strand_logs: ChangeFeed::default(),
             dynamic: None,
+            dynamic_moves: DynamicMoves::default(),
             last_dynamic: None,
             ui: None,
             last_ui: None,
@@ -5146,11 +5204,147 @@ impl Gpu {
             .map(|(t, c, (w, h))| drawn_planes(t, c, scaled(w, h, settings.render_scale)))
             .collect();
         self.sync_drawn_textures(registry, &frusta)?;
-        // What the cascade cache asks: a frame that wrote no instance, uploaded no mesh and
-        // wrote no material row cannot have moved a shadow caster or made one see-through, and
-        // one that did has to redraw.
-        let geometry_changed =
-            uploaded > 0 || self.mesh_uploads.0 > 0 || self.material_rows_written;
+        // The geometry outside the cluster lists, which casts into the shadow maps as the clusters
+        // do: the debug overlay's casters, the strands and the dynamic meshes. Without any of
+        // them no pass is added and nothing is uploaded.
+        let scene = self
+            .scene
+            .get_or_insert_with(|| SceneQueries::new(registry));
+        let sets = sorted(registry, &mut scene.line_sets);
+        let mut overlay_moved = false;
+        let d = match sets.is_empty() {
+            true => DebugDraw::default(),
+            false => DebugDraw::read(registry, &sets),
+        };
+        let debug = match d.is_empty() {
+            false => {
+                if self.debug.is_none() {
+                    self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
+                }
+                let rotation = cam_rotation;
+                let gpu = self.debug.as_mut().unwrap();
+                let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
+                Some(gpu.prepare(&mut self.device, registry, &d, right, up)?)
+            }
+            true => {
+                // Casters the maps hold from the frame before are gone with the overlay.
+                overlay_moved = self.debug.as_mut().is_some_and(DebugGpu::casters_gone);
+                None
+            }
+        };
+        let batches = self.debug.as_ref().map_or(0, DebugGpu::batches);
+        let debug_counts = [
+            d.lines(),
+            d.triangles(),
+            d.texts(),
+            batches,
+            d.batch_draws(),
+        ]
+        .map(|n| n as u32);
+        let debug = debug.map(|(frame, changed)| {
+            overlay_moved = changed;
+            frame
+        });
+        // No strands add no pass.
+        let scene = self.scene.as_mut().unwrap();
+        let slot_data = &self.slots;
+        let buffer = |e: Option<Entity>| {
+            let (handle, size) = slot_data.storage_buffer(e?)?;
+            Some(StrandBuffer {
+                handle,
+                size,
+                state: REST,
+            })
+        };
+        let draws: Vec<StrandDraw> = sorted(registry, &mut scene.strand_sets)
+            .into_iter()
+            .filter_map(|(_, set)| {
+                let (positions, segments) = (buffer(set.positions)?, buffer(set.segments)?);
+                let draw = StrandDraw {
+                    positions,
+                    segments,
+                    set,
+                };
+                (segments.size >= 4).then_some(draw)
+            })
+            .collect();
+        // Strands move their shadows when a set changed, came or went, when the data of a buffer
+        // they read was set, and in every frame a render slot's pass binds the buffer their
+        // positions are in, which it may write on the GPU.
+        let (gpu_buffer, data) = (
+            registry.register::<crate::slots::GpuBuffer>(),
+            registry.register_blob(crate::slots::DATA_BLOB),
+        );
+        let written = match self.strand_logs.poll(registry, |_| {
+            vec![
+                ChangeLogKey::Component(gpu_buffer),
+                ChangeLogKey::Blob(data),
+            ]
+        }) {
+            Poll::Changed(changed) => Some(changed),
+            Poll::Nothing => Some(vec![]),
+            Poll::Missed => None,
+        };
+        let strands_moved = draws != self.drawn_strands
+            || draws.iter().any(|d| {
+                slots.binds_buffer(d.positions.handle)
+                    || written.as_ref().is_none_or(|w| {
+                        [d.set.positions, d.set.segments]
+                            .iter()
+                            .any(|e| e.is_some_and(|e| w.contains(&e)))
+                    })
+            });
+        self.drawn_strands.clone_from(&draws);
+        let strands = match draws.is_empty() {
+            false => {
+                if self.strands.is_none() {
+                    self.strands = Some(StrandGpu::new(&mut self.device, self.variants)?);
+                }
+                let gpu = self.strands.as_mut().unwrap();
+                Some(gpu.prepare(&mut self.device, draws)?)
+            }
+            true => None,
+        };
+        let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
+        // No dynamic meshes add no pass.
+        let meshes = sorted(registry, &mut self.scene.as_mut().unwrap().dynamic_meshes);
+        let packed = match meshes.is_empty() {
+            true => Packed::default(),
+            false => Packed::new(registry, &meshes),
+        };
+        let dynamic = match packed.is_empty() {
+            false => {
+                if self.dynamic.is_none() {
+                    self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
+                }
+                let gpu = self.dynamic.as_mut().unwrap();
+                let materials = &self.material_index;
+                let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
+                Some(gpu.prepare(&mut self.device, packed, |e| material(e).unwrap_or(0))?)
+            }
+            true => {
+                if let Some(gpu) = &mut self.dynamic {
+                    gpu.forget();
+                }
+                None
+            }
+        };
+        let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
+        // What the shadow maps' cache asks: a frame that wrote no instance, uploaded no mesh and
+        // wrote no material row cannot have moved a cluster or made one see-through, and one that
+        // did has to redraw every map. A strand set or an overlay caster that changed redraws them
+        // all too; a dynamic mesh that was written, came or went redraws the maps that reach where
+        // it was or where it is.
+        let dynamic_moved = self.dynamic_moves.poll(registry);
+        let moved = Moved {
+            everywhere: uploaded > 0
+                || self.mesh_uploads.0 > 0
+                || self.material_rows_written
+                || strands_moved
+                || overlay_moved
+                || dynamic_moved.is_none(),
+            spheres: dynamic_moved.unwrap_or_default(),
+        };
         let (mut node_capacity, mut cluster_capacity) = (0, 0);
         for (mesh, &n) in self.meshes.iter().zip(self.instances.per_mesh()) {
             node_capacity += n * mesh.node_count;
@@ -5234,16 +5428,13 @@ impl Gpu {
             extra: [material_count, 0, 1, 0],
             ..ViewGpu::zeroed()
         };
-        (self.atlas).prepare(&mut self.device, lights, &template, geometry_changed)?;
+        (self.atlas).prepare(&mut self.device, lights, &template, &moved)?;
         // The list keeps the sun at its head.
         let sun_record = lights.first().filter(|l| l.is_directional()).copied();
-        let sun = sun_record.map(|l| Vec3::from_slice(&l.position[..3]));
 
-        // Without line sets the overlay adds no pass and uploads nothing.
         let scene = self
             .scene
             .get_or_insert_with(|| SceneQueries::new(registry));
-        let sets = sorted(registry, &mut scene.line_sets);
         // One sky a scene: the lowest entity's, or the default one.
         let sky = sorted(registry, &mut scene.skies)
             .first()
@@ -5272,32 +5463,6 @@ impl Gpu {
             ],
             false => [0.0; 4],
         };
-        let d = match sets.is_empty() {
-            true => DebugDraw::default(),
-            false => DebugDraw::read(registry, &sets),
-        };
-        let debug = match d.is_empty() {
-            false => {
-                if self.debug.is_none() {
-                    self.debug = Some(DebugGpu::new(&mut self.device, self.variants)?);
-                }
-                let rotation = cam_rotation;
-                let gpu = self.debug.as_mut().unwrap();
-                let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
-                Some(gpu.prepare(&mut self.device, registry, &d, right, up, sun)?)
-            }
-            true => None,
-        };
-        let batches = self.debug.as_ref().map_or(0, DebugGpu::batches);
-        let debug_counts = [
-            d.lines(),
-            d.triangles(),
-            d.texts(),
-            batches,
-            d.batch_draws(),
-        ]
-        .map(|n| n as u32);
-        let (debug, shadow) = debug.map_or((None, None), |(f, s)| (Some(f), s));
 
         // Views: one per camera with a target texture, then the main view.
         let base = Frame {
@@ -5311,7 +5476,7 @@ impl Gpu {
             backface_culling: settings.backface_culling,
         };
         let time = self.started.elapsed().as_secs_f32();
-        let mut common = ViewCommon {
+        let common = ViewCommon {
             settings,
             light_grid: self.light_grid,
             instance_slots: self.instances.slot_count(),
@@ -5321,7 +5486,6 @@ impl Gpu {
             node_capacity,
             mesh_slots: self.mesh_slots.capacity(),
             materials: material_count,
-            shadow: None,
             time,
             dt: self.last_time.replace(time).map_or(0.0, |last| time - last),
             tiles: self.atlas.texture.is_some(),
@@ -5368,7 +5532,7 @@ impl Gpu {
                 (desc.width, desc.height),
                 &common,
                 &fx_settings,
-                geometry_changed,
+                &moved,
                 lights,
                 texture_view_shadow_map_size(settings.shadow_map_size, desc.width, desc.height),
             )?;
@@ -5400,7 +5564,6 @@ impl Gpu {
             clips.push(clip);
             slots.use_texture(target.0);
         }
-        common.shadow = shadow;
         let size = scaled(width, height, settings.render_scale);
         let main = (cam_t, cam);
         let (_, _, eye) = cam_t.to_scale_rotation_translation();
@@ -5413,7 +5576,7 @@ impl Gpu {
             (width, height),
             &common,
             &fx_settings,
-            geometry_changed,
+            &moved,
             lights,
             shadow_map_size(settings.shadow_map_size),
         )?;
@@ -5445,64 +5608,6 @@ impl Gpu {
         });
         clips.push(clip);
 
-        // No strands add no pass.
-        let scene = self.scene.as_mut().unwrap();
-        let slot_data = &self.slots;
-        let buffer = |e: Option<Entity>| {
-            let (handle, size) = slot_data.storage_buffer(e?)?;
-            Some(StrandBuffer {
-                handle,
-                size,
-                state: REST,
-            })
-        };
-        let draws: Vec<StrandDraw> = sorted(registry, &mut scene.strand_sets)
-            .into_iter()
-            .filter_map(|(_, set)| {
-                let (positions, segments) = (buffer(set.positions)?, buffer(set.segments)?);
-                let draw = StrandDraw {
-                    positions,
-                    segments,
-                    set,
-                };
-                (segments.size >= 4).then_some(draw)
-            })
-            .collect();
-        let strands = match draws.is_empty() {
-            false => {
-                if self.strands.is_none() {
-                    self.strands = Some(StrandGpu::new(&mut self.device, self.variants)?);
-                }
-                let gpu = self.strands.as_mut().unwrap();
-                Some(gpu.prepare(&mut self.device, draws)?)
-            }
-            true => None,
-        };
-        let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
-        // No dynamic meshes add no pass.
-        let meshes = sorted(registry, &mut self.scene.as_mut().unwrap().dynamic_meshes);
-        let packed = match meshes.is_empty() {
-            true => Packed::default(),
-            false => Packed::new(registry, &meshes),
-        };
-        let dynamic = match packed.is_empty() {
-            false => {
-                if self.dynamic.is_none() {
-                    self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
-                }
-                let gpu = self.dynamic.as_mut().unwrap();
-                let materials = &self.material_index;
-                let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
-                Some(gpu.prepare(&mut self.device, packed, |e| material(e).unwrap_or(0))?)
-            }
-            true => {
-                if let Some(gpu) = &mut self.dynamic {
-                    gpu.forget();
-                }
-                None
-            }
-        };
-        let dynamic_counts = dynamic.as_ref().map_or((0, 0), DynamicFrame::counts);
         let lists = draw_lists(registry);
         if self.ui.is_none() && !lists.is_empty() {
             self.ui = Some(UiGpu::new(&mut self.device, self.variants, registry)?);
@@ -5963,18 +6068,29 @@ impl Gpu {
             copy_layers(&mut g, copy, id, array.desc, &material_targets);
             sampled_targets.push(id);
         }
+        // What casts into the shadow maps besides the clusters, imported once for every view.
+        let casters = Casters {
+            dynamic: dynamic.map(|d| {
+                let buffers = d.import(&mut g);
+                (d, buffers)
+            }),
+            strands: strands.map(|s| {
+                let buffers = s.import(&mut g, &mut imports);
+                (s, buffers)
+            }),
+            debug: debug.map(|d| {
+                let buffers = d.import(&mut g);
+                (d, buffers)
+            }),
+        };
         let (main, cameras) = views.split_last().expect("a frame has a main view");
         let none = SlotFrame::default();
         for plan in cameras {
-            let extras = (None, None, None, None, None);
+            let extras = (None, &casters, false, None);
             let sampled = &sampled_targets;
             self.view_passes(&mut g, &scene, plan, &mut imports, sampled, extras, &none);
         }
-        let dynamic = dynamic.map(|d| {
-            let buffers = d.import(&mut g);
-            (d, buffers)
-        });
-        let extras = (surface, debug, strands, dynamic, ui);
+        let extras = (surface, &casters, true, ui);
         let sampled = &sampled_targets;
         self.view_passes(&mut g, &scene, main, &mut imports, sampled, extras, slots);
         g
@@ -5990,9 +6106,16 @@ impl Gpu {
         plan: &ViewPlan,
         imports: &mut Imports,
         sampled_targets: &[TextureId],
-        (surface, debug, strands, dynamic, ui): Extras,
+        (surface, casters, main_view, ui): Extras,
         slots: &SlotFrame,
     ) {
+        // The main view draws the overlay, the strands and the dynamic meshes; every view's
+        // shadow maps take what they cast.
+        let (debug, strands, dynamic) = (
+            casters.debug.as_ref().filter(|_| main_view),
+            casters.strands.as_ref().filter(|_| main_view),
+            casters.dynamic.as_ref().filter(|_| main_view),
+        );
         let p = self.pipelines;
         let binder = &self.binder;
         let (f, hzb_state) = (plan.f, plan.hzb);
@@ -6665,6 +6788,8 @@ impl Gpu {
                           name: Name,
                           (opaque, cutout): (Render, Render),
                           map,
+                          // The place of `shaders::CASTER_ENTRIES` the map is.
+                          place: usize,
                           tile: Option<usize>| {
                 let Lists {
                     view,
@@ -6677,7 +6802,11 @@ impl Gpu {
                     Some(_) => LoadOp::Load,
                     None => LoadOp::Clear(1.0),
                 };
-                g.add_pass(name, PassKind::Render)
+                // The geometry outside the cluster lists draws into the same map after them.
+                let others = casters.clone();
+                let pass = g.add_pass(name, PassKind::Render);
+                casters
+                    .declare(pass)
                     .buffer(args, Access::IndirectArgs)
                     .buffer(view, Access::Uniform(VS))
                     .buffer(visible_triangles, Access::StorageRead(VS))
@@ -6745,7 +6874,7 @@ impl Gpu {
                                 binder.bind(ctx, pipeline.0, &res)?;
                                 ctx.push(draw_range(buffer, false, *cutouts));
                             }
-                            Ok(())
+                            others.record(ctx, &binder, view, place)
                         }
                     });
             };
@@ -6795,7 +6924,7 @@ impl Gpu {
                 expand(g, sun, "shadow_expand", p.expand_first, 16);
                 for (index, map) in maps.iter().enumerate().take(cascade_count) {
                     let name = SHADOW_PASS_NAMES[index].into();
-                    shadow(g, sun, name, pipelines[index], *map, None);
+                    shadow(g, sun, name, pipelines[index], *map, index, None);
                 }
             }
             // The atlas's tiles, drawn in the frame's first view, which lends them its cull work
@@ -6831,7 +6960,7 @@ impl Gpu {
                     finalize(g, l, "tile_finalize_args".into(), p.finalize_first);
                     expand(g, l, "tile_expand", p.expand_first, 16);
                     let name = Name::indexed("shadow_tile_", tile as u64);
-                    shadow(g, l, name, p.shadow_tile, atlas, Some(tile));
+                    shadow(g, l, name, p.shadow_tile, atlas, 4, Some(tile));
                 }
             }
             scene_shadow_map = Some(maps);
@@ -6868,31 +6997,14 @@ impl Gpu {
                 ),
             ),
         };
-        let debug = debug.map(|d| {
-            let buffers = d.import(g);
-            (d, buffers)
-        });
-        let shadow = debug
-            .as_ref()
-            .and_then(|(d, buffers)| d.add_shadow_pass(g, binder, view, *buffers));
-        // A view whose block asked for the scene's shadow reads its map; otherwise the overlay's
-        // casters keep their own, and a view with neither uses the plain pipeline.
+        // A view whose block asked for the scene's shadow reads its maps; a view with none uses
+        // the plain pipeline.
         let scene_shadowed = scene_shadow_map.is_some();
-        let lighting = match scene_shadow_map {
-            Some(_) => p.lighting_scene_shadowed,
-            None => shadow
-                .as_ref()
-                .map_or(p.lighting, |(_, pipeline)| *pipeline),
+        let lighting = match scene_shadowed {
+            true => p.lighting_scene_shadowed,
+            false => p.lighting,
         };
-        // The scene's own shadows are four cascades; the overlay's map is one, and its pipeline has
-        // one binding for it.
-        let shadow_map = match scene_shadow_map {
-            Some(maps) => Some(maps),
-            None => shadow.and_then(|(map, _)| match scene_shadow_map {
-                Some(_) => None,
-                None => Some(vec![map]),
-            }),
-        };
+        let shadow_map = scene_shadow_map;
         // The sky prefiltered into six cube faces: one texture with a mip chain, mip 0 the sky
         // itself and the last mip its irradiance. One pass writes every mip, each declared as
         // its own subresource, so no barrier has to order one mip against another. It runs only
@@ -7425,17 +7537,17 @@ impl Gpu {
         }
 
         let [.., hdr, _] = slot(g, Slot::AfterLighting, &mut targets, imports);
-        if let Some(strands) = strands {
+        if let Some((strands, buffers)) = strands {
             let grid = (light_runs, light_indices);
             strands.add_pass(
                 g,
                 binder,
                 view,
                 (lights, grid),
+                buffers,
                 hdr,
                 depth,
-                sky_faces,
-                imports,
+                (sky_faces, forward_maps, atlas),
             );
         }
 
@@ -7873,7 +7985,7 @@ impl Gpu {
                     scaled
                 }
             };
-            debug.add_pass(g, binder, view, buffers, filtered, depth);
+            debug.add_pass(g, binder, view, *buffers, filtered, depth);
         }
         let [.., overlaid] = slot(g, Slot::Overlay, &mut targets, imports);
         targets[FrameTarget::Output as usize] = Some((out, out_desc));
@@ -7952,13 +8064,60 @@ struct Scene {
 }
 
 /// What only the main view draws: presenting, the debug overlay, strands, dynamic meshes, UI.
-type Extras = (
+type Extras<'c> = (
     Option<(SurfaceFrame, Render)>,
-    Option<DebugFrame>,
-    Option<StrandFrame>,
-    Option<(DynamicFrame, DynamicBuffers)>,
+    &'c Casters,
+    bool,
     Option<(UiFrame, UiImports)>,
 );
+
+/// What casts into the shadow maps besides the clusters: the frame's dynamic meshes, strands and
+/// debug overlay casters, with their buffers in the frame's graph. Each is drawn depth-only after
+/// the clusters into every cascade and atlas tile a frame draws, and by the main view alone into
+/// its image.
+#[derive(Clone, Default)]
+struct Casters {
+    dynamic: Option<(DynamicFrame, DynamicBuffers)>,
+    strands: Option<(StrandFrame, StrandBuffers)>,
+    debug: Option<(DebugFrame, [BufferId; 4])>,
+}
+
+impl Casters {
+    /// What their shadow draws read, declared on a pass that draws into a shadow map.
+    fn declare<'g>(&self, mut pass: PassBuilder<'g, 'static>) -> PassBuilder<'g, 'static> {
+        if let Some((_, buffers)) = &self.dynamic {
+            pass = DynamicFrame::declare_shadow(pass, *buffers);
+        }
+        if let Some((_, buffers)) = &self.strands {
+            pass = StrandFrame::declare_shadow(pass, buffers);
+        }
+        if let Some((_, buffers)) = self.debug.as_ref().filter(|(d, _)| d.casts()) {
+            pass = DebugFrame::declare_shadow(pass, *buffers);
+        }
+        pass
+    }
+
+    /// Draws them depth-only into shadow map `map` (a place of `shaders::CASTER_ENTRIES`), seen
+    /// through the view block `view` the pass binds.
+    fn record(
+        &self,
+        ctx: &mut PassContext,
+        binder: &Binder,
+        view: BufferId,
+        map: usize,
+    ) -> Result<()> {
+        if let Some((d, buffers)) = &self.dynamic {
+            d.record_shadow(ctx, binder, view, *buffers, map)?;
+        }
+        if let Some((s, buffers)) = &self.strands {
+            s.record_shadow(ctx, binder, view, buffers, map)?;
+        }
+        if let Some((d, buffers)) = self.debug.as_ref().filter(|(d, _)| d.casts()) {
+            d.record_shadow(ctx, binder, view, *buffers, map)?;
+        }
+        Ok(())
+    }
+}
 
 /// Copies each render target `(layer, texture)` into every mip of its layer of the portable
 /// material array `array`.

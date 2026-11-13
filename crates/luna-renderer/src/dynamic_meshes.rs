@@ -8,13 +8,16 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{Entity, Registry, component};
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use glam::{Vec3, Vec4};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
+use luna_render_graph::{
+    Access, BufferId, PassBuilder, PassContext, PassKind, RenderGraph, TextureId,
+};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
 use crate::debug_draw::words;
-use crate::gpu::{GpuBuffer, Variants};
+use crate::gpu::{GpuBuffer, Variants, caster_pipelines};
 use crate::shaders;
 
 /// Blob of a [`DynamicMesh`]: its vertices in world space, 24 bytes each (little-endian `f32`
@@ -115,6 +118,65 @@ impl Packed {
     }
 }
 
+/// Follows the change logs of the dynamic meshes for the shadow maps they cast into: a map is
+/// drawn again when a mesh it reaches was written, came or went.
+#[derive(Default)]
+pub(crate) struct DynamicMoves {
+    logs: ChangeFeed,
+    /// A sphere around each mesh's vertices as they were last written.
+    bounds: HashMap<Entity, Vec4>,
+}
+
+impl DynamicMoves {
+    /// Spheres around every mesh whose vertices or indices were written, or which came or went,
+    /// since the last call: around where it was and where it is. `None` when the logs lost track,
+    /// which says that anything may have moved.
+    pub fn poll(&mut self, registry: &mut Registry) -> Option<Vec<Vec4>> {
+        let (vb, ib) = (
+            registry.register_blob(DYNAMIC_VERTICES_BLOB),
+            registry.register_blob(DYNAMIC_INDICES_BLOB),
+        );
+        let id = registry.register::<DynamicMesh>();
+        let keys = |_: &mut Registry| {
+            vec![
+                ChangeLogKey::Component(id),
+                ChangeLogKey::Blob(vb),
+                ChangeLogKey::Blob(ib),
+            ]
+        };
+        let (changed, lost) = match self.logs.poll(registry, keys) {
+            Poll::Changed(changed) => (changed, false),
+            Poll::Nothing => return Some(vec![]),
+            Poll::Missed => {
+                let mut all: Vec<Entity> = self.bounds.keys().copied().collect();
+                (registry.query::<(Entity, &DynamicMesh)>())
+                    .for_each(registry, |(e, _)| all.push(e));
+                (all, true)
+            }
+        };
+        let mut spheres = vec![];
+        for e in changed {
+            spheres.extend(self.bounds.remove(&e));
+            if registry.get::<DynamicMesh>(e).is_none() {
+                continue;
+            }
+            let bytes = registry.blob(e, vb).unwrap_or_default();
+            let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for v in bytes.chunks_exact(size_of::<DynamicVertex>()) {
+                let v: DynamicVertex = bytemuck::pod_read_unaligned(v);
+                let p = Vec3::from(v.position);
+                (min, max) = (min.min(p), max.max(p));
+            }
+            if min.x <= max.x {
+                let sphere = ((min + max) / 2.0).extend((max - min).length() / 2.0);
+                spheres.push(sphere);
+                self.bounds.insert(e, sphere);
+            }
+        }
+        (!lost).then_some(spheres)
+    }
+}
+
 /// What a draw's second word holds for a mesh the frame before did not draw as it is: the shader
 /// then takes the mesh's vertices where they are now for where they were.
 const NO_PREVIOUS: u32 = 0x8000_0000;
@@ -126,6 +188,9 @@ pub(crate) struct DynamicGpu {
     pipeline: RenderPipelineHandle,
     /// Draws the meshes again into the motion vectors, each with its own motion.
     motion: RenderPipelineHandle,
+    /// Draws them depth-only into a shadow map, one pipeline per map; its layout binds the view,
+    /// the vertices and the indices.
+    shadow: (Layout, [RenderPipelineHandle; 5]),
     vertices: GpuBuffer,
     /// The vertices of the frame before. The two buffers swap each frame, so a frame's vertices
     /// are written over the frame before last's and nothing is copied.
@@ -143,6 +208,7 @@ pub(crate) struct DynamicFrame {
     layout: Layout,
     pipeline: RenderPipelineHandle,
     motion: RenderPipelineHandle,
+    shadow: (Layout, [RenderPipelineHandle; 5]),
     buffers: [GpuBuffer; 4],
     draws: Vec<[u32; 2]>,
 }
@@ -160,11 +226,25 @@ impl DynamicGpu {
             read_only: true,
             dynamic_offset: false,
         };
+        let stages = ShaderStages::VERTEX | ShaderStages::FRAGMENT;
         let (module, layout, pipeline_layout) = variants.layouts(
             device,
             shaders::dynamic_meshes,
-            ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+            stages,
             &[UNIFORM, READ, READ, READ, READ, READ],
+        )?;
+        let (shadow_module, shadow_layout, shadow_pipeline_layout) = variants.layouts(
+            device,
+            shaders::dynamic_meshes,
+            stages,
+            &[UNIFORM, READ, READ],
+        )?;
+        let shadow = caster_pipelines(
+            device,
+            shadow_pipeline_layout,
+            shadow_module,
+            "dynamic",
+            Topology::TriangleList,
         )?;
         let target = |format| ColorTarget {
             format,
@@ -206,6 +286,7 @@ impl DynamicGpu {
             layout,
             pipeline: draw,
             motion,
+            shadow: (shadow_layout, shadow),
             vertices: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             previous: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             indices: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
@@ -246,6 +327,7 @@ impl DynamicGpu {
             layout: self.layout,
             pipeline: self.pipeline,
             motion: self.motion,
+            shadow: self.shadow,
             buffers: [self.vertices, self.indices, self.previous, self.draws],
             draws,
         })
@@ -325,7 +407,7 @@ impl DynamicFrame {
         view: BufferId,
         materials: BufferId,
         [vertices, indices, previous, draws]: DynamicBuffers,
-    ) -> luna_render_graph::PassBuilder<'g, 'static> {
+    ) -> PassBuilder<'g, 'static> {
         const VS: ShaderStages = ShaderStages::VERTEX;
         const FS: ShaderStages = ShaderStages::FRAGMENT;
         g.add_pass(name, PassKind::Render)
@@ -337,6 +419,42 @@ impl DynamicFrame {
             .buffer(draws, Access::StorageRead(VS))
     }
 
+    /// What the meshes' shadow draws read, declared on a pass that draws into a shadow map.
+    pub fn declare_shadow<'g>(
+        pass: PassBuilder<'g, 'static>,
+        [vertices, indices, ..]: DynamicBuffers,
+    ) -> PassBuilder<'g, 'static> {
+        pass.buffer(vertices, Access::StorageRead(ShaderStages::VERTEX))
+            .buffer(indices, Access::StorageRead(ShaderStages::VERTEX))
+    }
+
+    /// Draws every mesh depth-only into shadow map `map` (a place of `shaders::CASTER_ENTRIES`),
+    /// seen through the view block `view` that pass binds.
+    pub fn record_shadow(
+        &self,
+        ctx: &mut PassContext,
+        binder: &Binder,
+        view: BufferId,
+        [vertices, indices, ..]: DynamicBuffers,
+        map: usize,
+    ) -> Result<()> {
+        let res: Vec<_> = [view, vertices, indices]
+            .iter()
+            .map(|&id| BindingResource::whole(ctx.buffer(id)))
+            .collect();
+        ctx.push(Command::SetRenderPipeline(self.shadow.1[map]));
+        binder.bind(ctx, self.shadow.0, &res)?;
+        for &[first, count] in &self.draws {
+            ctx.push(Command::Draw {
+                vertex_count: count,
+                instance_count: 1,
+                first_vertex: first,
+                first_instance: 0,
+            });
+        }
+        Ok(())
+    }
+
     fn recorder(
         &self,
         binder: &Binder,
@@ -344,10 +462,10 @@ impl DynamicFrame {
         view: BufferId,
         materials: BufferId,
         [vertices, indices, previous, draws]: DynamicBuffers,
-    ) -> impl FnOnce(&mut luna_render_graph::PassContext) -> Result<()> + 'static {
+    ) -> impl FnOnce(&mut PassContext) -> Result<()> + 'static {
         let (binder, layout, meshes) = (binder.clone(), self.layout, self.draws.clone());
         move |ctx| {
-            let res: Vec<_> = [view, materials, vertices, indices, previous, draws]
+            let res: Vec<_> = [view, vertices, indices, materials, previous, draws]
                 .iter()
                 .map(|&id| BindingResource::whole(ctx.buffer(id)))
                 .collect();

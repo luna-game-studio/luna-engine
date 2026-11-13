@@ -11,11 +11,13 @@ use std::collections::HashMap;
 use glam::{Mat4, Vec3};
 use luna_ecs::{BlobId, ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
 use luna_platform::log;
-use luna_render_graph::{Access, BufferId, PassKind, RenderGraph, TextureId};
+use luna_render_graph::{
+    Access, BufferId, PassBuilder, PassContext, PassKind, RenderGraph, TextureId,
+};
 use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
-use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, compute, lighting_kinds};
+use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, caster_pipelines};
 use crate::shaders;
 
 /// Blob of a [`LineSet`]: line vertex pairs, 16 bytes per vertex (little-endian `f32` x, y, z,
@@ -41,9 +43,9 @@ component! {
     /// Debug geometry drawn over the lit frame every frame until it changes or the entity is
     /// despawned: the entity's [`LINES_BLOB`], [`TRIANGLES_BLOB`], [`TEXT_BLOB`] and
     /// [`BATCH_DRAWS_BLOB`]. Colors are sRGB RGBA8, alpha blended. `depth_test` hides what is
-    /// behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow from the
-    /// sun onto the scene (its lines cast none and are not drawn), in a frame whose sun casts no
-    /// shadow of its own: the scene's cascades take precedence over the overlay's map.
+    /// behind the scene; `cast_shadow` makes its triangles and batch draws cast a shadow onto the
+    /// scene from every light that casts one, as the scene's own geometry does (its lines cast
+    /// none and are not drawn).
     pub struct LineSet {
         pub depth_test: bool,
         pub cast_shadow: bool,
@@ -85,6 +87,7 @@ fn pack(p: Vec3, color: [u8; 4]) -> Packed {
     ]
 }
 
+#[cfg(test)]
 fn position(p: Packed) -> Vec3 {
     Vec3::new(
         f32::from_bits(p[0]),
@@ -575,8 +578,6 @@ struct Placed {
     triangles: u32,
     first_line: u32,
     lines: u32,
-    /// Local space bounds of the vertices: min, max.
-    bounds: [Vec3; 2],
 }
 
 /// A batch's data as the pools hold it.
@@ -622,18 +623,16 @@ pub(crate) struct DrawCall {
     item: u32,
 }
 
-/// Edge of the shadow map, in texels.
-pub(crate) const SHADOW_MAP_SIZE: u32 = 2048;
-
-/// What the shadow pass of a frame draws and how lighting reads it.
-#[derive(Clone)]
-pub(crate) struct ShadowFrame {
-    draws: Vec<DrawCall>,
-    /// The lighting pipeline that reads the shadow map.
-    lighting: (Layout, ComputePipelineHandle),
+/// One draw of the overlay's casters into a shadow map: a line list or a triangle list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CasterDraw {
+    lines: bool,
+    vertices: u32,
+    item: u32,
 }
 
-/// What one frame's overlay pass draws, with the buffers it reads.
+/// What one frame's overlay pass draws, and its casters into the shadow maps, with the buffers
+/// they read.
 #[derive(Clone)]
 pub(crate) struct DebugFrame {
     layout: Layout,
@@ -642,30 +641,15 @@ pub(crate) struct DebugFrame {
     items: GpuBuffer,
     immediate: GpuBuffer,
     draws: Vec<DrawCall>,
-    shadow: Option<ShadowFrame>,
+    casters: Vec<CasterDraw>,
+    /// The casters' pipelines into each shadow map: triangles, then lines.
+    shadow: [[RenderPipelineHandle; 5]; 2],
 }
 
-/// The light's view of the shadow casters: the shadow map's `shadow_from_world` and the
-/// view's `shadow` parameters (depth bias, normal offset in meters).
+/// The sun's view of a cascade: the map's `shadow_from_world` and one texel of it in meters.
 pub(crate) struct ShadowView {
     pub shadow_from_world: Mat4,
-    pub params: [f32; 4],
-    /// One texel of the map, in meters.
     pub texel: f32,
-}
-
-/// An orthographic view along `direction` (the way the light travels) enclosing `points`, with
-/// depth 0 nearest to the light.
-pub(crate) fn shadow_view(direction: Vec3, points: impl Iterator<Item = Vec3>) -> ShadowView {
-    let light_from_world = light_from_world(direction);
-    let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for p in points {
-        let q = light_from_world.transform_point3(p);
-        (min, max) = (min.min(q), max.max(q));
-    }
-    // Room around the casters, so none touches the edges or the ends of the depth range.
-    let margin = Vec3::splat(0.01 * (max - min).max_element() + 0.01);
-    box_view(light_from_world, min - margin, max + margin)
 }
 
 /// An orthographic view along `direction` enclosing the sphere of `radius` around `centre`, whose
@@ -693,7 +677,14 @@ pub(crate) fn sphere_shadow_view(
     );
     // Half a texel deeper each way, for the half texel the depth range moves by.
     let extent = Vec3::new(half, half, half + 0.5 * texel);
-    box_view(light_from_world, middle - extent, middle + extent)
+    let (min, max) = (middle - extent, middle + extent);
+    // The view looks down -z: the caster nearest to the light has the largest z.
+    let projection =
+        glam::camera::rh::proj::directx::orthographic(min.x, max.x, min.y, max.y, -max.z, -min.z);
+    ShadowView {
+        shadow_from_world: projection * light_from_world,
+        texel,
+    }
 }
 
 /// The light's own frame: it turns with the light and with nothing else.
@@ -706,28 +697,13 @@ fn light_from_world(direction: Vec3) -> Mat4 {
     glam::camera::rh::view::look_to_mat4(Vec3::ZERO, direction, up)
 }
 
-/// The orthographic view of the box from `min` to `max` in the light's frame.
-fn box_view(light_from_world: Mat4, min: Vec3, max: Vec3) -> ShadowView {
-    // The view looks down -z: the caster nearest to the light has the largest z.
-    let projection =
-        glam::camera::rh::proj::directx::orthographic(min.x, max.x, min.y, max.y, -max.z, -min.z);
-    let texel = (max.x - min.x).max(max.y - min.y) / SHADOW_MAP_SIZE as f32;
-    ShadowView {
-        shadow_from_world: projection * light_from_world,
-        // A receiver lying on a caster (a debug shape drawn over its own mesh) stays lit.
-        params: [0.03 / (max.z - min.z), 1.5 * texel, 0.0, 0.0],
-        texel,
-    }
-}
-
 /// The overlay's GPU state: pipelines (made on the first frame with something to draw), the
 /// batch pools and the per-frame buffers.
 pub(crate) struct DebugGpu {
     layout: Layout,
     pipelines: [RenderPipelineHandle; PIPELINES],
-    /// Depth-only shadow map pipelines: lines, triangles.
-    shadow_pipelines: [RenderPipelineHandle; 2],
-    lighting_shadowed: (Layout, ComputePipelineHandle),
+    /// The casters' depth-only pipelines into each shadow map: triangles, then lines.
+    shadow: [[RenderPipelineHandle; 5]; 2],
     vertices: GpuBuffer,
     indices: GpuBuffer,
     items: GpuBuffer,
@@ -741,6 +717,10 @@ pub(crate) struct DebugGpu {
     dead: (u32, u32),
     /// Batch pool bytes the last `prepare` wrote.
     pub uploaded_batch_bytes: u64,
+    /// How many times the batch pools were written, and what the last frame's casters were drawn
+    /// from: their immediate triangles and batch draws with that count.
+    pool_writes: u64,
+    casters: Vec<u8>,
 }
 
 const STORAGE: BufferUsage = BufferUsage::STORAGE;
@@ -814,54 +794,14 @@ impl DebugGpu {
                 }
             }
         }
-        let mut shadow_pipeline = |lines: bool| {
-            device.create_render_pipeline(&RenderPipelineDesc {
-                layout: pipeline_layout,
-                vertex: ShaderEntry::new(module, "debug_shadow_vs"),
-                vertex_buffers: vec![],
-                fragment: None,
-                color_targets: vec![],
-                primitive: PrimitiveState {
-                    topology: if lines {
-                        Topology::LineList
-                    } else {
-                        Topology::TriangleList
-                    },
-                    cull: CullMode::None,
-                    front_face: FrontFace::Ccw,
-                },
-                depth: Some(DepthState {
-                    format: TextureFormat::Depth32Float,
-                    write: true,
-                    compare: CompareFn::Less,
-                }),
-            })
-        };
-        let shadow_pipelines = [shadow_pipeline(true)?, shadow_pipeline(false)?];
-        // The same layout the frame builds for a view with one shadow map. This used to be written
-        // out here by hand, with the sky and the probes appended in the order the shader expects,
-        // and it fell out of step twice when the lighting layout grew -- both times as a faulted
-        // module that only showed up as an empty pass list. Asking the frame's own function means
-        // there is one place to change.
-        let lighting_shadowed = compute(
-            device,
-            variants,
-            shaders::lighting_shadowed,
-            "lighting",
-            &lighting_kinds(
-                &[BindingKind::SampledTexture {
-                    sample_type: SampleType::Depth,
-                    dimension: ViewDimension::D2,
-                }],
-                false,
-            ),
-        )?;
+        let shadow = [Topology::TriangleList, Topology::LineList]
+            .map(|t| caster_pipelines(device, pipeline_layout, module, "debug", t));
+        let [triangles, lines] = shadow;
         Ok(DebugGpu {
             layout,
             // Every (lines, cull, depth) combination was filled above.
             pipelines: pipelines.map(Option::unwrap),
-            shadow_pipelines,
-            lighting_shadowed,
+            shadow: [triangles?, lines?],
             vertices: GpuBuffer::new(device, 16, STORAGE)?,
             indices: GpuBuffer::new(device, 16, STORAGE)?,
             items: GpuBuffer::new(device, 16, STORAGE)?,
@@ -871,6 +811,8 @@ impl DebugGpu {
             used: (0, 0),
             dead: (0, 0),
             uploaded_batch_bytes: 0,
+            pool_writes: 0,
+            casters: vec![],
         })
     }
 
@@ -937,10 +879,6 @@ impl DebugGpu {
         let (first_vertex, first_index) = (v, i);
         let (mut vertex_data, mut index_data): (Vec<Packed>, Vec<u32>) = (vec![], vec![]);
         for (e, b) in new {
-            let bounds = b.vertices.iter().fold(
-                [Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)],
-                |[min, max], &p| [min.min(position(p)), max.max(position(p))],
-            );
             let p = Placed {
                 base_vertex: v,
                 vertices: b.vertices.len() as u32,
@@ -948,7 +886,6 @@ impl DebugGpu {
                 triangles: b.triangles.len() as u32,
                 first_line: i + b.triangles.len() as u32,
                 lines: b.lines.len() as u32,
-                bounds,
             };
             vertex_data.extend_from_slice(&b.vertices);
             index_data.extend_from_slice(&b.triangles);
@@ -973,6 +910,7 @@ impl DebugGpu {
         }
         self.used = (v, i);
         self.uploaded_batch_bytes = (vertex_bytes.len() + index_bytes.len()) as u64;
+        self.pool_writes += 1;
         Ok(())
     }
 
@@ -982,9 +920,9 @@ impl DebugGpu {
     }
 
     /// Uploads what `debug` draws this frame (and the batch pools when the Registry's batches
-    /// changed) and lists the draws. `right` and `up` are the camera's axes, which text faces along. Shadows
-    /// are cast along `light`, the sun's direction, when there is one; the
-    /// light's view of the casters comes back with the frame.
+    /// changed) and lists the draws, those of its shadow casters among them. `right` and `up` are
+    /// the camera's axes, which text faces along. Also says whether the casters differ from the
+    /// last frame's, which the shadow maps are kept by.
     pub fn prepare(
         &mut self,
         device: &mut Device,
@@ -992,8 +930,7 @@ impl DebugGpu {
         debug: &DebugDraw,
         right: Vec3,
         up: Vec3,
-        light: Option<Vec3>,
-    ) -> Result<(DebugFrame, Option<ShadowView>)> {
+    ) -> Result<(DebugFrame, bool)> {
         self.uploaded_batch_bytes = 0;
         self.update_pools(device, registry)?;
 
@@ -1009,8 +946,9 @@ impl DebugGpu {
         };
         const NO_INDEX: u32 = u32::MAX;
         const WHITE: [u8; 4] = [255; 4];
-        let mut shadow_draws = vec![];
-        let mut casters: Vec<Vec3> = vec![];
+        let mut casters = vec![];
+        // What the casters are drawn from, to tell whether they changed.
+        let mut drawn_from: Vec<u8> = self.pool_writes.to_le_bytes().to_vec();
         let mut immediate_draw = |draws: &mut Vec<DrawCall>,
                                   vertices: &[&[Packed]],
                                   pipeline: RenderPipelineHandle,
@@ -1034,10 +972,17 @@ impl DebugGpu {
             let lists = [false, true].map(|c| &debug.triangles[triangle_list(depth, c)][..]);
             immediate_draw(&mut draws, &lists, triangles, false);
         }
-        if light.is_some() {
-            let cast = [false, true].map(|depth| &debug.triangles[triangle_list(depth, true)][..]);
-            immediate_draw(&mut shadow_draws, &cast, self.shadow_pipelines[1], false);
-            casters.extend(cast.iter().flat_map(|t| t.iter()).map(|p| position(*p)));
+        let cast = [false, true].map(|depth| &debug.triangles[triangle_list(depth, true)][..]);
+        let mut cast_draws = vec![];
+        // The pipeline is chosen per shadow map when the draws are recorded.
+        immediate_draw(&mut cast_draws, &cast, self.pipelines[0], false);
+        casters.extend(cast_draws.iter().map(|d| CasterDraw {
+            lines: false,
+            vertices: d.vertices,
+            item: d.item,
+        }));
+        for t in cast {
+            drawn_from.extend_from_slice(bytemuck::cast_slice(t));
         }
         for depth in [false, true] {
             let mut text = vec![];
@@ -1071,36 +1016,26 @@ impl DebugGpu {
                 ),
             };
             draws.push(call);
-            if d.cast_shadow && light.is_some() {
-                shadow_draws.push(DrawCall {
-                    pipeline: self.shadow_pipelines[!d.wireframe as usize],
-                    ..call
+            if d.cast_shadow {
+                casters.push(CasterDraw {
+                    lines: d.wireframe,
+                    vertices: count,
+                    item: call.item,
                 });
-                let [lo, hi] = p.bounds;
-                casters.extend((0..8).map(|corner| {
-                    let pick = |bit: u32, lo: f32, hi: f32| if corner & bit == 0 { lo } else { hi };
-                    let local = Vec3::new(
-                        pick(1, lo.x, hi.x),
-                        pick(2, lo.y, hi.y),
-                        pick(4, lo.z, hi.z),
-                    );
-                    d.world_from_local.transform_point3(local)
-                }));
+                drawn_from.extend_from_slice(&d.batch.to_bits().to_le_bytes());
+                drawn_from
+                    .extend_from_slice(bytemuck::cast_slice(&d.world_from_local.to_cols_array()));
+                drawn_from.push(d.wireframe as u8);
             }
         }
         self.immediate
             .write(device, bytemuck::cast_slice(&immediate))?;
         self.items.write(device, bytemuck::cast_slice(&items))?;
-        let (shadow, view) = match light {
-            Some(direction) if !shadow_draws.is_empty() => (
-                Some(ShadowFrame {
-                    draws: shadow_draws,
-                    lighting: self.lighting_shadowed,
-                }),
-                Some(shadow_view(direction, casters.into_iter())),
-            ),
-            _ => (None, None),
-        };
+        if casters.is_empty() {
+            drawn_from.clear();
+        }
+        let changed = drawn_from != self.casters;
+        self.casters = drawn_from;
         let frame = DebugFrame {
             layout: self.layout,
             vertices: self.vertices,
@@ -1108,9 +1043,18 @@ impl DebugGpu {
             items: self.items,
             immediate: self.immediate,
             draws,
-            shadow,
+            casters,
+            shadow: self.shadow,
         };
-        Ok((frame, view))
+        Ok((frame, changed))
+    }
+
+    /// After a frame that drew no overlay: whether the frame before had casters, which the shadow
+    /// maps then no longer hold.
+    pub fn casters_gone(&mut self) -> bool {
+        let had = !self.casters.is_empty();
+        self.casters.clear();
+        had
     }
 }
 
@@ -1118,7 +1062,7 @@ const VS: ShaderStages = ShaderStages::VERTEX;
 
 /// Binds the overlay's buffers and issues `draws`, setting each pipeline once.
 fn record_draws(
-    ctx: &mut luna_render_graph::PassContext,
+    ctx: &mut PassContext,
     binder: &Binder,
     layout: Layout,
     view: BufferId,
@@ -1157,40 +1101,44 @@ impl DebugFrame {
         ]
     }
 
-    /// Adds the shadow pass when something casts a shadow: the casters' depth seen from the
-    /// light. Returns the shadow map and the lighting pipeline that reads it.
-    pub fn add_shadow_pass(
+    /// Whether anything of the overlay casts a shadow.
+    pub fn casts(&self) -> bool {
+        !self.casters.is_empty()
+    }
+
+    /// What the casters' shadow draws read, declared on a pass that draws into a shadow map.
+    pub fn declare_shadow<'g>(
+        pass: PassBuilder<'g, 'static>,
+        buffers: [BufferId; 4],
+    ) -> PassBuilder<'g, 'static> {
+        buffers
+            .into_iter()
+            .fold(pass, |pass, b| pass.buffer(b, Access::StorageRead(VS)))
+    }
+
+    /// Draws the casters depth-only into shadow map `map` (a place of `shaders::CASTER_ENTRIES`),
+    /// seen through the view block `view` the pass binds.
+    pub fn record_shadow(
         &self,
-        g: &mut RenderGraph<'static>,
+        ctx: &mut PassContext,
         binder: &Binder,
         view: BufferId,
         buffers: [BufferId; 4],
-    ) -> Option<(TextureId, (Layout, ComputePipelineHandle))> {
-        let shadow = self.shadow.clone()?;
-        let map = g.create_texture(
-            "debug_shadow_map",
-            TextureDesc::d2(
-                TextureFormat::Depth32Float,
-                SHADOW_MAP_SIZE,
-                SHADOW_MAP_SIZE,
-                TextureUsage::RENDER_TARGET | TextureUsage::SAMPLED,
-            ),
-        );
-        let mut pass = g
-            .add_pass("debug_shadow", PassKind::Render)
-            .buffer(view, Access::Uniform(VS));
-        for b in buffers {
-            pass = pass.buffer(b, Access::StorageRead(VS));
-        }
-        let (binder, layout) = (binder.clone(), self.layout);
-        pass.depth_attachment(map, LoadOp::Clear(1.0), StoreOp::Store, true)
-            .record(move |ctx| record_draws(ctx, &binder, layout, view, buffers, &shadow.draws));
-        Some((map, self.shadow.as_ref()?.lighting))
+        map: usize,
+    ) -> Result<()> {
+        let draws: Vec<DrawCall> = (self.casters.iter())
+            .map(|c| DrawCall {
+                pipeline: self.shadow[c.lines as usize][map],
+                vertices: c.vertices,
+                item: c.item,
+            })
+            .collect();
+        record_draws(ctx, binder, self.layout, view, buffers, &draws)
     }
 
     /// Adds the overlay pass: over `output`, depth tested against the scene's `depth`.
     pub fn add_pass(
-        self,
+        &self,
         g: &mut RenderGraph<'static>,
         binder: &Binder,
         view: BufferId,
@@ -1204,10 +1152,10 @@ impl DebugFrame {
         for b in buffers {
             pass = pass.buffer(b, Access::StorageRead(VS));
         }
-        let binder = binder.clone();
+        let (binder, layout, draws) = (binder.clone(), self.layout, self.draws.clone());
         pass.color_attachment(output, LoadOp::Load, StoreOp::Store)
             .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
-            .record(move |ctx| record_draws(ctx, &binder, self.layout, view, buffers, &self.draws));
+            .record(move |ctx| record_draws(ctx, &binder, layout, view, buffers, &draws));
     }
 }
 

@@ -49,10 +49,6 @@ struct View {
     // blended cluster (a shadow view's, which has no room for them), nonzero when the fog's glow
     // is shadowed
     extra: vec4u,
-    // clip space of the debug shadow map, seen from the sun (depth 0 to 1)
-    shadow_from_world: mat4x4f,
-    // shadow map depth bias, receiver offset along its normal in meters, unused, unused
-    shadow: vec4f,
     // the near cascade of the scene's directional shadow, seen from the sun (depth 0 nearest)
     scene_shadow_from_world: mat4x4f,
     // scene shadow strength (0 turns it off), the share of this cascade's range that fades into
@@ -1224,31 +1220,17 @@ fn shadow_corner(index: u32) -> ShadowCorner {
     return ShadowCorner(id, corner(clusters[v.y], id & 127u, k), m, inst.mesh);
 }
 
-fn shadow_position(c: ShadowCorner, from_world: mat4x4f) -> vec4f {
+fn shadow_world(c: ShadowCorner) -> vec3f {
     let p = vertex_position(c.corner, meshes[c.mesh]);
-    return from_world * (c.world_from_local * vec4f(p, 1.0));
+    return (c.world_from_local * vec4f(p, 1.0)).xyz;
 }
 
-// A cascade's box starts at the part of the view it is fitted to, but what shadows that part may
-// stand anywhere between it and the sun. Such a caster is flattened onto the front of the box
-// instead of being clipped away: it is nearer than every receiver in the box either way.
-// shortcut: flattened per vertex, so a triangle reaching from in front of the box deep into it
-// reads nearer than it is between its corners; clamp depth per fragment if meshes get that large.
 fn cascade_position(c: ShadowCorner, from_world: mat4x4f) -> vec4f {
-    let clip = shadow_position(c, from_world);
-    return vec4f(clip.xy, max(clip.z, 0.0), clip.w);
+    return cascade_clip(shadow_world(c), from_world);
 }
 
-// A tile of the shadow atlas is drawn with the view block of its own light bound, whose
-// projection is the light's.
 fn tile_position(c: ShadowCorner) -> vec4f {
-    let clip = shadow_position(c, view.clip_from_world);
-    // A perspective divide makes depth non-linear, so a tile stores the distance from the light
-    // itself: the lookup then compares one linear number, and the nearer surface still wins the
-    // `Less` test.
-    let reach = max(view.tile_reach, 0.001);
-    let linear = clamp(clip.w / reach, 0.0, 1.0);
-    return vec4f(clip.x, clip.y, linear * clip.w, clip.w);
+    return tile_clip(shadow_world(c));
 }
 
 @vertex
@@ -1332,6 +1314,76 @@ fn shadow_cutout_fs(in: ShadowCutoutOut) {
     }
 }
 "#;
+
+/// Where a shadow caster lands in a cascade or in a tile of the atlas. Every pass that draws into
+/// the shadow maps has it; the pass binds the block of the view it draws for as `view`.
+const SHADOW_CLIP: &str = r#"
+// A cascade's box starts at the part of the view it is fitted to, but what shadows that part may
+// stand anywhere between it and the sun. Such a caster is flattened onto the front of the box
+// instead of being clipped away: it is nearer than every receiver in the box either way.
+// shortcut: flattened per vertex, so a triangle reaching from in front of the box deep into it
+// reads nearer than it is between its corners; clamp depth per fragment if meshes get that large.
+fn cascade_clip(world: vec3f, from_world: mat4x4f) -> vec4f {
+    let clip = from_world * vec4f(world, 1.0);
+    return vec4f(clip.xy, max(clip.z, 0.0), clip.w);
+}
+
+// A tile of the shadow atlas is drawn with the view block of its own light bound, whose
+// projection is the light's.
+fn tile_clip(world: vec3f) -> vec4f {
+    let clip = view.clip_from_world * vec4f(world, 1.0);
+    // A perspective divide makes depth non-linear, so a tile stores the distance from the light
+    // itself: the lookup then compares one linear number, and the nearer surface still wins the
+    // `Less` test.
+    let reach = max(view.tile_reach, 0.001);
+    let linear = clamp(clip.w / reach, 0.0, 1.0);
+    return vec4f(clip.x, clip.y, linear * clip.w, clip.w);
+}
+"#;
+
+/// The depth-only entry points of a caster outside the cluster lists, `{name}_shadow_vs` for the
+/// first cascade, `_far`, `_c2` and `_c3` for the others and `_tile` for a tile of the atlas: each
+/// projects the point `{name}_shadow_world(vertex, instance, light)` gives, where `light` is the way
+/// to the sun (w 0) for a cascade and the light's place (w 1) for a tile, which a caster that turns
+/// to face its light faces.
+pub(crate) fn caster_entries(name: &str) -> String {
+    let cascades = [
+        ("", "scene_shadow_from_world"),
+        ("_far", "scene_shadow_far_from_world"),
+        ("_c2", "scene_shadow_c2_from_world"),
+        ("_c3", "scene_shadow_c3_from_world"),
+    ];
+    let mut out = String::new();
+    for (suffix, matrix) in cascades {
+        out += &format!(
+            "
+@vertex
+fn {name}_shadow{suffix}_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {{
+    let world = {name}_shadow_world(index, instance, vec4f(-view.sun_direction.xyz, 0.0));
+    return cascade_clip(world, view.{matrix});
+}}
+"
+        );
+    }
+    out + &format!(
+        "
+@vertex
+fn {name}_shadow_tile_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {{
+    return tile_clip({name}_shadow_world(index, instance, vec4f(view.eye.xyz, 1.0)));
+}}
+"
+    )
+}
+
+/// The entry points `caster_entries` makes, by the map they draw into: the four cascades, then a
+/// tile of the atlas.
+pub(crate) const CASTER_ENTRIES: [&str; 5] = [
+    "shadow_vs",
+    "shadow_far_vs",
+    "shadow_c2_vs",
+    "shadow_c3_vs",
+    "shadow_tile_vs",
+];
 
 const VELOCITY: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
@@ -2539,9 +2591,6 @@ fn environment_light(
 const PROBE_AT_10: &str = r#"@group(0) @binding(10) var<storage, read> probes: array<Probe>;
 "#;
 
-const PROBE_AT_11: &str = r#"@group(0) @binding(11) var<storage, read> probes: array<Probe>;
-"#;
-
 const PROBE_AT_14: &str = r#"@group(0) @binding(14) var<storage, read> probes: array<Probe>;
 "#;
 
@@ -2549,9 +2598,6 @@ const SKY_AT_8: &str = r#"@group(0) @binding(8) var sky_cube: texture_2d_array<f
 "#;
 
 const SKY_AT_9: &str = r#"@group(0) @binding(9) var sky_cube: texture_2d_array<f32>;
-"#;
-
-const SKY_AT_10: &str = r#"@group(0) @binding(10) var sky_cube: texture_2d_array<f32>;
 "#;
 
 const SKY_AT_13: &str = r#"@group(0) @binding(13) var sky_cube: texture_2d_array<f32>;
@@ -2732,45 +2778,6 @@ fn cascaded_visibility(position: vec3f, n: vec3f) -> f32 {
         return own;
     }
     return mix(own, next, chosen.fade);
-}
-"#;
-
-/// Lighting with the sun blocked by the debug shadow casters.
-const SHADOWED: &str = r#"
-@group(0) @binding(9) var debug_shadow: texture_depth_2d;
-
-// The overlay's own casters are one map over the whole view, so there is one cascade and nothing to
-// fade between.
-fn cascade_of(position: vec3f) -> Cascade {
-    return Cascade(0u, 0.0);
-}
-
-// The share of the sun reaching `position` past the shadow casters, from the
-// shadow map texels around it, a 3 x 3 texel filter with bilinear edges so shadow edges are
-// smooth; outside the map or where no caster wrote depth it is lit.
-fn light_visibility(position: vec3f, n: vec3f) -> f32 {
-    let p = view.shadow_from_world * vec4f(position + view.shadow.y * n, 1.0);
-    let uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-    if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
-        return 1.0;
-    }
-    let size = vec2i(textureDimensions(debug_shadow));
-    let f = uv * vec2f(size) - 0.5;
-    let base = vec2i(floor(f)) - 1;
-    let t = fract(f);
-    var wx = array<f32, 4>(1.0 - t.x, 1.0, 1.0, t.x);
-    var wy = array<f32, 4>(1.0 - t.y, 1.0, 1.0, t.y);
-    var lit = 0.0;
-    for (var y = 0; y < 4; y++) {
-        for (var x = 0; x < 4; x++) {
-            let texel = clamp(base + vec2i(x, y), vec2i(0), size - 1);
-            let caster = textureLoad(debug_shadow, texel, 0);
-            if caster >= 1.0 || p.z <= caster + view.shadow.x {
-                lit += wx[x] * wy[y];
-            }
-        }
-    }
-    return lit / 9.0;
 }
 "#;
 
@@ -4107,10 +4114,9 @@ fn debug_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u3
     return DebugOut(view.clip_from_world * vec4f(v.world, 1.0), v.color, v.world, v.unlit);
 }
 
-// Shadow casters into the shadow map (depth only).
-@vertex
-fn debug_shadow_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> @builtin(position) vec4f {
-    return view.shadow_from_world * vec4f(debug_vertex(index, item).world, 1.0);
+// A shadow map takes the casters as they are, whichever way the light comes from.
+fn debug_shadow_world(index: u32, item: u32, light: vec4f) -> vec3f {
+    return debug_vertex(index, item).world;
 }
 
 @fragment
@@ -4747,15 +4753,21 @@ fn ui_style_box(p: UiPrim, at: vec2f, ppu: f32) -> vec4f {
 
 const STRANDS: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> lights: array<Light>;
 // Five per draw: the model matrix columns, then (linear rgb color, width in meters).
-@group(0) @binding(2) var<storage, read> strand_items: array<vec4f>;
+@group(0) @binding(1) var<storage, read> strand_items: array<vec4f>;
 // Packed xyz per vertex, local space.
-@group(0) @binding(3) var<storage, read> strand_positions: array<f32>;
-// Per segment, the first of its two vertices.
-@group(0) @binding(4) var<storage, read> strand_segments: array<u32>;
-// The prefiltered sky, after the light grid's two at 5 and 6.
+@group(0) @binding(2) var<storage, read> strand_positions: array<f32>;
+// Per segment, the first of its two vertices. The shadow passes bind these four and nothing after
+// them.
+@group(0) @binding(3) var<storage, read> strand_segments: array<u32>;
+@group(0) @binding(4) var<storage, read> lights: array<Light>;
+// The prefiltered sky, after the light grid's two at 5 and 6, then the sun's four cascades; the
+// local lights' atlas follows them at 12.
 @group(0) @binding(7) var sky_cube: texture_2d_array<f32>;
+@group(0) @binding(8) var scene_shadow_map: texture_depth_2d;
+@group(0) @binding(9) var scene_shadow_map_c1: texture_depth_2d;
+@group(0) @binding(10) var scene_shadow_map_c2: texture_depth_2d;
+@group(0) @binding(11) var scene_shadow_map_c3: texture_depth_2d;
 
 struct StrandOut {
     @builtin(position) position: vec4f,
@@ -4769,9 +4781,15 @@ fn strand_point(m: mat4x4f, v: u32) -> vec3f {
     return (m * vec4f(p, 1.0)).xyz;
 }
 
-// Six corners per segment: two triangles of a ribbon facing the eye.
-@vertex
-fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> StrandOut {
+struct StrandCorner {
+    world: vec3f,
+    tangent: vec3f,
+}
+
+// Corner `index` of item `item`'s ribbons, six per segment: two triangles of a ribbon turned to
+// face `towards`, a place (w 1) or a way (w 0), and never narrower than `least` times the distance
+// from that place.
+fn strand_corner(index: u32, item: u32, towards: vec4f, least: f32) -> StrandCorner {
     let m = mat4x4f(strand_items[5u * item], strand_items[5u * item + 1u], strand_items[5u * item + 2u], strand_items[5u * item + 3u]);
     let width = strand_items[5u * item + 4u].w;
     let first = strand_segments[index / 6u];
@@ -4784,13 +4802,23 @@ fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u
     let p = select(a, b, at_end);
     let along = b - a;
     let tangent = select(vec3f(0.0, 1.0, 0.0), normalize(along), dot(along, along) > 0.0);
-    let to_eye = view.eye.xyz - p;
-    let across = cross(tangent, to_eye);
+    let to = towards.xyz - p * towards.w;
+    let across = cross(tangent, to);
     let dir = select(vec3f(0.0), normalize(across), dot(across, across) > 0.0);
-    // view.viewport.z is pixels per meter at distance 1.
-    let half_width = 0.5 * max(width, 1.5 * length(to_eye) / view.viewport.z);
-    let world = p + side * half_width * dir;
-    return StrandOut(view.clip_from_world * vec4f(world, 1.0), world, tangent, item);
+    let half_width = 0.5 * max(width, least * length(to));
+    return StrandCorner(p + side * half_width * dir, tangent);
+}
+
+@vertex
+fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> StrandOut {
+    // view.viewport.z is pixels per meter at distance 1: never thinner than a pixel and a half.
+    let c = strand_corner(index, item, vec4f(view.eye.xyz, 1.0), 1.5 / view.viewport.z);
+    return StrandOut(view.clip_from_world * vec4f(c.world, 1.0), c.world, c.tangent, item);
+}
+
+// A shadow map takes the ribbons turned to its light, as wide as they are.
+fn strand_shadow_world(index: u32, item: u32, light: vec4f) -> vec3f {
+    return strand_corner(index, item, light, 0.0).world;
 }
 
 const HAIR_SHININESS: f32 = 80.0;
@@ -4806,6 +4834,13 @@ fn kajiya_kay(t: vec3f, v: vec3f, l: vec3f, radiance: vec3f, albedo: vec3f) -> v
     return (albedo * diffuse / PI + HAIR_SPECULAR * specular) * radiance;
 }
 
+// The side of a strand a light falls on: across the strand towards the light. A shadow is looked
+// up from there, so the ribbon the strand casts into the map does not shadow the strand itself.
+fn strand_facing(t: vec3f, l: vec3f, otherwise: vec3f) -> vec3f {
+    let across = l - t * dot(l, t);
+    return select(otherwise, normalize(across), dot(across, across) > 1e-8);
+}
+
 @fragment
 fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     let albedo = strand_items[5u * in.item + 4u].rgb;
@@ -4813,24 +4848,32 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     let v = normalize(view.eye.xyz - in.world);
     // A strand has no normal of its own: the sky's light reaches it as it reaches a surface facing
     // the eye across the strand.
-    let across = v - t * dot(v, t);
-    let n = select(v, normalize(across), dot(across, across) > 1e-8);
+    let n = strand_facing(t, v, v);
     var color = albedo * indirect(n);
-    // The lights of the strand's cluster, as the lighting pass walks them.
+    // The lights of the strand's cluster, as the lighting pass walks them, the sun and each local
+    // light that holds a tile of the atlas blocked by its shadow as a surface is.
     let run = light_run(in.world);
     var reaching = 0u;
     for (var k = 0u; k < light_count(run); k++) {
-        let light = lights[light_at(run, k)];
+        let i = light_at(run, k);
+        let light = lights[i];
         if light.position.w == 0.0 {
             reaching += 1u;
-            color += kajiya_kay(t, v, -normalize(light.position.xyz), light.color.rgb, albedo);
+            let l = -normalize(light.position.xyz);
+            var visible = 1.0;
+            // The light at the head of the list is the sun, the one the cascades are drawn from.
+            if i == 0u {
+                visible = light_visibility(in.world, strand_facing(t, l, n));
+            }
+            color += kajiya_kay(t, v, l, light.color.rgb, albedo) * visible;
         } else {
             let arriving = local_light(light, in.world);
             if all(arriving.radiance <= vec3f(0.0)) {
                 continue;
             }
             reaching += 1u;
-            color += kajiya_kay(t, v, arriving.towards, arriving.radiance, albedo);
+            let visible = local_visibility(in.world, strand_facing(t, arriving.towards, n), i);
+            color += kajiya_kay(t, v, arriving.towards, arriving.radiance, albedo) * visible;
         }
     }
     if view.counts.z == 11u {
@@ -4839,20 +4882,16 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     let to_strand = in.world - view.eye.xyz;
     return vec4f(fogged(color, normalize(to_strand), length(to_strand)), 1.0);
 }
-
-// No shadow map is bound here: the sun reaches every strand, and the fog around them.
-fn light_visibility(position: vec3f, n: vec3f) -> f32 {
-    return 1.0;
-}
 "#;
 
 const DYNAMIC_MESHES: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> materials: array<Material>;
 // Six per vertex: world position xyz, then normal xyz.
-@group(0) @binding(2) var<storage, read> dynamic_vertices: array<f32>;
-// Three per triangle, into the vertices of every dynamic mesh.
-@group(0) @binding(3) var<storage, read> dynamic_indices: array<u32>;
+@group(0) @binding(1) var<storage, read> dynamic_vertices: array<f32>;
+// Three per triangle, into the vertices of every dynamic mesh. The shadow passes bind these three
+// and nothing after them.
+@group(0) @binding(2) var<storage, read> dynamic_indices: array<u32>;
+@group(0) @binding(3) var<storage, read> materials: array<Material>;
 // The vertices of the frame before, packed as that frame packed them.
 @group(0) @binding(4) var<storage, read> dynamic_previous: array<f32>;
 // Two per draw: its material, then how far before its vertices it finds them in the frame before
@@ -4894,6 +4933,12 @@ fn dynamic_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) draw: 
     }
     let material = dynamic_draws[2u * draw];
     return DynamicOut(view.clip_from_world * vec4f(p, 1.0), p, n, material, before);
+}
+
+// A shadow map takes the meshes as they are, whichever way the light comes from.
+fn dynamic_shadow_world(index: u32, draw: u32, light: vec4f) -> vec3f {
+    let v = 6u * dynamic_indices[index];
+    return vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
 }
 
 // The mesh's own motion, written over what the motion pass wrote for its pixels, which is the
@@ -5019,7 +5064,7 @@ const FORWARD_PARTS: &[&str] = &[
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
 ];
-const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW, CUTOUT];
+const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW_CLIP, SHADOW, CUTOUT];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[
@@ -5034,23 +5079,6 @@ const LIGHTING_PARTS: &[&str] = &[
     SKY_AT_9,
     SKY_LOOKUP,
     PROBE_AT_10,
-    PROBE_LOOKUP,
-    ENVIRONMENT,
-    ENVIRONMENT_LIGHT,
-    UNSHADOWED_LOCAL,
-];
-const LIGHTING_SHADOWED_PARTS: &[&str] = &[
-    PRELUDE,
-    SHADE,
-    SKY,
-    SHADING,
-    AO,
-    LIGHTING,
-    FOG,
-    SHADOWED,
-    SKY_AT_10,
-    SKY_LOOKUP,
-    PROBE_AT_11,
     PROBE_LOOKUP,
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
@@ -5465,13 +5493,22 @@ fn light_complexity(walked: u32, reaching: u32) -> vec3f {
 
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
-const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
-const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS, SHADING, SKY_LOOKUP, FOG];
-const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
+const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, SHADOW_CLIP, DEBUG_DRAW];
+const STRANDS_PARTS: &[&str] = &[
+    PRELUDE,
+    SHADE,
+    SHADOW_CLIP,
+    STRANDS,
+    SHADING,
+    SKY_LOOKUP,
+    FOG,
+    CASCADE_BODIES,
+];
+const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, SHADOW_CLIP, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 37] = [
+const ALL_PARTS: [&[&str]; 36] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -5488,7 +5525,6 @@ const ALL_PARTS: [&[&str]; 37] = [
     PRESENT_PARTS,
     DEBUG_DRAW_PARTS,
     STRANDS_PARTS,
-    LIGHTING_SHADOWED_PARTS,
     DYNAMIC_MESHES_PARTS,
     UI_PARTS,
     BLOOM_BRIGHT_PARTS,
@@ -5610,10 +5646,6 @@ fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
 pub(crate) fn lighting(v: Variant) -> Shader {
     lit(v, LIGHTING_PARTS, 11)
 }
-/// Lighting whose sun the debug shadow map can block.
-pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
-    lit(v, LIGHTING_SHADOWED_PARTS, 12)
-}
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     // The atlas at the binding after the probes' own.
     let atlas = local_shadows(15);
@@ -5690,13 +5722,24 @@ pub(crate) fn present(v: Variant) -> Shader {
     variant(v, PRESENT_PARTS)
 }
 pub(crate) fn debug_draw(v: Variant) -> Shader {
-    variant(v, DEBUG_DRAW_PARTS)
+    let mut shader = variant(v, DEBUG_DRAW_PARTS);
+    shader.source += &caster_entries("debug");
+    shader
 }
+/// The strands, lit with the sun's cascades and the local lights' atlas, which follows the
+/// cascades at 12.
 pub(crate) fn strands(v: Variant) -> Shader {
-    lit(v, STRANDS_PARTS, 5)
+    let atlas = local_shadows(12);
+    let mut parts = STRANDS_PARTS.to_vec();
+    parts.push(&atlas);
+    let mut shader = lit(v, &parts, 5);
+    shader.source += &caster_entries("strand");
+    shader
 }
 pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
-    variant(v, DYNAMIC_MESHES_PARTS)
+    let mut shader = variant(v, DYNAMIC_MESHES_PARTS);
+    shader.source += &caster_entries("dynamic");
+    shader
 }
 pub(crate) fn ui(v: Variant) -> Shader {
     ui_material(v, "return f.color;")
@@ -5732,7 +5775,6 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("present", present(v)),
         ("debug_draw", debug_draw(v)),
         ("strands", strands(v)),
-        ("lighting_shadowed", lighting_shadowed(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),

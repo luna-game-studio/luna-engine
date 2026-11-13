@@ -1253,6 +1253,12 @@ impl SlotFrame {
         self.passes.len() as u32
     }
 
+    /// Whether a pass of the frame binds buffer `handle`, which it may then write.
+    pub fn binds_buffer(&self, handle: BufferHandle) -> bool {
+        (self.passes.iter().flat_map(|p| &p.bindings))
+            .any(|b| matches!(b, Bound::Res(Res::Buffer(h, _), _) if *h == handle))
+    }
+
     /// Marks render-slot texture `t` as used by the frame (it rests in shader-read state after).
     pub fn use_texture(&mut self, t: TextureHandle) {
         self.textures.push(t);

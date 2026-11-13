@@ -1996,9 +1996,6 @@ fn sphere_lit_from_the_side(
         3.0,
         [-1.0, 0.0, 0.0],
     );
-    // A sun that casts draws the scene's own cascades, and a frame with those reads them instead
-    // of the overlay's map: an overlay caster casts its shadow only under a sun that casts none.
-    each::<DirectionalLight>(&mut app, |l| l.cast_shadows = false);
     // Nothing but the sun lights the ball, so its shadow takes all of the light away.
     black_sky(&mut app);
     overlay(&mut app, |_, d| draw(d));
@@ -5919,6 +5916,228 @@ fn a_thin_slab_on_a_floor_casts_the_suns_shadow_beside_it_as_the_renderer_starts
         assert_eq!(
             stray, 0,
             "{backend:?}: the floor and the slab's top do not shadow themselves"
+        );
+    }
+}
+
+/// A floor seen from two metres straight above, with the light `light` spawns, a caster `cast`
+/// spawns half a metre over it, and every shadow at `strength`; every other setting is as the
+/// renderer starts. Lights from the left at 45 degrees put the shadow of a caster over the middle
+/// of the floor right of what the camera sees of the caster.
+fn floor_under(
+    backend: Backend,
+    strength: f32,
+    light: fn(&mut App),
+    cast: fn(&mut App),
+) -> Option<Image> {
+    let mut app = new_app(backend, SIZE)?;
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },)));
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    app.registry.spawn((
+        Transform {
+            translation: [0.5, 2.0, 0.0],
+            // Looking straight down, with +X to the right of the frame.
+            rotation: [-half, 0.0, 0.0, half],
+            scale: [1.0; 3],
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, -0.5, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [10.0, 0.5, 10.0],
+        },
+        MeshInstance { mesh, material },
+    ));
+    light(&mut app);
+    cast(&mut app);
+    set_shadow_strength(&mut app, strength);
+    each::<PointLight>(&mut app, |l| l.shadow_strength = strength);
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    app.update();
+    app.update();
+    Some(frame(&mut app))
+}
+
+/// The lights `floor_under` is lit by: a sun and two lamps, each from up and to the left.
+fn floor_sun(app: &mut App) {
+    app.registry.spawn((
+        Transform::looking_along([1.0, -1.0, 0.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
+}
+
+fn floor_spot(app: &mut App) {
+    app.registry.spawn((
+        Transform {
+            translation: [-2.0, 2.5, 0.0],
+            ..Transform::looking_along([1.0, -1.0, 0.0])
+        },
+        SpotLight {
+            color: [1.0; 3],
+            intensity: 40.0,
+            range: 20.0,
+            inner_angle: soft_edge(0.6),
+            outer_angle: 0.6,
+            ..SpotLight::default()
+        },
+    ));
+}
+
+fn floor_point(app: &mut App) {
+    app.registry.spawn((
+        Transform::from_translation([-2.0, 2.5, 0.0]),
+        PointLight {
+            color: [1.0; 3],
+            intensity: 40.0,
+            range: 20.0,
+            ..PointLight::default()
+        },
+    ));
+}
+
+/// The casters outside the cluster lists `floor_under` puts over the floor: a dynamic mesh and an
+/// overlay square 60 cm across, and a strand 30 cm wide lying across the whole view.
+fn floor_dynamic(app: &mut App) {
+    let vertex = |x: f32, z: f32| DynamicVertex {
+        position: [x, 0.5, z],
+        normal: [0.0, 1.0, 0.0],
+    };
+    let corners = [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)];
+    let vertices = corners.map(|(x, z)| vertex(x, z));
+    let e = app.registry.spawn((DynamicMesh { material: None },));
+    set_dynamic_mesh(&mut app.registry, e, &vertices, &[0, 2, 1, 1, 2, 3]);
+}
+
+fn floor_strand(app: &mut App) {
+    let lying = glam::Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0))
+        * glam::Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    spawn_strand_placed(app, lying);
+}
+
+fn floor_overlay(app: &mut App) {
+    overlay(app, |_, d| {
+        let p = |x: f32, z: f32| Vec3::new(x, 0.5, z);
+        let white = [255; 4];
+        d.triangle_casting_shadow(p(-0.3, -0.3), p(-0.3, 0.3), p(0.3, -0.3), white, true);
+        d.triangle_casting_shadow(p(0.3, -0.3), p(-0.3, 0.3), p(0.3, 0.3), white, true);
+    });
+}
+
+#[test]
+fn a_dynamic_mesh_a_strand_and_an_overlay_caster_each_shadow_the_floor_under_every_light() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let lights = [
+            ("the sun", floor_sun as fn(&mut App)),
+            ("a spot", floor_spot),
+            ("a point light", floor_point),
+        ];
+        let casters = [
+            ("a dynamic mesh", floor_dynamic as fn(&mut App)),
+            ("a strand", floor_strand),
+            ("an overlay caster", floor_overlay),
+        ];
+        for (light_name, light) in lights {
+            for (caster_name, cast) in casters {
+                let (Some(without), Some(with)) = (
+                    floor_under(backend, 0.0, light, cast),
+                    floor_under(backend, 1.0, light, cast),
+                ) else {
+                    continue;
+                };
+                let shadowed = (0..SIZE * SIZE)
+                    .filter(|i| {
+                        let (x, y) = (i % SIZE, i / SIZE);
+                        luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y))
+                    })
+                    .count();
+                println!("{backend:?}: {caster_name} under {light_name} shadows {shadowed} pixels");
+                assert!(
+                    shadowed > 60,
+                    "{backend:?}: {caster_name} shadows the floor under {light_name}, {shadowed} pixels"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_strand_behind_a_wall_reads_darker_than_one_beside_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        // A wall two metres tall and wide stands between the sun, coming from +x, and a strand
+        // behind it; a second strand stands beside the wall's shadow. The camera looks at both
+        // from the side the sun shines towards.
+        let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+        app.registry.spawn((
+            Transform {
+                translation: [1.0, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [0.1, 2.5, 1.0],
+            },
+            MeshInstance {
+                mesh,
+                material: None,
+            },
+        ));
+        let (behind, beside) = (Vec3::ZERO, Vec3::new(0.0, 0.0, 3.0));
+        spawn_strand(&mut app, behind);
+        spawn_strand(&mut app, beside);
+        let eye = Vec3::new(-4.0, 0.0, 1.5);
+        let pose = Transform {
+            translation: eye.to_array(),
+            ..Transform::looking_along([1.0, 0.0, 0.0])
+        };
+        let turn = glam::Quat::from_array(pose.rotation);
+        app.registry.spawn((
+            pose,
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        app.registry.spawn((
+            Transform::looking_along([-1.0, 0.0, 0.0]),
+            DirectionalLight {
+                color: [1.0; 3],
+                illuminance: 3.0,
+                ..DirectionalLight::default()
+            },
+        ));
+        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        app.update();
+        app.update();
+        let image = frame(&mut app);
+        let at = |p: Vec3| {
+            let (x, y) = pixel_from(eye, turn, p + Vec3::new(0.0, 0.5, 0.0));
+            image.pixel(x, y)
+        };
+        let (dark, lit) = (at(behind), at(beside));
+        println!("{backend:?}: the strand behind the wall {dark:?}, beside it {lit:?}");
+        assert!(
+            luminance(dark) + 40 < luminance(lit),
+            "{backend:?}: the wall shadows the strand behind it, {dark:?} against {lit:?}"
         );
     }
 }
@@ -16926,6 +17145,11 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
 
 /// A vertical ribbon of strands 0.3 m wide through `at`, from 2 m below it to 2 m above.
 fn spawn_strand(app: &mut App, at: Vec3) {
+    spawn_strand_placed(app, glam::Mat4::from_translation(at));
+}
+
+/// The strand of `spawn_strand` with `world_from_local` placing it.
+fn spawn_strand_placed(app: &mut App, world_from_local: glam::Mat4) {
     let data = app.registry.register_blob(DATA_BLOB);
     let mut buffer = |bytes: &[u8]| {
         let size = bytes.len() as u32;
@@ -16940,7 +17164,7 @@ fn spawn_strand(app: &mut App, at: Vec3) {
     app.registry.spawn((StrandSet {
         positions,
         segments,
-        world_from_local: glam::Mat4::from_translation(at).to_cols_array(),
+        world_from_local: world_from_local.to_cols_array(),
         color: [0.6, 0.5, 0.4],
         width: 0.3,
     },));
