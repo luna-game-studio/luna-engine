@@ -2109,6 +2109,91 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
     }
 }
 
+#[test]
+fn a_camera_with_a_target_takes_the_volume_it_stands_in_and_the_main_camera_does_not() {
+    // Shows a texture over the output, texel for pixel.
+    const SHOW: &str = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(p.xy), 0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let shown = |volume: bool| {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            // The main camera steps well away and turns its back; a second camera where it stood
+            // renders into a texture that an overlay pass shows.
+            let mut main = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &Camera)>()
+                .for_each(&mut app.registry, |(e, _)| main = Some(e));
+            *app.registry.get_mut::<Transform>(main.unwrap()).unwrap() = Transform {
+                translation: [0.0, 0.0, 30.0],
+                rotation: glam::Quat::from_rotation_y(std::f32::consts::PI).to_array(),
+                ..Transform::IDENTITY
+            };
+            let target = app.registry.spawn((GpuTexture {
+                width: SIZE,
+                height: SIZE,
+                format: GpuTexture::RGBA8,
+                usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+            },));
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: Some(target),
+                },
+            ));
+            // A box around the second camera alone, which takes the colour out.
+            if volume {
+                app.registry.spawn((
+                    Transform::from_translation([0.0, 0.0, 3.0]),
+                    PostFxVolume {
+                        half_extents: [1.0; 3],
+                        ..PostFxVolume::default()
+                    },
+                    PostFxSettings {
+                        saturation: 0.0,
+                        ..PostFxSettings::overriding(&[PostFxSettings::SATURATION])
+                    },
+                ));
+            }
+            slot_pass(
+                &mut app,
+                Slot::Overlay,
+                RenderPass::FULLSCREEN,
+                SHOW,
+                &[Binding::Resource(target)],
+            );
+            app.update();
+            app.update();
+            let stats = stats(&mut app);
+            assert_eq!(stats["views"], 2, "{backend:?}");
+            assert_eq!(
+                stats["post_fx_volumes"], 0,
+                "{backend:?}: no volume reaches the main camera"
+            );
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(plain), Some(inside)) = (shown(false), shown(true)) else {
+            continue;
+        };
+        println!("{backend:?}: the target view shows the ball as {plain:?}, and {inside:?} in the volume");
+        assert!(
+            plain[0] > plain[1] + 40,
+            "{backend:?}: the ball is red: {plain:?}"
+        );
+        assert!(
+            inside[0].abs_diff(inside[1]) <= 2 && inside[1].abs_diff(inside[2]) <= 2,
+            "{backend:?}: the volume around the target's camera takes its colour out: {inside:?}"
+        );
+    }
+}
+
 /// The renderer's default post-process block on its singleton.
 fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFxSettings)) {
     let singleton = app.registry.singleton(RENDERER);
@@ -2599,6 +2684,86 @@ fn a_master_gain_scales_the_graded_image_without_moving_the_shadow_range() {
             assert!(
                 (bright / dim - 4.0).abs() < 0.3,
                 "{backend:?}: gain 4 is four times gain 1 in channel {c}: {a:?} against {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_midtones_and_highlights_ranges_each_grade_their_own_part_of_the_image() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Three flat grey frames, one in each range (the shadows end at 0.09 and the highlights
+        // start at 0.5 and are whole from 1), shown without a tone curve so a pixel is the graded
+        // value. An offset in one range moves that range's frame by that much and no other.
+        let shown = |level: f32, f: fn(&mut PostFxSettings)| {
+            let image = flat_frame(backend, [level; 3], |fx| {
+                fx.tonemap = 2;
+                f(fx);
+            })?;
+            Some(linear(center(&image)[0]))
+        };
+        let mut graded = vec![];
+        for level in [0.0, 0.3, 1.0] {
+            let (Some(plain), Some(midtones), Some(highlights)) = (
+                shown(level, |_| {}),
+                shown(level, |fx| fx.offset_midtones = 0.2),
+                shown(level, |fx| fx.offset_highlights = -0.5),
+            ) else {
+                break;
+            };
+            graded.push([plain, midtones, highlights]);
+        }
+        let [dark, middle, bright] = graded[..] else {
+            continue;
+        };
+        println!(
+            "{backend:?}: plain, midtones lifted, highlights lowered: dark {dark:?}, middle \
+             {middle:?}, bright {bright:?}"
+        );
+        let near = |a: f32, b: f32| (a - b).abs() < 0.02;
+        assert!(
+            near(middle[0], 0.3) && near(middle[1], 0.5),
+            "{backend:?}: the midtones' offset lifts the middle frame: {middle:?}"
+        );
+        assert!(
+            dark[1] == dark[0] && bright[1] == bright[0],
+            "{backend:?}: and no other: dark {dark:?}, bright {bright:?}"
+        );
+        assert!(
+            near(bright[0], 1.0) && near(bright[2], 0.5),
+            "{backend:?}: the highlights' offset lowers the bright frame: {bright:?}"
+        );
+        assert!(
+            dark[2] == dark[0] && middle[2] == middle[0],
+            "{backend:?}: and no other: dark {dark:?}, middle {middle:?}"
+        );
+    }
+}
+
+#[test]
+fn the_neutral_tone_mapping_mode_draws_its_own_curve() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Hable's curve with the Neutral mode's constants and a white point of 5.3, worked out
+        // by hand for three grey levels: middle grey stays where it is, 1.0 lands on the
+        // shoulder at 0.631, and the white point is white. ACES puts 1.0 at 232 and no curve at
+        // 255, so 208 is this mode's alone.
+        let mut bytes = vec![];
+        for level in [0.18, 1.0, 5.3] {
+            let Some(image) = flat_frame(backend, [level; 3], |fx| fx.tonemap = 1) else {
+                break;
+            };
+            bytes.push(center(&image)[0]);
+        }
+        let [grey, one, white] = bytes[..] else {
+            continue;
+        };
+        println!("{backend:?}: 0.18, 1.0 and 5.3 draw as {grey}, {one} and {white}");
+        for (drawn, wanted) in [(grey, 118u8), (one, 208), (white, 255)] {
+            assert!(
+                drawn.abs_diff(wanted) <= 2,
+                "{backend:?}: {grey}, {one}, {white} against 118, 208, 255"
             );
         }
     }

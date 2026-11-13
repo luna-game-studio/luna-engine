@@ -423,12 +423,10 @@ fn a_volume_without_a_pose_is_skipped() {
     assert_eq!(blended, 0);
 }
 
-#[test]
-fn every_field_reaches_the_gpu_block() {
-    // One volume that marks everything, so a field left out of the fold is caught here rather
-    // than in an image test. Every field gets a value no other field has, and none of them is
-    // the neutral one. The fields come from the component itself, so one added later is covered
-    // the day it is added.
+/// A block whose every field holds a value no other field has, none of them the neutral one, and
+/// whose mask marks nothing. The fields come from the component itself, so one added later is
+/// covered the day it is added.
+fn filled() -> PostFxSettings {
     use luna_ecs::{Component, ScalarKind};
     let mut registry = Registry::new();
     let desc = PostFxSettings::descriptor();
@@ -455,7 +453,16 @@ fn every_field_reaches_the_gpu_block() {
     let holder = registry.spawn((PostFxSettings::NEUTRAL,));
     registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
     let mut all = *registry.get::<PostFxSettings>(holder).unwrap();
-    registry.despawn(holder);
+    all.overrides = 0;
+    all
+}
+
+#[test]
+fn every_field_reaches_the_gpu_block() {
+    // One volume that marks everything, so a field left out of the fold is caught here rather
+    // than in an image test.
+    let mut registry = Registry::new();
+    let mut all = filled();
     all.overrides = PostFxSettings::ALL;
     let neutral = PostFxSettings::NEUTRAL;
     assert!(
@@ -479,6 +486,44 @@ fn every_field_reaches_the_gpu_block() {
         seen |= bit;
     }
     assert_eq!(seen, PostFxSettings::ALL);
+}
+
+#[test]
+fn each_overrides_bit_blends_its_own_field_and_no_other() {
+    // Bit n is the nth field after the mask. A volume that fills every field and marks one bit
+    // changes that bit's field alone, so a fold that pairs a bit with a neighbour's field fails
+    // here whatever the two fields are.
+    use luna_ecs::Component;
+    let all = filled();
+    let (neutral, changed) = (PostFxSettings::NEUTRAL.to_json(), all.to_json());
+    let desc = PostFxSettings::descriptor();
+    let fields = desc.fields.iter().filter(|f| f.name != "overrides");
+    for (bit, field) in fields.enumerate() {
+        let mut registry = Registry::new();
+        let marked = PostFxSettings {
+            overrides: 1 << bit,
+            ..all
+        };
+        volume(
+            &mut registry,
+            [0.0; 3],
+            1.0,
+            box_volume(10.0, 0, 0.0, 1.0, false),
+            marked,
+        );
+        let resolved = post_fx_at(&mut registry, [0.0; 3]).0.to_json();
+        for (name, value) in resolved.as_object().unwrap() {
+            let expected = match *name == field.name {
+                true => &changed[name],
+                false => &neutral[name],
+            };
+            assert_eq!(
+                value, expected,
+                "bit {bit} is `{}`'s, and `{name}` is what it left",
+                field.name
+            );
+        }
+    }
 }
 
 #[test]
