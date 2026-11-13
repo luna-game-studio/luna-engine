@@ -1319,12 +1319,12 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
     }
     // A transmitting surface shows the light that reached its far side, which no amount of shading
     // on the side facing the eye would put there: the sun through a leaf, a shaded lamp through its
-    // paper. The light travels towards the surface, so the facing that sees it is the one turned
-    // towards where it comes from -- which is the same facing the eye is on when the sun is behind.
+    // paper. `n` is the side the eye is on, so the far side faces `-n`: it is lit when the sun is
+    // behind the surface, and it is the side whose shadow counts.
     if in.unlit == 2u && view.sun_direction.w > 0.0 {
-        let from_sun = -normalize(view.sun_direction.xyz);
-        let through = max(dot(n, from_sun), 0.0);
-        color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, n);
+        let to_sun = -normalize(view.sun_direction.xyz);
+        let through = max(dot(-n, to_sun), 0.0);
+        color += base.rgb * view.sun_colour.rgb * through * light_visibility(in.world, -n);
     }
     // Every other light, with the same windowed inverse square the lighting pass uses: a lamp in
     // front of a window should show through it.

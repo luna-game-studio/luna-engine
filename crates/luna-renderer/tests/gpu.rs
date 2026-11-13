@@ -4807,10 +4807,10 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
 fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The sun behind the ball, so the side the camera sees is the side away from it. A lit
-        // surface only shades the facing side and stays dark; a transmitting one also shows what
-        // came through, which is the difference between a wall and a lampshade.
-        let centre = |translucency: u32| {
+        // A lit surface only shades the side facing the light; a transmitting one also shows what
+        // came through from the far side, which is the difference between a wall and a lampshade.
+        // So the two differ with the sun behind the ball, and not with the sun behind the camera.
+        let centre = |translucency: u32, light: [f32; 3]| {
             let material = Material {
                 // Dark, so what comes through is the difference rather than a bright value that
                 // has already run out of range.
@@ -4819,35 +4819,47 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
                 translucency,
                 ..Material::default()
             };
-            let app = scene_in(
+            let mut app = scene_in(
                 new_app(backend, SIZE)?,
                 sphere_mesh(),
                 material,
                 Transform::IDENTITY,
                 4.0,
-                [0.0, 0.0, -1.0],
+                light,
             );
-            let mut app = app;
-            // The sun stays on: turning shadows off also turns the sun off in this scene, and
-            // both modes would then be ambient and read the same.
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            // No shadows: a ball is two layers to the sun, and its far half would shade the near
+            // one. This is about what one layer lets through.
+            set_fx(&mut app, |fx| {
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
             app.update();
             app.update();
             let frame = frame(&mut app);
             let (x, y) = pixel_of(0.5, 0.5);
             Some(luminance(frame.pixel(x, y)))
         };
-        let (lit, through) = match (centre(1), centre(2)) {
-            (Some(a), Some(b)) => (a, b),
-            _ => continue,
-        };
-        println!("{backend:?}: lit {lit}, transmitting {through}");
-        if forward_pass_flat(backend, &[lit, through]) {
+        // The camera looks down -Z, so a sun travelling along +Z shines at it through the ball.
+        let (behind, front) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
+        let (Some(lit), Some(through), Some(lit_front), Some(through_front)) = (
+            centre(1, behind),
+            centre(2, behind),
+            centre(1, front),
+            centre(2, front),
+        ) else {
             continue;
-        }
+        };
+        println!(
+            "{backend:?}: sun behind the ball, lit {lit}, transmitting {through}; sun behind the \
+             camera, lit {lit_front}, transmitting {through_front}"
+        );
         assert!(
-            through > lit + 2,
+            through > lit + 20,
             "{backend:?}: the sun does not reach the far side, {through} against {lit}"
+        );
+        assert_eq!(
+            through_front, lit_front,
+            "{backend:?}: light that fell on the near side is not counted again as coming through"
         );
     }
 }
