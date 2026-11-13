@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use crate::component::ComponentId;
 use crate::entity::Entity;
-use crate::registry::{BlobId, ChangeCursor, ChangeKind, Registry};
+use crate::registry::{BlobId, ChangeCursor, Registry};
 
 /// Which Change Log a reader follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,22 +55,6 @@ impl ChangeFeed {
             }
             other => other,
         }
-    }
-
-    /// The changes since the last poll with their kinds, in log order; an entity that changed
-    /// several times appears once per change, so a reader sees every transition.
-    pub fn poll_kinds(
-        &mut self,
-        registry: &mut Registry,
-        logs: impl FnOnce(&mut Registry) -> Vec<ChangeLogKey>,
-    ) -> Poll<Vec<(Entity, ChangeKind)>> {
-        self.read(registry, logs, |registry, cursors| {
-            let mut all = Vec::new();
-            for c in cursors.iter_mut() {
-                all.extend(registry.read_change_kinds(c)?);
-            }
-            Some(all)
-        })
     }
 
     /// Reads every log through `read`, restarts the cursors when one of them dropped entries,

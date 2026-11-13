@@ -1,4 +1,4 @@
-use luna_ecs::{ChangeFeed, ChangeKind, ChangeLogKey, Entity, Poll, Registry, component};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
 
 component! { pub struct Pos { pub x: f32 } }
 component! { pub struct Vel { pub x: f32 } }
@@ -120,28 +120,5 @@ fn a_feed_that_falls_behind_a_trimmed_log_asks_for_a_rescan_and_carries_on() {
         feed.poll(&mut registry, component(pos)),
         Poll::Changed(vec![e]),
         "carries on from the new end"
-    );
-}
-
-#[test]
-fn poll_kinds_reports_every_change_in_log_order() {
-    let mut registry = Registry::new();
-    let pos = ChangeLogKey::Component(registry.register::<Pos>());
-    let e = registry.spawn((Pos { x: 0.0 },));
-    let mut feed = ChangeFeed::default();
-    assert!(matches!(
-        feed.poll_kinds(&mut registry, component(pos)),
-        Poll::Missed
-    ));
-
-    registry.get_mut::<Pos>(e).unwrap().x = 1.0;
-    registry.remove::<Pos>(e);
-    assert_eq!(
-        feed.poll_kinds(&mut registry, component(pos)),
-        Poll::Changed(vec![(e, ChangeKind::Written), (e, ChangeKind::Removed)])
-    );
-    assert_eq!(
-        feed.poll_kinds(&mut registry, component(pos)),
-        Poll::Nothing
     );
 }
