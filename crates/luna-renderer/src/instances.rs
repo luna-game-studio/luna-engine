@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec4};
 use luna_ecs::{ChangeFeed, ChangeLogKey, Disabled, Entity, Poll, Prefab, Registry};
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
@@ -68,6 +69,41 @@ impl Instances {
         self.per_material
             .get(index as usize)
             .is_some_and(|&n| n > 0)
+    }
+
+    /// Clears `wanted`, by material index, for each material an instance inside one of
+    /// `views` (the planes of `frustum_planes`) names: the GPU instance cull's sphere test
+    /// against the frustum. `bounds` is a mesh slot's mesh-space sphere.
+    // shortcut: while a wanted material has no instance in view, every instance slot is read
+    // every frame (0.1 to 0.4 ms for 100,000 slots, 2 to 3 ms for a million); the cull on the
+    // GPU already knows what is drawn, hidden things left out, so once it reports that to the
+    // CPU this goes.
+    pub fn find_drawn(
+        &self,
+        bounds: impl Fn(u32) -> [f32; 4],
+        views: &[[Vec4; 5]],
+        wanted: &mut [bool],
+    ) {
+        let mut left = wanted.iter().filter(|w| **w).count();
+        for i in &self.shadow {
+            if left == 0 {
+                return;
+            }
+            if i.mesh == NO_MESH || wanted.get(i.material as usize) != Some(&true) {
+                continue;
+            }
+            let sphere = Vec4::from_array(bounds(i.mesh));
+            let center =
+                Mat4::from_cols_array(&i.world_from_local).transform_point3(sphere.truncate());
+            let radius = sphere.w * i.max_scale;
+            let inside = |planes: &[Vec4; 5]| {
+                (planes.iter()).all(|p| p.truncate().dot(center) + p.w >= -radius)
+            };
+            if views.iter().any(inside) {
+                wanted[i.material as usize] = false;
+                left -= 1;
+            }
+        }
     }
 
     pub fn bytes(&self, slots: Range<u32>) -> &[u8] {

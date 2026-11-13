@@ -125,6 +125,7 @@ impl Module for ResourceModule {
                         .into(),
                 description: "The renderer's VRAM texture residency and eviction counters are in \
                     `render.stats` (texture_bytes, texture_pinned, texture_uploads, \
+                    texture_reloads, texture_uploads_deferred, \
                     texture_evicted with texture_evicted_idle and texture_evicted_budget, \
                     texture_over_budget, texture_array_layers, texture_array_bytes) because \
                     only the renderer can free GPU objects; this \

@@ -1,4 +1,4 @@
-//! The VRAM and RAM resource caches: pinning by live materials, idle eviction, reload.
+//! The VRAM and RAM resource caches: pinning by what a frame draws, idle eviction, reload.
 //! Runs on the null backend, so it is deterministic and needs no GPU: with binding arrays (the
 //! bindless path, where each texture is a GPU texture of its own that an eviction destroys)
 //! unless a test names the portable path.
@@ -6,10 +6,12 @@
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_renderer::{
-    Backend, Material, RENDERER, RendererConfig, RendererModule, Target, spawn_texture,
+    Backend, Camera, GpuTexture, MAX_MATERIAL_SLOTS, Material, MaterialSlots, Mesh, MeshInstance,
+    RENDERER, RendererConfig, RendererModule, Target, spawn_mesh, spawn_texture,
 };
 use luna_resource::{RESOURCE, ResourceModule, ResourceSettings, advance_clock};
-use luna_scene::SceneModule;
+use luna_scene::{SceneModule, Transform};
+use luna_vgeo::builder;
 use serde_json::{Value, json};
 
 fn app() -> App {
@@ -52,11 +54,77 @@ fn texture(app: &mut App, width: u32, height: u32) -> Entity {
     spawn_texture(&mut app.registry, width, height, rgba)
 }
 
+/// In front of the camera a scene without one is drawn from, which looks down -Z from the
+/// origin; and behind it.
+const AHEAD: [f32; 3] = [0.0, 0.0, -5.0];
+const BEHIND: [f32; 3] = [0.0, 0.0, 5.0];
+
+/// A material naming `texture`, drawn by an instance in front of the camera.
 fn material(app: &mut App, texture: Option<Entity>) -> Entity {
-    app.registry.spawn((Material {
+    material_at(app, texture, AHEAD)
+}
+
+/// A material naming `texture` and a unit sphere at `at` drawn with it.
+fn material_at(app: &mut App, texture: Option<Entity>, at: [f32; 3]) -> Entity {
+    let material = app.registry.spawn((Material {
         base_color_tex: texture,
         ..Material::default()
-    },))
+    },));
+    instance(app, material, at);
+    material
+}
+
+/// A unit sphere at `at` drawn with `material`, a `Material` or a `MaterialSlots`.
+fn instance(app: &mut App, material: Entity, at: [f32; 3]) -> Entity {
+    let mut mesh = None;
+    app.registry
+        .query::<(Entity, &Mesh)>()
+        .for_each(&mut app.registry, |(e, _)| mesh = Some(e));
+    let mesh = mesh.unwrap_or_else(|| {
+        spawn_mesh(&mut app.registry, &builder::build(&builder::cube_sphere(2)))
+    });
+    app.registry.spawn((
+        Transform::from_translation(at),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ))
+}
+
+/// Moves the instances drawn with `material` to `at`.
+fn place(app: &mut App, material: Entity, at: [f32; 3]) {
+    let mut instances = Vec::new();
+    app.registry
+        .query::<(Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, i)| {
+            if i.material == Some(material) {
+                instances.push(e);
+            }
+        });
+    for e in instances {
+        app.registry.get_mut::<Transform>(e).unwrap().translation = at;
+    }
+}
+
+/// A camera at the origin looking down -Z.
+fn camera(app: &mut App) -> Entity {
+    app.registry.spawn((Transform::IDENTITY, Camera::default()))
+}
+
+/// Turns `camera` by `turns` quarter turns to its right: 1 looks down +X, 2 down +Z.
+fn look(app: &mut App, camera: Entity, turns: i32) {
+    let half = -0.5 * turns as f32 * std::f32::consts::FRAC_PI_2;
+    app.registry.get_mut::<Transform>(camera).unwrap().rotation =
+        [0.0, half.sin(), 0.0, half.cos()];
+}
+
+/// Sets the VRAM budget and the idle time.
+fn policy(app: &mut App, vram_budget_mb: u32, idle_ms: u32) {
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
+    settings.vram_budget_mb = vram_budget_mb;
+    settings.idle_ms = idle_ms;
 }
 
 fn stats(app: &mut App) -> Value {
@@ -70,7 +138,7 @@ fn settle(app: &mut App) {
 }
 
 #[test]
-fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
+fn a_material_texture_is_uploaded_and_stays_while_a_drawn_material_names_it() {
     let mut app = app();
     let tex = texture(&mut app, 4, 4);
     let mat = material(&mut app, Some(tex));
@@ -83,20 +151,19 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
     assert_eq!(s["texture_evicted"], 0);
     assert_eq!(s["texture_pinned"], 1, "{s}");
 
-    // Idle time passes, but the material still names it: it is pinned.
+    // Idle time passes, but every frame draws it: it is pinned.
     settle(&mut app);
     let s = stats(&mut app);
     assert_eq!(s["texture_evicted"], 0, "{s}");
     assert!(s["texture_bytes"].as_u64().unwrap() > 0);
 
-    // Nothing names it any more: the sweep that notices lets it go, and its idle time runs
-    // from then, so the sweep after that evicts it.
+    // Nothing names it any more: the next frame lets it go, and its idle time runs from
+    // then, so the sweep after that evicts it.
     app.registry
         .get_mut::<Material>(mat)
         .unwrap()
         .base_color_tex = None;
     app.update();
-    settle(&mut app);
     let s = stats(&mut app);
     assert_eq!(s["texture_evicted"], 0, "{s}");
     assert_eq!(s["texture_pinned"], 0, "{s}");
@@ -117,6 +184,301 @@ fn a_material_texture_is_uploaded_and_stays_while_a_material_names_it() {
     assert!(s["texture_uploads"].as_u64().unwrap() >= 2, "{s}");
     assert!(s["texture_bytes"].as_u64().unwrap() > 0, "{s}");
     assert_eq!(s["textures"], 1);
+}
+
+#[test]
+fn a_texture_no_frame_drew_for_the_idle_time_is_evicted_while_its_material_lives_and_returns_when_drawn()
+ {
+    for backend in [Backend::NullExtended, Backend::Null] {
+        let mut app = app_on(backend);
+        let tex = texture(&mut app, 4, 4);
+        let mat = material(&mut app, Some(tex));
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["textures"], 1, "{backend:?}: {s}");
+        assert_eq!(s["texture_pinned"], 1, "{backend:?}: {s}");
+
+        // Its instance leaves the view: that frame lets the texture go, resident still.
+        place(&mut app, mat, BEHIND);
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["texture_pinned"], 0, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 1, "{backend:?}: {s}");
+
+        // The idle time later it is evicted, named as it is.
+        settle(&mut app);
+        let s = stats(&mut app);
+        assert_eq!(s["texture_evicted_idle"], 1, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 0, "{backend:?}: {s}");
+        assert_eq!(s["texture_bytes"], 0, "{backend:?}: {s}");
+        let named = app.registry.get::<Material>(mat).unwrap().base_color_tex;
+        assert_eq!(named, Some(tex), "{backend:?}");
+
+        // It stays away for as long as nothing draws it.
+        settle(&mut app);
+        let s = stats(&mut app);
+        assert_eq!(s["texture_uploads"], 1, "{backend:?}: {s}");
+        assert_eq!(s["texture_reloads"], 0, "{backend:?}: {s}");
+
+        // The frame that draws its instance again uploads it again.
+        place(&mut app, mat, AHEAD);
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["texture_uploads"], 2, "{backend:?}: {s}");
+        assert_eq!(s["texture_reloads"], 1, "{backend:?}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 0, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 1, "{backend:?}: {s}");
+        assert_eq!(s["texture_pinned"], 1, "{backend:?}: {s}");
+    }
+}
+
+#[test]
+fn a_texture_is_uploaded_by_the_first_frame_that_draws_it() {
+    let mut app = app();
+    no_idle_eviction(&mut app);
+    let tex = texture(&mut app, 4, 4);
+    let mat = material_at(&mut app, Some(tex), BEHIND);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_uploads"], 0, "named, behind the camera: {s}");
+    assert_eq!(s["textures"], 0, "{s}");
+
+    place(&mut app, mat, AHEAD);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_uploads"], 1, "{s}");
+    assert_eq!(s["texture_reloads"], 0, "{s}");
+    assert_eq!(s["textures"], 1, "{s}");
+}
+
+#[test]
+fn a_texture_named_through_a_material_list_is_drawn_with_the_instances_of_the_list() {
+    let mut app = app();
+    let tex = texture(&mut app, 4, 4);
+    let mat = app.registry.spawn((Material {
+        base_color_tex: Some(tex),
+        ..Material::default()
+    },));
+    let mut materials = [None; MAX_MATERIAL_SLOTS];
+    materials[1] = Some(mat);
+    let list = app.registry.spawn((MaterialSlots { materials },));
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 0, "nothing draws it");
+
+    let drawn = instance(&mut app, list, AHEAD);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_uploads"], 1, "{s}");
+    assert_eq!(s["texture_pinned"], 1, "{s}");
+
+    app.registry.despawn(drawn);
+    app.update();
+    assert_eq!(stats(&mut app)["texture_pinned"], 0);
+}
+
+#[test]
+fn a_texture_only_a_camera_with_a_target_sees_is_drawn() {
+    let mut app = app();
+    let tex = texture(&mut app, 4, 4);
+    material_at(&mut app, Some(tex), BEHIND);
+    app.update();
+    assert_eq!(stats(&mut app)["texture_uploads"], 0);
+
+    // A second camera looks the other way, into a texture.
+    let target = app.registry.spawn((GpuTexture {
+        width: 8,
+        height: 8,
+        format: GpuTexture::RGBA8,
+        usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+    },));
+    let back = app.registry.spawn((
+        Transform::IDENTITY,
+        Camera {
+            target: Some(target),
+            ..Camera::default()
+        },
+    ));
+    look(&mut app, back, 2);
+    app.update();
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["views"], 2, "{s}");
+    assert_eq!(s["texture_uploads"], 1, "{s}");
+    assert_eq!(s["texture_pinned"], 1, "{s}");
+}
+
+#[test]
+fn under_a_budget_the_resident_textures_are_the_ones_the_camera_looks_at() {
+    // Three textures fill the budget: 256 x 256 chains of 349,524 bytes in 1 MiB, or layers
+    // of 5,592,404 bytes in 16 MiB.
+    for (backend, size, budget_mb) in [(Backend::NullExtended, 256, 1), (Backend::Null, 4, 16)] {
+        let mut app = app_on(backend);
+        policy(&mut app, budget_mb, 0);
+        let budget = u64::from(budget_mb) << 20;
+        let eye = camera(&mut app);
+        // Twice the budget is loaded: half in front of the camera, half behind it.
+        for at in [AHEAD, AHEAD, AHEAD, BEHIND, BEHIND, BEHIND] {
+            let tex = texture(&mut app, size, size);
+            material_at(&mut app, Some(tex), at);
+        }
+        // Every frame holds the budget, and what is resident is what the frame draws.
+        let frame = |app: &mut App, what: &str| {
+            advance_clock(&app.registry, 20);
+            app.update();
+            let s = stats(app);
+            assert!(
+                s["texture_bytes"].as_u64().unwrap() <= budget,
+                "{backend:?}, {what}: {s}"
+            );
+            assert_eq!(s["texture_over_budget"], false, "{backend:?}, {what}: {s}");
+            assert_eq!(s["textures"], 3, "{backend:?}, {what}: {s}");
+            assert_eq!(s["texture_pinned"], 3, "{backend:?}, {what}: {s}");
+            // An upload takes the layer of the texture evicted for it: the array holds no
+            // more than the budget either.
+            if backend == Backend::Null {
+                assert_eq!(s["texture_array_layers"], 3, "{what}: {s}");
+            }
+            s
+        };
+        let s = frame(&mut app, "ahead");
+        assert_eq!(s["texture_uploads"], 3, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted"], 0, "{backend:?}: {s}");
+
+        look(&mut app, eye, 2);
+        let s = frame(&mut app, "turned back");
+        assert_eq!(s["texture_uploads"], 6, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted_budget"], 3, "{backend:?}: {s}");
+        for _ in 0..3 {
+            let s = frame(&mut app, "looking back");
+            assert_eq!(s["texture_uploads"], 6, "{backend:?}: {s}");
+            assert_eq!(s["texture_evicted"], 3, "{backend:?}: {s}");
+        }
+
+        look(&mut app, eye, 0);
+        let s = frame(&mut app, "ahead again");
+        assert_eq!(s["texture_reloads"], 3, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted_budget"], 6, "{backend:?}: {s}");
+    }
+}
+
+#[test]
+fn the_budget_takes_the_texture_drawn_longest_ago() {
+    // Two of the three textures fit: 512 x 512 chains of 1,398,100 bytes in 3 MiB, or layers
+    // of 5,592,404 bytes in 11 MiB.
+    for (backend, size, budget_mb) in [(Backend::NullExtended, 512, 3), (Backend::Null, 4, 11)] {
+        let mut app = app_on(backend);
+        policy(&mut app, budget_mb, 0);
+        let eye = camera(&mut app);
+        // One in front of the camera, one to its right, one behind it.
+        for at in [AHEAD, [5.0, 0.0, 0.0], BEHIND] {
+            let tex = texture(&mut app, size, size);
+            material_at(&mut app, Some(tex), at);
+        }
+        let mut frame = |turns: i32| {
+            look(&mut app, eye, turns);
+            advance_clock(&app.registry, 20);
+            app.update();
+            stats(&mut app)
+        };
+        frame(0);
+        let s = frame(1);
+        assert_eq!(s["texture_uploads"], 2, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted"], 0, "{backend:?}: {s}");
+
+        // The third does not fit beside both: the one drawn longest ago goes.
+        let s = frame(2);
+        assert_eq!(s["texture_uploads"], 3, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted_budget"], 1, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 2, "{backend:?}: {s}");
+
+        // It was the first: the second is still there.
+        let s = frame(1);
+        assert_eq!(s["texture_uploads"], 3, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted"], 1, "{backend:?}: {s}");
+
+        // The first comes back, and the third, drawn before the second, goes for it.
+        let s = frame(0);
+        assert_eq!(s["texture_reloads"], 1, "{backend:?}: {s}");
+        assert_eq!(s["texture_evicted_budget"], 2, "{backend:?}: {s}");
+        let s = frame(1);
+        assert_eq!(
+            s["texture_uploads"], 4,
+            "the second stayed: {backend:?}: {s}"
+        );
+    }
+}
+
+#[test]
+fn evicted_textures_drawn_again_are_uploaded_sixteen_mebibytes_a_frame() {
+    // Five textures of 5,592,404 bytes each: 1024 x 1024 chains, or layers. Three fit in
+    // what a frame uploads again.
+    for (backend, size) in [(Backend::NullExtended, 1024), (Backend::Null, 4)] {
+        let mut app = app_on(backend);
+        let eye = camera(&mut app);
+        for _ in 0..5 {
+            let tex = texture(&mut app, size, size);
+            material(&mut app, Some(tex));
+        }
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(
+            s["texture_uploads"], 5,
+            "the first time, all at once: {backend:?}: {s}"
+        );
+        assert_eq!(s["texture_uploads_deferred"], 0, "{backend:?}: {s}");
+
+        look(&mut app, eye, 2);
+        app.update();
+        settle(&mut app);
+        let s = stats(&mut app);
+        assert_eq!(s["texture_evicted"], 5, "{backend:?}: {s}");
+        assert_eq!(
+            s["texture_uploads_deferred"], 0,
+            "nothing draws them: {backend:?}: {s}"
+        );
+
+        // All five are drawn again in one frame: three return, two wait.
+        look(&mut app, eye, 0);
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["texture_reloads"], 3, "{backend:?}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 2, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 3, "{backend:?}: {s}");
+
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["texture_reloads"], 5, "{backend:?}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 0, "{backend:?}: {s}");
+        assert_eq!(s["textures"], 5, "{backend:?}: {s}");
+        assert_eq!(s["texture_pinned"], 5, "{backend:?}: {s}");
+    }
+}
+
+#[test]
+fn an_evicted_texture_larger_than_a_frame_uploads_again_still_returns() {
+    let mut app = app();
+    let eye = camera(&mut app);
+    // A 2048 x 2048 chain is 22,369,620 bytes.
+    for _ in 0..2 {
+        let tex = texture(&mut app, 2048, 2048);
+        material(&mut app, Some(tex));
+    }
+    app.update();
+    look(&mut app, eye, 2);
+    app.update();
+    settle(&mut app);
+    assert_eq!(stats(&mut app)["texture_evicted"], 2);
+
+    // One a frame.
+    look(&mut app, eye, 0);
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_reloads"], 1, "{s}");
+    assert_eq!(s["texture_uploads_deferred"], 1, "{s}");
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_reloads"], 2, "{s}");
+    assert_eq!(s["texture_uploads_deferred"], 0, "{s}");
 }
 
 #[test]
@@ -661,6 +1023,35 @@ fn the_portable_array_is_built_smaller_once_half_its_layers_stayed_free_for_the_
     assert_eq!(s["textures"], 0, "{s}");
     assert_eq!(s["texture_array_layers"], 0, "{s}");
     assert_eq!(s["texture_array_bytes"], 4, "{s}");
+}
+
+#[test]
+fn the_portable_array_is_built_smaller_without_the_evicted_textures_live_materials_name() {
+    let (mut app, materials) = portable_with_textures(8);
+    // Five of eight leave the view; their materials go on naming them.
+    for &m in &materials[..5] {
+        place(&mut app, m, BEHIND);
+    }
+    for _ in 0..2 {
+        advance_clock(&app.registry, u64::from(IDLE));
+        app.update();
+    }
+    let s = stats(&mut app);
+    assert_eq!(s["texture_evicted"], 5, "{s}");
+    assert_eq!(s["texture_array_layers"], 8, "{s}");
+
+    // The idle time after a frame found three of the eight layers in use, the array is
+    // built with those three: no row brings an evicted texture back.
+    app.update();
+    advance_clock(&app.registry, u64::from(IDLE));
+    app.update();
+    let s = stats(&mut app);
+    assert_eq!(s["texture_array_layers"], 3, "{s}");
+    assert_eq!(s["textures"], 3, "{s}");
+    assert_eq!(s["texture_uploads"], 8, "{s}");
+    assert_eq!(s["texture_reloads"], 0, "{s}");
+    let uploaded = s["uploaded_bytes"].as_u64().unwrap();
+    assert!((3 * LAYER..4 * LAYER).contains(&uploaded), "{s}");
 }
 
 #[test]

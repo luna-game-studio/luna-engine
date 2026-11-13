@@ -52,6 +52,9 @@ const REST: ResourceState = ResourceState::ShaderRead(ALL_STAGES);
 pub(crate) const OUTPUT_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Edge of each layer of the portable path's material texture array; textures are resized to it.
 const LAYER_SIZE: u32 = 1024;
+/// How many bytes of evicted textures one frame uploads again when they are drawn; the rest
+/// wait for the frames after it. Three 1024 x 1024 textures with their mips fit.
+const RELOAD_BYTES: u64 = 16 << 20;
 /// The renderer's entries of the RAM cache: a texture's flattened mip chain, by texture entity.
 const MIP_CHAINS: &str = "luna-renderer.mip_chains";
 
@@ -189,6 +192,8 @@ struct MeshInfo {
     node_count: u32,
     /// Its tallest BVH tree.
     depth: u32,
+    /// The mesh-space sphere around it, as its `MeshGpu` holds it.
+    bounds: [f32; 4],
     /// First element and element count in each pool.
     ranges: [(u32, u32); POOLS],
 }
@@ -2748,6 +2753,17 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// The frustum planes of a camera drawing a `width` x `height` view, a pixel wider on every
+/// side than the view is: temporal anti-aliasing turns the view by less than that.
+fn drawn_planes(pose: &GlobalTransform, camera: &Camera, (width, height): (u32, u32)) -> [Vec4; 5] {
+    let (_, rotation, eye) = pose.to_scale_rotation_translation();
+    let world_from_view = Mat4::from_rotation_translation(rotation, eye);
+    let (proj, _) = perspective(camera.fov_y, width, height, camera.near.max(1e-4));
+    let narrower = |n: u32| (1.0 - 2.0 / n as f32).max(0.0);
+    let wider = Mat4::from_scale(Vec3::new(narrower(width), narrower(height), 1.0));
+    frustum_planes(&(wider * proj * world_from_view.inverse()))
+}
+
 /// Depth slices the transparent triangles are sorted into. The shaders declare the same numbers;
 /// `the_transparent_slicing_matches_the_shader` holds them together.
 pub(crate) const TRANSPARENT_BUCKETS: u32 = 65536;
@@ -3161,12 +3177,16 @@ pub(crate) struct FrameStats {
     /// render targets a material samples.
     pub textures: u32,
     /// Bytes of the resident material textures in the VRAM cache, the policy's budget, how
-    /// many of them a live material pins, and the uploads and evictions since the renderer
-    /// started, with the evictions of each reason.
+    /// many of them this frame drew (those are pinned), and the uploads and evictions since
+    /// the renderer started, with the evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
     pub texture_pinned: u64,
     pub texture_uploads: u64,
+    /// Uploads, of those, of a texture that was evicted and drawn again; and the textures
+    /// this frame drew without, their upload waiting for a later frame.
+    pub texture_reloads: u64,
+    pub texture_uploads_deferred: u32,
     pub texture_evicted: u64,
     pub texture_evicted_idle: u64,
     pub texture_evicted_budget: u64,
@@ -3268,13 +3288,23 @@ pub(crate) struct Gpu {
     /// `Texture` entities by texture index.
     texture_slots: EntitySlots,
     texture_logs: ChangeFeed,
-    /// Material textures resident in the VRAM cache and the references live materials pin.
+    /// The textures each `Material` or `MaterialSlots` entity names, for those that name any.
+    material_textures: HashMap<Entity, Vec<Entity>>,
+    /// Material textures resident in the VRAM cache and the references that pin the ones the
+    /// last frame drew.
     textures: ResourceCache<Entity, TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
     /// Textures whose texels include transparency, so a material naming one is see-through.
     textures_with_alpha: HashSet<Entity>,
+    /// Textures the policy evicted, until they are uploaded again or their texels change.
+    textures_evicted: HashSet<Entity>,
+    /// Textures whose upload failed, not tried again until their texels change.
+    textures_failed: HashSet<Entity>,
     started: luna_platform::Instant,
     texture_uploads: u64,
+    texture_reloads: u64,
+    /// Evicted textures this frame drew and left for a later frame to upload.
+    texture_deferred: u32,
     /// Portable: every material texture in one array texture.
     material_array: Option<MaterialArray>,
     /// When, on the resource caches' clock, at most half the array's layers were first seen in
@@ -3416,11 +3446,16 @@ impl Gpu {
             material_logs: ChangeFeed::default(),
             texture_slots: EntitySlots::default(),
             texture_logs: ChangeFeed::default(),
+            material_textures: HashMap::new(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
             textures_with_alpha: HashSet::new(),
+            textures_evicted: HashSet::new(),
+            textures_failed: HashSet::new(),
             started: luna_platform::Instant::now(),
             texture_uploads: 0,
+            texture_reloads: 0,
+            texture_deferred: 0,
             material_array: None,
             array_slack_since: None,
             sampler,
@@ -3470,7 +3505,8 @@ impl Gpu {
     }
 
     /// Follows the Registry's mesh, texture and material entities from their change logs: uploads
-    /// what was added or changed, frees what was removed.
+    /// the meshes that were added or changed, writes the material rows, frees what was removed.
+    /// Textures are uploaded once the frame knows what it draws (`sync_drawn_textures`).
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
@@ -3478,15 +3514,6 @@ impl Gpu {
         let moved = self.shrink_material_array(registry)?;
         let rows_stale = self.sync_textures(registry)?;
         self.sync_materials(registry, rows_stale || moved)?;
-        // No live material names a texture the sweep evicts, so no row changes.
-        self.sweep_textures(registry)?;
-        // The portable array is built again when a texture index has no layer in it. A texture
-        // that left (evicted, despawned) leaves a layer no row points at, for the next upload.
-        let layers = self.material_array.map(|a| a.layers);
-        if !self.bindless() && layers.is_none_or(|n| n < self.texture_slots.capacity()) {
-            let blob = registry.register_blob(PIXELS_BLOB);
-            self.rebuild_material_array(registry, blob)?;
-        }
         if meshes_changed {
             // shortcut: every instance is looked at again when meshes come or go, so instances
             // of a removed mesh stop and waiting ones start drawing; keep instances per mesh
@@ -3669,6 +3696,7 @@ impl Gpu {
             cluster_count: counts[CLUSTERS],
             node_count: counts[NODES],
             depth,
+            bounds: mesh.bounds,
             ranges,
         };
         let bytes: u64 = counts
@@ -3691,9 +3719,9 @@ impl Gpu {
     }
 
     /// Frees the textures whose `Texture`, texels or `GpuTexture` changed or are gone. A texture
-    /// gets its index, and its texels their upload, when the row of a material that names it is
-    /// written: an image no material names holds nothing here. Returns whether material rows
-    /// have to be looked at again.
+    /// gets its index, and its texels their upload, in the first frame that draws a material
+    /// naming it: an image no drawn material names holds nothing here. Returns whether material
+    /// rows have to be looked at again.
     fn sync_textures(&mut self, registry: &mut Registry) -> Result<bool> {
         let (texture, blob) = (
             registry.register::<Texture>(),
@@ -3711,6 +3739,7 @@ impl Gpu {
             Poll::Nothing => Vec::new(),
             Poll::Missed => {
                 let mut all: Vec<Entity> = self.texture_slots.entities().collect();
+                all.extend(self.textures_evicted.iter().chain(&self.textures_failed));
                 registry
                     .query::<(Entity, &Texture)>()
                     .for_each(registry, |(e, _)| all.push(e));
@@ -3728,6 +3757,9 @@ impl Gpu {
             // The texels changed, or are gone: a cached mip chain of the old ones must not be
             // reused, whether or not the texture is on the GPU now.
             Self::forget_ram(&ram, e);
+            // Whatever it holds now was never evicted and never failed to upload.
+            self.textures_evicted.remove(&e);
+            self.textures_failed.remove(&e);
             if render_target(registry, e) {
                 // Drawn on the GPU: one that has an index is bound or copied into its layer
                 // every frame, whatever changed about it.
@@ -3741,6 +3773,15 @@ impl Gpu {
             any |= resident || texels(registry, e, blob).is_some();
         }
         Ok(any)
+    }
+
+    /// What a `width` x `height` texture holds on the GPU: its own chain, or its layer of the
+    /// portable array.
+    fn texture_bytes(&self, width: u32, height: u32) -> u64 {
+        (match self.bindless() {
+            true => mip_chain_len(width, height),
+            false => mip_chain_len(LAYER_SIZE, LAYER_SIZE),
+        }) as u64
     }
 
     /// Uploads texture `e` and inserts it into the resource cache. Bindless, its flattened mip
@@ -3799,11 +3840,7 @@ impl Gpu {
                 flat = Some(bytes);
             }
         }
-        // What the texture holds on the GPU: its own chain, or its layer of the portable array.
-        let bytes = match self.bindless() {
-            true => mip_chain_len(width, height),
-            false => mip_chain_len(LAYER_SIZE, LAYER_SIZE),
-        } as u64;
+        let bytes = self.texture_bytes(width, height);
         // Whether this image has any transparency at all. Which pass a triangle belongs to is
         // decided from the material row before a texture is ever read, so the only way a texture's
         // alpha can make a surface see-through is for the row to be told about it here, once per
@@ -3902,75 +3939,146 @@ impl Gpu {
         }
     }
 
-    /// Makes `textures`, which a material names, resident: a render target gets its index, any
-    /// other texture not in the cache (never named before, or evicted) is uploaded from its
-    /// blob.
-    fn ensure_textures(&mut self, registry: &mut Registry, textures: &[Entity]) -> Result<()> {
-        if textures.is_empty() {
-            return Ok(());
+    /// Makes the material textures this frame draws resident and lets the others go, by the
+    /// resource policy. A texture is drawn when a material that names it belongs to an
+    /// instance inside the frustum of one of `views`, hidden behind something or not. A
+    /// shadow map's view is none of them: it draws whole triangles and samples no texture.
+    ///
+    /// A drawn texture is pinned for the frame. One that is not is released, so its idle time
+    /// and its place in the budget's order run from the last frame that drew it. A drawn
+    /// texture that is not resident is uploaded from its blob: at once when it never was, and
+    /// when the policy had evicted it, while the frame's returning textures fit in
+    /// `RELOAD_BYTES` (the first one always goes). An upload that would cross the budget
+    /// evicts for its room first. Then the cache is swept, and the material rows are written
+    /// again if a texture came or went: a row names no texture while its texture is away, so
+    /// the surface shows the material's own factors, never the texels of whatever took the
+    /// index.
+    fn sync_drawn_textures(&mut self, registry: &mut Registry, views: &[[Vec4; 5]]) -> Result<()> {
+        // The clock the RAM cache is swept on, so both caches agree on what is idle.
+        let now = luna_resource::now_ms(registry);
+        let policy = luna_resource::settings(registry);
+        self.textures
+            .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
+
+        // The material rows that name a texture, and which of them an instance in view names.
+        let rows = &self.material_index;
+        let named: Vec<(usize, &Vec<Entity>)> = (self.material_textures.iter())
+            .filter_map(|(e, textures)| Some((*rows.get(e)? as usize, textures)))
+            .collect();
+        let mut wanted = vec![false; self.materials.len()];
+        for (row, _) in &named {
+            wanted[*row] = true;
+        }
+        let meshes = &self.meshes;
+        self.instances
+            .find_drawn(|mesh| meshes[mesh as usize].bounds, views, &mut wanted);
+        let mut drawn: Vec<Entity> = (named.iter())
+            .filter(|(row, _)| !wanted[*row])
+            .flat_map(|(_, textures)| textures.iter().copied())
+            .collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+
+        let released: Vec<(Entity, ResourceRef)> = (self.texture_refs.iter())
+            .filter(|(e, _)| drawn.binary_search(e).is_err())
+            .map(|(e, r)| (*e, *r))
+            .collect();
+        for (e, r) in released {
+            self.textures.release(r, now);
+            self.texture_refs.remove(&e);
+        }
+
+        // Before anything is evicted to make room, so nothing this frame draws can go.
+        for &e in &drawn {
+            self.pin_texture(e, now);
         }
         let blob = registry.register_blob(PIXELS_BLOB);
-        for &e in textures {
-            if self.textures.find(&e).is_some() {
-                continue;
-            }
-            if render_target(registry, e) {
-                if self.texture_slots.get(e).is_none() {
-                    self.texture_slots.insert(e);
-                }
+        let budget = policy.vram_budget_bytes();
+        let mut changed = false;
+        let mut failed = Ok(());
+        let mut reloaded = 0;
+        self.texture_deferred = 0;
+        for &e in &drawn {
+            // A render target is bound, not uploaded.
+            if self.texture_refs.contains_key(&e)
+                || self.textures_failed.contains(&e)
+                || render_target(registry, e)
+            {
                 continue;
             }
             let Some((width, height, rgba)) = texels(registry, e, blob) else {
                 continue;
             };
+            let returning = self.textures_evicted.contains(&e);
+            let bytes = self.texture_bytes(width, height);
+            if returning && reloaded > 0 && reloaded + bytes > RELOAD_BYTES {
+                self.texture_deferred += 1;
+                continue;
+            }
+            // Room is made first, so the upload takes the index, and on the portable path the
+            // array layer, that a texture evicted for it leaves.
+            if budget > 0 && self.textures.bytes() + bytes > budget {
+                let room = budget.saturating_sub(bytes).max(1);
+                self.textures.set_policy(room, u64::from(policy.idle_ms));
+                changed |= self.evict_textures(now)?;
+                self.textures.set_policy(budget, u64::from(policy.idle_ms));
+            }
             if self.texture_slots.get(e).is_some() {
                 self.free_texture(e)?;
             }
-            self.upload_texture(registry, e, width, height, rgba)?;
-        }
-        Ok(())
-    }
-
-    /// When the cache's sweep is due, pins the textures live materials name, releases the rest,
-    /// and evicts unpinned textures by the resource policy.
-    fn sweep_textures(&mut self, registry: &mut Registry) -> Result<()> {
-        // The clock the RAM cache is swept on, so both caches agree on what is idle.
-        let now = luna_resource::now_ms(registry);
-        let policy = luna_resource::settings(registry);
-        // Set first: the idle time decides how often the cache is swept.
-        self.textures
-            .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
-        if !self.textures.sweep_due(now) {
-            return Ok(());
-        }
-        let used = material_textures(registry);
-        let unused: Vec<(Entity, luna_resource::ResourceRef)> = self
-            .texture_refs
-            .iter()
-            .filter(|(e, _)| !used.contains(*e))
-            .map(|(e, r)| (*e, *r))
-            .collect();
-        for (e, r) in unused {
-            self.textures.release(r, now);
-            self.texture_refs.remove(&e);
-        }
-        for &e in &used {
-            if self.texture_refs.contains_key(&e) {
+            if let Err(error) = self.upload_texture(registry, e, width, height, rgba) {
+                // The frame reports it once; the frames after it draw without the texture.
+                self.textures_failed.insert(e);
+                failed = failed.and(Err(error));
                 continue;
             }
-            if let Some(r) = self.textures.find(&e)
-                && self.textures.acquire(r, now).is_some()
-            {
-                self.texture_refs.insert(e, r);
+            if returning {
+                reloaded += bytes;
+                self.texture_reloads += 1;
+                self.textures_evicted.remove(&e);
             }
+            self.pin_texture(e, now);
+            changed = true;
         }
+        if self.textures.sweep_due(now) {
+            changed |= self.evict_textures(now)?;
+        }
+        if changed {
+            let written = self.material_rows_written;
+            self.sync_materials(registry, true)?;
+            self.material_rows_written |= written;
+        }
+        // The portable array is built again when a texture index has no layer in it. A texture
+        // that left (evicted, despawned) leaves a layer no row points at, for the next upload.
+        let layers = self.material_array.map(|a| a.layers);
+        if !self.bindless() && layers.is_none_or(|n| n < self.texture_slots.capacity()) {
+            self.rebuild_material_array(registry, blob)?;
+        }
+        failed
+    }
+
+    /// Pins texture `e`, which the frame draws, if it is resident and not pinned yet.
+    fn pin_texture(&mut self, e: Entity, now: u64) {
+        if !self.texture_refs.contains_key(&e)
+            && let Some(r) = self.textures.find(&e)
+            && self.textures.acquire(r, now).is_some()
+        {
+            self.texture_refs.insert(e, r);
+        }
+    }
+
+    /// Sweeps the cache by its policy and frees what it evicts: the GPU objects after a device
+    /// idle, and the texture index. Returns whether a texture went.
+    fn evict_textures(&mut self, now: u64) -> Result<bool> {
+        let mut any = false;
         for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
             if let (Some(slot), Some(texture)) = (self.texture_slots.remove(e), value.texture) {
                 self.destroy_texture(slot, texture)?;
             }
-            self.texture_refs.remove(&e);
+            self.textures_evicted.insert(e);
+            any = true;
         }
-        Ok(())
+        Ok(any)
     }
 
     /// Finds the material texture indices render targets hold this frame and marks their
@@ -4192,17 +4300,21 @@ impl Gpu {
         changed.sort_unstable();
         changed.dedup();
 
-        // A material names its textures; a texture the policy evicted while no material named it
-        // is uploaded again before the row pointing at it is written, so a reference never sees a
-        // hole.
-        let mut needed: Vec<Entity> = changed
-            .iter()
-            .flat_map(|&e| material_textures_of(registry, e))
-            .collect();
-        needed.sort_unstable();
-        needed.dedup();
-        for e in needed {
-            self.ensure_textures(registry, &[e])?;
+        // What each one names is kept for the frame's test of what it draws. A render target
+        // gets its texture index here, drawn or not: it is bound, not uploaded. Any other
+        // texture gets its index from the frame that draws it, and its row names none until
+        // then.
+        for &e in &changed {
+            let named = material_textures_of(registry, e);
+            for &t in &named {
+                if render_target(registry, t) && self.texture_slots.get(t).is_none() {
+                    self.texture_slots.insert(t);
+                }
+            }
+            match named.is_empty() {
+                true => self.material_textures.remove(&e),
+                false => self.material_textures.insert(e, named),
+            };
         }
         let slots = &self.texture_slots;
         let texture = |t: Option<Entity>| t.and_then(|t| slots.get(t)).unwrap_or(NO_TEXTURE);
@@ -4550,6 +4662,22 @@ impl Gpu {
                 uploaded += r.len() as u32;
             }
         }
+        // The cameras with a target texture, which draw a view each before the main one.
+        let wanted: Vec<_> = self
+            .extract
+            .cameras
+            .with_targets()
+            .filter_map(|(e, t, c)| Some((e, t, c, self.slots.render_target(c.target?)?)))
+            // Tonemapping writes the output format.
+            .filter(|(.., target)| target.1.format == OUTPUT_FORMAT)
+            .collect();
+        // Material textures follow what those views and the main one draw.
+        let frusta: Vec<[Vec4; 5]> = (wanted.iter())
+            .map(|(_, t, c, target)| (t, c, (target.1.width, target.1.height)))
+            .chain([(&cam_t, &cam, (width, height))])
+            .map(|(t, c, (w, h))| drawn_planes(t, c, scaled(w, h, settings.render_scale)))
+            .collect();
+        self.sync_drawn_textures(registry, &frusta)?;
         // What the cascade cache asks: a frame that wrote no instance, uploaded no mesh and
         // wrote no material row cannot have moved a shadow caster or made one see-through, and
         // one that did has to redraw.
@@ -4677,14 +4805,6 @@ impl Gpu {
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
         };
-        let wanted: Vec<_> = self
-            .extract
-            .cameras
-            .with_targets()
-            .filter_map(|(e, t, c)| Some((e, t, c, self.slots.render_target(c.target?)?)))
-            // Tonemapping writes the output format.
-            .filter(|(.., target)| target.1.format == OUTPUT_FORMAT)
-            .collect();
         let mut kept = vec![];
         for (e, state) in std::mem::take(&mut self.targets) {
             match wanted.iter().any(|w| w.0 == e) {
@@ -5007,6 +5127,8 @@ impl Gpu {
             texture_budget_bytes: budget,
             texture_pinned: cache.pinned,
             texture_uploads: self.texture_uploads,
+            texture_reloads: self.texture_reloads,
+            texture_uploads_deferred: self.texture_deferred,
             texture_evicted: cache.evicted,
             texture_evicted_idle: cache.evicted_idle,
             texture_evicted_budget: cache.evicted_budget,
@@ -7161,32 +7283,6 @@ fn material_textures_of(registry: &Registry, e: Entity) -> Vec<Entity> {
             }
         }
     }
-    out
-}
-
-/// Every texture entity a live `Material` or `MaterialSlots` names.
-fn material_textures(registry: &mut Registry) -> HashSet<Entity> {
-    let mut materials = Vec::new();
-    registry
-        .query::<(Entity, &Material)>()
-        .for_each(registry, |(_, m)| materials.push(*m));
-    let mut lists = Vec::new();
-    registry
-        .query::<(Entity, &MaterialSlots)>()
-        .for_each(registry, |(_, l)| lists.push(*l));
-    let mut out = HashSet::new();
-    let mut named = Vec::new();
-    for m in &materials {
-        textures_of_material(m, &mut named);
-    }
-    for list in &lists {
-        for m in list.materials.iter().flatten() {
-            if let Some(m) = registry.get::<Material>(*m) {
-                textures_of_material(m, &mut named);
-            }
-        }
-    }
-    out.extend(named);
     out
 }
 

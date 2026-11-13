@@ -169,6 +169,27 @@ fn scene_in(
 }
 
 /// Runs `f` on the App's renderer.
+/// Draws `material` where the camera of `scene_in` looks, on a small sphere the unit sphere at
+/// the origin hides: no pixel shows it, and its textures are resident like those of any
+/// instance in view.
+fn draw_hidden(app: &mut App, material: luna_ecs::Entity) {
+    let mut mesh = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &Mesh)>()
+        .for_each(&mut app.registry, |(e, _)| mesh = Some(e));
+    let mesh = mesh.unwrap_or_else(|| spawn_mesh(&mut app.registry, &sphere_mesh()));
+    app.registry.spawn((
+        Transform {
+            scale: [0.4; 3],
+            ..Transform::from_translation([0.0, 0.0, -2.0])
+        },
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ));
+}
+
 fn renderer<R>(app: &App, f: impl FnOnce(&mut Renderer) -> R) -> R {
     let handle = luna_renderer::renderer_handle(&app.registry).unwrap();
     handle.with(f).unwrap()
@@ -885,14 +906,15 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
             .get_mut::<luna_resource::ResourceSettings>(policy)
             .unwrap()
             .idle_ms = 1;
-        // The sphere's checker takes texture index 0; a second texture another material names
-        // stays resident behind it the whole time.
+        // The sphere's checker takes texture index 0; a second texture, drawn behind the
+        // sphere, stays resident the whole time.
         let checker_tex = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
         let kept = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [blue, red]));
-        app.registry.spawn((Material {
+        let kept = app.registry.spawn((Material {
             base_color_tex: Some(kept),
             ..Material::default()
         },));
+        draw_hidden(&mut app, kept);
         let material = Material {
             base_color: [1.0; 4],
             base_color_tex: Some(checker_tex),
@@ -911,7 +933,11 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
             let mut found = None;
             app.registry
                 .query::<(luna_ecs::Entity, &MeshInstance)>()
-                .for_each(&mut app.registry, |(_, i)| found = i.material);
+                .for_each(&mut app.registry, |(_, i)| {
+                    if i.material != Some(kept) {
+                        found = i.material
+                    }
+                });
             found.unwrap()
         };
         // Cell (1, 2) is the second color, cell (2, 2) the first.
@@ -930,7 +956,7 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
         assert!(close(b, blue) && close(r, red), "{backend:?}: {b:?} {r:?}");
         assert_eq!(s["texture_uploads"], 2, "{backend:?}");
 
-        // Nothing names the checker: a sweep lets it go and the one after evicts it.
+        // Nothing names the checker: the next frame lets it go and the sweep after evicts it.
         app.registry
             .get_mut::<Material>(sphere)
             .unwrap()
@@ -962,6 +988,198 @@ fn frames_draw_after_a_material_texture_is_evicted_named_again_and_despawned() {
             close(b, [255; 4]) && close(r, [255; 4]),
             "{backend:?}: {b:?} {r:?}"
         );
+    }
+}
+
+#[test]
+fn a_texture_evicted_while_nothing_drew_it_is_drawn_again_by_the_frame_its_instance_returns_in() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    let mut paths = vec![(Backend::WebGpu, false), (Backend::WebGpuExtended, true)];
+    if cfg!(feature = "vulkan") {
+        paths.extend([(Backend::Vulkan, true), (Backend::Vulkan, false)]);
+    }
+    for (backend, bindless) in paths {
+        let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+            continue;
+        };
+        app.add_module(luna_resource::ResourceModule::default())
+            .unwrap();
+        let policy = app.registry.singleton(luna_resource::RESOURCE);
+        app.registry
+            .get_mut::<luna_resource::ResourceSettings>(policy)
+            .unwrap()
+            .idle_ms = 1;
+        let checker_tex = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [red, blue]));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(checker_tex),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        if stats(&mut app)["bindless"] != json!(bindless) {
+            println!("skipping {backend:?}: no binding arrays");
+            continue;
+        }
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        let what = format!("{backend:?}, bindless {bindless}");
+        let sphere = {
+            let mut found = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, _)| found = Some(e));
+            found.unwrap()
+        };
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        let cells = |app: &mut App, step: &str| {
+            app.update();
+            let s = stats(app);
+            let image = frame(app);
+            let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+            println!("{what}, {step}: {b:?} and {r:?}");
+            (b, r, s)
+        };
+        let (b, r, _) = cells(&mut app, "in view");
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
+
+        // The sphere stands far to the side: no view draws it, and the idle time later its
+        // texture is gone though its material names it.
+        let stand = |app: &mut App, x: f32| {
+            app.registry
+                .get_mut::<Transform>(sphere)
+                .unwrap()
+                .translation = [x, 0.0, 0.0];
+        };
+        stand(&mut app, 100.0);
+        app.update();
+        luna_resource::advance_clock(&app.registry, 150);
+        let (b, r, s) = cells(&mut app, "out of view");
+        assert_eq!(s["texture_evicted_idle"], 1, "{what}: {s}");
+        assert_eq!(s["textures"], 0, "{what}: {s}");
+        assert_eq!(s["texture_bytes"], 0, "{what}: {s}");
+        assert!(!close(b, blue) && !close(r, red), "{what}: {b:?} {r:?}");
+
+        // Back in view: that frame uploads the texture again and draws with it.
+        stand(&mut app, 0.0);
+        let (b, r, s) = cells(&mut app, "in view again");
+        assert_eq!(s["texture_reloads"], 1, "{what}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 0, "{what}: {s}");
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
+    }
+}
+
+#[test]
+fn a_surface_whose_evicted_texture_waits_for_its_upload_shows_the_colour_of_its_material() {
+    let _gpu = one_at_a_time();
+    let (red, blue) = ([230, 40, 40, 255], [40, 60, 230, 255]);
+    let yellow = [230, 200, 40, 255];
+    let mut paths = vec![(Backend::WebGpu, false), (Backend::WebGpuExtended, true)];
+    if cfg!(feature = "vulkan") {
+        paths.extend([(Backend::Vulkan, true), (Backend::Vulkan, false)]);
+    }
+    for (backend, bindless) in paths {
+        let Some(mut app) = new_app_with(backend, SIZE, bindless) else {
+            continue;
+        };
+        app.add_module(luna_resource::ResourceModule::default())
+            .unwrap();
+        let policy = app.registry.singleton(luna_resource::RESOURCE);
+        app.registry
+            .get_mut::<luna_resource::ResourceSettings>(policy)
+            .unwrap()
+            .idle_ms = 1;
+        // Four textures of 1024 x 1024, 5,592,404 bytes each on the GPU: one frame uploads
+        // three of them again. The sphere's checker is the youngest, so it is the one that
+        // waits; the three before it are drawn behind the sphere.
+        const EDGE: u32 = 1024;
+        for _ in 0..3 {
+            let texels = yellow.repeat((EDGE * EDGE) as usize);
+            let texture = spawn_texture(&mut app.registry, EDGE, EDGE, texels);
+            let material = app.registry.spawn((Material {
+                base_color_tex: Some(texture),
+                ..Material::default()
+            },));
+            draw_hidden(&mut app, material);
+        }
+        let checker_tex =
+            spawn_texture(&mut app.registry, EDGE, EDGE, checker(EDGE, 4, [red, blue]));
+        let material = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(checker_tex),
+            ..Material::default()
+        };
+        let mut app = scene_in(
+            app,
+            sphere_mesh(),
+            material,
+            Transform::IDENTITY,
+            3.0,
+            [0.0, 0.0, -1.0],
+        );
+        if stats(&mut app)["bindless"] != json!(bindless) {
+            println!("skipping {backend:?}: no binding arrays");
+            continue;
+        }
+        set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
+        let what = format!("{backend:?}, bindless {bindless}");
+        let camera = {
+            let mut found = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &Camera)>()
+                .for_each(&mut app.registry, |(e, _)| found = Some(e));
+            found.unwrap()
+        };
+        // Cell (1, 2) is the second color, cell (2, 2) the first.
+        let (bx, by) = pixel_of(0.375, 0.625);
+        let (rx, ry) = pixel_of(0.625, 0.625);
+        let close = |p: [u8; 4], q: [u8; 4]| p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 12);
+        let cells = |app: &mut App, step: &str| {
+            app.update();
+            let s = stats(app);
+            let image = frame(app);
+            let (b, r) = (image.pixel(bx, by), image.pixel(rx, ry));
+            println!("{what}, {step}: {b:?} and {r:?}");
+            (b, r, s)
+        };
+        let (b, r, s) = cells(&mut app, "first drawn");
+        assert_eq!(s["texture_uploads"], 4, "all at once: {what}: {s}");
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
+
+        // The camera turns its back on all of them for longer than the idle time.
+        let turn = |app: &mut App, rotation: [f32; 4]| {
+            app.registry.get_mut::<Transform>(camera).unwrap().rotation = rotation;
+        };
+        turn(&mut app, [0.0, 1.0, 0.0, 0.0]);
+        app.update();
+        luna_resource::advance_clock(&app.registry, 150);
+        app.update();
+        assert_eq!(stats(&mut app)["texture_evicted"], 4, "{what}");
+
+        // It turns back: three textures return in that frame, and the sphere, whose texture
+        // is the fourth, is drawn with its material's white.
+        turn(&mut app, [0.0, 0.0, 0.0, 1.0]);
+        let (b, r, s) = cells(&mut app, "the frame they return in");
+        assert_eq!(s["texture_reloads"], 3, "{what}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 1, "{what}: {s}");
+        assert!(
+            close(b, [255; 4]) && close(r, [255; 4]),
+            "{what}: {b:?} {r:?}"
+        );
+
+        let (b, r, s) = cells(&mut app, "the frame after");
+        assert_eq!(s["texture_reloads"], 4, "{what}: {s}");
+        assert_eq!(s["texture_uploads_deferred"], 0, "{what}: {s}");
+        assert!(close(b, blue) && close(r, red), "{what}: {b:?} {r:?}");
     }
 }
 
@@ -1002,13 +1220,16 @@ fn materials_sample_their_own_texels_after_the_material_array_shrinks_and_a_laye
         }
         let checker_tex = textures.remove(checker_at);
         textures.push(solid(&mut app, green));
+        // Each of the others is drawn behind the sphere.
         let others: Vec<luna_ecs::Entity> = textures
             .iter()
             .map(|&t| {
-                app.registry.spawn((Material {
+                let material = app.registry.spawn((Material {
                     base_color_tex: Some(t),
                     ..Material::default()
-                },))
+                },));
+                draw_hidden(&mut app, material);
+                material
             })
             .collect();
         let material = Material {
@@ -1033,7 +1254,11 @@ fn materials_sample_their_own_texels_after_the_material_array_shrinks_and_a_laye
             let mut found = None;
             app.registry
                 .query::<(luna_ecs::Entity, &MeshInstance)>()
-                .for_each(&mut app.registry, |(_, i)| found = i.material);
+                .for_each(&mut app.registry, |(_, i)| {
+                    if !others.contains(&i.material.unwrap()) {
+                        found = i.material
+                    }
+                });
             found.unwrap()
         };
         let what = format!("{backend:?}, bindless {bindless}, checker at {checker_at}");
@@ -1094,10 +1319,11 @@ fn materials_sample_their_own_texels_after_the_material_array_shrinks_and_a_laye
         let s = stats(&mut app);
         assert_eq!(s["texture_evicted"], 3, "{what}: {s}");
         let fresh = spawn_texture(&mut app.registry, 64, 64, checker(64, 4, [blue, red]));
-        app.registry.spawn((Material {
+        let behind = app.registry.spawn((Material {
             base_color_tex: Some(fresh),
             ..Material::default()
         },));
+        draw_hidden(&mut app, behind);
         let (b, r, s) = cells(&mut app, "a layer reused");
         assert_eq!(s["textures"], 2, "{what}: {s}");
         layers(&s, 2);

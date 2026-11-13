@@ -16,7 +16,7 @@ use std::hash::Hash;
 /// evicted or removed the slot's generation changes, and every call with the old reference
 /// fails instead of touching another entry's data. The layout is POD, so a reference could
 /// cross an API table or sit in Registry data; the ones that exist stay inside the renderer,
-/// which holds one per texture a live material pins.
+/// which holds one per texture its last frame drew.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(C)]
 pub struct ResourceRef {
