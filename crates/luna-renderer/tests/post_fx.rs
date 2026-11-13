@@ -141,6 +141,26 @@ fn the_blend_radius_fades_a_volume_in_from_outside_its_box() {
 }
 
 #[test]
+fn a_default_volume_fades_in_over_the_last_meter_outside_its_box() {
+    let mut registry = Registry::new();
+    // The default box reaches x = 10.
+    volume(
+        &mut registry,
+        [0.0; 3],
+        1.0,
+        PostFxVolume::default(),
+        saturation(0.0),
+    );
+    assert_eq!(post_fx_at(&mut registry, [9.0, 0.0, 0.0]).0.saturation, 0.0);
+    // Half a meter outside: half the weight.
+    assert_eq!(post_fx_at(&mut registry, [10.5, 0.0, 0.0]).0.saturation, 0.5);
+    // Two meters outside it is not reached at all.
+    let outside = post_fx_at(&mut registry, [12.0, 0.0, 0.0]);
+    assert_eq!(outside.0.saturation, 1.0);
+    assert_eq!(outside.1, 0);
+}
+
+#[test]
 fn a_bounded_volume_measures_the_distance_along_its_own_axes() {
     let mut registry = Registry::new();
     let mut box_volume = box_volume(1.0, 0, 4.0, 1.0, true);
@@ -354,6 +374,26 @@ fn a_tone_mapping_mode_switches_at_half_weight() {
         1,
         "at half: the volume's mode"
     );
+}
+
+#[test]
+fn eye_adaptation_fades_in_with_a_volumes_weight() {
+    // How much of the adapted exposure a view takes is an amount: a volume a quarter of the way
+    // in brings a quarter of it, instead of nothing below half weight and all of it from there.
+    let mut settings = PostFxSettings::overriding(&[PostFxSettings::AUTO_EXPOSURE]);
+    settings.auto_exposure = 1.0;
+    for weight in [0.25, 0.5, 0.75] {
+        let mut registry = Registry::new();
+        volume(
+            &mut registry,
+            [0.0; 3],
+            1.0,
+            box_volume(1.0, 0, 0.0, weight, true),
+            settings,
+        );
+        let amount = post_fx_at(&mut registry, [0.0; 3]).0.auto_exposure;
+        assert_eq!(amount, weight, "at weight {weight}");
+    }
 }
 
 #[test]

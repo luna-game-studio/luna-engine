@@ -2916,7 +2916,7 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
         let Some(mut steady) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        set_fx(&mut steady, |fx| fx.auto_exposure = 0);
+        set_fx(&mut steady, |fx| fx.auto_exposure = 0.0);
         steady.update();
         let fixed = frame(&mut steady);
 
@@ -2962,7 +2962,7 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.auto_exposure = 1;
+        fx.auto_exposure = 1.0;
         fx.adapt_to_bright = speed;
         fx.adapt_to_dark = speed;
         fx.exposure_min = -8.0;
@@ -3039,7 +3039,7 @@ fn eye_adaptation_off_leaves_the_exposure_to_the_artist() {
         }
         let s = stats(&mut app);
         assert_eq!(s["exposure_ev"], json!(0.0), "{backend:?}: no adaptation");
-        assert_eq!(s["post_fx"]["auto_exposure"], json!(0), "{backend:?}");
+        assert_eq!(s["post_fx"]["auto_exposure"], json!(0.0), "{backend:?}");
     }
 }
 
@@ -3063,7 +3063,7 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.auto_exposure = 1;
+        fx.auto_exposure = 1.0;
         fx.adapt_to_bright = 200.0;
         fx.adapt_to_dark = 200.0;
         fx.bloom_intensity = 1.0;

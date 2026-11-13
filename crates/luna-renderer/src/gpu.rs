@@ -452,7 +452,13 @@ impl ViewState {
                 8,
                 BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
             )?,
-            fx: GpuBuffer::new(device, size_of::<PostFxGpu>() as u64, BufferUsage::STORAGE)?,
+            // A uniform on the portable path, where a stage's storage buffers are counted, and
+            // an element of the buffer array on the bindless one.
+            fx: GpuBuffer::new(
+                device,
+                size_of::<PostFxGpu>() as u64,
+                BufferUsage::UNIFORM | BufferUsage::STORAGE,
+            )?,
             fx_written: None,
             bloom: None,
             bloom_views: vec![],
@@ -1345,7 +1351,7 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     sampled(SampleType::Float),
     sampled(SampleType::Float),
     READ,
-    READ,
+    UNIFORM,
     READ,
     storage_texture(TextureFormat::Rgba16Float),
 ];
@@ -1697,7 +1703,7 @@ impl Pipelines {
                 &[
                     UNIFORM,
                     READ,
-                    READ,
+                    UNIFORM,
                     BindingKind::StorageTexture {
                         format: TextureFormat::Rgba16Float,
                         access: StorageAccess::WriteOnly,
@@ -1711,14 +1717,14 @@ impl Pipelines {
                 v,
                 shaders::bloom_bright,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_down: compute(
                 device,
                 v,
                 shaders::bloom_down,
                 "main",
-                &[READ, sampled(SampleType::Float), bloom_mip],
+                &[UNIFORM, sampled(SampleType::Float), bloom_mip],
             )?,
             bloom_up: compute(
                 device,
@@ -1726,7 +1732,7 @@ impl Pipelines {
                 shaders::bloom_up,
                 "main",
                 &[
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Float),
                     sampled(SampleType::Float),
                     bloom_mip,
@@ -1746,7 +1752,7 @@ impl Pipelines {
                 "dof",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::Float),
                     storage_texture(TextureFormat::Rgba16Float),
@@ -1791,7 +1797,7 @@ impl Pipelines {
                 "ssr",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1825,7 +1831,7 @@ impl Pipelines {
                 "ssr_resolve",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1839,7 +1845,7 @@ impl Pipelines {
                 "taa",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
@@ -1853,7 +1859,7 @@ impl Pipelines {
                 "motion_blur",
                 &[
                     UNIFORM,
-                    READ,
+                    UNIFORM,
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::Depth),
                     sampled(SampleType::UnfilterableFloat),
@@ -1887,7 +1893,7 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         sampled(SampleType::Depth),
                         READ,
-                        READ,
+                        UNIFORM,
                         sampled(SampleType::Depth),
                         // The scene before this pass drew, which a distorting surface bends.
                         sampled(SampleType::UnfilterableFloat),
@@ -1999,7 +2005,7 @@ impl Pipelines {
                         READ,
                         READ,
                         READ,
-                        READ,
+                        UNIFORM,
                         sampled(SampleType::Float),
                         sampled(SampleType::UnfilterableFloat),
                         sampled(SampleType::UnfilterableFloat),
@@ -2258,11 +2264,9 @@ impl PostFxGpu {
                 s.exposure,
                 s.tonemap as f32,
                 // Apart from the artist's exposure: the bloom's threshold is a level of the
-                // adapted scene, so this one is applied before it and that one after.
-                match s.auto_exposure != 0 {
-                    true => adapted_ev.exp2(),
-                    false => 1.0,
-                },
+                // adapted scene, so this one is applied before it and that one after. As much of
+                // the adaptation as `auto_exposure` says, so a volume fades it in.
+                (adapted_ev * s.auto_exposure.clamp(0.0, 1.0)).exp2(),
                 graded as u8 as f32,
             ],
             white: [white[0], white[1], white[2], s.vignette.clamp(0.0, 1.0)],
@@ -2463,6 +2467,22 @@ mod post_fx_block_tests {
             ..neutral
         };
         assert_eq!(block(&cut, 0).tone[3], 0.0);
+    }
+
+    #[test]
+    fn the_block_takes_as_much_of_the_adapted_exposure_as_the_settings_ask_for() {
+        // `block` adapts by one stop.
+        let with = |auto_exposure: f32| {
+            let settings = PostFxSettings {
+                auto_exposure,
+                ..PostFxSettings::NEUTRAL
+            };
+            block(&settings, 0).tone[2]
+        };
+        assert_eq!(with(0.0), 1.0);
+        assert_eq!(with(1.0), 2.0);
+        assert_eq!(with(0.5), 0.5f32.exp2());
+        assert_eq!(with(3.0), 2.0, "an amount above one is all of it");
     }
 
     #[test]
@@ -2854,12 +2874,12 @@ fn shadow_params(
 }
 
 /// How many mips the bloom chain of a view has: half its smaller dimension, halved until it is at
-/// most 16 pixels, and never more than 6.
+/// most 16 pixels, so the widest mip covers the same share of a frame of any size.
 fn bloom_mips(width: u32, height: u32) -> u32 {
     // The chain starts at half the view, so its mip 0 is half the smaller dimension.
     let mut smallest = width.div_ceil(2).max(1).min(height.div_ceil(2).max(1));
     let mut mips = 1;
-    while smallest > 16 && mips < 6 {
+    while smallest > 16 {
         smallest /= 2;
         mips += 1;
     }
@@ -4737,7 +4757,7 @@ impl Gpu {
         // measured for drives the next step's limits and speeds.
         if let Some(view) = views.last() {
             self.exposure.settings = view.fx_settings;
-            if view.fx_settings.auto_exposure != 0 {
+            if view.fx_settings.auto_exposure > 0.0 {
                 let buffer = self.main.exposure.handle;
                 self.exposure.read(&mut self.device, buffer);
             }
@@ -5898,7 +5918,7 @@ impl Gpu {
             .add_pass("sky_prefilter", PassKind::Compute)
             .buffer(view, Access::Uniform(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .buffer(fx_buffer, Access::StorageRead(CS));
+            .buffer(fx_buffer, Access::Uniform(CS));
         for mip in 0..shaders::SKY_MIPS {
             pass = pass.subresource(sky_faces, sky_range(mip), Access::StorageWrite(CS));
         }
@@ -5937,7 +5957,7 @@ impl Gpu {
             .texture(normal, Access::Sampled(CS))
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
-            .buffer(fx_buffer, Access::StorageRead(CS))
+            .buffer(fx_buffer, Access::Uniform(CS))
             .buffer(decals, Access::StorageRead(CS))
             .buffer(light_counts, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
@@ -6159,7 +6179,7 @@ impl Gpu {
                 .texture(forward_maps[2], Access::Sampled(FS))
                 .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
-                .buffer(fx_buffer, Access::StorageRead(FS))
+                .buffer(fx_buffer, Access::Uniform(FS))
                 .texture(depth_copy, Access::Sampled(FS))
                 .texture(behind, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
@@ -6246,7 +6266,7 @@ impl Gpu {
             let binder_resolve = binder.clone();
             g.add_pass("ssr", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(normal, Access::Sampled(CS))
                 .texture(albedo, Access::Sampled(CS))
@@ -6307,7 +6327,7 @@ impl Gpu {
                 );
                 g.add_pass("ssr_resolve", PassKind::Compute)
                     .buffer(view, Access::Uniform(CS))
-                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
                     .texture(map, Access::Sampled(CS))
                     .texture(found, Access::Sampled(CS))
                     .texture(past, Access::Sampled(CS))
@@ -6366,7 +6386,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("dof", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(blurred, Access::StorageWrite(CS))
@@ -6405,7 +6425,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("motion_blur", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(depth, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
@@ -6460,7 +6480,7 @@ impl Gpu {
             let source = scene_hdr;
             g.add_pass("taa", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
-                .buffer(fx_buffer, Access::StorageRead(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
                 .texture(map, Access::Sampled(CS))
                 .texture(source, Access::Sampled(CS))
                 .texture(history, Access::Sampled(CS))
@@ -6492,7 +6512,7 @@ impl Gpu {
                 let (w, h) = (bloom.desc.width, bloom.desc.height);
                 let bright = g
                     .add_pass("bloom_bright", PassKind::Compute)
-                    .buffer(fx_buffer, Access::StorageRead(CS))
+                    .buffer(fx_buffer, Access::Uniform(CS))
                     .texture(scene_hdr, Access::Sampled(CS))
                     .subresource(down, TextureRange::mip(0), Access::StorageWrite(CS));
                 let dst = mip[0];
@@ -6518,7 +6538,7 @@ impl Gpu {
                     let (src, dst) = (mip[m - 1], mip[m]);
                     let pass = g
                         .add_pass(Name::indexed("bloom_down_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(down, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6547,7 +6567,7 @@ impl Gpu {
                     };
                     let pass = g
                         .add_pass(Name::indexed("bloom_up_", m as u64), PassKind::Compute)
-                        .buffer(fx_buffer, Access::StorageRead(CS))
+                        .buffer(fx_buffer, Access::Uniform(CS))
                         .subresource(up, TextureRange::mip(m as u32), Access::StorageWrite(CS));
                     pass.record(move |ctx| {
                         let res = [
@@ -6574,7 +6594,7 @@ impl Gpu {
 
         // Eye adaptation measures the frame it is about to tonemap; the CPU reads it back some
         // frames later and the block's exposure follows. Only the main view's measurement is read.
-        if plan.fx_settings.auto_exposure != 0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
+        if plan.fx_settings.auto_exposure > 0.0 && plan.lit() && matches!(plan.of, ViewOf::Main) {
             let binder = binder.clone();
             let blocks = (f.width.div_ceil(8), f.height.div_ceil(8));
             g.add_pass("exposure_measure", PassKind::Compute)
@@ -6646,7 +6666,7 @@ impl Gpu {
         g.add_pass("tonemap", PassKind::Render)
             .texture(sky_faces, Access::Sampled(FS))
             .buffer(view, Access::Uniform(FS))
-            .buffer(fx_buffer, Access::StorageRead(FS))
+            .buffer(fx_buffer, Access::Uniform(FS))
             .texture(scene_hdr, Access::Sampled(FS))
             .texture(albedo, Access::Sampled(FS))
             .texture(normal, Access::Sampled(FS))

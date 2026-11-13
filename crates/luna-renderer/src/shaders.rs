@@ -1200,7 +1200,7 @@ const FORWARD: &str = r#"
 // pipeline may declare different bindings.
 // The light list and the post-process block sit after the four maps the shadowed part declares.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
-@group(0) @binding(14) var<storage, read> post: PostFx;
+@group(0) @binding(14) var<uniform> post: PostFx;
 @group(0) @binding(15) var depth: texture_depth_2d;
 // The scene as it was before this pass drew: what a distorting surface bends.
 @group(0) @binding(16) var behind: texture_2d<f32>;
@@ -1208,7 +1208,7 @@ const FORWARD: &str = r#"
 // The forward pass: the same triangles, the ones the fragment above discarded. The vertex shader
 // sends every opaque instance off the clip volume, so only transparent geometry is rasterized, and
 // it hands the fragment stage the material it read: the fragment stage then binds only the lights
-// and the post-process block, which keeps the pass under the eight storage buffers a stage allows.
+// as storage buffers, which keeps the pass under the eight a stage allows.
 struct ForwardOut {
     @builtin(position) position: vec4f,
     @location(0) @interpolate(flat) color: vec4f,
@@ -1631,10 +1631,10 @@ const SKY_PREFILTER_TAPS: u32 = 16u;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
-@group(0) @binding(2) var<storage, read> post: PostFx;
+@group(0) @binding(2) var<uniform> post: PostFx;
 // Six layers, one per face, written in one dispatch: the layer is the invocation's z. A record per
 // face would be the other way, but a buffer's contents cannot be seeded from the frame builder and
-// a second uniform is not available either.
+// a pass has no uniform of its own either.
 @group(0) @binding(3) var dst: texture_storage_2d_array<rgba16float, write>;
 
 // A cube face's own basis: `face` 0..5 are +X, -X, +Y, -Y, +Z, -Z, and `uv` is a normalised
@@ -1811,7 +1811,7 @@ const LIGHTING: &str = r#"
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var emissive: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
-@group(0) @binding(6) var<storage, read> post: PostFx;
+@group(0) @binding(6) var<uniform> post: PostFx;
 @group(0) @binding(7) var<storage, read> decals: array<Decal>;
 @group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
 
@@ -2372,7 +2372,7 @@ fn main(@builtin(workgroup_id) block: vec3u) {
 
 const SSR: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var scene_depth: texture_depth_2d;
 @group(0) @binding(3) var normal_rough: texture_2d<f32>;
 @group(0) @binding(4) var albedo_metal: texture_2d<f32>;
@@ -2596,7 +2596,7 @@ fn motion_pixels(ndc: vec2f, size: vec2f) -> vec2f {
 
 const SSR_RESOLVE: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var sample_now: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
@@ -2631,7 +2631,7 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
 
 const TAA: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var current: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
@@ -2711,7 +2711,7 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
 
 const MOTION_BLUR: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var velocity: texture_2d<f32>;
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var source: texture_2d<f32>;
@@ -2772,7 +2772,7 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
 
 const DOF: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> post: PostFx;
+@group(0) @binding(1) var<uniform> post: PostFx;
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var hdr: texture_2d<f32>;
 @group(0) @binding(4) var out: texture_storage_2d<rgba16float, write>;
@@ -2980,7 +2980,7 @@ const TONEMAP: &str = r#"
 @group(0) @binding(5) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(6) var<storage, read> clusters: array<Cluster>;
 @group(0) @binding(7) var<storage, read> groups: array<Group>;
-@group(0) @binding(8) var<storage, read> post: PostFx;
+@group(0) @binding(8) var<uniform> post: PostFx;
 @group(0) @binding(9) var bloom: texture_2d<f32>;
 // Where each pixel was in the previous frame, for the motion debug view.
 @group(0) @binding(10) var velocity: texture_2d<f32>;
@@ -3221,7 +3221,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 "#;
 
 const BLOOM: &str = r#"
-@group(0) @binding(0) var<storage, read> post: PostFx;
+@group(0) @binding(0) var<uniform> post: PostFx;
 "#;
 
 // The bloom passes read their textures as module-scope globals, never as function parameters: a
@@ -4804,15 +4804,28 @@ fn parse_decl(line: &str) -> Option<Decl<'_>> {
     })
 }
 
+/// The address space a portable declaration has in the bindless variant. The view is the one
+/// uniform a pass group carries; any other uniform is there to stay out of the portable variant's
+/// eight storage buffers a stage, which the global arrays do not have, so it is read from the
+/// buffer array like a storage buffer.
+fn global_space<'a>(d: &Decl<'a>) -> &'a str {
+    match (d.space, d.name) {
+        ("uniform", "view") => "uniform",
+        ("uniform", _) => "storage, read",
+        (space, _) => space,
+    }
+}
+
 /// The global arrays: one per distinct (address space, type) that portable shaders bind, except
-/// uniforms, in order of first use. naga allows one variable per binding in an entry point, so
+/// the view, in order of first use. naga allows one variable per binding in an entry point, so
 /// resources of one type share an array and differ by slot.
 fn global_arrays() -> Vec<(&'static str, &'static str)> {
     let mut arrays = vec![];
     for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
         for d in part.lines().filter_map(parse_decl) {
-            if d.space != "uniform" && !arrays.contains(&(d.space, d.ty)) {
-                arrays.push((d.space, d.ty));
+            let space = global_space(&d);
+            if space != "uniform" && !arrays.contains(&(space, d.ty)) {
+                arrays.push((space, d.ty));
             }
         }
     }
@@ -4931,16 +4944,17 @@ struct PassSlots {{ s: array<vec4u, {}> }}
         if arrays.len() <= d.binding {
             arrays.resize(d.binding + 1, None);
         }
-        if d.space == "uniform" {
+        let space = global_space(&d);
+        if space == "uniform" {
             decls += &format!("@group(1) @binding(0) var<uniform> {}: {};\n", d.name, d.ty);
             continue;
         }
-        let array = globals.iter().position(|&g| g == (d.space, d.ty)).unwrap();
+        let array = globals.iter().position(|&g| g == (space, d.ty)).unwrap();
         arrays[d.binding] = Some(array as u32);
         let slot = format!("pass_slots.s[{}][{}]", d.binding / 4, d.binding % 4);
         let var = format!("bindless_{array}");
         let first = declared.insert(array);
-        if d.space.is_empty() {
+        if space.is_empty() {
             if first {
                 decls += &format!(
                     "@group(0) @binding({array}) var {var}: binding_array<{}, {TEXTURE_SLOTS}>;\n",
@@ -4951,8 +4965,8 @@ struct PassSlots {{ s: array<vec4u, {}> }}
         } else {
             if first {
                 decls += &format!(
-                    "struct Bindless{array} {{ v: {} }}\n@group(0) @binding({array}) var<{}> {var}: binding_array<Bindless{array}, {BUFFER_SLOTS}>;\n",
-                    d.ty, d.space
+                    "struct Bindless{array} {{ v: {} }}\n@group(0) @binding({array}) var<{space}> {var}: binding_array<Bindless{array}, {BUFFER_SLOTS}>;\n",
+                    d.ty
                 );
             }
             names.insert(d.name, format!("{var}[{slot}].v"));
@@ -5029,6 +5043,21 @@ mod tests {
                  declare eight"
             );
         }
+    }
+
+    #[test]
+    fn every_portable_shader_binds_the_post_process_block_as_a_uniform() {
+        // A stage may declare eight storage buffers, and the block is one small struct: it does
+        // not have to be one of them.
+        let mut bound = 0;
+        for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
+            let blocks = part.lines().filter_map(parse_decl);
+            for d in blocks.filter(|d| d.ty == "PostFx") {
+                bound += 1;
+                assert_eq!(d.space, "uniform", "binding {} of:\n{part}", d.binding);
+            }
+        }
+        assert!(bound >= 10, "{bound} shaders read the block");
     }
 
     #[test]

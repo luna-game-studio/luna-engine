@@ -219,12 +219,14 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
   bounded one is collected while the eye is inside the box or within `blend_radius` of it, fading
   in with the distance outside. That distance is in meters on every axis, however the entity's
-  scale stretches the box.
+  scale stretches the box. The default radius is 1 m: measured outside the box as Unreal's is,
+  and Unreal's default.
 - **Fold.** Per view, ascending `priority`, then the larger box, then the older entity: the tighter
   volume wins, and the answer is deterministic. Each collected volume lerps its marked fields from
   the running block by its weight (`blend_weight` × the radius fade); the modes (`tonemap`,
-  `auto_exposure`, `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from
-  a weight of 0.5. The volume list follows the change logs, so a frame reads only the volumes
+  `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from a weight of
+  0.5. `auto_exposure` is an amount, 0 to 1, and lerps: a volume a quarter of the way in takes a
+  quarter of the adapted exposure. The volume list follows the change logs, so a frame reads only the volumes
   that changed; the fold itself is O(volumes in reach) per view, which is the cost both reference
   engines pay.
 - **Bloom.** One compute pass chain between the last `post_process` slot pass and `tonemap`, into a
@@ -236,7 +238,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   down the chain, `bloom_up_<i>` (`tent(fine) · lerp(base_mix, high_mix, mip/(mips−1)) + coarse`,
   the coarser mip fetched bilinearly at the finer texel's centre) back up into the second texture.
   Every mip covers the whole image. Mips: half the view, halved until the smaller dimension is 16,
-  at most 6; a view too small for a second mip has one, and the bright pass is its bloom. The
+  however many that takes, which is Flax's rule: the widest mip covers the same share of a frame
+  of any size. A view too small for a second mip has one, and the bright pass is its bloom. The
   shader derives its mip from `textureDimensions`, so one uniform serves every pass. Textures are
   module-scope globals in the WGSL, never function parameters: a texture parameter makes the
   bindless variant's SPIR-V call types disagree and `spirv-val` rejects it.
@@ -267,7 +270,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   (`dof_focus`, `dof_range`, `dof_blur`) as a compute pass over the lit image with its reflections,
   before motion blur and bloom. Custom screen effects stay where they are: `RenderPass` entities in
   `Slot::AfterLighting`, `Slot::PostProcess` and `Slot::Overlay`.
-- **Eye adaptation.** `auto_exposure` records `exposure_measure` for the main view: one
+- **Eye adaptation.** `auto_exposure` above 0 records `exposure_measure` for the main view, and
+  is the share of the adapted shift the view applies: one
   invocation per 8 × 8 block averages the block's luminance, each texel clamped at 16 so one
   firefly cannot swamp the mean, and the CPU reads the sum back some frames later. The exposure
   shift that puts middle grey (0.18) on that mean, between `exposure_min` and `exposure_max`, is

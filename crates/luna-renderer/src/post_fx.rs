@@ -73,7 +73,7 @@ component! {
         pub fog_height_falloff: f32,
         pub fog_color: [f32; 3],
         pub sky_sun: f32,
-        pub auto_exposure: u32,
+        pub auto_exposure: f32,
         pub exposure_min: f32,
         pub exposure_max: f32,
         pub adapt_to_bright: f32,
@@ -215,7 +215,7 @@ impl PostFxSettings {
         fog_height_falloff: 0.0,
         fog_color: [0.6, 0.7, 0.8],
         sky_sun: 0.0,
-        auto_exposure: 0,
+        auto_exposure: 0.0,
         exposure_min: -6.0,
         exposure_max: 8.0,
         adapt_to_bright: 3.0,
@@ -353,7 +353,8 @@ impl Default for PostFxVolume {
         PostFxVolume {
             half_extents: [10.0; 3],
             priority: 0,
-            blend_radius: 10.0,
+            // Measured outside the box, as Unreal's is, and its default of one meter.
+            blend_radius: 1.0,
             blend_weight: 1.0,
             bounded: true,
         }
@@ -568,6 +569,7 @@ impl PostFxSettings {
             fog_start => FOG_START,
             fog_height_falloff => FOG_HEIGHT_FALLOFF,
             sky_sun => SKY_SUN,
+            auto_exposure => AUTO_EXPOSURE,
             exposure_min => EXPOSURE_MIN,
             exposure_max => EXPOSURE_MAX,
             adapt_to_bright => ADAPT_TO_BRIGHT,
@@ -600,9 +602,6 @@ impl PostFxSettings {
         if weight >= 0.5 {
             if other.overrides & Self::TONEMAP != 0 {
                 self.tonemap = other.tonemap;
-            }
-            if other.overrides & Self::AUTO_EXPOSURE != 0 {
-                self.auto_exposure = other.auto_exposure;
             }
             if other.overrides & Self::MOTION_VECTORS != 0 {
                 self.motion_vectors = other.motion_vectors;
