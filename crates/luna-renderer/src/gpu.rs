@@ -1269,8 +1269,6 @@ struct Pipelines {
     bloom_up: Compute,
     exposure_measure: Compute,
     fxaa: Render,
-    /// The morphological antialias, chosen by `antialiasing == 3`.
-    morpho: Render,
     dof: Compute,
     /// Back faces culled.
     raster: Render,
@@ -1753,22 +1751,6 @@ impl Pipelines {
                     sampled(SampleType::Float),
                     storage_texture(TextureFormat::Rgba16Float),
                 ],
-            )?,
-            morpho: render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::morpho,
-                    vertex: "fullscreen",
-                    fragment: Some("morpho"),
-                    stages: FS,
-                    kinds: &[sampled(SampleType::Float)],
-                    target: OUTPUT_FORMAT,
-                    depth: None,
-                    cull: CullMode::None,
-                    blend: BlendMode::Replace,
-                    fragment_from: None,
-                },
             )?,
             fxaa: render(
                 device,
@@ -6618,11 +6600,10 @@ impl Gpu {
         // The same pass sharpens, so a sharpened frame runs it at the target's own size too.
         let upscaled = (f.width, f.height) != (out_desc.width, out_desc.height)
             || (plan.sharpens && plan.lit());
-        // 1 is FXAA and 3 the morphological pass, both after the tonemap; 2 is the temporal
-        // resolve before it, which needs no pass here.
+        // 1 is FXAA, after the tonemap; 2 is the temporal resolve before it, which needs no pass
+        // here; every other value is off.
         let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
             (1, true) => Some((p.fxaa, "fxaa")),
-            (3, true) => Some((p.morpho, "morpho")),
             _ => None,
         };
         // A frame with no motion vectors or reflections still binds maps of the right type; the

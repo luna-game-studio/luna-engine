@@ -4264,68 +4264,6 @@ const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, GEOMETRY, TRAN
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
-const MORPHO_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, MORPHO];
-const MORPHO: &str = r#"
-@group(0) @binding(0) var src: texture_2d<f32>;
-
-// A morphological antialias: the shape SMAA has, without its precomputed tables. The pass asks
-// which way the edge through a pixel runs, then blends along it rather than across it, so a
-// staircase loses its steps without the whole image softening.
-fn texel(p: vec2i) -> vec3f {
-    let size = vec2i(textureDimensions(src));
-    return textureLoad(src, vec2u(clamp(p, vec2i(0), size - vec2i(1))), 0).rgb;
-}
-
-fn fetch(p: vec2f) -> vec3f {
-    let f = p - vec2f(0.5);
-    let base = vec2i(floor(f));
-    let t = fract(f);
-    let top = mix(texel(base), texel(base + vec2i(1, 0)), t.x);
-    let bottom = mix(texel(base + vec2i(0, 1)), texel(base + vec2i(1, 1)), t.x);
-    return mix(top, bottom, t.y);
-}
-
-fn luma(p: vec2f) -> f32 {
-    return luminance(fetch(p));
-}
-
-@fragment
-fn morpho(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-    let here = frag.xy;
-    // The differences across the pixel each way: an edge runs across the larger one.
-    let left = luma(here - vec2f(1.0, 0.0));
-    let right = luma(here + vec2f(1.0, 0.0));
-    let up = luma(here + vec2f(0.0, 1.0));
-    let down = luma(here - vec2f(0.0, 1.0));
-    let across_x = abs(left - right);
-    let across_y = abs(up - down);
-    let strongest = max(across_x, across_y);
-    // Nothing to do where the neighbourhood is flat.
-    if strongest < 0.06 {
-        return vec4f(fetch(here), 1.0);
-    }
-    // Blend along the edge, so a step is shared with its neighbours instead of sitting on one
-    // pixel.
-    var along = vec2f(0.0);
-    if across_x < across_y {
-        // The rows above and below differ most, so the edge runs level: blend left and right.
-        along = vec2f(1.0, 0.0);
-    } else {
-        along = vec2f(0.0, 1.0);
-    }
-    // Along a straight edge the two neighbours are alike and the pixel keeps its colour. Where
-    // the edge steps they differ by as much as its two sides do, and the pixel takes half of
-    // their mean: a quarter of the far side, which with the same on the other pixel of the step
-    // makes a ramp of it.
-    let a = luma(here + along);
-    let b = luma(here - along);
-    let weight = clamp(abs(a - b) / (strongest + 1e-4), 0.0, 1.0) * 0.5;
-    let mine = fetch(here);
-    let neighbour = (fetch(here + along) + fetch(here - along)) * 0.5;
-    return vec4f(mix(mine, neighbour, weight), 1.0);
-}
-"#;
-
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
@@ -4612,7 +4550,7 @@ const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 36] = [
+const ALL_PARTS: [&[&str]; 35] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -4637,7 +4575,6 @@ const ALL_PARTS: [&[&str]; 36] = [
     BLOOM_UP_PARTS,
     EXPOSURE_MEASURE_PARTS,
     FXAA_PARTS,
-    MORPHO_PARTS,
     DOF_PARTS,
     SHADOW_PARTS,
     LIGHTING_SCENE_SHADOWED_PARTS,
@@ -4789,9 +4726,6 @@ pub(crate) fn upscale(v: Variant) -> Shader {
 pub(crate) fn fxaa(v: Variant) -> Shader {
     variant(v, FXAA_PARTS)
 }
-pub(crate) fn morpho(v: Variant) -> Shader {
-    variant(v, MORPHO_PARTS)
-}
 pub(crate) fn dof(v: Variant) -> Shader {
     variant(v, DOF_PARTS)
 }
@@ -4842,7 +4776,6 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("dynamic_meshes", dynamic_meshes(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
-        ("morpho", morpho(v)),
         ("fxaa", fxaa(v)),
     ]
 }

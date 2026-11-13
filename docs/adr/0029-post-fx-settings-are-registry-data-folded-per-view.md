@@ -56,7 +56,7 @@ other component, rather than a renderer-private list of actors.
   settings, indirect light and ambient occlusion), in the passes between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve, the bloom chain), in the tonemap
   itself (exposure, tone mapping mode, grading, vignette, grain, chromatic aberration, fade), and in
-  FXAA or the morphological pass after it.
+  FXAA after it.
 - The settings block is where an effect lands once its pass exists. Of the effects this record
   first listed as waiting, only colour-grading LUTs still wait, for a 3D LUT path.
 - Grading happens in linear light in the display primaries, without Flax's sRGB→ACEScg round trip, so

@@ -7836,70 +7836,6 @@ fn a_probe_gives_no_light_when_the_ambient_light_is_turned_off() {
     }
 }
 
-#[test]
-fn the_morphological_pass_puts_intermediate_values_along_an_edge() {
-    let _gpu = one_at_a_time();
-    for backend in backends() {
-        // An antialiaser's whole job is to turn a step into a ramp: count the pixels whose
-        // luminance is strictly between the two sides of the ball's silhouette. With the pass off
-        // there are almost none, because a rasterised edge lands on one side or the other.
-        let ramped = |antialiasing: u32| -> Option<u32> {
-            let mut app = scene_in(
-                new_app(backend, SIZE)?,
-                sphere_mesh(),
-                // Emissive and black, so the ball is one flat tone: the only ramp in the frame is
-                // then the one the antialiaser makes at its silhouette. A lit ball has a gradient of
-                // its own across the whole surface, which swamps the count.
-                Material {
-                    base_color: [0.0, 0.0, 0.0, 1.0],
-                    emissive: [0.02, 0.02, 0.02],
-                    roughness: 0.9,
-                    ..Material::default()
-                },
-                Transform::IDENTITY,
-                4.0,
-                [0.0, 0.0, -1.0],
-            );
-            set_fx(&mut app, |fx| {
-                fx.antialiasing = antialiasing;
-                fx.bloom_intensity = 0.0;
-                fx.shadow_strength = 0.0;
-            });
-            app.update();
-            app.update();
-            let frame = frame(&mut app);
-            // The ball is dark and the sky bright: count the pixels that are neither.
-            let mut mid = 0;
-            for y in 2..SIZE - 2 {
-                for x in 2..SIZE - 2 {
-                    let l = luminance(frame.pixel(x, y));
-                    if l > 150 && l < 450 {
-                        mid += 1;
-                    }
-                }
-            }
-            Some(mid)
-        };
-        let (Some(off), Some(fxaa), Some(morpho)) = (ramped(0), ramped(1), ramped(3)) else {
-            continue;
-        };
-        println!(
-            "{backend:?}: {off} in-between pixels without antialiasing, {fxaa} with FXAA, {morpho} with the morphological pass"
-        );
-        // Both antialiasers put a ramp along the edge; what says the new one is actually chosen is
-        // that its ramp is not FXAA's. Comparing against no antialiasing alone would pass with FXAA,
-        // which is what the first version of this test did.
-        assert!(
-            morpho > off + 20,
-            "{backend:?}: the morphological pass adds no ramp, {morpho} against {off}"
-        );
-        assert!(
-            morpho != fxaa,
-            "{backend:?}: antialiasing 3 ran FXAA rather than its own pass, {morpho}"
-        );
-    }
-}
-
 /// A flat dark slab filling the lower half of the frame under a flat sky, drawn at `render_scale`
 /// of the target's size with `antialiasing`. Its top edge lies between the two middle rows of
 /// pixels when `rise` is 0, and otherwise climbs `rise` meters to each side of the middle, which is
@@ -7952,65 +7888,27 @@ fn slab_under_the_sky(
 }
 
 #[test]
-fn the_morphological_pass_leaves_a_level_edge_alone_and_ramps_the_steps_of_a_sloped_one() {
+fn an_antialiasing_mode_past_the_last_one_draws_as_antialiasing_off() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let (Some(level), Some(level_smoothed), Some(stepped), Some(smoothed)) = (
-            slab_under_the_sky(backend, 0.0, 0, 1.0),
-            slab_under_the_sky(backend, 0.0, 3, 1.0),
+        // A sloped edge is a staircase, which any antialiasing pass would change.
+        let (Some(off), Some(three), Some(nine)) = (
             slab_under_the_sky(backend, 0.5, 0, 1.0),
             slab_under_the_sky(backend, 0.5, 3, 1.0),
+            slab_under_the_sky(backend, 0.5, 9, 1.0),
         ) else {
             continue;
         };
         let (sky, slab) = (
-            luminance(level.pixel(SIZE / 2, 4)),
-            luminance(level.pixel(SIZE / 2, SIZE - 4)),
+            luminance(off.pixel(SIZE / 2, 4)),
+            luminance(off.pixel(SIZE / 2, SIZE - 4)),
         );
         assert!(
             sky > slab + 100,
             "the slab has to stand out: {slab} under {sky}"
         );
-        // A level edge has no staircase to remove, and blending across it would only soften it.
-        assert_eq!(
-            differing(&level, &level_smoothed),
-            0,
-            "{backend:?}: an edge that lies along the pixel rows is left as it was drawn"
-        );
-        // A sloped edge is a staircase: each row holds one step, with a run of sixteen pixels to
-        // either side of it. The pass turns the step into a ramp along the row and leaves the run
-        // alone.
-        let mut steps = 0;
-        for y in 1..SIZE - 1 {
-            for x in 4..SIZE - 5 {
-                let (a, b) = (
-                    luminance(stepped.pixel(x, y)),
-                    luminance(stepped.pixel(x + 1, y)),
-                );
-                if a.abs_diff(b) < 100 {
-                    continue;
-                }
-                steps += 1;
-                let (p, q) = (
-                    luminance(smoothed.pixel(x, y)),
-                    luminance(smoothed.pixel(x + 1, y)),
-                );
-                let (lo, hi) = (a.min(b), a.max(b));
-                assert!(
-                    lo < p && p < hi && lo < q && q < hi && (p < q) == (a < b),
-                    "{backend:?}: the step at {x}, {y} from {a} to {b} becomes a ramp, {p} then {q}"
-                );
-                for run in [x - 3, x + 4] {
-                    assert_eq!(
-                        smoothed.pixel(run, y),
-                        stepped.pixel(run, y),
-                        "{backend:?}: the run beside the step at {x}, {y} is left as it was drawn"
-                    );
-                }
-            }
-        }
-        println!("{backend:?}: {steps} steps along the sloped edge");
-        assert!(steps >= 3, "{backend:?}: the edge has to step, {steps}");
+        assert_eq!(differing(&off, &three), 0, "{backend:?}: mode 3");
+        assert_eq!(differing(&off, &nine), 0, "{backend:?}: mode 9");
     }
 }
 

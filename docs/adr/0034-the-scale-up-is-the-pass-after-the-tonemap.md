@@ -40,7 +40,6 @@ Amended 2026-11-12.
 
 - The filter is Catmull-Rom over four texels on each axis, sixteen loads, where this record first described bilinear weights from four. The reason for loads rather than a sampler is unchanged.
 - The pass also sharpens, by `RenderSettings::sharpen`, after its filter, limited by the contrast of the source texels around the pixel.
-- The morphological antialias (`antialiasing` 3) reads by pixel index like FXAA and stays on the frame's side of the seam with it.
 - An output pixel's centre maps to the same place in the source, so the scaled image stays where it was drawn.
 
 Amended 2026-11-13.

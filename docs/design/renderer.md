@@ -84,11 +84,11 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa` or `morpho`; the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `transparent_clusters`, `transparent_gather`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `ssr`, `ssr_resolve`, `ssr_add`; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it, except `sky_prefilter`, which every frame records.
 
 ### Debug views
 
-`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, morphological pass, bloom or exposure measurement, the projection is not jittered, and the tonemap applies no grading.
+`RenderSettings::debug_view` is a `DebugView` as its number. A debug view shows data, not a look: the frame records no depth of field, motion blur, temporal resolve, FXAA, bloom or exposure measurement, the projection is not jittered, and the tonemap applies no grading.
 
 | View | Shows |
 |---|---|
@@ -278,16 +278,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   is added; `exposure`, the artist's own, multiplies after. Only the main view is measured and
   only it renders with the shift: a view into a texture has none. `render.stats` reports the
   two together as `exposure_ev`.
-- **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"), 3 the
-  morphological pass. FXAA and the morphological pass each run after the tonemap, reading a
-  transient `ldr` image at the frame's size; the temporal resolve runs before bloom and adds no
-  pass after the tonemap. The morphological pass (`morpho`) has the shape SMAA has without its
-  precomputed area and search textures: where the luma differs across a pixel by 0.06 or more,
-  the edge runs across the larger of the two differences (left to right, or above to below), and
-  the pixel is mixed with the mean of its two neighbours *along* the edge, by half of how much
-  those two differ relative to the difference across. Along a straight edge the two neighbours
-  are alike and the pixel keeps its colour; where the edge steps, each of the step's two pixels
-  takes a quarter of the far side, which makes a ramp of it.
+- **Antialiasing.** `antialiasing` is a mode: 0 none, 1 FXAA, 2 temporal ("Motion vectors"); any
+  other value is off. FXAA runs after the tonemap, reading a transient `ldr` image at the
+  frame's size; the temporal resolve runs before bloom and adds no pass after the tonemap. SMAA
+  is not built: one spatial mode and one temporal mode are what the family asks for.
 - **Lens flare.** `RenderSettings::lens_flare` (0 off) adds, in the tonemap, five ghosts strung
   along the line from the sun's place on screen through the middle of the frame, on the far side
   of the middle: each a soft disc of the colour of the sun's own pixel, tinted, larger and weaker
@@ -308,7 +302,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   scale below one is what makes an upscale necessary. The seam is the tonemap's output: every pass
   before it reads its sources by *pixel index* (`textureLoad(hdr, p, 0)`), so it must run where the
   frame is, and the `upscale` pass after it is the first thing that reads by normalised coordinate
-  and writes the target. FXAA and the morphological pass, which also read by pixel index, stay on
+  and writes the target. FXAA, which also reads by pixel index, stays on
   the frame's side of the seam. So do the debug overlay and the `overlay` slot's passes: they
   draw into the frame-sized image with the frame's own depth, so an overlay item lands where the
   scene put it at every scale. The scale-up is the last pass before the UI; the view uniform
