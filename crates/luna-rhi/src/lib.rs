@@ -200,8 +200,9 @@ impl Device {
         Ok(Device::new(Box::new(VulkanBackend::new()?)))
     }
 
-    /// As `vulkan`, with the device's multi-draw-indirect feature left off, as on a device
-    /// without it.
+    /// For tests, to reach the one-draw-per-block loop on hardware that has multi-draw: as
+    /// `vulkan`, with the device's multi-draw-indirect feature left off.
+    #[doc(hidden)]
     #[cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
     pub fn vulkan_without_multi_draw() -> Result<Self> {
         Ok(Device::new(Box::new(

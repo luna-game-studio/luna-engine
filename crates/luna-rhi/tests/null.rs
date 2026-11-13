@@ -216,9 +216,8 @@ fn render_pipeline(device: &mut Device) -> RenderPipelineHandle {
 }
 
 #[test]
-fn an_indirect_draw_of_several_blocks_is_valid_without_the_multi_draw_capability() {
+fn an_indirect_draw_of_several_blocks_is_valid_when_its_arguments_fit_the_buffer() {
     let mut device = Device::null();
-    assert!(!device.capabilities().multi_draw_indirect);
     let pipeline = render_pipeline(&mut device);
     let args = buffer(&mut device, BufferUsage::INDIRECT);
     let draw = |count| {

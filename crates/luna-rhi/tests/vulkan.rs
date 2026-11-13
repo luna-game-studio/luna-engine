@@ -94,10 +94,10 @@ fn multi_draw_indirect_draws_every_argument_block() {
 
 #[test]
 fn multi_draw_indirect_draws_every_argument_block_without_the_device_feature() {
-    on(Device::vulkan_without_multi_draw, |device| {
-        assert!(!device.capabilities().multi_draw_indirect);
-        conformance::multi_draw_indirect_draws_every_argument_block(device);
-    });
+    on(
+        Device::vulkan_without_multi_draw,
+        conformance::multi_draw_indirect_draws_every_argument_block,
+    );
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn capabilities_report_raw_vulkan_features() {
         }
         assert!(subgroups.min <= subgroups.max);
         if caps.adapter_name.contains("B580") {
-            assert!(caps.multi_draw_indirect && caps.draw_indirect_count);
+            assert!(caps.draw_indirect_count);
             assert_eq!(
                 caps.int64_atomics,
                 Int64Atomics::All,
@@ -200,7 +200,6 @@ fn capabilities_report_raw_vulkan_features() {
             assert!(caps.image_int64_atomics && caps.mesh_shader);
         }
         if caps.adapter_name.contains("llvmpipe") {
-            assert!(caps.multi_draw_indirect);
             assert_eq!(caps.int64_atomics, Int64Atomics::All);
             assert!(caps.shared_int64_atomics);
             assert_eq!(caps.limits.max_storage_buffer_binding_size, 128 << 20);

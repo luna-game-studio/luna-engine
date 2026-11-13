@@ -252,6 +252,9 @@ enum Garbage {
 
 pub struct VulkanBackend {
     caps: Capabilities,
+    /// The most argument blocks one indirect draw command takes; none on a device without
+    /// multi-draw, where each block is a command of its own.
+    multi_draw: Option<u32>,
     naga_caps: naga::valid::Capabilities,
     entry: ash::Entry,
     instance: ash::Instance,
@@ -434,13 +437,14 @@ impl VulkanBackend {
         Self::create(true)
     }
 
-    /// As `new`, with the device's multi-draw-indirect feature left off, as on a device without
-    /// it: an indirect draw with `count > 1` is recorded as one draw per argument block.
+    /// For tests, to reach the one-draw-per-block loop on hardware that has multi-draw: as
+    /// `new`, with the device's multi-draw-indirect feature left off.
+    #[doc(hidden)]
     pub fn new_without_multi_draw() -> Result<Self> {
         Self::create(false)
     }
 
-    fn create(multi_draw: bool) -> Result<Self> {
+    fn create(with_multi_draw: bool) -> Result<Self> {
         let entry = unsafe { ash::Entry::load() }.map_err(|_| RhiError::NoAdapter)?;
         let validation = c"VK_LAYER_KHRONOS_validation";
         let layers: Vec<_> = unsafe { entry.enumerate_instance_layer_properties() }
@@ -532,9 +536,13 @@ impl VulkanBackend {
             image_int64: has(ash::ext::shader_image_atomic_int64::NAME),
         };
         let mut found = Features::query(&instance, physical, &exts);
-        if !multi_draw {
+        if !with_multi_draw {
             found.core.multi_draw_indirect = vk::FALSE;
         }
+        let multi_draw = (found.core.multi_draw_indirect == vk::TRUE).then(|| {
+            let props = unsafe { instance.get_physical_device_properties(physical) };
+            props.limits.max_draw_indirect_count
+        });
 
         // Enable everything the device has, except buffer robustness (shaders bounds-check
         // buffers instead) and mesh/int64-image sub-features that need extensions not enabled
@@ -623,6 +631,7 @@ impl VulkanBackend {
         // From here on `Drop` cleans up after a failure; destroying null handles is a no-op.
         let mut backend = VulkanBackend {
             caps,
+            multi_draw,
             naga_caps,
             entry,
             instance,
@@ -716,7 +725,6 @@ impl VulkanBackend {
         let bindless = Self::has_bindless(f);
         let array_limit = |n: u32| if bindless { n } else { 0 };
         Capabilities {
-            multi_draw_indirect: on(f.core.multi_draw_indirect),
             draw_indirect_count: on(f.v12.draw_indirect_count),
             indirect_first_instance: on(f.core.draw_indirect_first_instance),
             immediate_size: l.max_push_constants_size,
