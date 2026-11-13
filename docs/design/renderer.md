@@ -544,7 +544,14 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   the history while what it reflects moves on, so the history is clamped to the reflections of
   this frame's 3 x 3 neighbourhood: the image of something that has left is not among them, and
   leaves no trail. A pixel that reflects nothing keeps nothing and has no say in a neighbour's
-  clamp. Two history images take turns, so the resolve never reads what it writes. A surface that came in from outside the frame has no
+  clamp. Where a pixel has no history to use (its surface came in from outside the frame, moved
+  too far, or the history starts with this frame) its sample is mixed with the samples of the
+  3 x 3 neighbours on its own surface, those about as far from the eye (within a tenth) and
+  facing about the same way: nine samples of the lobe instead of one, so a disoccluded region is
+  not left at one sample of noise. The mix opens with the roughness and is fully open from 0.25,
+  because a mirror's neighbours show other things, not other samples. What the resolve writes is
+  the history, so the filtered frame is what the next one averages with. Two history images take
+  turns, so the resolve never reads what it writes. A surface that came in from outside the frame has no
   history there and keeps what this frame found. A camera cut or a resize empties the history, and
   the weight kept is forced to 0 until a frame has written one. A frame drawn without the resolve
   releases the two images, as the cascade maps are released: `render.stats` counts what the views
@@ -585,7 +592,9 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   in replaces that by its coverage ("Probes"). That is the fallback Flax and Unreal take from a
   captured environment. Off-screen *geometry* still does not appear in a reflection, and a
   reflection of the reflector itself is limited by the depth buffer's one layer.
-- **Not here.** A spatial denoise where the history is rejected.
+- **Not here.** A march through the depth pyramid, which is what Flax takes its steps on: the
+  24 steps are even in world space, so a longer reach means longer steps. A resolve that reuses
+  the neighbours' rays weighted by the surface's BRDF, as Flax's does with one to eight of them.
 - **Tests.** Null backend: one pass, after `lighting`, before `tonemap`, only while asked for. GPU on
   all three backends: a metallic ball beside a red one gains up to +214 red on the shoulder facing
   it and the red ball itself is untouched; and through `DebugView::Reflections` — the buffer, not the
@@ -593,9 +602,15 @@ probe's radiance is what a reflection falls back to, and nothing captures one fr
   nothing, while a frame with reflections off holds none. Asserting on the buffer rather than the
   image is deliberate: an earlier attempt to read the fallback off the final image kept failing
   because the mirror was already clipped to white there. The temporal resolve is measured through the
-  same buffer: a rough mirror's frame-to-frame change falls from 1.679 to 0.178 out of 255 — a little
-  more than the 90% the setting keeps — and the null backend shows `ssr_resolve` exactly between
-  `ssr` and `ssr_add`, and only while `reflection_temporal` is on.
+  same buffer, on a rough metal floor reflecting a glowing ball, where rays do hit: its
+  frame-to-frame change falls from 56.0 to 5.8 out of 255 with 90% of the history kept, and a
+  rough wall whose every ray misses does not change at all, sampled or not. The same scene
+  measures the rest: the first frame with no history carries a grain of 6.1 where one sample a
+  frame carries 23.1; under a camera crossing ten pixels a frame at 480 the averaged grain is 8.0
+  against 20.6 sampled; a ball rolling over a still mirror floor leaves 235 pixels of trail
+  beside an image of 6721. A mirror floor shows the line between the two colours of a wall on
+  row 189 of 256 where its mirror image lies on row 190.2. The null backend shows `ssr_resolve`
+  exactly between `ssr` and `ssr_add`, and only while `reflection_temporal` is on.
 
 ## Directional shadows
 

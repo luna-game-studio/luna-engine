@@ -2735,12 +2735,16 @@ const SSR_RESOLVE: &str = r#"
 @group(0) @binding(3) var sample_now: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
 @group(0) @binding(5) var resolved: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var scene_depth: texture_depth_2d;
+@group(0) @binding(7) var normal_rough: texture_2d<f32>;
 
 // One sample per frame is noise; the frames together are the reflection. The last frame's value is
 // taken where this pixel's surface was, which the velocity buffer gives, and loses its weight as
 // that motion grows past what a pan gives. A still reflector keeps its place in the history while
 // what it reflects moves on, so the history is also held to what this frame's neighbourhood
-// shows: the image of something that has left is not among it.
+// shows: the image of something that has left is not among it. Where there is no history to use,
+// a rough surface's sample is mixed with its neighbours' on the same surface, so a pixel that has
+// just come into view is not left at one sample of noise.
 @compute @workgroup_size(8, 8)
 fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(resolved);
@@ -2755,27 +2759,52 @@ fn ssr_resolve(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let motion = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
-    let trust = motion_trust(motion, vec2f(size)) * post.reflections.w;
-    // Where this pixel's surface was last frame: the reflection there is the one to keep. A surface
-    // that came in from outside the frame has none, and keeps only what this frame found.
+    // Where this pixel's surface was last frame: the reflection there is the one to keep. How
+    // much of it this pixel has: none where the surface came in from outside the frame, where it
+    // moved too far, or in the frame that starts the history.
     let previous = vec2i(floor(vec2f(gid.xy) + vec2f(0.5) - motion));
-    var kept = now;
-    if all(previous >= vec2i(0)) && all(previous < vec2i(size)) {
-        // What this frame allows the last one to be: the reflections of its own 3 x 3
-        // neighbourhood. A neighbour that reflects nothing says nothing about it.
-        var low = now;
-        var high = now;
-        for (var y = -1; y <= 1; y++) {
-            for (var x = -1; x <= 1; x++) {
-                let p = clamp(vec2i(gid.xy) + vec2i(x, y), vec2i(0), vec2i(size) - vec2i(1));
-                let c = textureLoad(sample_now, p, 0);
-                if c.a > 0.0 {
-                    low = min(low, c);
-                    high = max(high, c);
-                }
+    var held = 0.0;
+    if all(previous >= vec2i(0)) && all(previous < vec2i(size)) && post.reflections.w > 0.0 {
+        held = motion_trust(motion, vec2f(size));
+    }
+    // What this frame allows the last one to be: the reflections of its own 3 x 3
+    // neighbourhood. A neighbour that reflects nothing says nothing about it. Where the history
+    // is not all there, the same neighbours stand in for it: those on this pixel's own surface,
+    // about as far from the eye and facing about the same way, are other samples of the
+    // reflection this pixel has one sample of.
+    let depth = textureLoad(scene_depth, gid.xy, 0);
+    let surface = textureLoad(normal_rough, gid.xy, 0);
+    var low = now;
+    var high = now;
+    var sum = now;
+    var weight = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let p = clamp(vec2i(gid.xy) + vec2i(x, y), vec2i(0), vec2i(size) - vec2i(1));
+            let c = textureLoad(sample_now, p, 0);
+            if c.a <= 0.0 || (x == 0 && y == 0) {
+                continue;
+            }
+            low = min(low, c);
+            high = max(high, c);
+            if held < 1.0 {
+                // Depth is the near plane over the distance, so its ratio is the distances': a
+                // neighbour a tenth nearer or further is another surface.
+                let apart = abs(textureLoad(scene_depth, p, 0) / depth - 1.0);
+                let normal = normalize(textureLoad(normal_rough, p, 0).xyz);
+                let facing = max(dot(normal, normalize(surface.xyz)), 0.0);
+                let same = clamp(1.0 - apart * 10.0, 0.0, 1.0) * pow(facing, 16.0);
+                sum += c * same;
+                weight += same;
             }
         }
-        kept = mix(now, clamp(textureLoad(history, previous, 0), low, high), trust);
+    }
+    // A mirror's neighbours show other things, not other samples: the filter opens with the lobe.
+    let filtered = mix(now, sum / weight, (1.0 - held) * clamp(surface.a * 4.0, 0.0, 1.0));
+    var kept = filtered;
+    if held > 0.0 {
+        let past = clamp(textureLoad(history, previous, 0), low, high);
+        kept = mix(filtered, past, held * post.reflections.w);
     }
     textureStore(resolved, gid.xy, kept);
 }

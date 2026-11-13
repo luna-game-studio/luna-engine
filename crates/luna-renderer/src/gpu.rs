@@ -1837,6 +1837,9 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
+                    // The depth and the normals, which say which neighbours share a surface.
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::UnfilterableFloat),
                 ],
             )?,
             taa: compute(
@@ -6238,6 +6241,8 @@ impl Gpu {
                     .texture(found, Access::Sampled(CS))
                     .texture(past, Access::Sampled(CS))
                     .texture(kept, Access::StorageWrite(CS))
+                    .texture(depth, Access::Sampled(CS))
+                    .texture(normal, Access::Sampled(CS))
                     .record(move |ctx| {
                         let mut res = buffers(ctx, &[view]);
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -6245,6 +6250,8 @@ impl Gpu {
                         res.push(tex(ctx, found)?);
                         res.push(tex(ctx, past)?);
                         res.push(tex(ctx, kept)?);
+                        res.push(tex(ctx, depth)?);
+                        res.push(tex(ctx, normal)?);
                         ctx.push(Command::SetComputePipeline(p.ssr_resolve.1));
                         binder_resolve.bind(ctx, p.ssr_resolve.0, &res)?;
                         ctx.push(Command::Dispatch { x, y, z: 1 });

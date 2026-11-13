@@ -5264,7 +5264,8 @@ fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
         // with the direction: every ray comes back past the eye and misses, and what a miss reads
         // is the sky already blurred for the surface's roughness, along the mirror direction. The
         // sample of the lobe has no part in it, so the frames do not differ whether or not they
-        // are averaged.
+        // are averaged, once the history has run in: its first frame is filtered over the
+        // neighbouring pixels, and that fades by a tenth a frame.
         let change = |temporal: f32| -> Option<f64> {
             let material = Material {
                 base_color: GREY,
@@ -5291,6 +5292,9 @@ fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
                 s.atmosphere = true;
                 s.debug_view = DebugView::Reflections as u32;
             });
+            for _ in 0..150 {
+                app.update();
+            }
             Some(reflection_change(app))
         };
         let (Some(still), Some(sampled), Some(averaged)) = (change(0.0), change(0.01), change(0.9))
@@ -5653,6 +5657,42 @@ fn a_reflection_keeps_averaging_while_the_camera_crosses_ten_pixels_a_frame() {
         assert!(
             averaged * 2.0 < sampled,
             "{backend:?}: the pan loses the average, {averaged:.2} against {sampled:.2}"
+        );
+    }
+}
+
+#[test]
+fn a_reflection_with_no_history_to_lean_on_is_not_left_at_one_sample_of_grain() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rough floor in the first frame that reflects at all: there is no history yet, which
+        // is what a pixel that has just come into view finds as well. `frames` more frames then
+        // average, or do not when next to nothing of the history is kept.
+        let grain_after = |temporal: f32, frames: u32| -> Option<f64> {
+            let mut app = ball_on_a_floor(backend, WALL_SIZE, 0.5, |fx| {
+                fx.reflections = 0.0;
+                fx.reflection_temporal = temporal;
+            })?;
+            set_fx(&mut app, |fx| fx.reflections = 1.0);
+            for _ in 0..=frames {
+                app.update();
+            }
+            Some(grain(&frame(&mut app)))
+        };
+        let (Some(first), Some(one_sample), Some(settled)) = (
+            grain_after(0.9, 0),
+            grain_after(0.01, 12),
+            grain_after(0.9, 12),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: grain {first:.2} in the first frame, {one_sample:.2} with one sample \
+             a frame, {settled:.2} once the frames have averaged"
+        );
+        assert!(
+            first * 1.5 < one_sample,
+            "{backend:?}: the first frame is one sample of grain, {first:.2} against {one_sample:.2}"
         );
     }
 }

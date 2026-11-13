@@ -48,9 +48,11 @@ resolves to itself.
 
 ## Status
 
-Amended 2026-11-12.
+Amended 2026-11-13.
 
 - With `reflection_temporal` at 0 the ray follows the mirror direction, the same one every frame, so the reflection is still. The record said such a scene gets a reflection that is "noisy but exact, frame by frame", and that sampling without the history "stays available by leaving `reflection_temporal` at 0": one sample of the lobe with nothing to average it is noise that never settles, so the lobe is sampled only while the frames are averaged.
-- The history is emptied by a camera cut, a resize, and any frame drawn without the resolve; a surface that came in from outside the frame keeps only what this frame found.
-- A ray that finds nothing on screen reads the sky: the sky function itself for a mirror, and for a rougher surface the prefiltered sky at the mip its roughness stands for. A probe the surface stands in replaces that.
-- Still absent: a spatial denoise, a clamp of the history against the new frame's neighbourhood, and refinement of a hit between two steps of the march.
+- The history is emptied by a camera cut and a resize, and released by any frame drawn without the resolve; a surface that came in from outside the frame keeps only what this frame found.
+- The past loses its weight as the pixel's motion in one frame grows from a fiftieth to a fifth of the view's height, the rule temporal anti-aliasing uses, so a pan keeps averaging. It is clamped to the reflections of the new frame's 3 x 3 neighbourhood, which is what removes the image of something that moved on from a reflector that stood still.
+- Where a pixel has no history to use, its sample is mixed with its neighbours' on the same surface, more the rougher the surface is.
+- A ray that finds nothing on screen reads the sky along the mirror direction, not along the frame's sample: the sky function itself for a mirror, and for a rougher surface the prefiltered sky, filtered inside a face and between the two mips its roughness lies between. A probe the surface stands in replaces that.
+- The step of the march that goes behind a surface is halved five times, and the hit is taken when it lies on the surface's own plane to within that last stretch and a pixel's span. With `reflection_temporal` at 0 every pixel takes the same steps; the start of the march is jittered only while frames average.
