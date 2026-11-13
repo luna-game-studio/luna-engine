@@ -4599,9 +4599,8 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
             continue;
         };
         let (plain, smoothed) = (frame(&mut off), frame(&mut on));
-        // Whether the resolve sharpens or softens is a question for a bigger image than this one:
-        // a sphere's silhouette here is a single pixel wide. What this size does pin down is that
-        // the resolve runs and leaves the flat parts alone.
+        // The flat parts of the frame come through the resolve as they went in. That says nothing
+        // of whether it antialiases, which the tests on a still and on a moving edge measure.
         let (ix, iy) = (SIZE / 2, SIZE / 2);
         let sky = (2, 2);
         let close = |a: [u8; 4], b: [u8; 4]| luminance(a).abs_diff(luminance(b)) < 20;
@@ -4644,6 +4643,138 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
         assert!(
             drift < 40,
             "{backend:?}: no ghost is left behind, {reference:?} against {leftover:?}"
+        );
+    }
+}
+
+/// How wide the frames are that judge an antialiaser on a moving edge.
+const EDGE_SIZE: u32 = 480;
+
+/// A flat dark ball of radius one, four meters from the camera, under the flat sky, drawn
+/// `EDGE_SIZE` square with `antialiasing`: one tone on each side of the silhouette, so a pixel
+/// between the two is one an antialiaser made.
+fn dark_ball(backend: Backend, antialiasing: u32) -> Option<App> {
+    let mut app = scene_in(
+        new_app(backend, EDGE_SIZE)?,
+        sphere_mesh(),
+        Material {
+            base_color: [0.0, 0.0, 0.0, 1.0],
+            emissive: [0.02, 0.02, 0.02],
+            roughness: 0.9,
+            ..Material::default()
+        },
+        Transform::IDENTITY,
+        4.0,
+        [0.0, 0.0, -1.0],
+    );
+    set_fx(&mut app, |fx| {
+        fx.antialiasing = antialiasing;
+        fx.bloom_intensity = 0.0;
+        fx.shadow_strength = 0.0;
+    });
+    Some(app)
+}
+
+/// How many pixels of a `dark_ball` frame are neither the ball nor the sky.
+fn in_between(image: &Image) -> u32 {
+    let pixels = (0..image.height).flat_map(|y| (0..image.width).map(move |x| (x, y)));
+    pixels
+        .filter(|&(x, y)| (151..450).contains(&luminance(image.pixel(x, y))))
+        .count() as u32
+}
+
+#[test]
+fn temporal_anti_aliasing_puts_intermediate_values_along_a_still_edge() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A resolve that only handed its input on would show this frame's jittered samples, every
+        // one of them on one side of the silhouette or the other.
+        let ramped = |mode: u32| -> Option<u32> {
+            let mut app = dark_ball(backend, mode)?;
+            for _ in 0..10 {
+                app.update();
+            }
+            Some(in_between(&frame(&mut app)))
+        };
+        let (Some(off), Some(on)) = (ramped(0), ramped(2)) else {
+            continue;
+        };
+        println!("{backend:?}: {off} in-between pixels without antialiasing, {on} with");
+        assert!(
+            on > off + 100,
+            "{backend:?}: the resolve puts no ramp along a still edge, {on} against {off}"
+        );
+    }
+}
+
+#[test]
+fn temporal_anti_aliasing_keeps_smoothing_an_edge_that_crosses_ten_pixels_a_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // One meter across the ball's plane is 58 pixels here, so 0.17 m a frame is ten pixels.
+        const STEP: f32 = 0.17;
+        // The camera slides to the right past the ball, which is what an ordinary pan does to
+        // every edge. Only the half of the ball that leads is counted: behind the other half lie
+        // the pixels the ball has just left, where a resolve that follows nothing still blends
+        // the sky with the ball that was there, and that is a ghost and not a ramp.
+        let panned = |mode: u32| -> Option<u32> {
+            let mut app = dark_ball(backend, mode)?;
+            let camera = camera_of(&mut app);
+            let mut x = -0.9;
+            for _ in 0..10 {
+                x += STEP;
+                app.registry
+                    .get_mut::<Transform>(camera)
+                    .unwrap()
+                    .translation = [x, 0.0, 4.0];
+                app.update();
+            }
+            let half = EDGE_SIZE as f32 / 2.0;
+            let middle = half - x / 4.0 / (FOV / 2.0).tan() * half;
+            let leading = frame(&mut app).crop(0, 0, middle as u32, EDGE_SIZE);
+            Some(in_between(&leading))
+        };
+        let (Some(off), Some(on)) = (panned(0), panned(2)) else {
+            continue;
+        };
+        println!("{backend:?}: panning, {off} in-between pixels without antialiasing, {on} with");
+        assert!(
+            on > off + 100,
+            "{backend:?}: the resolve puts no ramp along a moving edge, {on} against {off}"
+        );
+
+        // The ball itself crossing a still frame at the same speed: its history is kept now, and
+        // must not show where the ball has been.
+        let Some(mut app) = dark_ball(backend, 2) else {
+            continue;
+        };
+        let ball = {
+            let mut instances = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, _)| instances.push(e));
+            instances[0]
+        };
+        let mut x = 0.9;
+        for _ in 0..10 {
+            x -= STEP;
+            app.registry.get_mut::<Transform>(ball).unwrap().translation = [x, 0.0, 0.0];
+            app.update();
+        }
+        let image = frame(&mut app);
+        let sky = luminance(image.pixel(2, 2));
+        // Everything further from the ball's middle than its outline and a few pixels of ramp.
+        let half = EDGE_SIZE as f32 / 2.0;
+        let middle = half + x / 4.0 / (FOV / 2.0).tan() * half;
+        let trail = (0..EDGE_SIZE)
+            .flat_map(|y| (0..EDGE_SIZE).map(move |x| (x, y)))
+            .filter(|&(px, py)| (px as f32 - middle).hypot(py as f32 - half) > 68.0)
+            .filter(|&(px, py)| luminance(image.pixel(px, py)).abs_diff(sky) > 40)
+            .count();
+        println!("{backend:?}: {trail} pixels of trail behind the moving ball");
+        assert_eq!(
+            trail, 0,
+            "{backend:?}: the ball leaves {trail} pixels of itself behind"
         );
     }
 }

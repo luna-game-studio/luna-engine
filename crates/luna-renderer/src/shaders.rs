@@ -2620,6 +2620,14 @@ const MOTION: &str = r#"
 fn motion_pixels(ndc: vec2f, size: vec2f) -> vec2f {
     return vec2f(ndc.x, -ndc.y) * size * 0.5;
 }
+
+// How much a pixel that moved `pixels` in one frame trusts where it came from: wholly up to a
+// fiftieth of the view's height, not at all past a fifth of it, which is 22 and 216 pixels at 1080
+// rows. A pan moves every pixel a few dozen pixels a frame and has to keep its history; what a
+// wrong reprojection brings in is for the consumer's neighbourhood clamp to keep out.
+fn motion_trust(pixels: vec2f, size: vec2f) -> f32 {
+    return 1.0 - clamp((length(pixels) / size.y - 0.02) / 0.18, 0.0, 1.0);
+}
 "#;
 
 const SSR_RESOLVE: &str = r#"
@@ -2664,6 +2672,7 @@ const TAA: &str = r#"
 @group(0) @binding(3) var current: texture_2d<f32>;
 @group(0) @binding(4) var history: texture_2d<f32>;
 @group(0) @binding(5) var resolved: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var scene_depth: texture_depth_2d;
 
 fn fetch(view: texture_2d<f32>, uv: vec2f) -> vec3f {
     let size = vec2i(textureDimensions(view));
@@ -2685,9 +2694,6 @@ fn fetch_bilinear(uv: vec2f) -> vec3f {
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
-// Motion, in pixels, at which a pixel stops trusting its history at all.
-const MOTION_TRUST: f32 = 6.0;
-
 // Resolves one frame into the history: the previous frame, moved to where this pixel's surface was,
 // clamped to what this frame's neighbourhood allows so a wrong reprojection cannot smear a ghost
 // across the screen, blended with the new sample.
@@ -2706,16 +2712,14 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
-    // Where this pixel's surface was in the previous frame.
-    let motion = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
-    let past = uv - motion / vec2f(size);
-    if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
-        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
-        return;
-    }
-    // What this frame allows the previous one to be: its own 3 x 3 neighbourhood.
+    // What this frame allows the previous one to be: its own 3 x 3 neighbourhood. The same nine
+    // pixels say whose motion this pixel follows: the surface nearest the eye among them, since
+    // the ramp along a silhouette lies a pixel outside the surface that makes it and has to move
+    // with it. Depth is reverse-Z, so the nearest is the largest.
     var low = fresh;
     var high = fresh;
+    var nearest = vec2i(gid.xy);
+    var nearest_z = textureLoad(scene_depth, gid.xy, 0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let p = clamp(
@@ -2726,13 +2730,22 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
             let c = textureLoad(current, p, 0).rgb;
             low = min(low, c);
             high = max(high, c);
+            let z = textureLoad(scene_depth, p, 0);
+            if z > nearest_z {
+                nearest_z = z;
+                nearest = p;
+            }
         }
     }
+    // Where this pixel's surface was in the previous frame.
+    let motion = motion_pixels(textureLoad(velocity, nearest, 0).xy, vec2f(size));
+    let past = uv - motion / vec2f(size);
+    if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
+        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
+        return;
+    }
     let previous = clamp(fetch_bilinear(past), low, high);
-    // A pixel that moved far trusts this frame more: its reprojection is the least reliable where a
-    // silhouette has swept across, and a still pixel is the one an eight-sample resolve is for.
-    let speed = length(motion);
-    let weight = clamp(post.motion.w, 0.0, 0.95) * (1.0 - clamp(speed / MOTION_TRUST, 0.0, 1.0));
+    let weight = clamp(post.motion.w, 0.0, 0.95) * motion_trust(motion, vec2f(size));
     textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), alpha));
 }
 "#;

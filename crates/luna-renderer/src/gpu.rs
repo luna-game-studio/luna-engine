@@ -1847,6 +1847,7 @@ impl Pipelines {
                     sampled(SampleType::UnfilterableFloat),
                     sampled(SampleType::UnfilterableFloat),
                     storage_texture(TextureFormat::Rgba16Float),
+                    sampled(SampleType::Depth),
                 ],
             )?,
             motion_blur: compute(
@@ -6308,6 +6309,7 @@ impl Gpu {
                 .texture(source, Access::Sampled(CS))
                 .texture(history, Access::Sampled(CS))
                 .texture(resolved, Access::StorageWrite(CS))
+                .texture(depth, Access::Sampled(CS))
                 .record(move |ctx| {
                     let mut res = buffers(ctx, &[view]);
                     res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -6315,6 +6317,7 @@ impl Gpu {
                     res.push(tex(ctx, source)?);
                     res.push(BindingResource::TextureView(read_view));
                     res.push(tex(ctx, resolved)?);
+                    res.push(tex(ctx, depth)?);
                     ctx.push(Command::SetComputePipeline(p.taa.1));
                     binder.bind(ctx, p.taa.0, &res)?;
                     ctx.push(Command::Dispatch { x, y, z: 1 });

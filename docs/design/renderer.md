@@ -766,11 +766,14 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   projection is jittered by a fraction of a pixel (Halton(2, 3), eight samples then repeat), the
   frame is resolved against the reprojected previous one and the result becomes the next frame's
   history. Two history images take turns, so the resolve never reads what it writes. The previous
-  frame is clamped to the 3 x 3 neighbourhood of the new one, and the history weight falls to zero
-  as the pixel's motion grows past a few pixels — a silhouette that swept across does not trust the
-  past. A camera cut, a resize, or a frame drawn without the resolve (another mode, a debug view)
-  empties the history, so the first frame after one resolves to itself. The history's weight is
-  0.9 for a still pixel. Mode 2 adds no pass after the tonemap. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
+  frame is clamped to the 3 x 3 neighbourhood of the new one, which is what keeps a ghost out: the
+  history's weight is 0.9 up to a motion of a fiftieth of the view's height in one frame and falls
+  to zero at a fifth of it (`motion_trust`: 22 and 216 pixels at 1080 rows, the range Flax rejects
+  over), so a pan keeps its history and stays antialiased. A pixel follows the motion of the
+  surface nearest the eye in its 3 x 3 neighbourhood, because the ramp along a silhouette lies a
+  pixel outside the surface that makes it. A camera cut, a resize, or a frame drawn without the
+  resolve (another mode, a debug view) empties the history, so the first frame after one resolves
+  to itself. Mode 2 adds no pass after the tonemap. The velocity the resolve uses is the un-jittered one: the pass subtracts the frame's
   jitter delta, which is exactly the difference, so no second pair of matrices is needed.
 - **Motion blur**: `motion_blur` (0 off) smears up to `motion_blur_max` pixels
   along the velocity with nine weighted taps, after depth of field and before bloom, so a defocused
