@@ -1,8 +1,6 @@
 //! Spin boxes: the text shown for the value, commits of typed expressions, the arrow buttons,
 //! the wheel and dragging (Godot's `test_spin_box.cpp` and SpinBox behaviour).
 
-use std::time::Duration;
-
 use luna_app::App;
 use luna_ecs::Entity;
 use luna_platform::MouseButton;
@@ -247,15 +245,12 @@ fn a_held_arrow_repeats_after_a_delay() {
     assert_eq!(value(&ui, e), 1.0);
     ui.input(vec![]);
     assert_eq!(value(&ui, e), 1.0, "no repeat before the delay");
-    std::thread::sleep(Duration::from_millis(650));
-    ui.input(vec![]);
+    ui.advance(0.65);
     assert_eq!(value(&ui, e), 2.0);
-    std::thread::sleep(Duration::from_millis(100));
-    ui.input(vec![]);
+    ui.advance(0.1);
     assert_eq!(value(&ui, e), 3.0);
     ui.mouse_button(UP, MouseButton::Left, false);
-    std::thread::sleep(Duration::from_millis(100));
-    ui.input(vec![]);
+    ui.advance(0.1);
     assert_eq!(value(&ui, e), 3.0, "releasing stops the repeat");
 }
 
