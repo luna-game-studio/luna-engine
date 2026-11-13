@@ -6015,8 +6015,14 @@ impl Gpu {
 
         // Transparency: the triangles the G-buffer discarded, blended onto what the lighting pass
         // wrote. The vertex shader sends every opaque instance off the clip volume, so this draws
-        // only transparent geometry; a frame whose materials are all opaque adds no pass at all.
-        let any_transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
+        // only transparent geometry; a frame adds these passes only while an instance is drawn
+        // with a material the shaders blend: alpha below 1 and no cutoff, by the row as the shader
+        // reads it. A see-through material nothing names, or a cutout, adds none.
+        let any_transparent = self.materials.iter().enumerate().any(|(index, m)| {
+            m.base_color[3] < 1.0
+                && m.translucency >> 8 == 0
+                && self.instances.uses_material(index as u32)
+        });
         if any_transparent {
             // Gather the transparent triangles into their depth slices, once both culling passes
             // have filled `visible`. Two stages over one dispatch, a workgroup per visible
