@@ -4556,40 +4556,9 @@ fn sort_slice(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id)
 /// in the renderer because the shader source spells them.
 use crate::gpu::{LIGHT_CAP, LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
 
-/// The cluster grid, for the portable variant: two storage buffers at the bindings that variant's
-/// own kinds leave free. The bindless variant cannot take them -- its passes share one pipeline
-/// layout built once, and a pass cannot add a storage binding to it -- so it walks every light,
-/// which is the same shading and only the cost the grid exists to remove.
-fn light_grid(v: Variant, first: usize) -> String {
-    if v == Variant::Bindless {
-        return r#"
-const LIGHT_TILES: u32 = 16u;
-const LIGHT_CAP: u32 = 32u;
-const LIGHT_SENTINEL: u32 = 0xFFFFFFFFu;
-
-// No grid here: the tile always says "every light".
-fn light_run(ndc: vec2f, distance: f32) -> vec2u {
-    return vec2u(0u, LIGHT_SENTINEL);
-}
-
-fn light_count(run: vec2u) -> u32 {
-    return view.counts.y;
-}
-
-fn light_at(run: vec2u, k: u32) -> u32 {
-    return k;
-}
-"#
-        .replace(
-            "LIGHT_TILES: u32 = 16u",
-            &format!("LIGHT_TILES: u32 = {LIGHT_TILES}u"),
-        )
-        .replace(
-            "LIGHT_CAP: u32 = 32u",
-            &format!("LIGHT_CAP: u32 = {LIGHT_CAP}u"),
-        );
-    }
-    let _ = v;
+/// The cluster grid of a lighting pass: two storage buffers at `first` and the binding after it,
+/// which are the two after everything else that pass binds.
+fn light_grid(first: usize) -> String {
     // Substituted rather than formatted, because the shader is full of braces.
     let source = r#"
 const LIGHT_TILES: u32 = @TILES@u;
@@ -4753,21 +4722,22 @@ pub(crate) fn resolve(v: Variant) -> Shader {
     shader.source += &material_fetch(v, 12);
     shader
 }
+/// A lighting pass's shader: its parts, then the light grid at `grid` and the binding after it.
+fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
+    let grid = light_grid(grid);
+    let mut parts = parts.to_vec();
+    parts.push(&grid);
+    variant(v, &parts)
+}
 pub(crate) fn lighting(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_PARTS);
-    shader.source += &light_grid(v, 11);
-    shader
+    lit(v, LIGHTING_PARTS, 11)
 }
 /// Lighting whose first directional light the debug shadow map can block.
 pub(crate) fn lighting_shadowed(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_SHADOWED_PARTS);
-    shader.source += &light_grid(v, 12);
-    shader
+    lit(v, LIGHTING_SHADOWED_PARTS, 12)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
-    let mut shader = variant(v, LIGHTING_SCENE_SHADOWED_PARTS);
-    shader.source += &light_grid(v, 16);
-    shader
+    lit(v, LIGHTING_SCENE_SHADOWED_PARTS, 16)
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)

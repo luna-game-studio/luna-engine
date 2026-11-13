@@ -649,27 +649,14 @@ impl ViewState {
     }
 
     /// Brings this view's light grid up to date with `lights` seen through `clip_from_world`, and
-    /// with it the numbers `render.stats` reports. `read` is whether the lighting pass walks the
-    /// grid at all: a path that walks every light has nothing built or written for it.
+    /// with it the numbers `render.stats` reports.
     fn light_grid(
         &mut self,
         device: &mut Device,
         lights: &[LightGpu],
         clip_from_world: Mat4,
-        read: bool,
     ) -> Result<()> {
         self.light_grid_writes = 0;
-        if !read {
-            // Every pixel walks every light, and the numbers say so.
-            let n = lights.len() as u32;
-            self.light_entries = (
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_CLUSTERS,
-                n * LIGHT_TILES * LIGHT_TILES,
-                LIGHT_CLUSTERS * n.min(1),
-            );
-            return Ok(());
-        }
         // Built and written only when the lights or the projection moved: a still frame reuses the
         // grid. Every number the assignment reads goes into the key -- the whole projection, not
         // just where the eye stands, because turning the camera moves every tile's rectangle.
@@ -824,7 +811,7 @@ impl ViewState {
         // Which lights reach each tile of this view, from this view's own projection: the grid is
         // per view because a light's screen extent depends on the camera looking at it. Without
         // the jitter, which moves no light to another tile and would rebuild the grid every frame.
-        self.light_grid(device, lights, unjittered, common.light_grid)?;
+        self.light_grid(device, lights, unjittered)?;
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
@@ -1168,8 +1155,6 @@ struct ViewCommon {
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
     probes: u32,
-    /// Whether the lighting pass walks the light grid, which only the portable path does.
-    light_grid: bool,
 }
 
 /// Where a view's tonemapped image goes.
@@ -2886,7 +2871,7 @@ pub(crate) struct FrameStats {
     /// Clusters holding at least one light, so the pairs divide into what a pixel walks.
     pub light_occupied: u32,
     /// Light grids built and written this frame: none in a frame whose lights and camera stood
-    /// still, and none at all on a path that walks every light.
+    /// still.
     pub light_grid_writes: u32,
     pub lights: u32,
     /// What the debug draw overlay drew.
@@ -4399,7 +4384,6 @@ impl Gpu {
             sun: sun.map(|d| d.normalize_or(Vec3::NEG_Z)),
             sun_light: sun_light.map(|(d, c)| (d.normalize_or(Vec3::NEG_Z), c)),
             ambient: Vec3::from_array(SKY),
-            light_grid: !self.bindless(),
         };
         let wanted: Vec<_> = self
             .extract
@@ -5007,7 +4991,6 @@ impl Gpu {
         let hzb_view = state.hzb_views[0];
         let mip_views = &state.hzb_views[1..];
         // The portable resolve binds the material array texture and its sampler.
-        let bindless = self.bindless();
         let material_fetch = match (binder, self.material_array) {
             (Binder::Portable, Some(a)) => Some((a.view, self.sampler)),
             _ => None,
@@ -5865,13 +5848,9 @@ impl Gpu {
                 if scene_shadowed {
                     res.push(tex(ctx, spot_map)?);
                 }
-                // The cluster grid, after everything the variant already declared. Only the
-                // portable variant takes it: a bindless pass shares one pipeline layout and cannot
-                // add a storage binding to it, so its shader walks every light instead.
-                if !bindless {
-                    res.push(BindingResource::whole(ctx.buffer(light_counts)));
-                    res.push(BindingResource::whole(ctx.buffer(light_indices)));
-                }
+                // The cluster grid, after everything the variant already declared.
+                res.push(BindingResource::whole(ctx.buffer(light_counts)));
+                res.push(BindingResource::whole(ctx.buffer(light_indices)));
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });

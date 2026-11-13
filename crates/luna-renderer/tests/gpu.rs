@@ -9387,7 +9387,6 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
                 stats["light_grid_writes"].as_u64().unwrap(),
             ));
         }
-        let grid = !first["bindless"].as_bool().unwrap();
         println!(
             "{backend:?}: {} cascade passes and {} grid writes, then {later:?}",
             first["shadow_passes"], first["light_grid_writes"]
@@ -9396,11 +9395,10 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
             first["shadow_passes"].as_u64().unwrap() > 0,
             "{backend:?}: the first frame has to draw the cascades"
         );
-        // Only the path whose lighting pass walks the grid ever builds one.
         assert_eq!(
             first["light_grid_writes"].as_u64().unwrap(),
-            u64::from(grid),
-            "{backend:?}: the first frame builds the grid where it is read"
+            1,
+            "{backend:?}: the first frame builds the grid"
         );
         assert_eq!(
             later,
@@ -9513,17 +9511,80 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
         // into 8 depth slices.
         let lights = stats["lights"].as_u64().unwrap();
         assert_eq!(flat, lights * 16 * 16 * 8, "{backend:?}");
-        if stats["bindless"].as_bool().unwrap() {
-            // That path's lighting pass has no grid to walk, and its numbers must not claim one.
-            assert_eq!(
-                held, flat,
-                "{backend:?}: a path that walks every light reports walking every light"
-            );
-            continue;
-        }
         assert!(
             held * 4 < flat,
             "{backend:?}: the grid should cost far less than walking every light, {held} against {flat}"
+        );
+    }
+}
+
+#[test]
+fn a_pixel_among_many_small_lights_walks_the_few_near_it_and_is_lit_as_by_all_of_them() {
+    // Twenty small lights strung across the frame, and the sun. The second scene adds seventeen
+    // lights that give off nothing and cover everything, one more than a cluster lists, so every
+    // pixel of it walks every light: the image a grid has to reproduce while walking far fewer.
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let build = |every_light: bool, view: DebugView| -> Option<Image> {
+            let app = new_app(backend, SIZE)?;
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 1.0],
+                    roughness: 0.5,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            let small = (0..20).map(|i| ([-4.0 + 8.0 * (i as f32) / 19.0, 0.0, 1.0], 8.0, 0.6));
+            let dark = (0..17).map(|_| ([0.0, 0.0, 1.0], 0.0, 4000.0));
+            for (at, intensity, range) in small.chain(dark.filter(|_| every_light)) {
+                let light = app.registry.spawn((Transform::from_translation(at),));
+                app.registry.insert(
+                    light,
+                    (PointLight {
+                        color: [1.0, 0.9, 0.8],
+                        intensity,
+                        range,
+                    },),
+                );
+            }
+            set(&mut app, |s| s.debug_view = view as u32);
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(lit), Some(lit_by_all), Some(walked), Some(walked_all)) = (
+            build(false, DebugView::Lit),
+            build(true, DebugView::Lit),
+            build(false, DebugView::LightComplexity),
+            build(true, DebugView::LightComplexity),
+        ) else {
+            continue;
+        };
+        let few = lights_shown(center(&walked)[0]);
+        let all = lights_shown(center(&walked_all)[0]);
+        let changed = differing(&lit, &lit_by_all);
+        println!(
+            "{backend:?}: of 21 lights the middle pixel walks {few}; of 38 with every cluster \
+             full it walks {all} or more; {changed} pixels differ between the two lit frames"
+        );
+        assert!(
+            few < 21,
+            "{backend:?}: the middle pixel walks {few} of 21 lights"
+        );
+        // The view stops counting at 32.
+        assert_eq!(
+            all, 32,
+            "{backend:?}: a pixel whose cluster is too full walks every light"
+        );
+        assert_eq!(
+            changed, 0,
+            "{backend:?}: walking the near lights only changed {changed} pixels"
         );
     }
 }
