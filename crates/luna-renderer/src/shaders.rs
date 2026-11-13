@@ -1455,11 +1455,10 @@ const FORWARD: &str = r#"
 // and the shadow atlas and the probes are the pass's last two bindings.
 @group(0) @binding(13) var<storage, read> lights: array<Light>;
 @group(0) @binding(14) var<uniform> post: PostFx;
-@group(0) @binding(15) var depth: texture_depth_2d;
 // The scene as it was before this pass drew: what a distorting surface bends.
-@group(0) @binding(16) var behind: texture_2d<f32>;
+@group(0) @binding(15) var behind: texture_2d<f32>;
 // The prefiltered sky, after the light grid's two; the material images' two follow it.
-@group(0) @binding(19) var sky_cube: texture_2d_array<f32>;
+@group(0) @binding(18) var sky_cube: texture_2d_array<f32>;
 
 // The forward pass: the triangles of the clusters the cull listed as blended, which no other pass
 // draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
@@ -1623,8 +1622,9 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // The light of what is around the surface, by the rule the lighting pass lights an opaque one
     // by, and the sun from the view uniform; every other light is read from the light list,
     // further down.
-    var color = environment_light(in.world, n, v_dir, base.rgb, metal_rough.x, metal_rough.y)
-        * ssao(in.world, n, in.position.xy);
+    // No ambient occlusion: the target holds the opaque surfaces' own, from a depth this surface
+    // is not in, and the value behind glass would darken it by what lies behind it.
+    var color = environment_light(in.world, n, v_dir, base.rgb, metal_rough.x, metal_rough.y);
     if view.sun_direction.w > 0.0 {
         // The sun is the one light the scene's cascades can block, so it takes the visibility test
         // the lighting pass runs; with no shadow map bound it returns 1 and shades as before.
@@ -2076,31 +2076,64 @@ fn indirect(n: vec3f) -> vec3f {
 }
 "#;
 
-/// Ambient occlusion, from the depth buffer: only the lighting pass has one, so it is not part of
-/// the shared shading model.
-const AO: &str = r#"const TAU: f32 = 6.28318530718;
+/// Ambient occlusion, a pass of its own before the lighting: the share of the hemisphere around
+/// each opaque surface that the depth buffer leaves open, into a one-channel target.
+const AO: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> post: PostFx;
+@group(0) @binding(2) var depth: texture_depth_2d;
+@group(0) @binding(3) var normal_rough: texture_2d<f32>;
+@group(0) @binding(4) var occlusion: texture_storage_2d<r32float, write>;
+
+const TAU: f32 = 6.28318530718;
 // How many directions test the hemisphere, and how far in front of the surface a sample has to be
 // before the scene at its screen place counts as blocking it.
 const AO_TAPS: u32 = 8u;
 const AO_BIAS: f32 = 0.04;
 // Nothing closer to the surface than this counts: it is the surface itself.
 const AO_LIFT: f32 = 0.08;
+// The most of the frame's height the radius spans: a surface near the eye keeps its taps around
+// itself instead of scattering them over the frame.
+const AO_WIDEST: f32 = 0.1;
+// Where the radius spans less of the frame's height than the first, the occlusion fades, and it is
+// gone at the second: the taps no longer resolve anything there.
+const AO_FADE_FROM: f32 = 0.02;
+const AO_FADE_TO: f32 = 0.01;
 
-// Ambient occlusion from the depth buffer alone: the share of the hemisphere around `position` that
-// nearby geometry leaves open. `pixel` only turns the taps, so the estimate does not read as a
-// fixed pattern of dots.
-fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
-    let strength = post.shadows_end.z;
-    if strength <= 0.0 {
-        return 1.0;
+// The share of the hemisphere around each pixel's surface that nearby geometry leaves open,
+// with the strength applied: 1 where nothing occludes, and on the sky.
+@compute @workgroup_size(8, 8)
+fn ao(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
     }
-    let radius = post.shadows_end.w;
-    let size = vec2f(textureDimensions(depth));
+    let z = textureLoad(depth, gid.xy, 0);
+    if z <= 0.0 {
+        textureStore(occlusion, gid.xy, vec4f(1.0));
+        return;
+    }
+    let position = pixel_world(gid.xy, z, size);
+    let n = normalize(textureLoad(normal_rough, gid.xy, 0).xyz);
+    let distance = length(position - view.eye.xyz);
+    // How much of the frame's height the radius spans here, from the pixels a meter spans at one
+    // meter from the eye.
+    let share = post.shadows_end.w * view.viewport.z / (distance * view.viewport.y);
+    let radius = post.shadows_end.w * min(1.0, AO_WIDEST / share);
+    let strength = post.shadows_end.z
+        * clamp((share - AO_FADE_TO) / (AO_FADE_FROM - AO_FADE_TO), 0.0, 1.0);
+    if strength <= 0.0 {
+        textureStore(occlusion, gid.xy, vec4f(1.0));
+        return;
+    }
     // A tangent frame around the normal, from whichever axis it is not parallel to.
     let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9);
     let t = normalize(cross(up, n));
     let b = cross(n, t);
-    let turned = fract(sin(dot(pixel, vec2f(12.9898, 78.233))) * 43758.5453) * TAU;
+    // Each pixel of a 4 x 4 block turns the taps by its own sixteenth of a turn, in an order that
+    // keeps neighbours apart: the blur after this averages every block to all sixteen.
+    let cell = ((gid.y % 4u) * 4u + gid.x % 4u) * 7u % 16u;
+    let turned = (f32(cell) + 0.5) / 16.0 * TAU;
     var blocked = 0.0;
     for (var i = 0u; i < AO_TAPS; i++) {
         // A golden-angle spiral gives evenly spread directions at every tap count.
@@ -2119,11 +2152,11 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
         if any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0)) {
             continue;
         }
-        let z = textureLoad(depth, vec2i(uv * size), 0);
-        if z <= 0.0 {
+        let zs = textureLoad(depth, vec2i(uv * vec2f(size)), 0);
+        if zs <= 0.0 {
             continue;
         }
-        let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+        let h = view.world_from_clip * vec4f(ndc, zs, 1.0);
         let scene = h.xyz / h.w;
         // Something further in front of the sample than the radius is not around this surface:
         // it only happens to be on the same part of the screen.
@@ -2132,9 +2165,74 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
             blocked += 1.0;
         }
     }
-    return clamp(1.0 - strength * blocked / f32(AO_TAPS), 0.0, 1.0);
+    let open = clamp(1.0 - strength * blocked / f32(AO_TAPS), 0.0, 1.0);
+    textureStore(occlusion, gid.xy, vec4f(open));
 }
+"#;
 
+/// The world position of a pixel of the depth buffer, for the occlusion and its blur.
+const PIXEL_WORLD: &str = r#"
+fn pixel_world(pixel: vec2u, z: f32, size: vec2u) -> vec3f {
+    let ndc = vec2f(
+        (f32(pixel.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(pixel.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+    return h.xyz / h.w;
+}
+"#;
+
+/// The occlusion's blur: each pixel the mean of the 4 x 4 block around it, over the pixels on its
+/// own surface, which takes out the pattern the taps were turned by and keeps the edges.
+const AO_BLUR: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var normal_rough: texture_2d<f32>;
+@group(0) @binding(3) var noisy: texture_2d<f32>;
+@group(0) @binding(4) var occlusion: texture_storage_2d<r32float, write>;
+
+// How far off a pixel's plane a neighbour may lie and still be its surface, as a share of the
+// pixel's distance from the eye.
+const AO_PLANE: f32 = 0.02;
+
+@compute @workgroup_size(8, 8)
+fn ao_blur(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(depth);
+    if gid.x >= size.x || gid.y >= size.y {
+        return;
+    }
+    let z = textureLoad(depth, gid.xy, 0);
+    if z <= 0.0 {
+        textureStore(occlusion, gid.xy, vec4f(1.0));
+        return;
+    }
+    let position = pixel_world(gid.xy, z, size);
+    let n = normalize(textureLoad(normal_rough, gid.xy, 0).xyz);
+    let tolerance = AO_PLANE * length(position - view.eye.xyz);
+    var sum = 0.0;
+    var count = 0.0;
+    for (var dy = -2; dy < 2; dy++) {
+        for (var dx = -2; dx < 2; dx++) {
+            let q = vec2i(gid.xy) + vec2i(dx, dy);
+            if any(q < vec2i(0)) || any(q >= vec2i(size)) {
+                continue;
+            }
+            let zq = textureLoad(depth, q, 0);
+            if zq <= 0.0 {
+                continue;
+            }
+            // A neighbour off this pixel's plane is another surface, whose occlusion is its own.
+            let off = dot(pixel_world(vec2u(q), zq, size) - position, n);
+            if abs(off) > tolerance {
+                continue;
+            }
+            sum += textureLoad(noisy, q, 0).r;
+            count += 1.0;
+        }
+    }
+    // The pixel itself is always on its own plane, so `count` is at least 1.
+    textureStore(occlusion, gid.xy, vec4f(sum / count));
+}
 "#;
 
 /// The fog, one function for every pass that shades what the eye sees: the lighting pass's surfaces
@@ -2388,9 +2486,13 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     let v = normalize(view.eye.xyz - position);
-    // Occlusion removes indirect light, never the emissive the surface gives off itself.
-    var color = environment_light(position, n, v, am.rgb, am.a, nr.a)
-        * ssao(position, n, vec2f(gid.xy))
+    // Occlusion removes indirect light, never the emissive the surface gives off itself. With
+    // occlusion off the target is a placeholder nothing wrote.
+    var open = 1.0;
+    if post.shadows_end.z > 0.0 {
+        open = textureLoad(occlusion, gid.xy, 0).r;
+    }
+    var color = environment_light(position, n, v, am.rgb, am.a, nr.a) * open
         + textureLoad(emissive, gid.xy, 0).rgb;
     // How many lights reach this pixel, of the ones the loop below visits: the lights it is shaded
     // by, which the light complexity view shows beside the ones the loop walked.
@@ -5053,7 +5155,6 @@ const FORWARD_PARTS: &[&str] = &[
     SHADE,
     SHADING,
     GEOMETRY,
-    AO,
     FORWARD,
     FOG,
     SCENE_SHADOW_MAPS,
@@ -5066,13 +5167,14 @@ const FORWARD_PARTS: &[&str] = &[
 ];
 const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW_CLIP, SHADOW, CUTOUT];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
+const AO_PARTS: &[&str] = &[PRELUDE, AO, PIXEL_WORLD];
+const AO_BLUR_PARTS: &[&str] = &[PRELUDE, AO_BLUR, PIXEL_WORLD];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[
     PRELUDE,
     SHADE,
     SKY,
     SHADING,
-    AO,
     LIGHTING,
     FOG,
     UNSHADOWED,
@@ -5089,7 +5191,6 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SHADE,
     SKY,
     SHADING,
-    AO,
     LIGHTING,
     FOG,
     SCENE_SHADOW_MAPS,
@@ -5571,10 +5672,10 @@ pub(crate) fn hzb_from_depth(v: Variant) -> Shader {
 pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
-/// The forward pass: the light grid at 17 and 18, the prefiltered sky at 19, then the material
-/// images (20 and 21 on the portable variant), then the shadow atlas and the probes last, so on the
-/// bindless path the slot table ends at 21.
-const FORWARD_GRID: usize = 17;
+/// The forward pass: the light grid at 16 and 17, the prefiltered sky at 18, then the material
+/// images (19 and 20 on the portable variant), then the shadow atlas and the probes last, so on the
+/// bindless path the slot table ends at 20.
+const FORWARD_GRID: usize = 16;
 pub(crate) fn forward(v: Variant) -> Shader {
     let atlas_at = match v {
         Variant::Portable => FORWARD_GRID + 5,
@@ -5643,15 +5744,32 @@ fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     parts.push(&grid);
     variant(v, &parts)
 }
+/// A lighting variant: its parts, the light grid at `grid` and the occlusion target after the
+/// grid's two, last so every binding before it keeps its number.
+fn lighting_variant(v: Variant, parts: &[&str], grid: usize) -> Shader {
+    let occlusion = format!(
+        "@group(0) @binding({}) var occlusion: texture_2d<f32>;\n",
+        grid + 2
+    );
+    let mut parts = parts.to_vec();
+    parts.push(&occlusion);
+    lit(v, &parts, grid)
+}
 pub(crate) fn lighting(v: Variant) -> Shader {
-    lit(v, LIGHTING_PARTS, 11)
+    lighting_variant(v, LIGHTING_PARTS, 11)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     // The atlas at the binding after the probes' own.
     let atlas = local_shadows(15);
     let mut parts = LIGHTING_SCENE_SHADOWED_PARTS.to_vec();
     parts.push(&atlas);
-    lit(v, &parts, 16)
+    lighting_variant(v, &parts, 16)
+}
+pub(crate) fn ao(v: Variant) -> Shader {
+    variant(v, AO_PARTS)
+}
+pub(crate) fn ao_blur(v: Variant) -> Shader {
+    variant(v, AO_BLUR_PARTS)
 }
 pub(crate) fn ssr(v: Variant) -> Shader {
     variant(v, SSR_PARTS)
@@ -5771,6 +5889,8 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("raster", raster(v)),
         ("resolve", resolve(v)),
         ("lighting", lighting(v)),
+        ("ao", ao(v)),
+        ("ao_blur", ao_blur(v)),
         ("tonemap", tonemap(v)),
         ("present", present(v)),
         ("debug_draw", debug_draw(v)),

@@ -7314,15 +7314,17 @@ fn camera_of(app: &mut App) -> luna_ecs::Entity {
 }
 
 /// A pale unit ball at the origin and a flat slab through `centre` facing along `normal` (an
-/// axis, so the slab's normal is exactly that axis), lit mostly by the sky and seen by a camera at
-/// `eye` turned by `turn`, with ambient occlusion of `strength` within `radius`.
+/// axis, so the slab's normal is exactly that axis), lit mostly by the sky and seen in a `size`²
+/// frame by a camera at `eye` turned by `turn`, with ambient occlusion of `strength` within
+/// `radius`.
 fn ball_and_slab(
     backend: Backend,
+    size: u32,
     (centre, normal): (Vec3, Vec3),
     (eye, turn): (Vec3, glam::Quat),
     (strength, radius): (f32, f32),
 ) -> Option<App> {
-    let app = new_app(backend, SIZE)?;
+    let app = new_app(backend, size)?;
     let material = Material {
         base_color: [0.85, 0.85, 0.85, 1.0],
         roughness: 0.8,
@@ -7407,8 +7409,8 @@ fn ambient_occlusion_darkens_a_floor_and_a_wall_where_a_ball_touches_them() {
         ];
         for (name, slab, camera, under, clear) in cases {
             let (Some(mut off), Some(mut on)) = (
-                ball_and_slab(backend, slab, camera, (0.0, 0.6)),
-                ball_and_slab(backend, slab, camera, (1.0, 0.6)),
+                ball_and_slab(backend, SIZE, slab, camera, (0.0, 0.6)),
+                ball_and_slab(backend, SIZE, slab, camera, (1.0, 0.6)),
             ) else {
                 continue;
             };
@@ -7440,8 +7442,8 @@ fn ambient_occlusion_ignores_a_ball_far_in_front_of_the_wall_behind_it() {
         let wall = (Vec3::new(0.0, 0.0, -4.0), Vec3::Z);
         let camera = (Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY);
         let (Some(mut off), Some(mut on)) = (
-            ball_and_slab(backend, wall, camera, (0.0, 1.0)),
-            ball_and_slab(backend, wall, camera, (1.0, 1.0)),
+            ball_and_slab(backend, SIZE, wall, camera, (0.0, 1.0)),
+            ball_and_slab(backend, SIZE, wall, camera, (1.0, 1.0)),
         ) else {
             continue;
         };
@@ -7456,6 +7458,154 @@ fn ambient_occlusion_ignores_a_ball_far_in_front_of_the_wall_behind_it() {
             darker <= 3,
             "{backend:?}: nothing is occluded, {darker} pixels darkened"
         );
+    }
+}
+
+#[test]
+fn ambient_occlusion_on_a_flat_wall_changes_smoothly_from_pixel_to_pixel() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The wall the ball touches, which takes no sun: all it loses to the occlusion is the sky's
+        // light, and on a flat wall that loss changes only as the distance to the ball does.
+        let wall = (Vec3::new(-1.0, 0.0, 0.0), Vec3::X);
+        let camera = (Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY);
+        let (Some(mut off), Some(mut on)) = (
+            ball_and_slab(backend, SIZE, wall, camera, (0.0, 0.6)),
+            ball_and_slab(backend, SIZE, wall, camera, (1.0, 0.6)),
+        ) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let lost = |x: u32, y: u32| {
+            luminance(without.pixel(x, y)) as f32 - luminance(with.pixel(x, y)) as f32
+        };
+        // A pixel shows the wall when its ray meets the plane x = -1 inside the slab and passes
+        // the ball, which is given a margin so no pixel of its outline counts.
+        let on_wall = |x: u32, y: u32| {
+            let scale = 1.0 / (FOV / 2.0).tan();
+            let ndc = (
+                (x as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0,
+                1.0 - (y as f32 + 0.5) / SIZE as f32 * 2.0,
+            );
+            let dir = Vec3::new(ndc.0 / scale, ndc.1 / scale, -1.0);
+            if dir.x >= 0.0 {
+                return false;
+            }
+            let t = (-1.0 - camera.0.x) / dir.x;
+            let p = camera.0 + dir * t;
+            let (a, b) = (dir.dot(dir), camera.0.dot(dir));
+            let c = camera.0.dot(camera.0) - 1.15 * 1.15;
+            let ball_first = b * b - a * c > 0.0 && (-b - (b * b - a * c).sqrt()) / a < t;
+            p.y.abs() < 7.0 && p.z.abs() < 7.0 && !ball_first
+        };
+        // What is left of each pixel's loss once the mean of the 3 x 3 pixels around it is taken
+        // out: the grain, where the wall is partly occluded.
+        let mut grain = vec![];
+        for y in 1..SIZE - 1 {
+            for x in 1..SIZE - 1 {
+                let around: Vec<(u32, u32)> =
+                    (0..9).map(|i| (x + i % 3 - 1, y + i / 3 - 1)).collect();
+                if !around.iter().all(|&(x, y)| on_wall(x, y)) {
+                    continue;
+                }
+                let mean = around.iter().map(|&(x, y)| lost(x, y)).sum::<f32>() / 9.0;
+                if mean >= 4.0 {
+                    grain.push(lost(x, y) - mean);
+                }
+            }
+        }
+        let variance = grain.iter().map(|g| g * g).sum::<f32>() / grain.len().max(1) as f32;
+        println!(
+            "{backend:?}: {} partly occluded wall pixels, grain variance {variance:.1}",
+            grain.len()
+        );
+        assert!(
+            grain.len() > 40,
+            "{backend:?}: the wall is occluded around the ball, {} pixels",
+            grain.len()
+        );
+        // In the luminance's units, the sum of three channels of 255: a spread of 3 a pixel.
+        assert!(
+            variance < 9.0,
+            "{backend:?}: the occlusion is smooth across the wall, variance {variance:.1}"
+        );
+    }
+}
+
+#[test]
+fn ambient_occlusion_reaches_no_further_across_the_frame_than_a_tenth_of_its_height() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Four meters at three from the eye would span most of the frame; held to a tenth of the
+        // frame's height it reaches about 0.65 m around the wall at the point below, which is
+        // 1.1 m from the ball and keeps its light, while the wall under the ball still darkens.
+        let wall = (Vec3::new(-1.0, 0.0, 0.0), Vec3::X);
+        let camera = (Vec3::new(0.0, 0.0, 3.0), glam::Quat::IDENTITY);
+        let (Some(mut off), Some(mut on)) = (
+            ball_and_slab(backend, SIZE, wall, camera, (0.0, 4.0)),
+            ball_and_slab(backend, SIZE, wall, camera, (1.0, 4.0)),
+        ) else {
+            continue;
+        };
+        let (without, with) = (frame(&mut off), frame(&mut on));
+        let lost = |p: Vec3| {
+            let (x, y) = pixel_from(camera.0, camera.1, p);
+            luminance(without.pixel(x, y)) as i32 - luminance(with.pixel(x, y)) as i32
+        };
+        let (near, far) = (
+            lost(Vec3::new(-1.0, 0.0, 0.6)),
+            lost(Vec3::new(-1.0, 1.8, 0.5)),
+        );
+        println!("{backend:?}: lost {near} under the ball, {far} 1.1 m from it");
+        assert!(
+            near > 12,
+            "{backend:?}: the wall darkens under the ball, {near}"
+        );
+        assert!(
+            far.abs() < 6,
+            "{backend:?}: the wall past a tenth of the frame keeps its light, {far}"
+        );
+    }
+}
+
+#[test]
+fn ambient_occlusion_fades_out_where_its_radius_spans_under_a_hundredth_of_the_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball on a floor, seen from above and in front, looking at the point where the two
+        // touch. Ten meters away the radius spans 2.9% of the frame's height and the crevice
+        // around the ball's foot darkens; forty meters away it spans 0.7%, under the hundredth
+        // where the occlusion is gone.
+        const WIDE: u32 = 512;
+        let floor = (Vec3::new(0.0, -1.0, 0.0), Vec3::Y);
+        let down = glam::Quat::from_rotation_x(-(2.5f32 / 3.0).atan());
+        let towards_eye = Vec3::new(0.0, 2.5, 3.0).normalize();
+        for (distance, occluded) in [(10.0, true), (40.0, false)] {
+            let camera = (Vec3::new(0.0, -1.0, 0.0) + towards_eye * distance, down);
+            let (Some(mut off), Some(mut on)) = (
+                ball_and_slab(backend, WIDE, floor, camera, (0.0, 0.6)),
+                ball_and_slab(backend, WIDE, floor, camera, (1.0, 0.6)),
+            ) else {
+                continue;
+            };
+            let (without, with) = (frame(&mut off), frame(&mut on));
+            let darker = (0..WIDE)
+                .flat_map(|y| (0..WIDE).map(move |x| (x, y)))
+                .filter(|&(x, y)| luminance(with.pixel(x, y)) + 4 < luminance(without.pixel(x, y)))
+                .count();
+            println!("{backend:?} at {distance} m: {darker} pixels darkened");
+            if occluded {
+                assert!(
+                    darker > 40,
+                    "{backend:?}: the crevice darkens at {distance} m, {darker}"
+                );
+            } else {
+                assert!(
+                    darker <= 3,
+                    "{backend:?}: nothing darkens at {distance} m, {darker}"
+                );
+            }
+        }
     }
 }
 
@@ -10199,12 +10349,13 @@ fn surfaces_in_different_slices_blend_back_to_front() {
 }
 
 #[test]
-fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it() {
+fn a_see_through_surface_takes_no_ambient_occlusion_from_the_opaque_geometry_behind_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A glass bowl with an opaque ball resting in it. The occlusion has to be found in the
-        // depth buffer, which holds the ball and not the glass, so the ball is what darkens the
-        // bowl around its foot.
+        // A glass bowl with an opaque ball resting in it. The occlusion is the opaque surfaces'
+        // own, found in a depth that holds the ball and not the glass: taken through the glass,
+        // it would darken the bowl by what lies behind it. Nothing else is near the ball, so
+        // nothing in the frame darkens.
         let build = |strength: f32| -> Option<App> {
             let ball = Material {
                 base_color: [0.85, 0.85, 0.85, 1.0],
@@ -10260,9 +10411,10 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
             .filter(|&(x, y)| luminance(with.pixel(x, y)) + 4 < luminance(without.pixel(x, y)))
             .count();
         println!("{backend:?}: occlusion darkens {darker} pixels of the bowl");
+        // The ball's own outline may graze itself in a pixel or two.
         assert!(
-            darker > 40,
-            "{backend:?}: the ball occludes the glass it rests in, {darker} pixels"
+            darker <= 3,
+            "{backend:?}: the glass takes no occlusion from the ball in it, {darker} pixels"
         );
     }
 }

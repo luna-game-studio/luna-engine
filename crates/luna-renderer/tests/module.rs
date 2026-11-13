@@ -1136,7 +1136,7 @@ fn a_transparent_material_adds_one_forward_pass() {
 
 /// The passes of the last frame that only see-through surfaces need.
 fn transparent_passes(app: &mut App) -> Vec<String> {
-    const NAMES: [&str; 10] = [
+    const NAMES: [&str; 9] = [
         "transparent_clear",
         "transparent_gather",
         "transparent_count",
@@ -1144,7 +1144,6 @@ fn transparent_passes(app: &mut App) -> Vec<String> {
         "transparent_place",
         "transparent_scatter",
         "transparent_sort",
-        "depth_copy",
         "behind_copy",
         "forward",
     ];

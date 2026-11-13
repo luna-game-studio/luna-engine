@@ -1400,6 +1400,9 @@ struct Pipelines {
     lighting: Compute,
     /// Lighting whose sun the scene's own shadow map can block.
     lighting_scene_shadowed: Compute,
+    /// Ambient occlusion from the depth and the normals, and its blur.
+    ao: Compute,
+    ao_blur: Compute,
     /// Per-pixel motion between this frame and the last.
     velocity: Compute,
     /// The smear along that motion.
@@ -1493,6 +1496,8 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKin
     // each tile and which ones, so the shader stops visiting every light in the frame.
     kinds.push(READ);
     kinds.push(READ);
+    // The ambient occlusion target, after the grid.
+    kinds.push(sampled(SampleType::UnfilterableFloat));
     kinds
 }
 pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
@@ -1834,11 +1839,11 @@ impl Pipelines {
                     // lights and the post-process block: two sets of bindings, one per stage.
                     fragment_from: Some(9),
                     // The four cascade maps, then the light list, the post-process block, the
-                    // depth, the scene behind, the light grid's two and the prefiltered sky. The
-                    // vertex stage binds eight storage buffers of the eight a stage may, the
-                    // fragment stage four: the lights, the light grid's two and the probes.
-                    // Bindless, the pass's slot table holds bindings 0 to 21 of its 24; the
-                    // material images are the global arrays' own.
+                    // scene behind, the light grid's two and the prefiltered sky. The vertex stage
+                    // binds eight storage buffers of the eight a stage may, the fragment stage
+                    // four: the lights, the light grid's two and the probes. Bindless, the pass's
+                    // slot table holds bindings 0 to 20 of its 24; the material images are the
+                    // global arrays' own.
                     kinds: &[
                         UNIFORM,
                         READ,
@@ -1855,7 +1860,6 @@ impl Pipelines {
                         sampled(SampleType::Depth),
                         READ,
                         UNIFORM,
-                        sampled(SampleType::Depth),
                         // The scene before this pass drew, which a distorting surface bends.
                         sampled(SampleType::UnfilterableFloat),
                         // The light grid: each cluster's run, and the list.
@@ -2214,6 +2218,32 @@ impl Pipelines {
                     &kinds,
                 )?
             },
+            ao: compute(
+                device,
+                v,
+                shaders::ao,
+                "ao",
+                &[
+                    UNIFORM,
+                    UNIFORM,
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::R32Float),
+                ],
+            )?,
+            ao_blur: compute(
+                device,
+                v,
+                shaders::ao_blur,
+                "ao_blur",
+                &[
+                    UNIFORM,
+                    sampled(SampleType::Depth),
+                    sampled(SampleType::UnfilterableFloat),
+                    sampled(SampleType::UnfilterableFloat),
+                    storage_texture(TextureFormat::R32Float),
+                ],
+            )?,
             overlay_depth: {
                 let (module, layout, pipeline_layout) = v.layouts(
                     device,
@@ -7053,6 +7083,71 @@ impl Gpu {
             });
         }
 
+        // Ambient occlusion: the open share of each opaque pixel's hemisphere, then the same
+        // filtered over its own surface, which the lighting reads. With occlusion off the lighting
+        // binds a 1 x 1 placeholder and reads nothing from it.
+        let occlusion = if plan.fx_settings.ambient_occlusion > 0.0 {
+            let target = |g: &mut RenderGraph, name| {
+                g.create_texture(
+                    name,
+                    TextureDesc::d2(
+                        TextureFormat::R32Float,
+                        f.width,
+                        f.height,
+                        TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                    ),
+                )
+            };
+            let (noisy, occlusion) = (target(g, "ao_noisy"), target(g, "ao"));
+            let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let binder_blur = binder.clone();
+            g.add_pass("ao", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .buffer(fx_buffer, Access::Uniform(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(normal, Access::Sampled(CS))
+                .texture(noisy, Access::StorageWrite(CS))
+                .record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let mut res = buffers(ctx, &[view, fx_buffer]);
+                        res.push(tex(ctx, depth)?);
+                        res.push(tex(ctx, normal)?);
+                        res.push(tex(ctx, noisy)?);
+                        ctx.push(Command::SetComputePipeline(p.ao.1));
+                        binder.bind(ctx, p.ao.0, &res)?;
+                        ctx.push(Command::Dispatch { x, y, z: 1 });
+                        Ok(())
+                    }
+                });
+            g.add_pass("ao_blur", PassKind::Compute)
+                .buffer(view, Access::Uniform(CS))
+                .texture(depth, Access::Sampled(CS))
+                .texture(normal, Access::Sampled(CS))
+                .texture(noisy, Access::Sampled(CS))
+                .texture(occlusion, Access::StorageWrite(CS))
+                .record(move |ctx| {
+                    let mut res = buffers(ctx, &[view]);
+                    for t in [depth, normal, noisy, occlusion] {
+                        res.push(tex(ctx, t)?);
+                    }
+                    ctx.push(Command::SetComputePipeline(p.ao_blur.1));
+                    binder_blur.bind(ctx, p.ao_blur.0, &res)?;
+                    ctx.push(Command::Dispatch { x, y, z: 1 });
+                    Ok(())
+                });
+            occlusion
+        } else {
+            g.create_texture(
+                "no_ao",
+                TextureDesc::d2(
+                    TextureFormat::R32Float,
+                    1,
+                    1,
+                    TextureUsage::STORAGE | TextureUsage::SAMPLED,
+                ),
+            )
+        };
         let mut lighting_pass = g
             .add_pass("lighting", PassKind::Compute)
             .texture(sky_faces, Access::Sampled(CS))
@@ -7067,6 +7162,7 @@ impl Gpu {
             .buffer(decals, Access::StorageRead(CS))
             .buffer(light_runs, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
+            .texture(occlusion, Access::Sampled(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(maps) = &shadow_map {
             for map in maps {
@@ -7102,9 +7198,11 @@ impl Gpu {
                 if scene_shadowed {
                     res.push(tex(ctx, atlas)?);
                 }
-                // The cluster grid, after everything the variant already declared.
+                // The cluster grid, after everything the variant already declared, then the
+                // occlusion.
                 res.push(BindingResource::whole(ctx.buffer(light_runs)));
                 res.push(BindingResource::whole(ctx.buffer(light_indices)));
+                res.push(tex(ctx, occlusion)?);
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -7382,48 +7480,6 @@ impl Gpu {
                         Ok(())
                     }
                 });
-            // Occlusion taps by pixel and this pass attaches the depth, which a pass may not
-            // sample even where it reads nothing, so the taps read a copy. With occlusion off the
-            // binding names a 1 x 1 placeholder and nothing reads it.
-            let depth_copy = match plan.fx_settings.ambient_occlusion > 0.0 {
-                true => {
-                    let copy = g.create_texture(
-                        "depth_copy",
-                        TextureDesc::d2(
-                            TextureFormat::Depth32Float,
-                            f.width,
-                            f.height,
-                            TextureUsage::COPY_DST | TextureUsage::SAMPLED,
-                        ),
-                    );
-                    g.add_pass("depth_copy", PassKind::Transfer)
-                        .texture(depth, Access::CopySrc)
-                        .texture(copy, Access::CopyDst)
-                        .record(move |ctx| {
-                            let region = |texture| TextureRegion {
-                                texture,
-                                mip: 0,
-                                origin: [0; 3],
-                                size: [f.width, f.height, 1],
-                            };
-                            ctx.push(Command::CopyTextureToTexture {
-                                src: region(ctx.texture(depth)),
-                                dst: region(ctx.texture(copy)),
-                            });
-                            Ok(())
-                        });
-                    copy
-                }
-                false => g.create_texture(
-                    "no_depth_copy",
-                    TextureDesc::d2(
-                        TextureFormat::Depth32Float,
-                        1,
-                        1,
-                        TextureUsage::COPY_DST | TextureUsage::SAMPLED,
-                    ),
-                ),
-            };
             // The scene as the transparent pass finds it, copied before it draws: a distorting
             // surface bends this, and the attachment it writes cannot be read.
             let behind = {
@@ -7479,7 +7535,6 @@ impl Gpu {
                 .texture(forward_maps[3], Access::Sampled(FS))
                 .buffer(lights, Access::StorageRead(FS))
                 .buffer(fx_buffer, Access::Uniform(FS))
-                .texture(depth_copy, Access::Sampled(FS))
                 .texture(behind, Access::Sampled(FS))
                 .buffer(light_runs, Access::StorageRead(FS))
                 .buffer(light_indices, Access::StorageRead(FS))
@@ -7508,7 +7563,6 @@ impl Gpu {
                         }
                         res.push(BindingResource::whole(ctx.buffer(lights)));
                         res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                        res.push(tex(ctx, depth_copy)?);
                         res.push(tex(ctx, behind)?);
                         res.push(BindingResource::whole(ctx.buffer(light_runs)));
                         res.push(BindingResource::whole(ctx.buffer(light_indices)));
