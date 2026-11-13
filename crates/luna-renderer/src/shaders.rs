@@ -1253,9 +1253,9 @@ fn forward_fs(in: ForwardOut) -> @location(0) vec4f {
         discard;
     }
     if in.extra_tex.x != NO_TEXTURE {
-        // glTF channels: roughness in green, metalness in blue.
+        // glTF channels: roughness in green, metalness in blue. `metal_rough` is in that order.
         let mr = sample_material(in.extra_tex.x, in.uv, ddx, ddy);
-        metal_rough = metal_rough * vec2f(mr.g, mr.b);
+        metal_rough = metal_rough * vec2f(mr.b, mr.g);
     }
     if in.extra_tex.y != NO_TEXTURE {
         emissive *= srgb_to_linear(sample_material(in.extra_tex.y, in.uv, ddx, ddy).rgb);

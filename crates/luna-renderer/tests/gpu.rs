@@ -7181,6 +7181,67 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
 }
 
 #[test]
+fn a_see_through_surface_reads_roughness_from_green_and_metalness_from_blue() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A material that is all metal and all rough, under an image that keeps the roughness
+        // (green 255) and takes the metal away (blue 0): what is left is a rough surface that is no
+        // metal, which a material can also say without an image. The two must draw the same. Read
+        // the channels the other way round and the ball is a mirror-smooth metal instead.
+        let build = |metallic: f32, textured: bool| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = match textured {
+                true => Some(spawn_texture(
+                    &mut app.registry,
+                    8,
+                    8,
+                    vec![[0u8, 255, 0, 255]; 8 * 8].concat(),
+                )),
+                false => None,
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                Material {
+                    base_color: [0.8, 0.8, 0.8, 0.6],
+                    metallic,
+                    roughness: 1.0,
+                    metal_rough_tex: texture,
+                    ..Material::default()
+                },
+                Transform::IDENTITY,
+                4.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut mapped)) = (build(0.0, false), build(1.0, true)) else {
+            continue;
+        };
+        let (fa, pa) = (frame(&mut plain), frame(&mut mapped));
+        let differing = fa
+            .rgba
+            .chunks(4)
+            .zip(pa.rgba.chunks(4))
+            .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 6))
+            .count();
+        println!(
+            "{backend:?}: {differing} pixels differ between a rough non-metal and the image that \
+             makes one, centres {:?} and {:?}",
+            center(&fa),
+            center(&pa)
+        );
+        assert_eq!(
+            differing, 0,
+            "{backend:?}: the image's green is the roughness and its blue the metalness"
+        );
+    }
+}
+
+#[test]
 fn a_texture_with_transparency_makes_its_surface_see_through() {
     let _gpu = one_at_a_time();
     for backend in backends() {
