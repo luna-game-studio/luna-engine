@@ -285,9 +285,10 @@ pub fn async_readback_does_not_wait_for_the_gpu(device: &mut Device) {
     let _in_flight = device.read_buffer_async(a, 0, 16).unwrap();
 }
 
-/// A compute shader writes a 3D storage texture, one slice per dispatch layer, and a slice reads
-/// back as written. A froxel volume needs this: three dimensions of storage, not a stack of 2D
-/// images, which a second compute pass cannot sample on every driver.
+/// A compute shader writes a 3D storage texture, one slice per dispatch layer; a second compute
+/// pass reads every slice of it as a 3D texture, and a slice copies out as written. A froxel volume
+/// needs this: three dimensions of storage, not a stack of 2D images, which a second compute pass
+/// cannot sample on every driver.
 pub fn compute_writes_3d_storage_texture(device: &mut Device) {
     const SIDE: u32 = 4;
     let volume = device
@@ -296,7 +297,7 @@ pub fn compute_writes_3d_storage_texture(device: &mut Device) {
             SIDE,
             SIDE,
             SIDE,
-            TextureUsage::STORAGE | TextureUsage::COPY_SRC,
+            TextureUsage::STORAGE | TextureUsage::SAMPLED | TextureUsage::COPY_SRC,
         ))
         .unwrap();
     let view = device
@@ -343,20 +344,125 @@ pub fn compute_writes_3d_storage_texture(device: &mut Device) {
         })
         .unwrap();
     let mut list = CommandList::new();
-    list.push(Command::BeginComputePass(ComputePassDesc::default()))
-        .push(Command::SetComputePipeline(pipeline))
-        .push(Command::SetBindGroup {
-            index: 0,
-            group,
-            dynamic_offsets: vec![],
-        })
-        .push(Command::Dispatch {
-            x: SIDE,
-            y: SIDE,
-            z: SIDE,
-        })
-        .push(Command::EndComputePass);
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture: volume,
+            range: TextureRange::ALL,
+            before: ResourceState::Undefined,
+            after: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+        }],
+    })
+    .push(Command::BeginComputePass(ComputePassDesc::default()))
+    .push(Command::SetComputePipeline(pipeline))
+    .push(Command::SetBindGroup {
+        index: 0,
+        group,
+        dynamic_offsets: vec![],
+    })
+    .push(Command::Dispatch {
+        x: SIDE,
+        y: SIDE,
+        z: SIDE,
+    })
+    .push(Command::EndComputePass);
     device.submit(&list).unwrap();
+    // The pass after the one that wrote it reads the volume, which is the half a froxel pipeline
+    // depends on: one texel of each slice, into a buffer.
+    let read = ResourceState::ShaderRead(ShaderStages::COMPUTE);
+    let read_entries = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::COMPUTE,
+            kind: BindingKind::SampledTexture {
+                sample_type: SampleType::Float,
+                dimension: ViewDimension::D3,
+            },
+            count: None,
+        },
+        storage(1, ShaderStages::COMPUTE, false),
+    ];
+    let read_bgl = device.create_bind_group_layout(&read_entries).unwrap();
+    let read_layout = device.create_pipeline_layout(&[read_bgl]).unwrap();
+    let slices = buffer(
+        device,
+        (SIDE * 4) as u64,
+        BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+    );
+    let read_group = device
+        .create_bind_group(&BindGroupDesc {
+            layout: read_bgl,
+            entries: vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::whole(slices),
+                },
+            ],
+        })
+        .unwrap();
+    let read_shader = device
+        .create_shader(
+            "@group(0) @binding(0) var volume: texture_3d<f32>;
+             @group(0) @binding(1) var<storage, read_write> slices: array<u32>;
+             @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {
+                 slices[id.z] = pack4x8unorm(textureLoad(volume, vec3u(3u, 3u, id.z), 0));
+             }",
+        )
+        .unwrap();
+    let read_pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout: read_layout,
+            compute: ShaderEntry::new(read_shader, "main"),
+        })
+        .unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::Barrier {
+        buffers: vec![],
+        textures: vec![TextureBarrier {
+            texture: volume,
+            range: TextureRange::ALL,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: read,
+        }],
+    })
+    .push(Command::BeginComputePass(ComputePassDesc::default()))
+    .push(Command::SetComputePipeline(read_pipeline))
+    .push(Command::SetBindGroup {
+        index: 0,
+        group: read_group,
+        dynamic_offsets: vec![],
+    })
+    .push(Command::Dispatch {
+        x: 1,
+        y: 1,
+        z: SIDE,
+    })
+    .push(Command::EndComputePass)
+    .push(Command::Barrier {
+        buffers: vec![BufferBarrier {
+            buffer: slices,
+            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            after: ResourceState::CopySrc,
+        }],
+        textures: vec![],
+    });
+    device.submit(&list).unwrap();
+    let reds: Vec<u32> = words(&device.read_buffer(slices, 0, (SIDE * 4) as u64).unwrap())
+        .iter()
+        .map(|texel| texel & 0xff)
+        .collect();
+    println!("red of each slice, read by the second pass: {reds:?}");
+    for (z, &red) in reds.iter().enumerate() {
+        let written = z as u32 * 255 / SIDE;
+        assert!(
+            red.abs_diff(written) <= 2,
+            "slice {z} was written {written} red and the second pass read {red}"
+        );
+    }
     // The last slice: its red is 3/4 of full, so 191 or 192 depending on the rounding.
     // A copy out pads every row to the alignment the backend demands, so the buffer is a padded
     // row per line rather than a tight one.
@@ -372,7 +478,7 @@ pub fn compute_writes_3d_storage_texture(device: &mut Device) {
         textures: vec![TextureBarrier {
             texture: volume,
             range: TextureRange::ALL,
-            before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+            before: read,
             after: ResourceState::CopySrc,
         }],
     })
