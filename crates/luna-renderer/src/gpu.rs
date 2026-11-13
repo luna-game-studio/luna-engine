@@ -1313,13 +1313,14 @@ struct Pipelines {
     raster_cutout: Render,
     /// The cutout range with back-face culling off.
     raster_cutout_all: Render,
-    /// The scene's shadow map: depth only, both faces drawn.
-    scene_shadow: Render,
-    scene_shadow_far: Render,
-    scene_shadow_c2: Render,
-    scene_shadow_c3: Render,
+    /// The scene's shadow map: depth only, both faces drawn. The opaque range's pipeline, which has
+    /// no fragment stage, then the cutout range's, whose stage drops what the raster pass drops.
+    scene_shadow: (Render, Render),
+    scene_shadow_far: (Render, Render),
+    scene_shadow_c2: (Render, Render),
+    scene_shadow_c3: (Render, Render),
     /// The shadowing spot's shadow map: the same triangles, seen from that light down its cone.
-    scene_shadow_spot: Render,
+    scene_shadow_spot: (Render, Render),
     /// Puts a depth slice's transparent entries in order after the gather.
     sort_transparent: Compute,
     /// Transparent geometry, blended over the lit image.
@@ -1616,19 +1617,37 @@ impl Pipelines {
             compute(device, v, shaders::instance_cull, entry, &instance_cull)
         };
         // Every cascade draws the same triangles depth-only; only the entry point differs, because
-        // each one projects with the transform of the cascade it is filling.
-        let shadow = |device: &mut Device, entry| -> Result<Render> {
+        // each one projects with the transform of the cascade it is filling. The opaque range has
+        // no fragment stage; the cutout range's samples the material images, bound as the raster
+        // pass binds them: the material table makes eight storage buffers on the portable variant,
+        // which is as many as a stage may have.
+        let shadow = |device: &mut Device, vertex, fragment: Option<&str>| -> Result<Render> {
             let (module, layout, pipeline_layout) = v.layouts(
                 device,
                 shaders::shadow,
-                ShaderStages::VERTEX,
-                &[UNIFORM, READ, READ, READ, READ, READ, READ, READ],
+                VS | FS,
+                &[
+                    UNIFORM,
+                    READ,
+                    READ,
+                    READ,
+                    READ,
+                    READ,
+                    READ,
+                    READ,
+                    READ,
+                    BindingKind::SampledTexture {
+                        sample_type: SampleType::Float,
+                        dimension: ViewDimension::D2Array,
+                    },
+                    BindingKind::Sampler(SamplerKind::Filtering),
+                ],
             )?;
             let pipeline = device.create_render_pipeline(&RenderPipelineDesc {
                 layout: pipeline_layout,
-                vertex: ShaderEntry::new(module, entry),
+                vertex: ShaderEntry::new(module, vertex),
                 vertex_buffers: vec![],
-                fragment: None,
+                fragment: fragment.map(|entry| ShaderEntry::new(module, entry)),
                 color_targets: vec![],
                 primitive: PrimitiveState {
                     // Every face, so the nearest one to the sun wins the depth test: culling the
@@ -1644,6 +1663,12 @@ impl Pipelines {
                 }),
             })?;
             Ok((layout, pipeline))
+        };
+        let shadow_pair = |device: &mut Device, opaque, cutout| -> Result<(Render, Render)> {
+            Ok((
+                shadow(device, opaque, None)?,
+                shadow(device, cutout, Some("shadow_cutout_fs"))?,
+            ))
         };
         // The visibility pass has a pipeline for each range of the visible triangles, over one set
         // of bindings: the opaque one's stages read the geometry alone.
@@ -1975,11 +2000,11 @@ impl Pipelines {
             )?,
             forward: forward(device, CullMode::Back)?,
             forward_all: forward(device, CullMode::None)?,
-            scene_shadow: shadow(device, "shadow_vs")?,
-            scene_shadow_far: shadow(device, "shadow_far_vs")?,
-            scene_shadow_c2: shadow(device, "shadow_c2_vs")?,
-            scene_shadow_c3: shadow(device, "shadow_c3_vs")?,
-            scene_shadow_spot: shadow(device, "shadow_spot_vs")?,
+            scene_shadow: shadow_pair(device, "shadow_vs", "shadow_cutout_vs")?,
+            scene_shadow_far: shadow_pair(device, "shadow_far_vs", "shadow_cutout_far_vs")?,
+            scene_shadow_c2: shadow_pair(device, "shadow_c2_vs", "shadow_cutout_c2_vs")?,
+            scene_shadow_c3: shadow_pair(device, "shadow_c3_vs", "shadow_cutout_c3_vs")?,
+            scene_shadow_spot: shadow_pair(device, "shadow_spot_vs", "shadow_cutout_spot_vs")?,
             // The list and the slices; the pass that gives the slices their room also counts what
             // it drops.
             transparent_count: compute(
@@ -6043,6 +6068,12 @@ impl Gpu {
         let mut spot_shadow_map = None;
         // A frame that casts no sun shadow may still cast a spot one, so either opens this block.
         if state.shadow || state.spot {
+            // A frame draws the cutout range into the maps only while an instance is drawn with a
+            // material that carries a cutoff, by the row as the cull reads it; otherwise the
+            // range is empty and its draw is not recorded.
+            let any_cutout = self.materials.iter().enumerate().any(|(index, m)| {
+                m.translucency >> 8 != 0 && self.instances.uses_material(index as u32)
+            });
             let pipelines = [
                 p.scene_shadow,
                 p.scene_shadow_far,
@@ -6092,7 +6123,7 @@ impl Gpu {
             let shadow = |g: &mut RenderGraph<'static>,
                           name: &'static str,
                           second: bool,
-                          pipeline: Render,
+                          (opaque, cutout): (Render, Render),
                           map| {
                 let load = if second {
                     LoadOp::Load
@@ -6103,12 +6134,13 @@ impl Gpu {
                     .buffer(args, Access::IndirectArgs)
                     .buffer(view, Access::Uniform(VS))
                     .buffer(visible_triangles, Access::StorageRead(VS))
-                    .buffer(visible, Access::StorageRead(VS))
+                    .buffer(visible, Access::StorageRead(VS | FS))
                     .buffer(clusters, Access::StorageRead(VS))
                     .buffer(vertices, Access::StorageRead(VS))
                     .buffer(triangles, Access::StorageRead(VS))
-                    .buffer(instances, Access::StorageRead(VS))
+                    .buffer(instances, Access::StorageRead(VS | FS))
                     .buffer(meshes, Access::StorageRead(VS))
+                    .buffer(materials, Access::StorageRead(FS))
                     .depth_attachment(map, load, StoreOp::Store, true)
                     .record({
                         let binder = binder.clone();
@@ -6122,15 +6154,22 @@ impl Gpu {
                                 triangles,
                                 instances,
                                 meshes,
+                                materials,
                             ];
-                            let res = buffers(ctx, &ids);
+                            let mut res = buffers(ctx, &ids);
+                            if let Some((view, sampler)) = material_fetch {
+                                res.push(BindingResource::TextureView(view));
+                                res.push(BindingResource::Sampler(sampler));
+                            }
                             let buffer = ctx.buffer(args);
-                            ctx.push(Command::SetRenderPipeline(pipeline.1));
-                            binder.bind(ctx, pipeline.0, &res)?;
-                            // Both ranges, the cutouts as whole triangles: this stage reads no
-                            // material. A blended cluster is in neither.
-                            ctx.push(draw_range(buffer, second, false));
-                            ctx.push(draw_range(buffer, second, true));
+                            // The opaque range, then the cutouts, whose stage samples and drops. A
+                            // blended cluster is in neither.
+                            let ranges = [(opaque, false), (cutout, true)];
+                            for (pipeline, cutouts) in &ranges[..1 + usize::from(any_cutout)] {
+                                ctx.push(Command::SetRenderPipeline(pipeline.1));
+                                binder.bind(ctx, pipeline.0, &res)?;
+                                ctx.push(draw_range(buffer, second, *cutouts));
+                            }
                             Ok(())
                         }
                     });

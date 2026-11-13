@@ -5185,6 +5185,193 @@ fn a_see_through_pane_casts_no_shadow_and_a_slab_made_see_through_stops_casting(
     }
 }
 
+/// A square half a metre across lying 50 cm over a floor, drawn with a 4 x 4 checker whose dark
+/// cells have alpha 1 and whose light ones 0.4, cut out at `cutoff`, with whatever light `light`
+/// spawns and the shadows at `strength`. The camera looks straight down from a metre over the
+/// floor, 60 cm to the side the light travels to: the square is at the left edge of the frame and
+/// its shadow on the floor right of the frame's first fifth.
+fn checker_leaf(
+    backend: Backend,
+    strength: f32,
+    cutoff: f32,
+    light: impl FnOnce(&mut App),
+) -> Option<(App, luna_ecs::Entity)> {
+    let mut app = new_app(backend, SIZE)?;
+    let pixels: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| {
+            let solid = (i % 64 / 16 + i / 64 / 16) % 2 == 0;
+            [40, 160, 40, if solid { 255 } else { 102 }]
+        })
+        .collect();
+    let texture = spawn_texture(&mut app.registry, 64, 64, pixels);
+    let floor = app.registry.spawn((Material {
+        base_color: [0.85, 0.85, 0.85, 1.0],
+        roughness: 0.7,
+        ..Material::default()
+    },));
+    let leaf = app.registry.spawn((Material {
+        base_color: [1.0; 4],
+        roughness: 0.7,
+        base_color_tex: Some(texture),
+        alpha_cutoff: cutoff,
+        ..Material::default()
+    },));
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    // Looking straight down, with +X to the right of the frame.
+    let down = [-half, 0.0, 0.0, half];
+    app.registry.spawn((
+        Transform {
+            translation: [0.6, 1.0, 0.0],
+            rotation: down,
+            scale: [1.0; 3],
+        },
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    let floor_mesh = spawn_mesh(&mut app.registry, &box_mesh());
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, -0.5, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [10.0, 0.5, 10.0],
+        },
+        MeshInstance {
+            mesh: Some(floor_mesh),
+            material: Some(floor),
+        },
+    ));
+    let sheet = spawn_mesh(&mut app.registry, &sheet_mesh());
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, 0.5, 0.0],
+            // The sheet's face turned from +Z up to +Y.
+            rotation: down,
+            scale: [0.25; 3],
+        },
+        MeshInstance {
+            mesh: Some(sheet),
+            material: Some(leaf),
+        },
+    ));
+    light(&mut app);
+    set_shadow_strength(&mut app, strength);
+    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    app.update();
+    app.update();
+    Some((app, leaf))
+}
+
+/// The sun of the checker square's tests, and a spot standing on the same line through the square.
+fn leaf_sun(app: &mut App) {
+    app.registry.spawn((
+        Transform::looking_along([1.0, -1.0, 0.0]),
+        DirectionalLight {
+            color: [1.0; 3],
+            illuminance: 3.0,
+            ..DirectionalLight::default()
+        },
+    ));
+}
+
+fn leaf_spot(app: &mut App) {
+    app.registry.spawn((
+        Transform {
+            translation: [-1.0, 1.5, 0.0],
+            ..Transform::looking_along([1.0, -1.0, 0.0])
+        },
+        SpotLight {
+            color: [1.0; 3],
+            intensity: 60.0,
+            range: 40.0,
+            inner_angle: soft_edge(0.6),
+            outer_angle: 0.6,
+            ..SpotLight::default()
+        },
+    ));
+}
+
+/// Pixels of floor the checker square's shadow darkens: right of the frame's first fifth, where
+/// the square itself is not.
+fn leaf_shadow(without: &Image, with: &Image) -> usize {
+    (0..SIZE)
+        .flat_map(|y| (SIZE / 5..SIZE).map(move |x| (x, y)))
+        .filter(|&(x, y)| luminance(with.pixel(x, y)) + 25 < luminance(without.pixel(x, y)))
+        .count()
+}
+
+#[test]
+fn a_cutout_square_casts_the_shadow_of_its_image_under_the_sun_and_a_spot() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for (name, light) in [("the sun", leaf_sun as fn(&mut App)), ("a spot", leaf_spot)] {
+            // Cut at 0.3 every cell is kept and the square is whole; cut at 0.5 the light cells
+            // are holes, half the square.
+            let (Some((mut open, _)), Some((mut whole, _)), Some((mut leaf, _))) = (
+                checker_leaf(backend, 0.0, 0.5, light),
+                checker_leaf(backend, 1.0, 0.3, light),
+                checker_leaf(backend, 1.0, 0.5, light),
+            ) else {
+                continue;
+            };
+            let open = frame(&mut open);
+            let whole = leaf_shadow(&open, &frame(&mut whole));
+            let leaf = leaf_shadow(&open, &frame(&mut leaf));
+            println!(
+                "{backend:?}, {name}: the whole square shadows {whole} pixels, the checker {leaf}"
+            );
+            assert!(
+                whole > 300,
+                "{backend:?}, {name}: the whole square shadows the floor, {whole} pixels"
+            );
+            let share = leaf as f32 / whole as f32;
+            assert!(
+                (0.3..0.7).contains(&share),
+                "{backend:?}, {name}: the checker's holes let the light through, {leaf} of {whole}"
+            );
+        }
+    }
+}
+
+#[test]
+fn changing_a_cutoff_changes_its_shadow_in_the_next_frame() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for (name, light) in [("the sun", leaf_sun as fn(&mut App)), ("a spot", leaf_spot)] {
+            let (Some((mut open, _)), Some((mut whole, _)), Some((mut app, leaf))) = (
+                checker_leaf(backend, 0.0, 0.5, light),
+                checker_leaf(backend, 1.0, 0.3, light),
+                checker_leaf(backend, 1.0, 0.5, light),
+            ) else {
+                continue;
+            };
+            let open = frame(&mut open);
+            let whole = leaf_shadow(&open, &frame(&mut whole));
+            let holed = leaf_shadow(&open, &frame(&mut app));
+            // Nothing moves: only the material's cutoff, which now keeps every cell.
+            app.registry.get_mut::<Material>(leaf).unwrap().alpha_cutoff = 0.3;
+            app.update();
+            let filled = leaf_shadow(&open, &frame(&mut app));
+            println!(
+                "{backend:?}, {name}: the checker shadows {holed} pixels, {filled} a frame after \
+                 its cutoff keeps every cell, the whole square {whole}"
+            );
+            assert!(
+                holed * 10 < whole * 7,
+                "{backend:?}, {name}: cut at 0.5 the shadow has holes, {holed} of {whole}"
+            );
+            assert!(
+                filled.abs_diff(whole) * 20 <= whole,
+                "{backend:?}, {name}: the next frame's shadow is the whole square's, {filled} \
+                 against {whole}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_lights_own_bias_takes_away_the_shadow_of_what_is_thinner_than_it() {
     let _gpu = one_at_a_time();

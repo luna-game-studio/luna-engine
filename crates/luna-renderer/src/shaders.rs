@@ -1137,21 +1137,29 @@ fn cutout_vs(@builtin(vertex_index) index: u32) -> CutoutOut {
 // blending in the forward pass instead would show the back of a leaf through the front.
 @fragment
 fn cutout_fs(in: CutoutOut) -> @location(0) u32 {
-    let v = visible[in.id >> 7u];
-    let material = materials[instances[v.x].material];
-    // The material's own alpha, times its image's where it has one.
-    var a = material.base_color.a;
-    if material.base_color_tex != NO_TEXTURE {
-        let ddx = dpdx(in.uv);
-        let ddy = dpdy(in.uv);
-        a *= sample_material(material.base_color_tex, in.uv, ddx, ddy).a;
-    }
-    if a < f32(material.translucency >> 8u) / 255.0 {
+    if cut_away(in.id, in.uv) {
         discard;
     }
     return in.id;
 }
 
+"#;
+
+// Whether a cutout's fragment at `uv` of visible triangle `id` falls under its material's cutoff:
+// the material's own alpha, times its image's where it has one. The raster pass and the shadow
+// passes drop the same fragments, so a cutout casts the shadow of what is drawn of it.
+const CUTOUT: &str = r#"
+fn cut_away(id: u32, uv: vec2f) -> bool {
+    let v = visible[id >> 7u];
+    let material = materials[instances[v.x].material];
+    var a = material.base_color.a;
+    if material.base_color_tex != NO_TEXTURE {
+        let ddx = dpdx(uv);
+        let ddy = dpdy(uv);
+        a *= sample_material(material.base_color_tex, uv, ddx, ddy).a;
+    }
+    return a < f32(material.translucency >> 8u) / 255.0;
+}
 "#;
 
 const SHADOW: &str = r#"
@@ -1163,13 +1171,24 @@ const SHADOW: &str = r#"
 @group(0) @binding(5) var<storage, read> triangles: array<u32>;
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
+@group(0) @binding(8) var<storage, read> materials: array<Material>;
 
 // The triangles the raster pass draws, both its ranges, seen from a light: depth only, no colour.
-// A blended cluster reserved no triangle, so a see-through surface casts no shadow; a cutout
-// casts the shadow of its whole triangles. The cascades and the spot differ only in which of the
-// frame's transforms they project with, so each has its own entry point rather than the pass
-// changing the uniform between draws.
-fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
+// A blended cluster reserved no triangle, so a see-through surface casts no shadow. The opaque
+// range is drawn with no fragment stage; the cutout range with one that drops what the raster pass
+// drops, so a cutout casts the shadow of what is left of it. The cascades and the spot differ only
+// in which of the frame's transforms they project with, so each has its own entry point rather
+// than the pass changing the uniform between draws.
+
+// The corner of a visible triangle that a vertex index names.
+struct ShadowCorner {
+    id: u32,
+    corner: Vertex,
+    world_from_local: mat4x4f,
+    mesh: u32,
+}
+
+fn shadow_corner(index: u32) -> ShadowCorner {
     let id = visible_triangles[index / 3u];
     let v = visible[id >> 7u];
     let inst = instances[v.x];
@@ -1180,8 +1199,12 @@ fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
     if determinant(mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz)) < 0.0 && k != 0u {
         k = 3u - k;
     }
-    let p = vertex_position(corner(clusters[v.y], id & 127u, k), meshes[inst.mesh]);
-    return from_world * (m * vec4f(p, 1.0));
+    return ShadowCorner(id, corner(clusters[v.y], id & 127u, k), m, inst.mesh);
+}
+
+fn shadow_position(c: ShadowCorner, from_world: mat4x4f) -> vec4f {
+    let p = vertex_position(c.corner, meshes[c.mesh]);
+    return from_world * (c.world_from_local * vec4f(p, 1.0));
 }
 
 // A cascade's box starts at the part of the view it is fitted to, but what shadows that part may
@@ -1189,40 +1212,92 @@ fn shadow_position(index: u32, from_world: mat4x4f) -> vec4f {
 // instead of being clipped away: it is nearer than every receiver in the box either way.
 // shortcut: flattened per vertex, so a triangle reaching from in front of the box deep into it
 // reads nearer than it is between its corners; clamp depth per fragment if meshes get that large.
-fn cascade_position(index: u32, from_world: mat4x4f) -> vec4f {
-    let clip = shadow_position(index, from_world);
+fn cascade_position(c: ShadowCorner, from_world: mat4x4f) -> vec4f {
+    let clip = shadow_position(c, from_world);
     return vec4f(clip.xy, max(clip.z, 0.0), clip.w);
 }
 
-@vertex
-fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return cascade_position(index, view.scene_shadow_from_world);
-}
-
-@vertex
-fn shadow_far_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return cascade_position(index, view.scene_shadow_far_from_world);
-}
-
-@vertex
-fn shadow_c2_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return cascade_position(index, view.scene_shadow_c2_from_world);
-}
-
-@vertex
-fn shadow_c3_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    return cascade_position(index, view.scene_shadow_c3_from_world);
-}
-
-@vertex
-fn shadow_spot_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    let clip = shadow_position(index, view.spot_shadow_from_world);
+fn spot_position(c: ShadowCorner) -> vec4f {
+    let clip = shadow_position(c, view.spot_shadow_from_world);
     // A perspective divide makes depth non-linear, so this map stores the distance from the light
     // itself: the lookup then compares one linear number, and the nearer surface still wins the
     // `Less` test.
     let reach = max(view.spot_shadow.y, 0.001);
     let linear = clamp(clip.w / reach, 0.0, 1.0);
     return vec4f(clip.x, clip.y, linear * clip.w, clip.w);
+}
+
+@vertex
+fn shadow_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return cascade_position(shadow_corner(index), view.scene_shadow_from_world);
+}
+
+@vertex
+fn shadow_far_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return cascade_position(shadow_corner(index), view.scene_shadow_far_from_world);
+}
+
+@vertex
+fn shadow_c2_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return cascade_position(shadow_corner(index), view.scene_shadow_c2_from_world);
+}
+
+@vertex
+fn shadow_c3_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return cascade_position(shadow_corner(index), view.scene_shadow_c3_from_world);
+}
+
+@vertex
+fn shadow_spot_vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return spot_position(shadow_corner(index));
+}
+
+// The cutout range: the same positions, with what its fragment stage reads the image by.
+struct ShadowCutoutOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) id: u32,
+    @location(1) uv: vec2f,
+}
+
+fn shadow_cutout(c: ShadowCorner, position: vec4f) -> ShadowCutoutOut {
+    return ShadowCutoutOut(position, c.id, vertex_uv(c.corner, meshes[c.mesh]));
+}
+
+@vertex
+fn shadow_cutout_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+    let c = shadow_corner(index);
+    return shadow_cutout(c, cascade_position(c, view.scene_shadow_from_world));
+}
+
+@vertex
+fn shadow_cutout_far_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+    let c = shadow_corner(index);
+    return shadow_cutout(c, cascade_position(c, view.scene_shadow_far_from_world));
+}
+
+@vertex
+fn shadow_cutout_c2_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+    let c = shadow_corner(index);
+    return shadow_cutout(c, cascade_position(c, view.scene_shadow_c2_from_world));
+}
+
+@vertex
+fn shadow_cutout_c3_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+    let c = shadow_corner(index);
+    return shadow_cutout(c, cascade_position(c, view.scene_shadow_c3_from_world));
+}
+
+@vertex
+fn shadow_cutout_spot_vs(@builtin(vertex_index) index: u32) -> ShadowCutoutOut {
+    let c = shadow_corner(index);
+    return shadow_cutout(c, spot_position(c));
+}
+
+@fragment
+fn shadow_cutout_fs(in: ShadowCutoutOut) {
+    if cut_away(in.id, in.uv) {
+        discard;
+    }
 }
 "#;
 
@@ -4524,7 +4599,7 @@ const SSR_RESOLVE_PARTS: &[&str] = &[PRELUDE, MOTION, SSR_RESOLVE];
 const BLOOM_BRIGHT_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_BRIGHT];
 const BLOOM_DOWN_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_DOWN];
 const BLOOM_UP_PARTS: &[&str] = &[PRELUDE, BLOOM, BLOOM_UP];
-const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER];
+const RASTER_PARTS: &[&str] = &[PRELUDE, GEOMETRY, RASTER, CUTOUT];
 const FORWARD_PARTS: &[&str] = &[
     PRELUDE,
     SRGB,
@@ -4535,7 +4610,7 @@ const FORWARD_PARTS: &[&str] = &[
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
 ];
-const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW];
+const SHADOW_PARTS: &[&str] = &[PRELUDE, GEOMETRY, SHADOW, CUTOUT];
 const VELOCITY_PARTS: &[&str] = &[PRELUDE, VELOCITY];
 const RESOLVE_PARTS: &[&str] = &[PRELUDE, SRGB, GEOMETRY, RESOLVE];
 const LIGHTING_PARTS: &[&str] = &[
@@ -5041,8 +5116,12 @@ pub(crate) fn taa(v: Variant) -> Shader {
 pub(crate) fn motion_blur(v: Variant) -> Shader {
     variant(v, MOTION_BLUR_PARTS)
 }
+/// The shadow passes: the cutout range's fragment stage samples the material images as the raster
+/// pass's does, at the same bindings.
 pub(crate) fn shadow(v: Variant) -> Shader {
-    variant(v, SHADOW_PARTS)
+    let mut shader = variant(v, SHADOW_PARTS);
+    shader.source += &material_fetch(v, 9);
+    shader
 }
 /// Counts the gathered transparent triangles by depth slice and moves each into its slice's room.
 pub(crate) fn order_transparent(v: Variant) -> Shader {

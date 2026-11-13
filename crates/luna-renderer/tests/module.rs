@@ -1435,6 +1435,68 @@ fn shadows_add_four_depth_passes_only_while_the_sun_casts_them() {
     assert_eq!(live_passes(&mut app), without, "off again: no extra passes");
 }
 
+/// The pipelines each depth-only pass of the last frame set and the draws it recorded, which are
+/// the shadow passes: one pair per pass, in the order they ran.
+fn shadow_draws(app: &App) -> Vec<(u32, u32)> {
+    use luna_rhi::Command;
+    let handle = luna_renderer::renderer_handle(&app.registry).unwrap();
+    let commands = handle.with(|r| r.last_commands().to_vec()).unwrap();
+    let mut passes = vec![];
+    let mut open = None;
+    for c in &commands {
+        match (c, &mut open) {
+            (Command::BeginRenderPass(desc), _) => open = desc.color.is_empty().then_some((0, 0)),
+            (Command::SetRenderPipeline(_), Some((pipelines, _))) => *pipelines += 1,
+            (
+                Command::Draw { .. }
+                | Command::DrawIndexed { .. }
+                | Command::DrawIndirect { .. }
+                | Command::DrawIndexedIndirect { .. }
+                | Command::DrawIndirectCount { .. },
+                Some((_, draws)),
+            ) => *draws += 1,
+            (Command::EndRenderPass, _) => passes.extend(open.take()),
+            _ => {}
+        }
+    }
+    passes
+}
+
+#[test]
+fn a_shadow_pass_draws_the_cutout_range_only_while_an_instance_is_cut_out() {
+    let mut app = scene();
+    cast_shadows(&mut app, true);
+    app.update();
+    // Four cascades, each drawn by both raster passes.
+    assert_eq!(
+        shadow_draws(&app),
+        [(1, 1); 8],
+        "no cutout: one draw, with the depth-only pipeline"
+    );
+    let cutout = app.registry.spawn((Material {
+        alpha_cutoff: 0.5,
+        ..Material::default()
+    },));
+    let mut instance = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, _)| instance = Some(e));
+    let instance = instance.unwrap();
+    app.registry
+        .get_mut::<MeshInstance>(instance)
+        .unwrap()
+        .material = Some(cutout);
+    app.update();
+    assert_eq!(
+        shadow_draws(&app),
+        [(2, 2); 8],
+        "a cutout in use: a second draw, with the pipeline that samples its image"
+    );
+    app.registry.get_mut::<Material>(cutout).unwrap().alpha_cutoff = 0.0;
+    app.update();
+    assert_eq!(shadow_draws(&app), [(1, 1); 8], "no cutout again");
+}
+
 #[test]
 fn the_cascade_maps_are_held_only_while_the_sun_casts_shadows_and_start_from_nothing() {
     let mut app = scene();
