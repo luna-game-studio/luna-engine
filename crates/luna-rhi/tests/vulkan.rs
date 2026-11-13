@@ -34,8 +34,12 @@ impl log::Log for ErrorLog {
 static LOGGER: ErrorLog = ErrorLog;
 
 fn on_gpu(check: impl FnOnce(&mut Device)) {
+    on(Device::vulkan, check);
+}
+
+fn on(device: fn() -> Result<Device>, check: impl FnOnce(&mut Device)) {
     let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn));
-    match Device::vulkan() {
+    match device() {
         Ok(mut device) => {
             println!("adapter: {}", device.capabilities().adapter_name);
             check(&mut device);
@@ -81,6 +85,19 @@ fn render_triangle_to_texture() {
 #[test]
 fn draw_indirect_pulls_vertices_from_storage() {
     on_gpu(conformance::draw_indirect_pulls_vertices_from_storage);
+}
+
+#[test]
+fn multi_draw_indirect_draws_every_argument_block() {
+    on_gpu(conformance::multi_draw_indirect_draws_every_argument_block);
+}
+
+#[test]
+fn multi_draw_indirect_draws_every_argument_block_without_the_device_feature() {
+    on(Device::vulkan_without_multi_draw, |device| {
+        assert!(!device.capabilities().multi_draw_indirect);
+        conformance::multi_draw_indirect_draws_every_argument_block(device);
+    });
 }
 
 #[test]

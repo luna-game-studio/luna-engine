@@ -464,6 +464,8 @@ impl<'a> Recorder<'a> {
             } => {
                 self.bind_groups();
                 let raw = self.buffer(buffer, BufferUsage::INDIRECT)?.raw;
+                // shortcut: a count above the device's maxDrawIndirectCount (65535 or more) is
+                // not split, split it when a recorder draws that many blocks at once.
                 if self.b.caps.multi_draw_indirect {
                     unsafe { d.cmd_draw_indirect(cb, raw, offset, count, 16) }
                 } else {

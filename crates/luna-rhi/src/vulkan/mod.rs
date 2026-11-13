@@ -431,6 +431,16 @@ impl VulkanBackend {
     /// Loads the Vulkan loader, picks a device and creates it. `NoAdapter` when there is no loader
     /// or no Vulkan 1.3 device.
     pub fn new() -> Result<Self> {
+        Self::create(true)
+    }
+
+    /// As `new`, with the device's multi-draw-indirect feature left off, as on a device without
+    /// it: an indirect draw with `count > 1` is recorded as one draw per argument block.
+    pub fn new_without_multi_draw() -> Result<Self> {
+        Self::create(false)
+    }
+
+    fn create(multi_draw: bool) -> Result<Self> {
         let entry = unsafe { ash::Entry::load() }.map_err(|_| RhiError::NoAdapter)?;
         let validation = c"VK_LAYER_KHRONOS_validation";
         let layers: Vec<_> = unsafe { entry.enumerate_instance_layer_properties() }
@@ -521,7 +531,10 @@ impl VulkanBackend {
             mesh_shader: has(ash::ext::mesh_shader::NAME),
             image_int64: has(ash::ext::shader_image_atomic_int64::NAME),
         };
-        let found = Features::query(&instance, physical, &exts);
+        let mut found = Features::query(&instance, physical, &exts);
+        if !multi_draw {
+            found.core.multi_draw_indirect = vk::FALSE;
+        }
 
         // Enable everything the device has, except buffer robustness (shaders bounds-check
         // buffers instead) and mesh/int64-image sub-features that need extensions not enabled

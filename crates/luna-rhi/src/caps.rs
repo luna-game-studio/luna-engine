@@ -71,7 +71,9 @@ impl Limits {
 pub struct Capabilities {
     pub backend: BackendKind,
     pub adapter_name: String,
-    /// `DrawIndirect`/`DrawIndexedIndirect` with `count > 1` run as one GPU command (else a loop).
+    /// `DrawIndirect`/`DrawIndexedIndirect` with `count > 1` are certain to run as one GPU
+    /// command. Without it they are still valid: the backend may issue one draw per argument
+    /// block instead. A recorder never has to read this to draw correctly.
     pub multi_draw_indirect: bool,
     pub draw_indirect_count: bool,
     pub indirect_first_instance: bool,

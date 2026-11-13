@@ -215,6 +215,31 @@ fn render_pipeline(device: &mut Device) -> RenderPipelineHandle {
         .unwrap()
 }
 
+#[test]
+fn an_indirect_draw_of_several_blocks_is_valid_without_the_multi_draw_capability() {
+    let mut device = Device::null();
+    assert!(!device.capabilities().multi_draw_indirect);
+    let pipeline = render_pipeline(&mut device);
+    let args = buffer(&mut device, BufferUsage::INDIRECT);
+    let draw = |count| {
+        let mut list = CommandList::new();
+        list.push(Command::BeginRenderPass(RenderPassDesc::default()))
+            .push(Command::SetRenderPipeline(pipeline))
+            .push(Command::DrawIndirect {
+                buffer: args,
+                offset: 0,
+                count,
+            })
+            .push(Command::EndRenderPass);
+        list
+    };
+    assert_eq!(device.submit(&draw(4)), Ok(()));
+    assert!(
+        device.submit(&draw(5)).is_err(),
+        "five blocks do not fit 64 bytes"
+    );
+}
+
 /// A render pass drawing with `DrawIndirectCount` over 2 blocks of `args`, the count at byte 32.
 fn draw_indirect_count(device: &mut Device, args: BufferHandle) -> Result<()> {
     let pipeline = render_pipeline(device);

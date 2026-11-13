@@ -27,6 +27,10 @@ pub const ALL: &[(&str, Check)] = &[
         draw_indirect_pulls_vertices_from_storage,
     ),
     (
+        "multi_draw_indirect_draws_every_argument_block",
+        multi_draw_indirect_draws_every_argument_block,
+    ),
+    (
         "draw_indirect_count_reads_the_draw_count_from_a_buffer",
         draw_indirect_count_reads_the_draw_count_from_a_buffer,
     ),
@@ -807,6 +811,28 @@ pub fn draw_indirect_pulls_vertices_from_storage(device: &mut Device) {
     );
 }
 
+/// `DrawIndirect` and `DrawIndexedIndirect` with `count: 2` draw both argument blocks, whether
+/// the device runs them as one command or the backend issues one draw per block.
+pub fn multi_draw_indirect_draws_every_argument_block(device: &mut Device) {
+    let green = [[0, 255, 0, 255]; 2];
+    let drawn = draw_halves(device, &[3, 1, 0, 0, 3, 1, 3, 0], |args| {
+        Command::DrawIndirect {
+            buffer: args,
+            offset: 0,
+            count: 2,
+        }
+    });
+    assert_eq!(drawn, green, "both blocks of a draw");
+    let drawn = draw_halves(device, &[3, 1, 0, 0, 0, 3, 1, 3, 0, 0], |args| {
+        Command::DrawIndexedIndirect {
+            buffer: args,
+            offset: 0,
+            count: 2,
+        }
+    });
+    assert_eq!(drawn, green, "both blocks of an indexed draw");
+}
+
 /// `DrawIndirectCount` draws as many argument blocks as the count word in a buffer says, up to
 /// `max_count`: of two blocks that both draw, a count of 1 draws only the first. Skipped without
 /// `draw_indirect_count`.
@@ -839,6 +865,7 @@ pub fn draw_indirect_count_reads_the_draw_count_from_a_buffer(device: &mut Devic
 
 /// Draws green with `draw` over indirect arguments `args`, pulling vertices 0..3 (the top-right
 /// half) and 3..6 (the bottom-left half) from a storage buffer; returns a pixel of each half.
+/// Indices 0..6 are bound for an indexed `draw`.
 fn draw_halves(
     device: &mut Device,
     args_words: &[u32],
@@ -866,6 +893,10 @@ fn draw_halves(
         BufferUsage::INDIRECT | BufferUsage::COPY_DST,
     );
     device.write_buffer(args, 0, &bytes(args_words)).unwrap();
+    let indices = buffer(device, 24, BufferUsage::INDEX | BufferUsage::COPY_DST);
+    device
+        .write_buffer(indices, 0, &bytes(&[0, 1, 2, 3, 4, 5]))
+        .unwrap();
 
     let (layout, group) = bind_buffers(
         device,
@@ -909,6 +940,11 @@ fn draw_halves(
             index: 0,
             group,
             dynamic_offsets: vec![],
+        })
+        .push(Command::SetIndexBuffer {
+            buffer: indices,
+            offset: 0,
+            format: IndexFormat::U32,
         })
         .push(draw(args))
         .push(Command::EndRenderPass);

@@ -66,6 +66,14 @@ fn draw_indirect_pulls_vertices_from_storage() {
 }
 
 #[test]
+fn multi_draw_indirect_draws_every_argument_block_without_the_capability() {
+    on_gpu(|device| {
+        assert!(!device.capabilities().multi_draw_indirect);
+        conformance::multi_draw_indirect_draws_every_argument_block(device);
+    });
+}
+
+#[test]
 fn draw_indirect_count_reads_the_draw_count_from_a_buffer() {
     on_gpu(conformance::draw_indirect_count_reads_the_draw_count_from_a_buffer);
 }

@@ -359,6 +359,8 @@ impl WgpuBackend {
                     base_vertex,
                     first_instance..first_instance + instance_count,
                 ),
+                // wgpu takes any count on every device: one GPU command where the adapter has
+                // multi-draw, one `drawIndirect` per argument block elsewhere (always in a browser).
                 &Command::DrawIndirect {
                     buffer,
                     offset,
