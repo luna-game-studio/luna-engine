@@ -2144,8 +2144,8 @@ pub(crate) struct PostFxGpu {
     pub fog: [f32; 4],
     /// Fog colour, and the strength of the sky's indirect light.
     pub fog_color: [f32; 4],
-    /// Motion blur strength (0 turns it off), its longest smear in pixels, whether the temporal
-    /// history is valid, how much of it to keep.
+    /// Motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
+    /// whether the temporal history is valid, how much of it to keep.
     pub motion: [f32; 4],
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
@@ -2283,7 +2283,7 @@ impl PostFxGpu {
             ],
             motion: [
                 s.motion_blur.clamp(0.0, 1.0),
-                s.motion_blur_max.max(1.0),
+                s.motion_blur_max.max(0.0),
                 // Whether the resolve has a history to read, and how much of it to keep.
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,

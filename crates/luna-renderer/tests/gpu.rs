@@ -4328,6 +4328,47 @@ fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camer
 }
 
 #[test]
+fn the_sky_moves_with_a_camera_that_turns_and_stays_where_it_is_under_one_that_slides() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sky is infinitely far away: turning the camera sweeps it across the frame like
+        // anything else, and sliding the camera does not move it at all. Read at the left end of
+        // the middle row, which a turn about the vertical moves sideways only.
+        let sky_after = |pose: Transform| -> Option<[u8; 4]> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            set_fx(&mut app, |fx| fx.motion_vectors = 1);
+            set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+            let camera = camera_of(&mut app);
+            app.update();
+            *app.registry.get_mut::<Transform>(camera).unwrap() = pose;
+            app.update();
+            Some(frame(&mut app).pixel(2, SIZE / 2))
+        };
+        // Turned to the left, so everything in the frame went right.
+        let turned = Transform {
+            translation: [0.0, 0.0, 3.0],
+            rotation: glam::Quat::from_rotation_y(0.1).to_array(),
+            ..Transform::IDENTITY
+        };
+        let (Some(turned), Some(slid)) = (
+            sky_after(turned),
+            sky_after(Transform::from_translation([0.4, 0.0, 3.0])),
+        ) else {
+            continue;
+        };
+        println!("{backend:?}: the sky under a turn {turned:?}, under a slide {slid:?}");
+        assert!(
+            turned[0] > 200 && turned[1].abs_diff(188) < 12,
+            "{backend:?}: the sky went right with everything else, {turned:?}"
+        );
+        assert!(
+            slid[0].abs_diff(188) < 6 && slid[1].abs_diff(188) < 6,
+            "{backend:?}: a slide moves nothing that is infinitely far, {slid:?}"
+        );
+    }
+}
+
+#[test]
 fn the_motion_view_shows_a_surface_that_went_down_darker_in_green() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -4496,7 +4537,7 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
             set_fx(&mut app, |fx| {
                 fx.motion_blur = blur;
-                fx.motion_blur_max = 40.0;
+                fx.motion_blur_max = 40.0 / SIZE as f32;
                 fx.bloom_intensity = 0.0;
             });
             app.update();
@@ -4572,6 +4613,59 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
             sharp.pixel(2, 2),
             smear.pixel(2, 2),
             "{backend:?}: the sky did not move"
+        );
+    }
+}
+
+#[test]
+fn the_longest_smear_is_a_share_of_the_frames_height_whatever_its_size() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A ball that jumps a third of the frame, far more than the smear may reach, drawn into
+        // a frame `size` square: how many pixels of the row through its middle the smear changes.
+        let smeared = |size: u32| -> Option<u32> {
+            let mut frames = vec![];
+            for blur in [0.0, 1.0] {
+                let mut app = scene_with(
+                    backend,
+                    size,
+                    sphere_mesh(),
+                    Transform::IDENTITY,
+                    3.0,
+                    [0.0, 0.0, -1.0],
+                )?;
+                set_fx(&mut app, |fx| {
+                    fx.motion_blur = blur;
+                    fx.motion_blur_max = 0.125;
+                    fx.bloom_intensity = 0.0;
+                });
+                app.update();
+                let mut instances = vec![];
+                app.registry
+                    .query::<(luna_ecs::Entity, &MeshInstance)>()
+                    .for_each(&mut app.registry, |(e, _)| instances.push(e));
+                app.registry
+                    .get_mut::<Transform>(instances[0])
+                    .unwrap()
+                    .translation = [-1.0, 0.0, 0.0];
+                app.update();
+                frames.push(frame(&mut app));
+            }
+            let row = size / 2;
+            let changed = (0..size).filter(|&x| frames[0].pixel(x, row) != frames[1].pixel(x, row));
+            Some(changed.count() as u32)
+        };
+        let (Some(small), Some(large)) = (smeared(SIZE), smeared(2 * SIZE)) else {
+            continue;
+        };
+        println!("{backend:?}: the smear changes {small} pixels of a row at {SIZE}, {large} at twice that");
+        assert!(
+            small >= 8,
+            "{backend:?}: an eighth of {SIZE} rows is a smear of twelve pixels, {small} changed"
+        );
+        assert!(
+            large * 10 >= small * 17 && large * 10 <= small * 23,
+            "{backend:?}: twice the frame is twice the smear, {small} against {large}"
         );
     }
 }
@@ -4897,7 +4991,7 @@ fn motion_blur_smears_the_stripes_it_travels_across_and_keeps_the_ones_it_travel
             for blur in [0.0, 1.0] {
                 let mut app = striped_ball(backend, |fx| {
                     fx.motion_blur = blur;
-                    fx.motion_blur_max = 40.0;
+                    fx.motion_blur_max = 40.0 / SIZE as f32;
                 })?;
                 let mut instances = vec![];
                 app.registry

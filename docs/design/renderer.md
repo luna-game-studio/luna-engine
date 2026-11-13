@@ -751,8 +751,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   negated times half the height), and the pixel a surface was at is this pixel minus that. The
   path goes through local space (`transpose(normal_from_local)` is `inverse(world_from_local)`, so
   no matrix is inverted per pixel), which also makes an animated mesh's deformation visible. A
-  dynamic mesh keeps no previous pose, so its pixels carry the camera's motion alone. Sky pixels
-  write zero. The previous frame's projection is kept whether or not occlusion culling is on.
+  dynamic mesh keeps no previous pose, so its pixels carry the camera's motion alone. A sky
+  pixel is the point at infinity along its ray (a direction, w = 0): it moves when the camera
+  turns and reads zero when the camera only travels. The previous frame's projection is kept whether or not occlusion culling is on.
 - **Why not an MRT.** Writing velocity from the raster pass would need a second raster pipeline (a
   third with occlusion culling), a wider G-buffer for every frame that never asks, and a change to
   every raster test. A compute pass over buffers that already exist costs nothing when off.

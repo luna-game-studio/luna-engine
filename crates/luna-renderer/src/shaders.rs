@@ -116,8 +116,8 @@ struct PostFx {
     fog: vec4f,
     // fog colour, and the strength of the sky's indirect light
     fog_color: vec4f,
-    // motion blur strength (0 turns it off), its longest smear in pixels, whether the
-    // temporal history is valid, how much of it to keep
+    // motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
+    // whether the temporal history is valid, how much of it to keep
     motion: vec4f,
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
@@ -1165,7 +1165,7 @@ const VELOCITY: &str = r#"
 @group(0) @binding(5) var velocity_out: texture_storage_2d<rg32float, write>;
 
 // Where this pixel's surface was in the previous frame, in NDC: what a temporal consumer reprojects
-// with. Sky and surfaces that did not move read zero.
+// with. Surfaces that did not move read zero, and so does the sky under a camera that does not turn.
 @compute @workgroup_size(8, 8)
 fn velocity(@builtin(global_invocation_id) gid: vec3u) {
     let size = textureDimensions(scene_depth);
@@ -1175,31 +1175,36 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
     var v = vec2f(0.0);
     let z = textureLoad(scene_depth, gid.xy, 0);
     let id = textureLoad(vis, gid.xy, 0).x;
+    let ndc = vec2f(
+        (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    // The sky is the point at infinity along the pixel's ray: a direction, with a w of 0, which
+    // a camera's turning moves across the frame and its travel does not.
+    let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
+    var world = vec4f(far.xyz / far.w - view.eye.xyz, 0.0);
+    // Where the point was a frame ago. A dynamic mesh is written in world space and keeps no
+    // previous pose, so only the camera's motion is known for it; its id names no instance.
+    var before = world;
     if z > 0.0 {
-        let ndc = vec2f(
-            (f32(gid.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
-            1.0 - (f32(gid.y) + 0.5) / f32(size.y) * 2.0,
-        );
         let h = view.world_from_clip * vec4f(ndc, z, 1.0);
-        let world = h.xyz / h.w;
-        // Where the point was a frame ago. A dynamic mesh is written in world space and keeps no
-        // previous pose, so only the camera's motion is known for it; its id names no instance.
-        var before = vec4f(world, 1.0);
+        world = vec4f(h.xyz / h.w, 1.0);
+        before = world;
         if id < DYNAMIC_MESH {
             // Through local space, so a moved transform and an animated mesh both come out right.
             // The instance already carries `inverse(world)` transposed for the normals: turn it
             // back rather than inverting a matrix per pixel.
             let inst = instances[visible[id >> 7u].x];
-            let local = transpose(inst.normal_from_local) * vec4f(world, 1.0);
+            let local = transpose(inst.normal_from_local) * world;
             before = inst.prev_world_from_local * local;
         }
-        let prev = view.prev_clip_from_world * before;
-        let now = view.clip_from_world * vec4f(world, 1.0);
-        if prev.w > 0.0 && now.w > 0.0 {
-            // The projection is jittered per frame for temporal anti-aliasing; the motion a consumer
-            // reprojects with is the one without that jitter, and it is exactly a difference.
-            v = now.xy / now.w - prev.xy / prev.w - view.jitter.zw;
-        }
+    }
+    let prev = view.prev_clip_from_world * before;
+    let now = view.clip_from_world * world;
+    if prev.w > 0.0 && now.w > 0.0 {
+        // The projection is jittered per frame for temporal anti-aliasing; the motion a consumer
+        // reprojects with is the one without that jitter, and it is exactly a difference.
+        v = now.xy / now.w - prev.xy / prev.w - view.jitter.zw;
     }
     textureStore(velocity_out, gid.xy, vec4f(v, 0.0, 1.0));
 }
@@ -2785,7 +2790,7 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
-    let smear = min(length_px, post.motion.y) * clamp(strength, 0.0, 1.0);
+    let smear = min(length_px, post.motion.y * f32(size.y)) * clamp(strength, 0.0, 1.0);
     let step = -v / max(length_px, 1e-4) * (smear / f32(MOTION_TAPS - 1u));
     let limit = (f32(MOTION_TAPS) - 1.0) * 0.5;
     let eye = textureLoad(scene_depth, gid.xy, 0);
@@ -3257,8 +3262,9 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         // What the reflection pass found, on its own: black is "nothing reflected".
         color = textureLoad(reflected, p, 0).rgb;
     } else if view.counts.z == 5u {
-        // Motion: grey is still, red and green are motion to the right and upward. The sky counts as
-        // still, so this view covers every pixel rather than only the ones a triangle hit.
+        // Motion: grey is still, red and green are motion to the right and upward. The sky moves
+        // with a camera that turns, so this view covers every pixel and not only the ones a
+        // triangle hit.
         let v = textureLoad(velocity, p, 0);
         let shown = clamp(v.xy * 8.0, vec2f(-0.5), vec2f(0.5));
         color = vec3f(vec2f(0.5) + shown, 0.5);

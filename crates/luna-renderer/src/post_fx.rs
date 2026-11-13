@@ -235,7 +235,8 @@ impl PostFxSettings {
         ao_radius: 1.0,
         motion_vectors: 0,
         motion_blur: 0.0,
-        motion_blur_max: 24.0,
+        // 24 pixels of a frame 1080 rows high.
+        motion_blur_max: 24.0 / 1080.0,
         reflections: 0.0,
         reflection_distance: 8.0,
         reflection_roughness: 0.3,

@@ -373,15 +373,15 @@ What a shiny surface shows, found by marching its reflected view ray through the
 _Avoid_: Mirror (that is the exact case), env map
 
 **Temporal Anti-Aliasing**:
-`antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is clamped to the new frame's neighbourhood and dropped where the pixel moved far, so it never smears a ghost behind a silhouette.
+`antialiasing` mode 2: each frame's projection is turned by a fraction of a pixel, and the frame is blended with the previous one after reprojecting it with the motion vectors, so eight jittered samples average into one image. The history is clamped to the new frame's neighbourhood, so it never smears a ghost behind a silhouette, and it loses its weight as a pixel's motion in one frame grows from a fiftieth to a fifth of the view's height, so a pan keeps it.
 _Avoid_: TAA pass (it is a mode), accumulation buffer
 
 **Motion Blur**:
-A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field, up to `motion_blur_max` pixels and scaled by `motion_blur`. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
+A smear along each pixel's motion vector, nine weighted taps in the HDR image after depth of field, up to `motion_blur_max` of the frame's height and scaled by `motion_blur`. Taps whose surface is nearer than the pixel's own are skipped, so a moving foreground does not drag the background over itself.
 _Avoid_: Camera blur, trail
 
 **Motion Vector**:
-Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms.
+Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms; a sky pixel is a point infinitely far, which moves when the camera turns.
 _Avoid_: Velocity buffer (in prose), optical flow
 
 **Ambient Occlusion**:
