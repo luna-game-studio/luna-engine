@@ -41,6 +41,12 @@ fn app(backend: Backend) -> Option<App> {
         }
         Err(e) => panic!("{backend:?}: {e}"),
     }
+    // At exposure 0 the frame under the UI is the sky the goldens were drawn over.
+    let renderer = app.registry.singleton(luna_renderer::RENDERER);
+    app.registry
+        .get_mut::<luna_renderer::PostFxSettings>(renderer)
+        .unwrap()
+        .exposure = 0.0;
     app.add_module(UiModule::default()).unwrap();
     set_screen_size(&mut app.registry, SIZE.map(|s| s as f32), 1.0);
     Some(app)

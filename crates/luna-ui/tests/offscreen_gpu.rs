@@ -13,7 +13,7 @@ use luna_app::{App, ModuleError};
 use luna_ecs::Entity;
 use luna_renderer::{
     Backend, Camera, DirectionalLight, GpuTexture, Image, Material, MeshInstance, RendererConfig,
-    RendererModule, Target, spawn_mesh,
+    RendererModule, Sky, Target, spawn_mesh,
 };
 use luna_scene::{SceneModule, Transform};
 use luna_ui::draw::*;
@@ -90,6 +90,12 @@ fn app(backend: Backend) -> Option<App> {
         }
         Err(e) => panic!("{backend:?}: {e}"),
     }
+    // At exposure 0 the frame under the UI is the sky the goldens were drawn over.
+    let renderer = app.registry.singleton(luna_renderer::RENDERER);
+    app.registry
+        .get_mut::<luna_renderer::PostFxSettings>(renderer)
+        .unwrap()
+        .exposure = 0.0;
     app.add_module(UiModule::default()).unwrap();
     set_screen_size(&mut app.registry, [SIZE as f32; 2], 1.0);
     Some(app)
@@ -234,6 +240,12 @@ fn a_world_panel_shows_its_offscreen_root_on_a_quad_in_the_scene() {
                 ..DirectionalLight::default()
             },
         ));
+        // A black sky: the sun alone lights the scene, so a surface shows its own colour.
+        registry.spawn((Sky {
+            zenith: [0.0; 3],
+            horizon: [0.0; 3],
+            ..Sky::default()
+        },));
         let (root, texture) = spawn_offscreen_root(registry, [32, 32], 1.0);
         let mesh = Some(spawn_mesh(registry, &quad()));
         let material = Some(registry.spawn((Material {
@@ -392,6 +404,12 @@ fn a_sub_viewport_host_shows_what_a_camera_renders_into_its_texture() {
                 ..DirectionalLight::default()
             },
         ));
+        // A black sky: the sun alone lights the scene, so a surface shows its own colour.
+        registry.spawn((Sky {
+            zenith: [0.0; 3],
+            horizon: [0.0; 3],
+            ..Sky::default()
+        },));
         let texture = registry.spawn((GpuTexture {
             width: 32,
             height: 32,
