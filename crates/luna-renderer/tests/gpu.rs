@@ -168,25 +168,6 @@ fn scene_in(
     app
 }
 
-/// Whether this backend's frame is the sky because the forward pass drew nothing (#292): true when
-/// every reading is the same, which no transparency test can say anything from.
-fn forward_pass_drew_nothing(backend: Backend, readings: &[[u8; 4]]) -> bool {
-    let blocked = backend == Backend::Vulkan && readings.windows(2).all(|w| w[0] == w[1]);
-    if blocked {
-        println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-    }
-    blocked
-}
-
-/// `forward_pass_drew_nothing` for tests that read one number per frame instead of a colour.
-fn forward_pass_flat(backend: Backend, readings: &[u32]) -> bool {
-    let blocked = backend == Backend::Vulkan && readings.windows(2).all(|w| w[0] == w[1]);
-    if blocked {
-        println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-    }
-    blocked
-}
-
 /// Runs `f` on the App's renderer.
 fn renderer<R>(app: &App, f: impl FnOnce(&mut Renderer) -> R) -> R {
     let handle = luna_renderer::renderer_handle(&app.registry).unwrap();
@@ -4714,9 +4695,6 @@ fn surfaces_in_different_slices_blend_back_to_front() {
         let near = frame(&mut blue_near).pixel(SIZE / 2, SIZE / 2);
         let far = frame(&mut blue_far).pixel(SIZE / 2, SIZE / 2);
         println!("{backend:?}: blue near {near:?}, blue far {far:?}");
-        if forward_pass_drew_nothing(backend, &[near, far]) {
-            continue;
-        }
         assert!(
             i32::from(near[2]) > i32::from(far[2]) + 12,
             "{backend:?}: blue dominates when it is in front, {near:?} against {far:?}"
@@ -4728,9 +4706,6 @@ fn surfaces_in_different_slices_blend_back_to_front() {
     }
 }
 
-// Surfaces closer together than a slice share one and resolve in the order the culling pass appended
-// them. That order is not depth order, but it must at least not change from frame to frame: a
-// transparent pair that flickers is worse than one that is consistently wrong.
 #[test]
 fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it() {
     let _gpu = one_at_a_time();
@@ -4793,9 +4768,6 @@ fn a_transparent_surface_takes_ambient_occlusion_where_opaque_geometry_meets_it(
             .filter(|&(x, y)| luminance(with.pixel(x, y)) + 4 < luminance(without.pixel(x, y)))
             .count();
         println!("{backend:?}: occlusion darkens {darker} pixels of the bowl");
-        if forward_pass_drew_nothing(backend, &[center(&frame(&mut on))]) {
-            continue;
-        }
         assert!(
             darker > 40,
             "{backend:?}: the ball occludes the glass it rests in, {darker} pixels"
@@ -5154,9 +5126,6 @@ fn a_distorting_surface_bends_what_is_behind_it() {
             }
         }
         println!("{backend:?}: distortion moves {moved} pixels, the largest by {biggest}");
-        if forward_pass_flat(backend, &[moved]) {
-            continue;
-        }
         assert!(
             biggest > 24,
             "{backend:?}: the surface does not bend what is behind it, largest change {biggest}"
@@ -5660,9 +5629,6 @@ fn a_transparent_surface_takes_the_suns_shadow() {
             .filter(|&(x, y)| luminance(a.pixel(x, y)) + 12 < luminance(b.pixel(x, y)))
             .count();
         println!("{backend:?}: {darkened} pixels on the glass are shadowed by the caster");
-        if forward_pass_drew_nothing(backend, &[center(&frame(&mut cut))]) {
-            continue;
-        }
         assert!(
             darkened > 20,
             "{backend:?}: the sun's shadow reaches the see-through surface, {darkened} pixels"
@@ -5722,12 +5688,6 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
         let lamps = stats(&mut near)["lights"].clone();
         let (a, b) = (center(&frame(&mut near)), center(&frame(&mut far)));
         println!("{backend:?}: {lamps} lights, near lamp {a:?}, far lamp {b:?}");
-        // The glass is drawn by the forward pass, which draws nothing on Vulkan (#292), so both
-        // lamps read as the sky and the reading says nothing either way.
-        if backend == Backend::Vulkan && a == b {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         assert!(
             a[1] > b[1] + 20,
             "{backend:?}: the near lamp lights the glass green, {a:?} against {b:?}"
@@ -6427,9 +6387,6 @@ fn an_unlit_transparent_surface_ignores_the_scenes_light_and_a_lit_one_does_not(
         );
         let (c, d) = (center(&frame(&mut lit_on)), center(&frame(&mut lit_off)));
         println!("{backend:?}: unlit {a:?} with the sun and {b:?} without; lit {c:?} and {d:?}");
-        if forward_pass_drew_nothing(backend, &[a, b, c, d]) {
-            continue;
-        }
         assert_eq!(
             a, b,
             "{backend:?}: an unlit surface does not change with the light"
@@ -6508,9 +6465,16 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
             "{backend:?}: opaque {solid:?}, transparent {glass:?}, behind {hidden:?}, bare \
              {bare:?}, zero {invisible:?}"
         );
-        if forward_pass_drew_nothing(backend, &[glass, bare]) {
-            continue;
-        }
+        // Alpha 1 is the deferred pass's: the front ball covers the red one and none of it shows.
+        assert!(
+            i32::from(solid[1]) > i32::from(bare[1]) + 40,
+            "{backend:?}: an opaque ball hides the one behind it, {solid:?} against {bare:?}"
+        );
+        // Alpha 0 is blended with nothing of its own, and it is not left in the deferred pass.
+        assert_eq!(
+            invisible, bare,
+            "{backend:?}: a surface with no alpha at all leaves what is behind it as it was"
+        );
         // Half-transparent blue over a red ball: red is still visible through it, and the glass
         // moves the colour towards blue.
         assert!(
@@ -7228,12 +7192,6 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
         };
         let a = frame(&mut plain).pixel(SIZE / 2, SIZE / 2);
         let b = frame(&mut mapped).pixel(SIZE / 2, SIZE / 2);
-        // The forward pass draws nothing on Vulkan here, which is #292 and not this: skip the
-        // backend rather than assert on a frame the pass never reached.
-        if a == b && backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         println!("{backend:?}: see-through without an image {a:?}, with one {b:?}");
         // A dark red image over a blue material pulls the blue out of what the surface
         // contributes, which is what a tinted image does to a tinted surface.
@@ -7286,10 +7244,6 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
         let (fa, pa) = (frame(&mut plain), frame(&mut mapped));
         let a = fa.pixel(SIZE / 2, SIZE / 2);
         let b = pa.pixel(SIZE / 2, SIZE / 2);
-        if a == b && backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         println!("{backend:?}: emission without an image {a:?}, with one {b:?}");
         assert!(
             b[1] > b[0] + 30 && b[1] > b[2] + 30,
@@ -7348,10 +7302,6 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
             .zip(pa.rgba.chunks(4))
             .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 6))
             .count();
-        if differing == 0 && backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         println!("{backend:?}: {differing} pixels move when the normal image is applied");
         assert!(
             differing > 100,
@@ -7427,13 +7377,13 @@ fn a_texture_with_transparency_makes_its_surface_see_through() {
     for backend in backends() {
         // Two balls in front of a red one. The front ball's own alpha is 1, so nothing about it
         // says see-through; only the image it names does.
-        let build = |image_alpha: u8| -> Option<App> {
+        let build = |image_alpha: Option<u8>| -> Option<App> {
             let mut app = new_app(backend, SIZE)?;
             let texture = spawn_texture(
                 &mut app.registry,
                 8,
                 8,
-                vec![[20u8, 20, 220, image_alpha]; 8 * 8].concat(),
+                vec![[20u8, 20, 220, image_alpha.unwrap_or(255)]; 8 * 8].concat(),
             );
             let mut app = scene_in(
                 app,
@@ -7454,33 +7404,46 @@ fn a_texture_with_transparency_makes_its_surface_see_through() {
                 base_color_tex: Some(texture),
                 ..Material::default()
             },));
-            app.registry.spawn((
-                Transform {
-                    translation: [0.0, 0.0, 1.5],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    scale: [1.6, 1.6, 1.6],
-                },
-                MeshInstance {
-                    mesh: Some(mesh),
-                    material: Some(material),
-                },
-            ));
+            // Without an alpha there is no front ball at all: what the red one reads alone.
+            if image_alpha.is_some() {
+                app.registry.spawn((
+                    Transform {
+                        translation: [0.0, 0.0, 1.5],
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        scale: [1.6, 1.6, 1.6],
+                    },
+                    MeshInstance {
+                        mesh: Some(mesh),
+                        material: Some(material),
+                    },
+                ));
+            }
             set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
         };
-        let (Some(mut solid), Some(mut clear)) = (build(255), build(60)) else {
+        let (Some(mut solid), Some(mut clear), Some(mut alone)) =
+            (build(Some(255)), build(Some(60)), build(None))
+        else {
             continue;
         };
         let a = frame(&mut solid).pixel(SIZE / 2, SIZE / 2);
         let b = frame(&mut clear).pixel(SIZE / 2, SIZE / 2);
-        println!("{backend:?}: opaque image {a:?}, an image with alpha {b:?}");
+        let bare = frame(&mut alone).pixel(SIZE / 2, SIZE / 2);
+        println!(
+            "{backend:?}: opaque image {a:?}, an image with alpha {b:?}, no front ball {bare:?}"
+        );
         // With an opaque image the front ball hides the red one, so red is low and blue high. With
         // an alpha image the front ball blends and the red behind shows through.
         assert!(
             b[0] > a[0] + 20,
             "{backend:?}: the red behind shows through the see-through image, {b:?} against {a:?}"
+        );
+        // And the front ball is still there: with nothing drawn the red would show just as well.
+        assert!(
+            b[2] > bare[2] + 20,
+            "{backend:?}: the see-through image adds its blue, {b:?} against {bare:?}"
         );
     }
 }
@@ -7541,12 +7504,6 @@ fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
         };
         let b = frame(&mut blended).pixel(SIZE / 2, SIZE / 2);
         let c = frame(&mut cut).pixel(SIZE / 2, SIZE / 2);
-        // This one compares a blend against a cutout, so it needs the blended half to draw --
-        // which is #292 on Vulkan. The cutout half has a test of its own that does run there.
-        if b == c && backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         println!("{backend:?}: blended {b:?}, cut out {c:?}");
         // Cut out, the blue cannot touch what is behind it.
         assert!(
@@ -7608,12 +7565,27 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
             (cut[0] as i32 - 200).abs() < 20,
             "{backend:?}: the cutout writes its albedo, {cut:?}"
         );
-        // On Vulkan the blended case reads the sky for the reason #292 gives, which is the same
-        // reading this assertion wants -- so there it proves nothing either way.
-        if backend != Backend::Vulkan {
-            assert!(
-                blended[0] > cut[0] + 10,
-                "{backend:?}: a blended surface is in no G-buffer, {blended:?} against {cut:?}"
+        assert!(
+            blended[0] > cut[0] + 10,
+            "{backend:?}: a blended surface is in no G-buffer, {blended:?} against {cut:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cutout_is_drawn_once_and_never_blended_over_itself() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A cutout whose fragments all survive, in front of a red ball. Its own alpha only decides
+        // which fragments survive, so the frame is the same whether that alpha is 1 or 0.9. Unlit,
+        // so a second, blended copy of the surface would be a flat colour over the lit one.
+        let build = |alpha: f32| -> Option<App> {
+            let mut app = new_app(backend, SIZE)?;
+            let texture = spawn_texture(
+                &mut app.registry,
+                8,
+                8,
+                vec![[200u8, 200, 200, 200]; 8 * 8].concat(),
             );
             let mut app = scene_in(
                 app,
@@ -8049,11 +8021,6 @@ fn far_transparency_blends_in_the_right_order() {
         }
         let readings: Vec<_> = frames.iter().map(center).collect();
         println!("{backend:?}: far pair {readings:?}");
-        // The glass is drawn by the forward pass, which draws nothing on Vulkan (#292).
-        if backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         // The nearer ball is blue, so blue has to dominate: blending the other way would leave red
         // the brighter of the two. And every run has to agree, which is what slicing on the raw
         // reverse-Z depth could not do once the pair was past the last slice boundary.
@@ -8076,10 +8043,6 @@ fn far_transparency_blends_in_the_right_order() {
 fn transparency_in_one_slice_still_blends_in_order() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        if backend == Backend::Vulkan {
-            println!("{backend:?}: the forward pass drew nothing, skipped (#292)");
-            continue;
-        }
         // Two see-through balls a centimetre apart, twenty metres out: the slice covers about 1.4 m
         // there, so both land in the same one and only the per-slice sort can order them. Four
         // renders: the answer must be right and the same every time.
