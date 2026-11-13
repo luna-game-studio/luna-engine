@@ -3391,6 +3391,9 @@ impl Gpu {
         // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms();
         let policy = luna_resource::settings(registry);
+        // Set first: the idle time decides how often the cache is swept.
+        self.textures
+            .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
         if !self.textures.sweep_due(now) {
             return Ok(false);
         }
@@ -3416,12 +3419,13 @@ impl Gpu {
                 self.texture_refs.insert(e, r);
             }
         }
+        // A texture that is gone is no material's any more.
+        self.known_material_textures
+            .retain(|e| registry.contains(*e));
         // Textures that are not a material's are outside the policy while they live: their
         // consumers (the UI's images, render targets) decide when they go.
-        let named = self.known_material_textures.clone();
+        let named = &self.known_material_textures;
         let keep = |_: luna_resource::ResourceRef, e: &Entity| !named.contains(e);
-        self.textures
-            .set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
         let evicted = self.textures.sweep_where(now, keep);
         if evicted.is_empty() {
             return Ok(false);

@@ -186,6 +186,31 @@ fn a_chain_uploaded_long_after_the_resource_module_loaded_is_not_idle_at_once() 
 }
 
 #[test]
+fn a_shortened_idle_time_shortens_the_wait_for_the_next_sweep() {
+    let mut app = app();
+    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = 0;
+    let tex = texture(&mut app, 4, 4);
+    let mat = material(&mut app, Some(tex));
+    // Swept with idle eviction off: the next sweep would be a second away.
+    app.update();
+    app.registry
+        .get_mut::<ResourceSettings>(singleton)
+        .unwrap()
+        .idle_ms = 1;
+    app.registry
+        .get_mut::<Material>(mat)
+        .unwrap()
+        .base_color_tex = None;
+    settle(&mut app);
+    settle(&mut app);
+    assert_eq!(stats(&mut app)["texture_evicted"], 1);
+}
+
+#[test]
 fn a_texture_no_material_names_is_left_to_its_consumer() {
     let mut app = app();
     texture(&mut app, 4, 4);
