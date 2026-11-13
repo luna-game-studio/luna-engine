@@ -3849,6 +3849,10 @@ fn the_sky_at_the_horizon_in_dense_fog_reads_the_fogs_radiance() {
         let Some(mut app) = fog_scene(backend, fog) else {
             continue;
         };
+        // A debug view is tone mapped without the artist's exposure, so the lit frame it is
+        // compared with is drawn at none either.
+        set_fx(&mut app, |fx| fx.exposure = 0.0);
+        app.update();
         // The left edge of the middle row looks level, past the ball, at nothing.
         let horizon = (1, SIZE / 2);
         let sky = frame(&mut clear).pixel(horizon.0, horizon.1);
@@ -4112,9 +4116,9 @@ fn glass_at_a_distance_is_fogged_like_an_opaque_surface_at_that_distance() {
 fn a_strand_is_fogged_like_an_opaque_surface_at_its_distance() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // Lit by nothing, a strand shows its own ambient share of its colour; the ball gives off
-        // that much. The ribbon is placed as far from the eye as the ball's nearest point.
-        let glow = [0.6, 0.5, 0.4].map(|c| c * 0.06);
+        // Lit by nothing, under a black sky, a strand is black, and so is the ball. The ribbon is
+        // placed as far from the eye as the ball's nearest point.
+        let glow = [0.0; 3];
         let ball = (4.0f32 + 100.0).sqrt() - 1.0;
         let z = 10.0 - (ball * ball - 4.0).sqrt();
         let right = Vec3::new(2.0, 0.0, z);
