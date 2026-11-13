@@ -97,6 +97,13 @@ struct View {
     // the cloud layer: its coverage (0 none, 1 overcast), its scale, how far it has drifted along
     // x, unused
     clouds: vec4f,
+    // the scene's fog: its density (0 for none), the height it is anchored at, how fast it thins
+    // above that height, the most of what is behind it it may hide
+    fog: vec4f,
+    // the fog's own colour, then unused; with no fog, the colour a fog has by default
+    fog_colour: vec4f,
+    // how far from the eye the fog starts and ends (0 for no end), then unused
+    fog_reach: vec4f,
 }
 
 // What the post-process effects of one view do, folded from the project defaults and the volumes
@@ -131,10 +138,6 @@ struct PostFx {
     highlights_start: vec4f,
     // depth of field: focus distance, focus range, blur radius in pixels, unused
     dof_blur_range: vec4f,
-    // fog density, distance fog starts at, height falloff, unused
-    fog: vec4f,
-    // fog colour, unused
-    fog_color: vec4f,
     // motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
     // whether the temporal history is valid, how much of it to keep
     motion: vec4f,
@@ -1541,11 +1544,18 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     }
     // An unlit surface shows what it is made of and nothing of the scene's light. It walks no
     // light, so the light complexity view shows what is behind it.
+    // The fog between the eye and the surface, as the lighting pass puts it over an opaque one.
+    let to_surface = in.world - view.eye.xyz;
+    let distance = length(to_surface);
     if in.unlit == 0u {
         if view.counts.z == 11u {
             return vec4f(0.0);
         }
-        return over_the_bent_scene(vec4f(base.rgb + emissive, base.a), n, in.position.xy, in.distortion);
+        let shown = fogged(base.rgb + emissive, to_surface / distance, distance);
+        if view.counts.z == 10u && view.fog.x > 0.0 {
+            return vec4f(shown, 1.0);
+        }
+        return over_the_bent_scene(vec4f(shown, base.a), n, in.position.xy, in.distortion);
     }
     // The sky's light, by the rule every lit surface takes it by, and the sun from the view
     // uniform; every other light is read from the light list, further down.
@@ -1611,7 +1621,12 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     if view.counts.z == 11u {
         return vec4f(light_complexity(light_count(run), reaching), 1.0);
     }
-    return over_the_bent_scene(vec4f(color + emissive, base.a), n, in.position.xy, in.distortion);
+    let shown = fogged(color + emissive, to_surface / distance, distance);
+    // The fog view shows the nearest surface's fog, as the light complexity view its loop.
+    if view.counts.z == 10u && view.fog.x > 0.0 {
+        return vec4f(shown, 1.0);
+    }
+    return over_the_bent_scene(vec4f(shown, base.a), n, in.position.xy, in.distortion);
 }
 "#;
 
@@ -2057,6 +2072,166 @@ fn ssao(position: vec3f, n: vec3f, pixel: vec2f) -> f32 {
 
 "#;
 
+/// The fog, one function for every pass that shades what the eye sees: the lighting pass's surfaces
+/// and sky, the forward pass's see-through surfaces and the strands. It needs the light list, the
+/// light grid and `light_visibility`, which each of those passes has.
+const FOG: &str = r#"// How far a ray that meets nothing reaches: far enough that fog which does not thin with height
+// hides everything along it.
+const FOG_ENDLESS: f32 = 1e9;
+const FOG_SAMPLES: u32 = 8u;
+
+// Henyey-Greenstein, one lobe, forward: a droplet sends most of what it takes in on onwards, which
+// is why fog is brightest with a light in the eye. `cos_t` is between the way the eye looks and the
+// way towards the light.
+fn fog_phase(cos_t: f32) -> f32 {
+    let g = 0.6;
+    let gg = g * g;
+    return (1.0 - gg) / (12.566371 * pow(max(1.0 + gg - 2.0 * g * cos_t, 1e-4), 1.5));
+}
+
+// The optical depth over the first `t` meters of a ray where the fog's density is `base` and falls
+// by `fall` per meter: the density falls exponentially with height, and the height changes
+// linearly along a ray, so this has a closed form, and so does its inverse.
+fn fog_depth(base: f32, fall: f32, t: f32) -> f32 {
+    if abs(fall * t) <= 1e-4 {
+        return base * t;
+    }
+    return base * (1.0 - exp(min(-fall * t, 80.0))) / fall;
+}
+
+// The fog along `distance` meters of the unit ray `direction` from the eye: in rgb the light it
+// gives towards the eye, in a the share of what lies behind it that it hides. Nothing when there is
+// no fog.
+//
+// The medium is lit, so besides its own colour it scatters the sun where the sun reaches the air,
+// and every point and spot light whose range holds the ray: looking towards a light the fog glows.
+// The sun's share is the shadow along the ray, not at the surface, since the air over a shadow is
+// mostly in the sun: it is read at eight points, each where an equal share of the fog's opacity
+// has gathered, so each counts the same and they crowd where the fog is thick and near. A lamp's
+// glow is integrated along the stretch of the ray inside its range in closed form, the inverse
+// square of the distance exactly and the rest -- the fog's density, what the fog in front hides,
+// the window, the cone and the phase -- taken where the stretch passes nearest the light. The
+// lamps are those the light grid lists for the clusters the ray crosses, each depth slice's
+// over the stretch of the ray inside that slice, so no light counts twice.
+// shortcut: a spot's cone is taken at the point of the ray nearest the light, so a ray that
+// crosses the beam far from that point misses its glow; clip the stretch to the cone when a
+// scene shows it.
+fn fog_along(direction: vec3f, distance: f32) -> vec4f {
+    let density = view.fog.x;
+    let start = view.fog_reach.x;
+    var end = distance;
+    if view.fog_reach.y > 0.0 {
+        end = min(end, view.fog_reach.y);
+    }
+    let span = end - start;
+    if density <= 0.0 || span <= 0.0 {
+        return vec4f(0.0);
+    }
+    let entry = view.eye.xyz + direction * start;
+    // The density where the fog starts, and how fast it falls per meter along the ray.
+    let base = density * exp(clamp(-view.fog.z * (entry.y - view.fog.y), -80.0, 80.0));
+    let fall = view.fog.z * direction.y;
+    let opacity = 1.0 - exp(-fog_depth(base, fall, span));
+    if opacity <= 0.0 {
+        return vec4f(0.0);
+    }
+    var lit = view.fog_colour.rgb;
+    if view.sun_direction.w > 0.0 {
+        var reach = 1.0;
+        if view.extra.w == 1u {
+            reach = 0.0;
+            for (var i = 0u; i < FOG_SAMPLES; i++) {
+                // How far past `entry` the optical depth reaches this sample's share.
+                let gathered = -log(1.0 - opacity * (f32(i) + 0.5) / f32(FOG_SAMPLES));
+                var t = gathered / base;
+                if abs(fall * span) > 1e-4 {
+                    t = -log(max(1.0 - fall * gathered / base, 1e-30)) / fall;
+                }
+                reach += light_visibility(entry + direction * t, vec3f(0.0));
+            }
+            reach /= f32(FOG_SAMPLES);
+        }
+        let phase = fog_phase(dot(direction, -normalize(view.sun_direction.xyz)));
+        lit += view.sun_colour.rgb * phase * reach;
+    }
+    // The lamps' light scattered towards the eye, as radiance added in front of what is behind.
+    var lamps = vec3f(0.0);
+    // How deep into the view a meter along the ray goes, which says where it crosses each slice.
+    let m = view.clip_from_world;
+    let deep = max(dot(vec3f(m[0].w, m[1].w, m[2].w), direction), 1e-6);
+    // A frame whose only light is the sun, which heads the list, has no lamp to look for.
+    var slices = LIGHT_SLICES;
+    if view.counts.y <= select(0u, 1u, view.sun_direction.w > 0.0) {
+        slices = 0u;
+    }
+    for (var s = 0u; s < slices; s++) {
+        var near = 0.0;
+        if s > 0u {
+            near = exp2(f32(s) * LIGHT_OCTAVES / f32(LIGHT_SLICES)) / deep;
+        }
+        var far = end;
+        if s + 1u < LIGHT_SLICES {
+            far = min(far, exp2(f32(s + 1u) * LIGHT_OCTAVES / f32(LIGHT_SLICES)) / deep);
+        }
+        near = max(near, start);
+        if far <= near {
+            continue;
+        }
+        let run = light_run(view.eye.xyz + direction * (0.5 * (near + far)));
+        for (var k = 0u; k < light_count(run); k++) {
+            let light = lights[light_at(run, k)];
+            if light.position.w == 0.0 {
+                continue;
+            }
+            let to = light.position.xyz - view.eye.xyz;
+            let closest = dot(to, direction);
+            let off = max(dot(to, to) - closest * closest, 0.0);
+            let range = light.color.w;
+            if off >= range * range {
+                continue;
+            }
+            let half = sqrt(range * range - off);
+            let a = max(near, closest - half);
+            let b = min(far, closest + half);
+            if b <= a {
+                continue;
+            }
+            let t = clamp(closest, a, b);
+            let at = view.eye.xyz + direction * t;
+            let arriving = local_light(light, at);
+            if all(arriving.radiance <= vec3f(0.0)) {
+                continue;
+            }
+            // The inverse square over the stretch, in place of its value at `at`.
+            let h = max(sqrt(off), 0.01);
+            let along = (atan((b - closest) / h) - atan((a - closest) / h)) / h;
+            let d = light.position.xyz - at;
+            let here = density * exp(clamp(-view.fog.z * (at.y - view.fog.y), -80.0, 80.0));
+            let seen = exp(-fog_depth(base, fall, t - start));
+            lamps += arriving.radiance * max(dot(d, d), 1e-4) * along * here * seen
+                * fog_phase(dot(direction, arriving.towards));
+        }
+    }
+    // Mixed in by the opacity like the rest of the fog's light, so it is divided by it here.
+    lit += lamps / opacity;
+    return vec4f(lit, min(opacity, view.fog.w));
+}
+
+// `colour` seen through the fog from `distance` meters along the unit ray `direction`. The fog
+// view shows the fog's own light instead, so what it carries can be read without the surface under
+// it in the same number.
+fn fogged(colour: vec3f, direction: vec3f, distance: f32) -> vec3f {
+    if view.fog.x <= 0.0 {
+        return colour;
+    }
+    let fog = fog_along(direction, distance);
+    if view.counts.z == 10u {
+        return fog.rgb;
+    }
+    return mix(colour, fog.rgb, fog.a);
+}
+"#;
+
 const LIGHTING: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var depth: texture_depth_2d;
@@ -2094,8 +2269,10 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         let far = view.world_from_clip * vec4f(ndc, 0.5, 1.0);
         let direction = normalize(far.xyz / far.w - view.eye.xyz);
         // Alpha is the tonemap's marker for "nothing was drawn here": a pixel with geometry keeps
-        // 1.0, so the sun's own screen spot tells it whether the sun is covered. Sky is 0.
-        textureStore(hdr, gid.xy, vec4f(sky_colour(direction) + sun_disc(direction), 0.0));
+        // 1.0, so the sun's own screen spot tells it whether the sun is covered. Sky is 0. The
+        // ray meets nothing, so it holds all the fog there is along it.
+        let sky = fogged(sky_colour(direction) + sun_disc(direction), direction, FOG_ENDLESS);
+        textureStore(hdr, gid.xy, vec4f(sky, 0.0));
         return;
     }
     let ndc = vec2f(
@@ -2188,72 +2365,8 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
                 * local_visibility(position, n, i);
         }
     }
-    // Fog: optical depth along the ray to this pixel, thinned by height, then mixed in.
-    if post.fog.x > 0.0 {
-        let distance = length(position - view.eye.xyz);
-        let travel = max(distance - post.fog.y, 0.0);
-        let k = post.fog.z;
-        var density = 1.0;
-        if k > 0.0 {
-            let dy = position.y - view.eye.y;
-            density = select(
-                exp(-k * view.eye.y),
-                (exp(-k * view.eye.y) - exp(-k * position.y)) / (k * dy),
-                abs(dy) > 1e-3,
-            );
-        }
-        let amount = 1.0 - exp(-post.fog.x * density * travel);
-        // The medium is lit, so it scatters the sun as well as showing its own colour: looking
-        // towards it the fog glows, and looking away it does not. That is what makes it a volume
-        // rather than a colour mixed in by distance, and it is the one thing a distance fog cannot
-        // do however dense it is.
-        var lit = post.fog_color.rgb;
-        if view.sun_direction.w > 0.0 {
-            let to_sun = -normalize(view.sun_direction.xyz);
-            let cos_t = dot(normalize(position - view.eye.xyz), to_sun);
-            // Henyey-Greenstein, one lobe, forward: a droplet sends most of what it takes in on
-            // onwards, which is why fog is brightest with the sun in the eye.
-            let g = 0.6;
-            let gg = g * g;
-            let phase = (1.0 - gg) / (12.566371 * pow(max(1.0 + gg - 2.0 * g * cos_t, 1e-4), 1.5));
-            // The medium takes no sun where the sun cannot reach it, so a beam through a gap is
-            // bright and the air behind a wall is not. Shadowed along the ray rather than at the
-            // surface: the surface's own shadow says whether *it* is lit, not what the air in front
-            // of it sees, so a sample there makes the air over a shadow as dark as the shadow even
-            // though most of that air is in the sun. Eight midpoints are enough for the light to
-            // fall off along a beam rather than switch, and none of them sits on the eye or on the
-            // surface. They cover only the part of the ray that holds fog, which starts at
-            // `fog_start`, and each counts for as much fog as there is at its height: a shadow in
-            // clear air, or in air too thin to glow, takes nothing away.
-            var reach = 1.0;
-            if view.extra.w == 1u {
-                let start = view.eye.xyz;
-                let along = position - start;
-                let first = clamp(post.fog.y / max(distance, 1e-4), 0.0, 1.0);
-                // The density falls with height. It is taken against the lowest point of the ray, so
-                // the exponent is never positive, and held above the point where every weight
-                // would round to nothing.
-                let lowest = min(view.eye.y, position.y);
-                var sum = 0.0;
-                var total = 0.0;
-                for (var i = 0u; i < 8u; i++) {
-                    let t = mix(first, 1.0, (f32(i) + 0.5) / 8.0);
-                    let at = start + along * t;
-                    let weight = exp(max(-k * (at.y - lowest), -30.0));
-                    sum += weight * light_visibility(at, vec3f(0.0));
-                    total += weight;
-                }
-                reach = sum / total;
-            }
-            lit += view.sun_colour.rgb * phase * reach;
-        }
-        color = mix(color, lit, amount);
-        // The fog on its own, so what it carries can be read without the surface underneath it in
-        // the same number.
-        if view.counts.z == 10u {
-            color = lit;
-        }
-    }
+    let towards = position - view.eye.xyz;
+    color = fogged(color, normalize(towards), length(towards));
     // A pixel that pays for lights that do not reach it is red; one shaded by every light it
     // walked is yellow.
     if view.counts.z == 11u {
@@ -4639,7 +4752,13 @@ fn strand_fs(in: StrandOut) -> @location(0) vec4f {
     if view.counts.z == 11u {
         return vec4f(light_complexity(light_count(run), reaching), 1.0);
     }
-    return vec4f(color, 1.0);
+    let to_strand = in.world - view.eye.xyz;
+    return vec4f(fogged(color, normalize(to_strand), length(to_strand)), 1.0);
+}
+
+// No shadow map is bound here: the sun reaches every strand, and the fog around them.
+fn light_visibility(position: vec3f, n: vec3f) -> f32 {
+    return 1.0;
 }
 "#;
 
@@ -4773,6 +4892,7 @@ const FORWARD_PARTS: &[&str] = &[
     GEOMETRY,
     AO,
     FORWARD,
+    FOG,
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
     SKY_LOOKUP,
@@ -4787,6 +4907,7 @@ const LIGHTING_PARTS: &[&str] = &[
     SHADING,
     AO,
     LIGHTING,
+    FOG,
     UNSHADOWED,
     SKY_AT_9,
     SKY_LOOKUP,
@@ -4802,6 +4923,7 @@ const LIGHTING_SHADOWED_PARTS: &[&str] = &[
     SHADING,
     AO,
     LIGHTING,
+    FOG,
     SHADOWED,
     SKY_AT_10,
     SKY_LOOKUP,
@@ -4817,6 +4939,7 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SHADING,
     AO,
     LIGHTING,
+    FOG,
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
     SKY_AT_13,
@@ -5179,7 +5302,7 @@ fn light_complexity(walked: u32, reaching: u32) -> vec3f {
 const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, DEBUG_DRAW];
-const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS, SHADING, SKY_LOOKUP];
+const STRANDS_PARTS: &[&str] = &[PRELUDE, STRANDS, SHADING, SKY_LOOKUP, FOG];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, DYNAMIC_MESHES];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 

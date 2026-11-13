@@ -68,10 +68,6 @@ component! {
         pub grain_speed: f32,
         pub chromatic_aberration: f32,
         pub fade: f32,
-        pub fog_density: f32,
-        pub fog_start: f32,
-        pub fog_height_falloff: f32,
-        pub fog_color: [f32; 3],
         pub auto_exposure: f32,
         pub exposure_min: f32,
         pub exposure_max: f32,
@@ -132,32 +128,28 @@ impl PostFxSettings {
     pub const GRAIN_SPEED: u64 = 1 << 34;
     pub const CHROMATIC_ABERRATION: u64 = 1 << 35;
     pub const FADE: u64 = 1 << 36;
-    pub const FOG_DENSITY: u64 = 1 << 37;
-    pub const FOG_START: u64 = 1 << 38;
-    pub const FOG_HEIGHT_FALLOFF: u64 = 1 << 39;
-    pub const FOG_COLOR: u64 = 1 << 40;
-    pub const AUTO_EXPOSURE: u64 = 1 << 41;
-    pub const EXPOSURE_MIN: u64 = 1 << 42;
-    pub const EXPOSURE_MAX: u64 = 1 << 43;
-    pub const ADAPT_TO_BRIGHT: u64 = 1 << 44;
-    pub const ADAPT_TO_DARK: u64 = 1 << 45;
-    pub const ANTIALIASING: u64 = 1 << 46;
-    pub const DOF_FOCUS: u64 = 1 << 47;
-    pub const DOF_RANGE: u64 = 1 << 48;
-    pub const DOF_BLUR: u64 = 1 << 49;
-    pub const AMBIENT_OCCLUSION: u64 = 1 << 50;
-    pub const AO_RADIUS: u64 = 1 << 51;
-    pub const MOTION_VECTORS: u64 = 1 << 52;
-    pub const MOTION_BLUR: u64 = 1 << 53;
-    pub const MOTION_BLUR_MAX: u64 = 1 << 54;
-    pub const REFLECTIONS: u64 = 1 << 55;
-    pub const REFLECTION_DISTANCE: u64 = 1 << 56;
-    pub const REFLECTION_ROUGHNESS: u64 = 1 << 57;
-    pub const REFLECTION_TEMPORAL: u64 = 1 << 58;
+    pub const AUTO_EXPOSURE: u64 = 1 << 37;
+    pub const EXPOSURE_MIN: u64 = 1 << 38;
+    pub const EXPOSURE_MAX: u64 = 1 << 39;
+    pub const ADAPT_TO_BRIGHT: u64 = 1 << 40;
+    pub const ADAPT_TO_DARK: u64 = 1 << 41;
+    pub const ANTIALIASING: u64 = 1 << 42;
+    pub const DOF_FOCUS: u64 = 1 << 43;
+    pub const DOF_RANGE: u64 = 1 << 44;
+    pub const DOF_BLUR: u64 = 1 << 45;
+    pub const AMBIENT_OCCLUSION: u64 = 1 << 46;
+    pub const AO_RADIUS: u64 = 1 << 47;
+    pub const MOTION_VECTORS: u64 = 1 << 48;
+    pub const MOTION_BLUR: u64 = 1 << 49;
+    pub const MOTION_BLUR_MAX: u64 = 1 << 50;
+    pub const REFLECTIONS: u64 = 1 << 51;
+    pub const REFLECTION_DISTANCE: u64 = 1 << 52;
+    pub const REFLECTION_ROUGHNESS: u64 = 1 << 53;
+    pub const REFLECTION_TEMPORAL: u64 = 1 << 54;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 59;
+    pub const FIELD_COUNT: u32 = 55;
     /// Every field marked.
-    pub const ALL: u64 = (1 << 59) - 1;
+    pub const ALL: u64 = (1 << 55) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -200,10 +192,6 @@ impl PostFxSettings {
         grain_speed: 1.0,
         chromatic_aberration: 0.0,
         fade: 0.0,
-        fog_density: 0.0,
-        fog_start: 10.0,
-        fog_height_falloff: 0.0,
-        fog_color: [0.6, 0.7, 0.8],
         auto_exposure: 0.0,
         exposure_min: -6.0,
         exposure_max: 8.0,
@@ -277,10 +265,6 @@ impl PostFxSettings {
             "grain_speed": self.grain_speed,
             "chromatic_aberration": self.chromatic_aberration,
             "fade": self.fade,
-            "fog_density": self.fog_density,
-            "fog_start": self.fog_start,
-            "fog_height_falloff": self.fog_height_falloff,
-            "fog_color": self.fog_color,
             "auto_exposure": self.auto_exposure,
             "exposure_min": self.exposure_min,
             "exposure_max": self.exposure_max,
@@ -554,9 +538,6 @@ impl PostFxSettings {
             grain_speed => GRAIN_SPEED,
             chromatic_aberration => CHROMATIC_ABERRATION,
             fade => FADE,
-            fog_density => FOG_DENSITY,
-            fog_start => FOG_START,
-            fog_height_falloff => FOG_HEIGHT_FALLOFF,
             auto_exposure => AUTO_EXPOSURE,
             exposure_min => EXPOSURE_MIN,
             exposure_max => EXPOSURE_MAX,
@@ -574,14 +555,6 @@ impl PostFxSettings {
             reflection_roughness => REFLECTION_ROUGHNESS,
             reflection_temporal => REFLECTION_TEMPORAL,
         );
-        if other.overrides & Self::FOG_COLOR != 0 {
-            for i in 0..3 {
-                self.fog_color[i] = match weight >= 1.0 {
-                    true => other.fog_color[i],
-                    false => self.fog_color[i] + (other.fog_color[i] - self.fog_color[i]) * weight,
-                };
-            }
-        }
         // Modes cannot lerp: the volume's wins from a weight of one half.
         if weight >= 0.5 {
             if other.overrides & Self::TONEMAP != 0 {

@@ -404,6 +404,45 @@ impl Default for Sky {
 }
 
 component! {
+    /// Fog in the air of the whole scene, which every view looks through: the sky, opaque and
+    /// see-through surfaces and strands alike. A scene has one; with several, the one on the
+    /// entity with the lowest id is used.
+    ///
+    /// `density` is how much of the light it takes per meter at `height` (world meters), and it
+    /// thins by `exp(-height_falloff * (y - height))` above it (0 is as thick at every height).
+    /// It fills the ray from `start_distance` meters out to `cutoff_distance` meters out (0 for
+    /// no end), and never hides more than `max_opacity` (0 to 1) of what is behind it. Its own
+    /// light is `color`, plus the sun and the point and spot lights it is lit by.
+    pub struct Fog {
+        pub density: f32,
+        #[color(linear)]
+        pub color: [f32; 3],
+        #[unit(m)]
+        pub height: f32,
+        pub height_falloff: f32,
+        #[unit(m)]
+        pub start_distance: f32,
+        pub max_opacity: f32,
+        #[unit(m)]
+        pub cutoff_distance: f32,
+    }
+}
+
+impl Default for Fog {
+    fn default() -> Self {
+        Fog {
+            density: 0.02,
+            color: [0.6, 0.7, 0.8],
+            height: 0.0,
+            height_falloff: 0.0,
+            start_distance: 0.0,
+            max_opacity: 1.0,
+            cutoff_distance: 0.0,
+        }
+    }
+}
+
+component! {
     /// A list of materials for meshes whose clusters use several material slots: an instance
     /// whose `MeshInstance.material` is this entity draws cluster slot `s` with `materials[s]`
     /// (none: the default material). An entity holding it is a list even when it also holds a
@@ -1084,6 +1123,7 @@ impl Module for RendererModule {
                 "Decal",
                 "Probe",
                 "Sky",
+                "Fog",
                 "Texture",
                 "RenderSettings",
                 "PostFxSettings",
@@ -1132,6 +1172,7 @@ impl Module for RendererModule {
         registry.register::<Decal>();
         registry.register::<Probe>();
         registry.register::<Sky>();
+        registry.register::<Fog>();
         registry.register::<Texture>();
         registry.register::<RenderSettings>();
         registry.register::<PostFxSettings>();

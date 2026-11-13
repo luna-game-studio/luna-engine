@@ -3774,36 +3774,471 @@ fn a_screen_fade_takes_the_frame_to_black() {
     }
 }
 
+/// Puts `fog` over the scene, on the one entity that holds it.
+fn set_fog(app: &mut App, fog: Fog) {
+    let mut held = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &Fog)>()
+        .for_each(&mut app.registry, |(e, _)| held = Some(e));
+    match held {
+        Some(e) => *app.registry.get_mut::<Fog>(e).unwrap() = fog,
+        None => {
+            app.registry.spawn((fog,));
+        }
+    }
+}
+
+/// A sphere lit from the front, three meters off, in `fog`.
+fn fog_scene(backend: Backend, fog: Fog) -> Option<App> {
+    let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+    set_fog(&mut app, fog);
+    app.update();
+    Some(app)
+}
+
+/// Where point `p` lands in a frame of `scene`'s size, seen from `eye` on the Z axis looking down
+/// -Z.
+fn pixel_seen_from(eye: f32, p: Vec3) -> (u32, u32) {
+    let scale = 1.0 / (FOV / 2.0).tan() / (eye - p.z);
+    let x = (p.x * scale * 0.5 + 0.5) * SIZE as f32;
+    let y = (0.5 - p.y * scale * 0.5) * SIZE as f32;
+    (x as u32, y as u32)
+}
+
 #[test]
 fn fog_fills_the_distance_with_its_colour() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let Some(mut off) = post_fx_scene(backend, |_| {}) else {
+        let Some(mut off) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        let Some(mut on) = post_fx_scene(backend, |fx| {
-            fx.fog_density = 0.35;
-            fx.fog_start = 0.0;
-            fx.fog_color = [0.9, 0.9, 1.0];
-        }) else {
+        let Some(mut on) = fog_scene(
+            backend,
+            Fog {
+                density: 0.35,
+                color: [0.9, 0.9, 1.0],
+                ..Fog::default()
+            },
+        ) else {
             continue;
         };
         let (without, with) = (frame(&mut off), frame(&mut on));
-        // The sphere is three meters off, the sky is at infinity: fog reaches the sphere and
-        // leaves the pixels no geometry covers alone.
         let (s0, s1) = (center(&without), center(&with));
-        let corner = (2, 2);
-        let (k0, k1) = (
-            without.pixel(corner.0, corner.1),
-            with.pixel(corner.0, corner.1),
-        );
-        println!("{backend:?}: sphere {s0:?} -> {s1:?}, sky {k0:?} -> {k1:?}");
+        println!("{backend:?}: sphere {s0:?} -> {s1:?}");
         // The fog is nearly white and the sphere red: its green and blue rise towards the fog's.
         assert!(
             s1[1] > s0[1] + 10 && s1[2] > s0[2] + 10,
             "{backend:?}: fog mixes its colour into the geometry, {s0:?} -> {s1:?}"
         );
-        assert_eq!(k0, k1, "{backend:?}: the sky keeps its own colour");
+    }
+}
+
+#[test]
+fn the_sky_at_the_horizon_in_dense_fog_reads_the_fogs_radiance() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Orange fog against the blue sky, so whichever of the two a pixel shows is plain.
+        let fog = Fog {
+            density: 2.0,
+            color: [0.9, 0.6, 0.3],
+            ..Fog::default()
+        };
+        let Some(mut clear) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        let Some(mut app) = fog_scene(backend, fog) else {
+            continue;
+        };
+        // The left edge of the middle row looks level, past the ball, at nothing.
+        let horizon = (1, SIZE / 2);
+        let sky = frame(&mut clear).pixel(horizon.0, horizon.1);
+        let lit = frame(&mut app).pixel(horizon.0, horizon.1);
+        set(&mut app, |s| s.debug_view = DebugView::Fog as u32);
+        app.update();
+        let radiance = frame(&mut app).pixel(horizon.0, horizon.1);
+        println!("{backend:?}: the horizon reads {lit:?}, the fog {radiance:?}, the sky {sky:?}");
+        assert!(
+            (0..3).all(|c| lit[c].abs_diff(radiance[c]) <= 1),
+            "{backend:?}: the horizon {lit:?} is not the fog's radiance {radiance:?}"
+        );
+        assert!(
+            lit[0] > sky[0] + 40,
+            "{backend:?}: the horizon {lit:?} still shows the sky {sky:?}"
+        );
+    }
+}
+
+#[test]
+fn the_sky_straight_up_through_thin_fog_keeps_its_colour() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The middle pixel looks straight up. Fog that thins with height holds little above the
+        // eye, so the zenith keeps its colour; the same fog without the thinning is endless above
+        // it too and hides the sky.
+        let zenith = |fog: Option<Fog>| -> Option<[u8; 4]> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            let camera = camera_of(&mut app);
+            *app.registry.get_mut::<Transform>(camera).unwrap() = Transform {
+                translation: [0.0, 0.0, 3.0],
+                ..Transform::looking_along([0.0, 1.0, 0.0])
+            };
+            if let Some(fog) = fog {
+                set_fog(&mut app, fog);
+            }
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let thin = Fog {
+            density: 0.01,
+            color: [0.9, 0.6, 0.3],
+            height_falloff: 0.5,
+            ..Fog::default()
+        };
+        let (Some(sky), Some(through_thin), Some(through_even)) = (
+            zenith(None),
+            zenith(Some(thin)),
+            zenith(Some(Fog {
+                height_falloff: 0.0,
+                ..thin
+            })),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the zenith reads {sky:?} clear, {through_thin:?} through thin fog, \
+             {through_even:?} through even fog"
+        );
+        assert!(
+            (0..3).all(|c| sky[c].abs_diff(through_thin[c]) <= 4),
+            "{backend:?}: thin fog hides the zenith, {sky:?} -> {through_thin:?}"
+        );
+        assert!(
+            through_even[0] > sky[0] + 40,
+            "{backend:?}: fog that does not thin leaves the zenith clear, {sky:?} -> {through_even:?}"
+        );
+    }
+}
+
+#[test]
+fn fog_hides_no_more_than_its_maximum_opacity_and_holds_nothing_past_its_cutoff() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let fog = Fog {
+            density: 0.35,
+            color: [0.9, 0.9, 1.0],
+            ..Fog::default()
+        };
+        let read = |fog: Option<Fog>| -> Option<[u8; 4]> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            if let Some(fog) = fog {
+                set_fog(&mut app, fog);
+            }
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(clear), Some(whole), Some(capped), Some(cut)) = (
+            read(None),
+            read(Some(fog)),
+            read(Some(Fog {
+                max_opacity: 0.2,
+                ..fog
+            })),
+            // The ball is two meters off at its nearest: fog that ends half a meter out covers a
+            // quarter of the way to it.
+            read(Some(Fog {
+                cutoff_distance: 0.5,
+                ..fog
+            })),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the ball reads {clear:?} clear, {whole:?} in fog, {capped:?} capped, {cut:?} cut off"
+        );
+        // The ball is red and the fog nearly white: the green says how much of the fog it shows.
+        assert!(
+            whole[1] > capped[1] + 10,
+            "{backend:?}: {whole:?} -> {capped:?}"
+        );
+        assert!(
+            capped[1] > clear[1] + 3,
+            "{backend:?}: {clear:?} -> {capped:?}"
+        );
+        assert!(whole[1] > cut[1] + 10, "{backend:?}: {whole:?} -> {cut:?}");
+        assert!(cut[1] > clear[1] + 3, "{backend:?}: {clear:?} -> {cut:?}");
+    }
+}
+
+#[test]
+fn a_fog_raised_to_height_100_fogs_a_scene_built_there() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ball and its camera a hundred meters up, in fog that thins fast above its own
+        // height: anchored there it fogs them, anchored at the ground it reaches nothing so high.
+        let read = |height: Option<f32>| -> Option<[u8; 4]> {
+            let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
+            each::<Transform>(&mut app, |t| t.translation[1] += 100.0);
+            if let Some(height) = height {
+                set_fog(
+                    &mut app,
+                    Fog {
+                        density: 0.35,
+                        color: [0.9, 0.9, 1.0],
+                        height,
+                        height_falloff: 1.0,
+                        ..Fog::default()
+                    },
+                );
+            }
+            app.update();
+            app.update();
+            Some(center(&frame(&mut app)))
+        };
+        let (Some(clear), Some(up_there), Some(on_the_ground)) =
+            (read(None), read(Some(100.0)), read(Some(0.0)))
+        else {
+            continue;
+        };
+        println!(
+            "{backend:?}: the ball reads {clear:?} clear, {up_there:?} in fog at its height, {on_the_ground:?} in fog at the ground"
+        );
+        assert!(
+            up_there[1] > clear[1] + 10 && up_there[2] > clear[2] + 10,
+            "{backend:?}: fog at the ball's height does not fog it, {clear:?} -> {up_there:?}"
+        );
+        assert!(
+            (0..3).all(|c| on_the_ground[c].abs_diff(clear[c]) <= 1),
+            "{backend:?}: fog at the ground reaches a hundred meters up, {clear:?} -> {on_the_ground:?}"
+        );
+    }
+}
+
+/// In fog lit by nothing, an opaque ball giving off `glow` on the left of the frame, and on the
+/// right whatever `add` puts there: what the right reads at `right`, and the ball's middle. The
+/// ball is two meters to the side and ten off, so its nearest point is 9.2 meters away, and the fog
+/// changes it plainly.
+fn beside_an_opaque_ball_in_fog(
+    backend: Backend,
+    glow: [f32; 3],
+    add: impl FnOnce(&mut App, luna_ecs::Entity),
+    right: Vec3,
+) -> Option<([u8; 4], [u8; 4])> {
+    let mut app = new_app(backend, SIZE)?;
+    let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+    let opaque = app.registry.spawn((Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: glow,
+        ..Material::default()
+    },));
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 10.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry.spawn((
+        Transform::from_translation([-2.0, 0.0, 0.0]),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(opaque),
+        },
+    ));
+    add(&mut app, mesh);
+    // No sky light either: every surface shows what it gives off and nothing else.
+    black_sky(&mut app);
+    app.update();
+    let (bx, by) = pixel_seen_from(10.0, Vec3::new(-2.0, 0.0, 0.0));
+    let clear = frame(&mut app).pixel(bx, by);
+    set_fog(
+        &mut app,
+        Fog {
+            density: 0.08,
+            color: [0.2, 0.5, 0.9],
+            ..Fog::default()
+        },
+    );
+    app.update();
+    app.update();
+    let image = frame(&mut app);
+    let (x, y) = pixel_seen_from(10.0, right);
+    let opaque = image.pixel(bx, by);
+    assert!(
+        opaque[2] > clear[2] + 20,
+        "{backend:?}: the fog does not reach the opaque ball, {clear:?} -> {opaque:?}"
+    );
+    Some((image.pixel(x, y), opaque))
+}
+
+#[test]
+fn glass_at_a_distance_is_fogged_like_an_opaque_surface_at_that_distance() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The same ball mirrored to the right, giving off the same light, all but opaque and
+        // drawn as glass: fogged as the opaque one is, the two read alike.
+        let glow = [1.0, 0.2, 0.1];
+        let glass = |app: &mut App, mesh| {
+            let material = app.registry.spawn((Material {
+                base_color: [0.0, 0.0, 0.0, 0.99],
+                emissive: glow,
+                translucency: 0,
+                ..Material::default()
+            },));
+            app.registry.spawn((
+                Transform::from_translation([2.0, 0.0, 0.0]),
+                MeshInstance {
+                    mesh: Some(mesh),
+                    material: Some(material),
+                },
+            ));
+        };
+        let right = Vec3::new(2.0, 0.0, 0.0);
+        let Some((glass, opaque)) = beside_an_opaque_ball_in_fog(backend, glow, glass, right)
+        else {
+            continue;
+        };
+        println!("{backend:?}: the glass reads {glass:?}, the opaque ball {opaque:?}");
+        assert!(
+            (0..3).all(|c| glass[c].abs_diff(opaque[c]) <= 3),
+            "{backend:?}: glass {glass:?} is not fogged as the opaque ball {opaque:?} is"
+        );
+    }
+}
+
+#[test]
+fn a_strand_is_fogged_like_an_opaque_surface_at_its_distance() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Lit by nothing, a strand shows its own ambient share of its colour; the ball gives off
+        // that much. The ribbon is placed as far from the eye as the ball's nearest point.
+        let glow = [0.6, 0.5, 0.4].map(|c| c * 0.06);
+        let ball = (4.0f32 + 100.0).sqrt() - 1.0;
+        let z = 10.0 - (ball * ball - 4.0).sqrt();
+        let right = Vec3::new(2.0, 0.0, z);
+        let strand = |app: &mut App, _| {
+            spawn_strand(app, right);
+            each::<StrandSet>(app, |s| s.width = 1.0);
+        };
+        let Some((strand, opaque)) = beside_an_opaque_ball_in_fog(backend, glow, strand, right)
+        else {
+            continue;
+        };
+        println!("{backend:?}: the strand reads {strand:?}, the opaque ball {opaque:?}");
+        assert!(
+            (0..3).all(|c| strand[c].abs_diff(opaque[c]) <= 3),
+            "{backend:?}: the strand {strand:?} is not fogged as the opaque ball {opaque:?} is"
+        );
+    }
+}
+
+/// The fog's radiance where the frame looks past a light at the origin, from six meters, through
+/// black fog that holds nothing but what the light scatters: at each of `points`, which lie in the
+/// plane of the light across the view.
+fn glow_around(
+    backend: Backend,
+    light: impl luna_ecs::Bundle,
+    points: &[Vec3],
+) -> Option<Vec<u32>> {
+    let mut app = new_app(backend, SIZE)?;
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 6.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    app.registry.spawn(light);
+    set_fog(
+        &mut app,
+        Fog {
+            density: 0.15,
+            color: [0.0; 3],
+            ..Fog::default()
+        },
+    );
+    app.update();
+    app.update();
+    let image = frame(&mut app);
+    Some(
+        points
+            .iter()
+            .map(|&p| {
+                let (x, y) = pixel_seen_from(6.0, p);
+                luminance(image.pixel(x, y))
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_lamp_in_fog_glows_around_it_up_to_its_range_and_no_further() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Rays passing a meter from the lamp cross the air it lights; rays passing two and a half
+        // meters off cross none of it, its range being two.
+        let lamp = (
+            Transform::IDENTITY,
+            PointLight {
+                color: [1.0; 3],
+                intensity: 20.0,
+                range: 2.0,
+            },
+        );
+        let points = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.6, 0.0, 0.0)];
+        let Some(read) = glow_around(backend, lamp, &points) else {
+            continue;
+        };
+        println!("{backend:?}: the fog reads {read:?} a meter and two and a half meters off");
+        assert!(
+            read[0] > 30,
+            "{backend:?}: the lamp does not light the fog, {read:?}"
+        );
+        assert_eq!(
+            read[1], 0,
+            "{backend:?}: the glow reaches past the lamp's range"
+        );
+    }
+}
+
+#[test]
+fn a_spots_glow_in_fog_keeps_to_its_cone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A spot two meters up shining straight down in a narrow cone. Below it the air is in
+        // its cone; as far off to its side, level with it, it is out of the cone though well in
+        // its range, and a lamp would light it just the same.
+        let spot = (
+            Transform {
+                translation: [0.0, 2.0, 0.0],
+                ..Transform::looking_along([0.0, -1.0, 0.0])
+            },
+            SpotLight {
+                intensity: 40.0,
+                range: 4.0,
+                outer_angle: 0.3,
+                inner_angle: 0.2,
+                cast_shadows: false,
+                ..SpotLight::default()
+            },
+        );
+        let points = [Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.5, 2.0, 0.0)];
+        let Some(read) = glow_around(backend, spot, &points) else {
+            continue;
+        };
+        println!("{backend:?}: the fog reads {read:?} in the cone and beside it");
+        assert!(
+            read[0] > 30,
+            "{backend:?}: the spot does not light the fog, {read:?}"
+        );
+        assert!(
+            read[1] * 4 < read[0],
+            "{backend:?}: the glow spills out of the cone, {read:?}"
+        );
     }
 }
 
@@ -6004,10 +6439,18 @@ fn ball_under_the_sky(backend: Backend, f: impl FnOnce(&mut App)) -> Option<App>
 fn an_undersides_colour_does_not_follow_the_fog_colour_while_fog_is_off() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // The ground below a surface bounces the sky's light, whatever colour a fog would be.
-        let underside = |fog_color: [f32; 3]| {
+        // The ground below a surface bounces the sky's light, whatever colour a fog that is off
+        // would be.
+        let underside = |color: [f32; 3]| {
             let mut app = ball_under_the_sky(backend, |app| {
-                set_fx(app, |fx| fx.fog_color = fog_color);
+                set_fog(
+                    app,
+                    Fog {
+                        density: 0.0,
+                        color,
+                        ..Fog::default()
+                    },
+                );
             })?;
             let (x, y) = pixel_of(0.5, 0.38);
             Some(frame(&mut app).pixel(x, y))
@@ -9571,12 +10014,13 @@ fn fog_glows_with_the_sun_in_the_eye_and_not_against_it() {
             // pixel looks through is in the ball's shadow, where the fog takes no sun. The sun
             // casts none here, so the reading is the scattering and not the shadow.
             each::<DirectionalLight>(&mut app, |l| l.cast_shadows = false);
-            set_fx(&mut app, |fx| {
-                fx.fog_density = 6.0;
-                // Fog starts ten metres out by default, and the ball is four away.
-                fx.fog_start = 0.0;
-                fx.bloom_intensity = 0.0;
-            });
+            set_fog(
+                &mut app,
+                Fog {
+                    density: 6.0,
+                    ..Fog::default()
+                },
+            );
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -12091,15 +12535,15 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
                 ground,
             ));
             set_shadow_strength(&mut app, 1.0);
-            set_fx(&mut app, |fx| {
-                fx.fog_density = 0.12;
-                fx.fog_start = 0.0;
-                // Almost black, so the sun's own scattering is what the fog carries.
-                fx.fog_color = [0.02, 0.02, 0.02];
-                // Shadows are off by default, so nothing is shadowed at all -- neither the floor nor
-                // the fog over it -- and the two readings would be identical for that reason alone.
-                fx.bloom_intensity = 0.0;
-            });
+            set_fog(
+                &mut app,
+                Fog {
+                    density: 0.12,
+                    // Almost black, so the sun's own scattering is what the fog carries.
+                    color: [0.02, 0.02, 0.02],
+                    ..Fog::default()
+                },
+            );
             set(&mut app, |s| {
                 s.debug_view = 10;
                 s.fog_shadows = shadows;
@@ -12133,12 +12577,14 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
 }
 
 /// The fog's own radiance at pixel `at`, over a ball on a floor seen from five meters with the sun
-/// high and a little ahead, and a small ball at `shade` casting a shadow through the air.
+/// high and a little ahead, and a small ball at `shade` casting a shadow through the air. The big
+/// ball is see-through glass when `glass`, and its fog then the forward pass's.
 fn fog_glow(
     backend: Backend,
     shade: ([f32; 3], f32),
-    (fog_start, fog_height_falloff): (f32, f32),
+    (density, fog_start, fog_height_falloff): (f32, f32, f32),
     at: (u32, u32),
+    glass: bool,
 ) -> Option<u32> {
     let grey = Material {
         base_color: [0.7, 0.7, 0.7, 1.0],
@@ -12155,9 +12601,17 @@ fn fog_glow(
     );
     let mut ball = None;
     app.registry
-        .query::<&MeshInstance>()
-        .for_each(&mut app.registry, |m| ball = Some(*m));
-    let ball = ball.unwrap();
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, m)| ball = Some((e, *m)));
+    let (big, ball) = ball.unwrap();
+    if glass {
+        let material = app.registry.spawn((Material {
+            base_color: [0.7, 0.7, 0.7, 0.5],
+            roughness: 0.9,
+            ..Material::default()
+        },));
+        app.registry.get_mut::<MeshInstance>(big).unwrap().material = Some(material);
+    }
     for (translation, scale) in [([0.0, -1.4, 0.0], [8.0, 0.3, 8.0]), (shade.0, [shade.1; 3])] {
         app.registry.spawn((
             Transform {
@@ -12170,14 +12624,17 @@ fn fog_glow(
     }
     set_shadow_strength(&mut app, 1.0);
     set_shadow_distance(&mut app, 30.0);
-    set_fx(&mut app, |fx| {
-        fx.fog_density = 0.12;
-        fx.fog_start = fog_start;
-        fx.fog_height_falloff = fog_height_falloff;
-        // Almost black, so the sun's own scattering is what the fog carries.
-        fx.fog_color = [0.02, 0.02, 0.02];
-        fx.bloom_intensity = 0.0;
-    });
+    set_fog(
+        &mut app,
+        Fog {
+            density,
+            start_distance: fog_start,
+            height_falloff: fog_height_falloff,
+            // Almost black, so the sun's own scattering is what the fog carries.
+            color: [0.02, 0.02, 0.02],
+            ..Fog::default()
+        },
+    );
     set(&mut app, |s| s.debug_view = DebugView::Fog as u32);
     app.update();
     app.update();
@@ -12193,7 +12650,15 @@ fn the_fogs_glow_is_shadowed_only_by_what_shades_the_fog_itself() {
         // that is shadowed holds no fog, so the glow is what it is with the small ball out of the
         // way.
         let middle = (SIZE / 2, SIZE / 2);
-        let before_the_fog = |x: f32| fog_glow(backend, ([x, 0.9, 3.15], 0.5), (2.6, 0.0), middle);
+        let before_the_fog = |x: f32| {
+            fog_glow(
+                backend,
+                ([x, 0.9, 3.15], 0.5),
+                (0.12, 2.6, 0.0),
+                middle,
+                false,
+            )
+        };
         let (Some(shaded), Some(open)) = (before_the_fog(0.0), before_the_fog(3.0)) else {
             continue;
         };
@@ -12204,10 +12669,20 @@ fn the_fogs_glow_is_shadowed_only_by_what_shades_the_fog_itself() {
             "{backend:?}: a shadow in clear air dims the fog behind it, {shaded} against {open}"
         );
         // A pixel that looks down at the floor, through fog that is thin at the eye's height and
-        // thick near the ground. The small ball's shadow crosses the upper part of that ray, where
-        // there is little fog to shade, so the glow loses little.
+        // thick near the ground. The small ball's shadow crosses the first meter of that ray,
+        // where there is little fog to shade, so the glow loses little. The fog is thin enough to
+        // hide little of itself, so the thick fog below counts in full: in fog thick enough to hide
+        // the fog below, the near stretch is most of what the eye sees and its shadow shows.
         let floor = (SIZE / 2, 66);
-        let in_thin_fog = |x: f32| fog_glow(backend, ([x, 0.8, 3.76], 0.4), (0.0, 4.0), floor);
+        let in_thin_fog = |x: f32| {
+            fog_glow(
+                backend,
+                ([x, 0.8, 4.2], 0.4),
+                (0.005, 0.0, 4.0),
+                floor,
+                false,
+            )
+        };
         let (Some(shaded), Some(open)) = (in_thin_fog(0.0), in_thin_fog(3.0)) else {
             continue;
         };
@@ -12217,6 +12692,39 @@ fn the_fogs_glow_is_shadowed_only_by_what_shades_the_fog_itself() {
             shaded + 12 >= open,
             "{backend:?}: a shadow in thin fog dims the thick fog below it, {shaded} against {open}"
         );
+    }
+}
+
+#[test]
+fn the_fogs_glow_in_front_of_glass_is_shadowed_as_in_front_of_an_opaque_ball() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The middle pixel looks level at the big ball, four meters off, through fog from the eye
+        // on. The small ball's shadow crosses that ray between one and two meters out, so the
+        // glow loses that stretch's sun, whether the ball is opaque (the lighting pass's fog) or
+        // glass (the forward pass's).
+        let middle = (SIZE / 2, SIZE / 2);
+        for glass in [false, true] {
+            let glow = |x: f32| {
+                fog_glow(
+                    backend,
+                    ([x, 0.9, 3.15], 0.5),
+                    (0.12, 0.0, 0.0),
+                    middle,
+                    glass,
+                )
+            };
+            let (Some(shaded), Some(open)) = (glow(0.0), glow(3.0)) else {
+                continue;
+            };
+            println!(
+                "{backend:?}: glass {glass}: the fog glows {shaded} shaded, {open} in the open"
+            );
+            assert!(
+                shaded + 30 < open,
+                "{backend:?}: glass {glass}: the shadow does not dim the glow, {shaded} against {open}"
+            );
+        }
     }
 }
 
@@ -16013,12 +16521,14 @@ fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
             ground,
         ));
         set_shadow_distance(&mut app, 30.0);
-        set_fx(&mut app, |fx| {
-            fx.fog_density = 0.06;
-            fx.fog_start = 0.0;
-            fx.fog_color = [0.01, 0.01, 0.01];
-            fx.bloom_intensity = 0.0;
-        });
+        set_fog(
+            &mut app,
+            Fog {
+                density: 0.06,
+                color: [0.01, 0.01, 0.01],
+                ..Fog::default()
+            },
+        );
         let draw = |app: &mut App, view: u32, strength: f32| {
             set(app, |s| {
                 s.debug_view = view;
@@ -16031,8 +16541,8 @@ fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
         };
         let lit = draw(&mut app, DebugView::Lit as u32, 0.0);
         let shadowed = draw(&mut app, DebugView::Lit as u32, 1.0);
-        // Where there is a surface at all: the sky is not fog and its reading would be neither
-        // shadowed nor sunlit, it is the sky colour.
+        // Where there is a surface at all: a ray to the sky ends on no shadow, so the shadow on
+        // the floor says nothing about it.
         let depth = draw(&mut app, DebugView::Depth as u32, 1.0);
         let on_surface = |x: u32, y: u32| depth.pixel(x, y)[0] > 2;
         // The pixel the shadow lands on, and the one furthest from being shadowed.

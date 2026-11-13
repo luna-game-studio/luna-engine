@@ -33,8 +33,9 @@ use crate::textures::{
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{DecalGpu, LightGpu, ProbeGpu, SceneLights};
 use crate::{
-    Camera, DebugView, Decal, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
-    PIXELS_BLOB, PostFxSettings, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
+    Camera, DebugView, Decal, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh,
+    MeshInstance, PIXELS_BLOB, PostFxSettings, Probe, RENDERER, RenderSettings, RendererConfig,
+    Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -103,6 +104,12 @@ struct ViewGpu {
     texture_scale: [f32; 4],
     /// The cloud layer: its coverage (0 none), its scale, how far it has drifted, unused.
     clouds: [f32; 4],
+    /// The scene's fog: density, the height it is anchored at, height falloff, maximum opacity.
+    fog: [f32; 4],
+    /// The fog's colour, then unused.
+    fog_colour: [f32; 4],
+    /// Where along the ray the fog starts and ends (0 for no end), then unused.
+    fog_reach: [f32; 4],
 }
 
 #[repr(C)]
@@ -954,6 +961,8 @@ impl ViewState {
         } else {
             self.drop_shadow_maps(device)?;
         }
+        // The ground bounces the fog's colour, whether or not there is a fog.
+        let fog_colour = common.fog.unwrap_or_default().color;
         let view = ViewGpu {
             clip_from_world: clip_from_world.to_cols_array(),
             world_from_clip: clip_from_world.inverse().to_cols_array(),
@@ -1034,6 +1043,23 @@ impl ViewState {
             sun_disc: common.sky.sun_disc.max(0.0),
             texture_scale: [texture_scale, 0.0, 0.0, 0.0],
             clouds: common.clouds,
+            fog: common.fog.map_or([0.0; 4], |f| {
+                [
+                    f.density.max(0.0),
+                    f.height,
+                    f.height_falloff.max(0.0),
+                    f.max_opacity.clamp(0.0, 1.0),
+                ]
+            }),
+            fog_colour: [fog_colour[0], fog_colour[1], fog_colour[2], 0.0],
+            fog_reach: common.fog.map_or([0.0; 4], |f| {
+                [
+                    f.start_distance.max(0.0),
+                    f.cutoff_distance.max(0.0),
+                    0.0,
+                    0.0,
+                ]
+            }),
             scene_shadow: shadow_params(scene_shadow.as_ref(), 0, sun),
             scene_shadow_far: shadow_params(scene_shadow.as_ref(), 1, sun),
             scene_shadow_c2: shadow_params(scene_shadow.as_ref(), 2, sun),
@@ -1294,6 +1320,8 @@ struct ViewCommon {
     /// them stop at these counts instead of at the buffers' ends.
     decals: u32,
     probes: u32,
+    /// The scene's fog, which every view looks through.
+    fog: Option<Fog>,
 }
 
 /// Where a view's tonemapped image goes.
@@ -2618,10 +2646,6 @@ pub(crate) struct PostFxGpu {
     pub highlights_start: [f32; 4],
     /// Depth of field: focus distance, focus range, blur radius in pixels, unused.
     pub dof_blur_range: [f32; 4],
-    /// Fog density, distance it starts at, height falloff, sky sun term.
-    pub fog: [f32; 4],
-    /// Fog colour, and the strength of the sky's indirect light.
-    pub fog_color: [f32; 4],
     /// Motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
     /// whether the temporal history is valid, how much of it to keep.
     pub motion: [f32; 4],
@@ -2784,13 +2808,6 @@ impl PostFxGpu {
                 s.dof_blur.max(0.0),
                 0.0,
             ],
-            fog: [
-                s.fog_density.max(0.0),
-                s.fog_start.max(0.0),
-                s.fog_height_falloff.max(0.0),
-                0.0,
-            ],
-            fog_color: [s.fog_color[0], s.fog_color[1], s.fog_color[2], 0.0],
             motion: [
                 s.motion_blur.clamp(0.0, 1.0),
                 s.motion_blur_max.max(0.0),
@@ -3096,6 +3113,42 @@ fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)>
         .query::<(&GlobalTransform, &Probe)>()
         .for_each(registry, |(pose, probe)| found.push((*pose, *probe)));
     found
+}
+
+/// The scene's fog: of several, the one on the entity with the lowest id.
+fn fog_of(registry: &mut luna_ecs::Registry) -> Option<Fog> {
+    let mut found: Option<(Entity, Fog)> = None;
+    registry
+        .query::<(Entity, &Fog)>()
+        .for_each(registry, |(e, fog)| {
+            if found.is_none_or(|(held, _)| e < held) {
+                found = Some((e, *fog));
+            }
+        });
+    found.map(|(_, fog)| fog)
+}
+
+#[cfg(test)]
+mod fog_tests {
+    use super::*;
+
+    #[test]
+    fn of_several_fogs_the_one_on_the_lowest_entity_is_used() {
+        let mut registry = Registry::new();
+        registry.register::<Fog>();
+        assert!(fog_of(&mut registry).is_none());
+        let fog = |density| Fog {
+            density,
+            ..Fog::default()
+        };
+        let first = registry.spawn((fog(1.0),));
+        let second = registry.spawn((fog(2.0),));
+        registry.spawn((fog(3.0),));
+        assert!(first < second);
+        assert_eq!(fog_of(&mut registry).map(|f| f.density), Some(1.0));
+        registry.despawn(first);
+        assert_eq!(fog_of(&mut registry).map(|f| f.density), Some(2.0));
+    }
 }
 
 /// Every decal with the pose that places it.
@@ -5278,6 +5331,7 @@ impl Gpu {
             sun: sun_record,
             sky,
             clouds,
+            fog: fog_of(registry),
         };
         let mut kept = vec![];
         for (e, state) in std::mem::take(&mut self.targets) {
