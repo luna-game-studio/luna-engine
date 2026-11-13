@@ -84,7 +84,10 @@ fn check(app: &mut App, force: bool) -> Entity {
         Vec::<String>::new()
     );
     let scene = part(app, ship, "scene");
-    assert_eq!(children(app, scene), ["hull", "camera", "sun", "lamp"]);
+    assert_eq!(
+        children(app, scene),
+        ["hull", "camera", "sun", "lamp", "torch"]
+    );
     assert!(
         app.registry
             .get::<Camera>(part(app, scene, "camera"))
