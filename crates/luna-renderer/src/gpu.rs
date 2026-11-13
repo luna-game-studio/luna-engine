@@ -6096,18 +6096,19 @@ impl Gpu {
             );
             let binder = binder.clone();
             let (x, y) = (f.width.div_ceil(8), f.height.div_ceil(8));
+            let source = scene_hdr;
             g.add_pass("dof", PassKind::Compute)
                 .buffer(view, Access::Uniform(CS))
                 .buffer(fx_buffer, Access::StorageRead(CS))
                 .texture(depth, Access::Sampled(CS))
-                .texture(hdr, Access::Sampled(CS))
+                .texture(source, Access::Sampled(CS))
                 .texture(blurred, Access::StorageWrite(CS))
                 .record(move |ctx| {
                     let res = [
                         BindingResource::whole(ctx.buffer(view)),
                         BindingResource::whole(ctx.buffer(fx_buffer)),
                         tex(ctx, depth)?,
-                        tex(ctx, hdr)?,
+                        tex(ctx, source)?,
                         tex(ctx, blurred)?,
                     ];
                     ctx.push(Command::SetComputePipeline(p.dof.1));

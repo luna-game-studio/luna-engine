@@ -2460,9 +2460,20 @@ fn ssr_add(@builtin(global_invocation_id) gid: vec3u) {
     if gid.x >= size.x || gid.y >= size.y {
         return;
     }
-    let base = textureLoad(lit, gid.xy, 0).rgb;
+    // The alpha is kept: it is 0 on the sky, which is how the lens flare finds the sun uncovered.
+    let base = textureLoad(lit, gid.xy, 0);
     let found = textureLoad(reflected, gid.xy, 0);
-    textureStore(combined, gid.xy, vec4f(base + found.rgb, 1.0));
+    textureStore(combined, gid.xy, vec4f(base.rgb + found.rgb, base.a));
+}
+"#;
+
+/// What every pass that reprojects with the velocity buffer shares.
+const MOTION: &str = r#"
+// How far a surface moved since the previous frame, in pixels of an image `size` big. The velocity
+// buffer holds that motion in NDC, whose y points up where a pixel's points down, and whose whole
+// width is two units: the pixel this one's surface was at is this pixel minus the result.
+fn motion_pixels(ndc: vec2f, size: vec2f) -> vec2f {
+    return vec2f(ndc.x, -ndc.y) * size * 0.5;
 }
 "#;
 
@@ -2540,17 +2551,19 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
     if gid.x >= size.x || gid.y >= size.y {
         return;
     }
+    // The alpha passes through untouched: it marks the sky for the lens flare.
+    let alpha = textureLoad(current, gid.xy, 0).a;
     let fresh = textureLoad(current, gid.xy, 0).rgb;
     // History is off for the frame after a camera cut or a resize; `post.motion.z` says so.
     if post.motion.z <= 0.0 {
-        textureStore(resolved, gid.xy, vec4f(fresh, 1.0));
+        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
         return;
     }
     let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(size);
     // The velocity points back along the way the surface came, so subtract it in uv space.
     let past = uv - textureLoad(velocity, gid.xy, 0).xy * 0.5;
     if any(past < vec2f(0.0)) || any(past >= vec2f(1.0)) {
-        textureStore(resolved, gid.xy, vec4f(fresh, 1.0));
+        textureStore(resolved, gid.xy, vec4f(fresh, alpha));
         return;
     }
     // What this frame allows the previous one to be: its own 3 x 3 neighbourhood.
@@ -2573,7 +2586,7 @@ fn taa(@builtin(global_invocation_id) gid: vec3u) {
     // silhouette has swept across, and a still pixel is the one an eight-sample resolve is for.
     let speed = length(textureLoad(velocity, gid.xy, 0).xy * 0.5 * vec2f(size));
     let weight = clamp(post.motion.w, 0.0, 0.95) * (1.0 - clamp(speed / MOTION_TRUST, 0.0, 1.0));
-    textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), 1.0));
+    textureStore(resolved, gid.xy, vec4f(mix(fresh, previous, weight), alpha));
 }
 "#;
 
@@ -2596,18 +2609,20 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
     if gid.x >= size.x || gid.y >= size.y {
         return;
     }
+    // The alpha passes through untouched: it marks the sky for the lens flare.
+    let alpha = textureLoad(source, gid.xy, 0).a;
     let color = textureLoad(source, gid.xy, 0).rgb;
     let strength = post.motion.x;
     let z = textureLoad(scene_depth, gid.xy, 0);
     if strength <= 0.0 || z <= 0.0 {
-        textureStore(blurred, gid.xy, vec4f(color, 1.0));
+        textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
     // NDC velocity to pixels, pointing back along the way the surface came.
     let v = textureLoad(velocity, gid.xy, 0).xy * vec2f(size) * 0.5;
     let length_px = length(v);
     if length_px < 0.5 {
-        textureStore(blurred, gid.xy, vec4f(color, 1.0));
+        textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
     let smear = min(length_px, post.motion.y) * clamp(strength, 0.0, 1.0);
@@ -2632,7 +2647,7 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
         sum += textureLoad(source, p, 0).rgb * w;
         weight += w;
     }
-    textureStore(blurred, gid.xy, vec4f(sum / max(weight, 1e-4), 1.0));
+    textureStore(blurred, gid.xy, vec4f(sum / max(weight, 1e-4), alpha));
 }
 "#;
 
@@ -2677,9 +2692,11 @@ fn dof(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let radius = blur_of(distance_at(gid.xy));
+    // The alpha passes through untouched: it marks the sky for the lens flare.
+    let alpha = textureLoad(hdr, gid.xy, 0).a;
     let centre = textureLoad(hdr, gid.xy, 0).rgb;
     if radius < 0.5 {
-        textureStore(out, gid.xy, vec4f(centre, 1.0));
+        textureStore(out, gid.xy, vec4f(centre, alpha));
         return;
     }
     var sum = centre;
@@ -2698,7 +2715,7 @@ fn dof(@builtin(global_invocation_id) gid: vec3u) {
         sum += textureLoad(hdr, vec2u(p), 0).rgb * w;
         weight += w;
     }
-    textureStore(out, gid.xy, vec4f(sum / max(weight, 1e-4), 1.0));
+    textureStore(out, gid.xy, vec4f(sum / max(weight, 1e-4), alpha));
 }
 "#;
 

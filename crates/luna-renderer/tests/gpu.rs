@@ -2928,6 +2928,70 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
 }
 
 #[test]
+fn depth_of_field_keeps_the_reflections_added_before_it() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror ball in focus: depth of field has nothing to blur on it, so what it shows is
+        // what the passes before it made, reflections included.
+        let build = |reflections: f32, blur: f32| -> Option<App> {
+            let app = new_app(backend, SIZE)?;
+            let material = Material {
+                base_color: [0.9, 0.9, 0.9, 1.0],
+                metallic: 1.0,
+                roughness: 0.15,
+                ..Material::default()
+            };
+            let mut app = scene_in(
+                app,
+                sphere_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                [0.0, 0.0, -1.0],
+            );
+            set_fx(&mut app, |fx| {
+                fx.reflections = reflections;
+                fx.reflection_roughness = 0.4;
+                fx.dof_focus = 3.0;
+                fx.dof_range = 4.0;
+                fx.dof_blur = blur;
+            });
+            app.update();
+            app.update();
+            Some(app)
+        };
+        let (Some(mut plain), Some(mut reflecting), Some(mut focused)) =
+            (build(0.0, 6.0), build(1.0, 0.0), build(1.0, 6.0))
+        else {
+            continue;
+        };
+        let (plain, reflecting, focused) = (
+            frame(&mut plain),
+            frame(&mut reflecting),
+            frame(&mut focused),
+        );
+        // The middle of the ball, well inside its silhouette.
+        let patch = (SIZE / 2 - 8..SIZE / 2 + 8)
+            .flat_map(|y| (SIZE / 2 - 8..SIZE / 2 + 8).map(move |x| (x, y)));
+        let (mut reflected, mut lost) = (0, 0);
+        for (x, y) in patch {
+            let with = luminance(reflecting.pixel(x, y));
+            reflected += (with > luminance(plain.pixel(x, y)) + 8) as u32;
+            lost += (with.abs_diff(luminance(focused.pixel(x, y))) > 4) as u32;
+        }
+        println!("{backend:?}: {reflected} pixels gained a reflection, {lost} lost it in focus");
+        assert!(
+            reflected > 100,
+            "{backend:?}: the ball reflects the sky, {reflected} pixels"
+        );
+        assert_eq!(
+            lost, 0,
+            "{backend:?}: depth of field shows the reflections, {lost} pixels differ"
+        );
+    }
+}
+
+#[test]
 fn a_pair_past_every_split_is_shadowed_by_the_last_cascade_alone() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -4257,10 +4321,14 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
         // The same scene with the lens flares off and on. With the sun in the frame the ghosts
         // change the picture; with the sun behind the camera there is no spot to string them from,
         // so almost nothing moves. That is the difference between the effect and a brightening.
-        let moved = |light: [f32; 3]| {
+        type Tweak = fn(&mut PostFxSettings);
+        let moved = |light: [f32; 3], also: Tweak| {
             let shot = |flare: f32| {
                 let mut app = scene(backend, 4.0, light)?;
-                set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+                set_fx(&mut app, |fx| {
+                    fx.bloom_intensity = 0.0;
+                    also(fx);
+                });
                 set(&mut app, |s| s.lens_flare = flare);
                 app.update();
                 app.update();
@@ -4283,7 +4351,11 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
         // The sun is tilted off the middle of the frame: straight down the view it would sit behind
         // the ball, whose own pixel is solid, and the flare would be correctly suppressed -- the
         // test would then be measuring the suppression instead of the ghosts.
-        let (in_frame, behind) = match (moved([0.55, 0.0, 1.0]), moved([0.55, 0.0, -1.0])) {
+        let alone: Tweak = |_| {};
+        let (in_frame, behind) = match (
+            moved([0.55, 0.0, 1.0], alone),
+            moved([0.55, 0.0, -1.0], alone),
+        ) {
             (Some(a), Some(b)) => (a, b),
             _ => continue,
         };
@@ -4298,6 +4370,24 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
             behind * 4 < in_frame,
             "{backend:?}: the flares are drawn with the sun off screen, {behind} against {in_frame}"
         );
+        // The flare finds the sun by the sky's mark in the image, so every pass that rewrites the
+        // image on the way to the tonemap has to hand that mark on.
+        let passes: [(&str, Tweak); 4] = [
+            ("reflections", |fx| fx.reflections = 1.0),
+            ("temporal anti-aliasing", |fx| fx.antialiasing = 2),
+            ("depth of field", |fx| fx.dof_blur = 4.0),
+            ("motion blur", |fx| fx.motion_blur = 1.0),
+        ];
+        for (name, also) in passes {
+            let Some(with) = moved([0.55, 0.0, 1.0], also) else {
+                continue;
+            };
+            println!("{backend:?}: flares move {with} pixels with {name} on");
+            assert!(
+                with > 200,
+                "{backend:?}: the flares are not drawn with {name} on, {with} pixels"
+            );
+        }
     }
 }
 
