@@ -724,8 +724,8 @@ const FINALIZE: &str = r#"
 // u32 offsets: 0 pass 1 draw (vertex count, instance count, first vertex, first instance),
 // 4 pass 1 expand, 8 cluster cull, 12 pass 2 expand, 20 traversal and 24 pass 2 instance cull
 // dispatches (x, y, z, unused), 16 pass 2 draw, 28 and 29 the draw record counts of passes 1
-// and 2 (for draws with a GPU count)
-@group(0) @binding(2) var<storage, read_write> args: array<u32, 32>;
+// and 2 (for draws with a GPU count), 32 a dispatch over the visible clusters of both passes
+@group(0) @binding(2) var<storage, read_write> args: array<u32, 36>;
 
 // The draw record at `base`, counted at `count` when it draws anything.
 fn draw_args(base: u32, count: u32, first_triangle: u32, triangles: u32) {
@@ -795,6 +795,7 @@ fn finalize_first() {
 fn finalize_second() {
     let n = min(counters.clusters, view.counts.w);
     dispatch_args(12u, n - counters.first_clusters);
+    dispatch_args(32u, n);
     draw_args(16u, 29u, counters.first_triangles, counters.triangles - counters.first_triangles);
 }
 "#;
@@ -835,34 +836,85 @@ fn expand_second(
 }
 "#;
 
-/// The transparent triangles, sorted into depth slices: the gathering half of the forward pass.
-const TRANSPARENT: &str = r#"
+/// The depth slices of the transparent triangles, for both stages of the gather.
+const TRANSPARENT_SLICES: &str = r#"
 // The transparent triangles, sorted into depth slices so the forward pass can blend them back to
 // front. Reverse-Z puts 1 at the near plane, so slicing the projected depth gives thin slices near
 // the eye and thick ones far away, and drawing slice 0 first puts the farthest surfaces down first.
 const TRANSPARENT_BUCKETS: u32 = 256u;
 // Triangles per slice: past this a slice drops what does not fit, and the surface does not blend;
 // the slice sort counts what was dropped. Sized by what a slice can actually hold, not by rounding:
-// the count has to cover the clusters nearest the eye, which are the ones packed into the first
+// the count has to cover the triangles nearest the eye, which are the ones packed into the first
 // slices.
 const TRANSPARENT_CAPACITY: u32 = 1024u;
+// Where the transparent buffer keeps which clusters are blended, after its three regions of slices:
+// one word per visible cluster's slot, 1 for a blended cluster and 0 for any other.
+const TRANSPARENT_CLUSTER_LIST: u32 = 3u * TRANSPARENT_BUCKETS * TRANSPARENT_CAPACITY;
+"#;
 
+/// Which visible clusters are blended: the first stage of the gather. Telling takes the counters
+/// and the materials, and a triangle's own depth takes the three geometry pools, which together
+/// are more storage buffers than one stage may declare; so this stage leaves a list of clusters
+/// and the gather reads that in place of the counters and the materials.
+const TRANSPARENT_CLUSTERS: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> counters: CounterValues;
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
-@group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
-@group(0) @binding(4) var<storage, read> instances: array<Instance>;
-@group(0) @binding(5) var<storage, read> materials: array<Material>;
+@group(0) @binding(3) var<storage, read> instances: array<Instance>;
+@group(0) @binding(4) var<storage, read> materials: array<Material>;
+@group(0) @binding(5) var<storage, read_write> transparent: array<u32>;
+
+// One workgroup per cluster slot, in the dispatch the two stages share. Every workgroup writes, so
+// the gather never reads what an earlier frame left.
+@compute @workgroup_size(1)
+fn transparent_clusters(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+) {
+    let slot = workgroup_index(wg, groups_count);
+    // A dispatch past 65535 workgroups is a grid, which can run past the slots there are.
+    if slot >= view.counts.w {
+        return;
+    }
+    var listed = 0u;
+    if slot < counters.clusters {
+        // Opaque geometry and cutouts are the deferred path's; only what is blended is listed.
+        if blended(materials[instances[visible[slot].x].material]) {
+            listed = 1u;
+        }
+    }
+    transparent[TRANSPARENT_CLUSTER_LIST + slot] = listed;
+}
+"#;
+
+/// The transparent triangles, sorted into depth slices: the second stage of the gather, and the
+/// gathering half of the forward pass.
+const TRANSPARENT: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(2) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(3) var<storage, read> vertices: array<Vertex>;
+@group(0) @binding(4) var<storage, read> triangles: array<u32>;
+@group(0) @binding(5) var<storage, read> instances: array<Instance>;
+@group(0) @binding(6) var<storage, read> meshes: array<Mesh>;
 // One slice after another: `bucket * TRANSPARENT_CAPACITY` is where a slice starts. Three regions
-// of that shape: the entries as they arrived, their depths, and the entries in order.
-@group(0) @binding(6) var<storage, read_write> transparent: array<u32>;
+// of that shape: the entries as they arrived, their depths, and the entries in order. Then which
+// clusters the first stage found blended.
+@group(0) @binding(7) var<storage, read_write> transparent: array<u32>;
 // A draw's four arguments per slice, then how many triangles each slice holds: the counts start at
 // `4 * TRANSPARENT_BUCKETS`, one buffer because a stage may declare only eight storage buffers and
-// this one has other uses for the last slot.
-@group(0) @binding(7) var<storage, read_write> transparent_args: array<atomic<u32>>;
+// this one declares all eight.
+@group(0) @binding(8) var<storage, read_write> transparent_args: array<atomic<u32>>;
 
-fn gather_slot(slot: u32, lane: u32) {
-    if slot >= min(counters.clusters, view.counts.w) {
+// One workgroup per cluster slot, one thread per triangle of the cluster.
+@compute @workgroup_size(128)
+fn transparent_gather(
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) groups_count: vec3u,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let slot = workgroup_index(wg, groups_count);
+    if slot >= view.counts.w || transparent[TRANSPARENT_CLUSTER_LIST + slot] == 0u {
         return;
     }
     let v = visible[slot];
@@ -870,14 +922,15 @@ fn gather_slot(slot: u32, lane: u32) {
         return;
     }
     let inst = instances[v.x];
-    // Opaque geometry and cutouts are the deferred path's; only what is blended comes here.
-    if !blended(materials[inst.material]) {
-        return;
-    }
-    // The cluster's own sphere, at the eye's depth: a cluster is a small piece of a mesh, so its
-    // depth orders its triangles as well as measuring them one by one would.
-    let centre = inst.world_from_local * vec4f(clusters[v.y].cull_sphere.xyz, 1.0);
-    let clip = view.clip_from_world * centre;
+    let c = clusters[v.y];
+    let mesh = meshes[inst.mesh];
+    // The triangle's own middle, at the eye's depth: a cluster's would give every triangle of it
+    // one depth, and a surface inside another, or a piece that spans a range of depth, would then
+    // blend in the order of those middles instead of the order the eye meets the surfaces in.
+    let middle = (vertex_position(corner(c, lane, 0u), mesh)
+        + vertex_position(corner(c, lane, 1u), mesh)
+        + vertex_position(corner(c, lane, 2u), mesh)) / 3.0;
+    let clip = view.clip_from_world * (inst.world_from_local * vec4f(middle, 1.0));
     // Reverse-Z makes depth `near / distance`, so slicing on it straight would spend 255 of the
     // 256 slices on the first 12.8 m and leave everything past that in one unordered slice. The
     // fourth root is still monotonic -- order is what slicing is for -- but spreads the slices over
@@ -905,25 +958,6 @@ fn gather_slot(slot: u32, lane: u32) {
         &transparent_args[bucket * 4u + 2u],
         3u * TRANSPARENT_CAPACITY * (2u * TRANSPARENT_BUCKETS + bucket),
     );
-}
-
-@compute @workgroup_size(128)
-fn transparent_gather_first(
-    @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
-    @builtin(local_invocation_index) lane: u32,
-) {
-    gather_slot(workgroup_index(wg, groups_count), lane);
-}
-
-// The clusters pass 2 appended after those of pass 1.
-@compute @workgroup_size(128)
-fn transparent_gather_second(
-    @builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) groups_count: vec3u,
-    @builtin(local_invocation_index) lane: u32,
-) {
-    gather_slot(counters.first_clusters + workgroup_index(wg, groups_count), lane);
 }
 "#;
 
@@ -4250,7 +4284,8 @@ const TRAVERSE_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, TRAVERSE];
 const CULL_PARTS: &[&str] = &[PRELUDE, CULL_COMMON, CULL];
 const FINALIZE_PARTS: &[&str] = &[PRELUDE, FINALIZE];
 const EXPAND_PARTS: &[&str] = &[PRELUDE, EXPAND];
-const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT];
+const TRANSPARENT_CLUSTERS_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, TRANSPARENT_CLUSTERS];
+const TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, GEOMETRY, TRANSPARENT];
 const HZB_DEPTH_PARTS: &[&str] = &[HZB_FROM_DEPTH, HZB];
 const HZB_MIP_PARTS: &[&str] = &[HZB_FROM_MIP, HZB];
 const EXPOSURE_MEASURE_PARTS: &[&str] = &[PRELUDE, EXPOSURE_MEASURE];
@@ -4469,9 +4504,10 @@ const DROPPED_TRANSPARENT: u32 = 22u;
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(3) var<storage, read_write> counters: array<atomic<u32>>;
 
-// Whether entry `a` is drawn before entry `b` at the same depth, which every triangle of a cluster
-// is: by instance, then cluster, then the triangle's place in it. None of the three depends on the
-// order anything arrived in, so the order is total and the same every run.
+// Whether entry `a` is drawn before entry `b` at the same depth, which the triangles either side
+// of a mesh's own symmetry are: by instance, then cluster, then the triangle's place in it. None
+// of the three depends on the order anything arrived in, so the order is total and the same every
+// run.
 fn tie_before(a: u32, b: u32) -> bool {
     let of_a = visible[a >> 7u].xy;
     let of_b = visible[b >> 7u].xy;
@@ -4654,6 +4690,9 @@ pub(crate) fn finalize(v: Variant) -> Shader {
 }
 pub(crate) fn expand(v: Variant) -> Shader {
     variant(v, EXPAND_PARTS)
+}
+pub(crate) fn transparent_clusters(v: Variant) -> Shader {
+    variant(v, TRANSPARENT_CLUSTERS_PARTS)
 }
 pub(crate) fn transparent(v: Variant) -> Shader {
     variant(v, TRANSPARENT_PARTS)
@@ -5066,21 +5105,22 @@ mod tests {
     }
 
     #[test]
-    fn the_gather_stage_keeps_one_storage_binding_spare() {
-        // A stage may declare eight storage buffers. This one declares seven, because slicing by a
-        // triangle instead of by its cluster needs the vertices and the indices, and the eight it
-        // would otherwise have left no room. The counts and the draw arguments share a buffer to
-        // win that slot back; deciding transparency in the culling pass, which has two spare
-        // bindings and already holds the clusters and instances, would win the second.
-        let storage = TRANSPARENT
-            .lines()
-            .filter(|l| l.contains("@binding") && l.contains("var<storage"))
-            .count();
-        assert_eq!(
-            storage, 7,
-            "the gather stage declares {storage} storage buffers; seven leaves the one slot a \
-             per-triangle slice still needs"
-        );
+    fn each_gather_stage_declares_no_more_storage_buffers_than_a_stage_may() {
+        // A stage may declare eight storage buffers. Slicing by a triangle's own depth takes the
+        // vertices, the indices and the meshes on top of what telling a blended cluster takes, so
+        // the gather is two stages: the second declares all eight, and another buffer in either
+        // has to come out of the other.
+        for (stage, source) in [("first", TRANSPARENT_CLUSTERS), ("second", TRANSPARENT)] {
+            let storage = source
+                .lines()
+                .filter(|l| l.contains("@binding") && l.contains("var<storage"))
+                .count();
+            assert!(
+                storage <= 8,
+                "the {stage} gather stage declares {storage} storage buffers; a stage may \
+                 declare eight"
+            );
+        }
     }
 
     #[test]
@@ -5089,7 +5129,7 @@ mod tests {
         // numbers. Changing one side alone indexes past the buffer, which does not fail loudly: the
         // forward pass simply draws nothing. So the two are held together here.
         let declared = |name: &str| -> u32 {
-            let line = TRANSPARENT
+            let line = TRANSPARENT_SLICES
                 .lines()
                 .find(|l| l.trim_start().starts_with(&format!("const {name}: u32")))
                 .unwrap_or_else(|| panic!("the shader declares no {name}"));

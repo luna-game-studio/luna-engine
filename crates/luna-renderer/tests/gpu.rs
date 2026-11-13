@@ -4823,6 +4823,83 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
     }
 }
 
+/// A red and a blue see-through ball on the camera's axis, each given as (z, radius), with the
+/// camera at z = 4 and the sun alone lighting them. `None` when the backend has no device here.
+fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Option<App> {
+    let glass = |r: f32, b: f32| Material {
+        base_color: [r, 0.0, b, 0.8],
+        roughness: 1.0,
+        ..Material::default()
+    };
+    let ball = |(z, radius): (f32, f32)| Transform {
+        translation: [0.0, 0.0, z],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [radius; 3],
+    };
+    let mut app = scene_in(
+        new_app(backend, SIZE)?,
+        sphere_mesh(),
+        glass(0.9, 0.0),
+        ball(red),
+        4.0,
+        [0.0, 0.0, -1.0],
+    );
+    let mesh = spawn_mesh(&mut app.registry, &sphere_mesh());
+    let material = app.registry.spawn((glass(0.0, 0.9),));
+    app.registry.spawn((
+        ball(blue),
+        MeshInstance {
+            mesh: Some(mesh),
+            material: Some(material),
+        },
+    ));
+    set_fx(&mut app, |fx| {
+        fx.bloom_intensity = 0.0;
+        fx.sky_ambient = 0.0;
+    });
+    app.update();
+    app.update();
+    Some(app)
+}
+
+#[test]
+fn the_nearer_transparent_surface_blends_over_the_farther_one() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Balls of radius 2 and 1.2 whose centres are a metre apart, so the smaller one sits
+        // mostly inside the larger and pokes out of it by two tenths: towards the camera in one
+        // arrangement, away from it in the other. The last surface on the middle ray is the front
+        // of whichever pokes out towards the camera, and only the depth of each triangle says
+        // which that is: the middles of the balls and of their pieces are all inside the big one.
+        let (Some(mut blue_near), Some(mut blue_far)) = (
+            red_and_blue_glass(backend, (-0.5, 2.0), (0.5, 1.2)),
+            red_and_blue_glass(backend, (0.5, 2.0), (-0.5, 1.2)),
+        ) else {
+            continue;
+        };
+        // With occlusion culling and without: the gather walks the clusters of two cull passes in
+        // the one frame and of one in the other.
+        for occlusion in [true, false] {
+            for app in [&mut blue_near, &mut blue_far] {
+                set(app, |s| s.occlusion = occlusion);
+                app.update();
+                app.update();
+            }
+            let near = center(&frame(&mut blue_near));
+            let far = center(&frame(&mut blue_far));
+            println!("{backend:?}, occlusion {occlusion}: blue near {near:?}, blue far {far:?}");
+            assert!(
+                i32::from(near[2]) > i32::from(far[2]) + 12 && near[2] > near[0],
+                "{backend:?}: blue dominates when it is in front, {near:?} against {far:?}"
+            );
+            assert!(
+                i32::from(far[0]) > i32::from(near[0]) + 12 && far[0] > far[2],
+                "{backend:?}: red dominates when blue is behind, {far:?} against {near:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn surfaces_in_different_slices_blend_back_to_front() {
     let _gpu = one_at_a_time();
@@ -8840,7 +8917,8 @@ fn far_transparency_blends_in_the_right_order() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            // The same mesh again, a metre nearer, with its own see-through material.
+            // The same mesh again with its own see-through material, nearer and clear of the red
+            // one: a ball that reached into it would put its back behind the red one's front.
             let blue = app.registry.spawn((Material {
                 base_color: [0.0, 0.0, 1.0, 0.5],
                 roughness: 0.9,
@@ -8848,7 +8926,7 @@ fn far_transparency_blends_in_the_right_order() {
             },));
             let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
             app.registry.spawn((
-                Transform::from_translation([0.0, 0.0, -23.0]),
+                Transform::from_translation([0.0, 0.0, -21.5]),
                 MeshInstance {
                     mesh,
                     material: Some(blue),
@@ -8886,9 +8964,10 @@ fn far_transparency_blends_in_the_right_order() {
 fn transparency_in_one_slice_still_blends_in_order() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // Two see-through balls a centimetre apart, twenty metres out: the slice covers about 1.4 m
-        // there, so both land in the same one and only the per-slice sort can order them. Four
-        // renders: the answer must be right and the same every time.
+        // Two see-through balls twenty metres out, the front of the red one a centimetre behind
+        // the back of the blue one: the slice covers about 1.4 m there, so the two surfaces land
+        // in the same one and only the per-slice sort can order them. Four renders: the answer
+        // must be right and the same every time.
         let mut frames = vec![];
         for _ in 0..4 {
             let app = new_app(backend, SIZE).unwrap();
@@ -8911,7 +8990,7 @@ fn transparency_in_one_slice_still_blends_in_order() {
             },));
             let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
             app.registry.spawn((
-                Transform::from_translation([0.0, 0.0, -23.99]),
+                Transform::from_translation([0.0, 0.0, -21.99]),
                 MeshInstance {
                     mesh,
                     material: Some(blue),

@@ -426,7 +426,7 @@ impl ViewState {
         Ok(ViewState {
             view: GpuBuffer::new(device, size_of::<ViewGpu>() as u64, BufferUsage::UNIFORM)?,
             counters: GpuBuffer::new(device, 128, storage)?,
-            args: GpuBuffer::new(device, 128, storage | BufferUsage::INDIRECT)?,
+            args: GpuBuffer::new(device, 144, storage | BufferUsage::INDIRECT)?,
             hzb: None,
             light_counts: GpuBuffer::new(device, u64::from(LIGHT_CLUSTERS) * 4, storage)?,
             light_indices: GpuBuffer::new(
@@ -1254,8 +1254,10 @@ struct Pipelines {
     finalize_second: Compute,
     expand_first: Compute,
     expand_second: Compute,
-    transparent_first: Compute,
-    transparent_second: Compute,
+    /// Tells the gather which visible clusters are blended.
+    transparent_clusters: Compute,
+    /// Puts the triangles of those clusters into depth slices.
+    transparent_gather: Compute,
     hzb_from_depth: Compute,
     sky_prefilter: Compute,
     hzb_from_mip: Compute,
@@ -1661,20 +1663,21 @@ impl Pipelines {
                 "expand_second",
                 &[UNIFORM, READ, READ, WRITE],
             )?,
-            // The view, then the four lists it reads, then the three it writes.
-            transparent_first: compute(
+            // The view, then the four lists it reads, then the one it writes.
+            transparent_clusters: compute(
                 device,
                 v,
-                shaders::transparent,
-                "transparent_gather_first",
-                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE],
+                shaders::transparent_clusters,
+                "transparent_clusters",
+                &[UNIFORM, READ, READ, READ, READ, WRITE],
             )?,
-            transparent_second: compute(
+            // The view, then the six lists it reads, then the two it writes.
+            transparent_gather: compute(
                 device,
                 v,
                 shaders::transparent,
-                "transparent_gather_second",
-                &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE],
+                "transparent_gather",
+                &[UNIFORM, READ, READ, READ, READ, READ, READ, WRITE, WRITE],
             )?,
             hzb_from_depth: compute(
                 device,
@@ -5078,9 +5081,11 @@ impl Gpu {
             "transparent",
             // Three times the entries: the second region holds each entry's depth, so a slice can
             // be put in order without a binding the gather's stage does not have, and the third
-            // the entries in order, which is the one the forward pass draws from.
+            // the entries in order, which is the one the forward pass draws from. After them, a
+            // word per visible cluster, which says whether the cluster is blended.
             BufferDesc {
-                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY),
+                size: 12 * buckets * u64::from(TRANSPARENT_CAPACITY)
+                    + 4 * u64::from(self.max_clusters),
                 usage: BufferUsage::STORAGE,
             },
         );
@@ -5880,45 +5885,57 @@ impl Gpu {
         let any_transparent = self.materials.iter().any(|m| m.base_color[3] < 1.0);
         if any_transparent {
             // Gather the transparent triangles into their depth slices, once both culling passes
-            // have filled `visible`.
-            let gather =
-                |g: &mut RenderGraph<'static>, name: &'static str, pipeline: Compute, offset| {
-                    g.add_pass(name, PassKind::Compute)
-                        .buffer(args, Access::IndirectArgs)
-                        .buffer(view, Access::Uniform(CS))
-                        .buffer(counters, Access::StorageRead(CS))
-                        .buffer(visible, Access::StorageRead(CS))
-                        .buffer(clusters, Access::StorageRead(CS))
-                        .buffer(instances, Access::StorageRead(CS))
-                        .buffer(materials, Access::StorageRead(CS))
-                        .buffer(transparent, Access::StorageWrite(CS))
-                        .buffer(transparent_args, Access::StorageWrite(CS))
-                        .record({
-                            let binder = binder.clone();
-                            move |ctx| {
-                                let ids = [
-                                    view,
-                                    counters,
-                                    visible,
-                                    clusters,
-                                    instances,
-                                    materials,
-                                    transparent,
-                                    transparent_args,
-                                ];
-                                let res = buffers(ctx, &ids);
-                                let buffer = ctx.buffer(args);
-                                ctx.push(Command::SetComputePipeline(pipeline.1));
-                                binder.bind(ctx, pipeline.0, &res)?;
-                                ctx.push(Command::DispatchIndirect { buffer, offset });
-                                Ok(())
-                            }
-                        });
-                };
-            gather(g, "transparent_gather", p.transparent_first, 16);
-            if f.occlusion {
-                gather(g, "transparent_gather_2", p.transparent_second, 48);
-            }
+            // have filled `visible`. Two stages over one dispatch, a workgroup per visible
+            // cluster: the first tells which clusters are blended, the second slices their
+            // triangles, each by its own depth. `reads` are the buffers a stage only reads and
+            // `writes` the rest, in the order its shader declares them after the view.
+            let stage = |g: &mut RenderGraph<'static>,
+                         name: &'static str,
+                         pipeline: Compute,
+                         reads: &[BufferId],
+                         writes: &[BufferId]| {
+                let mut pass = g
+                    .add_pass(name, PassKind::Compute)
+                    .buffer(args, Access::IndirectArgs)
+                    .buffer(view, Access::Uniform(CS));
+                for &read in reads {
+                    pass = pass.buffer(read, Access::StorageRead(CS));
+                }
+                for &write in writes {
+                    pass = pass.buffer(write, Access::StorageWrite(CS));
+                }
+                let ids = [&[view][..], reads, writes].concat();
+                // Pass 1's dispatch covers every cluster when no second cull pass adds any.
+                let offset = if f.occlusion { 128 } else { 16 };
+                pass.record({
+                    let binder = binder.clone();
+                    move |ctx| {
+                        let res = buffers(ctx, &ids);
+                        let buffer = ctx.buffer(args);
+                        ctx.push(Command::SetComputePipeline(pipeline.1));
+                        binder.bind(ctx, pipeline.0, &res)?;
+                        ctx.push(Command::DispatchIndirect { buffer, offset });
+                        Ok(())
+                    }
+                });
+            };
+            let blended = [counters, visible, instances, materials];
+            stage(
+                g,
+                "transparent_clusters",
+                p.transparent_clusters,
+                &blended,
+                &[transparent],
+            );
+            let geometry = [visible, clusters, vertices, triangles, instances, meshes];
+            let sliced = [transparent, transparent_args];
+            stage(
+                g,
+                "transparent_gather",
+                p.transparent_gather,
+                &geometry,
+                &sliced,
+            );
             // The slices hold their entries in the order the atomics landed, so put each one in
             // depth order before anything blends it: one workgroup per slice. Equal depths are
             // ordered by what `visible` says each entry is, and the counters take what a full
