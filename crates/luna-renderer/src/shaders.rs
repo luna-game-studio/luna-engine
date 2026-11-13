@@ -2475,12 +2475,14 @@ fn ssr(@builtin(global_invocation_id) gid: vec3u) {
     if !found {
         // Nothing on screen along the ray: what a reflection sees there is the sky, which is a
         // function of direction, so it needs no capture. This is the fallback Flax and Unreal take
-        // from a captured environment; an analytic sky is exact and costs no memory.
-        // Where nothing is on screen a reflection sees the sky, and a rough surface sees it blurred:
-        // the mip its roughness stands for, so a mirror keeps the sun and a satin finish only the
-        // glow around it.
+        // from a captured environment. A mirror sees the sky itself, which is exact where the
+        // prefiltered copy is a few dozen texels a face, and a rough surface sees it blurred: the
+        // mip its roughness stands for, so a satin finish keeps only the glow around the sun.
         let lod = u32(round(rough * f32(SKY_MIPS - 1u)));
-        var env = sky_radiance(ray, lod);
+        var env = sky_colour(ray);
+        if lod > 0u {
+            env = sky_radiance(ray, lod);
+        }
         // A probe the surface stands in has measured what is around it, which the sky cannot know:
         // take it, mixed by how much of it there is. The rule here is the one `probe_environment`
         // in `views.rs` carries, and that one is the version the tests measure.

@@ -5509,6 +5509,116 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
 }
 
 #[test]
+fn a_mirror_shows_the_sky_as_the_sky_is() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sky under an overhead sun depends only on how high a direction points, and a mirror
+        // wall facing the camera reflects each view ray to one just as high. So the wall shows, at
+        // every pixel, the sky that pixel shows without the wall, at the share a mirror reflects
+        // head on. The tonemap is off so the two can be compared in linear light.
+        let shoot = |wall: bool| -> Option<Image> {
+            let mut app = new_app(backend, SIZE)?;
+            if wall {
+                let material = app.registry.spawn((Material {
+                    base_color: [0.0, 0.0, 0.0, 1.0],
+                    metallic: 1.0,
+                    roughness: 0.0,
+                    ..Material::default()
+                },));
+                let vertex = |x: f32, y: f32| DynamicVertex {
+                    position: [x * 8.0, y * 8.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                };
+                let vertices = [
+                    vertex(-1.0, -1.0),
+                    vertex(1.0, -1.0),
+                    vertex(-1.0, 1.0),
+                    vertex(1.0, 1.0),
+                ];
+                let e = app.registry.spawn((DynamicMesh {
+                    material: Some(material),
+                },));
+                set_dynamic_mesh(&mut app.registry, e, &vertices, &[0, 1, 2, 1, 3, 2]);
+            }
+            app.registry.spawn((
+                Transform::from_translation([0.0, 0.0, 3.0]),
+                Camera {
+                    fov_y: FOV,
+                    near: NEAR,
+                    active: 1,
+                    target: None,
+                },
+            ));
+            app.registry.spawn((DirectionalLight {
+                direction: [0.0, -1.0, 0.0],
+                color: [1.0; 3],
+                illuminance: 3.0,
+            },));
+            set(&mut app, |s| s.atmosphere = true);
+            set_fx(&mut app, |fx| {
+                fx.reflections = 1.0;
+                // Shorter than the way to the camera, so no sample of the march lands behind it.
+                fx.reflection_distance = 2.0;
+                fx.tonemap = 2;
+                fx.bloom_intensity = 0.0;
+                fx.shadow_strength = 0.0;
+            });
+            app.update();
+            app.update();
+            Some(frame(&mut app))
+        };
+        let (Some(sky), Some(mirror)) = (shoot(false), shoot(true)) else {
+            continue;
+        };
+        // A metal mirror seen head on reflects this share of what reaches it.
+        const HEAD_ON: f32 = 0.8;
+        let linear = |c: u8| {
+            let v = c as f32 / 255.0;
+            match v <= 0.04045 {
+                true => v / 12.92,
+                false => ((v + 0.055) / 1.055).powf(2.4),
+            }
+        };
+        let encoded = |v: f32| match v <= 0.0031308 {
+            true => v * 12.92 * 255.0,
+            false => (1.055 * v.powf(1.0 / 2.4) - 0.055) * 255.0,
+        };
+        // The rows around the horizon, where the sky changes fastest from one row to the next, and
+        // the columns near the middle, where the mirror is seen close to head on.
+        let (mut total, mut worst, mut n, mut steepest) = (0.0f32, 0.0f32, 0, 0u8);
+        for y in SIZE / 2 - 16..SIZE / 2 {
+            for x in SIZE / 2 - 12..SIZE / 2 + 12 {
+                let (direct, below) = (sky.pixel(x, y), sky.pixel(x, y + 1));
+                let reflected = mirror.pixel(x, y);
+                // Red and green: the blue of a horizon under this sun is past what the image holds.
+                for c in 0..2 {
+                    steepest = steepest.max(direct[c].abs_diff(below[c]));
+                    let off = (encoded(linear(direct[c]) * HEAD_ON) - reflected[c] as f32).abs();
+                    total += off;
+                    worst = worst.max(off);
+                    n += 1;
+                }
+            }
+        }
+        let mean = total / n as f32;
+        println!(
+            "{backend:?}: the mirror is off the sky by {mean:.2} on average and {worst:.1} at most, where the sky steps by up to {steepest} a row"
+        );
+        assert!(
+            steepest >= 3,
+            "{backend:?}: the sky has to change from row to row to say anything, {steepest}"
+        );
+        // The mean and not the worst pixel: a mirror's lobe is narrow but it is not a line, so the
+        // odd sample leaves the mirror direction by a fraction of a row. A sky looked up in a small
+        // prefiltered copy is off at every pixel, by 1.86 on average here and 7.2 at most.
+        assert!(
+            mean <= 0.8,
+            "{backend:?}: the mirror shows something other than the sky, off by {mean:.2} on average"
+        );
+    }
+}
+
+#[test]
 fn indirect_light_follows_the_prefiltered_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
