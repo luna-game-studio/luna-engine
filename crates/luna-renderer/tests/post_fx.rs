@@ -178,6 +178,45 @@ fn a_scaled_volume_scales_its_box_and_its_blend_radius() {
     );
 }
 
+/// A unit box volume blending 4 m out, scaled by `scale` along its own axes.
+fn stretched_volume(registry: &mut Registry, scale: [f32; 3]) {
+    let pose = Affine3A::from_scale_rotation_translation(
+        Vec3::from_array(scale),
+        Default::default(),
+        Vec3::ZERO,
+    );
+    registry.spawn((
+        GlobalTransform::from_affine(pose),
+        box_volume(1.0, 0, 4.0, 1.0, true),
+        saturation(0.0),
+    ));
+}
+
+#[test]
+fn the_blend_radius_of_a_stretched_volume_is_in_meters_along_every_axis() {
+    let mut registry = Registry::new();
+    // Four times as long as it is wide: a box to x = 4 and to y = 1, blending 4 m further out.
+    stretched_volume(&mut registry, [4.0, 1.0, 1.0]);
+    let along = post_fx_at(&mut registry, [6.0, 0.0, 0.0]).0.saturation;
+    assert!((along - 0.5).abs() < 1e-5, "2 m past the long end: {along}");
+    let across = post_fx_at(&mut registry, [0.0, 3.0, 0.0]).0.saturation;
+    assert!(
+        (across - 0.5).abs() < 1e-5,
+        "2 m past the short side: {across}"
+    );
+}
+
+#[test]
+fn a_volume_scaled_to_nothing_applies_nowhere() {
+    let mut registry = Registry::new();
+    stretched_volume(&mut registry, [1.0, 0.0, 1.0]);
+    for eye in [[0.0; 3], [0.5, 0.0, 0.5], [30.0, 0.0, 0.0]] {
+        let (resolved, blended) = post_fx_at(&mut registry, eye);
+        assert_eq!(resolved.saturation, 1.0, "at {eye:?}");
+        assert_eq!(blended, 0, "at {eye:?}");
+    }
+}
+
 #[test]
 fn the_blend_weight_scales_what_a_volume_does() {
     let mut registry = Registry::new();

@@ -371,8 +371,8 @@ struct Entry {
     world_to_box: Affine3A,
     /// World size of the box; breaks a tie in priority, larger first.
     size: f32,
-    /// Smallest of the box's world axis lengths, which turns a distance inside it into meters.
-    min_scale: f32,
+    /// The box's world axis lengths, which turn a distance along its axes into meters.
+    scale: Vec3,
 }
 
 impl Entry {
@@ -384,7 +384,6 @@ impl Entry {
     ) -> Entry {
         let (scale, _, _) = pose.to_scale_rotation_translation();
         let scale = scale.abs();
-        let min_scale = scale.min_element().max(1e-6);
         let half = Vec3::from_array(volume.half_extents).abs();
         Entry {
             entity,
@@ -392,7 +391,7 @@ impl Entry {
             settings,
             world_to_box: pose.affine().inverse(),
             size: 8.0 * (half * scale).element_product(),
-            min_scale,
+            scale,
         }
     }
 
@@ -405,10 +404,14 @@ impl Entry {
         if !self.volume.bounded {
             return Some(weight);
         }
+        // A box flattened to nothing holds no eye, and its pose has no inverse to ask.
+        if self.scale.min_element() <= 0.0 {
+            return None;
+        }
         let local = self.world_to_box.transform_point3(eye);
         let half = Vec3::from_array(self.volume.half_extents).abs();
         let outside = (local.abs() - half).max(Vec3::ZERO);
-        let distance = outside.length() * self.min_scale;
+        let distance = (outside * self.scale).length();
         let radius = self.volume.blend_radius.max(0.0);
         let fade = if distance <= 0.0 {
             1.0
