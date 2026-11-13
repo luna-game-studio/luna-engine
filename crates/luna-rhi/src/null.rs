@@ -104,6 +104,7 @@ impl Backend for NullBackend {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<TextureHandle> {
+        validate::check_texture(&self.caps, desc)?;
         Ok(TextureHandle(self.textures.insert(*desc)))
     }
 

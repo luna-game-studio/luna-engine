@@ -820,6 +820,7 @@ impl Backend for WgpuBackend {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<TextureHandle> {
+        validate::check_texture(&self.caps, desc)?;
         let t = self.scoped(|s| {
             s.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
