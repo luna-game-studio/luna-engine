@@ -106,3 +106,5 @@ the choice of a cascade by distance from the eye and one entry point per cascade
 
 Supersedes, in ADR 0029: the shadow fields of the post-process block, and with them the claim that
 its override mask is full.
+
+Superseded in part by ADR 0038: spots that cast hold tiles of one shadow atlas, eight at once, ranked by how large their reach looks from the nearest view; no single shadowing spot is chosen. The fourth lane of the record's shadow vector carries the light's tile.

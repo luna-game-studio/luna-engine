@@ -68,3 +68,5 @@ the draws.
 Supersedes ADR 0030's casters: the cascades draw the sun's own list, not the camera's. The fit to
 the camera's view, the slope-scaled bias and drawing both faces stand, as ADR 0033 and ADR 0036
 amended them.
+
+Superseded in part by ADR 0038: a spot's casters are culled from the spot's own view, by the same chain with the light's view block, into a tile of the shadow atlas; the spot no longer draws the camera's list.

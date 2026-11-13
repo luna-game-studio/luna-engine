@@ -401,7 +401,11 @@ _Avoid_: Reflection fallback (it is not what a missed ray falls back to; it is t
 
 **Directional Shadow Map**:
 The depth what can shadow a view casts from the sun, drawn once per cascade and tested in the lighting pass, so a surface the light cannot reach is lit only by the rest of the frame. Its casters are culled from the sun's own view, once a frame for each camera view and only in a frame that redraws the maps, so a caster outside the frame, facing away from the eye or hidden behind another surface casts too; the maps are kept while nothing they were drawn from changes, a camera moving inside a texel of the nearest cascade included. Its settings are the sun's own fields: the shadow fades out over the last `shadow_fade` of `shadow_distance` and ends there, and there is none while `cast_shadows` is off or `shadow_strength` is 0. The debug overlay keeps its own map for its own casters.
-_Avoid_: Shadow atlas (the maps are one per cascade, not one shared)
+_Avoid_: Shadow atlas (the cascade maps are each view's own, one per cascade; the Shadow Atlas is the local lights')
+
+**Shadow Atlas**:
+One depth texture the renderer owns and every view reads, cut into tiles of equal size, each holding the shadow of one local light: a spot takes one, and a point light's six faces will take a block of three by two. A spot that casts and that a view sees holds a tile while it ranks among the budget's lights by how large its reach looks from the nearest view, and keeps the same tile, so what is drawn there is kept between frames and drawn again only when its light or the geometry changed. The casters left out are counted.
+_Avoid_: Shadow pool, spot shadow map (there is no map per light; a light holds a tile)
 
 **Cascade**:
 One of the slices of the sun's `shadow_distance` the directional shadow map is drawn for, four by default (`RenderSettings::shadow_cascades`), each ending at half of where the next one ends, so four end at an eighth, a quarter, a half and all of it, each with its own transform so the near ones get the resolution the far ones cannot. A cascade's map is fitted to a sphere around its slice of the view and moves a whole texel at a time, so its texels lie still on the world while the camera moves and turns. A surface takes the first cascade that reaches it and fades into the next over `shadow_blend` of that cascade's own range, so the boundary between two cascades is a fade and not a line.

@@ -50,3 +50,5 @@ Amended 2026-11-12.
 - One spot light casts a shadow from the same visible list, into a map of its own. Point lights cast none.
 
 Amended 2026-11-13: the shadow passes draw the cutout range through a second pipeline that reads the material and drops what is under its cutoff, so a cutout casts the shadow of what is drawn of it. The opaque range keeps the pipeline with no fragment stage.
+
+Superseded by ADR 0038 for the spot: a spot draws a list culled from its own view, into a tile of the local lights' shadow atlas.

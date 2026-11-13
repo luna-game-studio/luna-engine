@@ -84,7 +84,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade and spot shadow passes; `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `depth_copy`, `behind_copy` and `forward`; the strands; `dof`; `motion_blur`; `taa`; the bloom chain; `exposure_measure`; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
 
 ### Debug views
 
@@ -124,7 +124,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`, `exposure_ev`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -154,7 +154,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 - **Textures and materials as entities (R11-24).** `Texture` entities with valid texels get a texture index (freed indices are reused) in the first frame that draws a material naming them; on the bindless path each is its own mipmapped texture at that index of the material array (`Bindless::set_material_texture`; a freed index keeps its texture until reused, and reusing waits for the device to go idle first, since frames in flight may still sample it), on the portable path each is a layer of one array texture: an upload into a layer the array has writes that layer alone, an index past its last layer builds the array again larger, and it is built again smaller, the indices compacted and the material rows written again, once half its layers have stayed free for the resource policy's idle time (`docs/design/resources.md` §4). Materials follow the logs of `Material` and the `slots` blob, each entity in a range of its own since R11-33 ("Extraction by change"). An instance's material index is its entity's place there; when those places move, every instance is resolved again. `render.stats` reports `materials` and `textures`. A texture is kept on the GPU while frames draw it: an instance inside the frustum of a view of the frame, hidden or not, has a material that names it. Once none does, it is freed after the resource policy's idle time, or sooner under its VRAM budget (the one drawn longest ago first), though its material is alive, and its material rows name no texture, so its surfaces show the material's own factors. The frame that draws it again uploads it again from its blob, 16 MiB of returning textures a frame (`docs/design/resources.md` §4).
 - **Instances (GPU-driven).** The instance buffer is persistent: one slot per visible entity with `GlobalTransform` + `MeshInstance` (`src/instances.rs`), `Instance { world_from_local, normal_from_local, prev_world_from_local, material, max_scale, mesh }`. Each frame the CPU reads the luna-ecs change logs of `GlobalTransform`, `RenderTransform`, `InheritedVisibility` and `MeshInstance` (`Registry::track_changes` / `read_changes`: entities whose component was inserted, written, removed or despawned since the last read), looks only those entities up and writes only their slots, merged into contiguous ranges (the whole buffer when it grows); an entity that lost its pose or `MeshInstance`, or became hidden, frees its slot, written as `mesh = u32::MAX`. CPU work per frame follows the changed instances, not all of them: `render.stats` reports `scanned_instances` (tested: 0 for an unchanged frame and 2 after one move and one despawn, with 10 or 2000 instances). The first frame, a change of the material count, and a log that dropped entries before they were read (it keeps at least four per live entity) fall back to looking at every instance once. A changed instance gets `prev_world_from_local` = its last uploaded transform and is written once more the next frame with prev = current. A change of the material count re-sends every instance (material indices are clamped on the CPU). The CPU neither culls instances nor iterates clusters: node and cluster queue capacities come from per-mesh instance counts. `render.stats` reports `uploaded_instances` and `commands` (the frame's recorded command count, independent of the instance count).
 - **Per-frame lists.** `visible_clusters` entries are `vec4<u32>` `(instance, global cluster, first triangle slot, kept triangle count)` instead of `vec2`, so expand needs no second counter. Triangle slots are reserved with one `atomicAdd`; a reservation past the budget fails, and every later one too, so kept triangles stay contiguous. Cluster overflow and triangle overflow are counted separately.
-- **A cluster's path is settled when it is culled.** Which path a surface takes — deferred, cutout or blended — is a fact about its instance's material, so `cluster_cull` reads the material row of every cluster that passed its tests (`draw` in the `CULL` part; the materials are the stage's seventh storage buffer of the eight a stage may declare, counted by a unit test) and routes it. An **opaque** cluster takes a slot of `visible_clusters` from 0 up and a range at the front of `visible_triangles`. A **cutout** (a row with a cutoff) takes a slot the same way and a range from the end of `visible_triangles` down. The two ranges share `max_visible_triangles`: one counter is the gate — a reservation past the budget fails and so does every later one — and each range has a counter of its own for the place, so each is contiguous from its own end and the two never meet. A **blended** cluster (alpha below 1 and no cutoff: `blended` in the shader prelude, which the cull alone calls) takes no slot among those and reserves no triangle: it is written after the `max_visible_clusters` slots, in room for 262 144 more entries, and that tail is the list the transparent gather reads. That is as many clusters as a view blends triangles, and a cluster holds at least one, so the list is never what runs out first; a view with more blended clusters in sight drops the rest and counts them as dropped clusters. So a blended triangle is in neither the visibility buffer nor any shadow pass, which draw the two ranges. `raster` has a pipeline for each range over one set of bindings: `raster_vs` / `raster_fs` for the opaque range, whose fragment stage returns the id and reads nothing — no `discard`, so the depth test runs before it — and `cutout_vs` / `cutout_fs` for the cutouts, which carries the texture coordinate, reads the material and discards below the cutoff. `finalize_args` writes a draw record for each range of each cull pass (the cutouts' at bytes 144 and 160 of the args buffer, their counts at 120 and 124) and the gather's dispatch (byte 128), a grid of at least one workgroup per listed cluster. `render.stats` reports `blended_clusters`; `visible_clusters` includes them, and `visible_triangles` is the two ranges, which is what the visibility and spot shadow passes draw. The sun's cull chain routes the same way into lists of its own, which the cascades draw, except that its view block lists no blended cluster (`extra.z`), so its lists have no room for them ("Directional shadows"). Dynamic meshes and strands have passes of their own and are not routed.
+- **A cluster's path is settled when it is culled.** Which path a surface takes — deferred, cutout or blended — is a fact about its instance's material, so `cluster_cull` reads the material row of every cluster that passed its tests (`draw` in the `CULL` part; the materials are the stage's seventh storage buffer of the eight a stage may declare, counted by a unit test) and routes it. An **opaque** cluster takes a slot of `visible_clusters` from 0 up and a range at the front of `visible_triangles`. A **cutout** (a row with a cutoff) takes a slot the same way and a range from the end of `visible_triangles` down. The two ranges share `max_visible_triangles`: one counter is the gate — a reservation past the budget fails and so does every later one — and each range has a counter of its own for the place, so each is contiguous from its own end and the two never meet. A **blended** cluster (alpha below 1 and no cutoff: `blended` in the shader prelude, which the cull alone calls) takes no slot among those and reserves no triangle: it is written after the `max_visible_clusters` slots, in room for 262 144 more entries, and that tail is the list the transparent gather reads. That is as many clusters as a view blends triangles, and a cluster holds at least one, so the list is never what runs out first; a view with more blended clusters in sight drops the rest and counts them as dropped clusters. So a blended triangle is in neither the visibility buffer nor any shadow pass, which draw the two ranges. `raster` has a pipeline for each range over one set of bindings: `raster_vs` / `raster_fs` for the opaque range, whose fragment stage returns the id and reads nothing — no `discard`, so the depth test runs before it — and `cutout_vs` / `cutout_fs` for the cutouts, which carries the texture coordinate, reads the material and discards below the cutoff. `finalize_args` writes a draw record for each range of each cull pass (the cutouts' at bytes 144 and 160 of the args buffer, their counts at 120 and 124) and the gather's dispatch (byte 128), a grid of at least one workgroup per listed cluster. `render.stats` reports `blended_clusters`; `visible_clusters` includes them, and `visible_triangles` is the two ranges, which is what the visibility pass draws. The sun's cull chain routes the same way into lists of its own, which the cascades draw, and so does each shadow atlas tile's chain, except that its view block lists no blended cluster (`extra.z`), so its lists have no room for them ("Directional shadows"). Dynamic meshes and strands have passes of their own and are not routed.
 - **Back-face culling.** On by default; `RenderSettings::backface_culling` and `render.backface_culling.set { enabled }` switch it. `cluster_cull` drops a cluster in the LOD cut and the frustum whose normal cone (`VgCluster::cone`) faces away from the eye, before the occlusion test, and counts it in `backfacing_clusters`. The test runs in mesh space with the eye moved there by the inverse instance transform (`transpose(normal_from_local)`): facing is invariant under any invertible affine map, so rotated, non-uniformly scaled and mirrored instances need no special case. The raster pipeline culls back faces (`CullMode::Back`, front faces counter-clockwise); for an instance whose transform has a negative determinant the vertex shader swaps corners 1 and 2, which restores the winding. Closed opaque meshes draw the same image either way, and a closed see-through one is one layer with it and two without ("Transparency") (tested: three spheres, one mirrored and squashed, 512 px at 0.25 px: 111 instead of 159 clusters and 12 994 instead of 18 772 triangles, 0 pixels differ, on every backend).
 - **Material slots.** A cluster's `material` slot picks among its instance's materials: slot `s` of an instance whose material is at index `m` draws index `m + s`, or `m` when that index does not exist (the view uniform carries the material count). Slot `s` is the `s`-th entity of the material's `slots` blob; a slot past that list draws whichever material the renderer placed next.
 - **Passes.** `upload` is host `write_buffer` before the graph is built (not a pass). `clear` is a transfer `ClearBuffer` of the 32 counter words. `instance_cull` (one thread per instance slot; a direct dispatch sized from the slot count, the only CPU-sized dispatch) tests each instance's mesh bounds against the frustum and seeds the node queue with its `level_count` BVH roots. Then the BVH traversal (below) and `cluster_cull` (indirect). A one-thread `finalize_args` pass after the cull writes `draw_args` (offset 0) and the expand dispatch (offset 16, a 2D grid when there are more than 65535 visible clusters) into one 112-byte args buffer. Then `expand`, `raster` (`CullMode::Back`, or `None` with back-face culling off; `DrawIndirectCount` with the GPU-written count at byte 112 / 116 of the args buffer, 176 bytes with the cutouts' draw records and the gather's dispatch, where `draw_indirect_count` exists), `material_resolve` (ray/triangle barycentrics for normals and UVs, analytic UV derivatives from the neighbouring pixels' rays, material textures sampled with `textureSampleGrad`), `lighting`, `tonemap`. With `Target::Window` a `present` pass copies the offscreen output to the surface (manual sRGB encode when the surface format is not sRGB).
@@ -443,7 +443,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   directional, 1 point, 2 spot); the colour times the illuminance or intensity with the range in
   `w`; a spot's direction with the cosine of its outer angle; and the light's shadow, its strength
   (0 for a light that casts none) and its extra bias, with the cosine of a spot's inner angle in
-  the third lane, which the first three vectors have no room for. A directional light has no cone,
+  the third lane, which the first three vectors have no room for, and in the fourth one more than
+  the shadow atlas tile the light holds, 0 for none ("Local light shadows"). A directional light has no cone,
   and the CPU keeps the range of its shadow in those lanes: `shadow_distance`, `shadow_fade` and
   `shadow_blend`. No shader reads them there; they reach the frame through the view block.
 - **Both aimed lights shine down their entity's −Z.** A directional light travels, and a spot's
@@ -459,7 +460,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   none leaves the frame without cascades: no dimmer directional light casts in its place, so
   turning a shadow off never moves the sun in the sky. A hidden directional light is not in the
   list. The choice is made again when a directional light appears, goes or changes, never when
-  another kind of light does. The shadowing spot is the brightest of the spots that cast.
+  another kind of light does. Spots that cast hold tiles of the shadow atlas ("Local light
+  shadows").
 - **Spot lights.** A spot is a point light times a cone. The light is whole inside `inner_angle`
   and nothing outside `outer_angle`, and between the two it is a smoothstep of the cosine, so an
   `inner_angle` of 0 falls off across the whole cone, which is what a glTF spot that names no
@@ -479,7 +481,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 - **The loops.** Every light loop walks the lights of its surface's cluster, found by one WGSL
   function, `light_run`, from the world position: the lighting pass shades each with `shade` (GGX
   specular plus Lambert), the forward pass the same, the sun with its shadow, and the strands with
-  Kajiya-Kay. In all three a local light whose radiance is zero at the surface is skipped before
+  Kajiya-Kay; the lighting and forward passes shade a spot that holds a tile under its shadow. In
+  all three a local light whose radiance is zero at the surface is skipped before
   the BRDF runs.
 - **The light grid.** Each view keeps a grid of light clusters: 16 × 16 tiles of
   the screen, each cut into 8 depth slices spanning twelve octaves of view depth from one meter,
@@ -518,7 +521,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   see-through surface or a strand covers the pixel, the nearest one's own (an unlit see-through
   surface walks none and shows what is behind it). It is the measure the grid is judged by, where
   `light_entries` only says what was built.
-- **Not here.** Point lights cast no shadow; one spot light does ("Directional shadows"). A second directional
+- **Not here.** Point lights cast no shadow; eight spots do ("Local light shadows"). A second directional
   light is shaded but not shadowed. Strands take no shadow, the sun's included. A hidden light of
   any kind is not in the list, which needs the entity to have a `Transform`: visibility is
   inherited through the scene's poses.
@@ -990,29 +993,18 @@ probe from the scene.
   and not the map's edge that ends the shadows. A scene shadow takes precedence over the overlay's own map; the
   overlay keeps its map only for frames that ask for both, in which case its casters' shadows are
   not drawn.
-- **The spot light's shadow.** One spot casts a shadow in a frame: the brightest spot that casts
-  one, of two as bright the one with the lower entity id, with its own `shadow_strength` and
-  `shadow_bias`, so a sun and a spot can differ in both in one frame; it needs no sun. `spot_shadow` (and `spot_shadow_2` with
-  occlusion culling) draws the frame's visible triangle list into a transient 1024² map through a
-  perspective whose field of view is the cone, never wider than 160°, and whose far plane is the
-  light's range (`shadow_spot_vs`). A texel's width grows with the tangent of half that view, so a
-  cone wider than 160° casts its shadows inside those 160° and none in the rim outside them. The
-  automatic bias is the cascades', with the texel taken where the receiver stands: the map's
-  texel is as wide as the cone is at that distance, a twentieth as wide two meters from a light
-  whose range is forty. The map stores the distance from the light over its range, which is linear
-  where a perspective depth is not, so the lookup compares one number: it projects the receiver
-  through the same perspective, divides as the rasteriser did, and applies the cascades' 4 x 4
-  filter. Only the light the map was drawn for is darkened by it (`spot_shadow_light` in the view
-  uniform names it, and `spot_shadow` carries that light's strength and bias); every other light arrives whole. The map is drawn every frame, from the camera's visible triangle list, so a spot's caster the camera cannot see casts nothing (#347 gives each local light's tile a cull chain of its own).
-- **Not here.** Dynamic meshes and strands are in no cluster list, so they cast nothing (#366),
-  and the spot's casters are the camera's list. **A blended surface
+- **Spots.** A spot that casts draws into a tile of the shadow atlas the renderer owns, with
+  its own `shadow_strength` and `shadow_bias`, so a sun and a spot can differ in both in one frame;
+  it needs no sun ("Local light shadows").
+- **Not here.** Dynamic meshes and strands are in no cluster list, so they cast nothing (#366).
+  **A blended surface
   casts no shadow**, however much or little it lets through: the cull reserves no triangle for
   a blended cluster, so it is in no shadow pass ("A cluster's path is settled when it is
   culled"). That is a decision, not a gap: Flax casts a solid shadow where a blended material's
   opacity passes a threshold, which darkens the floor behind a pane as a wall would, and a
   shadow thinned by the surface's alpha is not built. A cutout casts the shadow of what is
-  drawn of it ("Passes"). One spot casts a shadow, point lights cast
-  none, and a directional light that is not the sun casts none.
+  drawn of it ("Passes"). Point lights cast none, and a directional light that is not the sun
+  casts none.
 - **Cost and tests.** A frame in which no light casts adds no pass, no texture and keeps the plain
   lighting pipeline. Null backend: four depth passes only while the sun casts, after the sun's
   cluster cull and expand and before lighting, with no second cull pass for the sun, and none
@@ -1097,6 +1089,92 @@ probe from the scene.
   (0.60 to 0.67 against 0.54) and 0.12 on WebGPU (0.66 against 0.54), and at the default cut
   (70 thousand and 130 thousand) 0.05 ms on WebGPU and less than the run-to-run spread on
   Vulkan.
+
+## Local light shadows
+
+`ShadowAtlas` and `tile_view` in `crates/luna-renderer/src/gpu.rs`, `Lights::assign_tiles` in
+`src/views.rs` and the `local_shadows` part in `src/shaders.rs`.
+
+- **The atlas.** One `Depth32Float` texture of 4096 x 2048 texels that the renderer owns, not a
+  view: eight tiles of 1024² (`ATLAS_TILE`), four across and two down (`ATLAS_COLUMNS`,
+  `ATLAS_ROWS`), 32 MiB. It is held while a light holds a tile and given back with the last one,
+  so a frame in which no local light casts has no atlas and no tile pass. The budget is these
+  constants, not a setting. A point light's six faces, a block of three tiles by two, fit the
+  layout. `render.frame.describe` lists it as `shadow_atlas`.
+- **Who holds a tile.** A spot competes while it casts (`cast_shadows` on, `shadow_strength`
+  above 0) and its range, as a sphere around it, touches the frustum of some view: the main
+  view's or a view into a texture's, a pixel wider than drawn. The competitors are ranked by how
+  large the reach looks from the nearest view that sees it, the range over the distance from that
+  view's eye, and of two as large the lower entity id first; the light list's order plays no
+  part, so removing a light changes no holder. The first eight hold tiles. A light that held a
+  tile keeps the same one while it stays among the eight, so what is drawn in it stays good while
+  others come and go, and a newcomer takes the lowest free tile. `render.stats` reports
+  `shadow_tiles` (held), `shadow_tile_passes` (drawn this frame) and `shadow_casters_left_out`
+  (competitors with no tile).
+- **The record carries the tile.** The fourth lane of a light's shadow vector is one more than
+  its tile, 0 for none, written when the assignment changes it. The tile's projection is a
+  function of the record (`spot_shadow_matrix`): down the cone's axis, half the field of view the
+  outer angle and never more than 80°, the far plane at the range and the near one 5 cm from the
+  light. A texel's width grows with the tangent of half that view, so a cone wider than 160° casts
+  its shadows inside those 160° and none in the rim outside them.
+- **Drawing a tile.** Each tile has a view block of its own (`tile_view`): the light's projection
+  as `clip_from_world`, the planes of that frustum (four sides and the far end at the range), the
+  light's position as the eye, the level of detail of 1024 texels across the field of view at the
+  renderer's `lod_threshold_px`, the light's range (`tile_reach`), and the budgets and switches of
+  the sun's chain. The frame's first view runs, for each tile it draws, the sun's chain with that
+  block -- first pass only, no depth pyramid, no cone test, routed by material with no blended
+  cluster listed -- lending its own node queue and cluster work, through counters, arguments and
+  lists every tile uses in turn; the lists are a quarter of the camera's budgets, as the sun's,
+  and exist only in a frame that draws a tile. A caster no camera sees casts. The tile's pass
+  loads the atlas, sets the viewport and scissor to the tile, empties it with one triangle at the
+  far end written whatever the texels held (`shadow_tile_clear_vs`, compared `Always`), and draws
+  the opaque and cutout ranges through `shadow_tile_vs` and `shadow_cutout_tile_vs`, which project
+  with the bound block's own transform, so one entry point serves every tile. A tile stores the
+  distance from the light over its range, which is linear where a perspective depth is not.
+- **Kept tiles.** A tile is drawn again when its view block differs from the one it was drawn
+  with -- its light moved, turned or changed its cone or range, or the level of detail changed --
+  and in a frame that wrote an instance, a mesh or a material row, the rule the cascades are kept
+  by. A new atlas, and a tile nobody held, hold nothing and are drawn by whoever takes them. No
+  camera is in the block, so the views of a frame share every tile and a moving camera draws none.
+- **The lookup.** `local_visibility` reads the light's tile from its record and builds the
+  light's frame from the record as the renderer does. It moves the receiver out along its normal
+  by 1.5 texels at its distance from the light, plus the error the camera's level-of-detail cut
+  allows there (`lod_threshold_px` times the distance from the eye over the projection scale),
+  projects it, and applies the cascades' 4 x 4 filter inside the tile, clamped to the tile's edge,
+  with their slope-scaled bias taken with the texel where the receiver stands (a twentieth as wide
+  two meters from a light whose range is forty) and the light's `shadow_bias` on top. The slack is
+  there because a tile's casters are cut at the light's level of detail and the receiver at the
+  camera's, and a coarser cut of a rounded surface lies inside a finer one: without it a spot
+  aimed at a ball, which it cut finer than the camera did, darkened 231 of the ball's pixels with
+  nothing in its way. Only the light the tile was drawn for is darkened by it.
+- **Who reads it.** The lighting pass, in its shadowed variant (`lighting_scene_shadowed`, the
+  binding after the probes', 15 on the portable variant): a frame in which a spot holds a tile and
+  no sun casts takes that variant with the cascades' placeholders. The forward pass, as its last
+  binding (after the material images on the portable variant, after the bindings the bindless one
+  keeps in slots), shades each spot that holds a tile under its shadow and a transmitting
+  surface's far side under the far side's; its portable fragment stage then samples eight of the
+  sixteen textures a stage may. A frame with no atlas binds a 1 x 1 placeholder, which reads as
+  lit.
+- **Not here.** Point lights cast none (#334). Every tile has one size, a far light is not drawn
+  less often, and no second atlas caches static geometry. A frame that writes any geometry draws
+  every held tile again, wherever the write was.
+- **Tests.** CPU: the casters whose reach looks largest hold the tiles in whatever order they
+  arrive, the lower entity id of two as large, and a spot that casts none or that no view sees
+  holds none; a caster keeps its tile while an unrelated light leaves (and no record is written),
+  while a larger caster comes and pushes the smallest out, and while a holder stops casting and
+  the largest left out takes its tile. Null backend: three spots each draw a tile after its own
+  cull chain and before the lighting, and a still frame draws none; turning one draws its tile
+  alone, a caster that moves draws all three, and spots that stop casting give their tiles and
+  then the atlas back; ten spots that a view sees and one it does not hold eight tiles with two
+  counted out, frame after frame, and a lamp that comes and goes draws no tile; a view into a
+  texture and the main view share two tiles drawn once. GPU (three backends with
+  `--features vulkan`): three spots, red, green and blue, over three balls cast their own shadows
+  in one frame, darkening 202, 316 and 203 pixels of their own light at 192², none of either
+  other light's, and each shadow is the same with the other two on; a see-through pane under a
+  ball shows the spot's shadow on 95 of its 818 lit pixels; the spot's tests under "Directional
+  shadows" -- with and without a sun, away from the cone's middle, a cone a quarter turn wide, a
+  slab 3 cm thick, a cutout's holes, a blocker in its first frame out from behind another, a point
+  light left whole -- hold with the atlas.
 
 ## Motion vectors
 
@@ -1398,8 +1476,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   cluster's list. So a lamp in front of a
   window shows through it. The sun's direction and colour ride in the view
   uniform; the other directional lights are shaded in the loop, unshadowed as they are on
-  an opaque surface, and the spot light's shadow does not
-  reach this pass.
+  an opaque surface, and a spot that holds a tile of the shadow atlas under its shadow, read by
+  the lighting pass's own lookup from the atlas bound as the pass's last binding ("Local light
+  shadows").
   **The sun's shadow reaches it.** The four cascade maps are sampled depth textures rather than
   storage buffers, so they fit beside the light list: this pass binds them at 9 to 12, the lights and
   the post block at 13 and 14, and includes the same `SCENE_SHADOW_MAPS` and `CASCADE_BODIES` parts
@@ -1433,7 +1512,8 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   times the light's radiance times the cosine between the light and the normal of the far side
   (`transmitted`), so it is there only while the light is behind the surface and is never more
   than the same light gives the side it falls on. Every light transmits: the sun, under its
-  shadow on the far side, and each point, spot and further directional light in the loop. The
+  shadow on the far side, and each point, spot and further directional light in the loop, a spot
+  under its shadow on the far side. The
   mode is read by the forward pass alone, so an opaque surface and a cutout are always lit and
   never transmit. Flax has no mode like these: its transparent materials light as a surface or
   without direction, and unlit, foliage and subsurface are shading models of any surface.
