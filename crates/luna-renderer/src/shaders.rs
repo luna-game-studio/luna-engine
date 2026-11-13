@@ -119,10 +119,11 @@ struct PostFx {
     tone: vec4f,
     // what the white balance multiplies the image by, and the vignette's intensity
     white: vec4f,
-    // vignette shape, film grain, grain particle size, grain speed
+    // vignette shape, film grain, grain particle size as a share of the frame's height, grain speed
     artifacts: vec4f,
-    // chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
-    // reflections do not sample)
+    // chromatic aberration (how far red and blue are read apart at the frame's edge, as a share of
+    // its height), screen fade, time in seconds, the reflection sample's index (0 when reflections
+    // do not sample)
     lens: vec4f,
     // shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain
     shadows: vec4f,
@@ -136,10 +137,15 @@ struct PostFx {
     highlights: vec4f,
     // highlight range: offset, luma where highlights start, unused, unused
     highlights_start: vec4f,
-    // depth of field: focus distance, focus range, blur radius in pixels, unused
-    dof_blur_range: vec4f,
-    // motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
-    // whether the temporal history is valid, how much of it to keep
+    // depth of field, in meters from the eye: where the sharp region starts and where it ends, how
+    // long the near transition is and how long the far one is
+    dof: vec4f,
+    // depth of field's widest blur radius as a share of the frame's height (0 turns it off), then
+    // unused
+    dof_blur: vec4f,
+    // what the motion since the last frame is multiplied by to give the smear (0 turns motion blur
+    // off), the longest smear as a share of the frame's height, whether the temporal history is
+    // valid, how much of it to keep
     motion: vec4f,
     // reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at, how
     // much of the previous frame's reflection to keep
@@ -3380,14 +3386,15 @@ fn motion_blur(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
-    // The way this pixel's surface travelled since the last frame.
+    // The way this pixel's surface travelled since the last frame, and how much of that the
+    // shutter saw.
     let v = motion_pixels(textureLoad(velocity, gid.xy, 0).xy, vec2f(size));
     let length_px = length(v);
-    if length_px < 0.5 {
+    let smear = min(length_px * strength, post.motion.y * f32(size.y));
+    if smear < 0.5 {
         textureStore(blurred, gid.xy, vec4f(color, alpha));
         return;
     }
-    let smear = min(length_px, post.motion.y * f32(size.y)) * clamp(strength, 0.0, 1.0);
     let step = -v / max(length_px, 1e-4) * (smear / f32(MOTION_TAPS - 1u));
     let limit = (f32(MOTION_TAPS) - 1.0) * 0.5;
     let eye = textureLoad(scene_depth, gid.xy, 0);
@@ -3422,12 +3429,13 @@ const DOF: &str = r#"
 
 const TAPS: i32 = 12;
 
-// The distance where a pixel stops being sharp, in pixels of blur: 0 inside the focus range,
-// growing with the distance from it and capped by the setting.
+// How blurred a pixel at `distance` meters is, in pixels of blur radius: 0 inside the sharp
+// region, growing over the near or the far transition outside it, and the whole radius past either.
 fn blur_of(distance: f32) -> f32 {
-    let range = max(post.dof_blur_range.y, 1e-3);
-    let outside = abs(distance - post.dof_blur_range.x) - range;
-    return clamp(outside / range, 0.0, 1.0) * post.dof_blur_range.z;
+    let near = (post.dof.x - distance) / max(post.dof.z, 1e-3);
+    let far = (distance - post.dof.y) / max(post.dof.w, 1e-3);
+    let radius = post.dof_blur.x * f32(textureDimensions(out).y);
+    return clamp(max(near, far), 0.0, 1.0) * radius;
 }
 
 fn distance_at(p: vec2u) -> f32 {
@@ -3710,14 +3718,14 @@ fn hash21(p: vec2f) -> f32 {
     return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
 }
 
-// Film grain: noise on an animated grid whose cells are `size` pixels across, faded out where the
-// image is already bright.
-fn grain(c: vec3f, px: vec2f) -> vec3f {
+// Film grain: noise on an animated grid whose cells are the grain's size across, a share of the
+// image's `height` in pixels, faded out where the image is already bright.
+fn grain(c: vec3f, px: vec2f, height: f32) -> vec3f {
     if post.artifacts.y <= 0.0 {
         return c;
     }
     let t = post.lens.z * post.artifacts.w;
-    let size = max(post.artifacts.z, 0.01);
+    let size = max(post.artifacts.z * height, 0.01);
     let n = hash21(floor(px / size) + vec2f(t, -t)) - 0.5;
     return c + n * post.artifacts.y * saturate(1.0 - luminance(c));
 }
@@ -3760,12 +3768,12 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let here = textureLoad(hdr, p, 0).rgb;
     var color = here;
     // Chromatic aberration: the red and blue channels are read slightly apart, growing with the
-    // distance from the middle of the image. It reads the scene, so it comes before what the lens
-    // adds to it.
+    // distance from the middle of the image to the setting's share of its height at its edges. It
+    // reads the scene, so it comes before what the lens adds to it.
     if view.counts.z == 0u && post.lens.x > 0.0 {
         let uv = (vec2f(p) + vec2f(0.5)) / size - vec2f(0.5);
         // A fraction of a pixel near the middle, so the fetches are between texels.
-        let offset = uv * post.lens.x * 8.0;
+        let offset = uv * 2.0 * post.lens.x * size.y;
         color = vec3f(hdr_between(vec2f(p) + offset).r, here.g, hdr_between(vec2f(p) - offset).b);
     }
     // Lens flares: what the sun does inside the glass. Five ghosts are strung along the line from
@@ -3832,7 +3840,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         if post.white.w > 0.0 {
             color *= vignette((vec2f(p) + vec2f(0.5)) / size);
         }
-        color = grain(color, vec2f(p));
+        color = grain(color, vec2f(p), size.y);
         // Screen fade, for transitions: everything to black.
         color = mix(color, vec3f(0.0), post.lens.y);
     } else if view.counts.z == 6u {

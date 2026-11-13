@@ -1172,6 +1172,7 @@ impl ViewState {
                 antialiasing: self.taa.as_ref().is_some_and(|t| t.valid),
                 reflections: self.reflections.as_ref().is_some_and(|r| r.valid),
                 frame: self.frame,
+                seconds: common.frame_seconds,
             },
             [settings.white_temp, settings.white_tint],
         );
@@ -1228,6 +1229,9 @@ struct ViewCommon {
     /// The view block's cloud lanes: coverage, scale and how far the layer has drifted. A layer
     /// that is not there has not drifted, so a still sky's lanes stay the same frame to frame.
     clouds: [f32; 4],
+    /// How many seconds of the scene's clock lie between the last frame and this one, which turns
+    /// the motion since the last frame into motion per second.
+    frame_seconds: f32,
     /// Whether a local light holds a tile of the shadow atlas.
     tiles: bool,
     /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
@@ -2551,9 +2555,11 @@ pub(crate) struct PostFxGpu {
     pub tone: [f32; 4],
     /// What the white balance multiplies the image by, and the vignette's intensity.
     pub white: [f32; 4],
-    /// Vignette shape, film grain, grain particle size, grain speed.
+    /// Vignette shape, film grain, grain particle size as a share of the frame's height, grain
+    /// speed.
     pub artifacts: [f32; 4],
-    /// Chromatic aberration, screen fade, time in seconds, the reflection sample's index (0 when
+    /// Chromatic aberration (how far red and blue are read apart at the frame's edge, as a share
+    /// of its height), screen fade, time in seconds, the reflection sample's index (0 when
     /// reflections do not sample).
     pub lens: [f32; 4],
     /// Shadow range, with the grade of the whole image folded in: saturation, contrast, gamma, gain.
@@ -2568,10 +2574,15 @@ pub(crate) struct PostFxGpu {
     pub highlights: [f32; 4],
     /// Highlight range: offset, luma where highlights start, unused, unused.
     pub highlights_start: [f32; 4],
-    /// Depth of field: focus distance, focus range, blur radius in pixels, unused.
-    pub dof_blur_range: [f32; 4],
-    /// Motion blur strength (0 turns it off), its longest smear as a share of the frame's height,
-    /// whether the temporal history is valid, how much of it to keep.
+    /// Depth of field, in meters from the eye: where the sharp region starts and where it ends,
+    /// how long the near transition is and how long the far one is.
+    pub dof: [f32; 4],
+    /// Depth of field's widest blur radius as a share of the frame's height (0 turns it off), then
+    /// unused.
+    pub dof_blur: [f32; 4],
+    /// What the motion since the last frame is multiplied by to give the smear (0 turns motion
+    /// blur off), the longest smear as a share of the frame's height, whether the temporal
+    /// history is valid, how much of it to keep.
     pub motion: [f32; 4],
     /// Reflection strength (0 turns it off), how far a ray reaches, the roughness it stops at,
     /// how much of the previous frame's reflection to keep.
@@ -2624,6 +2635,8 @@ struct Temporal {
     /// Reflections have a frame to blend with.
     reflections: bool,
     frame: u32,
+    /// How many seconds of the scene's clock lie between the last frame and this one.
+    seconds: f32,
 }
 
 impl PostFxGpu {
@@ -2701,7 +2714,7 @@ impl PostFxGpu {
             artifacts: [
                 s.vignette_shape,
                 s.grain.max(0.0),
-                s.grain_size.max(0.01),
+                s.grain_size.max(0.0),
                 s.grain_speed,
             ],
             // The grain needs the clock; the frame writes the block again when it moves.
@@ -2730,14 +2743,17 @@ impl PostFxGpu {
             midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
             highlights: ranges[2],
             highlights_start: [offsets[2], s.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
-            dof_blur_range: [
-                s.dof_focus.max(0.0),
-                s.dof_range.max(1e-3),
-                s.dof_blur.max(0.0),
-                0.0,
+            dof: [
+                (s.dof_focus - 0.5 * s.dof_region.max(0.0)).max(0.0),
+                s.dof_focus.max(0.0) + 0.5 * s.dof_region.max(0.0),
+                s.dof_near.max(1e-3),
+                s.dof_far.max(1e-3),
             ],
+            dof_blur: [s.dof_blur.max(0.0), 0.0, 0.0, 0.0],
             motion: [
-                s.motion_blur.clamp(0.0, 1.0),
+                // The shutter stays open `motion_blur` seconds, so the smear is the motion per
+                // second times that, whatever the frame rate.
+                s.motion_blur.max(0.0) / temporal.seconds,
                 s.motion_blur_max.max(0.0),
                 // Whether the resolve has a history to read, and how much of it to keep.
                 temporal.antialiasing as u8 as f32,
@@ -2787,6 +2803,7 @@ mod post_fx_block_tests {
             antialiasing: true,
             reflections: true,
             frame,
+            seconds: 1.0 / 60.0,
         };
         PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, [6500.0, 0.0])
     }
@@ -2904,6 +2921,7 @@ mod post_fx_block_tests {
             antialiasing: false,
             reflections: false,
             frame: 0,
+            seconds: 1.0 / 60.0,
         };
         let at = |s: &PostFxSettings, dt: f32| {
             PostFxGpu::new(s, 48, 3, 0.0, dt, temporal, [6500.0, 0.0]).adaptation
@@ -2930,6 +2948,7 @@ mod post_fx_block_tests {
                 antialiasing: false,
                 reflections: false,
                 frame: 0,
+                seconds: 1.0 / 60.0,
             };
             PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, white)
         };
@@ -5230,10 +5249,18 @@ impl Gpu {
             .first()
             .map_or_else(crate::Sky::default, |(_, s)| *s);
         // The clouds drift with the scene's clock, so a paused scene's sky holds still.
-        let elapsed = registry
+        let clock = registry
             .find_singleton(luna_ecs::CORE)
             .and_then(|core| registry.get::<luna_ecs::Time>(core))
-            .map_or(0.0, |t| t.elapsed);
+            .copied()
+            .unwrap_or_default();
+        let elapsed = clock.elapsed;
+        // A clock that did not move, or no clock, counts a frame as a sixtieth of a second: what
+        // moved since the last frame then still moved in some time.
+        let frame_seconds = match clock.delta > 0.0 {
+            true => clock.delta as f32,
+            false => 1.0 / 60.0,
+        };
         let clouds = match sky.cloud_coverage > 0.0 {
             true => [
                 sky.cloud_coverage.min(1.0),
@@ -5303,6 +5330,7 @@ impl Gpu {
             sun: sun_record,
             sky,
             clouds,
+            frame_seconds,
             fog: fog_of(registry),
         };
         let mut kept = vec![];

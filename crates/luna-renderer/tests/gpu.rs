@@ -3547,7 +3547,7 @@ fn film_grain_adds_noise_without_moving_the_brightness() {
         };
         let Some(mut on) = post_fx_scene(backend, |fx| {
             fx.grain = 0.15;
-            fx.grain_size = 1.0;
+            fx.grain_size = 1.0 / SIZE as f32;
             fx.grain_speed = 1.0;
         }) else {
             continue;
@@ -3585,7 +3585,7 @@ fn film_grain_comes_in_particles_as_big_as_its_size() {
         let alike = |size: f32| -> Option<u32> {
             let mut app = post_fx_scene(backend, |fx| {
                 fx.grain = 0.3;
-                fx.grain_size = size;
+                fx.grain_size = size / SIZE as f32;
             })?;
             let image = frame(&mut app);
             let pairs = (0..12).flat_map(|y| (0..SIZE - 1).map(move |x| (x, y)));
@@ -3614,7 +3614,7 @@ fn a_weak_chromatic_aberration_still_fringes_the_edges() {
         // Weak enough that no channel moves a whole pixel anywhere in the frame.
         let (Some(mut off), Some(mut on)) = (
             post_fx_scene(backend, |_| {}),
-            post_fx_scene(backend, |fx| fx.chromatic_aberration = 0.2),
+            post_fx_scene(backend, |fx| fx.chromatic_aberration = 0.8 / SIZE as f32),
         ) else {
             continue;
         };
@@ -3674,7 +3674,7 @@ fn chromatic_aberration_shifts_the_colour_channels_apart() {
             3.0,
             [0.0, 0.0, -1.0],
         );
-        set_fx(&mut on, |fx| fx.chromatic_aberration = 6.0);
+        set_fx(&mut on, |fx| fx.chromatic_aberration = 0.25);
         on.update();
         let (without, with) = (frame(&mut off), frame(&mut on));
         let changed = differing(&without, &with);
@@ -3690,11 +3690,12 @@ fn chromatic_aberration_shifts_the_colour_channels_apart() {
 fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue() {
     let _gpu = one_at_a_time();
     for backend in backends() {
+        // `aberration` pixels apart at the frame's edge.
         let shot = |aberration: f32, flare: f32, sharpen: f32| {
             let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
             set_fx(&mut app, |fx| {
                 fx.bloom_intensity = 0.0;
-                fx.chromatic_aberration = aberration;
+                fx.chromatic_aberration = aberration / SIZE as f32;
             });
             set(&mut app, |s| {
                 s.lens_flare = flare;
@@ -3707,9 +3708,9 @@ fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue(
         let (Some(plain), Some(plain_flare), Some(split), Some(split_flare), Some(split_sharp)) = (
             shot(0.0, 0.0, 0.0),
             shot(0.0, 1.0, 0.0),
-            shot(0.2, 0.0, 0.0),
-            shot(0.2, 1.0, 0.0),
-            shot(0.2, 0.0, 1.0),
+            shot(0.8, 0.0, 0.0),
+            shot(0.8, 1.0, 0.0),
+            shot(0.8, 0.0, 1.0),
         ) else {
             continue;
         };
@@ -3744,6 +3745,102 @@ fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue(
             red > 20,
             "{backend:?}: the aberration drops the sharpening's red, {red} pixels"
         );
+    }
+}
+
+#[test]
+fn the_screen_effects_look_the_same_drawn_at_half_the_render_scale() {
+    let _gpu = one_at_a_time();
+    // Drawing at half the render scale loses detail with or without an effect; an effect whose
+    // lengths are shares of the frame adds at most a quarter of what it does to that loss, and the
+    // half-scale frame is nearer the effect at its own length than at twice it -- which is what a
+    // length counted in the frame's pixels would draw there.
+    // The mean difference of every channel between two frames.
+    let difference = |a: &Image, b: &Image| -> f64 {
+        let pixels = (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y)));
+        let total: u32 = pixels
+            .map(|(x, y)| {
+                let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+                (0..3).map(|c| u32::from(p[c].abs_diff(q[c]))).sum::<u32>()
+            })
+            .sum();
+        f64::from(total) / f64::from(SIZE * SIZE)
+    };
+    // Each effect at `k` times its length on the screen.
+    type Effect = fn(&mut PostFxSettings, f32);
+    let effects: [(&str, Effect); 4] = [
+        ("depth of field", |fx, k| {
+            fx.dof_focus = 60.0;
+            fx.dof_blur = 0.04 * k;
+        }),
+        ("motion blur", |fx, k| {
+            fx.motion_blur = k / 60.0;
+            fx.motion_blur_max = 0.5;
+        }),
+        ("film grain", |fx, k| {
+            fx.grain = 0.3;
+            fx.grain_size = 0.1 * k;
+            fx.grain_speed = 0.0;
+        }),
+        ("chromatic aberration", |fx, k| {
+            fx.chromatic_aberration = 0.1 * k
+        }),
+    ];
+    for backend in backends() {
+        for (name, effect) in effects {
+            // The checkered ball, sliding a meter to the middle in the last frame.
+            let shot = |scale: f32, k: f32| -> Option<Image> {
+                let mut app = checker_ball(backend)?;
+                set(&mut app, |s| s.render_scale = scale);
+                set_fx(&mut app, |fx| {
+                    fx.bloom_intensity = 0.0;
+                    if k > 0.0 {
+                        effect(fx, k);
+                    }
+                });
+                let mut instances = vec![];
+                app.registry
+                    .query::<(luna_ecs::Entity, &MeshInstance)>()
+                    .for_each(&mut app.registry, |(e, _)| instances.push(e));
+                for x in [-1.0, 0.0] {
+                    app.registry
+                        .get_mut::<Transform>(instances[0])
+                        .unwrap()
+                        .translation = [x, 0.0, 0.0];
+                    app.update();
+                }
+                Some(frame(&mut app))
+            };
+            let (Some(off), Some(full), Some(twice), Some(half_off), Some(half)) = (
+                shot(1.0, 0.0),
+                shot(1.0, 1.0),
+                shot(1.0, 2.0),
+                shot(0.5, 0.0),
+                shot(0.5, 1.0),
+            ) else {
+                break;
+            };
+            let effect = difference(&off, &full);
+            let scales = difference(&full, &half);
+            let plain = difference(&off, &half_off);
+            let doubled = difference(&twice, &half);
+            println!(
+                "{backend:?}: {name} changes the frame by {effect:.2}; half the render scale \
+                 differs by {scales:.2} with it, by {plain:.2} without it, and by {doubled:.2} \
+                 from the effect twice as long"
+            );
+            assert!(effect > 5.0, "{backend:?}: {name} shows, {effect:.2}");
+            assert!(
+                scales <= plain + 0.25 * effect,
+                "{backend:?}: {name} at half the render scale differs by {scales:.2}, more than \
+                 {plain:.2} and a quarter of {effect:.2}"
+            );
+            assert!(
+                scales < doubled,
+                "{backend:?}: {name} at half the render scale looks twice as long, {scales:.2} \
+                 from its own length and {doubled:.2} from twice it"
+            );
+        }
     }
 }
 
@@ -4723,6 +4820,31 @@ fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
     }
 }
 
+/// A unit sphere wearing a red and blue checker at the origin, the camera three meters off on +Z
+/// and a light from the front: edges everywhere for a blur or a split of the channels to show on.
+fn checker_ball(backend: Backend) -> Option<App> {
+    let mut app = new_app(backend, SIZE)?;
+    let texture = spawn_texture(
+        &mut app.registry,
+        64,
+        64,
+        checker(64, 4, [[230, 40, 40, 255], [40, 60, 230, 255]]),
+    );
+    let material = Material {
+        base_color: [1.0; 4],
+        base_color_tex: Some(texture),
+        ..Material::default()
+    };
+    Some(scene_in(
+        app,
+        sphere_mesh(),
+        material,
+        Transform::IDENTITY,
+        3.0,
+        [0.0, 0.0, -1.0],
+    ))
+}
+
 #[test]
 fn depth_of_field_blurs_what_is_out_of_focus() {
     let _gpu = one_at_a_time();
@@ -4750,8 +4872,10 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
             );
             set_fx(&mut app, |fx| {
                 fx.dof_focus = focus;
-                fx.dof_range = range;
-                fx.dof_blur = blur;
+                fx.dof_region = 2.0 * range;
+                fx.dof_near = range;
+                fx.dof_far = range;
+                fx.dof_blur = blur / SIZE as f32;
             });
             app.update();
             Some(app)
@@ -4791,6 +4915,62 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
 }
 
 #[test]
+fn a_near_object_is_fully_blurred_with_the_focus_far_away_whatever_the_far_transition() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ball is two to three meters out; the sharp region is two meters around the focus.
+        let build = |focus: f32, near: f32, far: f32| -> Option<Image> {
+            let mut app = checker_ball(backend)?;
+            set_fx(&mut app, |fx| {
+                fx.dof_focus = focus;
+                fx.dof_region = 2.0;
+                fx.dof_near = near;
+                fx.dof_far = far;
+                fx.dof_blur = 6.0 / SIZE as f32;
+                fx.bloom_intensity = 0.0;
+            });
+            app.update();
+            Some(frame(&mut app))
+        };
+        // In focus; then focused sixty meters out, past a near transition of five, behind the
+        // far transition of a few meters and of a thousand.
+        let (Some(sharp), Some(short), Some(long)) = (
+            build(3.0, 5.0, 5.0),
+            build(60.0, 5.0, 3.0),
+            build(60.0, 5.0, 1000.0),
+        ) else {
+            continue;
+        };
+        // The sharpest luminance step across the middle band of the image: the checker's edges.
+        let step = |image: &Image| {
+            let mut biggest = 0;
+            for y in SIZE / 2 - 8..SIZE / 2 + 8 {
+                for x in 1..SIZE {
+                    let a = luminance(image.pixel(x - 1, y)) as i32;
+                    let b = luminance(image.pixel(x, y)) as i32;
+                    biggest = biggest.max((a - b).abs());
+                }
+            }
+            biggest
+        };
+        let (s0, s1, s2) = (step(&sharp), step(&short), step(&long));
+        let apart = differing(&short, &long);
+        println!(
+            "{backend:?}: checker edge {s0} in focus, {s1} and {s2} out of it with a far \
+             transition of 3 and 1000; {apart} pixels differ between those two"
+        );
+        assert!(
+            s1 * 2 < s0,
+            "{backend:?}: out of focus more than halves the edge, {s0} -> {s1}"
+        );
+        assert_eq!(
+            apart, 0,
+            "{backend:?}: the far transition does not reach a ball before the focus, {s1} and {s2}"
+        );
+    }
+}
+
+#[test]
 fn depth_of_field_keeps_the_reflections_added_before_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -4817,8 +4997,8 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
                 fx.reflections = 1.0;
                 fx.reflection_roughness = 0.4;
                 fx.dof_focus = 3.0;
-                fx.dof_range = 4.0;
-                fx.dof_blur = blur;
+                fx.dof_region = 8.0;
+                fx.dof_blur = blur / SIZE as f32;
             });
             if !lit {
                 black_sky(&mut app);
@@ -7341,7 +7521,7 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
             Some(app)
         };
         // A still frame is the frame it was: no velocity, no smear.
-        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0)) else {
+        let (Some(mut off), Some(mut on)) = (build(0.0), build(1.0 / 60.0)) else {
             continue;
         };
         off.update();
@@ -7354,7 +7534,7 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
         assert_eq!(changed, 0, "{backend:?}: a still frame is untouched");
 
         // Now both balls slide left for one frame.
-        let (mut sharp, mut smear) = (build(0.0).unwrap(), build(1.0).unwrap());
+        let (mut sharp, mut smear) = (build(0.0).unwrap(), build(1.0 / 60.0).unwrap());
         for app in [&mut sharp, &mut smear] {
             let mut instances = vec![];
             app.registry
@@ -7422,7 +7602,7 @@ fn the_longest_smear_is_a_share_of_the_frames_height_whatever_its_size() {
         // a frame `size` square: how many pixels of the row through its middle the smear changes.
         let smeared = |size: u32| -> Option<u32> {
             let mut frames = vec![];
-            for blur in [0.0, 1.0] {
+            for blur in [0.0, 1.0 / 60.0] {
                 let mut app = scene_with(
                     backend,
                     size,
@@ -7465,6 +7645,66 @@ fn the_longest_smear_is_a_share_of_the_frames_height_whatever_its_size() {
         assert!(
             large * 10 >= small * 17 && large * 10 <= small * 23,
             "{backend:?}: twice the frame is twice the smear, {small} against {large}"
+        );
+    }
+}
+
+#[test]
+fn motion_blur_is_as_long_at_thirty_frames_a_second_as_at_a_hundred_and_twenty() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The ball crosses to the middle at thirty meters a second, its last frame `1 / fps`
+        // seconds before this one, under a shutter open for `shutter` seconds.
+        let shot = |fps: f64, shutter: f32| -> Option<Image> {
+            let mut app = checker_ball(backend)?;
+            set_fx(&mut app, |fx| {
+                fx.motion_blur = shutter;
+                fx.motion_blur_max = 0.5;
+                fx.bloom_intensity = 0.0;
+            });
+            let core = app.registry.singleton(luna_ecs::CORE);
+            let mut instances = vec![];
+            app.registry
+                .query::<(luna_ecs::Entity, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, _)| instances.push(e));
+            // The scene's clock stands still apart from its step, so nothing else moves with it.
+            for (n, x) in [(1, -30.0 / fps as f32), (2, 0.0)] {
+                let time = luna_ecs::Time {
+                    delta: 1.0 / fps,
+                    elapsed: 0.0,
+                    frame: n,
+                };
+                app.registry.insert(core, (time,));
+                app.registry
+                    .get_mut::<Transform>(instances[0])
+                    .unwrap()
+                    .translation = [x, 0.0, 0.0];
+                app.update();
+            }
+            Some(frame(&mut app))
+        };
+        let (Some(sharp), Some(slow), Some(fast)) = (
+            shot(30.0, 0.0),
+            shot(30.0, 1.0 / 60.0),
+            shot(120.0, 1.0 / 60.0),
+        ) else {
+            continue;
+        };
+        // Half a meter of travel, some eight pixels: the smear is what it changes, and the two
+        // frame rates must change the same.
+        let (smear, apart) = (
+            mean_difference(&sharp, &slow),
+            mean_difference(&slow, &fast),
+        );
+        println!(
+            "{backend:?}: the smear changes the frame by {smear:.2}, the two frame rates differ \
+             by {apart:.2}, {:.2} at 120 frames a second",
+            mean_difference(&sharp, &fast)
+        );
+        assert!(smear > 2.0, "{backend:?}: the ball smears, {smear:.2}");
+        assert!(
+            apart * 10.0 < smear,
+            "{backend:?}: the smear depends on the frame rate, {apart:.2} against {smear:.2}"
         );
     }
 }
@@ -8328,7 +8568,7 @@ fn motion_blur_smears_the_stripes_it_travels_across_and_keeps_the_ones_it_travel
         let kept = |dy: i32| -> Option<f64> {
             let jump = [0.4, -0.4 * dy as f32, 0.0];
             let mut frames = vec![];
-            for blur in [0.0, 1.0] {
+            for blur in [0.0, 1.0 / 60.0] {
                 let mut app = striped_ball(backend, |fx| {
                     fx.motion_blur = blur;
                     fx.motion_blur_max = 40.0 / SIZE as f32;
@@ -9916,8 +10156,8 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
         let passes: [(&str, Tweak); 4] = [
             ("reflections", |fx| fx.reflections = 1.0),
             ("temporal anti-aliasing", |fx| fx.antialiasing = 2),
-            ("depth of field", |fx| fx.dof_blur = 4.0),
-            ("motion blur", |fx| fx.motion_blur = 1.0),
+            ("depth of field", |fx| fx.dof_blur = 4.0 / SIZE as f32),
+            ("motion blur", |fx| fx.motion_blur = 1.0 / 60.0),
         ];
         for (name, also) in passes {
             let Some(with) = moved([0.55, 0.0, 1.0], also) else {

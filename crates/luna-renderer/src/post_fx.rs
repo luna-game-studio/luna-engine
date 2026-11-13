@@ -28,7 +28,11 @@ component! {
     /// it is ignored on the singleton, where every field is in effect. Bloom is off at
     /// `bloom_intensity` 0; `exposure` shifts exposure in EV steps of `2^exposure`; `tonemap` is 0
     /// ACES, 1 Neutral, 2 None; grading's `saturation`, `contrast`, `gamma` and `gain` are
-    /// neutral at 1 and `offset` at 0; `vignette` is off at 0.
+    /// neutral at 1 and `offset` at 0; `vignette` is off at 0. Lengths on the screen
+    /// (`grain_size`, `chromatic_aberration`, `dof_blur`, `motion_blur_max`) are shares of the
+    /// frame's height. Depth of field is sharp over the `dof_region` meters centred on
+    /// `dof_focus` and blurs over `dof_near` meters before that and `dof_far` meters after it.
+    /// `motion_blur` is a shutter time in seconds (0 off).
     pub struct PostFxSettings {
         pub overrides: u64,
         pub bloom_intensity: f32,
@@ -75,7 +79,9 @@ component! {
         pub adapt_to_dark: f32,
         pub antialiasing: u32,
         pub dof_focus: f32,
-        pub dof_range: f32,
+        pub dof_region: f32,
+        pub dof_near: f32,
+        pub dof_far: f32,
         pub dof_blur: f32,
         pub ambient_occlusion: f32,
         pub ao_radius: f32,
@@ -135,21 +141,23 @@ impl PostFxSettings {
     pub const ADAPT_TO_DARK: u64 = 1 << 41;
     pub const ANTIALIASING: u64 = 1 << 42;
     pub const DOF_FOCUS: u64 = 1 << 43;
-    pub const DOF_RANGE: u64 = 1 << 44;
-    pub const DOF_BLUR: u64 = 1 << 45;
-    pub const AMBIENT_OCCLUSION: u64 = 1 << 46;
-    pub const AO_RADIUS: u64 = 1 << 47;
-    pub const MOTION_VECTORS: u64 = 1 << 48;
-    pub const MOTION_BLUR: u64 = 1 << 49;
-    pub const MOTION_BLUR_MAX: u64 = 1 << 50;
-    pub const REFLECTIONS: u64 = 1 << 51;
-    pub const REFLECTION_DISTANCE: u64 = 1 << 52;
-    pub const REFLECTION_ROUGHNESS: u64 = 1 << 53;
-    pub const REFLECTION_TEMPORAL: u64 = 1 << 54;
+    pub const DOF_REGION: u64 = 1 << 44;
+    pub const DOF_NEAR: u64 = 1 << 45;
+    pub const DOF_FAR: u64 = 1 << 46;
+    pub const DOF_BLUR: u64 = 1 << 47;
+    pub const AMBIENT_OCCLUSION: u64 = 1 << 48;
+    pub const AO_RADIUS: u64 = 1 << 49;
+    pub const MOTION_VECTORS: u64 = 1 << 50;
+    pub const MOTION_BLUR: u64 = 1 << 51;
+    pub const MOTION_BLUR_MAX: u64 = 1 << 52;
+    pub const REFLECTIONS: u64 = 1 << 53;
+    pub const REFLECTION_DISTANCE: u64 = 1 << 54;
+    pub const REFLECTION_ROUGHNESS: u64 = 1 << 55;
+    pub const REFLECTION_TEMPORAL: u64 = 1 << 56;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 55;
+    pub const FIELD_COUNT: u32 = 57;
     /// Every field marked.
-    pub const ALL: u64 = (1 << 55) - 1;
+    pub const ALL: u64 = (1 << 57) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -188,7 +196,8 @@ impl PostFxSettings {
         shadows_max: 0.09,
         highlights_min: 0.5,
         grain: 0.0,
-        grain_size: 1.6,
+        // 1.6 pixels of a frame 1080 rows high.
+        grain_size: 1.6 / 1080.0,
         grain_speed: 1.0,
         chromatic_aberration: 0.0,
         fade: 0.0,
@@ -199,7 +208,9 @@ impl PostFxSettings {
         adapt_to_dark: 10.0,
         antialiasing: 0,
         dof_focus: 10.0,
-        dof_range: 5.0,
+        dof_region: 10.0,
+        dof_near: 5.0,
+        dof_far: 5.0,
         dof_blur: 0.0,
         ambient_occlusion: 0.0,
         ao_radius: 1.0,
@@ -272,7 +283,9 @@ impl PostFxSettings {
             "adapt_to_dark": self.adapt_to_dark,
             "antialiasing": self.antialiasing,
             "dof_focus": self.dof_focus,
-            "dof_range": self.dof_range,
+            "dof_region": self.dof_region,
+            "dof_near": self.dof_near,
+            "dof_far": self.dof_far,
             "dof_blur": self.dof_blur,
             "ambient_occlusion": self.ambient_occlusion,
             "ao_radius": self.ao_radius,
@@ -544,7 +557,9 @@ impl PostFxSettings {
             adapt_to_bright => ADAPT_TO_BRIGHT,
             adapt_to_dark => ADAPT_TO_DARK,
             dof_focus => DOF_FOCUS,
-            dof_range => DOF_RANGE,
+            dof_region => DOF_REGION,
+            dof_near => DOF_NEAR,
+            dof_far => DOF_FAR,
             dof_blur => DOF_BLUR,
             ambient_occlusion => AMBIENT_OCCLUSION,
             ao_radius => AO_RADIUS,

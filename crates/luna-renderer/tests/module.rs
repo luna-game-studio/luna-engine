@@ -1317,8 +1317,8 @@ fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     let fx = post_fx(&mut app);
     fx.auto_exposure = 1.0;
     fx.antialiasing = 1;
-    fx.dof_blur = 6.0;
-    fx.motion_blur = 1.0;
+    fx.dof_blur = 0.05;
+    fx.motion_blur = 1.0 / 60.0;
     app.update();
     let look = ["dof", "motion_blur", "exposure_measure", "fxaa", "taa"];
     let lit = live_passes(&mut app);
@@ -1362,7 +1362,7 @@ fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
     post_fx(&mut app).bloom_intensity = 1.0;
     app.update();
     let without = live_passes(&mut app);
-    post_fx(&mut app).dof_blur = 6.0;
+    post_fx(&mut app).dof_blur = 0.05;
     app.update();
     let with = live_passes(&mut app);
     let dof = with.iter().position(|p| p == "dof").expect("a dof pass");
@@ -2295,7 +2295,7 @@ fn motion_blur_records_its_pass_and_the_velocity_it_reads() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "motion_blur"));
-    post_fx(&mut app).motion_blur = 1.0;
+    post_fx(&mut app).motion_blur = 1.0 / 60.0;
     app.update();
     let with = live_passes(&mut app);
     let blur = with
