@@ -25,7 +25,7 @@ impl HotModule for High {
 }
 
 fn run(compiled: Option<&Compiled>, system: u32) -> i32 {
-    let (entities, columns) = ([0u64; 0], [std::ptr::null_mut::<u8>(); 0]);
+    let (entities, columns): ([u64; 0], [*mut u8; 0]) = ([], []);
     // SAFETY: an empty chunk.
     unsafe {
         luna_abi::rt::run_chunk::<High>(
