@@ -653,8 +653,7 @@ fn describe(p: &PTy) -> String {
     }
 }
 
-/// TypeScript name `name` with `_` as `__` and `$` as `_S`: distinct names stay distinct, and
-/// no result has a lone `_` before another letter or at its end.
+/// TypeScript name `name` with `_` as `__` and `$` as `_S`, which keeps distinct names distinct.
 fn escape(name: &str) -> String {
     let mut s = String::with_capacity(name.len());
     for c in name.chars() {

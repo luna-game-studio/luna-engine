@@ -211,34 +211,6 @@ fn rust_type(shapes: &[Shape], ty: &Ty) -> String {
     }
 }
 
-/// A type as the description names it.
-/// A call's operands, each written and whether it takes `cx`: a fixed number or a list.
-trait Operands {
-    type Written;
-    fn list(self) -> Vec<(bool, String)>;
-    fn written(names: impl Iterator<Item = String>) -> Self::Written;
-}
-
-impl<const K: usize> Operands for [(bool, String); K] {
-    type Written = [String; K];
-    fn list(self) -> Vec<(bool, String)> {
-        self.into()
-    }
-    fn written(mut names: impl Iterator<Item = String>) -> [String; K] {
-        std::array::from_fn(|_| names.next().unwrap_or_default())
-    }
-}
-
-impl Operands for Vec<(bool, String)> {
-    type Written = Vec<String>;
-    fn list(self) -> Vec<(bool, String)> {
-        self
-    }
-    fn written(names: impl Iterator<Item = String>) -> Vec<String> {
-        names.collect()
-    }
-}
-
 /// `call` after the bindings `lets`, as one expression.
 fn block(lets: String, call: String) -> String {
     if lets.is_empty() {
@@ -284,6 +256,7 @@ fn uses_cx(e: &Expr) -> bool {
     }
 }
 
+/// A type as the description names it.
 fn desc_type(shapes: &[Shape], ty: &Ty) -> Value {
     match ty {
         Ty::Num(_) => json!("num"),
@@ -343,25 +316,19 @@ impl Em<'_, '_> {
         format!("__t{}", self.temps)
     }
 
-    /// The operands of a call that takes `cx`, each written and whether it takes `cx` too.
-    /// When one does, each is bound to a temporary first, in source order, so no two borrows of
-    /// `cx` overlap; returns the bindings to write before the call and what the call takes.
-    fn operands<O>(&mut self, ops: O) -> (String, O::Written)
-    where
-        O: Operands,
-    {
-        let ops = ops.list();
-        if !ops.iter().any(|(cx, _)| *cx) {
-            return (String::new(), O::written(ops.into_iter().map(|(_, v)| v)));
-        }
+    /// The operands `ops` of a call that takes `cx`, each written and whether it takes `cx`
+    /// too. When one does, each is bound to a temporary first, in source order, so no two
+    /// borrows of `cx` overlap: `ops` become the temporaries; returns the bindings.
+    fn hoist(&mut self, ops: &mut [(bool, String)]) -> String {
         let mut lets = String::new();
-        let mut names = Vec::new();
-        for (_, v) in ops {
-            let t = self.temp();
-            let _ = write!(lets, "let {t} = {v}; ");
-            names.push(t);
+        if ops.iter().any(|(cx, _)| *cx) {
+            for (_, v) in ops {
+                let t = self.temp();
+                let _ = write!(lets, "let {t} = {v}; ");
+                *v = t;
+            }
         }
-        (lets, O::written(names.into_iter()))
+        lets
     }
 
     fn id(&self, k: usize) -> u32 {
@@ -713,30 +680,39 @@ impl Em<'_, '_> {
                         handle,
                         record,
                     } => {
-                        let e = (uses_cx(entity), self.num(entity));
-                        let r = (uses_cx(record), self.expr(record));
-                        let (lets, [e, r]) = self.operands([e, r]);
+                        let mut ops = [
+                            (uses_cx(entity), self.num(entity)),
+                            (uses_cx(record), self.expr(record)),
+                        ];
+                        let lets = self.hoist(&mut ops);
+                        let [(_, e), (_, r)] = ops;
                         format!("{lets}cx.insert({site}, {e}, cap.{handle}, rt::bytes(&{r}))")
                     }
                     Cmd::Remove { entity, handle } => {
-                        let e = (uses_cx(entity), self.num(entity));
-                        let (lets, [e]) = self.operands([e]);
+                        let mut ops = [(uses_cx(entity), self.num(entity))];
+                        let lets = self.hoist(&mut ops);
+                        let [(_, e)] = ops;
                         format!("{lets}cx.remove({site}, {e}, cap.{handle})")
                     }
                     Cmd::Despawn(e) => {
-                        let e = (uses_cx(e), self.num(e));
-                        let (lets, [e]) = self.operands([e]);
+                        let mut ops = [(uses_cx(e), self.num(e))];
+                        let lets = self.hoist(&mut ops);
+                        let [(_, e)] = ops;
                         format!("{lets}cx.despawn({site}, {e})")
                     }
                     Cmd::Attach { child, parent } => {
-                        let c = (uses_cx(child), self.num(child));
-                        let p = (uses_cx(parent), self.num(parent));
-                        let (lets, [c, p]) = self.operands([c, p]);
+                        let mut ops = [
+                            (uses_cx(child), self.num(child)),
+                            (uses_cx(parent), self.num(parent)),
+                        ];
+                        let lets = self.hoist(&mut ops);
+                        let [(_, c), (_, p)] = ops;
                         format!("{lets}cx.attach({site}, {c}, {p})")
                     }
                     Cmd::Detach(e) => {
-                        let e = (uses_cx(e), self.num(e));
-                        let (lets, [e]) = self.operands([e]);
+                        let mut ops = [(uses_cx(e), self.num(e))];
+                        let lets = self.hoist(&mut ops);
+                        let [(_, e)] = ops;
                         format!("{lets}cx.detach({site}, {e})")
                     }
                 };
@@ -747,8 +723,9 @@ impl Em<'_, '_> {
                 channel,
                 record,
             } => {
-                let r = (uses_cx(record), self.expr(record));
-                let (lets, [r]) = self.operands([r]);
+                let mut ops = [(uses_cx(record), self.expr(record))];
+                let lets = self.hoist(&mut ops);
+                let [(_, r)] = ops;
                 format!("{i}{lets}cx.send({site}, cap.{channel}, rt::bytes(&{r}))?;\n")
             }
             S::Block(b) => format!("{i}{{\n{}{i}}}\n", self.block(b, d + 1)),
@@ -971,11 +948,11 @@ impl Em<'_, '_> {
                     .collect();
                 let fields: Vec<String> = caps.iter().map(|c| format!("{c}: cap.{c}")).collect();
                 let mut call = format!("{}(cx, &Cap{k} {{ {} }}", self.names[k], fields.join(", "));
-                let values: Vec<(bool, String)> = (args.iter().zip(&params))
+                let mut values: Vec<(bool, String)> = (args.iter().zip(&params))
                     .map(|(a, t)| (uses_cx(a), self.conv(a, t)))
                     .collect();
-                let (lets, values) = self.operands(values);
-                for v in values {
+                let lets = self.hoist(&mut values);
+                for (_, v) in values {
                     let _ = write!(call, ", {v}");
                 }
                 call.push_str(")?");
@@ -1016,8 +993,9 @@ impl Em<'_, '_> {
                 shape,
             } => {
                 let rust = self.shape(*shape).rust().to_string();
-                let e = (uses_cx(entity), self.num(entity));
-                let (lets, [e]) = self.operands([e]);
+                let mut ops = [(uses_cx(entity), self.num(entity))];
+                let lets = self.hoist(&mut ops);
+                let [(_, e)] = ops;
                 block(
                     lets,
                     format!("cx.read::<{rust}>({site}, {e}, cap.{handle})?"),
@@ -1033,18 +1011,19 @@ impl Em<'_, '_> {
                     unreachable!("an output record")
                 };
                 let rust = self.shape(out).rust().to_string();
-                let i = (uses_cx(input), self.expr(input));
-                let (lets, [i]) = self.operands([i]);
+                let mut ops = [(uses_cx(input), self.expr(input))];
+                let lets = self.hoist(&mut ops);
+                let [(_, i)] = ops;
                 let call = format!("cx.api_call::<_, {rust}>({site}, cap.{api}, {entry}, &{i})?");
                 block(lets, call)
             }
             E::Spawn { site, parts } => {
-                let records: Vec<(bool, String)> = (parts.iter())
+                let mut records: Vec<(bool, String)> = (parts.iter())
                     .map(|(_, r)| (uses_cx(r), self.expr(r)))
                     .collect();
-                let (lets, records) = self.operands(records);
+                let lets = self.hoist(&mut records);
                 let ps: Vec<String> = (parts.iter().zip(records))
-                    .map(|((h, _), r)| format!("(cap.{h}, rt::bytes(&{r}))"))
+                    .map(|((h, _), (_, r))| format!("(cap.{h}, rt::bytes(&{r}))"))
                     .collect();
                 block(lets, format!("cx.spawn({site}, &[{}])?", ps.join(", ")))
             }
