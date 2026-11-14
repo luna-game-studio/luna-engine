@@ -1180,9 +1180,10 @@ fn cut_away(id: u32, uv: vec2f) -> bool {
     let v = visible[id >> 7u];
     let material = materials[instances[v.x].material];
     var a = material.base_color.a;
+    // Taken before the branch: a derivative needs every pixel of the quad on the same path.
+    let ddx = dpdx(uv);
+    let ddy = dpdy(uv);
     if material.base_color_tex != NO_TEXTURE {
-        let ddx = dpdx(uv);
-        let ddy = dpdy(uv);
         a *= sample_material(material.base_color_tex, uv, ddx, ddy).a;
     }
     return a < f32((material.modes >> 8u) & 0xffu) / 255.0;
@@ -1668,7 +1669,10 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // interpolates it, so a curved surface shades as one. The back of a face, where it is drawn,
     // faces the other way.
     var n = normalize(in.normal);
-    let face = cross(dpdx(in.world), dpdy(in.world));
+    // Taken before any branch: a derivative needs every pixel of the quad on the same path.
+    let dp1 = dpdx(in.world);
+    let dp2 = dpdy(in.world);
+    let face = cross(dp1, dp2);
     if (in.modes & TURNS_TO_THE_EYE) != 0u {
         if dot(n, face) * dot(face, view.eye.xyz - in.world) < 0.0 {
             n = -n;
@@ -1680,8 +1684,6 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // frame from the triangle's three corners; here the same formula runs on the screen-space
     // derivatives of the position and the coordinates, which is what one vertex can know.
     if in.extra_tex.z != NO_TEXTURE {
-        let dp1 = dpdx(in.world);
-        let dp2 = dpdy(in.world);
         let dp2perp = cross(dp2, n);
         let dp1perp = cross(n, dp1);
         let t = dp2perp * ddx.x + dp1perp * ddy.x;
@@ -6634,6 +6636,19 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("exposure_measure", exposure_measure(v)),
         ("exposure_adapt", exposure_adapt(v)),
         ("bloom_bright", bloom_bright(v)),
+        ("bloom_down", bloom_down(v)),
+        ("bloom_up", bloom_up(v)),
+        ("forward", forward(v)),
+        ("shadow", shadow(v)),
+        ("lighting_scene_shadowed", lighting_scene_shadowed(v)),
+        ("velocity", velocity(v)),
+        ("motion_blur", motion_blur(v)),
+        ("taa", taa(v)),
+        ("ssr", ssr(v)),
+        ("ssr_resolve", ssr_resolve(v)),
+        ("ssr_add", ssr_add(v)),
+        ("upscale", upscale(v)),
+        ("dof", dof(v)),
     ]
 }
 
@@ -7128,6 +7143,95 @@ mod tests {
                     var.name
                 );
             }
+        }
+    }
+
+    /// The places in `module` that take a derivative (`dpdx`, `dpdy`, an implicit-level sample, a
+    /// call to a function that does) inside a branch or loop, or after one that may return.
+    fn derivatives_off_the_top_level(module: &naga::Module) -> Vec<String> {
+        use naga::{Block, Expression as E, Function, SampleLevel, Statement as S};
+        fn returns(s: &S) -> bool {
+            let any = |b: &Block| b.iter().any(returns);
+            match s {
+                S::Return { .. } => true,
+                S::Block(b) => any(b),
+                S::If { accept, reject, .. } => any(accept) || any(reject),
+                S::Switch { cases, .. } => cases.iter().any(|c| any(&c.body)),
+                S::Loop {
+                    body, continuing, ..
+                } => any(body) || any(continuing),
+                _ => false,
+            }
+        }
+        /// Walks `block`, which is off the top level when `off`, into `found`; returns whether
+        /// anything in it takes a derivative. `takes` names the functions before `f` that do.
+        fn walk(
+            f: &Function,
+            block: &Block,
+            mut off: bool,
+            takes: &[Option<String>],
+            found: &mut Vec<String>,
+        ) -> bool {
+            let mut any = false;
+            for s in block.iter() {
+                let mut nested = |b: &Block| walk(f, b, true, takes, found);
+                let (here, what) = match s {
+                    S::Emit(range) => {
+                        let d = range.clone().find(|&e| match f.expressions[e] {
+                            E::Derivative { .. } => true,
+                            E::ImageSample { level, .. } => {
+                                matches!(level, SampleLevel::Auto | SampleLevel::Bias(_))
+                            }
+                            _ => false,
+                        });
+                        (d.is_some(), d.map(|e| format!("{:?}", f.expressions[e])))
+                    }
+                    S::Call { function, .. } => match &takes[function.index()] {
+                        Some(callee) => (true, Some(format!("calls {callee}"))),
+                        None => (false, None),
+                    },
+                    S::Block(b) => (walk(f, b, off, takes, found), None),
+                    S::If { accept, reject, .. } => (nested(accept) | nested(reject), None),
+                    S::Switch { cases, .. } => {
+                        (cases.iter().fold(false, |a, c| nested(&c.body) | a), None)
+                    }
+                    S::Loop {
+                        body, continuing, ..
+                    } => (nested(body) | nested(continuing), None),
+                    _ => (false, None),
+                };
+                if let (true, Some(what)) = (off, what) {
+                    found.push(format!("{}: {what}", f.name.as_deref().unwrap_or("?")));
+                }
+                any |= here;
+                off |= returns(s);
+            }
+            any
+        }
+        let mut found = vec![];
+        // A callee comes before its callers in the arena.
+        let mut takes = vec![];
+        for (_, f) in module.functions.iter() {
+            let t = walk(f, &f.body, false, &takes, &mut found);
+            takes.push(t.then(|| f.name.clone().unwrap_or_default()));
+        }
+        for e in &module.entry_points {
+            walk(&e.function, &e.function.body, false, &takes, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn every_derivative_is_taken_outside_every_branch_and_loop() {
+        // A derivative compares neighbouring pixels, so WGSL allows one only where control flow
+        // is uniform. Browsers reject a module that takes one under a branch on a per-pixel value
+        // (a material read through a triangle's id, a flat input); naga does not check fragment
+        // stages, so the native backends compile it. Taking every derivative before any branch is
+        // a rule both accept.
+        for (name, shader) in all(Variant::Portable) {
+            let module = naga::front::wgsl::parse_str(&shader.source).unwrap();
+            let found = derivatives_off_the_top_level(&module);
+            assert!(found.is_empty(), "{name}: {found:#?}");
         }
     }
 

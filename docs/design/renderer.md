@@ -111,6 +111,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 
 - Native default backend: Vulkan when the `vulkan` feature is built and a device exists, otherwise wgpu. On the web: wgpu (WebGPU). `RendererConfig` can force one.
 - All shaders are WGSL validated by naga in unit tests (CPU-only).
+- Every derivative (`dpdx`, `dpdy`, or a call to a function that takes one) is taken at the top of its function, before any branch or loop, and a unit test walks every pass shader's naga module to hold that. WGSL allows a derivative only in uniform control flow, and browsers reject a module that takes one under a branch on a per-pixel value (a material read through a triangle's id, a flat input), so on the web its pipelines are invalid and the frame draws nothing, while naga does not check fragment stages and the native backends run the same source.
 - GPU tests render small scenes offscreen and read pixels back on wgpu, wgpu with binding arrays and, only when the tests are built with `--features vulkan`, the Vulkan backend (a plain `cargo test` runs the two wgpu paths alone):
   - a lit sphere has its expected center color and background;
   - the cluster cut count equals `luna_vgeo::select_cut` for the same view (GPU against the CPU oracle);
