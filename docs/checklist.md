@@ -398,7 +398,7 @@
 - [x] 调研：文档的两种语言版本如何存放、判断过期、按语言提供与搜索 — #438
 - [x] 设计：引擎文档英文为准、提供中文翻译（F6–F9 搭机制，F14 翻译，F15 网页与 MCP） — #439
 - [x] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
-- [ ] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
+- [x] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
 - [ ] F3 导入描述与预设改 TOML，`Asset.key` 由数据模型算 — #422
 - [ ] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423
 - [ ] F5 模块清单 `module.toml`，只留代码运行前要读、代码里又没说的字段；链接模块在 `build.rs` 里转 JSON — #424

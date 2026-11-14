@@ -70,7 +70,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
     let mut paths: Vec<(&str, &str)> = pack.entries().map(|e| (e.path, e.kind)).collect();
     paths.sort();
     for (path, kind) in [
-        ("scene.luna", "scene"),
+        ("demo.scene.toml", "scene"),
         ("sphere.lvgm", "import"),
         ("cube.lvgm", "import"),
         ("checker.png", "import"),

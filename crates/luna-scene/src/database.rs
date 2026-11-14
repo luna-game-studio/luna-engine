@@ -10,6 +10,8 @@ use luna_app::{CapError, ModuleCache};
 use luna_ecs::{Entity, Prefab, Registry};
 use luna_platform::{AssetError, Assets};
 
+use luna_data::{Diagnostic, Item, Reference};
+
 use crate::asset_ref::AssetRef;
 use crate::assets::Asset;
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
@@ -459,37 +461,79 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     load_file(registry, &db, &path, None)
 }
 
-/// Loads the assets the `from=` and `use=` attributes of `sections` name ([`load_asset`]); one
-/// that loads nothing is logged, and the reader reports it.
-pub(crate) fn load_named(registry: &mut Registry, sections: &[luna_format::Section]) {
-    for (key, v) in sections.iter().flat_map(|s| &s.attrs) {
-        if let (
-            "from" | "use",
-            luna_format::Value::Asset {
-                path, id: Some(id), ..
-            },
-        ) = (key.as_str(), v)
-            && let Ok(id) = luna_format::AssetId::parse(id)
-            && let Err(m) = load_asset(registry, id.bits(), path)
-        {
-            log::warn!("luna.assets: {m}");
+/// The id of the asset at `path` in the project of `registry` (its index, a mounted pack, or
+/// what was imported without a description).
+pub(crate) fn id_by_path(registry: &Registry, path: &str) -> Option<u64> {
+    let path = normalize(path).ok()?;
+    lock(&get(registry)?).id_of(&path)
+}
+
+/// Loads the assets the `from` and `use` keys of `tables` name ([`load_asset`], or
+/// [`load_path`] for a path-only reference); one that loads nothing is logged, and the reader
+/// reports it.
+pub(crate) fn load_named<'t>(registry: &mut Registry, tables: impl IntoIterator<Item = &'t Item>) {
+    for t in tables.into_iter().filter_map(Item::as_table) {
+        for key in ["from", "use"] {
+            let Some(Ok(Reference::Asset { path, id, .. })) =
+                t.get(key).and_then(Item::as_str).map(Reference::parse)
+            else {
+                continue;
+            };
+            let loaded = match id {
+                Some(id) => load_asset(registry, id.bits(), &path),
+                None => load_path(registry, &path),
+            };
+            if let Err(m) = loaded {
+                log::warn!("luna.assets: {m}");
+            }
         }
     }
 }
 
-/// The binary scene of entity file `doc` ([`crate::read_scene`] with the Registry's codecs): the
-/// assets its `from=` and `use=` attributes name are loaded first ([`load_asset`]), so
-/// composition finds them. A reference that loads nothing is reported by the reader.
-pub(crate) fn read_doc(
-    registry: &mut Registry,
-    doc: &luna_format::Document,
-) -> Result<Vec<u8>, Vec<luna_format::Error>> {
-    load_named(registry, &doc.sections);
+/// The binary scene of entity file `file` ([`crate::read_scene`] with the Registry's codecs):
+/// the assets its `from` and `use` keys name are loaded first ([`load_asset`]), so composition
+/// finds them. A reference that loads nothing is reported by the reader.
+pub(crate) fn read_doc(registry: &mut Registry, file: &Item) -> Result<Vec<u8>, Vec<Diagnostic>> {
+    let top = file.as_table();
+    let kind_table = top.and_then(|t| t.iter().find(|(k, _)| k.name != "entity").map(|e| e.1));
+    let entries = match top.and_then(|t| t.get("entity")).map(|e| &e.value) {
+        Some(luna_data::Value::Array(a)) => &a[..],
+        _ => &[],
+    };
+    load_named(registry, kind_table.into_iter().chain(entries));
     let by_id = crate::scene::assets_by_id(registry);
     let codecs = crate::api::codecs(registry);
     let registry: &Registry = registry;
     let find = |id| find(registry, id).or_else(|| by_id.get(&id).copied());
-    crate::text::read_scene(registry, doc, &codecs, &find)
+    crate::text::read_scene(registry, file, &codecs, &find)
+}
+
+/// TOML text as the model. The browser reads no TOML: entity files reach it as binary scenes
+/// in packs.
+pub(crate) fn parse_toml(text: &str) -> Result<Item, Vec<Diagnostic>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return luna_data::toml::parse(text);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = text;
+        Err(vec![Diagnostic::new(
+            luna_data::Pos::NONE,
+            "the browser reads no TOML; entity files reach it as binary scenes in packs",
+        )])
+    }
+}
+
+/// Entity file `path` as the model, its kind table checked against the kind its name gives;
+/// every error as `path:line:col: message`.
+pub(crate) fn read_entity_file(path: &str, text: &str) -> Result<(String, Item), String> {
+    let lines = |errors: Vec<Diagnostic>| {
+        let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
+        lines.join("\n")
+    };
+    let file = parse_toml(text).map_err(lines)?;
+    let kind = index::kind_of_name(path).unwrap_or_default().to_string();
+    index::check_kind(&kind, &file).map_err(|e| lines(vec![e]))?;
+    Ok((kind, file))
 }
 
 /// Reads entity file `path` as the asset its header's id names: spawned, or with `into` read
@@ -504,14 +548,8 @@ pub(crate) fn load_file(
 ) -> Result<Entity, String> {
     let root_dir = lock(db).root.clone();
     let bytes = read(&root_dir, path).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&bytes);
-    let doc = luna_format::parse(&text).map_err(|e| format!("{path}:{e}"))?;
-    let kind = doc
-        .sections
-        .first()
-        .map_or("", |s| s.kind.as_str())
-        .to_string();
-    let scene = read_doc(registry, &doc).map_err(|errors| {
+    let (kind, file) = read_entity_file(path, &String::from_utf8_lossy(&bytes))?;
+    let scene = read_doc(registry, &file).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
         lines.join("\n")
     })?;
@@ -537,7 +575,7 @@ pub(crate) fn load_file(
     };
     let Some(id) = registry.get::<AssetId>(root).map(|a| a.id) else {
         despawn(registry);
-        return Err(format!("`{path}` has no `id=`, so it is no asset"));
+        return Err(format!("`{path}` has no `id`, so it is no asset"));
     };
     let hash = fnv1a_128(&bytes);
     let asset = Asset {
@@ -693,22 +731,48 @@ pub(crate) fn refresh_hints(db: &Database, doc: &mut luna_format::Document) -> b
     })
 }
 
-/// Writes `doc` as `.luna` file `path` of the project in canonical form and returns the path
-/// and the id it has. A kind with ids keeps the id of the file it replaces, else the
-/// document's unless another file has it, else gets a new one. References get the paths where
-/// the project has their assets now. With `keep`, the replaced file's comments stay on the
-/// sections and lines still there.
+/// Points the asset references of model `item` (every string that is `@path#id`) at the paths
+/// where the project has their assets now.
+fn refresh_model(db: &Database, item: &mut Item) {
+    use luna_data::Value;
+    match &mut item.value {
+        Value::String(s) => {
+            if let Ok(Reference::Asset {
+                path,
+                id: Some(id),
+                part,
+            }) = Reference::parse(s)
+                && let Some(now) = db.path_of(id.bits()).filter(|now| *now != path)
+                && let Ok(r) = Reference::asset(now, Some(id), part.as_deref())
+            {
+                *s = r.to_string();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| refresh_model(db, x)),
+        Value::Table(t) => {
+            let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
+            for k in keys {
+                refresh_model(db, t.get_mut(&k).unwrap());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Writes `.luna` file `path` (an import description, a preset, a package) of the project in
+/// canonical form and returns the path and the id it has. A kind with ids keeps the id of the
+/// file it replaces, else the document's unless another file has it, else gets a new one.
+/// References get the paths where the project has their assets now.
 pub(crate) fn save(
     registry: &Registry,
     db: &Shared,
     path: &str,
     mut doc: luna_format::Document,
-    keep: bool,
 ) -> Result<(String, Option<u64>), CapError> {
     let path = normalize(path)?;
-    if is_source(&path) {
+    if !path.ends_with(".luna") {
         return Err(CapError::InvalidArgs(format!(
-            "`{path}` is no project file; their names end in `.luna`"
+            "`{path}` is no `.luna` file; scenes and data assets are `<name>.<kind>.toml`"
         )));
     }
     let root = lock(db).root.clone();
@@ -743,9 +807,6 @@ pub(crate) fn save(
         id = Some(chosen.bits());
     }
     refresh_hints(&lock(db), &mut doc);
-    if keep && let Some(old) = &old {
-        keep_comments(old, &mut doc);
-    }
     write(&root, &path, luna_format::write(&doc).as_bytes())?;
     let mut d = lock(db);
     d.refresh(&path);
@@ -753,29 +814,85 @@ pub(crate) fn save(
     Ok((path, id))
 }
 
-/// Puts the comments of `old`'s sections and lines on those of `new` with the same section
-/// (the header, else kind and name) and key.
-fn keep_comments(old: &luna_format::Document, new: &mut luna_format::Document) {
-    for (i, s) in new.sections.iter_mut().enumerate() {
-        let o = match i {
-            0 => old.sections.first(),
-            _ => old
-                .sections
-                .iter()
-                .skip(1)
-                .find(|o| o.kind == s.kind && o.name == s.name),
-        };
-        let Some(o) = o else { continue };
-        s.comments.clone_from(&o.comments);
-        s.comment.clone_from(&o.comment);
-        for l in &mut s.lines {
-            if let Some(ol) = o.lines.iter().find(|ol| ol.key == l.key) {
-                l.comments.clone_from(&ol.comments);
-                l.comment.clone_from(&ol.comment);
-            }
-        }
+/// The id `path` should get: the one the file it replaces has, else `wanted` unless another
+/// file has it, else a new one.
+pub(crate) fn choose_id(db: &Database, path: &str, old: Option<u64>, wanted: Option<u64>) -> u64 {
+    let free = |id: &u64| db.path_of(*id).is_none_or(|p| p == path);
+    old.or(wanted.filter(free))
+        .unwrap_or_else(|| luna_data::AssetId::new_random(|b| db.path_of(b).is_some()).bits())
+}
+
+/// The id string of the kind table of entity file `file`.
+fn id_of_file(file: &Item) -> Option<u64> {
+    let (_, kind) = file.as_table()?.iter().find(|(k, _)| k.name != "entity")?;
+    let id = kind.as_table()?.get("id")?.as_str()?;
+    luna_data::AssetId::parse(id).ok().map(|i| i.bits())
+}
+
+/// Writes entity file `file` (the model of a scene or data asset) as `path`, a
+/// `<name>.<kind>.toml` of the project whose kind its kind table must have, and returns the path
+/// and the id it has: the id of the file it replaces, else the model's unless another file has
+/// it, else a new one. References get the paths where the project has their assets now. An
+/// existing file is edited: what did not change stays byte for byte, comments included; a new
+/// one is written in the canonical layout.
+pub(crate) fn save_entity(
+    db: &Shared,
+    path: &str,
+    mut file: Item,
+) -> Result<(String, u64), CapError> {
+    let path = normalize(path)?;
+    let kind = entity_kind(&path)?;
+    index::check_kind(&kind, &file).map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
+    let root = lock(db).root.clone();
+    let old = read(&root, &path)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let old_id = old
+        .as_deref()
+        .and_then(|t| parse_toml(t).ok())
+        .as_ref()
+        .and_then(id_of_file);
+    let id = {
+        let d = lock(db);
+        refresh_model(&d, &mut file);
+        choose_id(&d, &path, old_id, id_of_file(&file))
+    };
+    let luna_data::Value::Table(top) = &mut file.value else {
+        unreachable!("checked to be a table")
+    };
+    let kind_table = top.get_mut(&kind).unwrap();
+    let luna_data::Value::Table(t) = &mut kind_table.value else {
+        unreachable!("checked to be a table")
+    };
+    // `id` goes first in the kind table.
+    t.remove("id");
+    let mut with_id = luna_data::Table::new();
+    with_id.insert(
+        "id",
+        Item::new(luna_data::Value::String(AssetId { id }.to_string())),
+    );
+    for (k, v) in t.iter() {
+        with_id.insert(k.name.clone(), v.clone());
     }
-    if let (Some(o), Some(n)) = (old.sections.last(), new.sections.last_mut()) {
-        n.end_comments.clone_from(&o.end_comments);
+    *t = with_id;
+    let text = index::write_toml(old.as_deref(), top)
+        .map_err(|e| CapError::InvalidArgs(format!("{path}:{e}")))?;
+    write(&root, &path, text.as_bytes())?;
+    let mut d = lock(db);
+    d.refresh(&path);
+    d.save_index();
+    Ok((path, id))
+}
+
+/// The kind of entity file `path` from its name, `<name>.<kind>.toml`; INVALID for another
+/// name.
+pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
+    match index::kind_of_name(path) {
+        Some(kind) if !["project", "module", "package", "import", "preset"].contains(&kind) => {
+            Ok(kind.to_string())
+        }
+        _ => Err(CapError::InvalidArgs(format!(
+            "`{path}` is no entity file's name: a scene is `<name>.scene.toml`, a data asset `<name>.<kind>.toml`"
+        ))),
     }
 }

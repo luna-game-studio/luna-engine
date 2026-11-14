@@ -64,7 +64,7 @@ fn description(file: &str, text: &str, tags: &[String]) -> Result<Description, C
             ("id", _) => {}
             ("importer", Value::Word(w)) => d.importer = Some(w.clone()),
             ("preset", v) => {
-                let r = crate::text::asset_ref(v, "preset")
+                let r = crate::luna_text::asset_ref(v, "preset")
                     .map_err(|m| invalid(file, header.span.line, header.span.col, m))?;
                 d.preset = Some((r.id, r.path));
             }
@@ -112,18 +112,19 @@ fn read_settings(
             "the settings component `{component}` is not registered"
         )));
     };
-    let doc = Document {
-        sections: vec![Section {
-            kind: "scene".into(),
-            lines: lines.to_vec(),
-            ..Section::default()
-        }],
-    };
+    let mut model = luna_data::Table::new();
+    let settings = crate::luna_text::components_of(registry, lines);
+    model.insert(
+        "scene",
+        luna_data::Item::new(luna_data::Value::Table(settings)),
+    );
+    let model = luna_data::Item::new(luna_data::Value::Table(model));
     let codecs = crate::api::codecs(registry);
-    let scene = crate::text::read_scene(registry, &doc, &codecs, &|_| None).map_err(|errors| {
-        let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
-        CapError::InvalidArgs(lines.join("\n"))
-    })?;
+    let scene =
+        crate::text::read_scene(registry, &model, &codecs, &|_| None).map_err(|errors| {
+            let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
+            CapError::InvalidArgs(lines.join("\n"))
+        })?;
     let loaded = spawn_tree(registry, &scene).map_err(|e| CapError::Failed(e.to_string()))?;
     let e = loaded[0];
     let desc = registry.component_desc(id).unwrap().clone();
@@ -208,7 +209,8 @@ fn settings(
                 let m = format!("`{key}=` is not an attribute of an `[importer]` section");
                 return Err(invalid(from, line, col, m));
             }
-            let r = crate::text::asset_ref(v, "preset").map_err(|m| invalid(from, line, col, m))?;
+            let r = crate::luna_text::asset_ref(v, "preset")
+                .map_err(|m| invalid(from, line, col, m))?;
             lines.extend(preset_lines(registry, db, importer, (r.id, r.path), from)?.0);
         }
         check_alone(registry, importer, &s.lines, from)?;
@@ -363,14 +365,15 @@ fn apply_parts(
     sections: &[Section],
     file: &str,
 ) -> Result<Vec<u8>, CapError> {
-    database::load_named(registry, sections);
+    let entries = crate::luna_text::entries_of(registry, sections);
+    database::load_named(registry, &entries);
     let loaded = spawn_tree(registry, output).map_err(|e| CapError::Failed(e.to_string()))?;
     let tmp = root_of(registry, &loaded).map_err(|e| CapError::Failed(e.to_string()))?;
     let resolved = resolve_refs(registry, &loaded, &mut |w, i, h| load_asset(w, i, h));
     let result = match resolved {
         Ok(()) => {
             let codecs = crate::api::codecs(registry);
-            crate::text::read_parts(registry, sections, id, tmp, &codecs).map_err(|errors| {
+            crate::text::read_parts(registry, &entries, id, tmp, &codecs).map_err(|errors| {
                 let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
                 CapError::InvalidArgs(lines.join("\n"))
             })
@@ -387,9 +390,12 @@ pub(crate) fn used(sections: &[Section]) -> Vec<(String, AssetRef)> {
         let part = s
             .name
             .as_deref()?
-            .strip_prefix(crate::text::PART_SECTION_ROOT)?;
+            .strip_prefix(crate::luna_text::PART_SECTION_ROOT)?;
         let (_, v) = s.attrs.iter().find(|a| a.0 == "use")?;
-        Some((part.to_string(), crate::text::asset_ref(v, "use").ok()?))
+        Some((
+            part.to_string(),
+            crate::luna_text::asset_ref(v, "use").ok()?,
+        ))
     });
     used.collect()
 }

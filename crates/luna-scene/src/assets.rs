@@ -12,8 +12,9 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
+use luna_data::{Diagnostic, Item, Pos, Reference, Where};
 use luna_ecs::{Component, Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
-use luna_format::{Document, Span};
+use luna_format::Span;
 use serde_json::{Value, json};
 
 use crate::SCENE;
@@ -254,7 +255,8 @@ fn write_singleton(registry: &mut Registry, module: &str) {
             );
             continue;
         };
-        if let Err(errors) = crate::text::write_lines(registry, e, &s.lines) {
+        let components = crate::luna_text::components_of(registry, &s.lines);
+        if let Err(errors) = crate::text::write_fields(registry, e, &components) {
             for e in errors {
                 log::error!("project.luna:{e}");
             }
@@ -496,9 +498,9 @@ fn follow_contracts(ctx: &mut ModuleContext, root: &str, db: &Shared) {
     let (root, db) = (root.to_string(), db.clone());
     ctx.on_module_enabled(move |registry, exports| {
         let importers = lock(&db).importers.clone();
-        let doc = contract::contract(registry, exports, &importers);
+        let text = contract::contract(registry, exports, &importers);
         let module = &exports.manifest.name;
-        if let Err(e) = contract::files::write(&root, module, &luna_format::write(&doc)) {
+        if let Err(e) = contract::files::write(&root, module, &text) {
             eprintln!("writing the contract file of `{module}` below `{root}`: {e}");
         }
         let held = luna_app::state_blob(registry, ASSETS, CONTRACTS_BLOB).unwrap_or_default();
@@ -558,7 +560,7 @@ fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, CapError> {
 }
 
 fn id_arg(text: &str) -> Result<u64, CapError> {
-    luna_format::AssetId::parse(text)
+    luna_data::AssetId::parse(text)
         .map(|i| i.bits())
         .map_err(|e| CapError::InvalidArgs(e.message))
 }
@@ -572,7 +574,30 @@ fn diagnostic(path: &str, line: u32, col: u32, message: &str) -> Value {
     json!({ "path": path, "line": line, "col": col, "message": message })
 }
 
-/// The `.luna` file holding an asset at `path`: the file itself, or a source's description.
+/// A diagnostic of the model as agents get it: of file `path` at its line and column, or of
+/// sent data at its JSON Pointer.
+fn located(path: &str, d: &Diagnostic) -> Value {
+    match &d.at {
+        Where::Pos(p) => diagnostic(path, p.line, p.col, &d.message),
+        Where::Pointer(ptr) => json!({ "pointer": ptr, "message": d.message }),
+    }
+}
+
+/// `path:line:col: message`, or `pointer: message` for sent data.
+fn line_of(e: &Value) -> String {
+    match e["pointer"].as_str() {
+        Some(ptr) => format!("{ptr}: {}", e["message"].as_str().unwrap_or("")),
+        None => format!(
+            "{}:{}:{}: {}",
+            e["path"].as_str().unwrap_or(""),
+            e["line"],
+            e["col"],
+            e["message"].as_str().unwrap_or("")
+        ),
+    }
+}
+
+/// The file holding an asset at `path`: the file itself, or a source's description.
 fn file_of(path: &str) -> String {
     if is_source(path) {
         format!("{path}.luna")
@@ -581,40 +606,146 @@ fn file_of(path: &str) -> String {
     }
 }
 
-/// The diagnostics of `.luna` text as file `path`: syntax, then for an entity file every error
-/// against the Registry's descriptors, then each reference whose path hint is not where the
-/// project has the asset. With `fix`, the hints are rewritten and the fixed document returned.
-fn check_text(
+/// Every `@path#id` string of model `item` whose path is not where the project has the asset
+/// now: where it is (its position, or its JSON Pointer below `ptr`) and the message; with
+/// `fix`, it is rewritten instead.
+fn stale(db: &Database, item: &mut Item, ptr: &str, fix: bool, out: &mut Vec<Diagnostic>) {
+    match &mut item.value {
+        luna_data::Value::String(s) => {
+            let Ok(Reference::Asset {
+                path,
+                id: Some(id),
+                part,
+            }) = Reference::parse(s)
+            else {
+                return;
+            };
+            let Some(now) = db.path_of(id.bits()).filter(|now| *now != path) else {
+                return;
+            };
+            let message = format!("`@{path}#{id}`: the asset is at `{now}` now");
+            out.push(crate::text::diag(item.at, ptr, message));
+            if fix && let Ok(r) = Reference::asset(now, Some(id), part.as_deref()) {
+                *s = r.to_string();
+            }
+        }
+        luna_data::Value::Array(a) => {
+            for (i, x) in a.iter_mut().enumerate() {
+                stale(db, x, &format!("{ptr}/{i}"), fix, out);
+            }
+        }
+        luna_data::Value::Table(t) => {
+            let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
+            for k in keys {
+                let p = format!("{ptr}/{}", k.replace('~', "~0").replace('/', "~1"));
+                stale(db, t.get_mut(&k).unwrap(), &p, fix, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The diagnostics of entity file `file` as file `path` (its kind from the name when it has
+/// one): the kind table against the name, every error against the Registry's descriptors,
+/// then each reference whose path hint is not where the project has the asset. With `fix`,
+/// the hints are rewritten in `file` instead of reported.
+fn check_model(
+    registry: &mut Registry,
+    db: &Shared,
+    path: Option<&str>,
+    file: &mut Item,
+    fix: bool,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let kind = path.and_then(index::kind_of_name);
+    if let Some(kind) = kind
+        && let Err(e) = index::check_kind(kind, file)
+    {
+        return vec![e];
+    }
+    let entity = kind.is_none_or(|k| k == "scene" || kinds(registry).iter().any(|x| x.0 == k));
+    match (kind, entity) {
+        (Some(k), false) if !SCHEMA_KINDS.contains(&k) => {
+            let known: Vec<String> = kinds(registry).into_iter().map(|k| k.0).collect();
+            let message = format!(
+                "no file kind is named \"{k}\"; kinds: scene, {}, {}",
+                known.join(", "),
+                SCHEMA_KINDS.join(", ")
+            );
+            out.push(Diagnostic::new(Pos { line: 1, col: 1 }, message));
+        }
+        (_, true) => {
+            if let Err(errors) = database::read_doc(registry, file) {
+                out.extend(errors);
+            }
+        }
+        _ => {}
+    }
+    let mut hints = Vec::new();
+    stale(&lock(db), file, "", fix, &mut hints);
+    if !fix {
+        out.extend(hints);
+    }
+    out
+}
+
+/// The diagnostics of TOML text as file `path` ([`check_model`] after the syntax), and with
+/// `fix` the text with its stale hints rewritten as edits, when one was.
+fn check_toml(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
     text: &str,
     fix: bool,
-) -> (Vec<Value>, Option<Document>) {
+) -> (Vec<Value>, Option<String>) {
+    let mut file = match database::parse_toml(text) {
+        Ok(file) => file,
+        Err(errors) => return (errors.iter().map(|e| located(path, e)).collect(), None),
+    };
+    let named = (path != "text").then_some(path);
+    let errors = check_model(registry, db, named, &mut file, false);
+    let out = errors.iter().map(|e| located(path, e)).collect();
+    if !fix {
+        return (out, None);
+    }
+    let d = lock(db);
+    let fixed = index::edit_toml_refs(text, &mut |p, id| refresh(&d, p, id));
+    let out = errors
+        .iter()
+        .filter(|e| !e.message.contains("the asset is at"))
+        .map(|e| located(path, e))
+        .collect();
+    (out, fixed)
+}
+
+/// Points a reference's path hint `p` at where the project has asset `id` now; true when it
+/// moved.
+fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
+    let now = luna_data::AssetId::parse(id)
+        .ok()
+        .and_then(|i| db.path_of(i.bits()));
+    match now {
+        Some(now) if now != p => {
+            *p = now.to_string();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The diagnostics of `.luna` text as file `path` (an import description, a preset, a package,
+/// a project): syntax, a kind it may have, then each reference whose path hint is not where the
+/// project has the asset. With `fix`, the hints are rewritten and the fixed text returned.
+fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Option<String>) {
     let mut doc = match luna_format::parse(text) {
         Ok(doc) => doc,
         Err(e) => return (vec![diagnostic(path, e.line, e.col, &e.message)], None),
     };
     let mut out = Vec::new();
-    let kind = doc
-        .sections
-        .first()
-        .map_or("", |s| s.kind.as_str())
-        .to_string();
-    let kind = kind.as_str();
-    if kind == "scene" || kinds(registry).iter().any(|k| k.0 == kind) {
-        if let Err(errors) = database::read_doc(registry, &doc) {
-            out.extend(
-                errors
-                    .iter()
-                    .map(|e| diagnostic(path, e.line, e.col, &e.message)),
-            );
-        }
-    } else if !SCHEMA_KINDS.contains(&kind) {
-        let known: Vec<String> = kinds(registry).into_iter().map(|k| k.0).collect();
+    let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
+    if !SCHEMA_KINDS.contains(&kind) {
         let message = format!(
-            "no file kind is named \"{kind}\"; kinds: scene, {}, {}",
-            known.join(", "),
+            "a `.luna` file is one of {}; scenes and data assets are `<name>.<kind>.toml`",
             SCHEMA_KINDS.join(", ")
         );
         out.push(diagnostic(path, 1, 1, &message));
@@ -624,19 +755,15 @@ fn check_text(
     index::edit_refs(
         &mut doc,
         &mut |at: Span, p: &mut String, id: &mut String| {
-            let now = luna_format::AssetId::parse(id)
-                .ok()
-                .and_then(|i| db.path_of(i.bits()));
-            match now {
-                Some(now) if now != p => {
-                    stale.push((at, format!("`@{p}#{id}`: the asset is at `{now}` now")));
-                    if fix {
-                        *p = now.to_string();
-                    }
-                    fix
-                }
-                _ => false,
+            let mut now = p.clone();
+            if !refresh(&db, &mut now, id) {
+                return false;
             }
+            stale.push((at, format!("`@{p}#{id}`: the asset is at `{now}` now")));
+            if fix {
+                *p = now;
+            }
+            fix
         },
     );
     if !fix {
@@ -646,8 +773,23 @@ fn check_text(
                 .map(|(at, m)| diagnostic(path, at.line, at.col, m)),
         );
     }
-    let fixed = (fix && !stale.is_empty()).then_some(doc);
+    let fixed = (fix && !stale.is_empty()).then(|| luna_format::write(&doc));
     (out, fixed)
+}
+
+/// The diagnostics of a project file's text, TOML or `.luna` by its name, and with `fix` its
+/// fixed text.
+fn check_text(
+    registry: &mut Registry,
+    db: &Shared,
+    path: &str,
+    text: &str,
+    fix: bool,
+) -> (Vec<Value>, Option<String>) {
+    match path.ends_with(".luna") {
+        true => check_luna(db, path, text, fix),
+        false => check_toml(registry, db, path, text, fix),
+    }
 }
 
 /// Kinds whose schema the engine owns rather than component descriptors.
@@ -655,21 +797,24 @@ const SCHEMA_KINDS: [&str; 9] = [
     "import", "preset", "project", "package", "module", "docs", "api", "contract", "index",
 ];
 
-/// Every asset reference of `.luna` text: id and path hint.
-fn references(text: &str) -> Vec<(u64, String)> {
+/// Every asset reference of a project file's text: id and path hint.
+fn references(path: &str, text: &str) -> Vec<(u64, String)> {
     let mut out = Vec::new();
-    if let Ok(mut doc) = luna_format::parse(text) {
-        index::edit_refs(&mut doc, &mut |_, p: &mut String, id: &mut String| {
-            if let Ok(i) = luna_format::AssetId::parse(id) {
-                out.push((i.bits(), p.clone()));
-            }
-            false
-        });
+    let mut take = |p: &mut String, id: &mut String| {
+        if let Ok(i) = luna_data::AssetId::parse(id) {
+            out.push((i.bits(), p.clone()));
+        }
+        false
+    };
+    if path.ends_with(".toml") {
+        index::edit_toml_refs(text, &mut take);
+    } else if let Ok(mut doc) = luna_format::parse(text) {
+        index::edit_refs(&mut doc, &mut |_, p, id| take(p, id));
     }
     out
 }
 
-/// The `.luna` files of the project whose references name asset `id`.
+/// The files of the project whose references name asset `id`.
 fn referencing(db: &Database, id: u64) -> Vec<String> {
     let needle = format!("#{}", id_text(id));
     let files = db.index.files().keys().filter(|p| !is_source(p));
@@ -677,30 +822,72 @@ fn referencing(db: &Database, id: u64) -> Vec<String> {
         .filter(|p| {
             let text = database::read(&db.root, p).unwrap_or_default();
             let text = String::from_utf8_lossy(&text);
-            text.contains(&needle) && references(&text).iter().any(|r| r.0 == id)
+            text.contains(&needle) && references(p, &text).iter().any(|r| r.0 == id)
         })
         .cloned()
         .collect()
 }
 
-/// Points the references of the project's files at the paths where their assets are now.
+/// Points the references of the project's files at the paths where their assets are now, as
+/// edits of the reference strings.
 fn refresh_project_hints(db: &mut Database, files: &[String]) -> Vec<String> {
     let mut rewritten = Vec::new();
     for p in files {
         let Ok(bytes) = database::read(&db.root, p) else {
             continue;
         };
-        let Ok(mut doc) = luna_format::parse(&String::from_utf8_lossy(&bytes)) else {
-            continue;
+        let text = String::from_utf8_lossy(&bytes);
+        let fixed = match p.ends_with(".toml") {
+            true => index::edit_toml_refs(&text, &mut |path, id| refresh(db, path, id)),
+            false => luna_format::parse(&text).ok().and_then(|mut doc| {
+                database::refresh_hints(db, &mut doc).then(|| luna_format::write(&doc))
+            }),
         };
-        if database::refresh_hints(db, &mut doc)
-            && database::write(&db.root, p, luna_format::write(&doc).as_bytes()).is_ok()
+        if let Some(text) = fixed
+            && database::write(&db.root, p, text.as_bytes()).is_ok()
         {
             db.refresh(p);
             rewritten.push(p.clone());
         }
     }
     rewritten
+}
+
+/// The id in the kind table `kind` of TOML text `text`.
+fn toml_id(text: &str, kind: &str) -> Option<u64> {
+    let file = database::parse_toml(text).ok()?;
+    let id = file
+        .as_table()?
+        .get(kind)?
+        .as_table()?
+        .get("id")?
+        .as_str()?;
+    luna_data::AssetId::parse(id).ok().map(|i| i.bits())
+}
+
+/// `text` with the kind table `kind`'s `id` set to `id`: its value replaced, or a line after
+/// the table's header.
+fn with_id(text: &str, kind: &str, id: u64) -> String {
+    let id = AssetId { id }.to_string();
+    if toml_id(text, kind).is_none() {
+        let header = format!("[{kind}]");
+        let mut out = String::with_capacity(text.len() + 20);
+        let mut done = false;
+        for line in text.split_inclusive('\n') {
+            out.push_str(line);
+            if !done && line.trim() == header {
+                if !line.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&format!("id = \"{id}\"\n"));
+                done = true;
+            }
+        }
+        if done {
+            return out;
+        }
+    }
+    index::set_id(text, kind, &id).unwrap_or_else(|| text.to_string())
 }
 
 fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> {
@@ -946,14 +1133,16 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     ctx.capability(
         CapabilityDesc {
             title: "Get asset".into(),
-            summary: "Reads an asset's file: its canonical text, kind, references and referrers."
+            summary: "Reads an asset's file: the model as JSON, its text, kind, references and referrers."
                 .into(),
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
-                          id, kind, text, references, referenced_by}`: `text` is the `.luna` file \
-                          (a source's description, `<path>.luna`) in canonical form, comments \
-                          kept; `references` the assets it names as `{id, path}` (the path hint \
-                          as written); `referenced_by` the project's files that name it. \
-                          NOT_FOUND for an unknown id or a path without a file."
+                          id, kind, data, text, references, referenced_by}`: `data` is the file \
+                          as the data model (JSON, the form `scene.load` and `asset.save` take), \
+                          `text` the file as written, comments included (a source's description \
+                          `<path>.luna`, which has no `data` yet); `references` the assets it \
+                          names as `{id, path}` (the path hint as written); `referenced_by` the \
+                          project's files that name it. NOT_FOUND for an unknown id or a path \
+                          without a file."
                 .into(),
             keywords: ["asset", "get", "read", "file", "text", "references"]
                 .map(String::from)
@@ -964,7 +1153,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }),
             idempotent: true,
             examples: vec![Example::new(
-                json!({ "path": "materials/red.luna" }),
+                json!({ "path": "materials/red.material.toml" }),
                 "read the red material",
             )],
             ..CapabilityDesc::new("asset.get", Effects::ReadOnly)
@@ -985,27 +1174,39 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let file = file_of(&path);
             let bytes = database::read(&d.root, &file)?;
-            let text = String::from_utf8_lossy(&bytes);
-            let doc = luna_format::parse(&text)
-                .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
-            let kind = doc
-                .sections
-                .first()
-                .map_or(String::new(), |s| s.kind.clone());
-            let id = doc.sections.first().and_then(database::attr_id);
-            let refs: Vec<Value> = references(&text)
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let (kind, id, data) = if file.ends_with(".toml") {
+                let model = database::parse_toml(&text).map_err(|e| {
+                    let lines: Vec<String> = e.iter().map(|e| format!("{file}:{e}")).collect();
+                    CapError::InvalidArgs(lines.join("\n"))
+                })?;
+                let kind = index::kind_of_name(&file).unwrap_or_default().to_string();
+                let id = toml_id(&text, &kind);
+                (kind, id, Some(model.to_json()))
+            } else {
+                let doc = luna_format::parse(&text)
+                    .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
+                let head = doc.sections.first();
+                let kind = head.map_or(String::new(), |s| s.kind.clone());
+                (kind, head.and_then(database::attr_id).map(|i| i.bits()), None)
+            };
+            let refs: Vec<Value> = references(&file, &text)
                 .into_iter()
                 .map(|(id, p)| json!({ "id": id_text(id), "path": p }))
                 .collect();
-            let by = id.map(|i| referencing(&d, i.bits())).unwrap_or_default();
-            Ok(json!({
+            let by = id.map(|i| referencing(&d, i)).unwrap_or_default();
+            let mut out = json!({
                 "path": path,
-                "id": id.map(|i| i.to_string()),
+                "id": id.map(id_text),
                 "kind": kind,
-                "text": luna_format::write(&doc),
+                "text": text,
                 "references": refs,
                 "referenced_by": by,
-            }))
+            });
+            if let Some(data) = data {
+                out["data"] = data;
+            }
+            Ok(out)
         },
     )?;
 
@@ -1013,46 +1214,99 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     ctx.capability(
         CapabilityDesc {
             title: "Save asset".into(),
-            summary: "Checks `.luna` text and writes it to a project file in canonical form.".into(),
-            description: "Parses `text`, checks an entity file (`scene` or a data kind) against \
-                          the Registry's component descriptors, and writes it to `path` in \
-                          canonical form, comments kept. A file kind with ids (`scene`, data \
-                          kinds, `import`, `preset`) keeps the id of the file it replaces, else \
-                          takes the text's `id=` unless another file has it, else gets a new id. \
-                          Asset references get the paths where the project has their assets now. \
-                          Returns `{path, id}`. INVALID when the text has errors, listed one per \
-                          line as `path:line:col: message`; FAILED in the browser, which has no \
-                          project files."
+            summary: "Checks an entity file, as the data model or TOML text, and writes it to a project file.".into(),
+            description: "Writes `path`, a `<name>.scene.toml` or a data kind's \
+                          `<name>.<kind>.toml`, from `data` or `text`, after checking it against \
+                          the Registry's component descriptors. `data` is the file as the data \
+                          model (a JSON object, as `asset.get` returns it): an existing file is \
+                          edited into it, keeping its comments and the layout of what did not \
+                          change, and a new one is written in the canonical layout, its asset \
+                          references pointed at where the project has their assets now. `text` \
+                          is TOML, written as given. The file keeps the id of the file it \
+                          replaces, else takes the one written unless another file has it, \
+                          else gets a new one. A `.luna` file (an import description, a preset, \
+                          a package) takes `.luna` `text`. Returns `{path, id}`. INVALID when \
+                          the file has errors, listed one per line as `path:line:col: message` \
+                          (text) or `pointer: message` (data); FAILED in the browser, which has \
+                          no project files."
                 .into(),
-            keywords: ["asset", "save", "write", "file", "text", "scene", "material"]
+            keywords: ["asset", "save", "write", "file", "scene", "material", "toml"]
                 .map(String::from)
                 .to_vec(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "path": { "type": "string" }, "text": { "type": "string" } },
-                "required": ["path", "text"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "data": { "type": "object" },
+                    "text": { "type": "string" },
+                },
+                "required": ["path"],
             }),
             examples: vec![Example::new(
-                json!({ "path": "scenes/empty.luna", "text": "[scene]\nTransform.translation = (0, 1, 0)\n" }),
+                json!({ "path": "scenes/empty.scene.toml",
+                        "data": { "scene": { "Transform": { "translation": [0, 1, 0] } } } }),
                 "write a scene of one entity; it gets an id",
             )],
             ..CapabilityDesc::new("asset.save", Effects::Mutating)
         },
         move |app, args| {
             let path = normalize(required(&args, "path")?)?;
-            let text = required(&args, "text")?;
-            let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
-            let errors: Vec<String> = errors
-                .iter()
-                .filter(|e| !e["message"].as_str().unwrap_or("").contains("the asset is at"))
-                .map(|e| format!("{}:{}:{}: {}", e["path"].as_str().unwrap(), e["line"], e["col"], e["message"].as_str().unwrap()))
-                .collect();
-            if !errors.is_empty() {
-                return Err(CapError::InvalidArgs(errors.join("\n")));
+            let refuse = |errors: &[Value]| {
+                let lines: Vec<String> = errors.iter().map(line_of).collect();
+                CapError::InvalidArgs(lines.join("\n"))
+            };
+            let hint = |e: &&Value| !e["message"].as_str().unwrap_or("").contains("the asset is at");
+            if path.ends_with(".luna") {
+                let text = required(&args, "text")?;
+                let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
+                let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
+                if !errors.is_empty() {
+                    return Err(refuse(&errors));
+                }
+                let doc = luna_format::parse(text).unwrap();
+                let (path, id) = database::save(&app.registry, &d, &path, doc)?;
+                return Ok(json!({ "path": path, "id": id.map(id_text) }));
             }
-            let doc = luna_format::parse(text).unwrap();
-            let (path, id) = database::save(&app.registry, &d, &path, doc, false)?;
-            Ok(json!({ "path": path, "id": id.map(id_text) }))
+            let kind = database::entity_kind(&path)?;
+            match (&args["data"], string(&args, "text")?) {
+                (Value::Object(_), None) => {
+                    let mut file = luna_data::json::from_value(&args["data"])
+                        .map_err(|e| refuse(&e.iter().map(|e| located(&path, e)).collect::<Vec<_>>()))?;
+                    let errors = check_model(&mut app.registry, &d, Some(&path), &mut file, true);
+                    if !errors.is_empty() {
+                        return Err(refuse(&errors.iter().map(|e| located(&path, e)).collect::<Vec<_>>()));
+                    }
+                    if let luna_data::Value::Table(t) = &mut file.value {
+                        crate::text::canonical(&app.registry, &kind, t);
+                    }
+                    let (path, id) = database::save_entity(&d, &path, file)?;
+                    Ok(json!({ "path": path, "id": id_text(id) }))
+                }
+                (Value::Null, Some(text)) => {
+                    let (errors, _) = check_text(&mut app.registry, &d, &path, text, false);
+                    let errors: Vec<Value> = errors.iter().filter(hint).cloned().collect();
+                    if !errors.is_empty() {
+                        return Err(refuse(&errors));
+                    }
+                    let root = lock(&d).root.clone();
+                    let old = database::read(&root, &path)
+                        .ok()
+                        .and_then(|b| toml_id(&String::from_utf8_lossy(&b), &kind));
+                    let id = database::choose_id(&lock(&d), &path, old, toml_id(text, &kind));
+                    let text = match toml_id(text, &kind) == Some(id) {
+                        true => text.to_string(),
+                        false => with_id(text, &kind, id),
+                    };
+                    database::write(&root, &path, text.as_bytes())?;
+                    let mut d = lock(&d);
+                    d.refresh(&path);
+                    d.save_index();
+                    Ok(json!({ "path": path, "id": id_text(id) }))
+                }
+                _ => Err(CapError::InvalidArgs(
+                    "give `data` (the file as a JSON object) or `text` (TOML)".into(),
+                )),
+            }
         },
     )?;
 
@@ -1060,18 +1314,21 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     ctx.capability(
         CapabilityDesc {
             title: "Check assets".into(),
-            summary: "Reports the errors of project files or `.luna` text without writing; fixes path hints on request.".into(),
-            description: "Checks `text` (as file `path` when given), or the file at `path`, or, \
-                          with neither, scans the project again (repairing descriptions whose \
-                          source moved and duplicate ids, as at load) and checks every `.luna` \
-                          file. A file is checked for syntax, an entity file (`scene` or a data \
-                          kind) also against the Registry's component descriptors, and every asset \
-                          reference whose path hint is not where the project has the asset now \
-                          is reported. Returns `{errors, fixed, repairs, hashed}`: `errors` as \
-                          `{path, line, col, message}`, `repairs` what the scan changed, \
-                          `hashed` how many files it read again (those whose size or time \
-                          changed). With `fix`, stale path hints are rewritten instead of \
-                          reported: in the files (listed in `fixed`), or in the returned `text`."
+            summary: "Reports the errors of project files, TOML text or sent data without writing; fixes path hints on request.".into(),
+            description: "Checks `data` (an entity file as a JSON object) or `text` (TOML), as \
+                          file `path` when given, or the file at `path`, or, with none of them, \
+                          scans the project again (repairing descriptions whose source moved \
+                          and duplicate ids, as at load) and checks every file of the project. \
+                          A file is checked for syntax, an entity file (`scene` or a data kind) \
+                          also against the Registry's component descriptors and its kind table \
+                          against its name, and every asset reference whose path hint is not \
+                          where the project has the asset now is reported. Returns `{errors, \
+                          fixed, repairs, hashed}`: `errors` as `{path, line, col, message}` for \
+                          files and text and `{pointer, message}` for data, `repairs` what the \
+                          scan changed, `hashed` how many files it read again (those whose size \
+                          or time changed). With `fix`, stale path hints are rewritten instead \
+                          of reported: in the files (listed in `fixed`, each an edit of the \
+                          reference strings), or in the returned `text` or `data`."
                 .into(),
             keywords: ["asset", "check", "validate", "lint", "fix", "file", "references"]
                 .map(String::from)
@@ -1080,13 +1337,14 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "type": "object",
                 "properties": {
                     "path": { "type": "string" },
+                    "data": { "type": "object" },
                     "text": { "type": "string" },
                     "fix": { "type": "boolean" },
                 },
             }),
             idempotent: true,
             examples: vec![Example::new(
-                json!({ "path": "scenes/a.luna", "text": "[scene]\nTransform.scale = (2, 2, 2)\n" }),
+                json!({ "path": "scenes/a.scene.toml", "text": "[scene]\nTransform = { scale = [2, 2, 2] }\n" }),
                 "check scene text before saving it",
             )],
             ..CapabilityDesc::new("asset.check", Effects::Mutating)
@@ -1094,12 +1352,31 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         move |app, args| {
             let fix = args["fix"].as_bool() == Some(true);
             let path = string(&args, "path")?.map(normalize).transpose()?;
+            let empty = json!({ "errors": [], "fixed": [], "repairs": [], "hashed": 0 });
+            if args["data"].is_object() {
+                let mut out = empty;
+                let at = path.as_deref().unwrap_or("data");
+                let mut file = match luna_data::json::from_value(&args["data"]) {
+                    Ok(file) => file,
+                    Err(e) => {
+                        out["errors"] = json!(e.iter().map(|e| located(at, e)).collect::<Vec<_>>());
+                        return Ok(out);
+                    }
+                };
+                let errors = check_model(&mut app.registry, &d, path.as_deref(), &mut file, fix);
+                out["errors"] = json!(errors.iter().map(|e| located(at, e)).collect::<Vec<_>>());
+                if fix {
+                    out["data"] = file.to_json();
+                }
+                return Ok(out);
+            }
             if let Some(text) = string(&args, "text")? {
                 let at = path.as_deref().unwrap_or("text");
                 let (errors, fixed) = check_text(&mut app.registry, &d, at, text, fix);
-                let mut out = json!({ "errors": errors, "fixed": [], "repairs": [], "hashed": 0 });
+                let mut out = empty;
+                out["errors"] = json!(errors);
                 if fix {
-                    out["text"] = json!(fixed.map_or(text.to_string(), |doc| luna_format::write(&doc)));
+                    out["text"] = json!(fixed.unwrap_or_else(|| text.to_string()));
                 }
                 return Ok(out);
             }
@@ -1117,10 +1394,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             for p in &files {
                 let bytes = database::read(&root, p)?;
                 let text = String::from_utf8_lossy(&bytes);
-                let (e, doc) = check_text(&mut app.registry, &d, p, &text, fix);
+                let (e, new) = check_text(&mut app.registry, &d, p, &text, fix);
                 errors.extend(e);
-                if let Some(doc) = doc {
-                    database::write(&root, p, luna_format::write(&doc).as_bytes())?;
+                if let Some(new) = new {
+                    database::write(&root, p, new.as_bytes())?;
                     lock(&d).refresh(p);
                     fixed.push(p.clone());
                 }
@@ -1155,7 +1432,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["from", "to"],
             }),
             examples: vec![Example::new(
-                json!({ "from": "materials/red.luna", "to": "materials/paint/red.luna" }),
+                json!({ "from": "materials/red.material.toml", "to": "materials/paint/red.material.toml" }),
                 "move a material into a subdirectory",
             )],
             ..CapabilityDesc::new("asset.move", Effects::Mutating)
@@ -1343,9 +1620,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
         CapabilityDesc {
             title: "Create asset".into(),
             summary: "Extracts an entity and its subtree into a new data-asset file and points references at it.".into(),
-            description: "Writes the tree of `entity` as a new `.luna` file at `path` with a new \
-                          id (its header is the data kind whose component the entity holds, \
-                          else `scene`), loads that file as a shared asset (a scene as a prefab), \
+            description: "Writes the tree of `entity` as a new entity file at `path` with a new \
+                          id (`<name>.<kind>.toml`, the data kind whose component the entity \
+                          holds, else `<name>.scene.toml`), loads that file as a shared asset (a scene as a prefab), \
                           points every entity field of the tree `entity` belongs to that named \
                           `entity` or an entity below it at the asset or its part, and despawns \
                           the extracted entities. A save of that tree then writes `@path#id`. \
@@ -1369,7 +1646,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["entity", "path"],
             }),
             examples: vec![Example::new(
-                json!({ "entity": EXAMPLE_ENTITY, "path": "prefabs/lid.luna" }),
+                json!({ "entity": EXAMPLE_ENTITY, "path": "prefabs/lid.scene.toml" }),
                 "extract the lid of the example scene into a prefab",
             )],
             ..CapabilityDesc::new("asset.create", Effects::Mutating)
@@ -1390,7 +1667,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             // of it from then on.
             let part = import_part(&app.registry, entity);
             if let Some((source, part)) = &part
-                && !part.split('/').all(crate::text::is_word)
+                && !part.split('/').all(crate::luna_text::is_word)
             {
                 return Err(CapError::InvalidArgs(format!(
                     "`{part}` of `{source}` cannot be named in the import's description: each \
@@ -1398,10 +1675,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                      `_`, `-` and `.`); rename the part first"
                 )));
             }
-            let mut doc = write_scene(&app.registry, entity, &codecs(&app.registry)).map_err(CapError::Failed)?;
-            doc.sections[0].attrs.retain(|a| a.0 != "id");
-            let (path, id) = database::save(&app.registry, &d, &path, doc, false)?;
-            let id = id.unwrap();
+            let mut file = write_scene(&app.registry, entity, &codecs(&app.registry)).map_err(CapError::Failed)?;
+            let kind = file.iter().next().map(|(k, _)| k.name.clone()).unwrap_or_default();
+            if let Some(luna_data::Value::Table(t)) = file.get_mut(&kind).map(|t| &mut t.value) {
+                t.remove("id");
+            }
+            let file = Item::new(luna_data::Value::Table(file));
+            let (path, id) = database::save_entity(&d, &path, file)?;
             let asset = database::load_asset(&mut app.registry, id, &path).map_err(CapError::Failed)?;
             let from = tree(&app.registry, entity);
             let to = tree(&app.registry, asset);
@@ -1417,15 +1697,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             if let Some((source, part)) = part {
                 let file = format!("{source}.luna");
                 let text = String::from_utf8_lossy(&database::read(&root_dir, &file)?).into_owned();
-                let to = luna_format::Value::Asset {
-                    path: path.clone(),
-                    id: Some(id_text(id)),
-                    part: None,
-                };
+                let to = crate::luna_text::reference(&path, id);
                 // The section's text comes from the format's writer, so the value is quoted the
                 // way the reader expects; the file before it is kept byte for byte, comments
                 // and all.
-                let section = crate::text::part_use_section(&part, to);
+                let section = crate::luna_text::part_use_section(&part, to);
                 let text = format!("{}\n\n{}\n", text.trim_end(), section.trim_end());
                 database::write(&root_dir, &file, text.as_bytes())?;
                 crate::import::import(&mut app.registry, &d, &source, None, None, false)?;

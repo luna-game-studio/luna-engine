@@ -37,21 +37,24 @@ fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
         "check",
         &[
             ("project.luna", PROJECT),
-            ("scenes/good.luna", b"[scene id=4nqfxpn5nv]\nTransform\n"),
             (
-                "scenes/bad.luna",
-                b"[scene id=5k6m7n8p9q]\n\n[entity a]\nTransform.scal = (2, 2, 2)\n",
+                "scenes/good.scene.toml",
+                b"[scene]\nid = \"4nqfxpn5nv\"\nTransform = {}\n",
+            ),
+            (
+                "scenes/bad.scene.toml",
+                b"[scene]\nid = \"5k6m7n8p9q\"\n\n[[entity]]\nname = \"a\"\nTransform.scal = [2, 2, 2]\n",
             ),
         ],
     );
     let out = tool(&root, &["check"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("scenes/bad.luna:4:1"), "{err}");
+    assert!(err.contains("scenes/bad.scene.toml:6:11"), "{err}");
     assert!(err.contains("scal"), "{err}");
-    assert!(!err.contains("good.luna"), "{err}");
+    assert!(!err.contains("good.scene.toml"), "{err}");
 
-    std::fs::remove_file(root.join("scenes/bad.luna")).unwrap();
+    std::fs::remove_file(root.join("scenes/bad.scene.toml")).unwrap();
     let out = tool(&root, &["check"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(tool(&root, &["nonsense"]).status.code(), Some(2));
@@ -106,5 +109,5 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
 
     let id = tool(&root, &["id"]);
     let id = text(&id.stdout);
-    assert!(luna_format::AssetId::parse(id.trim()).is_ok(), "{id}");
+    assert!(luna_data::AssetId::parse(id.trim()).is_ok(), "{id}");
 }

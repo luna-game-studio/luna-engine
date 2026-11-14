@@ -729,16 +729,13 @@ fn a_scene_file_marks_what_a_volume_overrides_by_field_name() {
     let mut app = luna_app::App::new();
     app.add_module(luna_scene::SceneModule).unwrap();
     post_fx_at(&mut app.registry, [0.0; 3]);
-    let text = "\
-[scene]
-
-[entity room]
-PostFxVolume.bounded = false
-ReflectionSettings.reflection_temporal = 0.5
-ReflectionSettings.override_reflection_temporal = true
-Transform
-";
-    let root = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    let scene = json!({ "scene": {}, "entity": [{
+        "name": "room",
+        "PostFxVolume": { "bounded": false },
+        "ReflectionSettings": { "reflection_temporal": 0.5, "override_reflection_temporal": true },
+        "Transform": {},
+    }] });
+    let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     app.update();
     let (resolved, blended) = post_fx_at(&mut app.registry, [0.0; 3]);
     assert_eq!(blended, 1);
@@ -746,11 +743,9 @@ Transform
     let saved = app
         .invoke("scene.save", json!({ "root": root["root"] }))
         .unwrap();
-    assert!(
-        saved
-            .as_str()
-            .unwrap()
-            .contains("ReflectionSettings.override_reflection_temporal = true"),
+    assert_eq!(
+        saved["entity"][0]["ReflectionSettings"]["override_reflection_temporal"],
+        json!(true),
         "{saved}"
     );
 }

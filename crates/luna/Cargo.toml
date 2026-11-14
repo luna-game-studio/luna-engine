@@ -28,3 +28,6 @@ luna-docs-http = { path = "../luna-docs-http" }
 
 [features]
 vulkan = ["luna-renderer/vulkan"]
+
+[dev-dependencies]
+luna-data = { path = "../luna-data" }

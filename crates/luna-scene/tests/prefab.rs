@@ -88,19 +88,19 @@ fn instantiate_keeps_references_outside_the_prefab() {
     );
 }
 
-const DOOR: &str = "\
-[scene]
-Prefab
-Body.mass = 0
+const DOOR: &str = r#"[scene]
+Prefab = {}
+Body = { mass = 0 }
 
-[entity panel]
-Body.mass = 5
-sound = base64\"AQID\"
+[[entity]]
+name = "panel"
+Body = { mass = 5 }
+sound = { base64 = "AQID" }
 
-[entity hinge]
-Joint.a = &root
-Joint.b = &panel
-";
+[[entity]]
+name = "hinge"
+Joint = { a = "&root", b = "&panel" }
+"#;
 
 fn registered() -> Registry {
     let mut w = Registry::new();
@@ -115,8 +115,8 @@ fn registered() -> Registry {
 #[test]
 fn a_loaded_prefab_scene_tags_every_entity_and_copies_with_remapped_references() {
     let mut w = registered();
-    let doc = luna_format::parse(DOOR).unwrap();
-    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new(), &|_| None).unwrap();
+    let file = luna_data::toml::parse(DOOR).unwrap();
+    let binary = luna_scene::read_scene(&w, &file, &Codecs::new(), &|_| None).unwrap();
     let prefab = luna_scene::load(&mut w, &binary, None).unwrap();
     let parts: Vec<Entity> = w.children(prefab).collect();
     for e in [prefab, parts[0], parts[1]] {
@@ -142,9 +142,9 @@ fn instantiate_copies_names_but_not_the_asset_id() {
     let mut w = registered();
     w.register::<Name>();
     w.register::<AssetId>();
-    let text = DOOR.replacen("[scene]", "[scene id=q5p7tre7gk]", 1);
-    let doc = luna_format::parse(&text).unwrap();
-    let binary = luna_scene::read_scene(&w, &doc, &Codecs::new(), &|_| None).unwrap();
+    let text = DOOR.replacen("[scene]", "[scene]\nid = \"q5p7tre7gk\"", 1);
+    let file = luna_data::toml::parse(&text).unwrap();
+    let binary = luna_scene::read_scene(&w, &file, &Codecs::new(), &|_| None).unwrap();
     let prefab = luna_scene::load(&mut w, &binary, None).unwrap();
     assert!(w.get::<AssetId>(prefab).is_some());
 

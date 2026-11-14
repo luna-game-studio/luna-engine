@@ -64,13 +64,13 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
             (
                 "project.luna",
                 "[project]\nname = \"Main\"\nversion = \"0.1.0\"\n\
-                 main_scene = @scenes/main.luna#4nqfxpn5nv\n\
+                 main_scene = @scenes/main.scene.toml#4nqfxpn5nv\n\
                  // listed before the modules it needs, which load first all the same\n\
                  modules = [luna.platform, luna.logic, luna.scene, luna.assets]\n",
             ),
             (
-                "scenes/main.luna",
-                "[scene id=4nqfxpn5nv]\n\n[entity marker]\nTransform\n",
+                "scenes/main.scene.toml",
+                "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"marker\"\nTransform = {}\n",
             ),
         ],
     );
