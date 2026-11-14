@@ -219,7 +219,7 @@ pub enum FrameTarget {
     Depth = 0,
     /// Albedo and metalness, `rgba8unorm`.
     AlbedoMetal = 1,
-    /// World normal and roughness, `rgba16float`.
+    /// World normal and roughness (1 for an unlit surface), `rgba16float`.
     NormalRough = 2,
     /// Emitted radiance in rgb, and in alpha how the surface is shaded (0 lit, 1 unlit, 2
     /// transmitting), `rgba16float`.

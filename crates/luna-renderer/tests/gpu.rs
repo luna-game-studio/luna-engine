@@ -9658,6 +9658,52 @@ fn a_reflection_fades_out_towards_the_roughness_limit_without_a_step() {
 }
 
 #[test]
+fn an_unlit_surface_takes_no_screen_space_reflection() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror-smooth floor before a glowing wall, with the roughness limit at its most: lit,
+        // the floor shows the wall; unlit, it shows its own colour with reflections on or off.
+        let at = |shading: u32, reflections: f32| -> Option<[f32; 3]> {
+            let mut app = floor_and_wall(backend, SIZE, 0.0, |fx| {
+                fx.reflection_roughness = 1.0;
+                fx.reflections = reflections;
+            })?;
+            let mut floor = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &Material)>()
+                .for_each(&mut app.registry, |(e, m)| {
+                    if m.metallic == 1.0 {
+                        floor = Some(e);
+                    }
+                });
+            app.registry.get_mut::<Material>(floor?).unwrap().shading = shading;
+            app.update();
+            Some(floor_under_the_eye(&mut app))
+        };
+        let (Some(lit_on), Some(lit_off), Some(unlit_on), Some(unlit_off)) = (
+            at(Material::LIT, 1.0),
+            at(Material::LIT, 0.0),
+            at(Material::UNLIT, 1.0),
+            at(Material::UNLIT, 0.0),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: lit {lit_on:?} with reflections and {lit_off:?} without; unlit \
+             {unlit_on:?} and {unlit_off:?}"
+        );
+        assert!(
+            apart(lit_on, lit_off) > 0.3,
+            "{backend:?}: the lit floor reflects the wall, {lit_on:?} against {lit_off:?}"
+        );
+        assert!(
+            apart(unlit_on, unlit_off) < 0.005,
+            "{backend:?}: the unlit floor reflects nothing, {unlit_on:?} against {unlit_off:?}"
+        );
+    }
+}
+
+#[test]
 fn a_reflection_shows_a_surface_where_the_mirror_ray_meets_it() {
     let _gpu = one_at_a_time();
     for backend in backends() {

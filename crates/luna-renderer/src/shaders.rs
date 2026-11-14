@@ -1856,6 +1856,12 @@ fn resolve(@builtin(global_invocation_id) gid: vec3u) {
     if m.lightmap_tex != NO_TEXTURE {
         baked += srgb_to_linear(sample_material(m.lightmap_tex, t, ddx, ddy).rgb) * base_color;
     }
+    // An unlit surface reflects nothing, and its lighting reads no roughness: it is written fully
+    // rough, which screen-space reflection trusts nowhere, since its confidence falls to nothing
+    // at its roughness limit and that limit is at most 1.
+    if shading_mode(m) == 1u {
+        roughness = 1.0;
+    }
     textureStore(albedo_metal, gid.xy, vec4f(base_color, metallic));
     textureStore(normal_rough, gid.xy, vec4f(normal, roughness));
     // The emission's spare alpha carries the material's shading to the lighting pass.
@@ -2531,8 +2537,6 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
     // 0 lit, 1 unlit, 2 transmitting, as the resolve wrote it.
     let shading = u32(glow.a);
     // An unlit surface shows what it is made of and walks no light.
-    // shortcut: screen-space reflection still adds its difference over an unlit surface; have the
-    // reflection pass read the shading when that shows.
     var color = am.rgb + glow.rgb;
     var lights_walked = 0u;
     // Only the lights that reach this pixel's cluster, which is what stops the loop paying for
