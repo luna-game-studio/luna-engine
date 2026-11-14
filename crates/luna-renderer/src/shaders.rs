@@ -80,9 +80,9 @@ struct View {
     // in the view block of a shadow atlas tile, the light's range in metres, which the tile's
     // depth is a share of; 0 in every other view block
     tile_reach: f32,
-    // how many decals and how many probes the frame has: their buffers only grow, so what lies
-    // past these counts is left over from an earlier frame
-    decal_count: u32,
+    pad: u32,
+    // how many probes the frame has: their buffer only grows, so what lies past this count is
+    // left over from an earlier frame
     probe_count: u32,
     // the angular radius of the sun's disc in radians, 0 for none
     sun_disc: f32,
@@ -211,8 +211,11 @@ struct Instance {
     max_scale: f32,
     // index into the meshes; free slots hold an index past the last mesh
     mesh: u32,
-    pad: u32,
+    // TAKES_NO_DECAL when no decal paints the instance
+    flags: u32,
 }
+
+const TAKES_NO_DECAL: u32 = 1u;
 
 struct Material {
     base_color: vec4f,
@@ -251,20 +254,6 @@ fn cutout(m: Material) -> bool {
 // Whether the forward pass draws this material: it blends or adds.
 fn blended(m: Material) -> bool {
     return ((m.modes >> 2u) & 3u) >= 2u;
-}
-
-// A box in the world that repaints the surfaces inside it. `local_from_world` maps a world point
-// into the box's own space, where the box is the unit cube, so the test is three comparisons.
-struct Decal {
-    local_from_world: mat4x4f,
-    // rgb the surface becomes, a how much of it is the decal rather than the surface
-    color: vec4f,
-    // xyz the box's outward axis in world space, w how far a surface may face away from it and
-    // still take the decal: at 0 only surfaces facing the axis do, which is what stops paint
-    // landing on the back of a wall, and at 1 everything inside the box does
-    axis: vec4f,
-    // x how the decal lands: 0 mixes by its alpha, 1 adds, 2 multiplies
-    params: vec4f,
 }
 
 struct Light {
@@ -2452,7 +2441,7 @@ const LIGHTING: &str = r#"
 @group(0) @binding(4) var emissive: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read> lights: array<Light>;
 @group(0) @binding(6) var<uniform> post: PostFx;
-@group(0) @binding(7) var<storage, read> decals: array<Decal>;
+@group(0) @binding(7) var occlusion: texture_2d<f32>;
 @group(0) @binding(8) var hdr: texture_storage_2d<rgba16float, write>;
 
 
@@ -2503,37 +2492,9 @@ fn lighting(@builtin(global_invocation_id) gid: vec3u) {
         textureStore(hdr, gid.xy, vec4f(red, chosen.fade, 0.0, 1.0));
         return;
     }
-    var am = textureLoad(albedo_metal, gid.xy, 0);
+    let am = textureLoad(albedo_metal, gid.xy, 0);
     let nr = textureLoad(normal_rough, gid.xy, 0);
     let n = normalize(nr.xyz);
-    // Decals repaint the surface here, where the lighting pass already has the world position, the
-    // normal and the albedo in hand: a decal changes what a surface is made of, so it has to land
-    // before the light does.
-    for (var i = 0u; i < view.decal_count; i++) {
-        let d = decals[i];
-        let l = d.local_from_world * vec4f(position, 1.0);
-        if any(abs(l.xyz) > vec3f(1.0)) {
-            continue;
-        }
-        // The box is a projector, not paint: a surface facing further away from its axis than the
-        // decal allows keeps its own colour, or the decal would show through onto the back of
-        // whatever it covers. The slack keeps a surface that faces straight away inside a
-        // threshold of 1.
-        if dot(n, d.axis.xyz) + d.axis.w < -1e-4 {
-            continue;
-        }
-        // How it lands is the decal's own choice: paint moves the surface towards its colour, an
-        // additive decal puts light on it, and a multiplying one darkens what is there.
-        let a = clamp(d.color.a, 0.0, 1.0);
-        let mode = u32(d.params.x);
-        if mode == 1u {
-            am = vec4f(am.rgb + d.color.rgb * a, am.a);
-        } else if mode == 2u {
-            am = vec4f(am.rgb * mix(vec3f(1.0), d.color.rgb, a), am.a);
-        } else {
-            am = vec4f(mix(am.rgb, d.color.rgb, a), am.a);
-        }
-    }
     let v = normalize(view.eye.xyz - position);
     let glow = textureLoad(emissive, gid.xy, 0);
     // 0 lit, 1 unlit, 2 transmitting, as the resolve wrote it.
@@ -5231,6 +5192,245 @@ fn dynamic_fs(in: DynamicOut) -> GBuffer {
 }
 "#;
 
+/// The decal pass: each decal's box drawn twice into the G-buffer, by `decal_keep_fs` and then by
+/// `decal_add_fs`.
+const DECALS: &str = r#"
+// A box that paints a material onto the opaque surfaces inside it. `local_from_world` maps a world
+// point into the box's own space, where the box is the unit cube, so the test is three comparisons.
+struct Decal {
+    local_from_world: mat4x4f,
+    // the unit cube placed in the world: the box the pass draws
+    world_from_local: mat4x4f,
+    // xyz the box's +Z in world space, w how far a surface may face away from it and still take
+    // the decal: at 0 only surfaces facing the axis do, which is what stops paint landing on the
+    // back of a wall, and at 1 everything inside the box does
+    axis: vec4f,
+    // x the share of the box's depth that fades out towards each end, then unused
+    fade: vec4f,
+    // x the material's row, y the channels the decal writes, then unused
+    material: vec4u,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> decals: array<Decal>;
+@group(0) @binding(2) var depth: texture_depth_2d;
+@group(0) @binding(3) var vis: texture_2d<u32>;
+@group(0) @binding(4) var<storage, read> visible: array<vec4u>;
+@group(0) @binding(5) var<storage, read> clusters: array<Cluster>;
+@group(0) @binding(6) var<storage, read> instances: array<Instance>;
+@group(0) @binding(7) var<storage, read> materials: array<Material>;
+
+// The channels a decal writes.
+const DECAL_ALBEDO: u32 = 1u;
+const DECAL_NORMAL: u32 = 2u;
+const DECAL_ROUGHNESS_METALNESS: u32 = 4u;
+const DECAL_EMISSION: u32 = 8u;
+
+// The unit cube's twelve triangles, wound counter-clockwise seen from outside, as corner numbers
+// whose bits 0, 1 and 2 are x, y and z.
+const DECAL_BOX = array<u32, 36>(
+    1u, 3u, 7u, 1u, 7u, 5u,
+    0u, 6u, 2u, 0u, 4u, 6u,
+    2u, 6u, 7u, 2u, 7u, 3u,
+    0u, 1u, 5u, 0u, 5u, 4u,
+    4u, 5u, 7u, 4u, 7u, 6u,
+    0u, 2u, 3u, 0u, 3u, 1u,
+);
+
+struct DecalOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) decal: u32,
+}
+
+struct DecalTargets {
+    @location(0) albedo_metal: vec4f,
+    @location(1) normal_rough: vec4f,
+    @location(2) emissive: vec4f,
+}
+
+// What a decal leaves where it lands: how much of the surface becomes the decal, and what the
+// decal is made of there. A weight of 0 paints nothing.
+struct Painted {
+    weight: f32,
+    albedo: vec3f,
+    metallic: f32,
+    normal: vec3f,
+    roughness: f32,
+    emission: vec3f,
+}
+
+// The draw's first instance is the decal's place in `decals`.
+@vertex
+fn decal_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) decal: u32) -> DecalOut {
+    var corners = DECAL_BOX;
+    let c = corners[index];
+    let corner = vec3f(f32(c & 1u), f32((c >> 1u) & 1u), f32((c >> 2u) & 1u)) * 2.0 - 1.0;
+    let world = decals[decal].world_from_local * vec4f(corner, 1.0);
+    return DecalOut(view.clip_from_world * world, decal);
+}
+
+// The surface point the depth holds at `pixel`, w 1, or w 0 where it holds the sky.
+fn decal_surface(pixel: vec2i, size: vec2i) -> vec4f {
+    let p = clamp(pixel, vec2i(0), size - vec2i(1));
+    let z = textureLoad(depth, p, 0);
+    if z <= 0.0 {
+        return vec4f(0.0);
+    }
+    let ndc = vec2f(
+        (f32(p.x) + 0.5) / f32(size.x) * 2.0 - 1.0,
+        1.0 - (f32(p.y) + 0.5) / f32(size.y) * 2.0,
+    );
+    let h = view.world_from_clip * vec4f(ndc, z, 1.0);
+    return vec4f(h.xyz / h.w, 1.0);
+}
+
+// The step along the surface from `here` to the next pixel along one axis, from whichever
+// neighbour lies nearer: an edge where the depth jumps on one side is not taken for the slope.
+fn decal_step(here: vec3f, before: vec4f, after: vec4f) -> vec3f {
+    let back = here - before.xyz;
+    let forward = after.xyz - here;
+    if after.w == 0.0 || (before.w != 0.0 && dot(back, back) < dot(forward, forward)) {
+        return back;
+    }
+    return forward;
+}
+
+// What decal `index` paints at the pixel `position` stands on.
+fn decal_paint(position: vec4f, index: u32) -> Painted {
+    var none: Painted;
+    let pixel = vec2i(position.xy);
+    let size = vec2i(textureDimensions(depth));
+    let here = decal_surface(pixel, size);
+    if here.w == 0.0 {
+        return none;
+    }
+    // The surface the pixel shows: an instance that opts out takes no decal, nor does an unlit
+    // surface, which keeps the roughness that marks it, nor a dynamic mesh, whose material and
+    // instance the pixel cannot reach.
+    let id = textureLoad(vis, pixel, 0).r;
+    if id == NO_TRIANGLE || id == DYNAMIC_MESH {
+        return none;
+    }
+    let v = visible[id >> 7u];
+    let inst = instances[v.x];
+    if (inst.flags & TAKES_NO_DECAL) != 0u {
+        return none;
+    }
+    var row = inst.material + material_slot(clusters[v.y]);
+    if row >= view.extra.x {
+        row = inst.material;
+    }
+    if shading_mode(materials[row]) == 1u {
+        return none;
+    }
+    let d = decals[index];
+    let l = (d.local_from_world * vec4f(here.xyz, 1.0)).xyz;
+    if any(abs(l) > vec3f(1.0)) {
+        return none;
+    }
+    // The surface's slope from the neighbouring pixels' depths: its facing, and how far the
+    // image moves from one pixel to the next.
+    let dx = decal_step(
+        here.xyz,
+        decal_surface(pixel - vec2i(1, 0), size),
+        decal_surface(pixel + vec2i(1, 0), size),
+    );
+    let dy = decal_step(
+        here.xyz,
+        decal_surface(pixel - vec2i(0, 1), size),
+        decal_surface(pixel + vec2i(0, 1), size),
+    );
+    var facing = normalize(cross(dx, dy));
+    if dot(facing, view.eye.xyz - here.xyz) < 0.0 {
+        facing = -facing;
+    }
+    // The box is a projector, not paint: a surface facing further away from its axis than the
+    // decal allows keeps its own, or the decal would show through onto the back of whatever it
+    // covers. The slack keeps a surface that faces straight away inside a threshold of 1.
+    if dot(facing, d.axis.xyz) + d.axis.w < -1e-4 {
+        return none;
+    }
+    // The images lie over the box's XY, u along +X and v along -Y.
+    let uv = vec2f(l.x * 0.5 + 0.5, 0.5 - l.y * 0.5);
+    let ddx = (d.local_from_world * vec4f(dx, 0.0)).xy * vec2f(0.5, -0.5);
+    let ddy = (d.local_from_world * vec4f(dy, 0.0)).xy * vec2f(0.5, -0.5);
+    var material = d.material.x;
+    if material >= view.extra.x {
+        material = 0u;
+    }
+    let m = materials[material];
+    var base = m.base_color;
+    if m.base_color_tex != NO_TEXTURE {
+        let t = sample_material(m.base_color_tex, uv, ddx, ddy);
+        base *= vec4f(srgb_to_linear(t.rgb), t.a);
+    }
+    var p: Painted;
+    p.weight = clamp(base.a, 0.0, 1.0);
+    if d.fade.x > 0.0 {
+        p.weight *= clamp((1.0 - abs(l.z)) / d.fade.x, 0.0, 1.0);
+    }
+    p.albedo = base.rgb;
+    p.metallic = m.metallic;
+    p.roughness = m.roughness;
+    if m.metal_rough_tex != NO_TEXTURE {
+        // glTF channels: roughness in green, metalness in blue.
+        let mr = sample_material(m.metal_rough_tex, uv, ddx, ddy);
+        p.roughness *= mr.g;
+        p.metallic *= mr.b;
+    }
+    // The normal image's tangent frame is the box's own: +X along u and -Y along v, around +Z.
+    p.normal = d.axis.xyz;
+    if m.normal_tex != NO_TEXTURE {
+        let t = sample_material(m.normal_tex, uv, ddx, ddy).xyz * 2.0 - 1.0;
+        let tangent = normalize(d.world_from_local[0].xyz);
+        let bitangent = -normalize(d.world_from_local[1].xyz);
+        p.normal = normalize(tangent * t.x + bitangent * t.y + d.axis.xyz * t.z);
+    }
+    p.emission = m.emissive;
+    if m.emissive_tex != NO_TEXTURE {
+        p.emission *= srgb_to_linear(sample_material(m.emissive_tex, uv, ddx, ddy).rgb);
+    }
+    return p;
+}
+
+// How much of a channel decal `index` writes: its weight where it names the channel, else none.
+fn decal_share(index: u32, channel: u32, weight: f32) -> f32 {
+    return select(0.0, weight, (decals[index].material.y & channel) != 0u);
+}
+
+// The first draw: what the decal writes is scaled by the share of the surface that stays.
+@fragment
+fn decal_keep_fs(in: DecalOut) -> DecalTargets {
+    let p = decal_paint(in.position, in.decal);
+    if p.weight <= 0.0 {
+        discard;
+    }
+    let albedo = 1.0 - decal_share(in.decal, DECAL_ALBEDO, p.weight);
+    let normal = 1.0 - decal_share(in.decal, DECAL_NORMAL, p.weight);
+    let rm = 1.0 - decal_share(in.decal, DECAL_ROUGHNESS_METALNESS, p.weight);
+    // Emission only adds, and the emission's alpha carries the surface's shading.
+    return DecalTargets(vec4f(vec3f(albedo), rm), vec4f(vec3f(normal), rm), vec4f(1.0));
+}
+
+// The second draw adds the decal's own share.
+@fragment
+fn decal_add_fs(in: DecalOut) -> DecalTargets {
+    let p = decal_paint(in.position, in.decal);
+    if p.weight <= 0.0 {
+        discard;
+    }
+    let albedo = decal_share(in.decal, DECAL_ALBEDO, p.weight);
+    let normal = decal_share(in.decal, DECAL_NORMAL, p.weight);
+    let rm = decal_share(in.decal, DECAL_ROUGHNESS_METALNESS, p.weight);
+    let emission = decal_share(in.decal, DECAL_EMISSION, p.weight);
+    return DecalTargets(
+        vec4f(p.albedo * albedo, p.metallic * rm),
+        vec4f(p.normal * normal, p.roughness * rm),
+        vec4f(p.emission * emission, 0.0),
+    );
+}
+"#;
+
 /// Which resource binding model a shader is written for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Variant {
@@ -5758,10 +5958,11 @@ const STRANDS_PARTS: &[&str] = &[
     CASCADE_BODIES,
 ];
 const DYNAMIC_MESHES_PARTS: &[&str] = &[PRELUDE, SHADOW_CLIP, DYNAMIC_MESHES];
+const DECALS_PARTS: &[&str] = &[PRELUDE, SRGB, DECALS];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 36] = [
+const ALL_PARTS: [&[&str]; 37] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -5798,6 +5999,7 @@ const ALL_PARTS: [&[&str]; 36] = [
     UPSCALE_PARTS,
     SKY_PREFILTER_PARTS,
     OVERLAY_DEPTH_PARTS,
+    DECALS_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -5896,26 +6098,15 @@ fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     parts.push(&grid);
     variant(v, &parts)
 }
-/// A lighting variant: its parts, the light grid at `grid` and the occlusion target after the
-/// grid's two, last so every binding before it keeps its number.
-fn lighting_variant(v: Variant, parts: &[&str], grid: usize) -> Shader {
-    let occlusion = format!(
-        "@group(0) @binding({}) var occlusion: texture_2d<f32>;\n",
-        grid + 2
-    );
-    let mut parts = parts.to_vec();
-    parts.push(&occlusion);
-    lit(v, &parts, grid)
-}
 pub(crate) fn lighting(v: Variant) -> Shader {
-    lighting_variant(v, LIGHTING_PARTS, 11)
+    lit(v, LIGHTING_PARTS, 11)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     // The atlas at the binding after the probes' own.
     let atlas = local_shadows(15);
     let mut parts = LIGHTING_SCENE_SHADOWED_PARTS.to_vec();
     parts.push(&atlas);
-    lighting_variant(v, &parts, 16)
+    lit(v, &parts, 16)
 }
 pub(crate) fn ao(v: Variant) -> Shader {
     variant(v, AO_PARTS)
@@ -6011,6 +6202,12 @@ pub(crate) fn dynamic_meshes(v: Variant) -> Shader {
     shader.source += &caster_entries("dynamic");
     shader
 }
+/// The decal pass: the material images at 8 and 9 on the portable variant, as the surfaces'.
+pub(crate) fn decals(v: Variant) -> Shader {
+    let mut shader = variant(v, DECALS_PARTS);
+    shader.source += &material_fetch(v, 8);
+    shader
+}
 pub(crate) fn ui(v: Variant) -> Shader {
     ui_material(v, "return f.color;")
 }
@@ -6048,6 +6245,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("debug_draw", debug_draw(v)),
         ("strands", strands(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
+        ("decals", decals(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
         ("fxaa", fxaa(v)),

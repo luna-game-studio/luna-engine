@@ -19,6 +19,7 @@ mod assets;
 mod bindless;
 mod caps;
 mod debug_draw;
+mod decals;
 mod dynamic_meshes;
 mod gpu;
 mod import;
@@ -368,23 +369,57 @@ impl Material {
 pub const MAX_MATERIAL_SLOTS: usize = 16;
 
 component! {
-    /// A box in the world that repaints the surfaces inside it, like a poster stamped onto what it
-    /// covers. Its [`Transform`] places it: the translation is the box's centre and the scale its
-    /// half extents. `color` is the rgb the surface becomes and how much of it is the decal rather
-    /// than the surface; `normal_threshold` is how far a surface may face away from the box's own
-    /// axis and still take the decal (0 keeps it to surfaces that face it, and past 1 it is paint
-    /// through anything inside the box).
-    #[derive(Default)]
+    /// A box in the world that paints a material onto the opaque surfaces inside it, like a poster
+    /// stamped onto what it covers. Its [`Transform`] places it: the translation is the box's
+    /// centre and the scale its half extents, and it projects along its own +Z, the material's
+    /// images laid over the box's XY (u along +X, v along -Y).
+    ///
+    /// `material` is a [`Material`] entity (none: the default material), sampled as a surface
+    /// samples it: its base colour's alpha times its image's is how much of the surface becomes
+    /// the decal. `channels` names what the decal writes: the albedo, the normal (the material's
+    /// normal image around the box's +Z), the roughness and metalness, and the emission, which is
+    /// added to what the surface gives off. Overlapping decals land in `order`, lower first, and
+    /// by entity at the same order. `fade` is the share of the box's depth over which it fades out
+    /// towards each end (0 cuts at the ends). `normal_threshold` is how far a surface may face away
+    /// from the box's axis and still take the decal (0 keeps it to surfaces that face it, and past
+    /// 1 it is paint through anything inside the box). An unlit surface, a dynamic mesh and an
+    /// instance with [`NoDecals`] take none.
     pub struct Decal {
-        pub color: [f32; 4],
+        pub material: Option<Entity>,
+        #[flags(albedo = 1, normal = 2, roughness_metalness = 4, emission = 8)]
+        pub channels: u32,
+        pub order: i32,
+        pub fade: f32,
         pub normal_threshold: f32,
-        // How the decal lands on what is under it: 0 mixes by the colour's alpha as paint does,
-        // 1 adds the colour scaled by that alpha, 2 multiplies what is there by it.
-        pub mode: u32,
-        // The image the decal projects through its box's own XY, or `None` for a flat colour. Not
-        // sampled yet: every decal draws its flat colour.
-        pub texture: Option<Entity>,
     }
+}
+
+impl Default for Decal {
+    fn default() -> Self {
+        Decal {
+            material: None,
+            channels: Decal::ALBEDO | Decal::ROUGHNESS_METALNESS | Decal::EMISSION,
+            order: 0,
+            fade: 0.0,
+            normal_threshold: 0.0,
+        }
+    }
+}
+
+impl Decal {
+    /// `channels`: the base colour becomes the surface's albedo.
+    pub const ALBEDO: u32 = 1;
+    /// `channels`: the material's normal image, around the box's +Z, becomes the surface's normal.
+    pub const NORMAL: u32 = 2;
+    /// `channels`: the material's roughness and metalness become the surface's.
+    pub const ROUGHNESS_METALNESS: u32 = 4;
+    /// `channels`: the material's emission is added to what the surface gives off.
+    pub const EMISSION: u32 = 8;
+}
+
+component! {
+    /// Marks a [`MeshInstance`] that no [`Decal`] paints.
+    pub struct NoDecals {}
 }
 
 component! {
@@ -1043,6 +1078,7 @@ impl Renderer {
             "strand_segments": s.strand_segments,
             "dynamic_meshes": s.dynamic_meshes,
             "dynamic_triangles": s.dynamic_triangles,
+            "decals": s.decals,
             "debug_uploaded_batch_bytes": s.debug_uploaded_batch_bytes,
             "meshes": s.meshes,
             "uploaded_meshes": s.uploaded_meshes,
@@ -1154,6 +1190,7 @@ impl Module for RendererModule {
                 "Material",
                 "MaterialSlots",
                 "Decal",
+                "NoDecals",
                 "Probe",
                 "Sky",
                 "Fog",
@@ -1212,6 +1249,7 @@ impl Module for RendererModule {
         registry.register::<Material>();
         registry.register::<MaterialSlots>();
         registry.register::<Decal>();
+        registry.register::<NoDecals>();
         registry.register::<Probe>();
         registry.register::<Sky>();
         registry.register::<Fog>();

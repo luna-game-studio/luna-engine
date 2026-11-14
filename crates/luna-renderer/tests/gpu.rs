@@ -11737,70 +11737,6 @@ fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
 }
 
 #[test]
-fn a_decal_lands_differently_under_each_blend_mode() {
-    let _gpu = one_at_a_time();
-    for backend in backends() {
-        // The same grey decal, the same alpha, the same place: only the mode changes. Paint moves
-        // the surface to the grey, adding puts the grey on top of it, and multiplying darkens what
-        // it had. Every reading is one pixel of the ball's face.
-        let at = |mode: u32| {
-            let material = Material {
-                base_color: [0.6, 0.6, 0.6, 1.0],
-                roughness: 0.9,
-                ..Material::default()
-            };
-            let mut app = scene_in(
-                new_app(backend, SIZE)?,
-                sphere_mesh(),
-                material,
-                Transform::IDENTITY,
-                4.0,
-                [0.0, 0.0, -1.0],
-            );
-            let e = app.registry.spawn((Transform {
-                translation: [0.0, 0.0, 0.0],
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [6.0, 6.0, 6.0],
-            },));
-            app.registry.insert(
-                e,
-                (Decal {
-                    color: [0.5, 0.5, 0.5, 1.0],
-                    normal_threshold: 0.0,
-                    mode,
-                    texture: None,
-                },),
-            );
-            set_shadow_strength(&mut app, 0.0);
-            set_fx(&mut app, |fx| {
-                fx.bloom.bloom_intensity = 0.0;
-            });
-            app.update();
-            app.update();
-            let frame = frame(&mut app);
-            let (x, y) = pixel_of(0.5, 0.5);
-            Some(luminance(frame.pixel(x, y)))
-        };
-        let plain = match at(0) {
-            Some(v) => v,
-            None => continue,
-        };
-        // Mix lands on the decal itself, which is the baseline every other mode is read against.
-        let added = at(1).unwrap();
-        let multiplied = at(2).unwrap();
-        println!("{backend:?}: mix {plain}, add {added}, multiply {multiplied}");
-        assert!(
-            added > plain + 2,
-            "{backend:?}: adding is brighter than painting, {added} against {plain}"
-        );
-        assert!(
-            multiplied + 2 < plain,
-            "{backend:?}: multiplying is darker than painting, {multiplied} against {plain}"
-        );
-    }
-}
-
-#[test]
 fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -13271,79 +13207,378 @@ fn the_cascades_debug_view_paints_a_pixels_cascade_by_its_distance() {
     }
 }
 
+/// A flat light grey wall facing the camera three meters away and filling the frame, lit by a sun
+/// travelling along `light`, with no shadow and no bloom.
+fn decal_wall(backend: Backend, wall: Material, light: [f32; 3]) -> Option<App> {
+    let app = new_app(backend, SIZE)?;
+    let mut app = scene_in(app, box_mesh(), wall, FACING_WALL, 3.0, light);
+    set_shadow_strength(&mut app, 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
+    Some(app)
+}
+
+const WALL: Material = Material {
+    base_color: [0.9, 0.9, 0.9, 1.0],
+    roughness: 0.8,
+    ..RED_MATERIAL
+};
+
+/// A decal of `material` in a box centred on `centre` with half extents `half`, facing the camera
+/// of `decal_wall`.
+fn decal_box(
+    app: &mut App,
+    centre: [f32; 3],
+    half: [f32; 3],
+    material: Material,
+    decal: Decal,
+) -> luna_ecs::Entity {
+    let material = Some(app.registry.spawn((material,)));
+    let pose = Transform {
+        translation: centre,
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: half,
+    };
+    app.registry.spawn((pose, Decal { material, ..decal }))
+}
+
+/// The pixel that shows the point (`x`, `y`) of the plane of `decal_wall`'s wall.
+fn wall_pixel(x: f32, y: f32) -> (u32, u32) {
+    let scale = 1.0 / (FOV / 2.0).tan();
+    let ndc = (x / 3.0 * scale, y / 3.0 * scale);
+    let px = (ndc.0 * 0.5 + 0.5) * SIZE as f32;
+    let py = (0.5 - ndc.1 * 0.5) * SIZE as f32;
+    (px as u32, py as u32)
+}
+
+fn at(image: &Image, (x, y): (u32, u32)) -> [u8; 4] {
+    image.pixel(x, y)
+}
+
+/// How much greener than red and blue a pixel is.
+fn greener(p: [u8; 4]) -> i32 {
+    i32::from(p[1]) - i32::from(p[0].max(p[2]))
+}
+
 #[test]
-fn a_decal_repaints_the_surface_inside_its_box_and_nothing_outside_it() {
+fn a_decal_paints_its_material_image_through_its_box_by_the_image_alpha() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        // A white ball four meters out with a decal box over it. The box is two and a half meters
-        // wide and two deep, centred on the ball, so it covers the part of the surface the camera
-        // sees and the pixel in the middle turns the decal's colour.
-        let build = |decal: Option<(Transform, [f32; 4])>| -> Option<App> {
+        // An image whose left half is green and whose right half has no alpha, laid over a two
+        // meter square in the middle of the wall: the left half of the square turns green, the
+        // right half and everything outside the box keep the wall's colour.
+        let paint = |fade: f32, depth: f32| -> Option<Image> {
+            let mut app = decal_wall(backend, WALL, [0.3, -0.4, -1.0])?;
+            let texels: Vec<u8> = (0..16 * 16)
+                .flat_map(|i| [20, 220, 20, if i % 16 < 8 { 255 } else { 0 }])
+                .collect();
+            let image = spawn_texture(&mut app.registry, 16, 16, texels);
             let material = Material {
-                base_color: [0.9, 0.9, 0.9, 1.0],
-                roughness: 0.6,
+                base_color: [1.0; 4],
+                base_color_tex: Some(image),
                 ..Material::default()
             };
-            let mut app = scene_in(
-                new_app(backend, SIZE)?,
-                sphere_mesh(),
+            let decal = Decal {
+                channels: Decal::ALBEDO,
+                fade,
+                ..Decal::default()
+            };
+            decal_box(
+                &mut app,
+                [0.0, 0.0, depth],
+                [1.0, 1.0, 0.5],
                 material,
-                Transform::IDENTITY,
-                4.0,
-                [0.0, 0.0, -1.0],
+                decal,
             );
-            if let Some((pose, color)) = decal {
-                let e = app.registry.spawn((pose,));
-                app.registry.insert(
-                    e,
-                    (Decal {
-                        color,
-                        ..Decal::default()
-                    },),
-                );
-            }
-            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
-            Some(app)
+            Some(frame(&mut app))
         };
-        let box_at = |x: f32| Transform {
-            translation: [x, 0.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.6, 1.6, 1.0],
-        };
-        let green = [0.1, 0.9, 0.1, 1.0];
-        let (Some(mut bare), Some(mut painted), Some(mut away), Some(mut clear)) = (
-            build(None),
-            build(Some((box_at(0.0), green))),
-            build(Some((box_at(40.0), green))),
-            build(Some((box_at(0.0), [0.1, 0.9, 0.1, 0.0]))),
-        ) else {
+        let Some(mut bare) = decal_wall(backend, WALL, [0.3, -0.4, -1.0]) else {
             continue;
         };
-        let (plain, tinted) = (frame(&mut bare), frame(&mut painted));
-        let (a, b) = (center(&plain), center(&tinted));
-        let (c, d) = (center(&frame(&mut away)), center(&frame(&mut clear)));
-        println!("{backend:?}: bare {a:?}, decal over it {b:?}, box away {c:?}, alpha 0 {d:?}");
+        bare.update();
+        let bare = frame(&mut bare);
+        let (full, faded) = (paint(0.0, 0.0).unwrap(), paint(1.0, 0.25).unwrap());
+        let (left, right, outside) = (
+            wall_pixel(-0.5, 0.2),
+            wall_pixel(0.5, 0.2),
+            wall_pixel(1.5, 0.2),
+        );
+        println!(
+            "{backend:?}: left {:?} on {:?}, half faded {:?}; right {:?} on {:?}; outside {:?} on {:?}",
+            at(&full, left),
+            at(&bare, left),
+            at(&faded, left),
+            at(&full, right),
+            at(&bare, right),
+            at(&full, outside),
+            at(&bare, outside),
+        );
         assert!(
-            b[1] > b[0] + 40 && b[1] > b[2] + 40,
-            "{backend:?}: the surface inside the box turns the decal's colour, {b:?} against {a:?}"
+            greener(at(&full, left)) > greener(at(&bare, left)) + 100,
+            "{backend:?}: the image's opaque half paints the wall"
         );
         assert_eq!(
-            c, a,
-            "{backend:?}: a box that misses the ball changes nothing"
+            at(&full, right),
+            at(&bare, right),
+            "{backend:?}: where the image has no alpha the wall keeps its colour"
         );
         assert_eq!(
-            d, a,
-            "{backend:?}: and a decal with no alpha leaves the surface as it was"
+            at(&full, outside),
+            at(&bare, outside),
+            "{backend:?}: outside the box the wall keeps its colour"
         );
-        // The box is narrower than the ball, so the far side of the surface keeps its own colour:
-        // what is drawn is the box, not a tint over the whole mesh.
-        let outside = (SIZE / 2 + 14, SIZE / 2);
+        // The wall lies half way from the box's middle to its end, and the whole half fades.
+        let (g_bare, g_half, g_full) = (
+            greener(at(&bare, left)),
+            greener(at(&faded, left)),
+            greener(at(&full, left)),
+        );
+        assert!(
+            g_half > g_bare + 20 && g_half + 20 < g_full,
+            "{backend:?}: half way into the fade the decal is half there, {g_half} between \
+             {g_bare} and {g_full}"
+        );
+    }
+}
+
+#[test]
+fn a_decal_normal_image_bends_the_light_of_a_flat_wall_and_its_roughness_moves_the_highlight() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // The sun comes from the right: a normal image tilted right turns the wall towards it and
+        // one tilted left away from it. The decal writes the normal alone.
+        let tilted = |texel: [u8; 4]| -> Option<[u8; 4]> {
+            let mut app = decal_wall(backend, WALL, [-1.0, 0.0, -1.0])?;
+            if texel[3] > 0 {
+                let image = spawn_texture(&mut app.registry, 4, 4, texel.repeat(16));
+                let material = Material {
+                    base_color: [0.1, 0.9, 0.1, 1.0],
+                    normal_tex: Some(image),
+                    ..Material::default()
+                };
+                let decal = Decal {
+                    channels: Decal::NORMAL,
+                    ..Decal::default()
+                };
+                decal_box(&mut app, [0.0; 3], [1.0, 1.0, 0.5], material, decal);
+            }
+            Some(middle_after_two_frames(&mut app))
+        };
+        let Some(flat) = tilted([0; 4]) else {
+            continue;
+        };
+        let (right, left) = (
+            tilted([191, 128, 238, 255]).unwrap(),
+            tilted([64, 128, 238, 255]).unwrap(),
+        );
+        println!("{backend:?}: flat {flat:?}, tilted right {right:?}, tilted left {left:?}");
+        assert!(
+            luminance(right) > luminance(flat) + 15,
+            "{backend:?}: turned towards the sun the wall is brighter, {right:?} against {flat:?}"
+        );
+        assert!(
+            luminance(left) + 15 < luminance(flat),
+            "{backend:?}: turned away from it darker, {left:?} against {flat:?}"
+        );
+        assert!(
+            greener(right) < 10,
+            "{backend:?}: and the green base colour is not written, {right:?}"
+        );
+
+        // The sun comes from behind the eye, so the middle of the wall mirrors it: a smooth decal
+        // there shows a highlight the rough wall spreads out.
+        let smooth = |roughness: Option<f32>| -> Option<[u8; 4]> {
+            let mut app = decal_wall(backend, WALL, [0.0, 0.0, -1.0])?;
+            if let Some(roughness) = roughness {
+                let material = Material {
+                    base_color: [0.1, 0.9, 0.1, 1.0],
+                    roughness,
+                    ..Material::default()
+                };
+                let decal = Decal {
+                    channels: Decal::ROUGHNESS_METALNESS,
+                    ..Decal::default()
+                };
+                decal_box(&mut app, [0.0; 3], [1.0, 1.0, 0.5], material, decal);
+            }
+            Some(middle_after_two_frames(&mut app))
+        };
+        let (rough, shiny) = (smooth(None).unwrap(), smooth(Some(0.15)).unwrap());
+        println!("{backend:?}: rough wall {rough:?}, smooth decal {shiny:?}");
+        assert!(
+            luminance(shiny) > luminance(rough) + 30,
+            "{backend:?}: the smooth decal's highlight is brighter, {shiny:?} against {rough:?}"
+        );
+        assert!(
+            greener(shiny) < 10,
+            "{backend:?}: and its colour is not written, {shiny:?}"
+        );
+    }
+}
+
+#[test]
+fn overlapping_decals_land_by_order_then_entity_and_a_removed_one_reorders_none() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = decal_wall(backend, WALL, [0.3, -0.4, -1.0]) else {
+            continue;
+        };
+        let bare = middle_after_two_frames(&mut app);
+        let paint = |app: &mut App, base_color: [f32; 4], order: i32| {
+            let material = Material {
+                base_color,
+                ..Material::default()
+            };
+            let decal = Decal {
+                channels: Decal::ALBEDO,
+                order,
+                ..Decal::default()
+            };
+            decal_box(app, [0.0; 3], [1.0, 1.0, 0.5], material, decal)
+        };
+        // Three at the same order land by entity, green last.
+        let red = paint(&mut app, [0.9, 0.1, 0.1, 1.0], 0);
+        let blue = paint(&mut app, [0.1, 0.1, 0.9, 1.0], 0);
+        let green = paint(&mut app, [0.1, 0.9, 0.1, 1.0], 0);
+        let all = middle_after_two_frames(&mut app);
+        // The first one goes, which moves the others in the Registry's storage, not in the order.
+        app.registry.despawn(red);
+        let two = middle_after_two_frames(&mut app);
+        // A higher order lands over a later entity.
+        app.registry.get_mut::<Decal>(blue).unwrap().order = 1;
+        let raised = middle_after_two_frames(&mut app);
+        app.registry.despawn(blue);
+        app.registry.despawn(green);
+        let none = middle_after_two_frames(&mut app);
+        println!(
+            "{backend:?}: bare {bare:?}, all three {all:?}, red gone {two:?}, blue raised \
+             {raised:?}, none {none:?}"
+        );
+        assert!(
+            greener(all) > 40,
+            "{backend:?}: the last entity lands last, {all:?}"
+        );
+        assert!(
+            greener(two) > 40,
+            "{backend:?}: removing a third changes no order, {two:?}"
+        );
+        let blue_on_top = i32::from(raised[2]) - i32::from(raised[0].max(raised[1])) > 40;
+        assert!(
+            blue_on_top,
+            "{backend:?}: raised above green, blue lands last, {raised:?}"
+        );
         assert_eq!(
-            tinted.pixel(outside.0, outside.1),
-            plain.pixel(outside.0, outside.1),
-            "{backend:?}: the surface outside the box keeps its colour"
+            none, bare,
+            "{backend:?}: with the last decal gone the wall is its own colour again"
+        );
+    }
+}
+
+#[test]
+fn a_receiver_that_opts_out_or_is_unlit_takes_no_decal_and_the_albedo_view_shows_decals() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let green = Material {
+            base_color: [0.1, 0.9, 0.1, 1.0],
+            roughness: 0.2,
+            ..Material::default()
+        };
+        let decal = Decal {
+            channels: Decal::ALBEDO | Decal::ROUGHNESS_METALNESS,
+            ..Decal::default()
+        };
+        let middle = |wall: Material, opt_out: bool, view: DebugView, painted: bool| {
+            let mut app = decal_wall(backend, wall, [0.3, -0.4, -1.0])?;
+            if opt_out {
+                let mut walls = vec![];
+                (app.registry.query::<(luna_ecs::Entity, &MeshInstance)>())
+                    .for_each(&mut app.registry, |(e, _)| walls.push(e));
+                app.registry.insert(walls[0], (NoDecals {},));
+            }
+            if painted {
+                decal_box(&mut app, [0.0; 3], [1.0, 1.0, 0.5], green, decal);
+            }
+            set(&mut app, |s| s.debug_view = view as u32);
+            Some(middle_after_two_frames(&mut app))
+        };
+        let Some(bare) = middle(WALL, false, DebugView::Lit, false) else {
+            continue;
+        };
+        let lit = |opt_out, painted| middle(WALL, opt_out, DebugView::Lit, painted).unwrap();
+        let unlit_wall = Material {
+            shading: Material::UNLIT,
+            ..WALL
+        };
+        let unlit = |painted| middle(unlit_wall, false, DebugView::Lit, painted).unwrap();
+        let albedo = |painted| middle(WALL, false, DebugView::Albedo, painted).unwrap();
+        let (painted, opted_out) = (lit(false, true), lit(true, true));
+        let (unlit_bare, unlit_painted) = (unlit(false), unlit(true));
+        let (albedo_bare, albedo_painted) = (albedo(false), albedo(true));
+        println!(
+            "{backend:?}: bare {bare:?}, painted {painted:?}, opted out {opted_out:?}; unlit \
+             {unlit_bare:?} and painted {unlit_painted:?}; albedo {albedo_bare:?} and painted \
+             {albedo_painted:?}"
+        );
+        assert!(greener(painted) > 40, "{backend:?}: {painted:?}");
+        assert_eq!(
+            opted_out, bare,
+            "{backend:?}: an instance with no decals is not painted"
+        );
+        assert_eq!(
+            unlit_painted, unlit_bare,
+            "{backend:?}: an unlit surface takes no decal"
+        );
+        assert!(
+            greener(albedo_painted) > greener(albedo_bare) + 100,
+            "{backend:?}: the albedo view shows the decal, {albedo_painted:?}"
+        );
+    }
+}
+
+#[test]
+fn a_decal_emission_adds_light_and_leaves_the_albedo_alone() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // In the dark a decal that writes its emission alone lights the wall red; its blue base
+        // colour is not written.
+        let middle = |painted: bool, view: DebugView| -> Option<[u8; 4]> {
+            let mut app = decal_wall(backend, WALL, [0.3, -0.4, -1.0])?;
+            each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
+            if painted {
+                let material = Material {
+                    base_color: [0.1, 0.1, 0.9, 1.0],
+                    emissive: [2.0, 0.0, 0.0],
+                    ..Material::default()
+                };
+                let decal = Decal {
+                    channels: Decal::EMISSION,
+                    ..Decal::default()
+                };
+                decal_box(&mut app, [0.0; 3], [1.0, 1.0, 0.5], material, decal);
+            }
+            set(&mut app, |s| s.debug_view = view as u32);
+            Some(middle_after_two_frames(&mut app))
+        };
+        let Some(dark) = middle(false, DebugView::Lit) else {
+            continue;
+        };
+        let glowing = middle(true, DebugView::Lit).unwrap();
+        let (albedo_bare, albedo_painted) = (
+            middle(false, DebugView::Albedo).unwrap(),
+            middle(true, DebugView::Albedo).unwrap(),
+        );
+        println!(
+            "{backend:?}: dark {dark:?}, with the decal's emission {glowing:?}; albedo \
+             {albedo_bare:?} and {albedo_painted:?}"
+        );
+        assert!(
+            glowing[0] > dark[0] + 60 && glowing[2] <= dark[2] + 4,
+            "{backend:?}: the emission adds red light, {glowing:?} against {dark:?}"
+        );
+        assert_eq!(
+            albedo_painted, albedo_bare,
+            "{backend:?}: and the albedo is the wall's"
         );
     }
 }
@@ -13385,44 +13620,6 @@ fn spawn_decal(app: &mut App, rotation: [f32; 4], decal: Decal) -> luna_ecs::Ent
 }
 
 #[test]
-fn a_despawned_decal_stops_repainting_the_surface() {
-    let _gpu = one_at_a_time();
-    for backend in backends() {
-        // A green decal over a red one over the same ball, despawned one at a time: the list
-        // shrinks to one and then to none, and the surface has to follow both.
-        let Some(mut app) = decal_ball(backend) else {
-            continue;
-        };
-        let bare = middle_after_two_frames(&mut app);
-        let facing = [0.0, 0.0, 0.0, 1.0];
-        let paint = |color| Decal {
-            color,
-            ..Decal::default()
-        };
-        let red = spawn_decal(&mut app, facing, paint([0.9, 0.1, 0.1, 1.0]));
-        let green = spawn_decal(&mut app, facing, paint([0.1, 0.9, 0.1, 1.0]));
-        let both = middle_after_two_frames(&mut app);
-        app.registry.despawn(green);
-        let one = middle_after_two_frames(&mut app);
-        app.registry.despawn(red);
-        let none = middle_after_two_frames(&mut app);
-        println!("{backend:?}: bare {bare:?}, both {both:?}, the red one {one:?}, none {none:?}");
-        assert!(
-            both[1].saturating_sub(both[0]) > 40,
-            "{backend:?}: the green decal lands last, {both:?}"
-        );
-        assert!(
-            one[0].saturating_sub(one[1]) > 40,
-            "{backend:?}: with the green decal gone the red one shows, {one:?}"
-        );
-        assert_eq!(
-            none, bare,
-            "{backend:?}: with the last decal gone the surface is its own colour again"
-        );
-    }
-}
-
-#[test]
 fn a_decal_reaches_a_surface_facing_away_only_as_far_as_its_threshold_allows() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -13430,8 +13627,12 @@ fn a_decal_reaches_a_surface_facing_away_only_as_far_as_its_threshold_allows() {
         // the ball the camera sees faces straight away from it.
         let middle = |normal_threshold: f32| -> Option<[u8; 4]> {
             let mut app = decal_ball(backend)?;
+            let material = Some(app.registry.spawn((Material {
+                base_color: [0.1, 0.9, 0.1, 1.0],
+                ..Material::default()
+            },)));
             let decal = Decal {
-                color: [0.1, 0.9, 0.1, 1.0],
+                material,
                 normal_threshold,
                 ..Decal::default()
             };

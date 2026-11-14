@@ -20,6 +20,7 @@ use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 use crate::assets::{EntitySlots, RangeAlloc};
 use crate::bindless::{Binder, Bindless, Layout};
 use crate::debug_draw::{DebugDraw, DebugFrame, DebugGpu, LineSet};
+use crate::decals::{DecalGpu, DecalInputs, DecalPass, decals_of};
 use crate::dynamic_meshes::{
     DynamicBuffers, DynamicFrame, DynamicGpu, DynamicMesh, DynamicMoves, Packed,
 };
@@ -34,10 +35,10 @@ use crate::textures::{
     write_levels,
 };
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
-use crate::views::{DecalGpu, LightGpu, ProbeGpu, SceneLights};
+use crate::views::{LightGpu, ProbeGpu, SceneLights};
 use crate::{
-    Camera, DebugView, Decal, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh,
-    MeshInstance, PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
+    Camera, DebugView, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
+    PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -95,8 +96,8 @@ struct ViewGpu {
     /// In the view block of a shadow atlas tile, the light's range in metres, which the tile's
     /// depth is a share of; 0 in every other view block.
     tile_reach: f32,
-    /// How many decals and how many probes the frame has.
-    decal_count: u32,
+    pad: u32,
+    /// How many probes the frame has.
     probe_count: u32,
     /// The angular radius of the sun's disc in radians, 0 for none.
     sun_disc: f32,
@@ -1032,7 +1033,7 @@ impl ViewState {
                 0.0,
             ],
             tile_reach: 0.0,
-            decal_count: common.decals,
+            pad: 0,
             probe_count: common.probes,
             sun_disc: common.sky.sun_disc.max(0.0),
             texture_scale: [texture_scale, 0.0, 0.0, 0.0],
@@ -1246,9 +1247,8 @@ struct ViewCommon {
     frame_seconds: f32,
     /// Whether a local light holds a tile of the shadow atlas.
     tiles: bool,
-    /// How many decals and probes the frame has. Their buffers only grow, so the passes that walk
-    /// them stop at these counts instead of at the buffers' ends.
-    decals: u32,
+    /// How many probes the frame has. Their buffer only grows, so the passes that walk them stop
+    /// at this count instead of at the buffer's end.
     probes: u32,
     /// The scene's fog, which every view looks through.
     fog: Option<Fog>,
@@ -1475,7 +1475,8 @@ pub(crate) const LIGHTING_KINDS: [BindingKind; 9] = [
     sampled(SampleType::Float),
     READ,
     UNIFORM,
-    READ,
+    // The ambient occlusion target.
+    sampled(SampleType::UnfilterableFloat),
     storage_texture(TextureFormat::Rgba16Float),
 ];
 
@@ -1495,8 +1496,6 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKin
     // each tile and which ones, so the shader stops visiting every light in the frame.
     kinds.push(READ);
     kinds.push(READ);
-    // The ambient occlusion target, after the grid.
-    kinds.push(sampled(SampleType::UnfilterableFloat));
     kinds
 }
 pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
@@ -3274,15 +3273,6 @@ mod fog_tests {
     }
 }
 
-/// Every decal with the pose that places it.
-fn decals_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Decal)> {
-    let mut found = vec![];
-    registry
-        .query::<(&GlobalTransform, &Decal)>()
-        .for_each(registry, |(pose, decal)| found.push((*pose, *decal)));
-    found
-}
-
 /// The size the frame is drawn at: the target's size times `render_scale`, never empty. The tonemap
 /// writes the target at its own size, so a scale below one is what scales the frame back up.
 fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
@@ -3751,6 +3741,8 @@ pub(crate) struct FrameStats {
     /// What the dynamic mesh pass drew.
     pub dynamic_meshes: u32,
     pub dynamic_triangles: u32,
+    /// What the decal pass drew.
+    pub decals: u32,
     /// Bytes of batch vertices and indices uploaded for the frame.
     pub debug_uploaded_batch_bytes: u64,
     /// Mesh entities on the GPU, those uploaded this frame and their geometry bytes.
@@ -3958,6 +3950,10 @@ pub(crate) struct Gpu {
     strand_logs: ChangeFeed,
     /// The dynamic mesh pass, made on the first frame with dynamic meshes.
     dynamic: Option<DynamicGpu>,
+    /// The decal pass, made on the first frame with decals, and how many decals the last frame
+    /// drew.
+    decal_pass: Option<DecalPass>,
+    decal_draws: u32,
     /// The dynamic meshes' change logs, for the shadow maps they reach.
     dynamic_moves: DynamicMoves,
     /// What the last frame's dynamic mesh pass drew; `None` when it drew nothing.
@@ -4104,6 +4100,8 @@ impl Gpu {
             drawn_strands: vec![],
             strand_logs: ChangeFeed::default(),
             dynamic: None,
+            decal_pass: None,
+            decal_draws: 0,
             dynamic_moves: DynamicMoves::default(),
             last_dynamic: None,
             ui: None,
@@ -4586,6 +4584,20 @@ impl Gpu {
         let meshes = &self.meshes;
         self.instances
             .find_drawn(|mesh| meshes[mesh as usize].bounds, views, &mut wanted);
+        // A decal's material is drawn while the sphere around its box is inside a view.
+        for (_, pose, decal) in decals_of(registry) {
+            let Some(&row) = decal.material.and_then(|e| rows.get(&e)) else {
+                continue;
+            };
+            let (scale, _, centre) = pose.to_scale_rotation_translation();
+            let radius = scale.abs().length();
+            let inside = |planes: &[Vec4; 5]| {
+                (planes.iter()).all(|p| p.truncate().dot(centre) + p.w >= -radius)
+            };
+            if views.iter().any(inside) {
+                wanted[row as usize] = false;
+            }
+        }
         let mut drawn: Vec<Entity> = (named.iter())
             .filter(|(row, _)| !wanted[*row])
             .flat_map(|(_, textures)| textures.iter().copied())
@@ -5572,16 +5584,21 @@ impl Gpu {
         // Decals are few and cheap to collect, so every frame writes them all rather than tracking
         // which one moved.
         let mut decals = vec![];
-        let decals_of = decals_of(registry);
-        for (pose, decal) in decals_of {
-            // The image array is not built yet, so every decal draws its flat colour.
-            decals.push(DecalGpu::of(&pose, &decal, u32::MAX));
+        for (_, pose, decal) in decals_of(registry) {
+            let material = decal
+                .material
+                .and_then(|e| self.material_index.get(&e).copied());
+            decals.push(DecalGpu::of(&pose, &decal, material.unwrap_or(0)));
         }
         if !decals.is_empty() {
             self.buffers
                 .decals
                 .write(&mut self.device, bytemuck::cast_slice(&decals))?;
+            if self.decal_pass.is_none() {
+                self.decal_pass = Some(DecalPass::new(&mut self.device, self.variants)?);
+            }
         }
+        self.decal_draws = decals.len() as u32;
         // Probes are few too, and a reflection that finds one needs it this frame.
         let mut probes = vec![];
         for (pose, probe) in probes_of(registry) {
@@ -5672,7 +5689,6 @@ impl Gpu {
             time,
             dt: self.last_time.replace(time).map_or(0.0, |last| time - last),
             tiles: self.atlas.texture.is_some(),
-            decals: decals.len() as u32,
             probes: probes.len() as u32,
             sun: sun_record,
             sky,
@@ -5929,6 +5945,7 @@ impl Gpu {
             strand_segments: strand_counts.1,
             dynamic_meshes: dynamic_counts.0,
             dynamic_triangles: dynamic_counts.1,
+            decals: self.decal_draws,
             debug_uploaded_batch_bytes: match (&self.last_debug, &self.debug) {
                 (Some(_), Some(d)) => d.uploaded_batch_bytes,
                 _ => 0,
@@ -6870,6 +6887,21 @@ impl Gpu {
             let gbuffer = [albedo, normal, emissive];
             dynamic.add_pass(g, binder, view, materials, *buffers, gbuffer, vis, depth);
         }
+        if let Some(pass) = self.decal_pass.as_ref().filter(|_| self.decal_draws > 0) {
+            let inputs = DecalInputs {
+                view,
+                decals,
+                depth,
+                vis,
+                visible,
+                clusters,
+                instances,
+                materials,
+                material_fetch,
+            };
+            let gbuffer = [albedo, normal, emissive];
+            pass.add_pass(g, binder, inputs, gbuffer, self.decal_draws);
+        }
         let [_, albedo, normal, emissive, ..] = slot(g, Slot::AfterGbuffer, &mut targets, imports);
 
         // Motion between this frame and the last, for anything that reprojects: the debug view asks
@@ -7316,7 +7348,6 @@ impl Gpu {
             .texture(emissive, Access::Sampled(CS))
             .buffer(lights, Access::StorageRead(CS))
             .buffer(fx_buffer, Access::Uniform(CS))
-            .buffer(decals, Access::StorageRead(CS))
             .buffer(light_runs, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
             .texture(occlusion, Access::Sampled(CS))
@@ -7338,7 +7369,7 @@ impl Gpu {
                 }
                 res.push(BindingResource::whole(ctx.buffer(lights)));
                 res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
-                res.push(BindingResource::whole(ctx.buffer(decals)));
+                res.push(tex(ctx, occlusion)?);
                 res.push(tex(ctx, hdr)?);
                 if let Some(maps) = &shadow_map {
                     for map in maps {
@@ -7355,11 +7386,9 @@ impl Gpu {
                 if scene_shadowed {
                     res.push(tex(ctx, atlas)?);
                 }
-                // The cluster grid, after everything the variant already declared, then the
-                // occlusion.
+                // The cluster grid, after everything the variant already declared.
                 res.push(BindingResource::whole(ctx.buffer(light_runs)));
                 res.push(BindingResource::whole(ctx.buffer(light_indices)));
-                res.push(tex(ctx, occlusion)?);
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });

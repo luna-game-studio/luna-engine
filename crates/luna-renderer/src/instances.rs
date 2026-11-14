@@ -10,7 +10,7 @@ use luna_ecs::{ChangeFeed, ChangeLogKey, Disabled, Entity, Poll, Prefab, Registr
 
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
-use crate::MeshInstance;
+use crate::{MeshInstance, NoDecals};
 
 /// `mesh` of a free slot: no mesh, so the GPU instance cull skips it.
 pub(crate) const NO_MESH: u32 = u32::MAX;
@@ -25,8 +25,12 @@ pub(crate) struct InstanceGpu {
     pub material: u32,
     pub max_scale: f32,
     pub mesh: u32,
-    pub pad: u32,
+    /// [`TAKES_NO_DECAL`] when the entity has `NoDecals`.
+    pub flags: u32,
 }
+
+/// `flags` of an instance no decal paints.
+pub(crate) const TAKES_NO_DECAL: u32 = 1;
 
 /// Instance slots and what changed since the last `sync`.
 #[derive(Default)]
@@ -43,7 +47,8 @@ pub(crate) struct Instances {
     /// Live instances per material index: the index an instance names, the first of its slots.
     per_material: Vec<u32>,
     /// Where the last sync stopped reading the change logs of `GlobalTransform`,
-    /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `Prefab` and `Disabled`; `None`
+    /// `RenderTransform`, `InheritedVisibility`, `MeshInstance`, `NoDecals`, `Prefab` and
+    /// `Disabled`; `None`
     /// makes the next sync look at every instance.
     feed: ChangeFeed,
     /// Entities the last sync looked at.
@@ -116,7 +121,7 @@ impl Instances {
         self.feed = ChangeFeed::default();
     }
 
-    /// Entities whose pose, visibility, tags or `MeshInstance` changed, was removed or despawned since
+    /// Entities whose pose, visibility, tags, `MeshInstance` or `NoDecals` changed, was removed or despawned since
     /// the last sync, each once; every instance and every slot's entity when the change logs
     /// cannot tell.
     fn changed(&mut self, registry: &mut Registry) -> Vec<Entity> {
@@ -126,6 +131,7 @@ impl Instances {
                 w.register::<RenderTransform>(),
                 w.register::<InheritedVisibility>(),
                 w.register::<MeshInstance>(),
+                w.register::<NoDecals>(),
                 w.register::<Prefab>(),
                 w.register::<Disabled>(),
             ]
@@ -204,7 +210,10 @@ impl Instances {
                 material,
                 max_scale: t.max_scale(),
                 mesh,
-                pad: 0,
+                flags: match registry.get::<NoDecals>(e) {
+                    Some(_) => TAKES_NO_DECAL,
+                    None => 0,
+                },
             };
             self.shadow[slot as usize] = instance;
             self.count(slot, true);

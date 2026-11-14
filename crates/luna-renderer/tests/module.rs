@@ -898,6 +898,41 @@ fn dynamic_meshes_write_their_own_motion_right_after_the_motion_pass() {
     assert_eq!(at("dynamic_motion"), at("velocity") + 1, "{passes:?}");
 }
 
+/// A decal of the default material over the scene's sphere.
+fn decal(app: &mut App) -> luna_ecs::Entity {
+    app.registry.spawn((Transform::IDENTITY, Decal::default()))
+}
+
+#[test]
+fn decals_paint_the_g_buffer_in_a_pass_of_their_own_with_commands_that_follow_their_count() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let commands = |app: &mut App| stats(app)["commands"].as_u64().unwrap();
+    let mut plain = scene();
+    plain.update();
+    assert!(!live_passes(&mut plain).contains(&"decals".to_owned()));
+    let mut app = scene();
+    let mut all = vec![decal(&mut app)];
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("decals"), at("material_resolve") + 1, "{passes:?}");
+    assert!(at("decals") < at("lighting"), "{passes:?}");
+    let one = commands(&mut app);
+    all.push(decal(&mut app));
+    app.update();
+    let each = commands(&mut app) - one;
+    all.extend((2..100).map(|_| decal(&mut app)));
+    app.update();
+    assert_eq!(commands(&mut app), one + 99 * each);
+    assert_eq!(stats(&mut app)["decals"], 100);
+    for e in all {
+        app.registry.despawn(e);
+    }
+    app.update();
+    assert_eq!(commands(&mut app), commands(&mut plain));
+    assert!(!live_passes(&mut app).contains(&"decals".to_owned()));
+}
+
 #[test]
 fn a_dynamic_mesh_with_an_index_past_its_vertices_is_not_drawn() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();

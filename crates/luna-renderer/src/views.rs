@@ -10,7 +10,7 @@ use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry};
 use luna_scene::{GlobalTransform, InheritedVisibility, RenderTransform, render_pose};
 
 use crate::shaders::{ATLAS_COLUMNS, POINT_FACE_TILES};
-use crate::{Camera, Decal, DirectionalLight, PointLight, Probe, SpotLight};
+use crate::{Camera, DirectionalLight, PointLight, Probe, SpotLight};
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
@@ -30,55 +30,6 @@ pub(crate) struct LightGpu {
     /// lane left beside the outer one, and w one more than the shadow atlas tile the light holds,
     /// 0 for none.
     pub shadow: [f32; 4],
-}
-
-/// A box that repaints what is inside it, as the lighting pass reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-#[repr(C)]
-pub(crate) struct DecalGpu {
-    /// A world point mapped into the box's own space, where the box is the unit cube.
-    pub local_from_world: [f32; 16],
-    /// rgb the surface becomes, a how much of it is the decal.
-    pub color: [f32; 4],
-    /// xyz the box's outward axis in world space, w how far a surface may face away from it.
-    pub axis: [f32; 4],
-    /// x which [`crate::DecalMode`] the decal lands with, y the image layer it projects, which is
-    /// `NO_LAYER` for a flat colour.
-    pub params: [f32; 4],
-}
-
-impl DecalGpu {
-    /// The box a decal's pose places, with its scale as the half extents. `layer` is the decal
-    /// image it projects, `NO_LAYER` when it is a flat colour.
-    pub fn of(pose: &GlobalTransform, decal: &Decal, layer: u32) -> Self {
-        // `NO_LAYER` is the same sentinel the material rows use for an absent texture.
-        const NO_LAYER: u32 = u32::MAX;
-        let (scale, rotation, translation) = pose.to_scale_rotation_translation();
-        let half = scale.abs().max(glam::Vec3::splat(1e-4));
-        let world_from_local =
-            glam::Mat4::from_scale_rotation_translation(half, rotation, translation);
-        // The axis the decal projects along is the box's own +Z, in world space.
-        let axis = (rotation * glam::Vec3::Z).normalize_or(glam::Vec3::Z);
-        DecalGpu {
-            local_from_world: world_from_local.inverse().to_cols_array(),
-            color: decal.color,
-            axis: [
-                axis.x,
-                axis.y,
-                axis.z,
-                decal.normal_threshold.clamp(-1.0, 1.0),
-            ],
-            params: [
-                decal.mode.min(2) as f32,
-                match layer {
-                    NO_LAYER => -1.0,
-                    _ => layer as f32,
-                },
-                0.0,
-                0.0,
-            ],
-        }
-    }
 }
 
 /// A sphere that carries an environment, as the reflection pass reads it.
