@@ -2,6 +2,8 @@
 
 Resolves the design ticket of map #166 (#175). Requirements R12.0–R12.4 and, through them, R1.2, R3, R6, R7 and R11.1a. Evidence: [scripting research](../research/scripting.md) (RES §n; §8 is the recommendation, §9 the sketch this document starts from) and the measurements of §11 (harness `research/scripting-bench/`, `scripts/design_run.sh`, summarised by `scripts/design_report.py`). Written against the as-built [paradigm](paradigm.md), [modules](modules.md), ADR 0022 and ABI 2.5 (`crates/luna-abi/abi.json`). Decision record: [ADR 0023](../adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md). Implementation slices: [scripting-slices/](scripting-slices/) (S1–S12, §13).
 
+> **Compiled scripts (ADR 0042–0044).** [`compiled-scripts.md`](compiled-scripts.md) adds a second form of every script module: its TypeScript compiled to Rust per function at build time, linked into one crate with any Rust the module holds, and run beside the interpreter, which keeps running registration code and whatever did not compile. V8 is removed: natively trusted modules run on QuickJS-NG and their compiled functions from the module's library. In development, `luna.script` watches files and rebuilds the library on save. The sections this changes say so where they stand; slices T1–T9 build it.
+
 **Scope.** luna has three ways to add a module (ADR 0023):
 
 | Path | Where | What |
@@ -21,13 +23,13 @@ Where this document says "today", it describes the code at the commit of this de
 3. **`luna.script` is a static module, the script host.** It loads each script module as a child module (`App::add_module` of a `ScriptModule`, as `luna_module_begin` adds a C module) whose manifest requires `luna.script` and whose `build` is the new value `script` (§4).
 4. **The host's checks are shared, not copied.** The three checks the hot host applies to hot modules (a declaration against grants and ownership, call-time grant checks, the per-system access table) become public in `luna-app`, and `luna.script` applies them to every script call (§4.5).
 5. **Per-frame work is chunk callbacks over typed views.** `run(chunk)` once per chunk; `chunk.read(Transform)` returns a view whose accessors read the POD columns in place (§5.4).
-6. **Three JS backends, chosen by target and trust.** Trusted script modules run on the browser's JS engine on the web and on V8 natively when the `v8` feature is on; sandboxed ones, `script.eval`, and every module on a build without V8 run on QuickJS-NG, natively and compiled into the web module, with deterministic fuel, a memory cap and a stack limit (§6).
+6. **Three JS backends, chosen by target and trust.** Trusted script modules run on the browser's JS engine on the web and on V8 natively when the `v8` feature is on; sandboxed ones, `script.eval`, and every module on a build without V8 run on QuickJS-NG, natively and compiled into the web module, with deterministic fuel, a memory cap and a stack limit (§6). *Amended by ADR 0044:* V8 is removed; natively every interpreted module runs on QuickJS-NG, and a compiled module's typed functions run from its library (`compiled-scripts.md`).
 7. **TypeScript is transformed by oxc.** It is the smaller and faster of the two Rust transformers in the web module (§11.1); source maps carry error positions back to the TypeScript.
 8. **Determinism.** Script globals that read time, randomness or the collector are removed. Arithmetic, `Math.sqrt`, `Math.fround` and typed-array rounding agree bit for bit across engines and targets; the transcendental `Math` functions do not, even between QuickJS-NG natively and QuickJS-NG in the web module (§11.3), so a `platform` script module gets `luna.math`, which computes them from basic arithmetic (§6.6).
 9. **Reload keeps state in the Registry.** Module-level variables are a cache rebuilt by `load`; reload drops the contexts, transforms and evaluates the new source, runs `load`, and migrates changed layouts by field name (§7).
 10. **Agents script the engine.** `script.eval` runs TypeScript in a fresh QuickJS-NG context at the invoke boundary with the eval's grants; `script.describe` returns the TypeScript declarations of a module, API table or component; per-feature capabilities become API entries with eval examples and leave the catalog (§8).
-11. **The module's shape is statically analysable.** Contracts, system descriptors, API tables and capabilities are literal declarations, and callbacks touch data only through typed views and wrappers, so a later tool could translate a typed subset of a script module into a Rust source module (§5.10).
-12. **Every rule has a check.** Module tests run every script module on QuickJS-NG, on V8 when built, and in the browser smoke; `platform` modules compare snapshot hashes across backends; parallel systems compare 1 and 8 threads (§9).
+11. **The module's shape is statically analysable.** Contracts, system descriptors, API tables and capabilities are literal declarations, and callbacks touch data only through typed views and wrappers, so a later tool could translate a typed subset of a script module into a Rust source module (§5.10). *Realized by ADR 0042* as compiled functions of the same module, not a separate Rust module (`compiled-scripts.md`).
+12. **Every rule has a check.** Module tests run every script module on QuickJS-NG, on V8 when built, and in the browser smoke; `platform` modules compare snapshot hashes across backends; parallel systems compare 1 and 8 threads (§9). *Amended by ADR 0042 and 0044:* module tests run each module interpreted and compiled with equal snapshot hashes, events and faults (`compiled-scripts.md` §11).
 
 ## 1. Script concepts are paradigm concepts
 
@@ -272,7 +274,7 @@ Everything persistent is in the Registry: components, blobs, singletons. Module-
 
 ### 5.10 Rule: the module's shape is statically analysable
 
-A script module's contract and wiring must be readable from its source without running it, so that a later tool can translate a typed TypeScript subset of a script module into a Rust source module (a shared library natively, linked on the web; ADR 0023 "Future options"). The rule:
+A script module's contract and wiring must be readable from its source without running it, so that a later tool can translate a typed TypeScript subset of a script module into a Rust source module (a shared library natively, linked on the web; ADR 0023 "Future options"). That tool is `luna-tsc` (ADR 0042, `compiled-scripts.md`), which compiles the callbacks and helpers this rule keeps typed; registration code stays interpreted. The rule:
 
 1. **Declarations are literals.** Component layouts (`component(name, { field: type, … }, opts)`), channels, blob names, system descriptors (name, stage, labels, `before` / `after`, the query and every access list, `parallel`), the API tables provided (`api.provide` with a table name whose description is the file beside the script) and used (`api.use` of a contract-module constant or a literal name), and capability descriptors are written as literal values, at module top level or directly in `load`. Names are string literals; field types, stages and access lists are the runtime's constants and literal arrays of imported or top-level handles. No computed shapes: no layouts built in loops, no spread or conditional fields, no descriptors returned from functions, no registration that depends on Registry data or on another call's result.
 2. **Chunk callbacks touch data only through typed views and wrappers.** A `run`, API entry or capability handler reads and writes components through the views of `chunk.read` / `write` / `get` and `cx.registry`, events and blobs through `chunk.events` / `blob`, structural changes through `chunk.commands` and `chunk.send`, and other modules through `api.use` wrappers. It does not reach the column buffers, views' internals or the raw functions, and does not pass views out of the call.
@@ -337,6 +339,8 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 ### 6.3 V8 (feature `v8`)
 
+*Removed by ADR 0044* (`compiled-scripts.md` §9, slice T8): the compiled form is the fast native path. What follows describes it until T8 lands.
+
 - The `v8` crate, one platform per process, one isolate per script module and per replica, columns as external backing stores detached after the call, raw functions as function templates.
 - Trusted only: no fuel or memory cap (a module that loops hangs the frame, as a native module would); heap limits are set so runaway allocation fails loudly.
 - A developer debugs a trusted native script module through V8's inspector protocol; that integration is not part of this design.
@@ -360,6 +364,15 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 | targets without a JIT (iOS, consoles; not luna targets) | QuickJS-NG | QuickJS-NG |
 
 `LUNA_SCRIPT_BACKEND=quickjs|v8` overrides the choice for tests. The same source runs on all three, so a module's tests run on whichever are built (§9).
+
+*Amended by ADR 0042–0044* (`compiled-scripts.md` §4, §7, §9):
+
+| Build | Trusted | Sandboxed and `script.eval` |
+|---|---|---|
+| web | browser JS in the script realm; a compiled module's linked functions in the engine's wasm module | QuickJS-NG in the engine module |
+| native | QuickJS-NG without limits; a compiled module's linked functions from its library | QuickJS-NG; no library is ever opened |
+
+`LUNA_SCRIPT_BACKEND` keeps `quickjs`. Module tests run each module interpreted and compiled.
 
 ### 6.6 Determinism rules for script globals
 
@@ -432,7 +445,7 @@ Script modules can be `platform`-deterministic, and a script module's own tests 
 
 ### 7.1 Reload
 
-`module.reload` on a script module (or a dependency's reload) does what it does for any module (paradigm §10.6): dependents are unloaded, the module's systems, capabilities and API tables are removed, its contexts and replicas dropped; then `ScriptModule::load` reads and transforms the files again, evaluates them in a fresh context, runs `load`, components whose layout changed migrate by field name, dependents load again. State is whatever the Registry holds; module-level variables start empty. `luna.script` does not watch files; editors and agents call `module.reload`.
+`module.reload` on a script module (or a dependency's reload) does what it does for any module (paradigm §10.6): dependents are unloaded, the module's systems, capabilities and API tables are removed, its contexts and replicas dropped; then `ScriptModule::load` reads and transforms the files again, evaluates them in a fresh context, runs `load`, components whose layout changed migrate by field name, dependents load again. State is whatever the Registry holds; module-level variables start empty. `luna.script` does not watch files; editors and agents call `module.reload`. *Amended by ADR 0044:* with `ScriptSettings.watch_ms` set, `luna.script` watches script modules' files natively, reloads the new source at the next frame boundary and rebuilds a compiled module's library in the background (`compiled-scripts.md` §8).
 
 ### 7.2 Faults
 
@@ -579,6 +592,8 @@ The sample is `scripts/turret.ts`, a 3.5 KB script module in the shape of §5.2 
 
 V8 adds 47.7 MB to a stripped native binary (RES §3.3) against 46.0 MB for the whole native demo today (`luna-demo`, release, stripped; 58.5 MB unstripped), so it would double the binary, and the `v8` crate links a prebuilt static library downloaded at build time. QuickJS-NG gives every native build the full script feature set (trusted and sandboxed modules, eval) at 15.8 ms per 100k rows where V8 needs 0.17 ms (RES §3.1).
 
+*Superseded by ADR 0044:* V8 is removed (`compiled-scripts.md` §9).
+
 **Answer: behind the feature `v8`, off by default.** A game that runs heavy per-frame script systems natively turns it on; the default build, the tests of `cargo test --workspace` and C embedders do not carry it. Every slice that touches a backend also runs its tests with `--features v8` (§9).
 
 ### 11.3 Backend coverage in module tests and `platform` determinism
@@ -621,7 +636,7 @@ The research's question "fuel for wasm modules on the browser's engine" belonged
 
 - No change to native hot modules or the C ABI; no wasm hot modules (removed by #176).
 - No debugger integration (V8's inspector and the browser's DevTools work as they are; QuickJS-NG has none, RES §6).
-- No per-module trust list (§4.4), no file watching (§7.1), no caching of transformed source.
+- No per-module trust list (§4.4), no file watching (§7.1; *amended by ADR 0044:* development watches files, `compiled-scripts.md` §8), no caching of transformed source.
 - No script host running as a wasm module and no `module_begin` / `module_end` host functions (§4.2).
 
 ## 13. Implementation slices
@@ -642,3 +657,5 @@ Each slice is a ticket draft in [scripting-slices/](scripting-slices/). Order: `
 | [S10](scripting-slices/S10.md) | Catalog migration II: removing the deprecated capabilities | S9 |
 | [S11](scripting-slices/S11.md) | Gameplay in TypeScript, guides and paradigm text | S8 |
 | [S12](scripting-slices/S12.md) | Web: link source modules statically into the wasm build | #176 |
+
+The compiled form, mixed modules, projects, compile on save, V8's removal and hot updates are slices T1–T9 of [`compiled-scripts.md`](compiled-scripts.md) §17.

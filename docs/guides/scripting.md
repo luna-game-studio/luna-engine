@@ -2,7 +2,7 @@
 
 How to write a module in TypeScript. A script module is a full module ([module-authoring.md](module-authoring.md)): a manifest, a data contract, systems over declared queries, API tables it provides and uses, capabilities, grants, faults and reload, with the same rules and checks as a Rust or hot module. The design is [design/scripting.md](../design/scripting.md); this guide is how to use it.
 
-Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `turret` and `orbit` beside it, the demo's `counter` (`examples/demo/assets/modules/counter/`), and the TypeScript gameplay module `game.combat` (`examples/gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
+Sections marked with a slice id (T1–T9) describe the compiled form of [design/compiled-scripts.md](../design/compiled-scripts.md), which those slices build; until then they are the plan, not the engine. Every code block below is an excerpt of a module that is built and tested: the guide's own module `game.spin` (`crates/luna-script/examples/guide/`), the examples `turret` and `orbit` beside it, the demo's `counter` (`examples/demo/assets/modules/counter/`), and the TypeScript gameplay module `game.combat` (`examples/gameplay/scripts/combat/`). `every_code_block_of_the_scripting_guide_is_an_excerpt_of_the_examples` (`crates/luna-script/tests/guide.rs`) fails when one no longer is.
 
 ## 1. Where scripts fit
 
@@ -240,7 +240,7 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 | the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, so `chunk.get` and API calls cost more than on V8 |
 | QuickJS-NG (native default, sandbox, eval) | 17.1 ms | an API call 0.74 µs; `script.eval` about 0.8 ms; a parallel system over 1M rows 4.9 to 7.1 times faster on 8 threads than on one |
 
-V8 adds 47.7 MB to a stripped native binary, so it is off by default; a game whose script systems carry real per-frame work natively turns it on. QuickJS-NG gives every build the whole feature set. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
+V8 is removed by T8 (ADR 0044): the compiled form (§16) is the fast native path, and natively every interpreted module runs on QuickJS-NG. Until then: V8 adds 47.7 MB to a stripped native binary, so it is off by default; a game whose script systems carry real per-frame work natively turns it on. QuickJS-NG gives every build the whole feature set. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
 
 ## 11. Determinism
 
@@ -316,3 +316,36 @@ A game writes the same files from its own App with `luna_script::declarations(&m
 ## 15. Gameplay in TypeScript
 
 The gameplay guide's damage zone is written as a script module too: `examples/gameplay/scripts/combat/` registers the Rust module's contract under the same names and runs the same two fixed-stage systems, and the gameplay behaviour test passes with it on every built backend, as it does with the Rust module, the hot module, the C program and an agent ([gameplay.md](gameplay.md) §6).
+
+## 16. Compiled modules (T1–T9)
+
+A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on QuickJS-NG or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
+
+**What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`), never from annotations alone, so `any`, `as` and `!` keep a function interpreted unless luna proves them. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
+
+**What runs interpreted, and why.** Every fallback is reported with its reason and position: as a warning when the library builds, in `.luna-cache/modules/<module>/report.luna`, and by `script.describe` (each function's `form` and `reason`) and `script.list` (counts per module):
+
+```text
+shop.ts:90:1 'describe' runs interpreted: builds a string with + (strings compile later)
+```
+
+A function stays compiled where it compiled; the others run at interpreter speed. Two habits keep systems compiled: write `f32` arithmetic with `Math.fround` (it compiles to `f32` with the same bits), and keep per-row work on views and records rather than strings.
+
+**Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`.
+
+**The project** names each of the game's modules and its form per build, and `luna-module build` builds the libraries (T6):
+
+```text
+[module game.combat]
+path = "scripts/combat/combat.luna"
+form = compiled
+
+[when debug]
+form = interpreted
+```
+
+**Rust in the same module.** A module may hold Rust beside its TypeScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
+
+**The edit loop.** With `ScriptSettings.watch_ms` set (the example projects set 250 under `[when debug]`), a saved file runs at the next frame, its edited functions interpreted, and the library rebuilt in the background is linked when it lands; a build error shows in `script.list` and the module keeps running (T7). On the web the browser's engine runs the source.
+
+**Hot updates.** A shipped compiled module can take a signed update of its source for the build it patches; the changed functions run interpreted. Layouts, the API tables and the manifest may not change (T9).

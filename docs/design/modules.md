@@ -152,6 +152,18 @@ A browser cannot load a native library, so on the web every module whose source 
 - **Statics.** A linked module's statics (its caches) exist once per binary, so every App in the process shares them; a loaded library has its own per shadow copy. Tests that run a linked module in several Apps run them one at a time.
 - **Panics.** Natively a panic in a linked module is caught at the entry point and faults the module, as for a loaded one. On wasm32, which does not unwind, a panic aborts the instance.
 
+## Script modules with a library: compiled and mixed modules
+
+*Designed by ADR 0042 and 0043* ([`compiled-scripts.md`](compiled-scripts.md); slices T1, T5, T6). A script module (`build = "script"`) may carry a **module library**: one crate holding the Rust `luna-tsc` generates from its TypeScript and, in a **mixed module**, hand-written Rust, under one `luna_module!(M, manifest = "…", script = "<entry>.ts")`, a `cdylib` natively and an rlib linked on the web. `luna.script` hosts the module and opens the library (a shadow copy natively, `luna_script::add_library` by module name on the web); the module keeps one manifest, one contract, one fault scope and one reload.
+
+- **One host table.** The SDK keeps the table it receives at load in one static per binary, so every library in a binary must be served by one table. `luna-app`'s table decodes the C arguments and calls a `HostScope` trait object named by the call's handle; the hot host's scope and `luna.script`'s implement it, each with its own checks (grants, declared access, ownership).
+- **ABI 2.6** appends `spawn_entity`, `chunk_time`, `closure`, `cells`, `call_script` and `fail`, and the optional exports `luna_module_compiled` (the library's description) and `luna_module_call` (a compiled function by id, arguments encoded by type). Compiled systems and API entries use `luna_module_run_chunk` and `luna_module_api_call` with ids from `0x8000_0000` up.
+- **Mixed modules.** Both parts register into the module's one context: the Rust part's `load` first, then the TypeScript's. Rust functions of the crate's `script` module are callable from TypeScript (`import { … } from "<module>/rust"`), exported TypeScript functions from Rust (`crate::ts`), and a component declared on either side gets a generated type on the other (`layout!` in Rust). Re-entry inside the module is allowed; a call back from another module is `WRONG_PHASE`.
+
+## A project's modules
+
+*Designed by ADR 0043* ([`compiled-scripts.md`](compiled-scripts.md) §7; slice T6). `project.luna` lists the game's own modules in `[module <name>]` sections (`path` to the manifest, `form = interpreted | compiled`, with `[when]` overrides per build) instead of relying only on scanning `module_dirs`, which stays for dropped-in modules. `luna-module build` builds each compiled module as its own crate, typed from the contract files of its requirements (which gain channels and API descriptions). `Project::run` adds linked Rust modules and registers compiled libraries before any script module loads, so on the web a script module that requires a linked module finds it. Dependencies stay `requires` and `uses.apis`.
+
 ## Rust SDK for hot modules
 
 `luna-abi` contains the `#[repr(C)] LunaHostV2` table, the status table, and the `luna_module!` macro, which generates the entry points and `linked()` from a Rust type implementing `luna_abi::HotModule` ("Linked modules"). A `Host` handle wraps the table the module receives in `luna_module_load`; the module builds as a `cdylib` (the examples also build as an `rlib`).

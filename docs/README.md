@@ -10,7 +10,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [Architecture](design/architecture.md): the core, the modules, the libraries and their crates.
 - [Glossary](../GLOSSARY.md): the project's vocabulary.
 - [Module authoring guide](guides/module-authoring.md): how to write a module (the extension unit) as static Rust, a hot native module, from C or as a TypeScript script module, with its API tables and capabilities.
-- [Scripting guide](guides/scripting.md): how to write a script module in TypeScript: files and manifest, the `luna` API, views and systems, API tables, capabilities, state, determinism, reload, tests, editor setup, trust and performance per backend.
+- [Scripting guide](guides/scripting.md): how to write a script module in TypeScript: files and manifest, the `luna` API, views and systems, API tables, capabilities, state, determinism, reload, tests, editor setup, trust and performance per backend, and the compiled form (TypeScript compiled to Rust per function).
 - [Gameplay guide](guides/gameplay.md): one gameplay feature written as a Rust module, a hot module, from C, as a TypeScript script module and by an agent.
 
 ## Design (one document per subsystem)
@@ -31,6 +31,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | Physics (Jolt-modeled rigid bodies, ECS module) | [design/physics.md](design/physics.md) | `luna-physics`, `luna-physics-hair`, `luna-physics-module` |
 | Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
 | Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
+| Compiled scripts: TypeScript compiled to Rust per function, mixed Rust and TypeScript modules, a project's module list, compile on save, hot updates | [design/compiled-scripts.md](design/compiled-scripts.md) | `luna-tsc`, `luna-script-rt`, `luna-script`, `luna-abi`, `luna` |
 | Assets: the `.luna` text format, asset ids, import pipeline, packaging | [design/assets.md](design/assets.md) | `luna-format`, `luna-scene` |
 | Resources: references, the VRAM cache every consumer shares, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer`, `luna-ui` |
 | Asset residency: stubs, the mark, the warm tier, reloading from the pack or the import cache | [design/residency.md](design/residency.md) | `luna-scene`, `luna-ecs`, consumers |
@@ -59,7 +60,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0020](adr/0020-one-status-table-and-one-naming-scheme-for-c-hot-modules-and-agents.md) One status table and one naming scheme for C, hot modules and agents.
 - [0021](adr/0021-scenes-prefabs-and-assets-are-entities.md) Scenes, prefabs and assets are entities.
 - [0022](adr/0022-script-hosts-are-modules-whose-scripts-are-modules.md) Script hosts are modules, and each script they load is a module.
-- [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path.
+- [0023](adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md) Native modules are shared libraries, web modules are linked from source, and scripts are the cross-platform extension path (its V8 backend is superseded by 0044).
 - [0024](adr/0024-wasm-hot-modules-are-removed.md) wasm hot modules are removed; hot modules are native shared libraries.
 - [0025](adr/0025-one-sectioned-text-format-short-random-ids-and-imports-as-regenerable-caches.md) One sectioned text format for every pre-packaging file, 10-character random asset ids, and imports as regenerable caches.
 - [0027](adr/0027-runtime-resources-live-in-bounded-caches-outside-the-world.md) Runtime resources live in bounded caches outside the World, referenced by handles.
@@ -75,6 +76,9 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0038](adr/0038-local-lights-cast-into-tiles-of-one-shadow-atlas.md) Local lights cast into tiles of one shadow atlas (supersedes 0033's entry point per map and 0036's one shadowing spot).
 - [0039](adr/0039-a-point-light-casts-into-six-tiles-drawn-past-their-edges.md) A point light casts into six tiles drawn past their edges.
 - [0041](adr/0041-unused-imports-become-stubs-after-an-idle-time-under-a-ram-budget.md) Unused imports become stubs after an idle time, under a RAM budget; in use is reachability (amends 0021 and 0027).
+- [0042](adr/0042-typescript-compiles-to-rust-per-function-and-the-rest-of-a-module-is-interpreted.md) TypeScript compiles to Rust per function, and the rest of a module is interpreted; types come from luna, never from annotations alone.
+- [0043](adr/0043-a-module-is-one-crate-of-rust-and-typescript-served-through-one-host-table.md) A module is one crate of Rust and TypeScript, served through one host table; a project lists its modules with their form per build (amends 0022 and 0023).
+- [0044](adr/0044-v8-is-removed-and-development-compiles-on-save.md) V8 is removed, and development compiles on save; shipped compiled modules take signed hot updates of their source (supersedes 0023's V8 backend).
 
 ## Research notes
 

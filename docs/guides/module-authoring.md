@@ -22,7 +22,7 @@ Every module, whatever language or build, has:
 
 What may differ between modules are three properties, never the contract:
 
-- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary, which is how the web build runs it, §4) or `script` (TypeScript that the script host `luna.script` loads at runtime, on every target, §5). There are no wasm hot modules: scripts are the flexible, cross-platform extension;
+- **build**: `static` (Rust linked into the binary), `native` (a `cdylib` loaded from a file), `linked` (a `native` module's crate linked into the binary, which is how the web build runs it, §4) or `script` (TypeScript that the script host `luna.script` loads at runtime, on every target, §5; it may also carry a library of its TypeScript compiled to Rust and Rust of its own, §5.1). There are no wasm hot modules: scripts are the flexible, cross-platform extension;
 - **grants**: what the App's policy gives it; native and static code is trusted but still checked at every host and API boundary;
 - **restart**: every module can be disabled and enabled live; `native` and `script` modules reload code live; `static` and `linked` modules need a process restart for new code.
 
@@ -246,11 +246,36 @@ export function load(): void {
     parallel: true,
 ```
 
-- `luna_script::load(&mut app, "spin.luna")` (or the capability `script.load`) adds it, and so does the runner when the files are below one of the project's `module_dirs`; `module.reload` reloads its code live. Trusted script modules run on V8 natively (feature `v8`) or the browser's engine on the web, else on QuickJS-NG; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under the manifest's `limits`.
+- `luna_script::load(&mut app, "spin.luna")` (or the capability `script.load`) adds it, and so does the runner when the files are below one of the project's `module_dirs`; `module.reload` reloads its code live. Trusted script modules run on V8 natively (feature `v8`, removed by T8) or the browser's engine on the web, else on QuickJS-NG; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under the manifest's `limits`.
 - Declarations are literal values (contracts, system descriptors, tables, capabilities) and callbacks touch data only through views and API wrappers (scripting §12).
 - **Determinism.** Time, randomness and the collector are gone from a script's globals (`Date`, `Math.random`, … throw). The transcendental `Math` functions differ between engines; a manifest with `determinism = platform` gets `luna.math`'s for `Math` (the Rust `libm`, the same bits everywhere) and its `**` and `**=` fail the load (use `Math.pow`).
 - **No async callbacks on the web.** The browser runs promises only after the frame, so there a `load`, `run`, capability or API entry that returns a promise faults the module. Write callbacks as plain functions.
 - A script system with `parallel: true` runs its chunks on the job pool natively, each worker thread on its own replica of the script module: its own context with its own module-level variables. So a parallel `run` writes nothing at module level (a counter or cache there would differ per thread and per thread count); what it keeps goes into components. A replica runs the module's `load` again and must register the same things in the same order, so `load` depends on nothing but its own source. On the web, parallel systems run serially.
+
+### 5.1 Rust and TypeScript in one module (T5)
+
+A module's TypeScript may be compiled to Rust (scripting guide §16), and a module may hold hand-written Rust beside it: one manifest, one crate, one contract. The crate's `build.rs` compiles the TypeScript and `luna_module!` puts both parts under one entry table (design `compiled-scripts.md` §6):
+
+```rust
+// src/lib.rs of the mixed module game.armor
+luna_abi::layout! {
+    /// Damage taken is multiplied by `1 - reduction`.
+    pub struct Armor = "game.armor::Armor" { reduction: f32 }
+}
+pub mod script;   // its public functions are callable from TypeScript
+luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.ts");
+
+// src/script.rs
+pub fn mitigate(armor: Armor, amount: f32) -> f32 {
+    amount * (1.0 - armor.reduction.clamp(0.0, 0.9))
+}
+```
+
+- TypeScript imports the Rust part's functions and components from `"<module>/rust"` (`import { Armor, mitigate } from "game.armor/rust"`); compiled TypeScript calls them directly, interpreted TypeScript through a generated binding.
+- Rust calls the functions the TypeScript entry file exports through `crate::ts`, and reads TypeScript-declared components through the structs generated there.
+- The Rust part's `load` runs before the TypeScript's; a fault in either part faults the module; a reload reloads both.
+- Calls inside the module may nest (TypeScript to Rust to TypeScript); a call back from another module is `WRONG_PHASE`, as everywhere.
+- The project lists the module with `form = compiled` and `luna-module build` builds its crate (T6).
 
 ## 6. API tables
 
@@ -317,7 +342,7 @@ Requests to enable, disable or reload modules are applied after the frame, at th
 
 - Test through a headless App: spawn entities, `app.update()` (one fixed step per update when no platform writes `Time`), read components and channels.
 - `luna_app::testing::check_module(|| make_app(), "game.spin")`: name and semver version, contract against what `load` registered, system labels listed in `provides.labels`, at most two exclusive systems.
-- A script module's tests are `*.test.ts` files beside its manifest whose `test_*` exports get `t` (`t.registry`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the TypeScript line of a failure. `crates/luna-script/examples/orbit` is the model: its `orbit.test.ts` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
+- A script module's tests are `*.test.ts` files beside its manifest whose `test_*` exports get `t` (`t.registry`, `t.invoke`, `t.api`, `t.update(n)`, `t.fixed(n)`, `t.assert`, `t.equal`); `luna_script::testing::check_script_module(make_app, dir)` runs `check_module`, `check_docs`, `check_capabilities` and those tests on every backend the build has, naming the backend and the TypeScript line of a failure; with a library (T2) it runs them interpreted and compiled and compares snapshot hashes, events and faults. `crates/luna-script/examples/orbit` is the model: its `orbit.test.ts` pins a snapshot hash that a `platform` module reaches on every backend (scripting §13).
 - `check_capabilities(|| make_app(), "game.spin")`: ids, schemas and every example run against a fresh App.
 - Run tests in debug: the access guard faults a system that touches undeclared data.
 - Reload: `reload_keeps_system_order`-style tests that disable and enable your module and compare `schedule.list`.

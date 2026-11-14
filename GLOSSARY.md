@@ -120,7 +120,7 @@ A Module whose build is native: a shared library loaded from a file at runtime t
 _Avoid_: DLL plugin, mod
 
 **Host API**:
-The versioned, append-only function table through which a Hot Module reaches the Core; the C API is generated from the same description. The Script Host does not use it: it calls the Core directly and applies the same checks.
+The versioned, append-only function table through which a Hot Module reaches the Core; the C API is generated from the same description. The Script Host calls the Core directly for interpreted code and serves a Module Library's calls through the same table, with the same checks.
 _Avoid_: Engine API (for the host table)
 
 **API Table**:
@@ -153,7 +153,7 @@ A Module written in TypeScript (or JavaScript): an entry file exporting `load`, 
 _Avoid_: Script (for a whole module), behaviour, mod
 
 **Script Host**:
-The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript engine: QuickJS-NG, V8, or the browser's.
+The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript engine (QuickJS-NG, or the browser's on the web; V8 until it is removed), and links each Module Library a Script Module brings.
 _Avoid_: Script engine (for the Module), VM (for the Module)
 
 **Linked Module**:
@@ -165,7 +165,7 @@ The generated JavaScript module, named after a Module, through which a Script Mo
 _Avoid_: Bindings module, typings
 
 **Trusted Module**:
-A Module the App's policy runs without a sandbox (static, native and linked Modules, and Script Modules while the policy trusts them); its Grants are still checked at every boundary.
+A Module the App's policy runs without a sandbox (static, native and linked Modules, and Script Modules while the policy trusts them; only then is a Script Module's Module Library opened); its Grants are still checked at every boundary.
 _Avoid_: Privileged module, unsafe module
 
 **Sandboxed Module**:
@@ -187,6 +187,46 @@ _Avoid_: Worker module, clone
 **Script Test**:
 A `test_*` export of a Script Module's `*.test.ts` file: it drives a fresh App holding the Module through the Registry and the Module's Contract Module, and runs against the Module on every JavaScript engine the build has.
 _Avoid_: Unit test (for these)
+
+**Compiled Form**:
+A Script Module run with its Module Library: the functions the compiler could type run as Rust, the rest of the Module, its registration included, on the Module's interpreter. The project chooses it per build; the other form is the interpreted one, the source alone.
+_Avoid_: AOT module, native script
+
+**Module Library**:
+The one Rust crate of a Script Module: the Rust `luna-tsc` generated from its TypeScript and, in a Mixed Module, hand-written Rust, under one `luna_module!`; a shared library natively, linked into the engine's wasm module on the web.
+_Avoid_: Script DLL, plugin library
+
+**Mixed Module**:
+A Module whose code is both TypeScript and hand-written Rust in one crate, with one Manifest, one Data Contract, calls both ways and one reload.
+_Avoid_: Hybrid module, two-part module
+
+**Fallback**:
+A function of a Module in the Compiled Form that runs interpreted, reported with its reason and position by the build and by `script.describe`.
+_Avoid_: Deopt, slow path
+
+**Fingerprint**:
+The hash of a function's source text, the declarations it reads and the Fingerprints of the Module functions it calls; a compiled body is linked at load only where it still matches the loaded source.
+_Avoid_: Version (for a function), checksum
+
+**Checked Entry**:
+How interpreted code calls a compiled function: the arguments are converted by type, and when one is not of the compiled type the function's interpreted body runs instead.
+_Avoid_: Wrapper, guard
+
+**Trampoline**:
+How compiled code calls a function that runs interpreted: a host call nested in the current call into the Module's interpreter context.
+_Avoid_: Callback, bridge
+
+**Module Cell**:
+A captured binding that compiled code reads and other code writes after it is initialised: a typed slot in a block the Script Host owns per load, reset by reload.
+_Avoid_: Global, static (for these)
+
+**Compile on Save**:
+Development of a Module in the Compiled Form: a saved file runs at once with its edited functions interpreted, and the Module Library rebuilt in the background is linked when it lands.
+_Avoid_: JIT (luna has none), hot compile
+
+**Hot Update**:
+A signed set of changed source files for one build of a Module in the Compiled Form; its changed functions run interpreted against the shipped Module Library, and it may not change layouts, API Tables or the Manifest.
+_Avoid_: Patch (for this), OTA update
 
 ## Scenes and gameplay
 
@@ -263,7 +303,7 @@ A generated Luna File holding a Module's Component Descriptors, so files are che
 A name (`web`, `release`, a custom one) whose `[when]` Sections apply only while it is active; an App's active set is the built-in ones plus those its Project adds.
 
 **Project**:
-The Luna File `project.luna` describing a game: its Modules, its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
+The Luna File `project.luna` describing a game: its Modules (its own ones with their manifest and the form each takes per build), its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
 _Avoid_: Game config, manifest (for this)
 
 **Package**:

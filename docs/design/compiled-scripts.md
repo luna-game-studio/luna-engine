@@ -1,0 +1,659 @@
+# Compiled scripts: TypeScript modules compiled to Rust per function, and modules of Rust and TypeScript
+
+Resolves the design ticket #401 of map #396 (requirement R12, with R1.2, R3, R6 and R8.3). The nine decisions it turns into a design are those of #400; the evidence is the research of #397 ([engine contract](../research/script-language-engine-contract.md), "contract §n"), #398 ([prior art](../research/script-language-prior-art.md), "prior art §n") and #399 ([backends](../research/script-language-backends.md), "backends §n"), and the earlier [AOT research](../research/scripting-aot.md) ("AOT §n") whose prototype B (`research/scripting-aot/ts2rs`) the compiler grows from. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`modules.md`](modules.md) (ABI 2.5), [`paradigm.md`](paradigm.md) §2, §3.4, §9, §12 and ADRs 0022, 0023, 0024 and 0028. Decision records: ADR 0042, ADR 0043, ADR 0044. Slices: [`compiled-scripts-slices/`](compiled-scripts-slices/) (T1–T9, §17).
+
+Today a script module is TypeScript that luna transforms with oxc and runs on QuickJS-NG, on V8 natively with the feature `v8`, or on the browser's engine. This document adds a second form of the same module: its TypeScript compiled to Rust at build time, function by function, linked into one crate with any Rust the module holds, and run beside the interpreter that keeps running whatever did not compile. V8 goes.
+
+Files are shown in today's Luna File syntax (the project's `[module]` sections, the build report, the hot update). Map #406 replaces that syntax with a well-known format; these files take whatever it settles, with the same fields.
+
+## 0. The design in ten points
+
+1. **One module, two forms.** A script module (`build = "script"`, hosted by `luna.script`) runs **interpreted** (its source on QuickJS-NG or the browser's engine, as today) or **compiled** (the same source plus a **module library**: one Rust crate built from it). Manifest, contract, tests, faults and reload are the same; the project says which form each build uses (§7).
+2. **The unit is the function.** The compiler `luna-tsc` compiles every function it can type completely; every other function of the module stays interpreted, in the module's own interpreter context. Registration code (top level and `load`) is always interpreted. At load, `luna.script` links a compiled body only where the function's **fingerprint** still matches the loaded source, so fallbacks, compile on save and hot updates are one mechanism (§2, §4.1).
+3. **Types come from luna.** Component layouts, channel records, API descriptions, capability argument schemas and `luna.d.ts`, plus proofs (literals; integers below 2^53; int32 from bit operators; `f32` from `Math.fround`). Annotations are never trusted: `any`, `as`, `!` and unchecked indexing keep a function interpreted unless luna's declarations prove them. `eval` of a string, `new Function` and `with` are rejected with a position in every form (§2.2).
+4. **Every fallback is reported** with its reason and position: in the build report, as a cargo warning per function, and in `script.describe` and `script.list` (§2.4, §12).
+5. **Typed IR to Rust with JavaScript's meaning.** Every operator Rust spells differently goes through the runtime crate `luna-script-rt` (ToInt32, `Math.round`, `min`/`max`, Number-to-string, an insertion-ordered map); every transcendental is `libm`; operands are evaluated in source order; every fallible site returns `Result<_, Fault>` and names `file:line:column`; nothing panics (§3).
+6. **Boundaries copy, by type.** Interpreted code enters a compiled function through its **checked entry** (arguments that are not the compiled types run the interpreted body instead); compiled code calls compiled code directly (**typed entry**) and interpreted code through a **trampoline**. Records, arrays and maps live in a per-call arena; a captured `let` that compiled code writes is a luna-owned **module cell**. Compiled code holds no reference into QuickJS-NG's heap (§4).
+7. **One host table.** A module library speaks the C ABI (2.6) through the table every hot module gets; `luna-app` serves it for its own hot modules and for `luna.script`'s calls through one trait, so a binary that links many modules has one table (§5).
+8. **A mixed module is one crate.** Hand-written Rust and the Rust generated from TypeScript under one `luna_module!`: one manifest, one contract (either part declares into it, from one layout description), calls both ways, re-entry inside the module, one fault scope, one reload (§6).
+9. **Projects list their modules.** `project.luna` names each of the game's modules with its form per build; `luna-module build` builds each compiled module as its own shared library natively and links them into the one wasm module on the web, registered before the scripts that need them; types come from contract files at build time. In development, **compile on save**: the new source runs interpreted at once and the rebuilt library is linked when it lands; V8 is removed. A shipped compiled module takes a signed **hot update** of its source: changed functions run interpreted (§7–§10).
+10. **Equal, and checked.** Every module test runs interpreted and compiled with equal snapshot hashes, events and faults; every interpreted run of a module that ships compiled uses `luna.math`; a differential fuzzer and a test262 subset cover the admitted constructs; gates are calibrated on the test machine (Intel Core i5-14490F, Intel Arc B580) (§11, §14).
+
+## 1. Concepts
+
+| Concept | Meaning | Where |
+|---|---|---|
+| Interpreted form | The module's source alone, run by its interpreter context | QuickJS-NG; the browser's engine on the web |
+| Compiled form | The source plus its module library; linked functions run as Rust | `luna.script` |
+| Module library | The module's one Rust crate (`cdylib` natively, `rlib` linked on the web): Rust generated from its TypeScript, and its hand-written Rust if any | `luna_module!` |
+| Mixed module | A module whose crate also holds hand-written Rust | §6 |
+| Function key | A function's stable name: `combat.ts#load/system[game.combat.track].run`, `turret.ts#turret` | `luna-tsc::front` |
+| Fingerprint | 64-bit FNV-1a of a function's source text, the declarations of the top-level and `load` bindings it reads, and the fingerprints of the module functions it calls | `luna-tsc::front`, in the library's description |
+| Link | At load: each key whose fingerprint matches the library's runs compiled | `luna.script` |
+| Fallback | A function that runs interpreted in the compiled form, with its reason | build report, `script.describe` |
+| Checked entry | How interpreted code calls a linked function: the arguments are converted and checked, and on a mismatch the interpreted body runs | load-time transform |
+| Typed entry | A compiled function called from compiled code: a Rust call | emitted code |
+| Trampoline | A compiled call into an interpreted function, nested in the current call | host function `call_script` |
+| Capture record | The `load` locals and handles a compiled callback reads, encoded by type when it is registered | `luna.script` |
+| Module cell | A captured binding that compiled code reads and anything writes after it is initialised: a typed slot in a luna-owned block, reset by reload | §4.5 |
+| Build id | Hash of a library's fingerprints and layouts; a hot update names it | the library's description |
+| Hot update | A signed set of changed sources for one build of a module | §10 |
+
+## 2. The compiled subset, typing and fallbacks
+
+### 2.1 What compiles, by slice
+
+Anything not listed runs interpreted, reported. The subset grows by slice; nothing in it changes what a module means.
+
+| Construct | Compiles from | Notes |
+|---|---|---|
+| numbers, booleans, `const`/`let` locals, `if`, `for`, `while`, `do`, `break`, `continue`, `return`, `?:`, `&&`, `\|\|`, `??`, optional chaining on luna results | T2 | numbers are f64 with refinements (§2.2) |
+| views (`chunk.read`/`write`), `chunk.len`/`dt`/`step`/`entity`, `chunk.get`, `cx.registry.get`, `chunk.events` and its accessors, `chunk.blob` | T2 | columns as typed slices; rows in range by construction |
+| `commands.*`, `chunk.send`, `cx.send` with record literals | T2 | encoded by the layout |
+| API calls through `api.use` wrappers; API entries and capability handlers whose input and output are records of scalars | T2 | typed by the API description and the capability's `args` |
+| `Math.*` (all of it, transcendentals through `libm`), `Number.isInteger` and the Number constants | T2 | §3.2 |
+| helpers: module functions called with scalars and records that are not mutated | T2 | monomorphic; §2.2 |
+| message strings: string and template literals whose only use is a `throw new Status(…)`, `Error`, `RangeError`, `TypeError` or a log | T2 | Number-to-string from the runtime crate |
+| records that are mutated or aliased, object spread of a known shape, arrays of one element type (`[]`, `new Array(n).fill(x)`, index, `length`, `push`, `pop`, `slice`, `splice`, `indexOf`, `includes`, `for … of`), `Map` (`get`, `set`, `has`, `delete`, `size`, `for … of`, insertion order) | T4 | per-call arena (§4.4) |
+| closures over `load` locals and handles (by value); captured `let`s as module cells; `try`/`catch` whose binding is unused or only rethrown, `finally` | T4 | §4.5, §3.4 |
+| strings as values (UTF-16), `catch (e)` reading `e`, `Set`, `JSON`, classes, generators, `async`, `sort` with a comparator, checks emitted in both forms for `as`, `!` and indexing | later | each a ticket of its own (§15) |
+| `eval` of a string, `new Function`, `with` | never | rejected with a position in every form (§2.3) |
+
+With T4, every callback and helper of luna's example modules (`counter`, `orbit`, `spin`, `turret`, `game.combat`) compiles; their registration code stays interpreted by rule (§16, precision 3).
+
+### 2.2 Typing
+
+**Sources of types** (decision 2; never annotations alone):
+
+| Source | Gives |
+|---|---|
+| `luna.d.ts` (the runtime's API) | `Chunk`, views, `Events`, `Commands`, contexts, `Math`, `Status` |
+| the module's literals (`component(…)`, `channel(…)`, system descriptors) | layouts, access lists, which views a `run` gets |
+| contract files of the modules it requires (§7.3) | their components, channels and API descriptions |
+| `api/<table>.luna` beside the manifest | the provided entries' input and output records, `chunk` or `exclusive` |
+| a capability's `args` | the handler's argument record (the host has checked it against the schema before the call) |
+| proofs | refinements below |
+
+**The lattice.** Every JavaScript number is an `f64`; the typer proves refinements, and the emitter may use a narrower Rust type wherever the refinement makes the results bit-identical:
+
+| Type | Proof | Rust |
+|---|---|---|
+| `num` | any number | `f64` |
+| `int53` | integer literal; `+ - *` of `int53` with a bound below 2^53; loop indices from 0 by 1 below a length; `Math.floor`/`ceil`/`trunc`/`round` of a finite value; a `u32`/`i32`/`u16`/… field | `i64` or `usize`, else `f64` |
+| `int32`, `uint32` | `\| & ^ << >>` and `>>>`, `Math.imul`, `Math.clz32` | `i32`, `u32` with `wrapping_*` |
+| `f32` | `Math.fround(x)`; an `f32` field | `f32` where every use rounds again (Roux's double-rounding result, backends §2.2), else `f64` |
+| `bool`, `entity`, `symbol` | luna's declarations; an entity is its number, a symbol its id | `bool`, `f64`, `u32` |
+| handle | a top-level or `load` constant from `component`, `channel`, `blob`, `api.use` | `u32` id in the capture record |
+| view, events, chunk, context | luna's declarations | slices and the call |
+| record of shape S | layout values, literals, spreads of known shapes | a struct; by value or in the arena (§4.4) |
+| `T \| undefined` | `chunk.get`, `Map.get`, optional fields | `Option<T>` |
+
+**Helpers and exports.** A module function's parameter types come from its callers: when every caller passes the same types it is compiled for them (one instance); when callers disagree it is interpreted (reason `polymorphic`). A function exported to the module's Rust part is typed by its annotations, which become a contract checked at that boundary in both forms (§6.2).
+
+**What annotations do.** They are erased, as today. An annotation that disagrees with luna's type is a warning (`shop.ts:47:13: 'h' is annotated string, luna says Health | undefined`), since it is almost always a bug; it never changes the type.
+
+**Unsound constructs.** `any`, `as`, `!` and an index the typer cannot prove keep the function interpreted, unless luna's declarations prove the claim: `cx.commands!` in an entry its API description marks `exclusive`, where `commands` always exists (turret's `reload`), compiles with no check.
+
+### 2.3 Rejected in every form
+
+`eval` called with a string, `new Function(…)` and `Function(…)` fail the load of the module, interpreted or compiled, with their position (`shop.ts:31:9: eval of a string is not allowed in a script module`); the same check runs in the compiler. `with` is a syntax error already: script files are ES modules, so strict. Today `eval` and `Function` are pruned globals that throw only when the line runs; a module that names them in a dead branch now fails to load.
+
+### 2.4 Fallbacks and reports
+
+Each function of a compiled module is `compiled`, `interpreted` (with a reason) or, at run time, `stale` (compiled, but its fingerprint no longer matches the loaded source). Reasons are a closed list, each with a detail:
+
+| Reason | Example detail |
+|---|---|
+| `construct` | `uses a class` / `builds a string with +` / `is a generator` (named per construct, until its slice) |
+| `unsound` | `casts with 'as' at shop.ts:52:20` |
+| `polymorphic` | `called with number at :40 and string at :71` |
+| `untyped_result` | `uses the result of 'format', which runs interpreted` |
+| `capture` | `captures 'names', a string[]` |
+| `parallel_cell` | `a parallel system writes module cell 'count'` |
+
+- **The build report** is a Luna File, `report.luna`, written by `luna-tsc` into `OUT_DIR` and copied by `luna-module build` to `.luna-cache/modules/<module>/report.luna`:
+
+```luna
+[report game.combat]
+build = "9f3c2a71d04e5b18"
+compiled = 0
+interpreted = 2
+
+[function "load/system[game.combat.track].run"]
+at = "combat.ts:42:5"
+form = interpreted
+reason = construct
+detail = "uses Map, which does not compile yet"
+
+[function "load/system[game.combat.apply_damage].run"]
+at = "combat.ts:78:5"
+form = interpreted
+reason = construct
+detail = "uses Map, which does not compile yet"
+```
+
+(`game.combat` as T2 builds it; from T4 both are `compiled`).
+
+- **Warnings.** `build.rs` prints one `cargo:warning=` per fallback: `shop.ts:90:1 'describe' runs interpreted: builds a string with + (strings compile later)`.
+- **At run time** `script.describe` of a module lists every function with key, position, form and reason; `script.list` gives per module `form`, `compiled`, `interpreted`, `stale`, `build` and the last build error (§12).
+
+## 3. The compiler, the emitter and the runtime crate
+
+### 3.1 Pipeline
+
+`luna-tsc` (build time only; nothing of it ships except `front`):
+
+1. **front** (`luna_tsc::front`, also used by `luna.script` at load): oxc parse and semantic analysis of the module's files in `Program::build`'s order, function keys, free bindings, the call graph and fingerprints.
+2. **declarations**: `luna.d.ts`'s built-ins, the module's literals, the contract files of its requirements (§7.3), its `api/` descriptions and, for a mixed module, its Rust part's `layout!`s and `src/script.rs` (§6).
+3. **checker and typer**: the subset of §2.1, the lattice of §2.2, reasons for every function that does not type.
+4. **typed IR**: per function, typed locals and blocks; every value carries its type, every fallible operation its site (file, offset from the function's start); calls are host operations, API entries, typed entries or trampolines; evaluation order is explicit.
+5. **emitter**: one Rust function per compiled TypeScript function, the generated layout structs, the dispatch tables, the site table and the library's description (§5.3), written to `OUT_DIR/luna_compiled.rs`.
+6. **report** (§2.4).
+
+`luna_tsc::build("combat.luna")` in a crate's `build.rs` runs it and prints `cargo:rerun-if-changed` for every file it read.
+
+### 3.2 JavaScript semantics in Rust
+
+From backends §3.2, each row checked there against node and rustc; the emitted form is what `luna-script-rt` provides:
+
+| Construct | JavaScript | Rust's own meaning | Emitted |
+|---|---|---|---|
+| `x \| 0`, `>>`, `Int32Array` store | ToInt32: modulo 2^32, NaN and ±∞ to 0 | `as i32` saturates | `rt::to_int32(x)`, `rt::to_uint32(x)`, then `wrapping_*`; shift counts `& 31` |
+| `Math.round` | ties toward +∞; `Math.round(-0.5)` is −0 | `f64::round` ties away from zero | `rt::js_round(x)` |
+| `Math.min`, `Math.max` | NaN if any is NaN; +0 > −0 | `f64::min(NaN, 1.0)` is 1 | `rt::min(a, b)`, `rt::max(a, b)` (n-ary as a fold in source order) |
+| `Math.sin`, `exp`, `pow`, `**`, … | implementation-approximated | the platform's libm natively, `libm` on wasm32 | `libm::sin(x)` everywhere (§3.3) |
+| `+ - * /`, `%`, `Math.sqrt`, comparisons | binary64, never fused | the same | plain operators on `f64`; never `mul_add`; `%` is `f64 %` (fmod), never integer `/` or `%` |
+| `f32` element store | roundTiesToEven | `as f32`, the same | `x as f32`; in `platform` modules NaN canonicalised on store, on both sides |
+| `String(n)`, template literals | Number::toString: `"1e+21"` | `Display`: `1000000000000000000000` | `rt::num_to_string(x)` (shortest round-trip digits in ECMA-262's layout) |
+| `a[i] += f()` | `a[i]` read first, then `f()` | the right side first for primitives | temporaries in source order |
+| typed-array or array index out of range | read `undefined`, write ignored (arrays grow) | panic | rows of a chunk loop proven in range; else `get`/`get_mut` and JavaScript's result |
+| integer arithmetic | never overflows (f64) | panics in debug | refinements only where proven; `wrapping_*` for int32 |
+| `Map` iteration | insertion order | `HashMap` unordered | `rt::JsMap` (insertion-ordered; deleted entries skipped by live iterators, as ECMA-262's `Map` iterators do) |
+| `[3, 10].sort()` | compares as strings | numeric | `sort` without a comparator stays interpreted until strings |
+| strings | UTF-16 code units | UTF-8 | messages only until strings compile (later); then `rt::JsString` over `u16` |
+
+### 3.3 Transcendentals: `libm` and `luna.math`
+
+Generated Rust calls `libm` 0.2.16 for every transcendental, natively and in wasm32 (one implementation, backends §3.3). Every interpreted run of a module that also ships compiled uses `luna.math` for `Math`'s transcendentals, a line-by-line port of the same `libm` (`crates/luna-script/src/runtime/math.js`), not only `platform` modules: in tests, in development, in fallbacks and in hot updates. **"Ships compiled"** is: the project gives the module `form = compiled` in any build (§7.1), or the module is loaded with a library. In such a module `**` and `**=` are rewritten by the transform to `Math.pow` (luna.math's), where a `platform` module still refuses them with a position (scripting §6.10), since the rewrite changes no result in a module whose `Math.pow` is `libm`'s.
+
+### 3.4 Faults and errors
+
+- **Sites.** The emitter numbers every fallible site and writes `SITES: [(file, offset)]`, the offset from the start of the function's text. At a fault the host adds the function's start in the loaded file and names `file:line:column` from that file's line table, so a function that moved keeps correct positions without a rebuild.
+- **Compiled code returns `Result<T, rt::Fault>`.** `throw new Status("INVALID", msg)` becomes `Err(cx.status(site, INVALID, msg))`; any other `throw`, a failing host call or a failed entity check becomes `Err(cx.throw(site, kind, msg))`. Before returning, the entry calls the host function `fail(run, status, site, msg)` (§5.2), and the host makes the same fault or caller status as the interpreted runtime, with the same message and position. The JavaScript stack, which an interpreted fault adds, is the one difference (§11.1).
+- **`try`/`catch`** (T4) compiles to a `match` on the `Result` of the block; `finally` runs on both paths. A `catch` whose binding is read stays interpreted until strings compile (it would read `e.message`).
+- **Panics.** The emitter is panic-free by construction (no `unwrap`, no unchecked index, no integer division, no `as` that saturates), and the fuzzer checks it (§11.2). A panic left in the runtime crate is caught by `rt::guard` at the entry point natively and faults the module with `PANIC`; on wasm32, which aborts, it ends the instance (backends §2.6).
+- **Debugging.** Emitted Rust carries each TypeScript line as a comment above its statements; a native debugger shows both. Stepping through TypeScript is the interpreted form's.
+
+### 3.5 What the emitter writes
+
+`counter.ts`'s fixed-stage system (`examples/demo/assets/modules/counter/counter.ts`):
+
+```ts
+run(chunk: Chunk) {
+  const gain = chunk.get(input, Gain)?.value ?? 1;
+  const c = chunk.read(Counter), s = chunk.write(Scaled);
+  for (let i = 0; i < chunk.len; i++) {
+    const v = c.value(i) * gain;
+    if (v > 0xffffffff) throw new RangeError(`counter ${chunk.entity(i)} times ${gain} overflows u32`);
+    if (s.value(i) !== v) s.setValue(i, v);
+  }
+},
+```
+
+becomes (in `OUT_DIR/luna_compiled.rs`; `Counter`, `Scaled` and `Gain` are the `#[repr(C)]` structs generated from the `component(…)` literals):
+
+```rust
+/// counter.ts:40 `load/system[example.counter_js.scale].run`
+fn f2(cx: &mut rt::Call, chunk: &rt::Chunk, cap: &Captures2) -> Result<(), rt::Fault> {
+    // const gain = chunk.get(input, Gain)?.value ?? 1;
+    let gain = match cx.read::<Gain>(0, cap.input, cap.gain)? {
+        Some(r) => r.value as f64,
+        None => 1.0,
+    };
+    // const c = chunk.read(Counter), s = chunk.write(Scaled);
+    let c = chunk.column::<Counter>(0);
+    let s = chunk.column_mut::<Scaled>(1);
+    for i in 0..chunk.len() {
+        // const v = c.value(i) * gain;
+        let v = c[i].value as f64 * gain;
+        // if (v > 0xffffffff) throw new RangeError(`counter ${chunk.entity(i)} times ${gain} overflows u32`);
+        if v > 4294967295.0 {
+            let m = format!("counter {} times {} overflows u32",
+                rt::num_to_string(chunk.entity(i)), rt::num_to_string(gain));
+            return Err(cx.throw(1, rt::Throw::RangeError, m));
+        }
+        // if (s.value(i) !== v) s.setValue(i, v);
+        if s[i].value as f64 != v {
+            s[i].value = rt::to_uint32(v);
+            chunk.mark(i);
+        }
+    }
+    Ok(())
+}
+```
+
+`v` stays `f64`: `u32 * u32` is not proven below 2^53, and JavaScript rounds it there. The store goes through `to_uint32` as a typed-array store does; the typer drops it where it proves the range. `chunk.mark` is the `writeMarked` term's mark, as the setter makes it.
+
+## 4. Entries, trampolines, cells and the boundary
+
+### 4.1 Loading a compiled module
+
+`ScriptModule::load` (scripting §4.2) gains steps 2–4 and 6:
+
+1. Read and transform the files (`Program::build`), and compute keys and fingerprints with `luna_tsc::front`.
+2. Open the module's library: natively a shadow copy of the file the project names (§7.4) through `luna-app`'s loader; on the web the `LinkedModule` registered under the module's name (§7.5). Read its description (`luna_module_compiled`, §5.3). A sandboxed module (`TRUST_NONE`) never opens one: compiled code is trusted native code (ADR 0028); it runs interpreted with a warning.
+3. **Link**: every key whose fingerprint and typed-against layouts match the library's is linked; a library built by another `luna-tsc` major, or for another module, links nothing (`script.list` says why).
+4. Rewrite the transformed JavaScript: a checked entry in every linked function that interpreted code may call (§4.2), the module's cells (§4.5), and a tag on every linked callback literal.
+5. For a mixed module, the Rust part's `load` (§6.4).
+6. Evaluate the files and run `load()` on the interpreter. `system()`, `capability()` and `api.provide()` find the tag of a linked callback and register its compiled body with its capture record; the rest register as today.
+
+The tag, as the transform writes it for `counter.ts`'s system:
+
+```js
+run: __luna_compiled("counter.ts#load/system[example.counter_js.scale].run",
+  function run(chunk) { /* the interpreted body, unchanged */ }, () => [input, Gain]),
+```
+
+The thunk lists the free bindings the compiled body reads; `system()` calls it once and the host encodes the values by type into the capture record (`input` as an entity, `Gain` as its component id). An unlinked tag is the function itself.
+
+### 4.2 Checked entries
+
+A linked function that interpreted code may call (a helper, an export, an API entry or handler called directly) gets a checked entry:
+
+```js
+function turret(cx, e) {
+  const r = __luna_enter(4, cx, e);   // the compiled body, or __luna_miss
+  if (r !== __luna_miss) return r;
+  const t = cx.registry.get(e, Turret);
+  if (!t) throw new Status("NOT_FOUND", `entity ${e} is not a turret`);
+  return t;
+}
+```
+
+`__luna_enter` is a raw function: it encodes the arguments by the compiled signature (§4.3), calls `luna_module_call` and decodes the result. When an argument is not of the compiled type (a string where an entity is compiled, a record without a field) it returns `__luna_miss` and the interpreted body runs, which gives exactly the reference behaviour, coercion or throw (§16, correction 1). A function that mutates or returns a record, array or map it received has no checked entry: a copy would hide the mutation from the caller; interpreted callers run its interpreted body, compiled callers its typed entry.
+
+Contexts, chunks and views cross from interpreted to compiled code as the slot of the current call's object, never back.
+
+### 4.3 The boundary encoding
+
+Arguments and results cross as bytes laid out by the callee's luna signature, little-endian, in parameter order:
+
+| luna type | Bytes | Decoded on the interpreted side as |
+|---|---|---|
+| number (every refinement), entity, symbol | `f64` | number |
+| boolean | `u8` 0 or 1 | boolean |
+| handle | `u32` id | the module's handle object |
+| `T \| undefined` | `u8` presence, then `T` | `undefined` or `T` |
+| record of shape S | its fields in shape order, each by its type | a fresh object |
+| array of T | `u32` length, then the elements | a fresh array |
+| `Map<K, V>` | `u32` count, then pairs in insertion order | a fresh `Map` |
+| message string | `u32` length, then UTF-8 | a string |
+| context, chunk, view | `u32` slot of the current call | only interpreted to compiled |
+
+Capability handlers take their arguments as JSON from the invoke; the host decodes them by the handler's argument record into this encoding, and turns a compiled result back into the `serde_json::Value` that `JSON.stringify` of the same object would have parsed to (an integral `f64` below 2^53 as an integer), so agents see one result in both forms. API entries keep their input and output layouts (`api/<table>.luna`).
+
+### 4.4 Memory in compiled code
+
+- **Scalars** are values. **Records that are never mutated or compared by identity** are plain structs by value (T2).
+- **Records, arrays and maps that are mutated or aliased** live in a per-call arena (`rt::Heap`) and are referenced by index (`rt::Ref<T>`), because a JavaScript object is a reference: `combat.ts` stores `h` in `hurt` and then writes `h.current`, which must reach the map's copy. The arena is reset when the outermost call returns; a value that must outlive the call goes to the Registry (insert, send, a blob) or to a module cell (§4.5). No collector is needed.
+- **Nothing points into the interpreter.** Every crossing copies (§4.3); compiled code never holds a QuickJS-NG `JSValue` or reads its structures (prior art §7.2.2). On the web, values cross between the script realm and the wasm module the same way.
+
+`combat.ts`'s `apply_damage`, the inner loop, as T4 emits it:
+
+```rust
+// const h = hurt.get(target) ?? chunk.get(target, Health);
+let h = match cx.heap.map(hurt).get(target) {
+    Some(h) => Some(h),
+    None => cx.read_rec::<Health>(7, target, cap.health)?,  // a fresh record in the arena
+};
+// if (!h) continue;
+let Some(h) = h else { continue };
+// hurt.set(target, h);
+cx.heap.map_mut(hurt).set(target, h);
+// h.current = Math.max(0, Math.fround(h.current - amount));
+let cur = ((cx.heap[h].current as f32) - amount) as f64;   // f32 arithmetic, the bits of fround
+cx.heap[h].current = rt::max(0.0, cur);
+// chunk.send(HitEvent, { target, source, amount, health: h.current });
+cx.send(8, cap.hit_event, &HitEvent {
+    target: rt::entity(8, target)?, source: rt::entity(8, source)?,
+    amount, health: cx.heap[h].current as f32,
+})?;
+```
+
+### 4.5 Captures and module cells
+
+- **Captures are by value.** A compiled callback may read `load` locals and module constants of luna types: numbers, booleans, entities, symbols, handles, records of those. Their values are taken once, when the callback is registered (§4.1); a callback that captures anything else is interpreted (`capture`).
+- **A module cell** is a captured binding that compiled code reads and that anything writes after its initialisation: `combat.ts`'s channel cursors `triggers` and `fired`. Cells are typed scalars (records later) in one luna-owned block per load of the module: compiled code reaches it through the host function `cells`, the interpreter through a typed array over the same bytes (an external `ArrayBuffer` on QuickJS-NG, a view over wasm memory rebuilt on growth in the browser). The transform rewrites the binding and its uses:
+
+```js
+// load(), with `track` linked
+const __cells = __luna_cells();        // Float64Array over the module's cell block
+__cells[0] = 0; __cells[1] = 0;        // let triggers = 0, fired = 0;
+// …in the interpreted body of `track`, if it runs:
+const ev = chunk.events(TriggerEvent, __cells[0]);
+__cells[0] = ev.next;
+```
+
+```rust
+// const ev = chunk.events(TriggerEvent, triggers); triggers = ev.next;
+let cells = cx.cells::<Cells>();       // #[repr(C)] struct Cells { triggers: f64, fired: f64 }
+let ev = cx.events::<TriggerEvent>(2, cap.trigger_event, cells.triggers)?;
+cells.triggers = ev.next() as f64;
+```
+
+  The block is new on every load, so a reload resets cells as it resets module-level variables (scripting §5.9). A parallel system that writes a cell is interpreted (`parallel_cell`): each replica has its own module variables, which compiled code cannot reproduce, and the guide already forbids the write.
+
+### 4.6 Trampolines, re-entry and threads
+
+- **Trampoline.** Compiled code calls an interpreted function through the host function `call_script(run, function, args, out)`, nested in the current call: arguments by type, the result decoded only when the caller uses it. When the result is used the caller is interpreted (`untyped_result`), until checks are emitted in both forms (§15).
+- **Re-entry.** One outermost call into a module takes the host's call lock and its scope; everything nested inside it (interpreted → compiled → interpreted, TypeScript → Rust → TypeScript) uses that scope. A call into another module that calls back into this one is `WRONG_PHASE`, as today.
+- **Threads.** A compiled parallel system runs on the pool directly: the library has no state, captures are read-only, and each part gets its own scope and command buffer, merged in chunk order as the hot host does. Only interpreted parallel systems need replicas.
+
+## 5. The host side: one table, ABI 2.6
+
+### 5.1 One table for every library
+
+`luna-abi`'s SDK keeps the host table it receives at `luna_module_load` in one static (`HOST_TABLE`), and a binary has one copy of the SDK: on the web every linked module shares it. So a module library cannot be served by a second table of `luna.script`'s. `luna-app` makes its table serve any host: its functions decode the C arguments once and call the trait object the `ctx`/`run` handle names:
+
+```rust
+/// What a host call reaches; the hot host's scope and luna.script's implement it.
+pub trait HostScope {
+    fn register_component(&mut self, desc: &serde_json::Value) -> Result<u32, Failure>;
+    fn read_component(&mut self, entity: Entity, component: ComponentId, dst: &mut [u8]) -> Result<(), Failure>;
+    fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> Result<usize, Failure>;
+    // … one method per host function
+}
+```
+
+The handle is the address of a `&mut dyn HostScope` on the caller's stack. `luna.script`'s scope applies the checks it applies to interpreted calls (scripting §4.5), so grants, declared access and ownership hold for both forms.
+
+### 5.2 ABI 2.6
+
+Appended, `since: 6`:
+
+| Host function | Valid during | Purpose |
+|---|---|---|
+| `spawn_entity(run, ids, data, count, out_entity: *mut u64)` | run_chunk / invoke | deferred spawn that returns the reserved entity, as `commands.spawn` does |
+| `chunk_time(run, out_dt: *mut f64, out_step: *mut u64)` | run_chunk | `chunk.dt` and `chunk.step`: `FixedTime` in the fixed stage, else `Time` and the frame count |
+| `closure(run, out_ptr: *mut *const u8, out_len: *mut u32)` | run_chunk / invoke | the capture record of the callback this call runs |
+| `cells(run, out_ptr: *mut *mut u8)` | run_chunk / invoke | the module's cell block |
+| `call_script(run, function, args, args_len, out, out_cap) -> i32` | run_chunk / invoke | the trampoline: calls the interpreted function `function` nested in this call |
+| `fail(run, status, site, msg, len)` | run_chunk / invoke | the status, site and message of the error this call is about to return |
+
+A native hot module gets `NOT_FOUND` from `closure`, `cells` and `call_script`; `spawn_entity` and `chunk_time` serve it too.
+
+| Module export (optional) | Signature | Purpose |
+|---|---|---|
+| `luna_module_compiled` | `(out_len: *mut u32) -> *const u8` | the library's description (§5.3) |
+| `luna_module_call` | `(function: u32, run: u64, args: *const u8, args_len: u32, out: *mut u8, out_cap: u32) -> i32` | runs compiled function `function` with arguments encoded by §4.3 |
+
+`ModuleEntries` gains `compiled` and `call` as `Option`s. Compiled systems use `luna_module_run_chunk` and compiled API entries `luna_module_api_call`, with ids from `0x8000_0000` up; the `luna_module!` dispatch sends those to the generated tables and the rest to the hand-written `HotModule`.
+
+### 5.3 The library's description
+
+JSON, as every descriptor of the ABI: `luna_tsc` version, `build` (the build id), `module`, and per function its key, fingerprint, kind (`system`, `handler`, `api_entry`, `helper`, `export`, `rust`), id, signature (§4.3), captures (name and type) and sites; the cells (name and type); and every layout it was typed against (component, channel and API descriptors). The link (§4.1) compares fingerprints and layouts; `script.describe` reads keys, forms and reasons from it and from the report.
+
+## 6. Mixed modules
+
+### 6.1 One crate
+
+```text
+examples/mixed/armor/
+  Cargo.toml   crate luna-example-armor: cdylib + rlib, feature linked, build-dependency luna-tsc
+  armor.luna   the manifest, [module game.armor]
+  armor.ts     the TypeScript part (entry file)
+  build.rs     luna_tsc::build("armor.luna")
+  src/lib.rs   the Rust part and luna_module!
+  src/script.rs  Rust functions TypeScript calls
+```
+
+```rust
+// src/lib.rs
+luna_abi::layout! {
+    /// Damage taken is multiplied by `1 - reduction`.
+    pub struct Armor = "game.armor::Armor" { reduction: f32 }
+}
+pub mod script;
+luna_abi::luna_module!(ArmorRust, manifest = "armor.luna", script = "armor.ts");
+```
+
+`script = "armor.ts"` includes `OUT_DIR/luna_compiled.rs` and wires `luna_module_compiled`, `luna_module_call` and the compiled id range. A TypeScript-only module that is compiled gets the same crate generated in `.luna-cache/modules/<module>/` with an empty Rust part (§7.2).
+
+### 6.2 Calls both ways
+
+- **Rust to TypeScript.** The public functions of the crate's `script` module are exposed: `luna-tsc` reads them with `syn` and generates their declarations and bindings. Parameters and results are luna types: `f64`, `f32`, `i32`, `u32`, `bool`, `luna_script_rt::Entity`, `layout!` structs, slices of them in, `Vec`s out; an optional first `luna_abi::Host` is the current call; `Result<T, luna_abi::Status>` throws on the TypeScript side.
+
+```rust
+// src/script.rs
+pub fn mitigate(armor: Armor, amount: f32) -> f32 {
+    amount * (1.0 - armor.reduction.clamp(0.0, 0.9))
+}
+```
+
+  TypeScript imports them, and the Rust part's components, from `"<module>/rust"`:
+
+```ts
+import { Armor, mitigate } from "game.armor/rust";
+```
+
+  Compiled TypeScript calls `crate::script::mitigate` directly; interpreted TypeScript through a binding to `luna_module_call`.
+- **TypeScript to Rust.** Every function the entry file exports has a Rust symbol in `crate::ts`: its compiled body, or a trampoline when it runs interpreted. Its annotated parameter and result types are its contract, checked at that boundary: a Rust caller passes typed values; an interpreted body's result that does not match is a fault at its `return` (both forms agree: a compiled body is proven to match).
+- **Components.** A component declared in TypeScript gets a generated `#[repr(C)]` struct with its `NAME` in `crate::ts`; one declared in Rust with `layout!` gets a TypeScript handle and declaration in `"<module>/rust"`. Both come from the layout descriptor the registration sends (`component_json`); a component registered by both parts with different layouts is `CONFLICT` at build time and at load.
+- **No inheritance across the languages.** The parts compose through components, channels, functions and API tables (decision 7).
+
+### 6.3 One contract, one fault scope
+
+Either part registers into the module's one `ModuleContext`: components, channels, systems, API tables and capabilities, owned by the module and listed by `module.list`. The manifest's `contract.*` lists both parts' declarations. A fault in either part faults the module; dependents are suspended as for any module (paradigm §10.6).
+
+### 6.4 Load, unload and reload
+
+Load: the Rust part's `load(host)` (through `luna.script`'s scope), then the TypeScript files and `load()` (§4.1), so TypeScript can use what Rust registered. Unload: TypeScript's `unload()`, then Rust's. Reload of either part reloads the module: the source is read again and the library's newest build opened from a fresh shadow copy; layouts migrate by field name, as for every module.
+
+## 7. Projects
+
+### 7.1 The module list
+
+`project.luna` gains a `[module <name>]` section per module of the game's own, after `[project]`, beside `[singleton]` and `[importer]`:
+
+```luna
+[project]
+name = "Gameplay"
+version = "0.1.0"
+modules = [luna.core, luna.physics, luna.logic, luna.script, game.combat, game.armor]
+module_dirs = ["mods"]
+
+[module game.combat]
+path = "scripts/combat/combat.luna"
+form = compiled
+
+[when debug]
+form = interpreted
+
+[module game.armor]
+path = "modules/armor/armor.luna"
+form = compiled
+```
+
+- `path` is the manifest, relative to the project root. `form` is `interpreted` (the default) or `compiled`; `[when web|native|debug|release|<tag>]` overrides it per build with the feature tags the project already has.
+- A Rust-only module (`build = native`) is listed the same way, without `form`.
+- `module_dirs` is still scanned, for modules dropped in (mods); a module in a `[module]` section is not looked for there.
+- Dependencies stay `requires` and `uses.apis` in each manifest. Modules load in dependency order, as `load_module_dirs` already retries them.
+
+### 7.2 Building: `luna-module`
+
+A tool beside `luna-asset`, run the same way (from a game binary with its own modules as `luna::module_tool`, or as the `luna-module` binary for projects of engine modules only):
+
+```text
+luna-module build [--web] [--release] [<module>…]
+luna-module report <module>
+luna-module update <module> --base <build> --key <file>
+```
+
+`build`:
+
+1. Loads the project's App headless, as `luna-asset` does, so every loaded module writes its contract file (§7.3).
+2. For each module whose form is `compiled` for this build: a mixed module is built from its own crate (a member of the game's workspace); a TypeScript-only one gets a crate generated in `.luna-cache/modules/<module>/` (members of the workspace `.luna-cache/modules/Cargo.toml`, one target directory for all of them).
+3. `cargo build -p <crate>` per module, natively at the build's profile (each its own `cdylib`), or for the web the generated crate `luna-project-modules` (`.luna-cache/modules/linked/`), which depends on every compiled module and exports `linked() -> Vec<LinkedModule>`.
+4. Copies each report to `.luna-cache/modules/<module>/report.luna` and prints per module `compiled` and `interpreted` counts and every fallback.
+
+Natively one crate per module keeps an edit's rebuild at the size of the module (backends §2.3); a module's types come from contract files, so modules build in any order and in parallel.
+
+### 7.3 Contract files at build time
+
+Contract files (`.luna-cache/contracts/<module>.luna`, written by `luna.assets` when a module loads) hold components, blobs, codecs, kinds and importers today (`crates/luna-scene/src/contract.rs`). A script's types also need its requirements' **channels** (`combat.ts` reads `TriggerEvent` and `TimerFired`) and **API descriptions** (`turret.ts` uses `luna.physics`' `query`), so contract files gain `[channel]` sections (record layout, capacity, payload bound) and `[api]` sections (the description text), written the same way. `luna-tsc` reads only contract files and the module's own files: it never runs an App.
+
+### 7.4 Native
+
+- **Development and packaged builds** open each compiled module's `cdylib` by its module name from `.luna-cache/modules/target/<profile>/` (generated crates) or the workspace's target directory (mixed modules), or, in a packaged build, from `modules/` beside the pack, where `cook` puts it with the module's files. `luna.script` opens it through `luna-app`'s shadow-copy loader (made public), and reloads it alone.
+- A module whose library is missing or does not link runs interpreted, reported by `script.list`; nothing else fails.
+
+### 7.5 Web
+
+- Every compiled module is linked into the engine's one wasm module: the game's web entry passes `luna_project_modules::linked()` to `luna::run_web`. `Project::run` registers each with `luna.script` by module name (`luna_script::add_library`) and adds the linked Rust-only modules **before** loading the `[module]` sections and scanning `module_dirs` (today it adds them after, contract §4), so a script module that requires a linked module finds it.
+- Interpreted functions run in the module's script realm on the browser's engine; compiled ones in the wasm module. Checked entries and trampolines cross the realm boundary as raw functions and numeric imports do today (2–8 ns per call, scripting §11.4).
+
+### 7.6 Declarations for editors and the checker
+
+- `luna-module build` and `luna_script::declarations` write `<module>.d.ts` from contract files as well as from a running App, and `game.armor/rust.d.ts` for each mixed module, with the `tsconfig.json` mapping each name to its file.
+- `luna.d.ts` closes the gaps contract §7.2–§7.4 found: `CapabilityContext.api(name)` and `api.use(name)` take a table name typed through `interface ApiTables`, which each contract module's declarations extend (`"luna.physics.query.v1": QueryEntries`), so a name gives the entries' types; `channel()`'s options gain `default`.
+- **The `lib` setting.** The declarations ship `lib.luna.d.ts`, ECMAScript 2022's library declarations without the globals luna prunes (`Date`, `performance`, `setTimeout`, `setInterval`, `WeakRef`, `FinalizationRegistry`, `SharedArrayBuffer`, `Atomics`, `eval`, `Function`'s constructor, `Math.random`), and the `tsconfig.json` sets `"noLib": true` and lists it, so `tsc --noEmit` reports their use where an agent runs it.
+- **No `each` form.** A per-entity callback (`each(chunk, i => …)`) adds a call per row on QuickJS-NG and nothing in compiled code, which compiles the index loop to the same Rust; the library keeps the loop (decision 5 left it to this design).
+
+## 8. The edit loop: compile on save
+
+Native development of a compiled module:
+
+| Step | When | Cost (i5-14490F) |
+|---|---|---|
+| the file is written | t = 0 | |
+| `luna.script.watch` sees its size or time change | the next poll (`watch_ms`, 250 ms in the example projects) | a `stat` per file |
+| the module reloads from the new source with the old library | the next frame boundary | context and `load()`; the edited function and its callers fail their fingerprint and run interpreted, the rest stays compiled |
+| `cargo build -p <crate>` at luna's dev profile, in the background | at once, one build per module at a time; a newer save queues one more | 0.27 s for a one-line edit of a 40-system crate, 1.89 s for 400 systems (backends §2.3) |
+| the new library is linked: shadow copy, `dlopen`, reload | the frame boundary after the build ends | copy and `dlopen` 0.09–1.07 ms (backends §2.5) plus the reload |
+
+- `ScriptSettings` gains `watch_ms` (0, off, by default; the example projects set it under `[when debug]`). Watching is native only. On the web the browser's engine runs the source and serves development, as today.
+- A build error leaves the module running (old library, edited functions interpreted) and shows in `script.list` as `build_error` with cargo's first error.
+- Reload happens only at a frame boundary with no script frame on any stack (decision 6); nothing suspended survives it.
+- No Cranelift JIT (decision 3): reconsidered when real modules' one-line rebuilds pass about 1 s on the test machine. The typed IR is what it would read.
+
+## 9. V8 removed
+
+V8's role, fast trusted scripts natively, is the compiled form's. T8 removes the feature `v8` and the `v8` dependency, `crates/luna-script/src/v8.rs`, `Backend::V8` and its arm in `choose`, its tests and gates (`tests/backends.rs`, `tests/gate.rs`), the V8 runs of `check_script_module` and of `examples/orbit`, and every mention in the docs (scripting §6.3, §6.5, §11.2, §9; ADR 0023; paradigm; the guides; the README; the glossary). Natively every interpreted script runs on QuickJS-NG. `LUNA_SCRIPT_BACKEND` keeps `quickjs` for tests. The research harnesses (`research/`) stay as evidence.
+
+## 10. Hot update of a compiled module
+
+A shipped compiled module takes new source without a new library: the changed functions run interpreted against the shipped build.
+
+```luna
+// A hot update of `game.combat` for one build of it.
+[update game.combat]
+build = "9f3c2a71d04e5b18"
+key = "studio-2026"
+signature = base64"…"
+
+[file combat.ts]
+text = """
+    …the whole new file…
+    """
+```
+
+- **Made** by `luna-module update game.combat --base <build> --key <file>` from the project's current sources: the files that differ from the build's, its build id, an Ed25519 signature (`ed25519-dalek`) over the canonical text without the `signature` line.
+- **Applied** by `luna_script::apply_update(app, bytes)` (the game decides where updates come from): the key is one the project lists (`[project] update_keys`), the signature verifies, the build id is the loaded library's, and the update changes no component or channel layout, no provided or used API table, and nothing in the manifest but `version`; else it is refused with the reason. The module then reloads at a frame boundary from the update's sources: functions whose fingerprints still match run compiled, the changed ones and their callers interpreted (with `luna.math`, §3.3). Systems, capabilities and their declarations may change, since registration is interpreted code.
+- **Persisted** by the game: the next start applies the same update again before the first frame.
+- **Platforms.** Tested on desktop. On iOS (not a luna target, R1.2) the same path is what App Review allows: interpreted code changing reviewed features, no new native code (backends §7).
+
+## 11. Equivalence
+
+### 11.1 Every module test, both forms
+
+`luna_script::testing::check_script_module(make_app, dir)` gains the compiled form: it builds the module's library (`luna_tsc::testing::build(dir)`, cargo into `target/compiled-modules/`, as the hot-module tests build theirs) and runs `check_module`, `check_docs`, `check_capabilities` and every `*.test.ts` interpreted and compiled, comparing after each test the Registry snapshot hash, the events sent and the faults and statuses (status, message, `file:line:column`; the JavaScript stack is left out). A module with a fallback runs mixed in its compiled run, which is the point. Both runs use `luna.math` (§3.3).
+
+### 11.2 The differential fuzzer
+
+`luna-tsc`'s fuzzer generates functions inside the admitted subset (from a seed: expressions over typed locals, views over generated layouts, control flow, and per slice its constructs), with edge values (NaN, ±0, ±∞, 2^31 ± 1, 2^32, 2^53 ± 1, −2^53, `f32` boundaries; lone surrogates once strings compile), runs each interpreted (QuickJS-NG with `luna.math`) and compiled, and compares the bits of every column, event and fault. It also checks that no compiled run panics. A bounded run (a fixed set of seeds) is a normal test; a long run is an `#[ignore]` test for slices that grow the subset. wasmtime's `differential` target and `cranelift-fuzzgen` keep their executors equal the same way (backends §3.4).
+
+### 11.3 test262
+
+The test262 tests of the built-ins the subset admits (`Math`, Number conversions and `Number.prototype.toString`, typed-array stores, then `Array.prototype` methods and `Map` with T4), vendored at a pinned commit under `crates/luna-tsc/tests/test262/` (BSD licence), each run interpreted and compiled; a test outside the subset is counted as skipped with its reason, and the count may only fall.
+
+## 12. Agents
+
+- **`script.describe`** of a module adds `functions`: `[{ key, at, form, reason }]` (`form` is `compiled`, `interpreted` or `stale`), so an agent sees which functions run at interpreter speed and why. Declarations are unchanged by the form.
+- **`script.list`** adds per module `form`, `library` (path, or the linked name), `build`, `compiled`, `interpreted`, `stale` and `build_error`.
+- **`script.eval`** is unchanged: sandboxed, on QuickJS-NG, interpreted, with the eval's grants. It can call a compiled module's API entries like any module's.
+- **Docs.** `crates/luna-script/docs/script.luna` gains the operations "compile a script module" (the `[module]` section, `luna-module build`, reading the report) and "find what runs interpreted" (`script.describe`), and the new `functions` fields.
+
+## 13. Where the code goes
+
+| Crate | Change | Slices |
+|---|---|---|
+| `luna-abi` | ABI 2.6 (§5.2), `layout!`, `luna_module!(…, script = …)`, `ModuleEntries` gains `compiled` and `call` | T1, T5 |
+| `luna-app` | `HostScope` and the table over it, the shadow-copy loader made public | T1 |
+| `luna-script-rt` (new) | the JavaScript-semantics helpers, `JsMap`, the arena, faults and sites, the boundary encoding, cells and captures, `Entity` | T1, T2, T4 |
+| `luna-tsc` (new) | `front` (keys, fingerprints), declarations, checker, typer, IR, emitter, report, `build()`, `testing`, fuzzer, test262 harness | T1–T4 |
+| `luna-script` | libraries: opening, linking, checked entries, trampolines, captures, cells, the compiled scope; `luna.math` for modules that ship compiled; `functions` in describe; `script.list` fields; watch and background builds; `apply_update`; V8 removed | T1, T2, T4, T5, T7, T8, T9 |
+| `luna-scene` | contract files with channels and API descriptions; `cook` ships compiled modules' libraries and `[module]` files | T6 |
+| `luna` | `[module]` sections, `Project::run`'s order, `luna::module_tool` and `luna-module`, `run_web` with project modules | T6 |
+| examples | the example modules built compiled in tests; `examples/mixed/armor`; the demo and gameplay projects list their modules | T2, T4, T5, T6 |
+
+## 14. Measurements and gates
+
+Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel Arc B580 (release builds; Chrome on the same machine for the web rows); each known number names its machine. Gates are `#[ignore]` tests run by the slices that own them, which record their medians here, with the machine, and lower each absolute gate to twice its median, as residency did.
+
+| What | Known now | Gate, owned by |
+|---|---|---|
+| per-row kernel, 100k rows, emitted Rust | 0.209 ms on the i5-14490F (QuickJS-NG 16.3 ms, V8's JIT 0.261 ms, Rust in `f32` 0.137 ms; backends §4.1) | — |
+| `gate.rs`'s 100k-row two-column system, compiled | not measured | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 |
+| `counter`'s `scale` over 100k counters, compiled against interpreted | not measured | compiled ≥ 20× faster than QuickJS-NG — T2 |
+| `game.combat`'s two systems, 1,000 zones and 10,000 hits a step, compiled | not measured | ≥ 10× faster than QuickJS-NG; recorded — T4 |
+| a checked entry from QuickJS-NG, scalar arguments | not measured (scripting guide §10 gives 0.74 µs for an API call from QuickJS-NG, on a machine it does not name) | ≤ 1 µs — T1 |
+| a one-line edit, save to the compiled library running, luna's dev profile | rustc 0.27 s for 40 systems, 1.89 s for 400, i5-14490F (backends §2.3) | ≤ 1 s for `game.combat` — T7 |
+| library swap: shadow copy and `dlopen` | 0.09–1.07 ms, i5-14490F (backends §2.5) | ≤ 5 ms with the reload of `game.combat` — T7 |
+| size of a compiled TypeScript-only module, stripped `cdylib` | 452 KB for 40 systems, of which 19.3 KB is the systems, x86_64 Linux (backends §2.4) | ≤ 1 MB for each example module — T6 |
+| the web module, per compiled example module | not measured (the wasm32 kernel runs 0.222 ms on V8 and 0.302 ms on JavaScriptCore, i5-14490F) | recorded; ≤ 64 KB gzipped each — T6 |
+| interpreted reload of a module (context and `load`) | context creation about 0.7 ms on the Ryzen 9 9950X (scripting §11.3) | recorded — T7 |
+
+Equality is a count, so it holds on every machine: snapshot hashes, events and faults equal in both forms for every example module and every fuzzer seed (§11).
+
+## 15. What this design does not do
+
+- **No compiled registration code.** Top level and `load` run interpreted in every form; they run once per load and their declarations are literals.
+- **No compiled strings, classes, generators, `async`, `Set`, `JSON` or comparator sorts yet**, and no checks emitted in both forms for `as`, `!` and indexing: each is a later ticket that grows the subset; until then they fall back, reported.
+- **No run-time JIT** (no V8, no Cranelift) and **no custom interpreter**: a typed register interpreter measured 14× faster than QuickJS-NG (backends §6) stays the answer if a game needs faster fallbacks.
+- **No sandboxed compiled code.** `TRUST_NONE` runs every module interpreted; `script.eval` is unchanged.
+- **No suspended stacks** across frames or reloads in any form.
+- **No module library for a dropped-in mod** found by scanning `module_dirs` alone: compiling needs the project to list it.
+- **No iOS target**: hot updates are designed for it and tested on desktop.
+
+## 16. Corrections and precisions to the decisions of #400
+
+Corrections (a decision wrong in fact as worded):
+
+1. **Decision 2, the checked entry: "a wrong one throws what the interpreted body would throw".** JavaScript converts most wrongly typed arguments instead of throwing: `"5" * 2` is 10, `undefined + 1` is NaN, `null` reads as 0, so a function may return a value where a throw was promised, and the conversions differ per operator. The checked entry therefore runs the interpreted body on a mismatch (§4.2): that is exactly the reference behaviour, throw or coercion, by construction.
+2. **Decision 5, "declarations generated at build time from contract files (the import cache writes `.luna-cache/contracts/<module>.luna` already)".** Contract files hold components, blobs, codecs, kinds and importers (`crates/luna-scene/src/contract.rs`, `contract`), not channels or API descriptions, which the examples' types need (`combat.ts` reads `TriggerEvent` and `TimerFired`; `turret.ts` uses `query`). They are written by `luna.assets` when a module loads, so a checkout has none until the project's App has run. Contract files gain channels and APIs, and `luna-module build` loads the App headless first (§7.2, §7.3).
+
+Precisions (the decision stands; what it means against the code):
+
+1. **Decision 7, "one `luna_module!`" for a module `luna.script` hosts.** The SDK keeps the host table in one static per binary (`HOST_TABLE`, `crates/luna-abi/src/lib.rs`), so on the web every linked module shares one table; `luna.script` cannot hand a library a table of its own. `luna-app`'s table serves both hosts through `HostScope` (§5.1).
+2. **Decision 4, "records of known shape (Rust structs)".** A JavaScript object is a reference: `combat.ts` puts `h` into `hurt` and then writes `h.current`, which a struct copied by value would lose. Mutated or aliased records, arrays and maps live in a per-call arena and are referenced by index; only records never mutated or compared are plain values (§4.4).
+3. **Decision 9, step 2, "luna's example modules compile entirely".** Registration code (top level and `load`) runs on the interpreter in every form by rule: it runs once per load, replicas and hot updates replay it, and its declarations are literals. "Entirely" is every callback and helper (§2.1).
+4. **Decision 9, step 1, "the example modules' systems compiled".** `game.combat`'s two systems use `Map`, mutated records and array methods (`slice`, `includes`, `splice`), so they compile with step 2 (T4); step 1 compiles the systems of `counter`, `orbit`, `spin` and `turret` (T2).
+5. **Decision 3, "0.1–0.3 s per edit at module scale".** At luna's dev profile (opt-level 1) a one-line edit cost 0.27 s for 40 systems but 1.89 s for 400 (backends §2.3): the range holds for modules of tens of systems, and one of hundreds is already past the "about 1 s" at which decision 3 reconsiders Cranelift. T7 measures `opt-level` 0 against 1 for the module crate (0.32 s at opt-level 0 for 400 systems) and the speed of the code each gives, and picks.
+6. **Decision 3, "reloaded (under 1 ms)".** The library swap (copy and `dlopen`) measured 0.09–1.07 ms for 452 KB to 6.5 MB (backends §2.5); the module's reload also creates its interpreter context (about 0.7 ms) and runs `load()`. §14 gates the whole reload at 5 ms.
+7. **Decision 2, "`with`" rejected.** Script files are ES modules, so strict, and `with` is already a syntax error there; the new rejection is of `eval` and `Function`, which today throw only when called (§2.3).
+
+## 17. Slices
+
+Drafts in [`compiled-scripts-slices/`](compiled-scripts-slices/), in decision 9's order (1: T1–T3; 2: T4; 3: T5; 4: T6; 5: T7, T8; 6: T9).
+
+| Slice | Contents | Depends on |
+|---|---|---|
+| T1 | Host side: ABI 2.6 and `HostScope`; `luna-script-rt`'s numerics and faults; `luna-tsc::front`; `luna.script` opens, links and runs a module library (written by hand in the emitter's shape in tests): compiled systems, checked entries, trampolines, captures, faults, parallel parts, the web by name | — |
+| T2 | The compiler core: `luna-tsc` types, lowers and emits the T2 subset; `build()` and the report; `luna.math` for modules that ship compiled; `check_script_module` runs both forms; the systems and helpers of `counter`, `orbit`, `spin`, `turret` compiled with equal hashes; `luna.d.ts` gaps | T1 |
+| T3 | The differential fuzzer and the test262 subset for T2's constructs | T2 |
+| T4 | Records in the arena, spread, arrays, `Map`, closures and module cells, `try`; every example callback and helper compiled; fallbacks reported in describe, list, warnings and report | T2, T3 |
+| T5 | Mixed modules: `layout!`, `script = …`, `src/script.rs`, `"<module>/rust"`, calls both ways, re-entry, one contract and fault scope, reload of both parts; `examples/mixed/armor` | T4 |
+| T6 | Projects: `[module]` sections and forms, contract files with channels and APIs, `luna-module build`, generated crates, the `lib` setting, `Project::run`'s order, packaged libraries, the web demo running a compiled module | T5 |
+| T7 | Compile on save: `watch_ms`, background builds, linking when they land, build errors; the edit-loop gates | T6 |
+| T8 | V8 removed, code and docs | T4, T7 |
+| T9 | Signed differential hot update | T6 |
