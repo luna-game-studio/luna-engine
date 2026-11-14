@@ -489,8 +489,9 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
 }
 
 /// Marks, stamps each import (one reached is in use now; one not keeps its stamp), reloads the
-/// stubs in use within `reload_mb` and keeps the others waiting, unloads the warm imports unused for `idle_ms`, then, while the resident ones
-/// exceed the budget, the warm one unused longest (ties to the lower entity).
+/// stubs in use within `reload_mb` and keeps the others waiting, unloads the warm imports
+/// unused for `idle_ms`, then, while the resident ones exceed the budget, the warm one unused
+/// longest (ties to the lower entity).
 fn sweep(
     registry: &mut Registry,
     db: &Shared,
