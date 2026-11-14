@@ -840,11 +840,9 @@ fn the_watch_system_costs_nothing_when_off() {
     let mut watching = app(&root);
     import(&mut watching, "a.txt").unwrap();
     let s = watching.registry.find_singleton(ASSETS).unwrap();
-    watching
-        .registry
-        .get_mut::<AssetSettings>(s)
-        .unwrap()
-        .watch_ms = 0;
+    let settings = watching.registry.get_mut::<AssetSettings>(s).unwrap();
+    // The residency system's settled frame is its own cost; this measures the watch.
+    (settings.watch_ms, settings.sweep_ms) = (0, 0);
     let (base, with) = (frame_ns(&mut bare), frame_ns(&mut watching));
     println!(
         "luna.assets.watch off: {base:.0} ns per frame without luna.assets, {with:.0} ns with it ({:.0} ns more)",

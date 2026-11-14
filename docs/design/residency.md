@@ -98,7 +98,7 @@ About 15 ns a row on one thread. Residency is on by default and luna's scenes re
 | `luna-scene::Preload { asset: Option<Entity> }` | component: a hold | `luna.assets` |
 | `luna-scene::AssetSettings` | gains `ram_budget_mb`, `idle_ms #[unit(ms)]`, `sweep_ms #[unit(ms)]`, `reload_mb` | `luna.assets` singleton |
 
-Defaults, placeholders until the R4 measurement: `ram_budget_mb` 1024 natively and 256 in the browser (0 for no budget), `idle_ms` 10,000 (Flax's 10 s and the VRAM cache's idle time; 0 for no idle unloading), `sweep_ms` 1000 (0 turns residency off), `reload_mb` 16 (the renderer's `RELOAD_BYTES`). A project sets them in `[singleton luna.assets]`, with `[when web]` for the browser.
+Defaults, which the R4 measurement keeps (§10, §13): `ram_budget_mb` 1024 natively and 256 in the browser (0 for no budget), `idle_ms` 10,000 (Flax's 10 s and the VRAM cache's idle time; 0 for no idle unloading), `sweep_ms` 1000 (0 turns residency off), `reload_mb` 16 (the renderer's `RELOAD_BYTES`). A project sets them in `[singleton luna.assets]`, with `[when web]` for the browser.
 
 Time is `luna_resource::now_ms(registry)`, the one clock of the Registry's caches, so tests move it with `advance_clock` and the VRAM cache and the assets age alike. `luna-scene` depends on `luna-resource` with `contract` only.
 
@@ -200,12 +200,21 @@ An unload is a `Removed` entry per payload blob and a `Written` `Asset`; a reloa
 
 ## 10. Measurements and gates
 
-- **The mark** (§3.4): 1.8 ms for 120,700 rows and 15.7 ms for 1,020,700 rows on one thread of the i5-14490F. Gates for the parallel walk, release, Intel Core i5-14490F (16 threads): at most 4 ms for 100,000 two-field rows and 20,000 one-field rows over 1,000 assets, and at most 6 ms for 1,000,000 two-field rows and 20,000 one-field rows; R4 lowers each to twice its measured median.
-- **The scene switch** (R4). Scenes A and B share a 2048 × 2048 texture and the 196,608-triangle mesh and each has an asset of its own; a packaged project on the mapped pack, null renderer:
-  - A, despawn A, B within `idle_ms`, despawn B, A within `idle_ms`: the shared assets are warm hits and nothing is read from the pack (`reloads` 0, `reload_bytes` 0 on the way back). This is a count, so it holds on every machine.
-  - The same with the clock moved past `idle_ms` between the scenes: the return to A reloads every asset from the pack. Gate, release, Intel Core i5-14490F: the reload of the texture and the mesh within one `scene.load` at most 12 ms. The research measured 6.2 + 1.1 ms with two copies from a resident pack; R4 sets the gate at twice its own median and writes both numbers here.
-  - `asset.stats` before and after, recorded here: resident bytes per payload blob, warm hits, reloads.
-- **The settled frame** of `luna.assets.residency` between sweeps: one settings read and one clock read, recorded by R4.
+Measured by R4 in `examples/demo/tests/residency.rs`, release, Intel Core i5-14490F, page cache warm, while no build ran: each figure is the median of a run's samples, given as the median and range over 16 runs, on all 16 threads and pinned to four (`taskset -c 2-5`). Each gate is twice its median, rounded up, and asserted in release builds.
+
+- **The mark** (§3.4) over 1,000 assets made by hand as importers make them (500 meshes, 300 textures, 200 materials naming two textures each), `MeshInstance` rows naming a mesh and a material and `UiTextureRect` rows naming a texture; the median of 15 sweeps' `mark_ms`:
+
+  | Rows | 16 threads | 4 threads | Gate (16 threads) | Designed |
+  |---|---|---|---|---|
+  | 100,000 two-field and 20,000 one-field | 0.38 ms (0.26–0.64) | 0.65 ms (0.62–0.68) | 0.8 ms | 4 ms |
+  | 1,000,000 two-field and 20,000 one-field | 1.40 ms (1.36–1.46) | 4.99 ms (4.92–5.15) | 3 ms | 6 ms |
+
+  One thread took 1.8 ms and 15.7 ms (§3.4). Both medians are far below the designed gates, so the gates came down to twice the medians. At 120,000 rows on 16 threads the medians of separate runs spread over a factor of two: waking 16 workers for half a millisecond of work is what varies.
+- **The scene switch.** Scenes A and B share a 2048 × 2048 texture (16,777,216 texel bytes) and the 196,608-triangle sphere (5,604,536 bytes) and each has a material file of its own, which, as an entity file, stays loaded; a project packaged for Linux, opened from its mapped pack, null renderer. A frame with a sweep runs between each despawn and the next `scene.load`, so the sweep sees the shared assets unused.
+  - **Within `idle_ms`:** A, B, A. The way to B counts `warm_hits` 2, the way back 2 more, and the whole trip `reloads` 0, `reload_bytes` 0 and `unloads` 0 (`returning_to_a_scene_within_the_idle_time_reads_nothing`, a count that holds on every machine). `asset.stats` in A: `resident` 2, `in_use` 2, `resident_bytes` 22,381,752, `by_blob` `luna-renderer::pixels` 16,777,216 and `luna-renderer::mesh` 5,604,536; between the scenes: `in_use` 0, `warm` 2, `warm_bytes` 22,381,752; back in A: `in_use` 2, `warm_hits` 4.
+  - **After `idle_ms`:** the clock moved 11 s between the scenes, so the sweep makes both shared assets stubs (`unloaded` 2, `resident_bytes` 0); each `scene.load` then reloads both from the pack in the call (`reloads` +2, `reload_bytes` +22,381,752) and `asset.stats` shows them resident and in use again. The return to A, one `scene.load` of a one-entity scene, median of seven: **1.20 ms** (1.16–1.48 on 16 threads, 1.12–1.57 pinned). Gate **2.5 ms** (`returning_after_the_idle_time_reads_the_pack_within_the_gate`); designed 12 ms, and the research's 6.2 + 1.1 ms read the same two from a resident pack with two copies each. A warm return reads nothing; one after the idle time costs about 1.2 ms per 21 MiB natively with the pages cached, more when the OS has to read them from disk (not measured).
+- **The settled frame** of `luna.assets.residency` between sweeps (a throwaway test, not kept: 100,000 frames of an App with `luna.assets`, watch off, `sweep_ms` 1000 against 0, best of seven, pinned): 50–55 ns a frame for the settings read, the clock read and the counters' lock, on `main` before R4 and after it alike.
+- **The defaults stand.** `idle_ms` 10,000 keeps a switch back within ten seconds free; a return after it costs about 1.2 ms for 21 MiB from the mapped pack, so a shorter idle time would cost little natively and a longer one is a game's call. `sweep_ms` 1000 runs a mark of a million rows (1.4 ms on 16 threads, 5 ms on four) once a second. `reload_mb` 16 is about 1 ms of copying a frame, the renderer's upload bound too. `ram_budget_mb` 1024 natively and 256 in the browser: no measurement here bears on them.
 
 ## 11. What this design does not do
 
@@ -269,3 +278,10 @@ Measured with a throwaway test in `examples/demo/tests/` (not kept), release, In
 | Packaged, reload of a stub | 4.9–7.6 → 1.0–1.2 ms | 2.1–2.2 → 0.50–0.69 ms |
 
 At R1 the pack was read whole, a first load copied the entry twice and a reload three times, and a development reload read and hashed the source and copied the cache entry out of the file it read. A reload costs about 0.5 ms more than a first load in the demo's App, the work of `load_into`: matching the trees by name, looking up every registered component on each matched entity to copy its rows, and remapping fields.
+
+**R4** (`crates/luna-scene/src/residency.rs`, `scene.rs`; tests `crates/luna-scene/tests/residency.rs`, `examples/demo/tests/residency.rs`). Where the build differs from the sections above:
+
+- **Bounded reloads.** A sweep replaces the list of waiting stubs with the stubs it found in use (one no longer found leaves, one loaded meanwhile is skipped) and reloads from it at once, before it unloads, as §4.2 orders; each frame between sweeps takes from the list too. A frame reloads the first stub whatever its size, then the next ones, lowest entity first, while their `AssetResidency.bytes` stay within `reload_mb` MiB; the first that does not fit ends the frame, so a large stub is not passed over by smaller ones. `reloads_deferred` counts each stub once, in the frame it first had to wait. `reload_mb` 0 brings back one stub a frame.
+- **A spawned tree reaches through the assets it names.** R1 reloaded the stubs a new tree named directly, through `load_asset` while resolving its references; a stub named only by an asset that stays loaded (a material file naming a texture) stayed a stub until the next sweep, which the scene switch found: the return to A brought back the mesh and not the texture. `scene.load` (`luna_scene::load`) and `instantiate` now walk the new tree's slots and declared blobs, and from every asset they reach its own tree, once each, reloading each stub on the way (`a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names`). Loads stay unbounded (`loads_are_not_bounded`).
+- **The watch's gate measures the watch.** `the_watch_system_costs_nothing_when_off` compares an App with `luna.assets` against one without; since R1 that included the residency system's settled frame (50–55 ns, §10) and measured 99–109 ns against its 100 ns, on `main` as well. It now turns residency off too, and the residency frame is recorded in §10.
+- **The scenes' own assets are material files**, so the switch's counts concern the two shared imports, and each switch leaves one frame with a sweep between the scenes; a switch within one frame keeps the shared assets in use throughout and counts no warm hit.

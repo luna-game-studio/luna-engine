@@ -98,12 +98,11 @@ component! {
     /// On the `luna.assets` singleton. Every `watch_ms` milliseconds, natively, the system
     /// `luna.assets.watch` looks at the files behind loaded assets and imports or reads again
     /// those that changed; 0 turns it off; 500 in debug builds, 0 in release builds. Every
-    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use, loads again the
-    /// stubs among them, and unloads the imports it can read back that nothing used for
-    /// `idle_ms` (0: never by idle time), then, while the resident imports hold more than
-    /// `ram_budget_mb` MiB (0: no budget), the one unused longest; `sweep_ms` 0 turns residency
-    /// off. Nothing reads `reload_mb` yet: a sweep loads again every stub in use, whatever its
-    /// size.
+    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use and unloads the
+    /// imports it can read back that nothing used for `idle_ms` (0: never by idle time), then,
+    /// while the resident imports hold more than `ram_budget_mb` MiB (0: no budget), the one
+    /// unused longest; `sweep_ms` 0 turns residency off. The stubs a sweep finds in use load
+    /// again at most `reload_mb` MiB a frame, lowest entity first; the first always goes.
     pub struct AssetSettings {
         #[unit(ms)]
         pub watch_ms: u32,
@@ -119,8 +118,9 @@ component! {
 impl Default for AssetSettings {
     fn default() -> Self {
         let on = cfg!(debug_assertions) && !cfg!(target_arch = "wasm32");
-        // shortcut: the residency defaults are placeholders no measurement stands behind; set
-        // them from a scene switch measured with them.
+        // A return after the idle time reloads 21 MiB from a mapped pack in about 1.2 ms and a
+        // mark of a million rows takes 1.4 ms, so the residency defaults stand: the VRAM
+        // cache's idle time, and the renderer's upload bound a frame for `reload_mb`.
         AssetSettings {
             watch_ms: if on { 500 } else { 0 },
             ram_budget_mb: if cfg!(target_arch = "wasm32") {
@@ -914,8 +914,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           unload; `by_blob`, the \
                           resident bytes per payload blob name, which is what each kind of \
                           asset holds; the counters since the module loaded: `unloads` \
-                          (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes` and \
-                          `warm_hits` (a warm import found in use again); and the last mark's \
+                          (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes`, \
+                          `reloads_deferred` (stubs found in use that waited for a later frame \
+                          under `reload_mb`) and `warm_hits` (a warm import found in use \
+                          again); and the last mark's \
                           `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
                           not counted. Change the policy with `luna.registry.set` in \
                           `script.eval`."

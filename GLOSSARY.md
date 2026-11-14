@@ -539,7 +539,7 @@ The bytes a Resource Cache may hold before it evicts least recently used unpinne
 _Avoid_: Limit, quota, capacity
 
 **Asset Residency**:
-Whether an Asset's payload, the Blobs its import put on its tree, is in the Registry. An import nothing uses lets its payload go after an idle time or under a RAM budget and reads it back from the Pack or the Import Cache when it is used again; Scenes, Prefabs and data Assets stay loaded.
+Whether an Asset's payload, the Blobs its import put on its tree, is in the Registry. An import nothing uses lets its payload go after an idle time or under a RAM budget and reads it back from the Pack or the Import Cache when it is used again: a load or a spawned tree that reaches it at once, a field pointed at it within `reload_mb` a frame. Scenes, Prefabs and data Assets stay loaded.
 _Avoid_: Streaming, asset cache, loaded/unloaded (for an entity's existence)
 
 **Stub**:
@@ -551,7 +551,7 @@ A resident Asset that the last mark found nothing using; it stays for the idle t
 _Avoid_: Cached asset, warm cache
 
 **Mark**:
-The pass on the sweep interval that finds the Assets in use: from every live Entity outside an Asset's tree through Entity fields and declared entity-list Blobs, and from a reached Asset through its own fields. A hold is any Entity whose field names the Asset (`luna-scene::Preload`).
+The pass on the sweep interval that finds the Assets in use: from every live Entity outside an Asset's tree (an Entity holding `Asset` and its descendants) through Entity fields and declared entity-list Blobs, and from a reached Asset through its own fields; an Asset whose tree holds a declared holding Blob is in use too. A hold is any Entity whose field names the Asset (`luna-scene::Preload`).
 _Avoid_: Reference count, garbage collection
 
 ## Physics

@@ -646,7 +646,7 @@ Natively, platform reads finish at once (`AssetRequest::poll`), so loading runs 
 2. otherwise reads the file (an entity file: parse, check, load as §4.1 describes; an import: description, settings, key, cache or importer, parts);
 3. resolves the file's references recursively.
 
-The asset entity is created before its references are resolved, so reference cycles between files terminate.
+The asset entity is created before its references are resolved, so reference cycles between files terminate. A tree `scene.load` or `instantiate` spawns reloads, before the call returns, every unloaded asset it reaches, through the assets it names as well (a material file's texture) ([`residency.md`](residency.md) §5.2, §13).
 
 ### 7.6 Reimport and hot reload
 
@@ -810,6 +810,7 @@ Assets are files and formats, which paradigm §15.1 assigns to capabilities. The
 | Capability | Does |
 |---|---|
 | `asset.list { kind?, under? }` | ids, paths, kinds and states from the index or packs |
+| `asset.stats` | what loaded imports hold in RAM, per payload blob, by residency state, and the unload and reload counters ([`residency.md`](residency.md) §8) |
 | `asset.get { id \| path }` | the file's canonical text, its kind, its references and what references it |
 | `asset.save { path, text }` | parse, check, write in canonical form; a new file gets an id; errors as `{path, line, col, message}` lists (`INVALID`) |
 | `asset.check { path?, text?, fix? }` | diagnostics without writing (with `fix`, rewrite hints, names and layout) |

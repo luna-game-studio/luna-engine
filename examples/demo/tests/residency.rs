@@ -172,6 +172,7 @@ fn returning_to_a_scene_within_the_idle_time_reads_nothing() {
     println!("before the return to A: {before:#}");
     println!("back in A: {back:#}");
     assert!(shared_resident(&app));
+    assert_eq!(grew(&first, &before, "warm_hits"), 2, "on the way to B");
     assert_eq!(grew(&before, &back, "reloads"), 0);
     assert_eq!(grew(&before, &back, "reload_bytes"), 0);
     assert_eq!(
@@ -201,6 +202,13 @@ fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
             after(&mut app, 11_000);
             assert!(!shared_resident(&app), "unloaded after the idle time");
             let before = stats(&mut app);
+            assert_eq!(
+                (
+                    before["unloaded"].as_u64(),
+                    before["resident_bytes"].as_u64()
+                ),
+                (Some(2), Some(0))
+            );
             let start = std::time::Instant::now();
             at = load_scene(&mut app, next);
             let ms = start.elapsed().as_secs_f64() * 1e3;
@@ -223,15 +231,10 @@ fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
         times[times.len() - 1]
     );
     if !cfg!(debug_assertions) {
-        // Release, Intel Core i5-14490F: a median of GATE_MEASURED ms; twice that is a regression.
-        assert!(
-            median <= SWITCH_GATE_MS,
-            "the return took {median:.2} ms, over {SWITCH_GATE_MS} ms"
-        );
+        // About 1.2 ms in release on an Intel Core i5-14490F; twice that is a regression.
+        assert!(median <= 2.5, "the return took {median:.2} ms, over 2.5 ms");
     }
 }
-
-const SWITCH_GATE_MS: f64 = 12.0;
 
 /// An App holding 1,000 assets made by hand as importers make them (500 meshes, 300 textures,
 /// 200 materials naming two textures each), `instances` rows of `MeshInstance` naming a mesh
@@ -317,7 +320,9 @@ fn the_mark_of_120000_rows_stays_within_the_gate() {
     let mut app = marked(100_000, 20_000);
     let median = mark_ms(&mut app, 120_000);
     if !cfg!(debug_assertions) {
-        assert!(median <= 4.0, "the mark took {median:.2} ms");
+        // About 0.38 ms in release on the 16 threads of an Intel Core i5-14490F; twice that is a
+        // regression.
+        assert!(median <= 0.8, "the mark took {median:.2} ms, over 0.8 ms");
     }
 }
 
@@ -327,6 +332,8 @@ fn the_mark_of_a_million_rows_stays_within_the_gate() {
     let mut app = marked(1_000_000, 20_000);
     let median = mark_ms(&mut app, 1_020_000);
     if !cfg!(debug_assertions) {
-        assert!(median <= 6.0, "the mark took {median:.2} ms");
+        // About 1.4 ms in release on the 16 threads of an Intel Core i5-14490F (5 ms on four);
+        // twice that is a regression.
+        assert!(median <= 3.0, "the mark took {median:.2} ms, over 3 ms");
     }
 }
