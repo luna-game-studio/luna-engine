@@ -307,9 +307,9 @@ pub(crate) fn load_into(
     resolve: &mut Resolve,
 ) -> Result<(Vec<Entity>, BTreeSet<BlobId>), EcsError> {
     // shortcut: a component or blob the scene's entity lacks stays on its counterpart, so data
-    // other modules keep on an asset (the UI's copy of a texture's texels) survives, and so does
-    // one a file stopped naming, until the next session; drop such data once the Registry can tell
-    // the two apart.
+    // code wrote on an asset survives a reload (residency relies on it), and so does data a file
+    // stopped naming, until the next session; drop the latter once the Registry can tell the two
+    // apart.
     let new = spawn_tree(registry, scene)?;
     let brought: BTreeSet<BlobId> = (new.iter())
         .flat_map(|&e| registry.blobs_of(e).map(|(b, _)| b))
