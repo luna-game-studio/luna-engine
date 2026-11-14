@@ -318,3 +318,137 @@ fn a_preload_holds_its_asset_until_it_is_despawned() {
     after(&mut app, 10_000);
     assert_eq!(state(&app, a), Asset::UNLOADED);
 }
+
+component! {
+    /// An entity field and an array of two, as a mesh instance's are.
+    #[derive(Default)]
+    pub struct Draw { pub mesh: Option<Entity>, pub parts: [Option<Entity>; 2] }
+}
+
+fn runs(app: &App) -> u32 {
+    let s = app.registry.find_singleton(MODULE).unwrap();
+    app.registry.get::<Runs>(s).unwrap().n
+}
+
+fn in_use(app: &App, asset: Entity) -> bool {
+    let r = app.registry.get::<luna_scene::AssetResidency>(asset);
+    r.unwrap().in_use
+}
+
+#[test]
+fn the_mark_over_many_chunks_reaches_every_named_asset() {
+    let root = project("many", &[]);
+    let mut app = app(&root);
+    app.registry.register::<Draw>();
+    // Assets made by hand, as a module may make them: the mark sees every entity with `Asset`.
+    let kind = app.registry.intern("import").0;
+    let asset = |id| {
+        let a = Asset {
+            kind,
+            state: Asset::READY,
+            ..Asset::default()
+        };
+        (AssetId { id }, a)
+    };
+    let assets: Vec<Entity> = (0..64).map(|i| app.registry.spawn(asset(1000 + i))).collect();
+    // Four tables of 10,000 rows, two of them tagged, naming 48 of the assets; the other 16
+    // are named by no row. The walk over what is spawned here is the serial one.
+    let mut named = std::collections::BTreeSet::new();
+    let (prefab, disabled) = (luna_ecs::Prefab {}, luna_ecs::Disabled {});
+    for i in 0..40_000 {
+        let n = i * 7919 % 48;
+        named.insert(n);
+        let at = Some(assets[n]);
+        let w = &mut app.registry;
+        match i % 4 {
+            0 => w.spawn((Pointer { at },)),
+            1 => w.spawn((Draw { mesh: None, parts: [None, at] }, prefab)),
+            2 => w.spawn((Pointer { at }, Line { number: 0 })),
+            _ => w.spawn((Draw { mesh: at, parts: [None, None] }, disabled)),
+        };
+    }
+    let plain = app.registry.spawn_empty();
+    let dead = app.registry.spawn_empty();
+    app.registry.despawn(dead);
+    point(&mut app, plain);
+    point(&mut app, dead);
+
+    after(&mut app, 1_000);
+    let reached: std::collections::BTreeSet<usize> =
+        (0..64).filter(|&i| in_use(&app, assets[i])).collect();
+    assert_eq!(reached, named);
+    assert_eq!(named.len(), 48);
+    assert!(stats(&mut app)["mark_rows"].as_u64().unwrap() >= 40_002);
+}
+
+#[test]
+fn an_asset_named_only_by_an_unused_asset_is_unloaded_and_by_a_used_one_is_kept() {
+    let files = [
+        ("t.txt", "t"),
+        ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "red.luna",
+            "[paint id=e4k62kd2pa]\nPaint.texture = @t.txt#w84e430t70\n",
+        ),
+    ];
+    let root = project("material", &files);
+    let mut app = app(&root);
+    let red = load(&mut app, "red.luna");
+    let t = luna_scene::find_path(&app.registry, "t.txt").unwrap();
+    assert_eq!(app.registry.get::<Paint>(red).unwrap().texture, Some(t));
+    let instance = point(&mut app, red);
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::READY, "a material in use holds its texture");
+
+    app.registry.despawn(instance);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::UNLOADED, "an unused one does not");
+    assert_eq!(state(&app, red), Asset::READY, "an entity file stays loaded");
+}
+
+#[test]
+fn over_the_budget_the_warm_asset_unused_longest_goes_first() {
+    let big = "z ".repeat(1 << 20);
+    let files = [("a.txt", big.as_str()), ("b.txt", &big), ("c.txt", &big)];
+    let root = project("budget-order", &files);
+    let mut app = app(&root);
+    let [a, b, c] = ["a.txt", "b.txt", "c.txt"].map(|p| load(&mut app, p));
+    let [pa, pb, _] = [a, b, c].map(|e| point(&mut app, e));
+    after(&mut app, 1_000);
+    app.registry.despawn(pa);
+    after(&mut app, 1_000);
+    app.registry.despawn(pb);
+    after(&mut app, 1_000);
+
+    settings(&mut app).ram_budget_mb = 4;
+    after(&mut app, 1_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED, "unused longest");
+    assert_eq!(state(&app, b), Asset::READY, "under the budget again");
+    assert_eq!(state(&app, c), Asset::READY, "in use");
+    let s = stats(&mut app);
+    assert_eq!(s["unloads_budget"], 1);
+    assert_eq!(s["resident_bytes"], 4 << 20);
+    assert_eq!(s["over_budget"], false);
+}
+
+#[test]
+fn a_warm_asset_that_comes_back_is_not_read_again() {
+    let root = project("warm-hit", &[("a.txt", "a")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let p = point(&mut app, a);
+    after(&mut app, 1_000);
+    app.registry.despawn(p);
+    after(&mut app, 1_000);
+    assert!(!in_use(&app, a), "warm");
+
+    point(&mut app, a);
+    after(&mut app, 1_000);
+    assert!(in_use(&app, a));
+    let s = stats(&mut app);
+    assert_eq!((s["warm_hits"].as_u64(), s["reloads"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(runs(&app), 1, "imported once");
+    assert_eq!(text(&app, a).as_deref(), Some("a"));
+}
