@@ -354,6 +354,7 @@
 - [x] 多重间接绘制在任何设备上都有效：是否为一条 GPU 命令由后端决定（Vulkan 后端在设备没有 `multiDrawIndirect` 或数量超过 `maxDrawIndirectCount` 时逐块绘制，WebGPU 后端把数量交给 wgpu），没有对应的能力位 — #346
 - [x] RHI 有视口与裁剪命令（`SetViewport`、`SetScissor`）：一个 render pass 可以只绘制附件的一个矩形，同一个矩形在 Vulkan、WebGPU 上是同样的纹素；每个 pass 开始时两者都是整个附件；空的视口、超出附件的矩形在每个后端（包括 null 后端）提交时按无效拒绝；空的裁剪矩形有效，其下的绘制不改变任何纹素。渲染图的 pass 以 `LoadOp::Load` 声明附件并设置视口，矩形之外的纹素保持不变。没有清除矩形的命令：拥有矩形的 pass 在裁剪范围内绘制来清除。渲染器还没有使用这两条命令 — #365
 - [x] 导入的缓存键、资源键与“是否已是最新”的判定是可以直接调用和测试的函数；`Database` 的 `loaded`、`importing` 是私有字段，只经由方法和守卫写入 — #345
+- [x] 带绑定数组的 WebGPU 静止帧与 portable WebGPU 一样快：bindless 变体的全局数组只从着色器读一次（原来每个 pass 绑定时重新解析全部着色器源码，每次约 0.75 ms）；每个 pass 的 group 0 在各帧绑定相同资源时保留，静止帧不创建 bind group（`render.stats` 的 `bind_groups`，在带绑定数组的 WebGPU 与 Vulkan 上测得为 0）；渲染图对导入纹理的视图在各帧仍请求时保留。Intel Arc B580、优化构建、单个受光球体的静止帧 `Gpu::render`：512² 下 portable WebGPU 3.25 ms、带绑定数组 3.13 ms（原来 43.9 ms）、Vulkan 0.70 ms，1080² 下 3.27、3.12、0.70 ms — #386
 
 ## D. 遗留缺口
 
