@@ -1739,7 +1739,10 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   of `emissive`, which is otherwise unused, and the lighting pass switches on it per pixel: an
   unlit pixel is its albedo (after decals) plus its emission, fogged, and walks no light; a
   transmitting one adds `transmitted` for every light it walks. So a cutout leaf transmits and an
-  opaque sign can be unlit. Flax calls its transparent lighting modes `Surface` and
+  opaque sign can be unlit. The resolve also writes an unlit surface's roughness as 1, which its
+  lighting never reads: screen-space reflection's confidence falls to nothing at its roughness
+  limit, and that limit is at most 1, so an unlit surface takes no reflection at any setting
+  without the reflection pass reading the shading. Flax calls its transparent lighting modes `Surface` and
   `SurfaceNonDirectional`; unlit and foliage are shading models of any surface there, as they
   are here.
 - **Distortion.** A surface whose `Material::distortion` is above 0 shows the opaque scene
@@ -1768,8 +1771,6 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   shift moves the wall onto the ball the pixel reads 0.81, and 0.10 would be right. See-through
   surfaces take no decals, and cast no shadow ("Directional shadows"). Blend is read on cluster meshes alone: a dynamic mesh is drawn opaque
   whatever its material's blend, though its shading holds, and strands have no transparency.
-  Screen-space reflection still adds its difference over an unlit opaque surface (a shortcut in
-  the lighting pass, until the reflection pass reads the shading).
 - **Tests.** Null backend: a fully opaque scene records no forward pass and a transparent one
   records exactly one; an unused see-through material and a cutout in use record none of this
   section's passes, an instance drawn with the see-through material records them, and they go
@@ -1778,7 +1779,9 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   gives byte-identical pixels unlit, showing its base colour, and different ones lit, blended,
   cut out and opaque alike. An image a quarter opaque, as a file and as a render target, on a
   material marked opaque hides the red ball behind it and is part of the deferred frame, and
-  marked blend lets the red through and adds its blue. A dark additive ball over a grey one
+  marked blend lets the red through and adds its blue. A mirror-smooth floor before a glowing
+  wall, with the roughness limit at 1, shows the wall when lit, and when unlit reads the same
+  with reflections on and off. A dark additive ball over a grey one
   brightens it and darkens no pixel of the frame, where the same ball blended darkens it.
   A half-transparent blue ball in front of a red one lets the red through and pushes
   the pixel past the bare red ball towards blue; the same ball at alpha 1 hides it completely; the
