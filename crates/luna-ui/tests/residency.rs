@@ -219,3 +219,38 @@ fn a_rich_text_image_keeps_no_copy_of_its_texels() {
     assert_eq!(held(&mut ui, "luna-renderer.textures"), (1, 44));
     assert_eq!(held(&mut ui, "luna-ui.textures"), (0, 0));
 }
+
+#[test]
+fn an_image_whose_texture_is_unloaded_draws_the_transparent_placeholder() {
+    for backend in [Backend::Null, Backend::NullExtended] {
+        let (mut ui, root) = app(&format!("placeholder-{backend:?}"), backend);
+        let image = import(&mut ui, &root, "dot.png", &png(4, 2, [255, 0, 0]));
+        after(&mut ui, 11_000);
+        assert_eq!(state(&ui, image), Asset::UNLOADED);
+        // Code draws the stub it kept, as a game draws a texture it holds.
+        let size = draw::UiTexture {
+            width: 4,
+            height: 2,
+        };
+        ui.app.registry.insert(image, (size,));
+        let mut list = draw::DrawList::new();
+        list.texture_rect(image, [0.0, 0.0, 4.0, 2.0], false, [1.0; 4], false);
+        let node = ui.spawn("control", ui.root);
+        assert!(draw::set_draw(ui.registry(), node, &list));
+        ui.step();
+        let what = format!("{backend:?}");
+        assert_eq!(images(&mut ui).len(), 1, "{what}");
+        let copies = ["luna-ui.textures", "luna-renderer.textures"];
+        let held_by = |ui: &mut UiTestApp| copies.map(|c| held(ui, c).0);
+        assert_eq!(held_by(&mut ui), [0, 0], "{what}: no texels to draw");
+
+        after(&mut ui, 1_000);
+        assert_eq!(state(&ui, image), Asset::READY, "{what}: the node holds it");
+        ui.step();
+        let shown = match backend {
+            Backend::Null => [1, 0],
+            _ => [0, 1],
+        };
+        assert_eq!(held_by(&mut ui), shown, "{what}: drawn from its texels");
+    }
+}
