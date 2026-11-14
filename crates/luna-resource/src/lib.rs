@@ -1,8 +1,8 @@
-//! Runtime resource caches: references with generations, RAM and VRAM byte budgets, LRU order
-//! and idle eviction, and the `luna.resource` module that owns the policy and the RAM cache.
+//! Runtime resource caches: references with generations, byte budgets, LRU order and idle
+//! eviction, the engine's one VRAM cache, and the `luna.resource` module that owns its policy.
 //!
 //! An **asset** is authored data, an entity with components and blobs. A **resource**
-//! is a runtime form derived from it: a mip chain, a GPU texture, parsed geometry. Consumers hold
+//! is a runtime form derived from it: a GPU texture, a decoded frame. Consumers hold
 //! a [`ResourceRef`], never the resource; a cache evicts entries that are not pinned, by budget
 //! and by idle time, and hands them back to their owner to free.
 
@@ -11,8 +11,9 @@ pub use cache::{CacheStats, EvictReason, Evicted, ResourceCache, ResourceRef};
 
 mod contract;
 pub use contract::{
-    DEFAULT_IDLE_MS, DEFAULT_RAM_BUDGET_MB, DEFAULT_VRAM_BUDGET_MB, RESOURCE, RamCache, RamKey,
-    ResourceSettings, advance_clock, now_ms, ram, ram_stats, settings, sweep,
+    DEFAULT_IDLE_MS, DEFAULT_VRAM_BUDGET_MB, RESOURCE, ResourceConsumer, ResourceEntry, ResourceId,
+    ResourceKey, ResourceNone, ResourceSettings, ResourceUsage, VramCache, advance_clock, now_ms,
+    resources_api, settings, vram,
 };
 
 #[cfg(feature = "module")]

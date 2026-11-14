@@ -10,19 +10,21 @@
 //! in [`UI_CHANGES_BLOB`] and [`UI_WRITTEN_BLOB`] is uploaded, so an unchanged frame uploads
 //! nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
-use luna_ecs::{BlobId, Entity, Registry, component};
+use luna_ecs::{BlobId, ChangeFeed, ChangeLogKey, Entity, Poll, Registry, Symbol, component};
 use luna_platform::log;
 use luna_render_graph::{Access, BufferId, Name, PassKind, RenderGraph, TextureId};
+use luna_resource::{ResourceKey, ResourceRef, VramCache};
 use luna_rhi::*;
 
-use crate::PIXELS_BLOB;
 use crate::bindless::{Binder, Layout};
 use crate::gpu::{GpuBuffer, OUTPUT_FORMAT, Variants, sampled};
 use crate::shaders::{self, Variant};
 use crate::slots::ERROR_BLOB;
+use crate::{GpuTexture, PIXELS_BLOB, Texture};
 
 /// No texture: a `UiPrim::texture` or `UiBatch::textures` entry that names none.
 pub const UI_NO_TEXTURE: u32 = u32::MAX;
@@ -280,9 +282,12 @@ component! {
 }
 
 component! {
-    /// On a [`UiDrawTexture`] entity: its texels are those of `GpuTexture` entity `texture`, an
-    /// `RGBA8` or `RGBA16F` render target (another root's target, a camera's), as drawn this
-    /// frame, not a pixels blob. A list drawing into that same texture samples nothing there.
+    /// On a [`UiDrawTexture`] entity: its texels are those of entity `texture`, not a pixels blob
+    /// of its own. Either a `GpuTexture` that is an `RGBA8` or `RGBA16F` render target (another
+    /// root's target, a camera's), as drawn this frame, where a list drawing into that same
+    /// texture samples nothing; or a material [`Texture`](crate::Texture) of the same size,
+    /// whose GPU copy the UI samples where the renderer holds one of its own (the bindless path)
+    /// and its texels otherwise.
     pub struct UiDrawTarget { pub texture: Option<Entity> }
 }
 
@@ -463,12 +468,21 @@ struct RootGpu {
     order_len: u32,
 }
 
-/// The GPU copy of a [`UiDrawTexture`].
+/// The GPU copy of a [`UiDrawTexture`]: its entity, the version uploaded, and the material
+/// [`Texture`] whose texels it copies, for one the renderer holds no copy of to share.
 struct TextureGpu {
     entity: Entity,
     version: u32,
+    source: Option<Entity>,
     texture: (TextureHandle, TextureViewHandle, TextureDesc),
 }
+
+/// The consumer name the UI textures' entries of the VRAM cache carry; an entry's number is the
+/// texture id.
+pub(crate) const UI_TEXTURES: &str = "luna-ui.textures";
+
+/// A GPU texture, its view and description.
+pub(crate) type Shared = (TextureHandle, TextureViewHandle, TextureDesc);
 
 /// Blob ids the `ui` pass reads.
 struct Blobs {
@@ -492,7 +506,14 @@ pub(crate) struct UiGpu {
     /// By material entity bits.
     materials: BTreeMap<u64, Material>,
     roots: BTreeMap<Entity, RootGpu>,
+    /// The resident textures: each is an entry of the engine's VRAM cache, pinned in the frames
+    /// whose batches sample it, and evicted as any consumer's entries are.
     textures: BTreeMap<u32, TextureGpu>,
+    cache: Arc<Mutex<VramCache>>,
+    consumer: Symbol,
+    pins: BTreeMap<u32, ResourceRef>,
+    /// Follows the material textures some UI textures copy.
+    sources: ChangeFeed,
     placeholder: (TextureHandle, TextureViewHandle, TextureDesc),
     blobs: Blobs,
 }
@@ -670,6 +691,10 @@ impl UiGpu {
             materials: BTreeMap::new(),
             roots: BTreeMap::new(),
             textures: BTreeMap::new(),
+            cache: luna_resource::vram(registry),
+            consumer: registry.intern(UI_TEXTURES),
+            pins: BTreeMap::new(),
+            sources: ChangeFeed::default(),
             placeholder,
             blobs,
         })
@@ -677,8 +702,9 @@ impl UiGpu {
 
     /// Uploads what changed in the draw `lists` ([`draw_lists`]) and the UI textures, and
     /// compiles the materials they use. `size` is the frame's; `targets` finds the render-slot
-    /// texture of a list's target (a list whose target it does not find is not drawn). `None`
-    /// when there is nothing to draw.
+    /// texture of a list's target (a list whose target it does not find is not drawn);
+    /// `shared` holds the material textures the renderer has GPU copies of for the UI to
+    /// sample ([`shown_textures`]). `None` when there is nothing to draw.
     pub fn prepare(
         &mut self,
         device: &mut Device,
@@ -686,6 +712,7 @@ impl UiGpu {
         lists: &[(Entity, UiDrawList)],
         size: (u32, u32),
         targets: impl Fn(Entity) -> Option<SlotTexture>,
+        shared: &BTreeMap<Entity, Shared>,
     ) -> Result<(Option<UiFrame>, UiUploadStats)> {
         let mut bytes = 0u64;
         let mut roots = BTreeMap::new();
@@ -736,10 +763,14 @@ impl UiGpu {
         for (_, gone) in std::mem::replace(&mut self.roots, roots) {
             gone.destroy(device)?;
         }
-        bytes += self.sync_textures(device, registry)?;
-        self.sync_materials(device, registry)?;
         offscreen.append(&mut screen);
         let frame_roots = offscreen;
+        let sampled: BTreeSet<u32> = (frame_roots.iter())
+            .flat_map(|r| &r.batches)
+            .flat_map(|(_, b)| b.textures)
+            .collect();
+        bytes += self.sync_textures(device, registry, &sampled, shared)?;
+        self.sync_materials(device, registry)?;
         let draws = frame_roots.iter().map(|r| r.batches.len() as u32).sum();
         let stats = UiUploadStats {
             uploaded_bytes: bytes,
@@ -757,6 +788,11 @@ impl UiGpu {
         registry
             .query::<(&UiDrawTexture, &UiDrawTarget)>()
             .for_each(registry, |(t, s)| named.push((t.id, s.texture)));
+        for (id, t) in &named {
+            if let Some(&copy) = t.and_then(|t| shared.get(&t)) {
+                textures.insert(*id, copy);
+            }
+        }
         let sources = (named.into_iter())
             .filter_map(|(id, t)| Some((id, targets(t?)?)))
             .collect();
@@ -851,28 +887,72 @@ impl UiGpu {
         }
     }
 
-    /// Creates, rewrites and destroys textures to match the [`UiDrawTexture`] entities. Returns
-    /// bytes uploaded.
-    fn sync_textures(&mut self, device: &mut Device, registry: &mut Registry) -> Result<u64> {
+    /// Creates, rewrites and destroys textures to match the [`UiDrawTexture`] entities, by the
+    /// resource policy: a texture the frame's batches sample (`sampled`) is uploaded if it is not
+    /// resident and pinned; one they do not sample is released, so idle time and the budget
+    /// shared with the other consumers can take it, and uploaded again from its blob by the
+    /// frame that samples it again. A texture naming a material [`Texture`] is the renderer's
+    /// copy when `shared` holds one, and a copy of its texels otherwise. Returns bytes uploaded.
+    fn sync_textures(
+        &mut self,
+        device: &mut Device,
+        registry: &mut Registry,
+        sampled: &BTreeSet<u32>,
+        shared: &BTreeMap<Entity, Shared>,
+    ) -> Result<u64> {
+        let now = luna_resource::now_ms(registry);
+        let policy = luna_resource::settings(registry);
+        let (component, pixels) = (registry.register::<Texture>(), self.blobs.pixels);
+        let changed: Option<HashSet<Entity>> = match self.sources.poll(registry, |_| {
+            vec![
+                ChangeLogKey::Component(component),
+                ChangeLogKey::Blob(pixels),
+            ]
+        }) {
+            Poll::Changed(changed) => Some(changed.into_iter().collect()),
+            Poll::Nothing => Some(HashSet::new()),
+            Poll::Missed => None,
+        };
+        self.free_evicted(device)?;
         let mut published = vec![];
         registry
             .query::<(Entity, &UiDrawTexture)>()
             .for_each(registry, |(e, t)| published.push((e, *t)));
+        let cache = self.cache.clone();
+        let mut cache = cache.lock().unwrap();
+        let consumer = self.consumer;
+        let key = |id: u32| ResourceKey {
+            consumer,
+            id: u64::from(id),
+        };
         let mut kept = BTreeMap::new();
         let (mut bytes, mut touched) = (0, vec![]);
         for (e, t) in published {
-            // A render target's texels stay on the GPU.
-            if registry.get::<UiDrawTarget>(e).is_some() {
-                continue;
-            }
-            let pixels = registry.blob(e, self.blobs.pixels).unwrap_or(&[]);
+            // A render target's texels stay on the GPU, and so do those of a material texture
+            // the renderer holds.
+            let source = registry.get::<UiDrawTarget>(e).map(|s| s.texture);
+            let source = match source {
+                None => None,
+                Some(Some(m))
+                    if registry.get::<Texture>(m).is_some()
+                        && registry.get::<GpuTexture>(m).is_none()
+                        && !shared.contains_key(&m) =>
+                {
+                    Some(m)
+                }
+                Some(_) => continue,
+            };
+            let pixels = registry.blob(source.unwrap_or(e), pixels).unwrap_or(&[]);
             let full = u64::from(t.width) * u64::from(t.height) * 4;
             // Of two entities claiming one id, the first keeps it.
             if pixels.len() as u64 != full || kept.contains_key(&t.id) {
                 continue;
             }
+            let stale = source.is_some_and(|m| changed.as_ref().is_none_or(|c| c.contains(&m)));
             match self.textures.remove(&t.id) {
-                Some(old) if old.entity != e => destroy_texture(device, old.texture)?,
+                Some(old) if old.entity != e || old.source != source || stale => {
+                    self.forget(device, &mut cache, t.id, old)?
+                }
                 None => {}
                 Some(old) => {
                     let size = (old.texture.2.width, old.texture.2.height);
@@ -914,26 +994,125 @@ impl UiGpu {
                         );
                         continue;
                     }
-                    destroy_texture(device, old.texture)?;
+                    self.forget(device, &mut cache, t.id, old)?;
                 }
+            }
+            // One the frame does not sample waits for a frame that does.
+            if !sampled.contains(&t.id) {
+                continue;
             }
             let texture = texture(device, t.width, t.height, pixels)?;
             bytes += pixels.len() as u64;
+            cache.insert(key(t.id), full, now);
             kept.insert(
                 t.id,
                 TextureGpu {
                     entity: e,
                     version: t.version,
+                    source,
                     texture,
                 },
             );
         }
-        for (_, gone) in std::mem::replace(&mut self.textures, kept) {
-            destroy_texture(device, gone.texture)?;
+        for (id, gone) in std::mem::replace(&mut self.textures, kept) {
+            self.forget(device, &mut cache, id, gone)?;
         }
+        // Pins follow what the frame samples; then the budget takes the textures, of any
+        // consumer, used longest ago.
+        let released: Vec<u32> = (self.pins.keys())
+            .filter(|id| !sampled.contains(id))
+            .copied()
+            .collect();
+        for id in released {
+            cache.release(self.pins.remove(&id).unwrap(), now);
+        }
+        for &id in self.textures.keys() {
+            if sampled.contains(&id)
+                && !self.pins.contains_key(&id)
+                && let Some(r) = cache.find(&key(id))
+                && cache.acquire(r, now)
+            {
+                self.pins.insert(id, r);
+            }
+        }
+        cache.set_policy(policy.vram_budget_bytes(), u64::from(policy.idle_ms));
+        cache.sweep_when_due(now);
+        drop(cache);
+        self.free_evicted(device)?;
         ready(device, &touched)?;
         Ok(bytes)
     }
+
+    /// Destroys texture `id`'s GPU copy and takes its entry out of the VRAM cache.
+    fn forget(
+        &mut self,
+        device: &mut Device,
+        cache: &mut VramCache,
+        id: u32,
+        gone: TextureGpu,
+    ) -> Result<()> {
+        self.pins.remove(&id);
+        cache.remove_key(&ResourceKey {
+            consumer: self.consumer,
+            id: u64::from(id),
+        });
+        destroy_texture(device, gone.texture)
+    }
+
+    /// Destroys the textures the VRAM cache evicted.
+    fn free_evicted(&mut self, device: &mut Device) -> Result<()> {
+        let evicted = self.cache.lock().unwrap().take_evicted(self.consumer);
+        for e in evicted {
+            if let Some(gone) = self.textures.remove(&(e.key.id as u32)) {
+                self.pins.remove(&(e.key.id as u32));
+                destroy_texture(device, gone.texture)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for UiGpu {
+    /// The UI's entries leave the VRAM cache with the renderer that held them.
+    fn drop(&mut self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        for &id in self.textures.keys() {
+            cache.remove_key(&ResourceKey {
+                consumer: self.consumer,
+                id: u64::from(id),
+            });
+        }
+        cache.take_evicted(self.consumer);
+    }
+}
+
+/// The material [`Texture`]s the published UI lists sample through a [`UiDrawTarget`] this
+/// frame: the renderer makes them resident and pinned as it does the ones a view draws.
+pub(crate) fn shown_textures(registry: &mut Registry) -> Vec<Entity> {
+    let mut named = BTreeMap::new();
+    registry
+        .query::<(&UiDrawTexture, &UiDrawTarget)>()
+        .for_each(registry, |(t, s)| {
+            if let Some(e) = s.texture {
+                named.insert(t.id, e);
+            }
+        });
+    named.retain(|_, &mut e| {
+        registry.get::<Texture>(e).is_some() && registry.get::<GpuTexture>(e).is_none()
+    });
+    if named.is_empty() {
+        return vec![];
+    }
+    let blob = registry.register_blob(UI_BATCHES_BLOB);
+    let mut shown: Vec<Entity> = (draw_lists(registry).into_iter())
+        .flat_map(|(root, _)| pods::<UiBatch>(registry.blob(root, blob)))
+        .filter(|b| b.count > 0)
+        .flat_map(|b| b.textures)
+        .filter_map(|id| named.get(&id).copied())
+        .collect();
+    shown.sort_unstable();
+    shown.dedup();
+    shown
 }
 
 fn destroy_texture(

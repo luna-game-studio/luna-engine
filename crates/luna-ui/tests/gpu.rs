@@ -606,6 +606,46 @@ fn images_scale_tile_and_flip_with_nearest_filtering() {
 }
 
 #[test]
+fn an_image_that_is_a_material_texture_is_drawn_from_the_renderers_texels() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = app(backend) else {
+            continue;
+        };
+        // The quadrants as a material texture that is a UI texture too, with no pixels of the
+        // UI's own: the bindless path samples the renderer's copy, the portable path a copy of
+        // its texels.
+        let rgba = pixels(4, 4, |x, y| match (x / 2, y / 2) {
+            (0, 0) => [255, 0, 0, 255],
+            (1, 0) => [0, 255, 0, 255],
+            (0, 1) => [0, 0, 255, 255],
+            _ => [255, 255, 255, 255],
+        });
+        let t = luna_renderer::spawn_texture(&mut app.registry, 4, 4, rgba);
+        app.registry.insert(
+            t,
+            (UiTexture {
+                width: 4,
+                height: 4,
+            },),
+        );
+        let mut l = DrawList::new();
+        l.texture_rect(t, [0.0, 0.0, 16.0, 16.0], false, [1.0; 4], false);
+        let e = canvas(&mut app, &l);
+        app.registry.get_mut::<UiCanvas>(e).unwrap().texture_filter = FILTER_NEAREST;
+        let image = frame(&mut app);
+        let what = format!("{backend:?}");
+        near(image.pixel(3, 3), [255, 0, 0], 0, &what);
+        near(image.pixel(12, 3), [0, 255, 0], 0, &what);
+        near(image.pixel(3, 12), [0, 0, 255], 0, &what);
+        near(image.pixel(12, 12), [255, 255, 255], 0, &what);
+        let stats = app.invoke("render.stats", serde_json::json!({})).unwrap();
+        let shared = backend != Backend::WebGpu;
+        assert_eq!(stats["texture_uploads"], shared as u64, "{what}: {stats}");
+    }
+}
+
+#[test]
 fn nine_patches_keep_their_margins_and_can_leave_the_centre_out() {
     for (b, image) in scene("nine_patch", |app| {
         // 6 x 6: 2-texel red margins around a green centre.

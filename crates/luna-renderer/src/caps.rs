@@ -82,8 +82,9 @@ pub(crate) fn register(
                  render targets a material samples. `texture_bytes` is what the resident \
                  material textures hold on the GPU (each one's mip chain, or its 1024 x 1024 \
                  layer where passes bind a group each), `texture_budget_bytes` the \
-                 `luna-resource` VRAM budget in bytes, which bounds material textures and \
-                 nothing else, `texture_pinned` how many of them the frame drew (a material \
+                 `luna-resource` VRAM budget in bytes, which every consumer of the VRAM cache \
+                 shares (material textures, grading tables, UI textures; `resource.stats` \
+                 gives each one's bytes), `texture_pinned` how many of them the frame drew (a material \
                  of an instance inside a view's frustum names them; those are never evicted), \
                  `texture_uploads` and `texture_evicted` the uploads and evictions since the \
                  renderer started, `texture_reloads` the uploads of a texture that had been \
@@ -92,9 +93,9 @@ pub(crate) fn register(
                  of them again, and their surfaces show the material's own factors until \
                  then), `texture_evicted_idle` and `texture_evicted_budget` the evictions of \
                  a texture no frame drew for the idle time and of one that had to go for the \
-                 budget, and `texture_over_budget` whether the resident textures weigh more \
-                 than that budget, which after a sweep means the ones the frame draws alone \
-                 do. Where passes bind a group each, the material \
+                 budget, and `texture_over_budget` whether the cache's entries of every consumer \
+                 weigh more than that budget, which after a sweep means the ones the frame \
+                 uses alone do. Where passes bind a group each, the material \
                  textures are the layers of one array texture: `texture_array_layers` is how \
                  many layers it is allocated with (`textures` of them are in use, the rest \
                  wait for the next upload) and `texture_array_bytes` what it holds; once at \

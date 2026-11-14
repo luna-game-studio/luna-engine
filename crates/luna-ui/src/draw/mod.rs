@@ -51,7 +51,8 @@ pub const SVG_BLOB: &str = "luna-ui::svg";
 
 component! {
     /// A texture resource entity; its pixels are the `pixels` blob (`width * height * 4`
-    /// bytes).
+    /// bytes). One without pixels or SVG of its own on an entity that is a renderer `Texture`
+    /// of the same size draws that texture's texels.
     pub struct UiTexture { pub width: u32, pub height: u32 }
 }
 
@@ -268,6 +269,8 @@ pub(crate) struct Draw {
     pixels_log: ChangeCursor,
     texture_log: ChangeCursor,
     target_log: ChangeCursor,
+    /// Material textures, which a texture entity without pixels of its own draws.
+    material_log: ChangeCursor,
     /// Style box components: nodes drawing a changed box are painted again.
     box_logs: Vec<ChangeCursor>,
     /// Components the walk reads.
@@ -418,6 +421,7 @@ impl Draw {
             pixels_log: registry.track_blob_changes(pixels),
             texture_log: changed::<UiTexture>(registry),
             target_log: changed::<GpuTexture>(registry),
+            material_log: changed::<luna_renderer::Texture>(registry),
             box_logs: vec![
                 changed::<crate::style::UiStyleBoxEmpty>(registry),
                 changed::<crate::style::UiStyleBoxFlat>(registry),
@@ -552,6 +556,7 @@ impl Draw {
             read(registry, &mut self.pixels_log).into_iter().collect();
         textures.extend(read(registry, &mut self.texture_log));
         textures.extend(read(registry, &mut self.target_log));
+        textures.extend(read(registry, &mut self.material_log));
         let mut boxes = vec![];
         for c in &mut self.box_logs {
             boxes.extend(read(registry, c));
@@ -1433,12 +1438,29 @@ fn text_nodes(registry: &mut Registry) -> Vec<Entity> {
     out
 }
 
-/// The size of `t` when it is a render target UI primitives can sample (`RGBA8` or `RGBA16F`
-/// with `RENDER_TARGET` usage).
+/// The size of `t` when UI primitives sample it where the renderer holds it rather than from a
+/// copy of the UI's own: a render target (`RGBA8` or `RGBA16F` with `RENDER_TARGET` usage), or
+/// a texture entity with no pixels or SVG of its own that is a renderer `Texture` of its size,
+/// whose texels are the image's. The renderer's GPU copy of such a texture serves the scene and
+/// the UI alike.
 fn target_size(registry: &Registry, t: Entity) -> Option<[u32; 2]> {
-    let g = registry.get::<GpuTexture>(t)?;
-    let format = matches!(g.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F);
-    (format && g.usage & GpuTexture::RENDER_TARGET != 0).then_some([g.width, g.height])
+    if let Some(g) = registry.get::<GpuTexture>(t) {
+        let format = matches!(g.format, GpuTexture::RGBA8 | GpuTexture::RGBA16F);
+        return (format && g.usage & GpuTexture::RENDER_TARGET != 0).then_some([g.width, g.height]);
+    }
+    let (ui, material) = (
+        registry.get::<UiTexture>(t)?,
+        registry.get::<luna_renderer::Texture>(t)?,
+    );
+    let own = [PIXELS_BLOB, SVG_BLOB].into_iter().any(|name| {
+        registry
+            .blob_id(name)
+            .and_then(|b| registry.blob(t, b))
+            .is_some()
+    });
+    let size = [ui.width, ui.height];
+    (!own && size == [material.width, material.height] && size[0] > 0 && size[1] > 0)
+        .then_some(size)
 }
 
 /// The pixels of texture entity `t`, when it is one and its blob holds them all.

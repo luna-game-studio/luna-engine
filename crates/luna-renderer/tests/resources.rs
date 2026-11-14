@@ -1,4 +1,5 @@
-//! The VRAM and RAM resource caches: pinning by what a frame draws, idle eviction, reload.
+//! The renderer's textures in the engine's VRAM cache: pinning by what a frame draws, idle
+//! eviction, reload, one budget with the other consumers.
 //! Runs on the null backend, so it is deterministic and needs no GPU: with binding arrays (the
 //! bindless path, where each texture is a GPU texture of its own that an eviction destroys)
 //! unless a test names the portable path.
@@ -39,8 +40,7 @@ fn app_on(backend: Backend) -> App {
     app
 }
 
-/// Turns idle eviction off, for a test that reads the RAM cache: a mip chain is not pinned
-/// there, so it would go a millisecond after its upload.
+/// Turns idle eviction off, for a test whose textures must stay while no frame draws them.
 fn no_idle_eviction(app: &mut App) {
     let singleton = app.registry.find_singleton(RESOURCE).unwrap();
     app.registry
@@ -511,80 +511,28 @@ fn a_texture_whose_upload_fails_holds_no_texture_index() {
 }
 
 #[test]
-fn the_ram_chain_is_a_resource_too() {
+fn a_drawn_texture_is_a_pinned_entry_of_the_engines_vram_cache() {
     let mut app = app();
-    no_idle_eviction(&mut app);
     let tex = texture(&mut app, 4, 4);
     material(&mut app, Some(tex));
     app.update();
     let s = app.invoke("resource.stats", json!({})).unwrap();
     // A 4 x 4 RGBA8 chain is 4*4*4 + 2*2*4 + 1*1*4 bytes.
-    assert_eq!(s["ram"]["bytes"], 84, "{s}");
-    assert_eq!(s["ram"]["entries"], 1);
-    // Kept for the next upload, not held: the RAM policy decides how long.
-    assert_eq!(s["ram"]["pinned"], 0);
+    let mine = &s["vram"]["consumers"]["luna-renderer.textures"];
+    assert_eq!(mine["bytes"], 84, "{s}");
+    assert_eq!(mine["entries"], 1, "{s}");
+    assert_eq!(s["vram"]["pinned"], 1, "{s}");
 }
 
 #[test]
-fn resident_textures_do_not_keep_the_ram_cache_over_its_budget() {
-    let mut app = app();
-    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
-    {
-        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
-        settings.idle_ms = 0;
-        settings.ram_budget_mb = 1;
-    }
-    // Four 256 x 256 chains are 1,398,096 bytes.
-    for _ in 0..4 {
-        let tex = texture(&mut app, 256, 256);
-        material(&mut app, Some(tex));
-    }
-    app.update();
-    advance_clock(&app.registry, 1_050);
-    app.update();
-    let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert!(s["ram"]["bytes"].as_u64().unwrap() <= 1 << 20, "{s}");
-    assert_eq!(stats(&mut app)["textures"], 4, "all still on the GPU");
-}
-
-#[test]
-fn unloading_the_renderer_leaves_nothing_pinned_in_the_ram_cache() {
+fn unloading_the_renderer_leaves_no_entry_in_the_vram_cache() {
     let mut app = app();
     let tex = texture(&mut app, 4, 4);
     material(&mut app, Some(tex));
     app.update();
     app.disable_module(RENDERER).unwrap();
     let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert_eq!(s["ram"]["pinned"], 0, "{s}");
-}
-
-#[test]
-fn a_chain_uploaded_long_after_the_resource_module_loaded_is_not_idle_at_once() {
-    let mut app = App::new();
-    app.add_module(SceneModule).unwrap();
-    app.add_module(ResourceModule::default()).unwrap();
-    advance_clock(&app.registry, 300);
-    app.add_module(RendererModule::new(RendererConfig {
-        target: Target::Offscreen {
-            width: 8,
-            height: 8,
-        },
-        backend: Backend::NullExtended,
-        ..RendererConfig::default()
-    }))
-    .unwrap();
-    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
-    app.registry
-        .get_mut::<ResourceSettings>(singleton)
-        .unwrap()
-        .idle_ms = 250;
-    let tex = texture(&mut app, 4, 4);
-    material(&mut app, Some(tex));
-    app.update();
-    app.update();
-    let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert_eq!(s["ram"]["entries"], 1, "{s}");
-    assert_eq!(s["ram"]["evicted"], 0, "{s}");
+    assert_eq!(s["vram"]["entries"], 0, "{s}");
 }
 
 #[test]
@@ -623,7 +571,7 @@ fn a_texture_is_uploaded_when_a_material_first_names_it() {
     assert_eq!(s["texture_uploads"], 0, "{s}");
     assert_eq!(s["texture_bytes"], 0, "{s}");
     assert_eq!(
-        app.invoke("resource.stats", json!({})).unwrap()["ram"]["entries"],
+        app.invoke("resource.stats", json!({})).unwrap()["vram"]["entries"],
         0
     );
 
@@ -772,18 +720,15 @@ fn the_budget_evicts_the_texture_let_go_longest_ago() {
 }
 
 #[test]
-fn changed_texels_drop_the_cached_mip_chain() {
+fn changed_texels_are_uploaded_again_at_their_new_size() {
     let mut app = app();
     no_idle_eviction(&mut app);
     let tex = texture(&mut app, 4, 4);
     let _mat = material(&mut app, Some(tex));
     app.update();
-    assert_eq!(
-        app.invoke("resource.stats", json!({})).unwrap()["ram"]["bytes"],
-        84
-    );
+    assert_eq!(stats(&mut app)["texture_bytes"], 84);
 
-    // Give the entity a 2 x 2 image: the old chain must not come back.
+    // Give the entity a 2 x 2 image.
     let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
     app.registry.insert(
         tex,
@@ -795,16 +740,13 @@ fn changed_texels_drop_the_cached_mip_chain() {
     app.registry.set_blob(tex, blob, vec![9; 16]);
     app.update();
 
-    let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert_eq!(s["ram"]["entries"], 1, "{s}");
-    assert_eq!(s["ram"]["bytes"], 20, "{s}"); // 2*2*4 + 1*1*4
     let s = stats(&mut app);
-    assert_eq!(s["texture_bytes"], 20);
+    assert_eq!(s["texture_bytes"], 20); // 2*2*4 + 1*1*4
     assert_eq!(s["texture_uploads"], 2);
 }
 
 #[test]
-fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
+fn texels_changed_while_the_texture_is_evicted_are_uploaded_at_their_new_size() {
     let mut app = app();
     let singleton = app.registry.find_singleton(RESOURCE).unwrap();
     {
@@ -831,8 +773,7 @@ fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
     assert_eq!(s["texture_evicted"], 1, "{s}");
     assert_eq!(s["texture_bytes"], 4 * BIG, "{s}");
 
-    // Its chain is still in RAM when the entity gets a 2 x 2 image and a material names it
-    // again.
+    // The entity gets a 2 x 2 image and a material names it again.
     let blob = app.registry.register_blob(luna_renderer::PIXELS_BLOB);
     app.registry.insert(
         tex,
@@ -848,62 +789,17 @@ fn texels_changed_while_the_texture_is_evicted_drop_the_cached_mip_chain() {
     let s = stats(&mut app);
     assert_eq!(s["error"], Value::Null, "{s}");
     assert_eq!(s["texture_bytes"], 4 * BIG + 20, "{s}");
-    let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert_eq!(s["ram"]["bytes"], 4 * BIG + 20, "{s}");
 }
 
 #[test]
-fn a_chain_still_in_ram_saves_building_it_for_the_next_upload() {
-    let mut app = app();
-    let singleton = app.registry.find_singleton(RESOURCE).unwrap();
-    {
-        let settings = app.registry.get_mut::<ResourceSettings>(singleton).unwrap();
-        settings.idle_ms = 0;
-        settings.vram_budget_mb = 1;
-    }
-    // Four pinned 256 x 256 textures keep the VRAM cache over 1 MiB, so the small one goes as
-    // soon as nothing names it; the RAM cache is far under its budget and keeps the chain.
-    for _ in 0..4 {
-        let big = texture(&mut app, 256, 256);
-        material(&mut app, Some(big));
-    }
-    let tex = texture(&mut app, 4, 4);
-    let mat = material(&mut app, Some(tex));
-    app.update();
-    app.registry
-        .get_mut::<Material>(mat)
-        .unwrap()
-        .base_color_tex = None;
-    advance_clock(&app.registry, 1_050);
-    app.update();
-    assert_eq!(stats(&mut app)["texture_evicted"], 1);
-    let ram = |app: &mut App| app.invoke("resource.stats", json!({})).unwrap()["ram"].clone();
-    let before = ram(&mut app);
-    assert_eq!(before["hits"], 0, "{before}");
-
-    app.registry
-        .get_mut::<Material>(mat)
-        .unwrap()
-        .base_color_tex = Some(tex);
-    app.update();
-    assert_eq!(stats(&mut app)["texture_uploads"], 6);
-    let after = ram(&mut app);
-    assert_eq!(after["hits"], 1, "{after}");
-    assert_eq!(after["inserted"], before["inserted"], "{after}");
-}
-
-#[test]
-fn the_portable_path_keeps_no_mip_chain_and_counts_the_array_layer_a_texture_fills() {
+fn the_portable_path_counts_the_array_layer_a_texture_fills() {
     let mut app = app_on(Backend::Null);
     no_idle_eviction(&mut app);
     let tex = texture(&mut app, 4, 4);
     material(&mut app, Some(tex));
     app.update();
-    // The texels are scaled into a 1024 x 1024 layer with its mips, whatever their size, and
-    // nothing ever reads a chain of the source image.
+    // The texels are scaled into a 1024 x 1024 layer with its mips, whatever their size.
     assert_eq!(stats(&mut app)["texture_bytes"], 5_592_404);
-    let s = app.invoke("resource.stats", json!({})).unwrap();
-    assert_eq!(s["ram"]["entries"], 0, "{s}");
 }
 
 #[test]

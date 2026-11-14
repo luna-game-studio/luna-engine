@@ -1,19 +1,19 @@
 //! GPU state of the renderer: pipelines, the global geometry pools, per-frame buffers, and the
 //! render graph of one frame.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
-use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry};
+use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, QueryState, Registry, Symbol};
 use luna_platform::log;
 use luna_platform_module::NativeWindow;
 use luna_render_graph::{
     Access, BufferId, Name, PassBuilder, PassContext, PassKind, RenderGraph, TextureId,
     TransientPool,
 };
-use luna_resource::{ResourceCache, ResourceRef};
+use luna_resource::{EvictReason, ResourceKey, ResourceRef, VramCache};
 use luna_rhi::*;
 use luna_vgeo::{VgBvhNode, VgCluster, VgGroup, VgMesh};
 
@@ -31,8 +31,7 @@ use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{StrandBuffer, StrandBuffers, StrandDraw, StrandFrame, StrandGpu, StrandSet};
 use crate::textures::{
-    mip_chain, mip_chain_len, mip_count, ready_for_sampling, resize, write_flat_levels,
-    write_levels,
+    mip_chain, mip_chain_len, mip_count, ready_for_sampling, resize, write_levels,
 };
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
 use crate::views::{LightGpu, ProbeGpu, SceneLights};
@@ -57,8 +56,6 @@ const LAYER_SIZE: u32 = 1024;
 /// How many bytes of evicted textures one frame uploads again when they are drawn; the rest
 /// wait for the frames after it. Three 1024 x 1024 textures with their mips fit.
 const RELOAD_BYTES: u64 = 16 << 20;
-/// The renderer's entries of the RAM cache: a texture's flattened mip chain, by texture entity.
-const MIP_CHAINS: &str = "luna-renderer.mip_chains";
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -3768,8 +3765,9 @@ pub(crate) struct FrameStats {
     /// render targets a material samples.
     pub textures: u32,
     /// Bytes of the resident material textures and grading tables in the VRAM cache, the
-    /// policy's budget, how many of them this frame drew or applied (those are pinned), and the
-    /// uploads and evictions since the renderer started, with the evictions of each reason.
+    /// policy's budget every consumer of it shares, how many of them this frame drew or applied
+    /// (those are pinned), and the uploads and evictions since the renderer started, with the
+    /// evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
     pub texture_pinned: u64,
@@ -3854,6 +3852,163 @@ enum TextureUse {
     GradingLut,
 }
 
+/// The consumer names the renderer's entries of the VRAM cache carry, by [`TextureUse`].
+const TEXTURE_CONSUMERS: [&str; 2] = ["luna-renderer.textures", "luna-renderer.grading_luts"];
+
+/// The renderer's material textures and grading tables in the engine's VRAM cache: their entries
+/// there, under the budget every consumer shares, and their GPU objects here, since only the
+/// renderer can free them.
+struct Resident {
+    cache: Arc<Mutex<VramCache>>,
+    /// Whether `cache` is the Registry's yet: a private one until the first frame.
+    attached: bool,
+    consumers: [Symbol; 2],
+    gpu: HashMap<(Entity, TextureUse), TextureGpu>,
+    /// The renderer's entries evicted so far: all, by idle time, by budget.
+    evicted: [u64; 3],
+}
+
+impl Default for Resident {
+    fn default() -> Self {
+        Resident {
+            cache: Arc::default(),
+            attached: false,
+            consumers: [Symbol(u32::MAX); 2],
+            gpu: HashMap::new(),
+            evicted: [0; 3],
+        }
+    }
+}
+
+impl Resident {
+    /// Takes the Registry's VRAM cache, before anything is resident.
+    fn attach(&mut self, registry: &mut Registry) {
+        if !self.attached {
+            self.cache = luna_resource::vram(registry);
+            self.consumers = TEXTURE_CONSUMERS.map(|name| registry.intern(name));
+            self.attached = true;
+        }
+    }
+
+    fn key(&self, (e, use_): (Entity, TextureUse)) -> ResourceKey {
+        ResourceKey {
+            consumer: self.consumers[use_ as usize],
+            id: e.to_bits(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VramCache> {
+        self.cache.lock().unwrap()
+    }
+
+    fn find(&mut self, key: &(Entity, TextureUse)) -> Option<ResourceRef> {
+        let k = self.key(*key);
+        self.lock().find(&k)
+    }
+
+    fn get(&self, key: &(Entity, TextureUse)) -> Option<&TextureGpu> {
+        self.gpu.get(key)
+    }
+
+    fn insert(
+        &mut self,
+        key: (Entity, TextureUse),
+        value: TextureGpu,
+        bytes: u64,
+        now: u64,
+    ) -> ResourceRef {
+        self.gpu.insert(key, value);
+        let k = self.key(key);
+        self.lock().insert(k, bytes, now)
+    }
+
+    /// Takes `key` out of the cache and returns its GPU objects for the caller to free.
+    fn remove_key(&mut self, key: &(Entity, TextureUse)) -> Option<TextureGpu> {
+        let k = self.key(*key);
+        self.lock().remove_key(&k);
+        self.gpu.remove(key)
+    }
+
+    fn acquire(&mut self, r: ResourceRef, now: u64) -> bool {
+        self.lock().acquire(r, now)
+    }
+
+    fn release(&mut self, r: ResourceRef, now: u64) {
+        self.lock().release(r, now);
+    }
+
+    /// The bytes every consumer's entries hold: the one budget is theirs together.
+    fn bytes(&self) -> u64 {
+        self.lock().bytes()
+    }
+
+    fn set_policy(&mut self, budget_bytes: u64, idle_ms: u64) {
+        self.lock().set_policy(budget_bytes, idle_ms);
+    }
+
+    fn sweep_due(&self, now: u64) -> bool {
+        self.lock().sweep_due(now)
+    }
+
+    /// Sweeps the cache at `now` (any consumer's entries may go), or only collects what sweeps
+    /// by others evicted, and returns the renderer's evicted entries with their GPU objects.
+    fn evicted(&mut self, now: Option<u64>) -> Vec<((Entity, TextureUse), TextureGpu)> {
+        let mut cache = self.cache.lock().unwrap();
+        if let Some(now) = now {
+            cache.sweep(now);
+        }
+        let mut out = vec![];
+        for (use_, consumer) in [TextureUse::Material, TextureUse::GradingLut]
+            .into_iter()
+            .zip(self.consumers)
+        {
+            for e in cache.take_evicted(consumer) {
+                let key = (
+                    Entity::from_bits(e.key.id).expect("a renderer key is an entity"),
+                    use_,
+                );
+                let Some(gpu) = self.gpu.remove(&key) else {
+                    continue;
+                };
+                self.evicted[0] += 1;
+                match e.reason {
+                    EvictReason::Idle => self.evicted[1] += 1,
+                    EvictReason::Budget => self.evicted[2] += 1,
+                }
+                out.push((key, gpu));
+            }
+        }
+        out
+    }
+
+    /// The renderer's resident bytes and pinned entries.
+    fn usage(&self) -> (u64, u64) {
+        let cache = self.lock();
+        let (mut bytes, mut pinned) = (0, 0);
+        for (r, key, _, b) in cache.iter() {
+            if self.consumers.contains(&key.consumer) {
+                bytes += b;
+                pinned += u64::from(cache.info(r).is_some_and(|i| i.2 > 0));
+            }
+        }
+        (bytes, pinned)
+    }
+}
+
+impl Drop for Resident {
+    /// A renderer that goes leaves no entry behind in the cache it shared.
+    fn drop(&mut self) {
+        let keys: Vec<_> = self.gpu.keys().map(|&k| self.key(k)).collect();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        for k in keys {
+            cache.remove_key(&k);
+        }
+        for c in self.consumers {
+            cache.take_evicted(c);
+        }
+    }
+}
+
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
 pub(crate) struct Gpu {
     pub device: Device,
@@ -3892,7 +4047,7 @@ pub(crate) struct Gpu {
     material_textures: HashMap<Entity, Vec<Entity>>,
     /// Material textures and grading tables resident in the VRAM cache, and the references that
     /// pin the textures the last frame drew and the tables its views applied.
-    textures: ResourceCache<(Entity, TextureUse), TextureGpu>,
+    textures: Resident,
     texture_refs: HashMap<Entity, ResourceRef>,
     lut_refs: HashMap<Entity, ResourceRef>,
     /// Textures the policy evicted, until they are uploaded again or their texels change.
@@ -4067,7 +4222,7 @@ impl Gpu {
             texture_slots: EntitySlots::default(),
             texture_logs: ChangeFeed::default(),
             material_textures: HashMap::new(),
-            textures: ResourceCache::new(0, 0),
+            textures: Resident::default(),
             texture_refs: HashMap::new(),
             lut_refs: HashMap::new(),
             textures_evicted: HashSet::new(),
@@ -4138,10 +4293,13 @@ impl Gpu {
     fn sync_assets(&mut self, registry: &mut Registry) -> Result<()> {
         self.mesh_uploads = (0, 0);
         let meshes_changed = self.sync_meshes(registry)?;
+        self.textures.attach(registry);
+        // What other consumers' sweeps evicted since the last frame goes before rows are written.
+        let evicted = self.evict_textures(None)?;
         // Before any texture comes or goes, so the array is judged by what the last frame left.
         let moved = self.shrink_material_array(registry)?;
         let rows_stale = self.sync_textures(registry)?;
-        self.sync_materials(registry, rows_stale || moved)?;
+        self.sync_materials(registry, rows_stale || moved || evicted)?;
         if meshes_changed {
             // shortcut: every instance is looked at again when meshes come or go, so instances
             // of a removed mesh stop and waiting ones start drawing; keep instances per mesh
@@ -4380,11 +4538,7 @@ impl Gpu {
             }
         };
         let mut any = false;
-        let ram = luna_resource::ram(registry);
         for e in changed {
-            // The texels changed, or are gone: a cached mip chain of the old ones must not be
-            // reused, whether or not the texture is on the GPU now.
-            Self::forget_ram(&ram, e);
             // Whatever it holds now was never evicted and never failed to upload.
             self.textures_evicted.remove(&e);
             self.textures_failed.remove(&e);
@@ -4414,10 +4568,8 @@ impl Gpu {
         }) as u64
     }
 
-    /// Uploads texture `e` and inserts it into the resource cache. Bindless, its flattened mip
-    /// chain is left in the RAM cache when `luna.resource` is loaded: unpinned, so that cache's
-    /// budget and idle time decide how long a later upload can skip making the chain again.
-    /// The entity must have no slot yet, and has none again when the upload fails.
+    /// Uploads texture `e` and inserts it into the resource cache. The entity must have no slot
+    /// yet, and has none again when the upload fails.
     fn upload_texture(
         &mut self,
         registry: &Registry,
@@ -4444,32 +4596,7 @@ impl Gpu {
         height: u32,
         rgba: &[u8],
     ) -> Result<()> {
-        // The clock the RAM cache is swept on, so both caches agree on what is idle.
         let now = luna_resource::now_ms(registry);
-        let mut flat: Option<Vec<u8>> = None;
-        // The portable array scales the texels into its layer and never reads their chain.
-        if self.bindless()
-            && let Some(store) = luna_resource::ram(registry)
-        {
-            let mut store = store.lock().unwrap();
-            let key = (MIP_CHAINS, e.to_bits());
-            if let Some(r) = store.find(&key)
-                && let Some(bytes) = store.get(r)
-            {
-                flat = Some(bytes.clone());
-                store.touch(r, now);
-            }
-            if flat.is_none() {
-                let chain = mip_chain(width, height, rgba);
-                let mut bytes = Vec::with_capacity(mip_chain_len(width, height));
-                for (_, _, level) in &chain {
-                    bytes.extend_from_slice(level);
-                }
-                let len = bytes.len() as u64;
-                store.insert(key, bytes.clone(), len, now);
-                flat = Some(bytes);
-            }
-        }
         let bytes = self.texture_bytes(width, height);
         let texture = if self.bindless() {
             let d = &mut self.device;
@@ -4483,10 +4610,7 @@ impl Gpu {
                     TextureUsage::SAMPLED | TextureUsage::COPY_DST,
                 )
             })?;
-            match &flat {
-                Some(bytes) => write_flat_levels(d, texture, 0, width, height, bytes)?,
-                None => write_levels(d, texture, 0, &mip_chain(width, height, rgba))?,
-            }
+            write_levels(d, texture, 0, &mip_chain(width, height, rgba))?;
             ready_for_sampling(d, &[texture])?;
             let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
             if let Binder::Bindless(bindless) = &self.binder {
@@ -4531,8 +4655,7 @@ impl Gpu {
     fn free_texture(&mut self, e: Entity) -> Result<()> {
         self.texture_refs.remove(&e);
         let slot = self.texture_slots.remove(e);
-        if let Some(r) = self.textures.find(&(e, TextureUse::Material))
-            && let Some((_, res)) = self.textures.remove(r)
+        if let Some(res) = self.textures.remove_key(&(e, TextureUse::Material))
             && let (Some(slot), Some(texture)) = (slot, res.texture)
         {
             self.destroy_texture(slot, texture)?;
@@ -4556,17 +4679,11 @@ impl Gpu {
         self.device.destroy(texture)
     }
 
-    /// Drops the RAM mip chain of `e` when its texels changed.
-    fn forget_ram(ram: &Option<Arc<Mutex<luna_resource::RamCache>>>, e: Entity) {
-        if let Some(store) = ram {
-            store.lock().unwrap().remove_key(&(MIP_CHAINS, e.to_bits()));
-        }
-    }
-
     /// Makes the material textures this frame draws resident and lets the others go, by the
     /// resource policy. A texture is drawn when a material that names it belongs to an
     /// instance inside the frustum of one of `views`, hidden behind something or not. A
     /// shadow map's view is none of them: it draws whole triangles and samples no texture.
+    /// The textures the UI shows from the renderer's copies (`ui_shown`) are drawn too.
     ///
     /// A drawn texture is pinned for the frame. One that is not is released, so its idle time
     /// and its place in the budget's order run from the last frame that drew it. A drawn
@@ -4577,8 +4694,12 @@ impl Gpu {
     /// again if a texture came or went: a row names no texture while its texture is away, so
     /// the surface shows the material's own factors, never the texels of whatever took the
     /// index.
-    fn sync_drawn_textures(&mut self, registry: &mut Registry, views: &[[Vec4; 5]]) -> Result<()> {
-        // The clock the RAM cache is swept on, so both caches agree on what is idle.
+    fn sync_drawn_textures(
+        &mut self,
+        registry: &mut Registry,
+        views: &[[Vec4; 5]],
+        ui_shown: &[Entity],
+    ) -> Result<()> {
         let now = luna_resource::now_ms(registry);
         let policy = luna_resource::settings(registry);
         self.textures
@@ -4613,6 +4734,7 @@ impl Gpu {
         let mut drawn: Vec<Entity> = (named.iter())
             .filter(|(row, _)| !wanted[*row])
             .flat_map(|(_, textures)| textures.iter().copied())
+            .chain(ui_shown.iter().copied())
             .collect();
         drawn.sort_unstable();
         drawn.dedup();
@@ -4658,7 +4780,7 @@ impl Gpu {
             if budget > 0 && self.textures.bytes() + bytes > budget {
                 let room = budget.saturating_sub(bytes).max(1);
                 self.textures.set_policy(room, u64::from(policy.idle_ms));
-                changed |= self.evict_textures(now)?;
+                changed |= self.evict_textures(Some(now))?;
                 self.textures.set_policy(budget, u64::from(policy.idle_ms));
             }
             if self.texture_slots.get(e).is_some() {
@@ -4679,7 +4801,7 @@ impl Gpu {
             changed = true;
         }
         if self.textures.sweep_due(now) {
-            changed |= self.evict_textures(now)?;
+            changed |= self.evict_textures(Some(now))?;
         }
         if changed {
             let written = self.material_rows_written;
@@ -4699,7 +4821,7 @@ impl Gpu {
     fn pin_texture(&mut self, e: Entity, now: u64) {
         if !self.texture_refs.contains_key(&e)
             && let Some(r) = self.textures.find(&(e, TextureUse::Material))
-            && self.textures.acquire(r, now).is_some()
+            && self.textures.acquire(r, now)
         {
             self.texture_refs.insert(e, r);
         }
@@ -4751,10 +4873,10 @@ impl Gpu {
                         .insert(key, resident, u64::from(4 * width * height), now)
                 }
             };
-            if !self.lut_refs.contains_key(&e) && self.textures.acquire(r, now).is_some() {
+            if !self.lut_refs.contains_key(&e) && self.textures.acquire(r, now) {
                 self.lut_refs.insert(e, r);
             }
-            let gpu = self.textures.get(r).and_then(|t| t.texture);
+            let gpu = self.textures.get(&key).and_then(|t| t.texture);
             plan.grading_lut = gpu.map(|(texture, view)| (texture, view, desc));
             applied.push(e);
         }
@@ -4772,7 +4894,7 @@ impl Gpu {
     /// Frees the grading table made from `e`, whose texels changed or are gone.
     fn free_grading_lut(&mut self, e: Entity) -> Result<()> {
         self.lut_refs.remove(&e);
-        if let Some((_, resident)) = self.textures.remove_key(&(e, TextureUse::GradingLut))
+        if let Some(resident) = self.textures.remove_key(&(e, TextureUse::GradingLut))
             && let Some((texture, view)) = resident.texture
         {
             // Frames in flight may still read it.
@@ -4783,11 +4905,12 @@ impl Gpu {
         Ok(())
     }
 
-    /// Sweeps the cache by its policy and frees what it evicts: the GPU objects after a device
-    /// idle, and the texture index. Returns whether a texture went.
-    fn evict_textures(&mut self, now: u64) -> Result<bool> {
+    /// Sweeps the cache by its policy at `now`, or without it only collects what other
+    /// consumers' sweeps evicted, and frees the renderer's entries that went: the GPU objects
+    /// after a device idle, and the texture index. Returns whether a texture went.
+    fn evict_textures(&mut self, now: Option<u64>) -> Result<bool> {
         let mut any = false;
-        for luna_resource::Evicted { key, value, .. } in self.textures.sweep(now) {
+        for (key, value) in self.textures.evicted(now) {
             let e = match key {
                 (e, TextureUse::Material) => e,
                 (_, TextureUse::GradingLut) => {
@@ -5403,7 +5526,13 @@ impl Gpu {
             .chain([(&cam_t, &cam, (width, height))])
             .map(|(t, c, (w, h))| drawn_planes(t, c, scaled(w, h, settings.render_scale)))
             .collect();
-        self.sync_drawn_textures(registry, &frusta)?;
+        // The UI samples the bindless path's copy of a material texture it shows; the portable
+        // path's array layer is not one it can sample, so the UI uploads its own there.
+        let ui_shown = match self.bindless() {
+            true => crate::ui::shown_textures(registry),
+            false => vec![],
+        };
+        self.sync_drawn_textures(registry, &frusta, &ui_shown)?;
         // The geometry outside the cluster lists, which casts into the shadow maps as the clusters
         // do: the debug overlay's casters, the strands and the dynamic meshes. Without any of
         // them no pass is added and nothing is uploaded.
@@ -5839,11 +5968,32 @@ impl Gpu {
         if self.ui.is_none() && !lists.is_empty() {
             self.ui = Some(UiGpu::new(&mut self.device, self.variants, registry)?);
         }
+        let shared: BTreeMap<Entity, crate::ui::Shared> = (ui_shown.iter())
+            .filter_map(|&e| {
+                let (texture, view) = self.textures.get(&(e, TextureUse::Material))?.texture?;
+                let t = registry.get::<Texture>(e)?;
+                let desc = TextureDesc {
+                    mip_count: mip_count(t.width, t.height),
+                    ..TextureDesc::d2(
+                        TextureFormat::Rgba8Unorm,
+                        t.width,
+                        t.height,
+                        TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                    )
+                };
+                Some((e, (texture, view, desc)))
+            })
+            .collect();
         let slot_data = &self.slots;
         let (ui, ui_stats) = match &mut self.ui {
-            Some(gpu) => gpu.prepare(&mut self.device, registry, &lists, (width, height), |e| {
-                slot_data.render_target(e)
-            })?,
+            Some(gpu) => gpu.prepare(
+                &mut self.device,
+                registry,
+                &lists,
+                (width, height),
+                |e| slot_data.render_target(e),
+                &shared,
+            )?,
             None => (None, UiUploadStats::default()),
         };
         for t in ui.iter().flat_map(UiFrame::targets) {
@@ -5932,7 +6082,8 @@ impl Gpu {
         self.last_ui = ui;
         let slot_passes = slots.passes();
         self.last_slots = slots;
-        let cache = self.textures.stats();
+        let (texture_bytes, texture_pinned) = self.textures.usage();
+        let all_bytes = self.textures.bytes();
         let budget = luna_resource::settings(registry).vram_budget_bytes();
         self.stats = FrameStats {
             frames: self.stats.frames + 1,
@@ -5981,16 +6132,16 @@ impl Gpu {
             mesh_pool_bytes: self.mesh_pool_bytes(),
             materials: self.material_index.len() as u32,
             textures: self.texture_slots.len(),
-            texture_bytes: cache.bytes,
+            texture_bytes,
             texture_budget_bytes: budget,
-            texture_pinned: cache.pinned,
+            texture_pinned,
             texture_uploads: self.texture_uploads,
             texture_reloads: self.texture_reloads,
             texture_uploads_deferred: self.texture_deferred,
-            texture_evicted: cache.evicted,
-            texture_evicted_idle: cache.evicted_idle,
-            texture_evicted_budget: cache.evicted_budget,
-            texture_over_budget: budget > 0 && cache.bytes > budget,
+            texture_evicted: self.textures.evicted[0],
+            texture_evicted_idle: self.textures.evicted[1],
+            texture_evicted_budget: self.textures.evicted[2],
+            texture_over_budget: budget > 0 && all_bytes > budget,
             texture_array_layers: self.material_array.map_or(0, |a| a.layers),
             texture_array_bytes: self.material_array.map_or(0, |a| {
                 let d = a.desc;

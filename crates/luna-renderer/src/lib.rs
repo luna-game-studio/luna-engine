@@ -541,7 +541,8 @@ component! {
     /// A `width` x `height` RGBA8 material texture; its texels are the entity's [`PIXELS_BLOB`]
     /// (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it
     /// and builds its mips in the first frame that draws an instance whose `Material` names it
-    /// and keeps the GPU texture while frames draw it; after the idle time of
+    /// and keeps the GPU texture while frames draw it (or the UI shows it from this copy, on the
+    /// bindless path); after the idle time of
     /// `luna-resource::ResourceSettings` with no frame drawing it (or sooner over the VRAM
     /// budget), it is freed, its material alive or not, and uploaded again from the blob when a
     /// frame draws it again. A surface whose texture is away shows its material's own factors.

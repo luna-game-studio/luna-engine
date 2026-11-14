@@ -111,6 +111,12 @@ impl Textures {
         size: Option<[u32; 2]>,
         ui: &mut Images,
     ) -> Option<Option<TexRef>> {
+        // An image of its own the entity drew from before is gone.
+        if let Some(t) = self.placed.get(&e)
+            && !ui.targets.contains_key(&t.id)
+        {
+            self.place(e, None, ui);
+        }
         let old = self.placed.get(&e).copied();
         let Some([w, h]) = size else {
             if let Some(t) = old {

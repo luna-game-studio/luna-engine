@@ -2875,6 +2875,7 @@ name = "luna-resource"
 version = "0.1.0"
 dependencies = [
  "log",
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-platform",
@@ -2980,6 +2981,7 @@ dependencies = [
  "luna-platform",
  "luna-platform-module",
  "luna-renderer",
+ "luna-resource",
  "luna-rhi",
  "luna-scene",
  "luna-text",

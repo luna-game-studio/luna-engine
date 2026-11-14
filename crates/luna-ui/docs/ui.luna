@@ -359,6 +359,7 @@ fields = [{name = owner, type = entity}, {name = hidden, type = bool}]
 
 [entry luna-ui::UiTexture kind=component]
 summary = "A texture resource entity; its pixels are the `pixels` blob (`width * height * 4` bytes)."
+details = "A texture resource entity; its pixels are the `luna-ui::pixels` blob (`width * height * 4` bytes, RGBA8, sRGB-encoded, straight alpha), or an SVG in `luna-ui::svg` rasterised at its size. One with neither on an entity that is a `luna-renderer::Texture` of the same size draws that texture's texels, held once: the renderer's GPU copy serves the scene and the UI where passes read binding arrays, and elsewhere the UI's GPU side copies them. Each GPU copy the UI draws from is an entry of the VRAM cache (`luna-resource::ResourceSettings`), kept while the UI shows it and evicted after the idle time or under the budget otherwise."
 fields = [{name = width, type = u32}, {name = height, type = u32}]
 
 [entry luna-ui::UiMaterial kind=component]

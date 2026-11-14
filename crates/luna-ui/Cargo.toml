@@ -42,6 +42,7 @@ rayon.workspace = true
 luna-renderer = { path = "../luna-renderer" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-scene = { path = "../luna-scene" }
+luna-resource = { path = "../luna-resource" }
 rayon.workspace = true
 luna-rhi = { path = "../luna-rhi" }
 

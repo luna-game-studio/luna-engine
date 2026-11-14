@@ -108,45 +108,6 @@ pub(crate) fn mip_chain_len(width: u32, height: u32) -> usize {
     len
 }
 
-/// Uploads a flattened RGBA8 mip chain (level 0 first, each level's texels in order) into `layer`.
-pub(crate) fn write_flat_levels(
-    device: &mut Device,
-    texture: TextureHandle,
-    layer: u32,
-    width: u32,
-    height: u32,
-    bytes: &[u8],
-) -> Result<()> {
-    let (mut w, mut h) = (width.max(1), height.max(1));
-    let mut offset = 0;
-    let mut mip = 0;
-    loop {
-        let len = (w * h * 4) as usize;
-        let data = bytes.get(offset..offset + len).ok_or_else(|| {
-            RhiError::Validation(format!(
-                "a {width} x {height} mip chain needs {} bytes, got {}",
-                mip_chain_len(width, height),
-                bytes.len()
-            ))
-        })?;
-        let region = TextureRegion {
-            texture,
-            mip,
-            origin: [0, 0, layer],
-            size: [w, h, 1],
-        };
-        device.write_texture(region, data, w * 4)?;
-        offset += len;
-        if w == 1 && h == 1 {
-            break;
-        }
-        w = (w / 2).max(1);
-        h = (h / 2).max(1);
-        mip += 1;
-    }
-    Ok(())
-}
-
 /// Moves freshly written textures from `CopyDst` to where the material resolve samples them.
 pub(crate) fn ready_for_sampling(device: &mut Device, textures: &[TextureHandle]) -> Result<()> {
     let textures = textures
