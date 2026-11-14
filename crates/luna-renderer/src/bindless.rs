@@ -69,6 +69,20 @@ impl Binder {
         layout: Layout,
         resources: &[BindingResource],
     ) -> Result<()> {
+        for command in self.binding(ctx, layout, resources)? {
+            ctx.push(command);
+        }
+        Ok(())
+    }
+
+    /// The commands `bind` pushes, for a pass that switches between pipelines and binds each one's
+    /// resources again by pushing them again.
+    pub fn binding(
+        &self,
+        ctx: &mut PassContext,
+        layout: Layout,
+        resources: &[BindingResource],
+    ) -> Result<Vec<Command>> {
         match self {
             Binder::Portable => {
                 let entries = resources
@@ -83,12 +97,11 @@ impl Binder {
                     layout: layout.group,
                     entries,
                 })?;
-                ctx.push(Command::SetBindGroup {
+                Ok(vec![Command::SetBindGroup {
                     index: 0,
                     group,
                     dynamic_offsets: vec![],
-                });
-                Ok(())
+                }])
             }
             Binder::Bindless(b) => b.lock().unwrap().bind(ctx, layout, resources),
         }
@@ -453,7 +466,7 @@ impl Bindless {
         ctx: &mut PassContext,
         layout: Layout,
         resources: &[BindingResource],
-    ) -> Result<()> {
+    ) -> Result<Vec<Command>> {
         if self.passes == MAX_PASSES {
             return Err(RhiError::Validation(format!(
                 "more than {MAX_PASSES} passes in a frame"
@@ -514,17 +527,18 @@ impl Bindless {
                 None => self.written.push(table),
             }
         }
-        ctx.push(Command::SetBindGroup {
-            index: 0,
-            group,
-            dynamic_offsets: vec![],
-        });
-        ctx.push(Command::SetBindGroup {
-            index: 1,
-            group: pass_group,
-            dynamic_offsets: vec![offset as u32],
-        });
-        Ok(())
+        Ok(vec![
+            Command::SetBindGroup {
+                index: 0,
+                group,
+                dynamic_offsets: vec![],
+            },
+            Command::SetBindGroup {
+                index: 1,
+                group: pass_group,
+                dynamic_offsets: vec![offset as u32],
+            },
+        ])
     }
 
     /// A group 0 holding only this pass's resources (and the material textures), each array

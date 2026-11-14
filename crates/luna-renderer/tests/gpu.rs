@@ -2609,6 +2609,153 @@ fn a_dynamic_quad_is_lit_on_both_sides_and_hides_behind_the_scene() {
 }
 
 #[test]
+fn a_half_transparent_dynamic_quad_lets_the_ball_behind_it_show() {
+    let _gpu = one_at_a_time();
+    let light = [0.0, 0.0, -1.0];
+    for backend in backends() {
+        for bindless in [false, true] {
+            let Some(plain) = dynamic_scene(backend, bindless, true, light, vec![]) else {
+                continue;
+            };
+            let quad = |alpha: f32| {
+                let (mesh, green) = dynamic_quad(1.5, 0.5, false);
+                let mut material = Material {
+                    blend: Material::BLEND,
+                    ..green
+                };
+                material.base_color[3] = alpha;
+                let image = dynamic_scene(backend, bindless, true, light, vec![(mesh, material)]);
+                center(&image.unwrap())
+            };
+            let (opaque, half, ball) = (quad(1.0), quad(0.5), center(&plain));
+            println!(
+                "{backend:?} bindless {bindless}: ball {ball:?}, quad {opaque:?}, half {half:?}"
+            );
+            assert!(
+                half[0] > opaque[0] + 20 && half[1] > ball[1] + 20,
+                "{backend:?} bindless {bindless}: the ball shows through the quad, {half:?}"
+            );
+        }
+    }
+}
+
+/// The middle pixel of three unlit see-through squares on the camera's axis, red nearest, then
+/// green, then blue, each letting a fifth through: a dynamic mesh where `dynamic` says so and a
+/// cluster sheet otherwise, spawned nearest first.
+fn see_through_stack(backend: Backend, dynamic: [bool; 3]) -> Option<[u8; 4]> {
+    let mut app = new_app(backend, SIZE)?;
+    let sheet = Some(spawn_mesh(&mut app.registry, &sheet_mesh()));
+    let colours = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for ((z, [r, g, b]), dynamic) in [1.0, 0.0, -1.0].into_iter().zip(colours).zip(dynamic) {
+        let material = Some(app.registry.spawn((Material {
+            base_color: [r, g, b, 0.8],
+            blend: Material::BLEND,
+            shading: Material::UNLIT,
+            ..Material::default()
+        },)));
+        if dynamic {
+            let ((vertices, indices), _) = dynamic_quad(z, 1.0, false);
+            let e = app.registry.spawn((DynamicMesh { material },));
+            set_dynamic_mesh(&mut app.registry, e, &vertices, &indices);
+        } else {
+            let at = Transform::from_translation([0.0, 0.0, z]);
+            let instance = MeshInstance {
+                mesh: sheet,
+                material,
+            };
+            app.registry.spawn((at, instance));
+        }
+    }
+    app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    black_sky(&mut app);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
+    app.update();
+    app.update();
+    Some(center(&frame(&mut app)))
+}
+
+#[test]
+fn a_see_through_dynamic_mesh_blends_in_depth_order_with_see_through_clusters() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(clusters) = see_through_stack(backend, [false; 3]) else {
+            continue;
+        };
+        println!("{backend:?}: three clusters {clusters:?}");
+        // The nearest lies over the middle one, which lies over the farthest.
+        assert!(
+            clusters[0] > clusters[1] + 40 && clusters[1] > clusters[2] + 30,
+            "{backend:?}: {clusters:?}"
+        );
+        // A dynamic mesh between two clusters, two around one, and three alone blend as the
+        // three clusters do, though the dynamic ones are listed nearest first.
+        for dynamic in [[false, true, false], [true, false, true], [true; 3]] {
+            let p = see_through_stack(backend, dynamic).unwrap();
+            println!("{backend:?}: dynamic {dynamic:?} {p:?}");
+            assert!(
+                channel_difference(p, clusters) <= 2,
+                "{backend:?}: dynamic {dynamic:?}, {p:?} against {clusters:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dynamic_quad_is_shaded_like_the_same_sheet_whatever_its_blend_and_shading() {
+    let _gpu = one_at_a_time();
+    let light = [-0.5, -0.4, -1.0];
+    for backend in backends() {
+        let shadings = [Material::LIT, Material::UNLIT, Material::TRANSMITTING];
+        for (blend, shading) in [Material::OPAQUE, Material::BLEND, Material::ADD]
+            .into_iter()
+            .flat_map(|b| shadings.map(|s| (b, s)))
+        {
+            let material = Material {
+                base_color: [0.1, 0.8, 0.2, 0.5],
+                blend,
+                shading,
+                ..RED_MATERIAL
+            };
+            let Some(sheet) = new_app(backend, SIZE) else {
+                continue;
+            };
+            // One frame, as `dynamic_scene` draws.
+            let mut sheet = scene_in(
+                sheet,
+                sheet_mesh(),
+                material,
+                Transform::IDENTITY,
+                3.0,
+                light,
+            );
+            let sheet = center(&frame(&mut sheet));
+            let dynamic = dynamic_scene(
+                backend,
+                true,
+                false,
+                light,
+                vec![(dynamic_quad(0.0, 1.0, false).0, material)],
+            );
+            let dynamic = center(&dynamic.unwrap());
+            let named = format!("{backend:?} blend {blend} shading {shading}");
+            println!("{named}: sheet {sheet:?}, dynamic {dynamic:?}");
+            assert!(
+                channel_difference(sheet, dynamic) <= 2,
+                "{named}: {sheet:?} against {dynamic:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_mesh_added_where_others_were_freed_and_after_the_pools_grew_draws_the_same() {
     let _gpu = one_at_a_time();
     for backend in backends() {
@@ -6202,6 +6349,61 @@ fn a_dynamic_mesh_a_strand_and_an_overlay_caster_each_shadow_the_floor_under_eve
                     "{backend:?}: {caster_name} shadows the floor under {light_name}, {shadowed} pixels"
                 );
             }
+        }
+    }
+}
+
+/// `floor_dynamic` drawn with a material of blend `blend` and alpha `alpha`, cut off below half.
+fn floor_dynamic_of(app: &mut App, blend: u32, alpha: f32) {
+    floor_dynamic(app);
+    let material = app.registry.spawn((Material {
+        base_color: [0.8, 0.8, 0.8, alpha],
+        blend,
+        alpha_cutoff: 0.5,
+        ..Material::default()
+    },));
+    each::<DynamicMesh>(app, |m| m.material = Some(material));
+}
+
+#[test]
+fn a_dynamic_mesh_casts_as_much_as_its_material_lets_it_draw() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        for (light_name, light) in [
+            ("the sun", floor_sun as fn(&mut App)),
+            ("a spot", floor_spot),
+        ] {
+            let casters = [
+                (|_: &mut App| {}) as fn(&mut App),
+                |app| floor_dynamic_of(app, Material::CUTOUT, 0.6),
+                |app| floor_dynamic_of(app, Material::CUTOUT, 0.4),
+                |app| floor_dynamic_of(app, Material::BLEND, 0.0),
+            ];
+            let images = casters.map(|cast| floor_under(backend, 1.0, light, cast));
+            let [Some(none), Some(kept), Some(cut), Some(clear)] = &images else {
+                continue;
+            };
+            let shadowed = (0..SIZE * SIZE)
+                .filter(|i| {
+                    let (x, y) = (i % SIZE, i / SIZE);
+                    luminance(kept.pixel(x, y)) + 25 < luminance(none.pixel(x, y))
+                })
+                .count();
+            println!("{backend:?}: a cutout kept shadows {shadowed} pixels under {light_name}");
+            assert!(
+                shadowed > 60,
+                "{backend:?}: a cutout kept casts under {light_name}"
+            );
+            // A cutout under its cutoff and a blended mesh with nothing of its own draw nothing and
+            // cast nothing: the floor is as it is with no caster at all.
+            assert!(
+                cut.rgba == none.rgba,
+                "{backend:?}: a cutout cut away, {light_name}"
+            );
+            assert!(
+                clear.rgba == none.rgba,
+                "{backend:?}: blended, {light_name}"
+            );
         }
     }
 }

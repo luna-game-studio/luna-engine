@@ -947,6 +947,46 @@ fn a_dynamic_mesh_with_an_index_past_its_vertices_is_not_drawn() {
 }
 
 #[test]
+fn a_dynamic_mesh_takes_the_path_its_materials_blend_names() {
+    let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
+    let commands = |app: &mut App| stats(app)["commands"].as_u64().unwrap();
+    let path = |blend: u32, alpha: f32, triangles: u32| {
+        let mut app = scene();
+        let e = dynamic_mesh(&mut app, triangles);
+        let material = app.registry.spawn((Material {
+            base_color: [1.0, 1.0, 1.0, alpha],
+            blend,
+            alpha_cutoff: 0.5,
+            ..Material::default()
+        },));
+        app.registry.get_mut::<DynamicMesh>(e).unwrap().material = Some(material);
+        app.update();
+        app.update();
+        let passes = live_passes(&mut app);
+        let has = |name: &str| passes.iter().any(|p| p == name);
+        let drawn = stats(&mut app)["dynamic_meshes"].as_u64().unwrap();
+        let path = (has("dynamic_meshes"), has("forward"), drawn);
+        (path, commands(&mut app))
+    };
+    let deferred = (true, false, 1);
+    let forward = (false, true, 1);
+    assert_eq!(path(Material::OPAQUE, 0.4, 1).0, deferred, "opaque");
+    assert_eq!(path(Material::CUTOUT, 0.6, 1).0, deferred, "a cutout kept");
+    assert_eq!(
+        path(Material::CUTOUT, 0.4, 1).0,
+        (false, false, 0),
+        "a cutout under its cutoff is not drawn"
+    );
+    assert_eq!(path(Material::BLEND, 0.4, 1).0, forward, "blended");
+    assert_eq!(path(Material::ADD, 0.4, 1).0, forward, "additive");
+    // In the forward pass too a mesh is one draw, whatever its size.
+    assert_eq!(
+        path(Material::BLEND, 0.4, 1).1,
+        path(Material::BLEND, 0.4, 100_000).1
+    );
+}
+
+#[test]
 fn creating_or_destroying_a_debug_batch_uploads_only_what_changed() {
     let uploaded = |app: &mut App| {
         app.invoke("render.stats", json!({})).unwrap()["debug_uploaded_batch_bytes"]

@@ -974,6 +974,18 @@ const SLICE_SUMS: u32 = 4u;
 const SLICE_COUNTS: u32 = 260u;
 const SLICE_BEGINS: u32 = SLICE_COUNTS + TRANSPARENT_BUCKETS;
 const SLICE_KEPT: u32 = SLICE_COUNTS + 2u * TRANSPARENT_BUCKETS;
+
+// The key of a surface at reverse-Z depth `depth` in a list whose header holds `farthest`. Depth
+// is `near / distance`, so its logarithm over the farthest triangle's is how far along the range
+// the surface is, in the logarithm of distance: 0 at the near plane, 1 at the farthest.
+fn transparent_key(depth: f32, farthest: u32) -> u32 {
+    let span = log(bitcast<f32>(~farthest));
+    var along = 0.0;
+    if span < 0.0 {
+        along = clamp(log(depth) / span, 0.0, 1.0);
+    }
+    return min(u32(along * 16777216.0), 16777215u);
+}
 "#;
 
 /// The triangles of the blended clusters the cull listed, each with its depth: the gathering half
@@ -1436,8 +1448,8 @@ fn velocity(@builtin(global_invocation_id) gid: vec3u) {
 }
 "#;
 
-const FORWARD: &str = r#"
-@group(0) @binding(0) var<uniform> view: View;
+/// The forward pass's vertex stage for the clusters' triangles: bindings 1 to 8.
+const FORWARD_CLUSTERS: &str = r#"
 @group(0) @binding(1) var<storage, read> transparent: array<u32>;
 @group(0) @binding(2) var<storage, read> visible: array<vec4u>;
 @group(0) @binding(3) var<storage, read> clusters: array<Cluster>;
@@ -1446,41 +1458,6 @@ const FORWARD: &str = r#"
 @group(0) @binding(6) var<storage, read> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read> meshes: array<Mesh>;
 @group(0) @binding(8) var<storage, read> materials: array<Material>;
-// The fragment stage's own two: the geometry above is the vertex stage's, and the two stages of a
-// pipeline may declare different bindings.
-// The light list and the post-process block sit after the four maps the shadowed part declares,
-// and the shadow atlas and the probes are the pass's last two bindings.
-@group(0) @binding(13) var<storage, read> lights: array<Light>;
-@group(0) @binding(14) var<uniform> post: PostFx;
-// The scene as it was before this pass drew: what a distorting surface bends.
-@group(0) @binding(15) var behind: texture_2d<f32>;
-// The prefiltered sky, after the light grid's two; the material images' two follow it.
-@group(0) @binding(18) var sky_cube: texture_2d_array<f32>;
-
-// The forward pass: the triangles of the clusters the cull listed as blended, which no other pass
-// draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
-// binds only the lights, the light grid and the probes as storage buffers, which keeps the pass
-// under the eight a stage allows.
-struct ForwardOut {
-    @builtin(position) position: vec4f,
-    @location(0) @interpolate(flat) color: vec4f,
-    @location(1) @interpolate(flat) emissive: vec3f,
-    @location(2) @interpolate(flat) metal_rough: vec2f,
-    @location(3) world: vec3f,
-    // The material's shading in bits 0-1 and its blend in bits 2-3.
-    @location(4) @interpolate(flat) modes: u32,
-    // How far the surface bends what is behind it; a flat interpolant because it is one value per
-    // triangle's material, not something to blend across a face.
-    @location(5) @interpolate(flat) distortion: f32,
-    // The surface's own texture coordinates, so the images its material names can be sampled.
-    @location(6) uv: vec2f,
-    // The base-colour image the material names, `NO_TEXTURE` when it has none.
-    @location(7) @interpolate(flat) base_color_tex: u32,
-    // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
-    @location(8) @interpolate(flat) extra_tex: vec3u,
-    // The surface's normal in the world, from the vertices' own.
-    @location(9) normal: vec3f,
-}
 
 @vertex
 fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
@@ -1513,6 +1490,93 @@ fn forward_vs(@builtin(vertex_index) index: u32) -> ForwardOut {
         (inst.normal_from_local * vec4f(unpack_normal(vert.normal_oct), 0.0)).xyz,
     );
 }
+"#;
+
+/// The forward pass's vertex stage for the see-through dynamic meshes, in place of the clusters'
+/// one: the same fragment stage shades both.
+const FORWARD_DYNAMIC: &str = r#"
+// Six per vertex: world position xyz, then normal xyz.
+@group(0) @binding(1) var<storage, read> dynamic_vertices: array<f32>;
+// Three per triangle, into the vertices of every dynamic mesh.
+@group(0) @binding(2) var<storage, read> dynamic_indices: array<u32>;
+// Two per draw, its material first.
+@group(0) @binding(3) var<storage, read> dynamic_draws: array<u32>;
+@group(0) @binding(4) var<storage, read> materials: array<Material>;
+
+// The draw's first instance is its place in `dynamic_draws`. A dynamic mesh has no texture
+// coordinates, so its material's images are not sampled.
+@vertex
+fn forward_dynamic_vs(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) draw: u32,
+) -> ForwardOut {
+    let v = 6u * dynamic_indices[index];
+    let p = vec3f(dynamic_vertices[v], dynamic_vertices[v + 1u], dynamic_vertices[v + 2u]);
+    let n = vec3f(dynamic_vertices[v + 3u], dynamic_vertices[v + 4u], dynamic_vertices[v + 5u]);
+    var row = dynamic_draws[2u * draw];
+    if row >= view.extra.x {
+        row = 0u;
+    }
+    let material = materials[row];
+    return ForwardOut(
+        view.clip_from_world * vec4f(p, 1.0),
+        material.base_color,
+        material.emissive,
+        vec2f(material.metallic, material.roughness),
+        p,
+        (material.modes & 0xfu) | TURNS_TO_THE_EYE,
+        material.distortion,
+        vec2f(0.0),
+        NO_TEXTURE,
+        vec3u(NO_TEXTURE),
+        n,
+    );
+}
+"#;
+
+const FORWARD: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+// The vertex stage's bindings, 1 to 8, are in the part that draws the clusters or the one that
+// draws the dynamic meshes; the fragment stage has its own, and the two stages of a pipeline may
+// declare different bindings.
+// The light list and the post-process block sit after the four maps the shadowed part declares,
+// and the shadow atlas and the probes are the pass's last two bindings.
+@group(0) @binding(13) var<storage, read> lights: array<Light>;
+@group(0) @binding(14) var<uniform> post: PostFx;
+// The scene as it was before this pass drew: what a distorting surface bends.
+@group(0) @binding(15) var behind: texture_2d<f32>;
+// The prefiltered sky, after the light grid's two; the material images' two follow it.
+@group(0) @binding(18) var sky_cube: texture_2d_array<f32>;
+
+// The forward pass: the triangles of the clusters the cull listed as blended and the dynamic
+// meshes whose material blends, which no other pass draws. The vertex stage hands the fragment stage the material it read: the fragment stage then
+// binds only the lights, the light grid and the probes as storage buffers, which keeps the pass
+// under the eight a stage allows.
+struct ForwardOut {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) color: vec4f,
+    @location(1) @interpolate(flat) emissive: vec3f,
+    @location(2) @interpolate(flat) metal_rough: vec2f,
+    @location(3) world: vec3f,
+    // The material's shading in bits 0-1, its blend in bits 2-3, and TURNS_TO_THE_EYE.
+    @location(4) @interpolate(flat) modes: u32,
+    // How far the surface bends what is behind it; a flat interpolant because it is one value per
+    // triangle's material, not something to blend across a face.
+    @location(5) @interpolate(flat) distortion: f32,
+    // The surface's own texture coordinates, so the images its material names can be sampled.
+    @location(6) uv: vec2f,
+    // The base-colour image the material names, `NO_TEXTURE` when it has none.
+    @location(7) @interpolate(flat) base_color_tex: u32,
+    // The metal-roughness, emission and normal images, `NO_TEXTURE` where the material has none.
+    @location(8) @interpolate(flat) extra_tex: vec3u,
+    // The surface's normal in the world, from the vertices' own.
+    @location(9) normal: vec3f,
+}
+
+// Set in `modes` for a surface whose normals need not agree with its winding, a dynamic mesh's: its
+// normal turns to the side of the triangle the eye sees, as the dynamic mesh pass turns it, rather
+// than by which face of the triangle is in front.
+const TURNS_TO_THE_EYE: u32 = 16u;
 
 // What the fragment hands the blend, which adds it to what the attachment holds times one minus
 // its alpha: `shaded` laid over what is behind it, and for a surface that bends the scene, over the
@@ -1604,7 +1668,12 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // interpolates it, so a curved surface shades as one. The back of a face, where it is drawn,
     // faces the other way.
     var n = normalize(in.normal);
-    if !front {
+    let face = cross(dpdx(in.world), dpdy(in.world));
+    if (in.modes & TURNS_TO_THE_EYE) != 0u {
+        if dot(n, face) * dot(face, view.eye.xyz - in.world) < 0.0 {
+            n = -n;
+        }
+    } else if !front {
         n = -n;
     }
     // The normal image, in the tangent frame the coordinates imply. The deferred pass builds that
@@ -1626,7 +1695,7 @@ fn forward_fs(in: ForwardOut, @builtin(front_facing) front: bool) -> @location(0
     // The fog between the eye and the surface, as the lighting pass puts it over an opaque one.
     let to_surface = in.world - view.eye.xyz;
     let shading = in.modes & 3u;
-    let add = (in.modes >> 2u) == 3u;
+    let add = ((in.modes >> 2u) & 3u) == 3u;
     if shading == 1u {
         if view.counts.z == 11u {
             return vec4f(0.0);
@@ -5183,10 +5252,16 @@ fn dynamic_fs(in: DynamicOut) -> GBuffer {
         material = 0u;
     }
     let m = materials[material];
+    // The shading in the emission's alpha, and an unlit surface fully rough, as the material
+    // resolve writes them.
+    var roughness = m.roughness;
+    if shading_mode(m) == 1u {
+        roughness = 1.0;
+    }
     return GBuffer(
         vec4f(m.base_color.rgb, m.metallic),
-        vec4f(n, m.roughness),
-        vec4f(m.emissive, 0.0),
+        vec4f(n, roughness),
+        vec4f(m.emissive, f32(shading_mode(m))),
         DYNAMIC_MESH,
     );
 }
@@ -5507,6 +5582,23 @@ const FORWARD_PARTS: &[&str] = &[
     SHADE,
     SHADING,
     GEOMETRY,
+    FORWARD_CLUSTERS,
+    FORWARD,
+    FOG,
+    SCENE_SHADOW_MAPS,
+    CASCADE_BODIES,
+    SKY_LOOKUP,
+    SKY,
+    PROBE_LOOKUP,
+    ENVIRONMENT,
+    ENVIRONMENT_LIGHT,
+];
+const FORWARD_DYNAMIC_PARTS: &[&str] = &[
+    PRELUDE,
+    SRGB,
+    SHADE,
+    SHADING,
+    FORWARD_DYNAMIC,
     FORWARD,
     FOG,
     SCENE_SHADOW_MAPS,
@@ -5689,6 +5781,7 @@ fn local_visibility(position: vec3f, n: vec3f, index: u32) -> f32 {
 
 const ORDER_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, ORDER_TRANSPARENT];
 const SORT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, SORT_TRANSPARENT];
+const SPLIT_TRANSPARENT_PARTS: &[&str] = &[PRELUDE, TRANSPARENT_SLICES, SPLIT_TRANSPARENT];
 
 /// Counts the gathered triangles by slice of depth, gives each slice its room, and moves each
 /// triangle into the room of its slice.
@@ -5707,15 +5800,8 @@ fn transparent_count(@builtin(global_invocation_id) id: vec3u) {
     if i >= min(list[LIST_GATHERED], TRANSPARENT_TOTAL) {
         return;
     }
-    // Depth is `near / distance`, so its logarithm over the farthest triangle's is how far along
-    // the range the triangle is, in the logarithm of distance: 0 at the near plane, 1 at the
-    // farthest. The key is computed here and nowhere else, so every later pass reads the same one.
-    let span = log(bitcast<f32>(~list[LIST_FARTHEST]));
-    var along = 0.0;
-    if span < 0.0 {
-        along = clamp(log(bitcast<f32>(list[LIST_KEYS + i])) / span, 0.0, 1.0);
-    }
-    let key = min(u32(along * 16777216.0), 16777215u);
+    // The key is computed here once, so every later pass reads the same one.
+    let key = transparent_key(bitcast<f32>(list[LIST_KEYS + i]), list[LIST_FARTHEST]);
     list[LIST_KEYS + i] = key;
     atomicAdd(&slices[SLICE_COUNTS + (key >> 8u)], 1u);
 }
@@ -5883,6 +5969,56 @@ fn transparent_sort(@builtin(global_invocation_id) id: vec3u) {
 }
 "#;
 
+/// Splits the ordered list's draw where the see-through dynamic meshes go between its triangles.
+const SPLIT_TRANSPARENT: &str = r#"
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> list: array<u32>;
+@group(0) @binding(2) var<storage, read> slices: array<u32>;
+// The see-through dynamic meshes in the order they are drawn, farthest first: the x of the first
+// entry is how many there are, and each entry after it the middle of one.
+@group(0) @binding(3) var<storage, read> middles: array<vec4f>;
+// A draw (vertex count, instance count, first vertex, first instance) of the list for each mesh
+// and one more: the triangles drawn before the first mesh, then those between it and the next,
+// and so on, and last those after the last mesh.
+@group(0) @binding(4) var<storage, read_write> splits: array<u32>;
+
+// How many of the `kept` triangles of the list lie nearer than the point `p`, by its key against
+// theirs: a mesh is drawn after the whole of the slice its middle falls in.
+fn nearer_than(p: vec3f, kept: u32) -> u32 {
+    let clip = view.clip_from_world * vec4f(p, 1.0);
+    let depth = clamp(clip.z / max(clip.w, 1e-6), 1e-30, 1.0);
+    // Farther than the farthest triangle: every one of them lies nearer.
+    if depth <= bitcast<f32>(~list[LIST_FARTHEST]) {
+        return kept;
+    }
+    let key = transparent_key(depth, list[LIST_FARTHEST]);
+    return min(slices[SLICE_BEGINS + (key >> 8u)], kept);
+}
+
+// One thread: the meshes are few, and each split is a lookup.
+@compute @workgroup_size(1)
+fn transparent_split() {
+    // The whole list's draw, which is empty when nothing was gathered.
+    let kept = slices[0] / 3u;
+    let first = slices[2];
+    let meshes = u32(middles[0].x);
+    var drawn = 0u;
+    for (var i = 0u; i <= meshes; i++) {
+        var until = kept;
+        if i < meshes {
+            // Never before what is drawn already: a mesh listed after another is never drawn
+            // before it, whatever its middle says.
+            until = max(drawn, kept - nearer_than(middles[i + 1u].xyz, kept));
+        }
+        splits[4u * i] = 3u * (until - drawn);
+        splits[4u * i + 1u] = 1u;
+        splits[4u * i + 2u] = first + 3u * drawn;
+        splits[4u * i + 3u] = 0u;
+        drawn = until;
+    }
+}
+"#;
+
 /// The grid every light loop walks instead of every light in the frame. Declared here as well as
 /// in the renderer because the shader source spells them.
 use crate::gpu::{LIGHT_OCTAVES, LIGHT_SLICES, LIGHT_TILES};
@@ -5962,7 +6098,7 @@ const DECALS_PARTS: &[&str] = &[PRELUDE, SRGB, DECALS];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 37] = [
+const ALL_PARTS: [&[&str]; 39] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -5973,6 +6109,8 @@ const ALL_PARTS: [&[&str]; 37] = [
     HZB_MIP_PARTS,
     RASTER_PARTS,
     FORWARD_PARTS,
+    FORWARD_DYNAMIC_PARTS,
+    SPLIT_TRANSPARENT_PARTS,
     RESOLVE_PARTS,
     LIGHTING_PARTS,
     TONEMAP_PARTS,
@@ -6031,6 +6169,13 @@ pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
 /// bindless path the slot table ends at 20.
 const FORWARD_GRID: usize = 16;
 pub(crate) fn forward(v: Variant) -> Shader {
+    forward_of(v, FORWARD_PARTS)
+}
+/// The forward pass's shader with the dynamic meshes' vertex stage.
+pub(crate) fn forward_dynamic(v: Variant) -> Shader {
+    forward_of(v, FORWARD_DYNAMIC_PARTS)
+}
+fn forward_of(v: Variant, parts: &[&'static str]) -> Shader {
     let atlas_at = match v {
         Variant::Portable => FORWARD_GRID + 5,
         Variant::Bindless => FORWARD_GRID + 3,
@@ -6040,7 +6185,7 @@ pub(crate) fn forward(v: Variant) -> Shader {
         "@group(0) @binding({}) var<storage, read> probes: array<Probe>;\n",
         atlas_at + 1
     );
-    let mut parts = FORWARD_PARTS.to_vec();
+    let mut parts = parts.to_vec();
     parts.push(&atlas);
     parts.push(&probes);
     let mut shader = lit(v, &parts, FORWARD_GRID);
@@ -6145,6 +6290,9 @@ pub(crate) fn order_transparent(v: Variant) -> Shader {
 pub(crate) fn sort_transparent(v: Variant) -> Shader {
     variant(v, SORT_TRANSPARENT_PARTS)
 }
+pub(crate) fn split_transparent(v: Variant) -> Shader {
+    variant(v, SPLIT_TRANSPARENT_PARTS)
+}
 pub(crate) fn velocity(v: Variant) -> Shader {
     variant(v, VELOCITY_PARTS)
 }
@@ -6233,6 +6381,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("transparent", transparent(v)),
         ("order_transparent", order_transparent(v)),
         ("sort_transparent", sort_transparent(v)),
+        ("split_transparent", split_transparent(v)),
         ("hzb_from_depth", hzb_from_depth(v)),
         ("hzb_from_mip", hzb_from_mip(v)),
         ("raster", raster(v)),
@@ -6246,6 +6395,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("strands", strands(v)),
         ("dynamic_meshes", dynamic_meshes(v)),
         ("decals", decals(v)),
+        ("forward_dynamic", forward_dynamic(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
         ("fxaa", fxaa(v)),

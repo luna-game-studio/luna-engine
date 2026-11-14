@@ -1,6 +1,8 @@
 //! Dynamic meshes: triangle meshes whose vertices change every frame (soft bodies, cloth),
 //! uploaded from the CPU each frame and rasterized straight into the G-buffer after the material
-//! resolve, so the lighting pass lights them like the rest of the scene. Both sides are lit.
+//! resolve, so the lighting pass lights them like the rest of the scene. Both sides are lit. A
+//! mesh whose material blends or adds is drawn by the forward pass instead, between the
+//! see-through triangles of the clusters by the depth of its middle.
 //!
 //! A [`DynamicMesh`] entity draws every frame until changed or despawned. Without dynamic meshes
 //! the frame has no dynamic mesh pass.
@@ -17,7 +19,9 @@ use luna_rhi::*;
 
 use crate::bindless::{Binder, Layout};
 use crate::debug_draw::words;
-use crate::gpu::{GpuBuffer, Variants, caster_pipelines};
+use crate::gpu::{
+    Compute, GpuBuffer, Render, Variants, caster_pipelines, compute, forward_pipeline,
+};
 use crate::shaders;
 
 /// Blob of a [`DynamicMesh`]: its vertices in world space, 24 bytes each (little-endian `f32`
@@ -42,7 +46,10 @@ component! {
     /// index past its vertices, or a count that is not a multiple of three, is not drawn. It casts
     /// shadows from every light that casts one, and with motion vectors on it writes its own
     /// motion from the vertices it had the frame before (none on its first frame or when its
-    /// vertex count changes).
+    /// vertex count changes). The material's blend holds: a cutout is kept or dropped whole by its
+    /// alpha against its cutoff, as a cluster cutout without an image is, and casts as it is drawn;
+    /// a mesh that blends or adds is drawn in the forward pass, ordered among the see-through
+    /// clusters as a whole by its middle, and casts no shadow and writes no motion.
     pub struct DynamicMesh {
         pub material: Option<Entity>,
     }
@@ -163,21 +170,24 @@ impl DynamicMoves {
             if registry.get::<DynamicMesh>(e).is_none() {
                 continue;
             }
-            let bytes = registry.blob(e, vb).unwrap_or_default();
-            let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            for v in bytes.as_chunks::<{ size_of::<DynamicVertex>() }>().0 {
-                let v: DynamicVertex = bytemuck::pod_read_unaligned(v);
-                let p = Vec3::from(v.position);
-                (min, max) = (min.min(p), max.max(p));
-            }
-            if min.x <= max.x {
-                let sphere = ((min + max) / 2.0).extend((max - min).length() / 2.0);
+            if let Some(sphere) = bounds(registry.blob(e, vb).unwrap_or_default()) {
                 spheres.push(sphere);
                 self.bounds.insert(e, sphere);
             }
         }
         (!lost).then_some(spheres)
     }
+}
+
+/// A sphere around `vertices`, packed as [`DynamicVertex`]; `None` for no vertex.
+fn bounds(vertices: &[u8]) -> Option<Vec4> {
+    let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for v in vertices.as_chunks::<{ size_of::<DynamicVertex>() }>().0 {
+        let v: DynamicVertex = bytemuck::pod_read_unaligned(v);
+        let p = Vec3::from(v.position);
+        (min, max) = (min.min(p), max.max(p));
+    }
+    (min.x <= max.x).then(|| ((min + max) / 2.0).extend((max - min).length() / 2.0))
 }
 
 /// What a draw's second word holds for a mesh the frame before did not draw as it is: the shader
@@ -194,6 +204,10 @@ pub(crate) struct DynamicGpu {
     /// Draws them depth-only into a shadow map, one pipeline per map; its layout binds the view,
     /// the vertices and the indices.
     shadow: (Layout, [RenderPipelineHandle; 5]),
+    /// Draws the meshes that blend or add in the forward pass, and splits that pass's ordered
+    /// list of the clusters' see-through triangles where they go between them.
+    forward: Render,
+    split: Compute,
     vertices: GpuBuffer,
     /// The vertices of the frame before. The two buffers swap each frame, so a frame's vertices
     /// are written over the frame before last's and nothing is copied.
@@ -201,24 +215,32 @@ pub(crate) struct DynamicGpu {
     indices: GpuBuffer,
     /// Two words per draw: its material and where its vertices lie in `previous`.
     draws: GpuBuffer,
+    /// How many meshes the forward pass draws, as a float in the first word, then from the
+    /// fifth on the middle of each in the order it draws them, four words each.
+    middles: GpuBuffer,
     /// Where each mesh's vertices start in `previous` and how many it had.
     placed: HashMap<Entity, (u32, u32)>,
 }
 
-/// What one frame's dynamic mesh passes draw: per mesh its first index and index count.
+/// What one frame's dynamic mesh passes draw: per mesh its first index, its index count and its
+/// place in the draws' buffer, for the deferred passes and for the forward pass apart, the
+/// forward pass's farthest first.
 #[derive(Clone)]
 pub(crate) struct DynamicFrame {
     layout: Layout,
     pipeline: RenderPipelineHandle,
     motion: RenderPipelineHandle,
     shadow: (Layout, [RenderPipelineHandle; 5]),
-    buffers: [GpuBuffer; 4],
-    draws: Vec<[u32; 2]>,
+    forward: Render,
+    split: Compute,
+    buffers: [GpuBuffer; 5],
+    draws: Vec<[u32; 3]>,
+    blended: Vec<[u32; 3]>,
 }
 
 /// A frame's dynamic mesh buffers in its graph: the vertices, the indices, the vertices of the
-/// frame before and the draws.
-pub(crate) type DynamicBuffers = [BufferId; 4];
+/// frame before, the draws and the middles of what the forward pass draws.
+pub(crate) type DynamicBuffers = [BufferId; 5];
 
 impl DynamicGpu {
     pub fn new(device: &mut Device, variants: Variants) -> Result<Self> {
@@ -249,6 +271,21 @@ impl DynamicGpu {
             "dynamic",
             Topology::TriangleList,
         )?;
+        // Both sides, as in the dynamic mesh pass.
+        let forward = forward_pipeline(
+            device,
+            variants,
+            shaders::forward_dynamic,
+            "forward_dynamic_vs",
+            CullMode::None,
+        )?;
+        let write = BindingKind::StorageBuffer {
+            read_only: false,
+            dynamic_offset: false,
+        };
+        let split = shaders::split_transparent;
+        let kinds = [UNIFORM, READ, READ, READ, write];
+        let split = compute(device, variants, split, "transparent_split", &kinds)?;
         let target = |format| ColorTarget {
             format,
             blend: BlendMode::Replace,
@@ -290,49 +327,81 @@ impl DynamicGpu {
             pipeline: draw,
             motion,
             shadow: (shadow_layout, shadow),
+            forward,
+            split,
             vertices: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             previous: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             indices: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             draws: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
+            middles: GpuBuffer::new(device, 0, BufferUsage::STORAGE)?,
             placed: HashMap::new(),
         })
     }
 
-    /// Uploads the packed meshes; `material` gives a material entity's index. A mesh drawn the
+    /// Uploads the packed meshes; `route` gives a material entity's index and whether the
+    /// forward pass draws it, or `None` for a material that draws nothing of it. The forward pass
+    /// draws its meshes farthest first along `forward` from the eye at `eye`. A mesh drawn the
     /// frame before with as many vertices finds where they were in the buffer that frame wrote.
     pub fn prepare(
         &mut self,
         device: &mut Device,
         packed: Packed,
-        material: impl Fn(Option<Entity>) -> u32,
+        route: impl Fn(Option<Entity>) -> Option<(u32, bool)>,
+        (eye, forward): (Vec3, Vec3),
     ) -> Result<DynamicFrame> {
         std::mem::swap(&mut self.vertices, &mut self.previous);
         let mut items = Vec::with_capacity(2 * packed.draws.len());
-        let mut draws = Vec::with_capacity(packed.draws.len());
+        let mut draws = vec![];
+        let mut blended = vec![];
         let mut placed = HashMap::with_capacity(packed.draws.len());
         for d in &packed.draws {
+            let Some((material, blends)) = route(d.material) else {
+                continue;
+            };
             let back = match self.placed.get(&d.entity) {
                 Some(&(first, n)) if n == d.vertices => {
                     (first as i32).wrapping_sub(d.first_vertex as i32) as u32
                 }
                 _ => NO_PREVIOUS,
             };
-            items.extend([material(d.material), back]);
-            draws.push([d.first_index, d.indices]);
+            let draw = [d.first_index, d.indices, items.len() as u32 / 2];
+            items.extend([material, back]);
             placed.insert(d.entity, (d.first_vertex, d.vertices));
+            if !blends {
+                draws.push(draw);
+                continue;
+            }
+            let size = size_of::<DynamicVertex>();
+            let first = d.first_vertex as usize * size;
+            let vertices = &packed.vertices[first..first + d.vertices as usize * size];
+            let middle = bounds(vertices).unwrap_or_default().truncate();
+            blended.push(((middle - eye).dot(forward), draw, middle));
         }
+        blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut middles = vec![[blended.len() as f32, 0.0, 0.0, 0.0]];
+        middles.extend(blended.iter().map(|b| b.2.extend(0.0).to_array()));
         self.placed = placed;
         self.vertices.write(device, &packed.vertices)?;
         self.indices
             .write(device, bytemuck::cast_slice(&packed.indices))?;
         self.draws.write(device, bytemuck::cast_slice(&items))?;
+        self.middles.write(device, bytemuck::cast_slice(&middles))?;
         Ok(DynamicFrame {
             layout: self.layout,
             pipeline: self.pipeline,
             motion: self.motion,
             shadow: self.shadow,
-            buffers: [self.vertices, self.indices, self.previous, self.draws],
+            forward: self.forward,
+            split: self.split,
+            buffers: [
+                self.vertices,
+                self.indices,
+                self.previous,
+                self.draws,
+                self.middles,
+            ],
             draws,
+            blended: blended.into_iter().map(|b| b.1).collect(),
         })
     }
 
@@ -343,25 +412,33 @@ impl DynamicGpu {
 }
 
 impl DynamicFrame {
-    /// Meshes and triangles.
+    /// Meshes and triangles drawn.
     pub fn counts(&self) -> (u32, u32) {
-        let triangles = self.draws.iter().map(|d| d[1] / 3).sum();
-        (self.draws.len() as u32, triangles)
+        let all = self.draws.iter().chain(&self.blended);
+        let triangles = all.clone().map(|d| d[1] / 3).sum();
+        (all.count() as u32, triangles)
+    }
+
+    /// Whether the forward pass draws any of the meshes.
+    pub fn blends(&self) -> bool {
+        !self.blended.is_empty()
     }
 
     /// The frame's buffers in `g`, imported once for every pass that draws the meshes.
     pub fn import(&self, g: &mut RenderGraph<'static>) -> DynamicBuffers {
-        let [vertices, indices, previous, draws] = self.buffers;
+        let [vertices, indices, previous, draws, middles] = self.buffers;
         [
             vertices.import(g, "dynamic_vertices"),
             indices.import(g, "dynamic_indices"),
             previous.import(g, "dynamic_previous"),
             draws.import(g, "dynamic_draws"),
+            middles.import(g, "dynamic_middles"),
         ]
     }
 
     /// Adds the dynamic mesh pass: into the G-buffer and the visibility buffer, depth tested
-    /// against and writing `depth`. One draw per mesh, whatever its size.
+    /// against and writing `depth`. One draw per mesh, whatever its size; none without a mesh the
+    /// deferred path draws.
     #[allow(clippy::too_many_arguments)]
     pub fn add_pass(
         &self,
@@ -374,6 +451,9 @@ impl DynamicFrame {
         vis: TextureId,
         depth: TextureId,
     ) {
+        if self.draws.is_empty() {
+            return;
+        }
         let mut pass = self.declare(g, "dynamic_meshes", view, materials, buffers);
         for t in gbuffer.into_iter().chain([vis]) {
             pass = pass.color_attachment(t, LoadOp::Load, StoreOp::Store);
@@ -394,6 +474,9 @@ impl DynamicFrame {
         velocity: TextureId,
         depth: TextureId,
     ) {
+        if self.draws.is_empty() {
+            return;
+        }
         let record = self.recorder(binder, self.motion, view, materials, buffers);
         self.declare(g, "dynamic_motion", view, materials, buffers)
             .color_attachment(velocity, LoadOp::Load, StoreOp::Store)
@@ -409,7 +492,7 @@ impl DynamicFrame {
         name: &'static str,
         view: BufferId,
         materials: BufferId,
-        [vertices, indices, previous, draws]: DynamicBuffers,
+        [vertices, indices, previous, draws, _]: DynamicBuffers,
     ) -> PassBuilder<'g, 'static> {
         const VS: ShaderStages = ShaderStages::VERTEX;
         const FS: ShaderStages = ShaderStages::FRAGMENT;
@@ -441,18 +524,126 @@ impl DynamicFrame {
         [vertices, indices, ..]: DynamicBuffers,
         map: usize,
     ) -> Result<()> {
+        if self.draws.is_empty() {
+            return Ok(());
+        }
         let res: Vec<_> = [view, vertices, indices]
             .iter()
             .map(|&id| BindingResource::whole(ctx.buffer(id)))
             .collect();
         ctx.push(Command::SetRenderPipeline(self.shadow.1[map]));
         binder.bind(ctx, self.shadow.0, &res)?;
-        for &[first, count] in &self.draws {
+        for &[first, count, _] in &self.draws {
             ctx.push(Command::Draw {
                 vertex_count: count,
                 instance_count: 1,
                 first_vertex: first,
                 first_instance: 0,
+            });
+        }
+        Ok(())
+    }
+
+    /// Adds the pass that splits the forward pass's draw of the ordered list `(list, slices)`
+    /// where the meshes it draws go between its triangles, run after the list is in order, and
+    /// returns the draws it writes: one of the list before each mesh and one after the last.
+    pub fn add_split_pass(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        view: BufferId,
+        (list, slices): (BufferId, BufferId),
+        [.., middles]: DynamicBuffers,
+    ) -> BufferId {
+        const CS: ShaderStages = ShaderStages::COMPUTE;
+        let splits = g.create_buffer(
+            "transparent_splits",
+            BufferDesc {
+                size: 16 * (self.blended.len() as u64 + 1),
+                usage: BufferUsage::STORAGE | BufferUsage::INDIRECT,
+            },
+        );
+        let (binder, split) = (binder.clone(), self.split);
+        g.add_pass("transparent_split", PassKind::Compute)
+            .buffer(view, Access::Uniform(CS))
+            .buffer(list, Access::StorageRead(CS))
+            .buffer(slices, Access::StorageRead(CS))
+            .buffer(middles, Access::StorageRead(CS))
+            .buffer(splits, Access::StorageWrite(CS))
+            .record(move |ctx| {
+                let res: Vec<_> = [view, list, slices, middles, splits]
+                    .iter()
+                    .map(|&id| BindingResource::whole(ctx.buffer(id)))
+                    .collect();
+                ctx.push(Command::SetComputePipeline(split.1));
+                binder.bind(ctx, split.0, &res)?;
+                ctx.push(Command::Dispatch { x: 1, y: 1, z: 1 });
+                Ok(())
+            });
+        splits
+    }
+
+    /// What the forward pass reads to draw the meshes between the draws `splits` of its list,
+    /// declared on it; nothing without meshes to draw.
+    pub fn declare_forward<'g>(
+        pass: PassBuilder<'g, 'static>,
+        meshes: Option<(DynamicBuffers, BufferId)>,
+    ) -> PassBuilder<'g, 'static> {
+        const VS: ShaderStages = ShaderStages::VERTEX;
+        let Some(([vertices, indices, _, draws, _], splits)) = meshes else {
+            return pass;
+        };
+        pass.buffer(vertices, Access::StorageRead(VS))
+            .buffer(indices, Access::StorageRead(VS))
+            .buffer(draws, Access::StorageRead(VS))
+            .buffer(splits, Access::IndirectArgs)
+    }
+
+    /// Records the forward pass's draws: each of `splits` with the clusters' pipeline `clusters`
+    /// and its resources `res`, and between them each mesh, with the same resources but the
+    /// meshes' own for the vertex stage and `materials`.
+    pub fn record_forward(
+        &self,
+        ctx: &mut PassContext,
+        binder: &Binder,
+        (clusters, res): (Render, &[BindingResource]),
+        ([vertices, indices, _, draws, _], materials): (DynamicBuffers, BufferId),
+        splits: BufferId,
+    ) -> Result<()> {
+        // The vertex stage's bindings 1 to 4; the clusters' 5 to 8 stay bound and are not read.
+        let mut own = res.to_vec();
+        for (i, id) in [vertices, indices, draws, materials]
+            .into_iter()
+            .enumerate()
+        {
+            own[1 + i] = BindingResource::whole(ctx.buffer(id));
+        }
+        // Each pipeline's resources are bound once, and bound again by the same commands.
+        let list = binder.binding(ctx, clusters.0, res)?;
+        let meshes = binder.binding(ctx, self.forward.0, &own)?;
+        let buffer = ctx.buffer(splits);
+        for i in 0..=self.blended.len() {
+            ctx.push(Command::SetRenderPipeline(clusters.1));
+            for c in &list {
+                ctx.push(c.clone());
+            }
+            ctx.push(Command::DrawIndirect {
+                buffer,
+                offset: 16 * i as u64,
+                count: 1,
+            });
+            let Some(&[first, count, item]) = self.blended.get(i) else {
+                break;
+            };
+            ctx.push(Command::SetRenderPipeline(self.forward.1));
+            for c in &meshes {
+                ctx.push(c.clone());
+            }
+            ctx.push(Command::Draw {
+                vertex_count: count,
+                instance_count: 1,
+                first_vertex: first,
+                first_instance: item,
             });
         }
         Ok(())
@@ -464,7 +655,7 @@ impl DynamicFrame {
         pipeline: RenderPipelineHandle,
         view: BufferId,
         materials: BufferId,
-        [vertices, indices, previous, draws]: DynamicBuffers,
+        [vertices, indices, previous, draws, _]: DynamicBuffers,
     ) -> impl FnOnce(&mut PassContext) -> Result<()> + 'static {
         let (binder, layout, meshes) = (binder.clone(), self.layout, self.draws.clone());
         move |ctx| {
@@ -474,13 +665,13 @@ impl DynamicFrame {
                 .collect();
             ctx.push(Command::SetRenderPipeline(pipeline));
             binder.bind(ctx, layout, &res)?;
-            for (i, &[first, count]) in meshes.iter().enumerate() {
+            for &[first, count, item] in &meshes {
                 ctx.push(Command::Draw {
                     vertex_count: count,
                     instance_count: 1,
                     first_vertex: first,
                     // The shader reads the draw's material and motion from the instance index.
-                    first_instance: i as u32,
+                    first_instance: item,
                 });
             }
             Ok(())

@@ -1334,8 +1334,8 @@ fn wants_velocity(fx: &PostFx, debug_view: u32) -> bool {
         || debug_view == DebugView::Velocity as u32
 }
 
-type Compute = (Layout, ComputePipelineHandle);
-type Render = (Layout, RenderPipelineHandle);
+pub(crate) type Compute = (Layout, ComputePipelineHandle);
+pub(crate) type Render = (Layout, RenderPipelineHandle);
 
 #[derive(Clone, Copy)]
 struct Pipelines {
@@ -1711,6 +1711,84 @@ fn render(device: &mut Device, variants: Variants, d: RenderDesc) -> Result<Rend
     Ok((layout, pipeline))
 }
 
+/// The forward pass's pipeline: shader `shader`, whose vertex stage `vertex` draws the clusters'
+/// see-through triangles or the see-through dynamic meshes, culling `cull`.
+pub(crate) fn forward_pipeline(
+    device: &mut Device,
+    v: Variants,
+    shader: fn(Variant) -> Shader,
+    vertex: &str,
+    cull: CullMode,
+) -> Result<Render> {
+    render(
+        device,
+        v,
+        RenderDesc {
+            shader,
+            vertex,
+            fragment: Some("forward_fs"),
+            stages: VS | FS,
+            // The vertex stage takes the geometry and the material, the fragment stage the
+            // lights and the post-process block: two sets of bindings, one per stage.
+            fragment_from: Some(9),
+            // The four cascade maps, then the light list, the post-process block, the
+            // scene behind, the light grid's two and the prefiltered sky. The vertex stage
+            // binds eight storage buffers of the eight a stage may, the fragment stage
+            // four: the lights, the light grid's two and the probes. Bindless, the pass's
+            // slot table holds bindings 0 to 20 of its 24; the material images are the
+            // global arrays' own.
+            kinds: &[
+                UNIFORM,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                READ,
+                sampled(SampleType::Depth),
+                sampled(SampleType::Depth),
+                sampled(SampleType::Depth),
+                sampled(SampleType::Depth),
+                READ,
+                UNIFORM,
+                // The scene before this pass drew, which a distorting surface bends.
+                sampled(SampleType::UnfilterableFloat),
+                // The light grid: each cluster's run, and the list.
+                READ,
+                READ,
+                // The prefiltered sky.
+                SKY_KIND,
+                // The images the materials name, so a see-through surface can show its own
+                // art instead of one flat colour.
+                BindingKind::SampledTexture {
+                    sample_type: SampleType::Float,
+                    dimension: ViewDimension::D2Array,
+                },
+                BindingKind::Sampler(SamplerKind::Filtering),
+                // The shadow atlas, so a local light's shadow darkens glass as it darkens
+                // a wall.
+                sampled(SampleType::Depth),
+                // The probes, so glass takes the light of the place it stands in.
+                READ,
+            ],
+            target: TextureFormat::Rgba16Float,
+            depth: Some(DepthState {
+                format: TextureFormat::Depth32Float,
+                // The scene's own depth, read but not written: a transparent surface behind
+                // an opaque one is hidden, and transparent surfaces do not hide each other.
+                write: false,
+                compare: CompareFn::GreaterEqual,
+            }),
+            cull,
+            // The fragment stage multiplies by its alpha itself: a surface that bends the
+            // scene weighs what it adds and what it keeps of the attachment separately.
+            blend: BlendMode::PremultipliedAlpha,
+        },
+    )
+}
+
 impl Pipelines {
     fn new(device: &mut Device, v: Variants) -> Result<Self> {
         let hzb = sampled(SampleType::UnfilterableFloat);
@@ -1825,73 +1903,7 @@ impl Pipelines {
         // The forward pipeline, culling back faces or drawing both: a see-through surface shows the
         // faces an opaque one would.
         let forward = |device: &mut Device, cull| {
-            render(
-                device,
-                v,
-                RenderDesc {
-                    shader: shaders::forward,
-                    vertex: "forward_vs",
-                    fragment: Some("forward_fs"),
-                    stages: VS | FS,
-                    // The vertex stage takes the geometry and the material, the fragment stage the
-                    // lights and the post-process block: two sets of bindings, one per stage.
-                    fragment_from: Some(9),
-                    // The four cascade maps, then the light list, the post-process block, the
-                    // scene behind, the light grid's two and the prefiltered sky. The vertex stage
-                    // binds eight storage buffers of the eight a stage may, the fragment stage
-                    // four: the lights, the light grid's two and the probes. Bindless, the pass's
-                    // slot table holds bindings 0 to 20 of its 24; the material images are the
-                    // global arrays' own.
-                    kinds: &[
-                        UNIFORM,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        READ,
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        sampled(SampleType::Depth),
-                        READ,
-                        UNIFORM,
-                        // The scene before this pass drew, which a distorting surface bends.
-                        sampled(SampleType::UnfilterableFloat),
-                        // The light grid: each cluster's run, and the list.
-                        READ,
-                        READ,
-                        // The prefiltered sky.
-                        SKY_KIND,
-                        // The images the materials name, so a see-through surface can show its own
-                        // art instead of one flat colour.
-                        BindingKind::SampledTexture {
-                            sample_type: SampleType::Float,
-                            dimension: ViewDimension::D2Array,
-                        },
-                        BindingKind::Sampler(SamplerKind::Filtering),
-                        // The shadow atlas, so a local light's shadow darkens glass as it darkens
-                        // a wall.
-                        sampled(SampleType::Depth),
-                        // The probes, so glass takes the light of the place it stands in.
-                        READ,
-                    ],
-                    target: TextureFormat::Rgba16Float,
-                    depth: Some(DepthState {
-                        format: TextureFormat::Depth32Float,
-                        // The scene's own depth, read but not written: a transparent surface behind
-                        // an opaque one is hidden, and transparent surfaces do not hide each other.
-                        write: false,
-                        compare: CompareFn::GreaterEqual,
-                    }),
-                    cull,
-                    // The fragment stage multiplies by its alpha itself: a surface that bends the
-                    // scene weighs what it adds and what it keeps of the attachment separately.
-                    blend: BlendMode::PremultipliedAlpha,
-                },
-            )
+            forward_pipeline(device, v, shaders::forward, "forward_vs", cull)
         };
         Ok(Pipelines {
             instance_cull_first: instance(device, "instance_cull_first")?,
@@ -5513,9 +5525,22 @@ impl Gpu {
                     self.dynamic = Some(DynamicGpu::new(&mut self.device, self.variants)?);
                 }
                 let gpu = self.dynamic.as_mut().unwrap();
-                let materials = &self.material_index;
-                let material = |e: Option<Entity>| e.and_then(|e| materials.get(&e).copied());
-                Some(gpu.prepare(&mut self.device, packed, |e| material(e).unwrap_or(0))?)
+                let (index, rows) = (&self.material_index, &self.materials);
+                // A mesh's path is its material's blend, read from the row as the shaders read
+                // it. shortcut: a cutout is kept or dropped whole, by its own alpha, since a
+                // dynamic mesh has no texture coordinates to read an image's by; drop fragments
+                // with `cut_away` in its passes and the shadow maps' once it has them.
+                let route = |e: Option<Entity>| {
+                    let i = e.and_then(|e| index.get(&e).copied()).unwrap_or(0);
+                    let m = &rows[i as usize];
+                    let blend = (m.modes >> 2) & 3;
+                    let cutoff = ((m.modes >> 8) & 0xff) as f32 / 255.0;
+                    let cut = blend == Material::CUTOUT && m.base_color[3] < cutoff;
+                    (!cut).then_some((i, blend >= Material::BLEND))
+                };
+                let (_, _, eye) = cam_t.to_scale_rotation_translation();
+                let view = (eye, cam_rotation * Vec3::NEG_Z);
+                Some(gpu.prepare(&mut self.device, packed, route, view)?)
             }
             true => {
                 if let Some(gpu) = &mut self.dynamic {
@@ -7536,14 +7561,16 @@ impl Gpu {
         };
 
         // Transparency: the triangles of the clusters the cull listed as blended, which no pass
-        // before this drew, blended onto what the lighting pass wrote. A frame adds these passes
-        // only while an instance is drawn with a material the cull lists: one that blends or
-        // adds, by the row as the shader reads it. A see-through material nothing names, or a
-        // cutout, adds none.
+        // before this drew, blended onto what the lighting pass wrote, and the dynamic meshes
+        // whose material blends or adds between them. A frame adds these passes only while an
+        // instance is drawn with a material the cull lists: one that blends or adds, by the row
+        // as the shader reads it, or such a dynamic mesh is drawn. A see-through material nothing
+        // names, or a cutout, adds none.
         let any_transparent = self.materials.iter().enumerate().any(|(index, m)| {
             (m.modes >> 2) & 3 >= Material::BLEND && self.instances.uses_material(index as u32)
         });
-        if any_transparent {
+        let blended = dynamic.filter(|(d, _)| d.blends());
+        if any_transparent || blended.is_some() {
             // The list, the slices' counts and the dispatch start empty, and the list's header
             // takes how many blended clusters the cull listed, now that both culling passes have
             // run: the gather's dispatch is a grid, which can be longer than that list.
@@ -7664,6 +7691,13 @@ impl Gpu {
                         Ok(())
                     }
                 });
+            // Where the see-through dynamic meshes go in the ordered list: each is drawn whole,
+            // after the triangles farther than its middle and before the nearer ones.
+            let blended = blended.map(|(d, buffers)| {
+                let lists = (transparent, transparent_slices);
+                let splits = d.add_split_pass(g, binder, view, lists, *buffers);
+                (d.clone(), *buffers, splits)
+            });
             // The scene as the transparent pass finds it, copied before it draws: a distorting
             // surface bends this, and the attachment it writes cannot be read.
             let behind = {
@@ -7702,7 +7736,8 @@ impl Gpu {
             } else {
                 p.forward_all
             };
-            g.add_pass("forward", PassKind::Render)
+            let drawn = blended.as_ref().map(|(_, b, splits)| (*b, *splits));
+            DynamicFrame::declare_forward(g.add_pass("forward", PassKind::Render), drawn)
                 .buffer(transparent_slices, Access::IndirectArgs)
                 .buffer(view, Access::Uniform(VS | ShaderStages::FRAGMENT))
                 .buffer(transparent, Access::StorageRead(VS))
@@ -7762,6 +7797,11 @@ impl Gpu {
                         // Last, after the material images the portable variant binds.
                         res.push(tex(ctx, atlas)?);
                         res.push(BindingResource::whole(ctx.buffer(probes)));
+                        if let Some((d, buffers, splits)) = &blended {
+                            let clusters = (forward, &res[..]);
+                            let own = (*buffers, materials);
+                            return d.record_forward(ctx, &binder, clusters, own, *splits);
+                        }
                         ctx.push(Command::SetRenderPipeline(forward.1));
                         binder.bind(ctx, forward.0, &res)?;
                         // One draw of the whole list, which is in order farthest first: a draw
