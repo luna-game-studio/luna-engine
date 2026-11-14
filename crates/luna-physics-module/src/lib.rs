@@ -515,6 +515,9 @@ pub struct Physics {
     primed: BTreeMap<Entity, (ShapeRef, Box<[u8]>)>,
     /// Bodies not made because their shape entity had no shape blob, by shape entity; sync-in
     /// makes them when the blob arrives.
+    // shortcut: a body restored with `PhysicsBody` 0 from a snapshot taken while it waited does
+    // not wait again (a rebuilt cache starts empty); find such bodies in `sync_all` if snapshots
+    // taken mid-wait turn up.
     waiting: BTreeMap<Entity, Vec<Entity>>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
