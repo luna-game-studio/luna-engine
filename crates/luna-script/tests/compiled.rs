@@ -812,18 +812,19 @@ export function load(): void {
 
 #[test]
 fn a_stored_nan_is_the_nan_literal_in_both_forms() {
-    // 0 / 0 at run time, a NaN `Math.max` passes on from `luna.math`'s `log1p`, and NaNs with a
-    // sign and a payload read from the row, stored through the view, in a record and in an
-    // event.
+    // 0 / 0 at run time, a NaN `Math.max` passes on from `luna.math`'s `log1p`, NaNs with a
+    // sign and a payload read from the row, and the negative NaN of a square root of a negative
+    // number, stored through the view, in a record and in an event.
     let code = r#"import { channel, component, f32, f64, system } from "luna";
 import type { Chunk } from "luna";
 
 export const A = component("t.nan::A", { x: f64, y: f32, z: f64, w: f32 });
 export const B = component("t.nan::B", { x: f64, y: f32 });
+export const C = component("t.nan::C", { x: f64, y: f32 });
 export const Seen = channel("t.nan::Seen", { x: f64, y: f32 });
 
 export function load(): void {
-  system({ name: "t.nan.store", stage: "fixed", query: { write: [A] }, writes: [B], sends: [Seen],
+  system({ name: "t.nan.store", stage: "fixed", query: { write: [A] }, writes: [B, C], sends: [Seen],
     run(chunk: Chunk) {
       const a = chunk.write(A);
       for (let i = 0; i < chunk.len; i++) {
@@ -834,6 +835,8 @@ export function load(): void {
         a.setW(i, z);
         chunk.commands.insert(chunk.entity(i), B, { x: z, y });
         chunk.send(Seen, { x: z, y });
+        const s = Math.fround(Math.sin(0.1));
+        chunk.commands.insert(chunk.entity(i), C, { x: Math.sqrt(0 - s), y: Math.sqrt(Math.fround(Math.fround(0) - s)) });
       }
     },
   });
@@ -866,7 +869,8 @@ export function load(): void {
             ];
             let has = snapshot.windows(event.len()).any(|w| w == event);
             let a = hex(read(app, e, "t.nan::A").unwrap());
-            json!([a, hex(read(app, e, "t.nan::B").unwrap()), has])
+            let c = hex(read(app, e, "t.nan::C").unwrap());
+            json!([a, hex(read(app, e, "t.nan::B").unwrap()), has, c])
         },
     );
     // x: 7ff8…, y: 7fc0…, z: 7ff8…, w: 7fc0…, little-endian.
@@ -876,4 +880,5 @@ export function load(): void {
     );
     assert_eq!(r[1], "000000000000f87f0000c07f00000000");
     assert_eq!(r[2], true);
+    assert_eq!(r[3], "000000000000f87f0000c07f00000000");
 }

@@ -44,12 +44,22 @@ pub fn to_int16(x: f64) -> i16 {
 /// (a NaN's sign and payload are whatever the last operation left, which differs between
 /// engines and compilers).
 pub fn store_f64(x: f64) -> f64 {
-    if x.is_nan() { f64::NAN } else { x }
+    // The literal through `black_box`: LLVM may take the NaN an operation gives `x` to be the
+    // literal's and fold `if x.is_nan() { NAN } else { x }` to `x`, where the CPU's has a sign.
+    if x.is_nan() {
+        std::hint::black_box(f64::NAN)
+    } else {
+        x
+    }
 }
 
 /// `x` as a script's store into an `f32` field writes it, NaN as `store_f64`'s.
 pub fn store_f32(x: f32) -> f32 {
-    if x.is_nan() { f32::NAN } else { x }
+    if x.is_nan() {
+        std::hint::black_box(f32::NAN)
+    } else {
+        x
+    }
 }
 
 /// Whether `x` is truthy: neither ±0 nor NaN.
