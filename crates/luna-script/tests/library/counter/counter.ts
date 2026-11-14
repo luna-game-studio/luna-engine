@@ -105,6 +105,13 @@ export function load(): void {
     id: "counter_js.gains", effects: "read_only",
     summary: "The gains set since the module loaded, oldest first.",
   }, () => ({ gains }));
+
+  capability({
+    id: "counter_js.scaled", effects: "read_only",
+    summary: "Counter `e`'s value times `gain`, as the scale system computes it.",
+    input_schema: { type: "object" },
+  }, (cx: CapabilityContext, { e, value, gain }: { e: Entity; value: number; gain: number }) =>
+    ({ v: scaled(e, value, gain) }));
 }
 
 /** Counter `e`'s value times `gain`; past u32 it faults the module. */

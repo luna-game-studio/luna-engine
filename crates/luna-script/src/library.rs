@@ -463,6 +463,7 @@ pub(crate) fn link(
     let report = json!({
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
+        "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
         "stale": stale,

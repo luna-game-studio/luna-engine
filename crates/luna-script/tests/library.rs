@@ -8,12 +8,19 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use common::*;
-use luna_app::App;
+use luna_app::{App, ModuleState};
 use luna_script::Library;
+use luna_script::testing::{captures_encoded, compiled_calls, replicas, trampolines};
 use serde_json::{Value, json};
 
 const MODULE: &str = "example.counter_js";
 const INCREMENT: &str = "counter.ts#load/system[example.counter_js.increment].run";
+const SCALE: &str = "counter.ts#load/system[example.counter_js.scale].run";
+const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
+const SCALED: &str = "counter.ts#scaled";
+const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
+/// Above the row count at which a parallel system goes to the pool.
+const ROWS: usize = 40_000;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -113,10 +120,376 @@ fn a_system_whose_fingerprint_matches_runs_from_the_library() {
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
     assert_eq!(function(&mut compiled, INCREMENT)["form"], "compiled");
-    let before = luna_script::testing::compiled_calls();
+    let before = compiled_calls();
     play(&mut compiled);
-    assert!(luna_script::testing::compiled_calls() >= before + 10);
+    assert!(compiled_calls() >= before + 10);
     let mut interpreted = counter(&manifest, None);
     play(&mut interpreted);
     assert_eq!(hash(&mut compiled), hash(&mut interpreted));
+}
+
+/// Replaces `from` with `to` in the installed `counter.ts` beside `manifest`.
+fn edit(manifest: &Path, from: &str, to: &str) {
+    let path = manifest.with_extension("ts");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "counter.ts has no {from:?}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
+/// `counter.ts` with function `scaled` (and its doc comment) moved to the end of the file.
+fn move_scaled_down(manifest: &Path) {
+    let path = manifest.with_extension("ts");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let start = text.find("/** Counter `e`'s value times").unwrap();
+    let end = start + text[start..].find("\n}\n").unwrap() + 3;
+    let moved = format!("{}{}\n{}", &text[..start], &text[end..], &text[start..end]);
+    std::fs::write(&path, moved).unwrap();
+}
+
+/// The module's fault after a counter's scaled value passes u32: one counter, gain
+/// 4294967295, three frames (the fixed stage scales before the counter steps).
+fn overflow(manifest: &Path, library: Option<Library>) -> String {
+    let mut app = counter(manifest, library);
+    app.invoke("counter_js.spawn", json!({ "count": 1 }))
+        .unwrap();
+    app.invoke("counter_js.gain.set", json!({ "gain": 4294967295u32 }))
+        .unwrap();
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(state(&app, MODULE), Some(ModuleState::Faulted));
+    error(&mut app, MODULE)
+}
+
+/// The fault's message and the TypeScript position it names first.
+fn first_two_lines(fault: &str) -> String {
+    fault.lines().take(2).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn an_edited_function_and_its_callers_run_interpreted_and_the_rest_stays_compiled() {
+    let (manifest, lib) = install("edited");
+    edit(
+        &manifest,
+        "const v = value * gain;",
+        "const v = value * gain + 1;",
+    );
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    for key in [SCALED, SCALE] {
+        assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
+    }
+    for key in [INCREMENT, GAIN_SET, SPAWN_COUNTER] {
+        assert_eq!(function(&mut app, key)["form"], "compiled", "{key}");
+    }
+    let e = spawned(&mut app);
+    app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
+        .unwrap();
+    for _ in 0..10 {
+        app.update();
+    }
+    // Scaled in the fixed stage before the frame's step: (11 - 1) * 3, plus the edit's 1.
+    assert_eq!(
+        u32_of(&app, e, "example.counter_js::Scaled"),
+        Some(10 * 3 + 1)
+    );
+}
+
+/// A counter the spawn capability makes.
+fn spawned(app: &mut App) -> luna_ecs::Entity {
+    let r = app
+        .invoke("counter_js.spawn", json!({ "count": 1 }))
+        .unwrap();
+    app.update();
+    let bits = r["entities"][0].as_u64().unwrap();
+    luna_ecs::Entity::from_bits(bits).unwrap()
+}
+
+#[test]
+fn a_function_moved_down_the_file_keeps_its_link_and_its_fault_positions() {
+    let (manifest, lib) = install("moved");
+    move_scaled_down(&manifest);
+    let mut app = counter(&manifest, Some(Library::File(lib.clone())));
+    assert_eq!(function(&mut app, SCALED)["form"], "compiled");
+    let compiled = overflow(&manifest, Some(Library::File(lib)));
+    let interpreted = overflow(&manifest, None);
+    assert!(compiled.contains("overflows u32"), "{compiled}");
+    assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
+}
+
+#[test]
+fn an_interpreted_caller_enters_a_compiled_helper_through_its_checked_entry() {
+    let (manifest, lib) = install("entry");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let before = compiled_calls();
+    let r = app
+        .invoke("counter_js.spawn", json!({ "count": 5 }))
+        .unwrap();
+    assert_eq!(compiled_calls(), before + 5);
+    for e in r["entities"].as_array().unwrap() {
+        let e = luna_ecs::Entity::from_bits(e.as_u64().unwrap()).unwrap();
+        assert_eq!(u32_of(&app, e, "example.counter_js::Counter"), Some(0));
+    }
+    let args = json!({ "e": 7, "value": 6, "gain": 7 });
+    let r = app.invoke("counter_js.scaled", args).unwrap();
+    assert_eq!(r, json!({ "v": 42 }));
+    assert_eq!(compiled_calls(), before + 6);
+}
+
+#[test]
+fn an_argument_of_another_type_runs_the_interpreted_body() {
+    let (manifest, lib) = install("mismatch");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let before = compiled_calls();
+    let args = json!({ "e": "abc", "value": 4294967295u32, "gain": 2 });
+    let r = app.invoke("counter_js.scaled", args);
+    let why = format!("{r:?}");
+    assert!(why.contains("counter abc times 2 overflows u32"), "{why}");
+    assert_eq!(compiled_calls(), before);
+}
+
+#[test]
+fn a_compiled_function_calls_an_interpreted_one_through_the_trampoline() {
+    let (manifest, lib) = install("trampoline");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let (calls, jumps) = (compiled_calls(), trampolines());
+    for gain in [3, 5] {
+        app.invoke("counter_js.gain.set", json!({ "gain": gain }))
+            .unwrap();
+    }
+    assert_eq!((compiled_calls(), trampolines()), (calls + 2, jumps + 2));
+    let r = app.invoke("counter_js.gains", json!({})).unwrap();
+    assert_eq!(r, json!({ "gains": [3, 5] }));
+}
+
+#[test]
+fn a_fault_in_compiled_code_names_the_typescript_file_line_and_column() {
+    let (manifest, lib) = install("fault");
+    let compiled = overflow(&manifest, Some(Library::File(lib)));
+    let interpreted = overflow(&manifest, None);
+    assert!(
+        compiled.starts_with("PANIC: RangeError: counter "),
+        "{compiled}"
+    );
+    assert!(compiled.contains("at scaled (counter.ts:"), "{compiled}");
+    assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
+}
+
+#[test]
+fn a_status_thrown_by_a_compiled_handler_reaches_the_caller_with_its_message() {
+    let (manifest, lib) = install("status");
+    let mut both = Vec::new();
+    for l in [Some(Library::File(lib)), None] {
+        let mut app = counter(&manifest, l);
+        let r = app.invoke("counter_js.gain.set", json!({ "gain": -1 }));
+        both.push(format!("{r:?}"));
+        assert_eq!(state(&app, MODULE), Some(ModuleState::Enabled));
+    }
+    assert!(both[0].contains("gain -1 is not a u32"), "{}", both[0]);
+    assert_eq!(both[0], both[1]);
+}
+
+#[test]
+fn a_panic_in_the_library_faults_the_module_with_panic() {
+    let (manifest, lib) = install("panic");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let e = spawned(&mut app);
+    let c = id(&app, "example.counter_js::Counter");
+    app.registry
+        .insert_raw(e, &[(c, &u32::MAX.to_ne_bytes())])
+        .unwrap();
+    app.update();
+    assert_eq!(state(&app, MODULE), Some(ModuleState::Faulted));
+    let why = error(&mut app, MODULE);
+    assert!(why.starts_with("PANIC: "), "{why}");
+    assert!(why.contains(INCREMENT), "{why}");
+}
+
+#[test]
+fn commands_spawn_returns_the_reserved_entity_in_both_forms() {
+    let (manifest, lib) = install("spawn");
+    let mut both = Vec::new();
+    for l in [Some(Library::File(lib)), None] {
+        let mut app = counter(&manifest, l);
+        let r = app
+            .invoke("counter_js.spawn", json!({ "count": 2 }))
+            .unwrap();
+        for e in r["entities"].as_array().unwrap() {
+            let e = luna_ecs::Entity::from_bits(e.as_u64().unwrap()).unwrap();
+            assert_eq!(u32_of(&app, e, "example.counter_js::Scaled"), Some(0));
+        }
+        both.push(r);
+    }
+    assert_eq!(both[0], both[1]);
+}
+
+#[test]
+fn chunk_dt_and_step_are_the_same_in_both_forms() {
+    let (manifest, lib) = install("clock");
+    let mut both = Vec::new();
+    for l in [Some(Library::File(lib)), None] {
+        let mut app = counter(&manifest, l);
+        let k = spawn(&mut app, &[("example.counter_js::Clock", &[0; 32])]);
+        let core = app.registry.singleton(luna_ecs::CORE);
+        let time = luna_ecs::Time {
+            delta: 0.05,
+            elapsed: 1.0,
+            frame: 7,
+        };
+        app.registry.insert(core, (time,));
+        app.update();
+        app.update();
+        app.run_fixed(2);
+        both.push(read(&app, k, "example.counter_js::Clock").unwrap());
+    }
+    let f64s = |b: &[u8]| -> Vec<f64> {
+        b.chunks(8)
+            .map(|c| f64::from_ne_bytes(c.try_into().unwrap()))
+            .collect()
+    };
+    let clock = f64s(&both[0]);
+    assert_eq!(clock[..2], [0.05, 7.0]);
+    assert!(clock[2] > 0.0 && clock[3] > 1.0, "{clock:?}");
+    assert_eq!(clock, f64s(&both[1]));
+}
+
+#[test]
+fn captures_are_encoded_once_when_the_system_is_registered() {
+    let (manifest, lib) = install("captures");
+    let before = captures_encoded();
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    // Four systems and two handlers registered from the library.
+    assert_eq!(captures_encoded(), before + 6);
+    play(&mut app);
+    // `spawnCounter`'s, at its first checked entry.
+    assert_eq!(captures_encoded(), before + 7);
+    play(&mut app);
+    assert_eq!(captures_encoded(), before + 7);
+}
+
+fn on_threads<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap();
+    pool.install(f)
+}
+
+#[test]
+fn a_compiled_parallel_system_matches_one_thread_without_replicas() {
+    let (manifest, lib) = install("parallel");
+    let run = |threads| {
+        let lib = lib.clone();
+        on_threads(threads, || {
+            let mut app = counter(&manifest, Some(Library::File(lib)));
+            for i in 0..ROWS as u32 {
+                let parts: [(&str, &[u8]); 2] = [
+                    ("example.counter_js::Counter", &(i % 1000).to_ne_bytes()),
+                    ("example.counter_js::Scaled", &[0; 4]),
+                ];
+                spawn(&mut app, &parts);
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(state(&app, MODULE), Some(ModuleState::Enabled));
+            (hash(&mut app), replicas(MODULE))
+        })
+    };
+    let (one, eight) = (run(1), run(8));
+    assert_eq!(one, eight);
+    assert_eq!(eight.1, 0);
+}
+
+#[test]
+fn a_sandboxed_app_runs_the_module_interpreted_and_says_why() {
+    let (manifest, lib) = install("sandboxed");
+    let mut app = sandboxed_app();
+    luna_script::add_library(&mut app, MODULE, Library::File(lib));
+    luna_script::load(&mut app, &manifest).unwrap();
+    let before = compiled_calls();
+    play(&mut app);
+    assert_eq!(compiled_calls(), before);
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "interpreted");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("sandboxes"), "{listed}");
+}
+
+/// A description for another module.
+unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
+    const D: &str = r#"{"luna_tsc": 0, "build": "1", "module": "example.other", "functions": []}"#;
+    unsafe { *out_len = D.len() as u32 };
+    D.as_ptr()
+}
+
+#[test]
+fn a_library_built_for_another_module_links_nothing() {
+    let (manifest, _) = install("other");
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(other_module);
+    let mut app = counter(&manifest, Some(Library::Linked(linked)));
+    let before = compiled_calls();
+    play(&mut app);
+    assert_eq!(compiled_calls(), before);
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "interpreted");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("built for module \"example.other\""),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_reload_opens_a_fresh_shadow_copy_of_the_library() {
+    let (manifest, lib) = install("reload");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let first = listed(&mut app, MODULE)["shadow"].clone();
+    app.reload_module(MODULE).unwrap();
+    let second = listed(&mut app, MODULE)["shadow"].clone();
+    assert!(first.is_string() && second.is_string(), "{first} {second}");
+    assert_ne!(first, second);
+    assert!(!Path::new(first.as_str().unwrap()).exists());
+    let before = compiled_calls();
+    play(&mut app);
+    assert!(compiled_calls() > before);
+}
+
+#[test]
+fn a_linked_library_is_found_by_module_name() {
+    let (manifest, _) = install("linked");
+    let linked = Library::Linked(luna_test_counter_library::linked());
+    let mut compiled = counter(&manifest, Some(linked));
+    assert_eq!(listed(&mut compiled, MODULE)["library"], MODULE);
+    assert_eq!(function(&mut compiled, INCREMENT)["form"], "compiled");
+    let before = compiled_calls();
+    play(&mut compiled);
+    assert!(compiled_calls() >= before + 10);
+    let mut interpreted = counter(&manifest, None);
+    play(&mut interpreted);
+    assert_eq!(hash(&mut compiled), hash(&mut interpreted));
+}
+
+#[test]
+fn script_list_gives_form_library_build_and_counts() {
+    let (manifest, lib) = install("list");
+    let mut app = counter(&manifest, Some(Library::File(lib.clone())));
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "compiled");
+    assert_eq!(listed["library"], lib.display().to_string());
+    assert_eq!(listed["build"], "5c1a2b3c4d5e6f70");
+    // Compiled: four systems, two handlers and two helpers; interpreted: `load`, three
+    // capabilities and `remember`.
+    assert_eq!(
+        (listed["compiled"].clone(), listed["interpreted"].clone()),
+        (json!(8), json!(5))
+    );
+    assert_eq!(listed["stale"], 0);
+    assert!(listed.get("functions").is_none(), "{listed}");
+    let mut plain = counter(&manifest, None);
+    let listed = common::listed(&mut plain, MODULE);
+    assert_eq!(
+        (listed["form"].clone(), listed["library"].clone()),
+        (json!("interpreted"), Value::Null)
+    );
 }
