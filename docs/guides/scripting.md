@@ -25,7 +25,8 @@ crates/luna-script/examples/guide/
   spin.luna          the manifest, read before any code runs
   spin.ts            the entry module: exports load (and optionally unload)
   spin.test.ts       its tests (§13)
-  docs/spin.luna     structured docs, as for any module
+  docs/spin.luna     reference entries, as for any module
+  docs/<name>.md     operations, as for any module
   api/<table>.luna   API tables it provides, with their .lock.luna (§7)
 ```
 

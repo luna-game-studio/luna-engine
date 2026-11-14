@@ -1,45 +1,6 @@
 // luna.platform: the window, input as Registry data, actions, clipboard, cursor, IME and the OS.
 [docs]
 
-[entry op.platform.simulate_input kind=operation]
-summary = "Drive the game with simulated keys, pointer and gamepad events, and read the result as actions."
-keywords = ["input", "keyboard", "mouse", "press key", "automation", "test input", "输入"]
-goal = "Gameplay sees the same input it would get from a player."
-steps = [
-    "In `script.eval`, list the actions: `luna-platform-module::Action` entities under their `ActionSet`, with their bindings one per line in the blob `luna-platform-module::bindings`; change bindings by writing that blob, add an action by spawning one under its set.",
-    "Send events with `platform.input.simulate` (key down/up, pointer move and buttons, wheel, gamepad, text).",
-    "Read what gameplay sees: the `luna-platform-module::Action` entities (`pressed`, `just_pressed`, `strength`), `KeyboardState` and `PointerState` on the `luna.platform` singleton, and the `InputEvent` channel.",
-]
-refs = [luna-platform-module::Action, luna-platform-module::ActionSet, platform.input.simulate]
-
-[example lang=eval title="Which actions are pressed now"]
-code = """
-    import { Action } from "luna.platform";
-    const pressed = [];
-    for (const e of luna.registry.query(Action)) {
-      const a = luna.registry.get(e, Action);
-      if (a.pressed) pressed.push(luna.registry.symbolName(a.name));
-    }
-    return pressed;
-    """
-
-[entry op.platform.text_input kind=operation]
-summary = "Take text input: the IME, the virtual keyboard and the clipboard."
-keywords = ["text", "ime", "clipboard", "copy", "paste", "virtual keyboard", "输入法"]
-goal = "A text field receives typed, composed and pasted text."
-steps = [
-    "Enable the IME with `platform.ime.set` (purpose and caret rectangle); read its state with `platform.ime.get`.",
-    "Show the on-screen keyboard with `platform.virtual_keyboard.set` on touch devices.",
-    "Read and write the clipboard with `platform.clipboard.get` and `platform.clipboard.set`.",
-]
-refs = [
-    platform.ime.set,
-    platform.ime.get,
-    platform.virtual_keyboard.set,
-    platform.clipboard.get,
-    platform.clipboard.set,
-]
-
 [entry platform.clipboard.get kind=capability]
 summary = "The clipboard's text (or the Linux primary selection), and its picture."
 

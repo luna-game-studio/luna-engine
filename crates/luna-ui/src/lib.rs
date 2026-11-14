@@ -333,10 +333,15 @@ impl Module for UiModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "crates/luna-ui/docs/build.md",
+            "crates/luna-ui/docs/build.zh-Hans.md",
+        );
+        files.push((
             "crates/luna-ui/docs/ui.luna",
             include_str!("../docs/ui.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

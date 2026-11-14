@@ -3,7 +3,8 @@
 //! assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
 //! manifests below its `module_dirs` and their sources (and docs, with `docs`) ship as text.
-//! Sources, import descriptions, presets and settings never ship.
+//! With `docs`, each enabled module's operations ship as `docs/<module>.json`. Sources, import
+//! descriptions, presets and settings never ship.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -40,7 +41,8 @@ pub struct Package {
     /// Globs of project paths never shipped; they win over everything else.
     #[serde(default)]
     pub exclude_paths: Vec<String>,
-    /// Ship the docs of the modules below the project's `module_dirs`.
+    /// Ship the docs of the modules below the project's `module_dirs`, and every enabled
+    /// module's operations.
     #[serde(default)]
     pub docs: bool,
     /// Where the pack is written, relative to the project root.
@@ -145,13 +147,18 @@ pub(crate) fn glob(glob: &str, path: &str) -> bool {
 /// Cooks `package` from the project of `luna.assets` in `registry` into a pack, with the
 /// package's feature tags active and its `[importer]` sections in place of the project's;
 /// the App's tags are put back after. Imports reuse the import cache's entries whose key
-/// matches.
-pub fn cook(registry: &mut Registry, package: &Package) -> Result<Cooked, String> {
+/// matches. `operations` (by module; `asset.pack` hands the enabled modules' when the package
+/// has `docs`) ship as `docs/<module>.json`, each the JSON list of the module's entries.
+pub fn cook(
+    registry: &mut Registry,
+    package: &Package,
+    operations: &[(String, Vec<luna_app::DocEntry>)],
+) -> Result<Cooked, String> {
     let db = database::get(registry).ok_or("luna.assets is not loaded")?;
     let before = luna_app::tags(registry);
     luna_app::set_tags(registry, &package.feature_tags());
     lock(&db).package = Some(package.text.clone());
-    let cooked = cook_in(registry, &db, package);
+    let cooked = cook_in(registry, &db, package, operations);
     lock(&db).package = None;
     luna_app::set_tags(registry, &before);
     cooked
@@ -172,7 +179,12 @@ fn canonical(path: &str, text: &str) -> Result<String, String> {
     Ok(luna_format::write(&doc))
 }
 
-fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Cooked, String> {
+fn cook_in(
+    registry: &mut Registry,
+    db: &Shared,
+    package: &Package,
+    operations: &[(String, Vec<luna_app::DocEntry>)],
+) -> Result<Cooked, String> {
     let tags = luna_app::tags(registry);
     let project = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB).unwrap_or_default();
     let project = String::from_utf8_lossy(project).into_owned();
@@ -320,6 +332,10 @@ fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Co
             "" => text(path, body, "raw"),
             kind => text(path, canonical(path, &body)?, kind),
         });
+    }
+    for (module, list) in operations {
+        let json = serde_json::to_string(list).map_err(|e| e.to_string())?;
+        entries.push(text(&format!("docs/{module}.json"), json, "docs"));
     }
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));

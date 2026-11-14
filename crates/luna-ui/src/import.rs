@@ -23,7 +23,7 @@ pub struct UiImportModule;
 impl Module for UiImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI_IMPORT, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-ui/docs")
+            .docs_dir("crates/luna-ui/docs/ui_import")
             // `luna.ui` owns the font component and blob the importer writes.
             .requires(UI, "*")
             .provides_api(FONT_IMPORTER, 0)
@@ -32,8 +32,8 @@ impl Module for UiImportModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-ui/docs/ui_import.luna",
-            include_str!("../docs/ui_import.luna"),
+            "crates/luna-ui/docs/ui_import/ui_import.luna",
+            include_str!("../docs/ui_import/ui_import.luna"),
         )]
     }
 

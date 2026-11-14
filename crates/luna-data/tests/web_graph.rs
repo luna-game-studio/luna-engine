@@ -31,3 +31,40 @@ fn the_wasm32_build_links_no_toml_crate() {
         }
     }
 }
+
+/// The crates `package`'s build for `target` links (its normal dependencies).
+fn graph(package: &str, target: &str) -> Vec<String> {
+    let out = Command::new(env!("CARGO"))
+        .args(["tree", "-p", package, "--target", target])
+        .args(["-e", "normal", "--prefix", "none", "--format", "{p}"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let graph = String::from_utf8(out.stdout).unwrap();
+    graph
+        .lines()
+        .filter_map(|l| Some(l.split(' ').next()?.to_string()))
+        .collect()
+}
+
+#[test]
+fn the_wasm32_demo_links_no_markdown_crate() {
+    let native = graph("luna-app", "x86_64-unknown-linux-gnu");
+    assert!(
+        native.iter().any(|c| c == "pulldown-cmark"),
+        "operation files are read natively: {native:?}"
+    );
+    for package in ["luna-app", "luna-demo"] {
+        let web = graph(package, "wasm32-unknown-unknown");
+        assert!(web.iter().any(|c| c == "serde_json"), "{web:?}");
+        assert!(
+            !web.iter().any(|c| c.starts_with("pulldown-cmark")),
+            "a Markdown crate is in the web graph of {package}: {web:?}"
+        );
+    }
+}

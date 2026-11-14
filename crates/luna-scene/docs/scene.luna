@@ -1,25 +1,6 @@
 // luna.scene: transforms, visibility, propagation, interpolation, scene files and prefabs.
 [docs]
 
-[entry op.scene.save_load kind=operation]
-summary = "Save a subtree of entities as a scene file and load or instantiate it again."
-keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制体"]
-goal = "A tree of entities becomes reusable data and comes back with its references remapped."
-steps = [
-    "Build the tree in `script.eval` with `luna.registry.spawn` and `luna.registry.attach`; give entities `luna-scene::Transform`.",
-    "Save it with `scene.save` (the root entity); the result is the entity file as JSON (`{\"scene\": {…}, \"entity\": [{\"name\": …}, …]}`), as bytes with `binary`, or written to a project file with `path`.",
-    "Load it under a parent with `scene.load`, or copy a prefab already in the Registry with `luna.scene.v1` `instantiate`.",
-]
-refs = [scene.save, scene.load, luna.scene.v1.instantiate]
-
-[example lang=eval title="Build a two-entity tree and save it as an entity file"]
-code = """
-    import { Transform } from "luna.scene";
-    const root = luna.registry.spawn([[Transform, { translation: [0, 1, 0] }]]);
-    luna.registry.attach(luna.registry.spawn([[Transform, {}]]), root);
-    return luna.invoke("scene.save", { root });
-    """
-
 [entry scene.load kind=capability]
 summary = "Spawns a scene from an entity file as JSON, its binary form or a project file and returns its root."
 

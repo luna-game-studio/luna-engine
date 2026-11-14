@@ -1269,10 +1269,16 @@ impl Module for RendererModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "crates/luna-renderer/docs/deferred.md",
+            "crates/luna-renderer/docs/deferred.zh-Hans.md",
+            "crates/luna-renderer/docs/scene.md",
+        );
+        files.push((
             "crates/luna-renderer/docs/renderer.luna",
             include_str!("../docs/renderer.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

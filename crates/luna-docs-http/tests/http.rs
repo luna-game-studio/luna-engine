@@ -19,12 +19,18 @@ const SPIN_DOCS: &str = r#"
 summary = "Reads how fast the wheel spins."
 see_also = [game.spin.speed_up]
 errors = [{status = NOT_FOUND, when = "There is no wheel."}]
+"#;
 
-[entry game.spin.speed_up kind=operation]
+const SPEED_UP: &str = r#"+++
+id = "game.spin.speed_up"
 summary = "Make the wheel spin <faster>."
-goal = "The wheel turns twice as fast."
-steps = ["Read the speed with `spin.get`.", "Double it."]
-refs = [spin.get]
+refs = ["spin.get"]
++++
+
+The wheel turns twice as fast.
+
+1. Read the speed with `spin.get`.
+2. Double it.
 "#;
 
 struct Spin;
@@ -34,7 +40,10 @@ impl Module for Spin {
         ModuleManifest::new("game.spin", "0.2.0").docs_dir("crates/game-spin/docs")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-spin/docs/spin.luna", SPIN_DOCS)]
+        vec![
+            ("crates/game-spin/docs/spin.luna", SPIN_DOCS),
+            ("crates/game-spin/docs/speed_up.md", SPEED_UP),
+        ]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.capability(

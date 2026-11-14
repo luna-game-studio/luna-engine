@@ -228,6 +228,9 @@ impl Project {
             ));
         }
         let mut app = App::new();
+        if !self.packs.is_empty() {
+            app.set_pack_docs(self.pack_operations());
+        }
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         app.add_tags(&tags);
         let root = self.root.to_string_lossy();
@@ -264,6 +267,20 @@ impl Project {
                 .map_err(|e| format!("adding the docs server: {e}"))?;
         }
         crate::run(app).map_err(|e| e.to_string())
+    }
+
+    /// The operations the packs hold, as `(module, JSON)` from `docs/<module>.json`, oldest
+    /// pack first, so a newer pack's take the place of an older one's.
+    fn pack_operations(&self) -> Vec<(String, String)> {
+        let entries = self.packs.iter().flat_map(|p| p.entries());
+        let operations = entries.filter(|e| e.kind == "docs").filter_map(|e| {
+            let module = e.path.strip_prefix("docs/")?.strip_suffix(".json")?;
+            Some((
+                module.to_string(),
+                String::from_utf8_lossy(e.data).into_owned(),
+            ))
+        });
+        operations.collect()
     }
 
     /// The text of the project file `path`: from the newest of [`Project::packs`] holding it

@@ -162,7 +162,20 @@ impl Module for CoreModule {
     }
 
     fn docs(&self) -> Vec<crate::DocFile> {
-        [luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat()
+        let mut files = crate::doc_files!(
+            "crates/luna-app/docs/disable_enable.md",
+            "crates/luna-app/docs/edit_entities.md",
+            "crates/luna-app/docs/find.md",
+            "crates/luna-app/docs/find.zh-Hans.md",
+            "crates/luna-app/docs/hot_reload.md",
+            "crates/luna-app/docs/hot_reload.zh-Hans.md",
+            "crates/luna-app/docs/save_restore.md",
+            "crates/luna-app/docs/save_restore.zh-Hans.md",
+            "crates/luna-app/docs/write.md",
+            "crates/luna-app/docs/write.zh-Hans.md",
+        );
+        files.extend([luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat());
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -344,9 +357,14 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                       functions and operation guides."
                 .into(),
             description: "BM25 over the structured docs every enabled module ships, plus capabilities that have no \
-                          entry. Hits are `{id, kind, module, title, summary, score}`, best first; an exact id or \
-                          title match ranks first. `total` counts matches before `limit`. An empty query lists every entry \
-                          that passes the filters, in id order and without a limit. Read a hit with docs.get."
+                          entry, and over their translations: an entry matches through its English or any \
+                          translation and is one hit. Hits are `{id, kind, module, title, summary, score, lang, \
+                          stale?}`, best first, served in the language `lang` resolves to (a BCP 47 tag, English \
+                          by default; an entry without a translation in it is served in English, `lang` says \
+                          which, and `stale` marks a translation made from English that has changed since); an \
+                          exact id or title match ranks first. `total` counts matches before `limit`. An empty \
+                          query lists every entry that passes the filters, in id order and without a limit. Read \
+                          a hit with docs.get. INVALID for a `lang` that is no BCP 47 tag (`zh_CN`)."
                 .into(),
             keywords: strings(&["docs", "help", "search", "find", "reference", "guide", "manual", "api"]),
             input_schema: json!({
@@ -363,6 +381,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     },
                     "since": { "type": "string", "description": "Only entries added in this version or later" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 8 },
+                    "lang": { "type": "string", "description": "BCP 47 language tag the hits are served in (`zh-Hans`); English by default" },
                 },
                 "required": ["query"],
             }),
@@ -372,6 +391,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             examples: vec![
                 Example::new(json!({ "query": "spawn entity" }), "find how to create entities"),
                 Example::new(json!({ "query": "load", "kind": "operation" }), "guides about loading"),
+                Example::new(json!({ "query": "文档", "lang": "zh-Hans" }), "a Chinese query, hits in Chinese"),
             ],
             ..CapabilityDesc::new("docs.search", Effects::ReadOnly)
         },
@@ -385,20 +405,31 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 .into(),
             description: "`{entry, module, capability?, refs?}`. `entry` has `id`, `kind`, `summary` and whatever \
                           else it documents: `details`, `params`, `fields`, `returns`, `errors`, `examples`, \
-                          `since`, `deprecated`, `see_also`; an operation also `goal`, `steps` and `refs`. A \
-                          capability alias reaches its capability. NOT_FOUND names the closest ids."
+                          `since`, `deprecated`, `see_also`; an operation also `goal`, `steps` and `refs`. \
+                          `entry` and `refs` are served in the language `lang` resolves to (a BCP 47 tag, English \
+                          by default): each field a translation holds replaces the English one, example code \
+                          stays English, `lang` says which language was served and `stale` marks a translation \
+                          made from English that has changed since. `capability` stays English. A capability \
+                          alias reaches its capability. NOT_FOUND names the closest ids; INVALID for a `lang` that \
+                          is no BCP 47 tag."
                 .into(),
             keywords: strings(&["docs", "help", "describe", "reference", "guide", "manual"]),
             input_schema: json!({
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "Entry id from docs.search" } },
+                "properties": {
+                    "id": { "type": "string", "description": "Entry id from docs.search" },
+                    "lang": { "type": "string", "description": "BCP 47 language tag the entry is served in (`zh-Hans`); English by default" },
+                },
                 "required": ["id"],
             }),
             output_schema: Some(json!({ "type": "object", "properties": {
                 "entry": { "type": "object" }, "module": { "type": "string" },
                 "capability": { "type": "object" }, "refs": { "type": "array" } } })),
             idempotent: true,
-            examples: vec![Example::new(json!({ "id": "op.ecs.edit_entities" }), "how to edit entities")],
+            examples: vec![
+                Example::new(json!({ "id": "op.ecs.edit_entities" }), "how to edit entities"),
+                Example::new(json!({ "id": "op.docs.find", "lang": "zh-Hans" }), "a guide in Chinese"),
+            ],
             ..CapabilityDesc::new("docs.get", Effects::ReadOnly)
         },
         |app, args| crate::docs::get(&mut app.docs, &app.capabilities, args),

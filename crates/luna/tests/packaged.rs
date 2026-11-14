@@ -114,3 +114,46 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
         "an asset from the pack"
     );
 }
+
+#[test]
+fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
+    let op = luna::luna_app::DocEntry {
+        id: "op.packed.only".into(),
+        kind: "operation".into(),
+        summary: "Only the pack holds this.".into(),
+        goal: "Read an operation from the pack.".into(),
+        steps: vec!["Call `docs.get`.".into()],
+        ..Default::default()
+    };
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data,
+    };
+    let pack = write_pack(vec![
+        entry("project", "project.luna", project.into()),
+        entry(
+            "docs",
+            "docs/luna.scene.json",
+            serde_json::to_vec(&[op]).unwrap(),
+        ),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    let got = app
+        .invoke("docs.get", serde_json::json!({ "id": "op.packed.only" }))
+        .unwrap();
+    assert_eq!(got["module"], "luna.scene");
+    assert_eq!(got["entry"]["goal"], "Read an operation from the pack.");
+    let embedded = app.invoke(
+        "docs.get",
+        serde_json::json!({ "id": "op.scene.save_load" }),
+    );
+    assert!(
+        embedded.is_err(),
+        "a packed project's operations are its pack's, as in the browser"
+    );
+    let reference = app.invoke("docs.get", serde_json::json!({ "id": "scene.load" }));
+    assert!(reference.is_ok(), "reference entries come from the modules");
+}
