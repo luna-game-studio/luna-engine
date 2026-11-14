@@ -331,16 +331,24 @@ pub(crate) fn link(
     };
     let linked = entry["linked"].as_u64();
     let linked = linked.and_then(|n| LINKED.lock().unwrap().get(n as usize).copied());
-    let (library, opened) = match (entry["file"].as_str(), linked) {
-        (Some(path), _) => (json!(path), NativeLibrary::open(path.as_ref())),
-        (None, Some(m)) => (json!(module), Ok(NativeLibrary::linked(&m.entries))),
+    let library = match (entry["file"].as_str(), linked) {
+        (Some(path), _) => json!(path),
+        (None, Some(_)) => json!(module),
         (None, None) => return unlinked(entry, "the library is not linked into this build".into()),
     };
+    // Checked before anything is opened: opening a library runs its initialisers.
     if sandboxed {
         let why = "compiled code is trusted native code, and the App sandboxes script modules \
                    (ScriptSettings.trust is 1): the module runs interpreted";
         return unlinked(library, why.into());
     }
+    let opened = match (entry["file"].as_str(), linked) {
+        (Some(path), _) => {
+            crate::testing::OPENED.set(crate::testing::OPENED.get() + 1);
+            NativeLibrary::open(path.as_ref())
+        }
+        (None, m) => Ok(NativeLibrary::linked(&m.expect("a linked library").entries)),
+    };
     let lib = match opened {
         Ok(lib) => lib,
         Err(why) => return unlinked(library, why),

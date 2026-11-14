@@ -10,7 +10,9 @@ use std::sync::OnceLock;
 use common::*;
 use luna_app::{App, ModuleState};
 use luna_script::Library;
-use luna_script::testing::{captures_encoded, compiled_calls, replicas, trampolines};
+use luna_script::testing::{
+    captures_encoded, compiled_calls, libraries_opened, replicas, trampolines,
+};
 use serde_json::{Value, json};
 
 const MODULE: &str = "example.counter_js";
@@ -413,6 +415,18 @@ fn a_sandboxed_app_runs_the_module_interpreted_and_says_why() {
     assert_eq!(listed["form"], "interpreted");
     let why = listed["library_error"].as_str().unwrap_or_default();
     assert!(why.contains("sandboxes"), "{listed}");
+}
+
+#[test]
+fn a_sandboxed_app_never_opens_the_library() {
+    let (manifest, lib) = install("sandbox_open");
+    let before = libraries_opened();
+    let mut app = sandboxed_app();
+    luna_script::add_library(&mut app, MODULE, Library::File(lib.clone()));
+    luna_script::load(&mut app, &manifest).unwrap();
+    assert_eq!(libraries_opened(), before);
+    counter(&manifest, Some(Library::File(lib)));
+    assert_eq!(libraries_opened(), before + 1);
 }
 
 /// A description for another module.

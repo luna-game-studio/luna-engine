@@ -39,6 +39,12 @@ thread_local! {
     pub(crate) static CALLS: Cell<u64> = const { Cell::new(0) };
     pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };
     pub(crate) static TRAMPOLINES: Cell<u64> = const { Cell::new(0) };
+    pub(crate) static OPENED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many module library files this thread opened (each a fresh shadow copy).
+pub fn libraries_opened() -> u64 {
+    OPENED.get()
 }
 
 /// How many calls into module libraries this thread made: system chunks, handlers and checked
