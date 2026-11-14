@@ -394,7 +394,10 @@ impl StrandFrame {
         let (binder, (layout, pipeline), items) = (binder.clone(), self.motion, buffers.items);
         let pass = g
             .add_pass("strand_motion", PassKind::Render)
-            .buffer(view, Access::Uniform(ShaderStages::VERTEX | ShaderStages::FRAGMENT))
+            .buffer(
+                view,
+                Access::Uniform(ShaderStages::VERTEX | ShaderStages::FRAGMENT),
+            )
             .buffer(items, Access::StorageRead(ShaderStages::VERTEX));
         let (draws, per_draw) = (self.draws.clone(), buffers.draws.clone());
         Self::declare_draws(pass, buffers)
@@ -459,7 +462,8 @@ impl StrandFrame {
         map: usize,
     ) -> Result<()> {
         ctx.push(Command::SetRenderPipeline(self.shadow.1[map]));
-        for (i, (d, [positions, segments, _])) in self.draws.iter().zip(&buffers.draws).enumerate() {
+        let per_draw = self.draws.iter().zip(&buffers.draws);
+        for (i, (d, [positions, segments, _])) in per_draw.enumerate() {
             let res: Vec<_> = [view, buffers.items, *positions, *segments]
                 .iter()
                 .map(|&id| BindingResource::whole(ctx.buffer(id)))

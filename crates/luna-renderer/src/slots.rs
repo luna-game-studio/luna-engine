@@ -403,9 +403,9 @@ impl FramePass {
     fn writes(&self, h: BufferHandle) -> bool {
         let idle = matches!(self.work, Work::Groups(g) if g.contains(&0));
         !idle
-            && (self.bindings.iter()).any(|b| {
-                matches!(b, Bound::Res(Res::Buffer(x, _), Access::StorageWrite(_)) if *x == h)
-            })
+            && (self.bindings.iter()).any(
+                |b| matches!(b, Bound::Res(Res::Buffer(x, _), Access::StorageWrite(_)) if *x == h),
+            )
     }
 
     /// Binds buffer `to` wherever the pass binds `from`.

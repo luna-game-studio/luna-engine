@@ -8876,7 +8876,10 @@ fn strand_crossing(backend: Backend, moved: StrandMove) -> Option<(usize, u32)> 
     app.registry
         .query::<(luna_ecs::Entity, &MeshInstance)>()
         .for_each(&mut app.registry, |(e, _)| ball = Some(e));
-    app.registry.get_mut::<Transform>(ball?).unwrap().translation = [100.0, 0.0, 0.0];
+    app.registry
+        .get_mut::<Transform>(ball?)
+        .unwrap()
+        .translation = [100.0, 0.0, 0.0];
     spawn_strand(&mut app, Vec3::ZERO);
     each::<StrandSet>(&mut app, |s| {
         s.width = WIDTH;

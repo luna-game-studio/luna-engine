@@ -5160,7 +5160,10 @@ impl Gpu {
             .scene
             .get_or_insert_with(|| SceneQueries::new(registry));
         let strand_sets = sorted(registry, &mut scene.strand_sets);
-        let kept: Vec<Entity> = strand_sets.iter().filter_map(|(_, s)| s.positions).collect();
+        let kept: Vec<Entity> = strand_sets
+            .iter()
+            .filter_map(|(_, s)| s.positions)
+            .collect();
         let mut slots = self.slots.prepare(&mut self.device, registry, &kept)?;
         self.sync_render_targets(registry, &mut slots)?;
         let settings = registry
