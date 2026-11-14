@@ -221,3 +221,100 @@ fn an_import_nothing_names_becomes_a_stub_after_the_idle_time() {
         "the stub is still the asset"
     );
 }
+
+/// Unloads `asset`, which nothing names: the clock passes the idle time and a sweep runs.
+fn unload(app: &mut App, asset: Entity) {
+    after(app, 11_000);
+    assert_eq!(state(app, asset), Asset::UNLOADED);
+}
+
+fn point(app: &mut App, at: Entity) -> Entity {
+    app.registry.spawn((Pointer { at: Some(at) },))
+}
+
+fn stats(app: &mut App) -> Value {
+    app.invoke("asset.stats", json!({})).unwrap()
+}
+
+#[test]
+fn an_unloaded_asset_keeps_the_blobs_code_wrote_on_it() {
+    let root = project("written", &[("a.txt", "hello")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let note = app.registry.register_blob("game::note");
+    app.registry.set_blob(a, note, b"mine".to_vec());
+
+    unload(&mut app, a);
+    assert_eq!(text(&app, a), None);
+    assert_eq!(blob(&app.registry, a, "game::note"), Some(&b"mine"[..]));
+
+    assert_eq!(load(&mut app, "a.txt"), a, "the same entity");
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"));
+    assert_eq!(blob(&app.registry, a, "game::note"), Some(&b"mine"[..]));
+}
+
+#[test]
+fn an_asset_a_field_names_is_never_unloaded_even_over_the_budget() {
+    // Two MiB with no one-word line: the payload is the text alone.
+    let big = "z ".repeat(1 << 20);
+    let root = project("budget-held", &[("big.txt", &big)]);
+    let mut app = app(&root);
+    let a = load(&mut app, "big.txt");
+    let pointer = point(&mut app, a);
+    settings(&mut app).ram_budget_mb = 1;
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).map(|t| t.len()), Some(2 << 20));
+    let s = stats(&mut app);
+    assert_eq!(s["over_budget"], true);
+    assert_eq!(s["resident_bytes"], 2 << 20);
+
+    app.registry.despawn(pointer);
+    after(&mut app, 1_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED, "warm, it goes for the budget");
+    let s = stats(&mut app);
+    assert_eq!(s["over_budget"], false);
+    assert_eq!((s["unloads_budget"].as_u64(), s["unloads_idle"].as_u64()), (Some(1), Some(0)));
+}
+
+#[test]
+fn fields_of_prefab_and_disabled_entities_hold_assets() {
+    let files = [("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c"), ("d.txt", "d")];
+    let root = project("tagged", &files);
+    let mut app = app(&root);
+    let [a, b, c, d] = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|p| load(&mut app, p));
+    app.registry.spawn((Pointer { at: Some(a) }, luna_ecs::Prefab {}));
+    app.registry.spawn((Pointer { at: Some(b) }, luna_ecs::Disabled {}));
+    let both = (luna_ecs::Prefab {}, luna_ecs::Disabled {});
+    app.registry.spawn((Pointer { at: Some(c) }, both.0, both.1));
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    for held in [a, b, c] {
+        assert_eq!(state(&app, held), Asset::READY);
+    }
+    assert_eq!(state(&app, d), Asset::UNLOADED, "nothing names it");
+}
+
+#[test]
+fn a_preload_holds_its_asset_until_it_is_despawned() {
+    let root = project("preload", &[("a.txt", "a")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let hold = app
+        .registry
+        .spawn((luna_scene::Preload { asset: Some(a) },));
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::READY);
+
+    app.registry.despawn(hold);
+    after(&mut app, 1_000);
+    assert_eq!(state(&app, a), Asset::READY, "warm for the idle time");
+    after(&mut app, 10_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED);
+}

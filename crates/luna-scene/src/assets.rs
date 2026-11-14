@@ -873,6 +873,41 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     let d = db.clone();
     ctx.capability(
         CapabilityDesc {
+            title: "Asset residency statistics".into(),
+            summary: "The residency policy, the imports in use, warm and unloaded with their \
+                      bytes, per payload blob, and the unload and reload counters."
+                .into(),
+            description: "An import nothing uses stays resident (warm) for `idle_ms`, then \
+                          becomes a stub: its entities stay, the blobs its import put on them \
+                          (its payload) go; while the resident imports hold more than \
+                          `ram_budget_mb` MiB, the warm one unused longest goes first. Returns \
+                          the policy (`ram_budget_mb`, `idle_ms`, `sweep_ms`, `reload_mb` of \
+                          `luna-scene::AssetSettings`); `resident` and `resident_bytes`, the \
+                          imports holding their payload, of them `in_use` and `warm` (with \
+                          `warm_bytes`); `unloaded`, the stubs; `over_budget`, whether the last \
+                          sweep left only imports in use above the budget; `by_blob`, the \
+                          resident bytes per payload blob name, which is what each kind of \
+                          asset holds; the counters since the module loaded: `unloads` \
+                          (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes` and \
+                          `warm_hits` (a warm import found in use again); and the last mark's \
+                          `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
+                          not counted. Change the policy with `luna.registry.set` in \
+                          `script.eval`."
+                .into(),
+            keywords: ["asset", "memory", "ram", "budget", "unload", "residency", "资源", "内存"]
+                .map(String::from)
+                .to_vec(),
+            input_schema: json!({ "type": "object", "properties": {} }),
+            idempotent: true,
+            examples: vec![Example::new(json!({}), "what the loaded imports hold")],
+            ..CapabilityDesc::new("asset.stats", Effects::ReadOnly)
+        },
+        move |app, _| Ok(crate::residency::stats(&mut app.registry, &d)),
+    )?;
+
+    let d = db.clone();
+    ctx.capability(
+        CapabilityDesc {
             title: "Get asset".into(),
             summary: "Reads an asset's file: its canonical text, kind, references and referrers."
                 .into(),
