@@ -211,11 +211,12 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   (`saturation`, `contrast`, `gamma`, `gain`, `offset`, and the same five per tonal range), and
   `vignette` / `vignette_shape`, then the fields of the families that came after: grain, chromatic
   aberration and fade, eye adaptation, `antialiasing`, depth of field, ambient occlusion,
-  motion vectors and motion blur, and reflections. Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
-  `REFLECTION_TEMPORAL`, `ALL`), so a holder changes only what it means to change. On the
+  motion vectors and motion blur, reflections, and a grading table (`grading_lut`,
+  `grading_lut_weight`). Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
+  `GRADING_LUT_WEIGHT`, `ALL`), so a holder changes only what it means to change. On the
   `luna.renderer` singleton the block is the project's look and its mask is ignored; on an entity
   with a `PostFxVolume` it is that volume's contribution.
-55 bits taken. The fog is scene data, a `Fog` component, and no
+59 of the mask's 64 bits taken. The fog is scene data, a `Fog` component, and no
   volume blends it ("Sky, atmosphere and fog")  `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
   `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`,
   `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's ("Directional
@@ -233,7 +234,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   the running block by its weight (`blend_weight` × the radius fade); the modes (`tonemap`,
   `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from a weight of
   0.5. `auto_exposure` is an amount, 0 to 1, and lerps: a volume a quarter of the way in takes a
-  quarter of the adapted exposure. The volume list follows the change logs, so a frame reads only the volumes
+  quarter of the adapted exposure. The grading table cannot lerp either, and switches rather than
+  blends: a volume that marks it replaces it wherever it reaches, at any weight, and
+  `grading_lut_weight`, an amount, fades it in with the volume. Two different tables do not
+  cross-fade; going from one to the other is a cut. The volume list follows the change logs, so a frame reads only the volumes
   that changed. The fold itself tests every volume of the Registry against each view's eye (one
   box test a volume a view), then sorts and blends the ones in reach: its cost follows the
   number of volumes times the number of views, not the volumes in reach.
@@ -257,8 +261,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   flare, the eye
   adaptation's exposure, `+ bloom·intensity`, `· 2^exposure` (the artist's), white balance, grading (in linear light, Flax's order and
   its 0.18 middle-grey contrast pivot: the shadow, midtone and highlight ranges, each corrected
-  once and blended by the luma of the image as it arrives), the tone mapping mode, vignette,
-  grain, fade, then the sRGB encode. The CPU prepares what is the same for every pixel: the
+  once and blended by the luma of the image as it arrives), the tone mapping mode, the grading
+  table, vignette, grain, fade, then the sRGB encode. The CPU prepares what is the same for every pixel: the
   white balance arrives as the three numbers the image is multiplied by, and the grade of the
   whole image is multiplied into each tonal range (its offset added), so a gain over the whole
   image scales what a range does and never moves a pixel into another range. A block whose
@@ -266,6 +270,30 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   rather than computing an identity; a vignette of 0 is skipped the same way.
   Debug views keep their diagnostic pixels: no bloom chain, no grading. A frame with every effect
   at its neutral value records the scene passes only, and `sky_prefilter` when the sky changed.
+- **Grading table.** `grading_lut` names a `Texture` that is a strip of slices: N slices of
+  N x N side by side, N² x N texels (16 and 32 are the usual sizes; the size is read from the
+  image, and an image of any other shape is no table). Red runs across a slice, green down it and
+  blue from slice to slice, and the table is indexed by and holds colours encoded for the screen,
+  as an image editor makes one. The tonemap applies it after the tone mapping mode: the colour is
+  encoded, looked up in the two slices of blue around it and mixed between them, mixed in by
+  `grading_lut_weight` and decoded again, so the vignette, grain and fade come after it. A strip
+  needs no 3D texture binding on either variant. Each slice is read bilinearly with four
+  `textureLoad`s clamped inside the slice, so a slice never bleeds into its neighbour: the
+  bindless variant's per-pass texture arrays are unfilterable and its one sampler belongs to the
+  material array, so a hardware tap would need a binding class of its own there. An identity
+  table of 32 slices is off by at most one level in eight bits, which is the table's own
+  rounding. The table is a texture of its own (one level, `Rgba8Unorm`), never a layer of the
+  portable material array, which scales every image into a 1024 x 1024 layer and filters across
+  slices. It lives in the same VRAM cache as the material textures, keyed by its entity and its
+  use, so one image can be both a material's and a table: pinned while a view applies it, then
+  idle and budget eviction like any texture, and freed when its texels change. A view whose weight
+  is 0, that has no table or that draws a debug view applies none and binds a 1 x 1 placeholder,
+  which the shader reads as none.
+  Baking the whole grade (white balance, the tonal ranges, the tone curve) into a table each frame,
+  as Flax does, is not built: measured on the build machine at 1440 x 1440 by repeating the tonemap
+  draw, the tonal-range grading costs about 15 µs a pass over an ungraded one and a table lookup
+  about 8 µs, so baking would save under 10 µs a view a frame and add a bake pass and a table
+  whose input range has to cover the HDR image.
 - **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
   `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
   answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
@@ -453,8 +481,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   records `upscale` for the sharpening alone, each pixel reading its own texel in place of the
   cubic; with `sharpen` at 0 such a frame records no `upscale`. The tonemap sharpens nothing, and
   a debug view is not sharpened.
-- **Not here, and what each waits for.** Colour-grading LUTs wait for a 3D LUT texture path in the
-  renderer. Particles, terrain and water are each a pass plus a data model rather than a variation of
+- **Not here, and what each waits for.** Particles, terrain and water are each a pass plus a data model rather than a variation of
   one that exists. What the families that are here still lack is named in their own sections.
 
 ## Lights

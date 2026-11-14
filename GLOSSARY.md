@@ -368,6 +368,10 @@ _Avoid_: Post-process material, effects list
 An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
+**Grading Table**:
+A colour lookup table an image editor makes, stored as an ordinary `Texture`: N slices of N x N side by side, red across a slice, green down it and blue from slice to slice, indexed by and holding colours encoded for the screen. The tone map looks each tone-mapped colour up in it and mixes the result in by `grading_lut_weight`; a volume replaces the table and blends the weight.
+_Avoid_: 3D LUT (it is a 2D strip), colour cube
+
 **Screen-Space Reflection**:
 What a shiny surface shows of the scene, found by marching its reflected view ray through the depth buffer and sampling the lit image at the crossing. It replaces the surface's Environment Specular by how confident the hit is, which falls to nothing at `reflection_distance` and towards `reflection_roughness`; where it finds nothing the environment stays. Cannot show what is off screen or behind the camera.
 _Avoid_: Mirror (that is the exact case), env map
