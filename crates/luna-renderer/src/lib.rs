@@ -1145,6 +1145,7 @@ impl Renderer {
             "ui_uploaded_bytes": s.ui_uploaded_bytes,
             "ui_draws": s.ui_draws,
             "uploaded_bytes": s.uploaded_bytes,
+            "bind_groups": s.bind_groups,
             "graph_build_us": s.graph_build_us,
             "views": s.views,
             "post_fx_volumes": s.post_fx_volumes,

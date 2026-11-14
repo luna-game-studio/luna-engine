@@ -142,6 +142,7 @@ impl PendingRead {
 pub struct Device {
     backend: Box<dyn Backend>,
     uploaded: u64,
+    bind_groups: u64,
 }
 
 impl Device {
@@ -149,12 +150,25 @@ impl Device {
         Device {
             backend,
             uploaded: 0,
+            bind_groups: 0,
         }
     }
 
     /// Bytes written with `write_buffer` and `write_texture` since the device was made.
     pub fn uploaded_bytes(&self) -> u64 {
         self.uploaded
+    }
+
+    /// Bind groups created with `create_bind_group` since the device was made.
+    pub fn created_bind_groups(&self) -> u64 {
+        self.bind_groups
+    }
+
+    /// [`Backend::create_bind_group`], counted in [`Device::created_bind_groups`].
+    pub fn create_bind_group(&mut self, desc: &BindGroupDesc) -> Result<BindGroupHandle> {
+        let group = self.backend.create_bind_group(desc)?;
+        self.bind_groups += 1;
+        Ok(group)
     }
 
     /// [`Backend::write_buffer`], counted in [`Device::uploaded_bytes`].

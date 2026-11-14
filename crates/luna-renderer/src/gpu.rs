@@ -3867,6 +3867,8 @@ pub(crate) struct FrameStats {
     pub ui_draws: u32,
     /// Bytes the frame wrote to GPU buffers and textures.
     pub uploaded_bytes: u64,
+    /// Bind groups the frame created.
+    pub bind_groups: u64,
     /// Microseconds spent building and compiling the frame's render graph.
     pub graph_build_us: f32,
     /// Views rendered: the main one, one per camera with a target texture, and a probe face.
@@ -5546,6 +5548,7 @@ impl Gpu {
             self.ensure_surface(window, (width, height))?;
         }
         let uploaded_before = self.device.uploaded_bytes();
+        let bind_groups_before = self.device.created_bind_groups();
         self.sync_assets(registry)?;
         // A strand set's positions are kept for a frame, for the strands' own motion.
         let scene = self
@@ -6340,6 +6343,7 @@ impl Gpu {
             ui_uploaded_bytes: ui_stats.uploaded_bytes,
             ui_draws: ui_stats.draws,
             uploaded_bytes: self.device.uploaded_bytes() - uploaded_before,
+            bind_groups: self.device.created_bind_groups() - bind_groups_before,
             graph_build_us,
             views: self.last_views.len() as u32,
             post_fx_volumes: blended,
