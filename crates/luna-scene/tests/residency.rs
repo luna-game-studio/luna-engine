@@ -753,7 +753,10 @@ fn a_development_reload_after_a_source_changed_imports_it_again() {
 
     assert_eq!(load(&mut app, "a.txt"), a);
     assert_eq!(text(&app, a).as_deref(), Some("world"));
-    assert_eq!(part(&app, a, "world"), app.registry.children(a).next().unwrap());
+    assert_eq!(
+        part(&app, a, "world"),
+        app.registry.children(a).next().unwrap()
+    );
     assert_eq!(runs(&app), 2, "imported again");
 }
 

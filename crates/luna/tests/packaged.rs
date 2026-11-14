@@ -74,8 +74,18 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
     };
     let pack = write_pack(vec![
         entry(0, "project", "project.luna", project.into()),
-        entry(id("4nqfxpn5nv"), "scene", "scene.luna", scene("marker", None)),
-        entry(id("7n6g68cgg2"), "import", "big.png", scene("big", Some(&texels))),
+        entry(
+            id("4nqfxpn5nv"),
+            "scene",
+            "scene.luna",
+            scene("marker", None),
+        ),
+        entry(
+            id("7n6g68cgg2"),
+            "import",
+            "big.png",
+            scene("big", Some(&texels)),
+        ),
     ]);
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packaged.lpk");
     std::fs::write(&file, &pack).unwrap();

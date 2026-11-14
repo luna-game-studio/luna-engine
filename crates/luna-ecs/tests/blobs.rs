@@ -148,5 +148,9 @@ fn taking_a_blob_hands_back_its_allocation_and_logs_a_removal() {
     assert_eq!(read(&registry, &mut cursor), vec![]);
 
     registry.set_blob(e, text, taken);
-    assert_eq!(registry.blob(e, text).unwrap().as_ptr(), held, "set back as it is");
+    assert_eq!(
+        registry.blob(e, text).unwrap().as_ptr(),
+        held,
+        "set back as it is"
+    );
 }

@@ -536,7 +536,10 @@ pub(crate) fn reload(
         let d = lock(db);
         let w = d.watched.get(&id);
         let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
-        (d.root.clone(), w.and_then(|w| w.cached.clone()).filter(|_| same))
+        (
+            d.root.clone(),
+            w.and_then(|w| w.cached.clone()).filter(|_| same),
+        )
     };
     let cached = held.and_then(|(key, sections)| Some((cache::read(&root, id, key)?, sections)));
     let Some((output, sections)) = cached else {

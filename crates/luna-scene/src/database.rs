@@ -169,7 +169,11 @@ impl Database {
     /// The newest mount holding asset `id`: a clone of its handle, so the entry is read where
     /// the pack holds it, after the lock is released.
     pub(crate) fn mounted(&self, id: u64) -> Option<Pack> {
-        self.mounts.iter().rev().find(|p| p.get(id).is_some()).cloned()
+        self.mounts
+            .iter()
+            .rev()
+            .find(|p| p.get(id).is_some())
+            .cloned()
     }
 
     /// The newest mounted entry at `path`: its id (0 for a raw or text file) and bytes (an

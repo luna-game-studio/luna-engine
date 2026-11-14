@@ -92,7 +92,10 @@ fn a_mapped_pack_reads_the_same_entries_as_one_in_memory() {
     };
     assert_eq!(all(&mapped), all(&read));
     assert_eq!(mapped.get(3).unwrap().data, b"pixels");
-    assert_eq!(mapped.get_path("project.luna").unwrap().data, b"[project]\n");
+    assert_eq!(
+        mapped.get_path("project.luna").unwrap().data,
+        b"[project]\n"
+    );
 
     let bad = dir.join("mapped-bad.lpk");
     std::fs::write(&bad, b"LUNAPACK and nothing a pack holds").unwrap();
