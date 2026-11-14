@@ -6,6 +6,7 @@
 #![cfg(all(feature = "vulkan", not(target_arch = "wasm32")))]
 
 use std::cell::RefCell;
+use std::sync::{Mutex, MutexGuard};
 
 use luna_rhi::*;
 
@@ -39,7 +40,15 @@ fn on_gpu(check: impl FnOnce(&mut Device)) {
     on(Device::vulkan, check);
 }
 
+/// Held while a test has a device open: one device at a time per process (devices opened on
+/// parallel threads can leave every test thread parked inside the driver).
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static GPU: Mutex<()> = Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn on(device: fn() -> Result<Device>, check: impl FnOnce(&mut Device)) {
+    let _gpu = one_at_a_time();
     let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn));
     match device() {
         Ok(mut device) => {
@@ -242,6 +251,7 @@ fn capabilities_report_raw_vulkan_features() {
 
 #[test]
 fn a_device_opened_without_the_validation_layer_is_an_error_where_it_is_required() {
+    let _gpu = one_at_a_time();
     if matches!(Device::vulkan(), Err(RhiError::NoAdapter)) {
         println!("skipping: no Vulkan 1.3 device");
         return;

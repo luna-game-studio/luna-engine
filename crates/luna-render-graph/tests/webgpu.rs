@@ -7,6 +7,13 @@ use luna_rhi::*;
 const SIZE: u32 = 64;
 const ROW: u32 = SIZE * 4;
 
+/// Held while a test has a device open: one device at a time per process (wgpu devices opened on
+/// parallel threads crash inside the Vulkan loader).
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn storage(binding: u32, visibility: ShaderStages, read_only: bool) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
         binding,
@@ -37,6 +44,7 @@ fn bind(
 
 #[test]
 fn compute_generated_indirect_draw_is_rendered_and_read_back() {
+    let _gpu = one_at_a_time();
     let mut device = match pollster::block_on(Device::webgpu()) {
         Ok(device) => device,
         Err(RhiError::NoAdapter) => return println!("skipping: no GPU adapter"),
@@ -212,6 +220,7 @@ fn compute_generated_indirect_draw_is_rendered_and_read_back() {
 
 #[test]
 fn a_pass_that_loads_its_attachment_and_draws_into_a_rectangle_keeps_the_other_texels() {
+    let _gpu = one_at_a_time();
     let mut device = match pollster::block_on(Device::webgpu()) {
         Ok(device) => device,
         Err(RhiError::NoAdapter) => return println!("skipping: no GPU adapter"),
