@@ -374,12 +374,13 @@ since = "2.4"
 
 [entry spawn_entity kind=host_function]
 summary = "Deferred spawn like `spawn` that gives the entity the spawn will have now."
-details = "Deferred spawn like `spawn`: `data` holds the components' bytes back to back in `ids` order. The entity is reserved at once and written to `out_entity`, as a script's `commands.spawn` returns it; the components arrive when the call's commands apply."
+details = "Deferred spawn like `spawn`: `data` holds `data_len` bytes, the components' bytes back to back in `ids` order; a length other than the sum of their sizes is `INVALID` and spawns nothing. The entity is reserved at once and written to `out_entity`, as a script's `commands.spawn` returns it; the components arrive when the call's commands apply."
 params = [
     {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
     {name = ids, type = "const uint32_t*", summary = "Component ids."},
-    {name = data, type = "const uint8_t*", summary = "The bytes."},
-    {name = count, type = uint32_t, summary = "How many items the arrays hold."},
+    {name = count, type = uint32_t, summary = "How many ids `ids` holds."},
+    {name = data, type = "const uint8_t*", summary = "The components' bytes."},
+    {name = data_len, type = uint32_t, summary = "How many bytes `data` holds."},
     {name = out_entity, type = "uint64_t*", summary = "Receives the reserved entity."},
 ]
 returns = "int32_t"

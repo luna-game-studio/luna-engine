@@ -552,8 +552,9 @@ impl Host {
         check(host!(spawn_entity(
             self.0,
             ids.as_ptr(),
-            data.as_ptr(),
             ids.len() as u32,
+            data.as_ptr(),
+            data.len() as u32,
             &mut e
         )))?;
         Ok(e)

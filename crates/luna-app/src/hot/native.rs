@@ -596,12 +596,14 @@ fn out<T>(r: Result<T, i32>, out: *mut T) -> i32 {
     }
 }
 
-/// The components' sizes in `ids` order, and the data they take from `data`.
+/// The components' ids and the data they take from `data`: their sizes back to back, which
+/// must be `data_len` bytes when the module says how many it passes (`INVALID` otherwise).
 fn spawn_data<'d>(
     s: &mut dyn HostScope,
     ids: *const u32,
     data: *const u8,
     count: u32,
+    data_len: Option<u32>,
 ) -> Result<(&'d [u32], &'d [u8]), i32> {
     // SAFETY: `ids` points to `count` ids the module owns.
     let ids: &[u32] = if count == 0 {
@@ -612,6 +614,9 @@ fn spawn_data<'d>(
     let mut total = 0;
     for &id in ids {
         total += s.component_size(id)?;
+    }
+    if data_len.is_some_and(|n| n as usize != total) {
+        return Err(status::INVALID);
     }
     // SAFETY: `data` holds the components' bytes back to back.
     Ok((ids, unsafe { bytes(data, total as u32) }))
@@ -638,7 +643,7 @@ unsafe extern "C" fn host_register_capability(ctx: u64, p: *const u8, len: u32, 
 }
 
 unsafe extern "C" fn host_spawn(run: u64, ids: *const u32, data: *const u8, count: u32) -> i32 {
-    with(run, |s| match spawn_data(s, ids, data, count) {
+    with(run, |s| match spawn_data(s, ids, data, count, None) {
         Ok((ids, data)) => s.spawn(ids, data),
         Err(e) => e,
     })
@@ -647,13 +652,16 @@ unsafe extern "C" fn host_spawn(run: u64, ids: *const u32, data: *const u8, coun
 unsafe extern "C" fn host_spawn_entity(
     run: u64,
     ids: *const u32,
-    data: *const u8,
     count: u32,
+    data: *const u8,
+    data_len: u32,
     o: *mut u64,
 ) -> i32 {
-    with(run, |s| match spawn_data(s, ids, data, count) {
-        Ok((ids, data)) => out(s.spawn_entity(ids, data), o),
-        Err(e) => e,
+    with(run, |s| {
+        match spawn_data(s, ids, data, count, Some(data_len)) {
+            Ok((ids, data)) => out(s.spawn_entity(ids, data), o),
+            Err(e) => e,
+        }
     })
 }
 

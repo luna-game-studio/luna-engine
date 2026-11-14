@@ -4615,11 +4615,15 @@
           "type": "const uint32_t*"
         },
         {
+          "name": "count",
+          "type": "uint32_t"
+        },
+        {
           "name": "data",
           "type": "const uint8_t*"
         },
         {
-          "name": "count",
+          "name": "data_len",
           "type": "uint32_t"
         },
         {
@@ -4628,7 +4632,7 @@
         }
       ],
       "result": "int32_t",
-      "doc": "Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it."
+      "doc": "Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it. `data` holds `data_len` bytes, the components' bytes back to back in `ids` order; a length other than the components' sizes is `INVALID`."
     },
     {
       "name": "chunk_time",

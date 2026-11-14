@@ -73,8 +73,8 @@ pub struct LunaHostV2 {
     pub use_api: unsafe extern "C" fn(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32,
     /// Thread class `chunk`. Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry.
     pub api_call: unsafe extern "C" fn(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32,
-    /// Thread class `chunk`. Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it.
-    pub spawn_entity: unsafe extern "C" fn(run: u64, ids: *const u32, data: *const u8, count: u32, out_entity: *mut u64) -> i32,
+    /// Thread class `chunk`. Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it. `data` holds `data_len` bytes, the components' bytes back to back in `ids` order; a length other than the components' sizes is `INVALID`.
+    pub spawn_entity: unsafe extern "C" fn(run: u64, ids: *const u32, count: u32, data: *const u8, data_len: u32, out_entity: *mut u64) -> i32,
     /// Thread class `chunk`. Inside `run_chunk`: the clock the chunk's system runs on, `FixedTime`'s `dt` and `step` in the `fixed` stage, else `Time`'s `delta` and frame count. `WRONG_PHASE` outside a chunk.
     pub chunk_time: unsafe extern "C" fn(run: u64, out_dt: *mut f64, out_step: *mut u64) -> i32,
     /// Thread class `chunk`. The capture record of the compiled callback this call runs: its captured values encoded by type when the callback was registered, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script callback.

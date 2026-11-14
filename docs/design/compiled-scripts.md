@@ -375,7 +375,7 @@ Appended, `since: 6`:
 
 | Host function | Valid during | Purpose |
 |---|---|---|
-| `spawn_entity(run, ids, data, count, out_entity: *mut u64)` | run_chunk / invoke | deferred spawn that returns the reserved entity, as `commands.spawn` does |
+| `spawn_entity(run, ids, count, data, data_len, out_entity: *mut u64)` | run_chunk / invoke | deferred spawn that returns the reserved entity, as `commands.spawn` does; `data_len` other than the components' sizes is `INVALID` |
 | `chunk_time(run, out_dt: *mut f64, out_step: *mut u64)` | run_chunk | `chunk.dt` and `chunk.step`: `FixedTime` in the fixed stage, else `Time` and the frame count |
 | `closure(run, out_ptr: *mut *const u8, out_len: *mut u32)` | run_chunk / invoke | the capture record of the callback this call runs |
 | `cells(run, out_ptr: *mut *mut u8)` | run_chunk / invoke | the module's cell block |
