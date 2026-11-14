@@ -126,7 +126,7 @@ Asset entities are reached by plain `Entity` fields, which are POD and carry no 
 
 ## 9. Measurements
 
-This host: Intel Core i5-14490F (16 threads; its Intel Arc B580 is not used, the renderer is the null backend), release build, page cache warm, medians of 7 loads in each of three runs. A throwaway test in `crates/luna-demo/tests/` (not kept) started the demo project from a copy, added a 2048 × 2048 PNG (12,271,854 bytes, synthetic) and the demo's 196,608-triangle cube sphere as an LVGM file (5,604,536 bytes), and loaded each one repeatedly in a fresh App, despawning it between loads.
+This host: Intel Core i5-14490F (16 threads; its Intel Arc B580 is not used, the renderer is the null backend), release build, page cache warm, medians of 7 loads in each of three runs. A throwaway test in `examples/demo/tests/` (not kept) started the demo project from a copy, added a 2048 × 2048 PNG (12,271,854 bytes, synthetic) and the demo's 196,608-triangle cube sphere as an LVGM file (5,604,536 bytes), and loaded each one repeatedly in a fresh App, despawning it between loads.
 
 **RAM held by the demo's assets** (native start, before any frame draws more):
 

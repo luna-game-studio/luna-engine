@@ -1,4 +1,4 @@
-// The example counter script module in the sketch (today: crates/luna-demo/assets/modules/counter).
+// The example counter script module in the sketch (today: examples/demo/assets/modules/counter).
 import { module, entity, u32, Status } from "luna";
 import type { Entity } from "luna";
 

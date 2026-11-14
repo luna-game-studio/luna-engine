@@ -1,8 +1,8 @@
 //! `abi.json` may only grow from `abi.lock.json`, the last released description: existing
 //! entries may gain `deprecated` and nothing else, new entries carry a new `since`, host
 //! functions are appended at the end of the table, and the status table only gains codes. Each
-//! API table description (`crates/<crate>/api/<name>.luna`, and a script module's
-//! `api/<name>.luna` under `crates/<crate>/examples/` or `scripts/`) grows from its
+//! API table description (`<crate>/api/<name>.luna` for a crate under `crates/` or `examples/`,
+//! and a script module's `api/<name>.luna` under `<crate>/examples/` or `scripts/`) grows from its
 //! `<name>.lock.luna` by the same rules, compared in their JSON form; all its entries are
 //! appended, since an entry's index is its id.
 
@@ -198,13 +198,14 @@ fn api_dirs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Every `<name>.luna` next to its `<name>.lock.luna` in `crates/*/api/` and, for script
-/// modules, in the `api/` directories under `crates/*/examples/` and `crates/*/scripts/`, as
-/// `(lock, current)` texts.
+/// Every `<name>.luna` next to its `<name>.lock.luna` in `<crate>/api/` and, for script
+/// modules, in the `api/` directories under `<crate>/examples/` and `<crate>/scripts/`, for every
+/// crate under `crates/` and `examples/`, as `(lock, current)` texts.
 fn api_files() -> Vec<(String, String)> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let crates = ["crates", "examples"].map(|d| std::fs::read_dir(root.join(d)).unwrap());
     let mut dirs = Vec::new();
-    for dir in std::fs::read_dir(&crates).unwrap() {
+    for dir in crates.into_iter().flatten() {
         let dir = dir.unwrap().path();
         dirs.push(dir.join("api"));
         api_dirs(&dir.join("examples"), &mut dirs);

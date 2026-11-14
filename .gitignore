@@ -1,7 +1,7 @@
 /.pi
 /target
 /.claude/
-/crates/luna-demo/web/pkg
+/examples/demo/web/pkg
 __pycache__/
-/crates/luna-demo/web/docs
+/examples/demo/web/docs
 .luna-cache/

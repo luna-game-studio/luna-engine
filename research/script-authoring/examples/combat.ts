@@ -1,4 +1,4 @@
-// `game.combat` in the sketch (today: crates/luna-example-gameplay/scripts/combat): the Rust
+// `game.combat` in the sketch (today: examples/gameplay/scripts/combat): the Rust
 // module's contract under the Rust names and its two fixed-step systems, as observers of the
 // channels they react to. The runtime keeps each observer's cursor and hands it the records
 // sent since its last run, so neither the `FixedTime` query nor the step filter is needed.

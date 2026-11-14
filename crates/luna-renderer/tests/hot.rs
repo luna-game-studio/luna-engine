@@ -36,11 +36,11 @@ fn build_and_install() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     let dst = dir.join(format!("gpu_counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
-    let manifest = workspace.join("crates/luna-example-hot-gpu/gpu_counter.luna");
+    let manifest = workspace.join("examples/hot-gpu/gpu_counter.luna");
     std::fs::copy(manifest, dst.with_extension("luna")).unwrap();
     let docs = dir.join("docs");
     std::fs::create_dir_all(&docs).unwrap();
-    for f in std::fs::read_dir(workspace.join("crates/luna-example-hot-gpu/docs")).unwrap() {
+    for f in std::fs::read_dir(workspace.join("examples/hot-gpu/docs")).unwrap() {
         let f = f.unwrap().path();
         std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
     }

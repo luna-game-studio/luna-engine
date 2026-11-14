@@ -61,7 +61,7 @@ fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
 fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
     let checker = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../luna-demo/assets/checker.png"
+        "/../../examples/demo/assets/checker.png"
     ));
     let root = project(
         "pack",

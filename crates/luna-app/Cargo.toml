@@ -18,4 +18,4 @@ libloading = "0.9"
 rayon.workspace = true
 
 [dev-dependencies]
-luna-example-hot-counter = { path = "../luna-example-hot-counter", features = ["linked"] }
+luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }

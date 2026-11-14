@@ -33,14 +33,14 @@ fn install(test: &str) -> PathBuf {
     let dst = dir.join(format!("badge.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &dst).unwrap();
     std::fs::copy(
-        workspace().join("crates/luna-example-hot-ui/badge.luna"),
+        workspace().join("examples/hot-ui/badge.luna"),
         dir.join("badge.luna"),
     )
     .unwrap();
     let workspace = workspace();
     let docs = dir.join("docs");
     std::fs::create_dir_all(&docs).unwrap();
-    for f in std::fs::read_dir(workspace.join("crates/luna-example-hot-ui/docs")).unwrap() {
+    for f in std::fs::read_dir(workspace.join("examples/hot-ui/docs")).unwrap() {
         let f = f.unwrap().path();
         std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
     }

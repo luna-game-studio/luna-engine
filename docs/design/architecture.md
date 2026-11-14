@@ -31,7 +31,7 @@ Engine features, gameplay and extensions are not tiers: they are modules under t
 
 ## Crates
 
-All crates live under `crates/`. `tools/jolt-reference` (C++ probes that print the Jolt values luna-physics and luna-physics-hair pin in tests) is not a crate. 
+The engine's crates live under `crates/`; the demo game and the example modules (`luna-demo` and the `luna-example-*` crates) live under `examples/`, one folder each. `tools/jolt-reference` (C++ probes that print the Jolt values luna-physics and luna-physics-hair pin in tests) is not a crate. 
 | Crate | Kind | Role | Depends on | wasm32 |
 |---|---|---|---|---|
 | `luna-ecs` | core | Registry, entities, component registry, archetype tables, queries, row-range parallel-for, commands, change ticks and logs, blobs, event channels, symbols, singleton entities, the hierarchy with linked despawn, sequential schedule with `SystemDesc` and the fixed-step group, snapshots | rayon | yes (serial) |

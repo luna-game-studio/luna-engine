@@ -1,0 +1,16 @@
+[package]
+name = "luna-example-hot-raycast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "An example hot module whose parallel system casts a ray per row through luna.physics.query.v1"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Leaves the entry points unexported, for linking the module into a native binary with others.
+linked = []
+
+[dependencies]
+luna-abi = { path = "../../crates/luna-abi" }

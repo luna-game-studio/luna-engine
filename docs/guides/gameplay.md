@@ -2,7 +2,7 @@
 
 How a gameplay programmer writes a feature in luna. Gameplay is modules, like every other part of the engine ([module-authoring.md](module-authoring.md)); this guide shows the gameplay side of the contract with one feature written five ways: a Rust module, a native hot module, C, a TypeScript script module, and an agent through MCP. The rules behind it are in [design/paradigm.md](../design/paradigm.md) §8, §9, §12 and §13.
 
-The feature is built and tested: the Rust module is `crates/luna-example-gameplay`, the hot module `crates/luna-example-hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, the script module `crates/luna-example-gameplay/scripts/combat/`, and `crates/luna-example-gameplay/tests/behaviour.rs` runs one behaviour test against all five (§11). Every code block below is an excerpt of those files, and a test fails when it no longer is.
+The feature is built and tested: the Rust module is `examples/gameplay`, the hot module `examples/hot-gameplay`, the C program `crates/luna-capi/tests/c/gameplay.c`, the script module `examples/gameplay/scripts/combat/`, and `examples/gameplay/tests/behaviour.rs` runs one behaviour test against all five (§11). Every code block below is an excerpt of those files, and a test fails when it no longer is.
 
 ## 1. The feature
 
@@ -71,12 +71,12 @@ impl Module for CombatModule {
             .requires("luna.logic", "^0.1")
             .contract_components(&[Health::NAME, DamageZone::NAME, Inside::NAME])
             .contract_channels(&[HitEvent::NAME])
-            .docs_dir("crates/luna-example-gameplay/docs")
+            .docs_dir("examples/gameplay/docs")
     }
 
     fn docs(&self) -> Vec<DocFile> {
         vec![(
-            "crates/luna-example-gameplay/docs/combat.luna",
+            "examples/gameplay/docs/combat.luna",
             include_str!("../docs/combat.luna"),
         )]
     }

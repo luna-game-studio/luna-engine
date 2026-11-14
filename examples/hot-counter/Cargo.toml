@@ -1,0 +1,25 @@
+[package]
+name = "luna-example-hot-counter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Increments counters by 2 instead of 1, to check that a reload runs new code.
+v2 = []
+# Stores the counter as u64, a different component layout.
+wide = []
+# Leaves `counter::Gain` out of the mirror system's declared reads, so reading it is refused.
+undeclared = []
+# Takes each increment from the `counter.step.v1` API inside the increment system's chunks.
+step_api = []
+# Exports only `luna_module_abi`, reporting ABI 1, so the host refuses the library.
+old_abi = []
+# Leaves the entry points unexported, for linking the module into a native binary with others.
+linked = []
+
+[dependencies]
+luna-abi = { path = "../../crates/luna-abi" }

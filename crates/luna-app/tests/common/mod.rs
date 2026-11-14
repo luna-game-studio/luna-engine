@@ -46,7 +46,7 @@ pub fn install(test: &str, features: &str) -> PathBuf {
     let dst = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(build(features), &dst).unwrap();
     manifest(&dst, "");
-    let docs = workspace().join("crates/luna-example-hot-counter/docs");
+    let docs = workspace().join("examples/hot-counter/docs");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     for f in std::fs::read_dir(docs).unwrap() {
         let f = f.unwrap().path();
@@ -57,7 +57,7 @@ pub fn install(test: &str, features: &str) -> PathBuf {
 
 /// The counter module's manifest with the tables in `extra` appended.
 pub fn manifest_text(extra: &str) -> String {
-    let base = workspace().join("crates/luna-example-hot-counter/counter.luna");
+    let base = workspace().join("examples/hot-counter/counter.luna");
     std::fs::read_to_string(base).unwrap() + extra
 }
 

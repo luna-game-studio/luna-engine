@@ -148,10 +148,10 @@ fn passes(make: fn() -> App, manifest: &str, stem: &str, rewrite: &str, tests: &
 fn the_rewritten_counter_passes_todays_counter_tests() {
     passes(
         host,
-        include_str!("../../../crates/luna-demo/assets/modules/counter/counter.luna"),
+        include_str!("../../../examples/demo/assets/modules/counter/counter.luna"),
         "counter",
         include_str!("../examples/counter.ts"),
-        include_str!("../../../crates/luna-demo/assets/modules/counter/counter.test.ts"),
+        include_str!("../../../examples/demo/assets/modules/counter/counter.test.ts"),
     );
 }
 
