@@ -742,7 +742,7 @@ None of these reaches the web module except the ICU crates of `luna-i18n` (§14)
 4. **C and hot modules' text**: a host function returning a string into a caller's buffer (`luna_i18n_text`), or an API table entry writing to a blob. Neither has a caller yet.
 5. **`skera`'s speed** on the demo's font is unmeasured (§14); L5 measures it and sets its gate.
 6. **A disabled module's tables** stay until it is enabled again (§5.3); a disable hook in `luna-app` would drop them, if one is wanted for anything else.
-7. **The demo's source font**: all of GB 2312 (979 KB as WOFF2 in git, more than the demo's other assets, 268 KB) covers any Chinese the demo is likely to add; the level-1 cut (546 KB) lacks `渲`, used by the demo today. L7 commits one of the two.
+7. **The demo's source font**: all of GB 2312 (979 KB as WOFF2 in git, more than the demo's other assets, 268 KB) covers any Chinese the demo is likely to add; the level-1 cut (546 KB) lacks `渲`, used by the demo today. Decided by the lead: L7 commits the GB 2312 cut (979 KB); the cooker cuts every package's copy to its tables anyway, so the repository's size is the only cost, and the demo's Chinese can grow without a font change.
 
 ## 20. Slices
 
