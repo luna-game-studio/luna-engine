@@ -380,6 +380,44 @@ fn a_tone_mapping_mode_switches_at_half_weight() {
 }
 
 #[test]
+fn a_volume_switches_the_grading_table_and_blends_its_weight() {
+    // The table cannot blend: a volume that reaches the view at all replaces it, and the weight,
+    // an amount, fades it in with the volume.
+    let mut registry = Registry::new();
+    let table = registry.spawn_empty();
+    let mut settings = PostFxSettings::overriding(&[
+        PostFxSettings::GRADING_LUT,
+        PostFxSettings::GRADING_LUT_WEIGHT,
+    ]);
+    settings.grading_lut = Some(table);
+    settings.grading_lut_weight = 1.0;
+    assert_eq!(PostFxSettings::NEUTRAL.grading_lut, None, "no table by default");
+    assert_eq!(PostFxSettings::NEUTRAL.grading_lut_weight, 0.0);
+    for weight in [0.25, 0.75] {
+        let mut registry = Registry::new();
+        volume(
+            &mut registry,
+            [0.0; 3],
+            1.0,
+            box_volume(1.0, 0, 0.0, weight, true),
+            settings,
+        );
+        let resolved = post_fx_at(&mut registry, [0.0; 3]).0;
+        assert_eq!(resolved.grading_lut, Some(table), "at weight {weight}");
+        assert_eq!(resolved.grading_lut_weight, weight, "at weight {weight}");
+    }
+    // A volume out of reach leaves the defaults' table where it was.
+    volume(
+        &mut registry,
+        [100.0, 0.0, 0.0],
+        1.0,
+        box_volume(1.0, 0, 0.0, 1.0, true),
+        settings,
+    );
+    assert_eq!(post_fx_at(&mut registry, [0.0; 3]).0.grading_lut, None);
+}
+
+#[test]
 fn eye_adaptation_fades_in_with_a_volumes_weight() {
     // How much of the adapted exposure a view takes is an amount: a volume a quarter of the way
     // in brings a quarter of it, instead of nothing below half weight and all of it from there.

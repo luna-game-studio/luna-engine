@@ -10,7 +10,8 @@
 //! volume is collected only while the eye is inside its box or within
 //! [`PostFxVolume::blend_radius`] of it, fading in with the distance; [`PostFxSettings`] fields
 //! that are not numbers (the tone mapping mode) take the volume's value from a weight of one
-//! half on.
+//! half on, except the grading table, which a volume that reaches the view replaces at any
+//! weight while its weight fades it in.
 
 use glam::{Affine3A, Vec3};
 use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
@@ -32,7 +33,15 @@ component! {
     /// (`grain_size`, `chromatic_aberration`, `dof_blur`, `motion_blur_max`) are shares of the
     /// frame's height. Depth of field is sharp over the `dof_region` meters centred on
     /// `dof_focus` and blurs over `dof_near` meters before that and `dof_far` meters after it.
-    /// `motion_blur` is a shutter time in seconds (0 off).
+    /// `motion_blur` is a shutter time in seconds (0 off). `grading_lut` names a [`Texture`] holding a
+    /// colour-grading table: N slices of N x N texels side by side (N² wide, N high, 16 and 32 the
+    /// usual sizes), red across a slice, green down it and blue from slice to slice, indexed by
+    /// and holding colours encoded for the screen, as an image editor makes one; an image of
+    /// another shape counts as none. It applies after the tone curve, mixed in by
+    /// `grading_lut_weight` (0 to 1, 0 off). The table cannot blend: a volume that overrides it
+    /// replaces it wherever the volume reaches, and its weight fades it in.
+    ///
+    /// [`Texture`]: crate::Texture
     pub struct PostFxSettings {
         pub overrides: u64,
         pub bloom_intensity: f32,
@@ -92,6 +101,8 @@ component! {
         pub reflection_distance: f32,
         pub reflection_roughness: f32,
         pub reflection_temporal: f32,
+        pub grading_lut: Option<Entity>,
+        pub grading_lut_weight: f32,
     }
 }
 
@@ -154,10 +165,12 @@ impl PostFxSettings {
     pub const REFLECTION_DISTANCE: u64 = 1 << 54;
     pub const REFLECTION_ROUGHNESS: u64 = 1 << 55;
     pub const REFLECTION_TEMPORAL: u64 = 1 << 56;
+    pub const GRADING_LUT: u64 = 1 << 57;
+    pub const GRADING_LUT_WEIGHT: u64 = 1 << 58;
     /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 57;
+    pub const FIELD_COUNT: u32 = 59;
     /// Every field marked.
-    pub const ALL: u64 = (1 << 57) - 1;
+    pub const ALL: u64 = (1 << 59) - 1;
 
     /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
     /// vignette, and the effect parameters at the values the effects use once they are on.
@@ -222,6 +235,8 @@ impl PostFxSettings {
         reflection_distance: 8.0,
         reflection_roughness: 0.3,
         reflection_temporal: 0.0,
+        grading_lut: None,
+        grading_lut_weight: 0.0,
     };
 
     /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
@@ -296,6 +311,8 @@ impl PostFxSettings {
             "reflection_distance": self.reflection_distance,
             "reflection_roughness": self.reflection_roughness,
             "reflection_temporal": self.reflection_temporal,
+            "grading_lut": self.grading_lut.map(Entity::to_bits),
+            "grading_lut_weight": self.grading_lut_weight,
         })
     }
 }
@@ -498,8 +515,8 @@ impl PostFxVolumes {
 }
 
 impl PostFxSettings {
-    /// Folds `other` into this block: the fields `other` marks, by `weight`, and its tone mapping
-    /// mode once the weight reaches one half.
+    /// Folds `other` into this block: the fields `other` marks, by `weight`, its tone mapping
+    /// mode once the weight reaches one half, and its grading table at any weight.
     fn blend(&mut self, other: &PostFxSettings, weight: f32) {
         macro_rules! lerp {
             ($($field:ident => $bit:ident),* $(,)?) => {
@@ -569,7 +586,13 @@ impl PostFxSettings {
             reflection_distance => REFLECTION_DISTANCE,
             reflection_roughness => REFLECTION_ROUGHNESS,
             reflection_temporal => REFLECTION_TEMPORAL,
+            grading_lut_weight => GRADING_LUT_WEIGHT,
         );
+        // A table cannot lerp: the volume's replaces it wherever the volume reaches, and its
+        // weight, which does lerp, fades it in.
+        if other.overrides & Self::GRADING_LUT != 0 {
+            self.grading_lut = other.grading_lut;
+        }
         // Modes cannot lerp: the volume's wins from a weight of one half.
         if weight >= 0.5 {
             if other.overrides & Self::TONEMAP != 0 {
