@@ -494,6 +494,52 @@ fn transient_pool_reuses_identical_resources_across_frames_and_frees_stale_ones(
     assert!(device.destroy(resized.1).is_err());
 }
 
+/// One frame that imports `texture` and, when `view`, asks for a view of it; returns the view.
+fn imported_view_frame(
+    device: &mut Device,
+    pool: &mut TransientPool,
+    texture: TextureHandle,
+    view: bool,
+) -> Option<TextureViewHandle> {
+    let fs = ResourceState::ShaderRead(ShaderStages::FRAGMENT);
+    let mut graph = RenderGraph::new();
+    let tex = graph.import_texture("tex", texture, target(8), fs, fs);
+    let got = RefCell::new(None);
+    graph
+        .add_pass("read", PassKind::Compute)
+        .texture(tex, Access::Sampled(CS))
+        .side_effect()
+        .record(|ctx| {
+            if view {
+                let v = ctx.texture_view(tex, ViewDimension::D2, TextureRange::ALL)?;
+                *got.borrow_mut() = Some(v);
+            }
+            Ok(())
+        });
+    graph.compile().unwrap().execute(device, pool).unwrap();
+    got.into_inner()
+}
+
+#[test]
+fn a_view_of_an_imported_texture_is_kept_while_frames_keep_asking_for_it() {
+    let mut device = Device::null();
+    let mut pool = TransientPool::default();
+    let texture = device.create_texture(&target(8)).unwrap();
+
+    let first = imported_view_frame(&mut device, &mut pool, texture, true);
+    assert_eq!(
+        imported_view_frame(&mut device, &mut pool, texture, true),
+        first
+    );
+
+    imported_view_frame(&mut device, &mut pool, texture, false);
+    assert!(
+        device.destroy(first.unwrap()).is_err(),
+        "a frame left it unused"
+    );
+    device.destroy(texture).unwrap();
+}
+
 #[test]
 fn two_transients_with_one_descriptor_get_distinct_resources() {
     let mut device = Device::null();

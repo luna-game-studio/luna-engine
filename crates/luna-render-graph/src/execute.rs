@@ -15,12 +15,14 @@ struct Pooled<D, H> {
 pub struct TransientPool {
     buffers: Vec<Pooled<BufferDesc, BufferHandle>>,
     textures: Vec<Pooled<TextureDesc, TextureHandle>>,
-    /// (texture, dimension, range, view); a handful per frame, so a linear search.
+    /// (texture, dimension, range, view, used this frame); a handful per frame, so a linear
+    /// search.
     views: Vec<(
         TextureHandle,
         ViewDimension,
         TextureRange,
         TextureViewHandle,
+        bool,
     )>,
     /// The arrays of the last executed graph, for the next one.
     storage: Storage,
@@ -72,7 +74,8 @@ impl TransientPool {
         range: TextureRange,
     ) -> Result<TextureViewHandle> {
         let key = (texture, dimension, range);
-        if let Some(v) = self.views.iter().find(|v| (v.0, v.1, v.2) == key) {
+        if let Some(v) = self.views.iter_mut().find(|v| (v.0, v.1, v.2) == key) {
+            v.4 = true;
             return Ok(v.3);
         }
         let view = device.create_texture_view(&TextureViewDesc {
@@ -80,12 +83,13 @@ impl TransientPool {
             dimension,
             range,
         })?;
-        self.views.push((texture, dimension, range, view));
+        self.views.push((texture, dimension, range, view, true));
         Ok(view)
     }
 
-    /// Destroys what this frame left unused, and views of textures the pool does not own
-    /// (imported textures may not outlive the frame).
+    /// Destroys what this frame left unused. A view of a texture the pool does not own (an
+    /// imported one) is kept while frames ask for it: one whose texture its owner destroyed is
+    /// never asked for again (handles are not reused), so it goes at the end of the next frame.
     fn end_frame(&mut self, device: &mut Device) {
         // Destroy errors only mean the object is already gone, e.g. an imported texture.
         self.buffers.retain_mut(|p| {
@@ -101,8 +105,8 @@ impl TransientPool {
             std::mem::take(&mut p.used)
         });
         let owned = &self.textures;
-        self.views.retain(|(texture, _, _, view)| {
-            let keep = owned.iter().any(|p| p.handle == *texture);
+        self.views.retain_mut(|(texture, _, _, view, used)| {
+            let keep = std::mem::take(used) || owned.iter().any(|p| p.handle == *texture);
             if !keep {
                 device.destroy(*view).ok();
             }
