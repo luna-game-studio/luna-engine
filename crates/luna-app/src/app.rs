@@ -55,6 +55,7 @@ impl ModuleRecord {
             manifest: self.manifest.clone(),
             owned,
             apis: apis.descriptions(&self.manifest.name),
+            strings: self.module.strings(),
         }
     }
 }

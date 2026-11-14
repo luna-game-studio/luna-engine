@@ -9,6 +9,7 @@ mod core_module;
 mod docs;
 mod hot;
 mod invoke;
+pub mod lang;
 mod module;
 pub mod reflect;
 pub mod testing;
@@ -31,6 +32,6 @@ pub use luna_abi::LinkedModule;
 pub use module::{
     ApiRef, Build, Contract, Determinism, Grants, Limits, Module, ModuleContext, ModuleError,
     ModuleExports, ModuleInfo, ModuleManifest, ModuleState, Plugin, Provides, Requirement,
-    TAGS_BLOB, Uses, builtin_tags, set_state_blob, set_tags, state_blob, tags,
+    StringsFile, TAGS_BLOB, Uses, builtin_tags, set_state_blob, set_tags, state_blob, tags,
 };
 pub use parking_lot::RwLock;

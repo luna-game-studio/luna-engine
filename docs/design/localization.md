@@ -360,6 +360,21 @@ i18n.setLanguage("zh_CN"); // throws Status INVALID, naming zh-CN
 
 They reach localization through data: `UiText`, `text_args`, `I18nSettings`, `I18nState` and `LanguageChanged` are ordinary Registry data. A string-returning call for them is §19's.
 
+### 5.7 As built (L1)
+
+`crates/luna-i18n` (#448), where the text above is less precise or differs:
+
+- **`luna_app::lang`** (written here ahead of F6, which reuses it): `parse(tag) -> Result<String, LangError>` returns the canonical spelling (`zh-hans` is `zh-Hans`) and refuses a tag holding `_`, `.` or `@` with the BCP 47 form (`zh_CN`, `en_US.UTF-8`: `write the language as a BCP 47 tag: zh-CN`); `chain(tag, languages) -> Result<Vec<String>, LangError>` lists the given languages the CLDR chain reaches, in order, English only when the chain reaches it (`en-GB` does, `fr` does not), which is how "a system language that reaches a listed one other than through the final English" is decided; `resolve(tag, languages)` is the chain's first, else `en`. `LangError` is `luna_app::lang::LangError(String)`; `luna_i18n` re-exports it.
+- **Module tables**: `Module::strings() -> Vec<StringsFile>`, an enum: `Embedded(path, json)` for a static module (what `strings!` gives) and `File(path)` for a table read when needed (TOML, JSON when the name ends in `.json`), which is what a hot module gives: the `*.strings.toml` files of `strings/` beside its library and manifest. `ModuleExports.strings` carries them. Script modules' tables are L6's. `luna_data::build::json(path)` writes `OUT_DIR/<path>.json`, keeping the directories (F1 wrote `OUT_DIR/<file name>.json`), so `strings!("strings/en.strings.toml")` includes `OUT_DIR/strings/en.strings.toml.json`.
+- **The project's tables** are the files directly in `strings/` that `luna_scene::project_files(registry, "strings/")` lists: `Vec<(path, bytes)>`, each path once, the newest mount's entry first, then the older mounts', then natively the files below that directory of the root (recursively, sorted). `strings/<module>/` is left to L6. `Pack::list(prefix)` is the prefix listing.
+- **Ids**: a table is a message when `text` or a plural key holds a string; a reserved word naming a table is refused at the key (`[menu.source.code]` at `source`'s column). §2.2's and §13's `demo.text.rich` uses `text` as an id part, which §2.3 reserves, so the reader refuses it: L7 names it otherwise (`demo.rich_text`). The top-level `assets` table is skipped until L8. A message with a broken form (a placeholder in a tag, `{0}`, `{count, plural, …}`, a lone `{` or `}`) is refused whole; its position is the character in the string, counted from the opening quote (an escape or a multi-line string before it shifts it). A `source` that is not 16 lower-case hex digits counts as stale and fails `check_strings`.
+- **Choosing the language**: at load and whenever a module's tables arrive (`on_module_enabled`, the project's when `luna.assets` is enabled), so a language whose table comes later is chosen then and `LanguageChanged` is sent; the first choice at load sends none. Without a project list the languages are English, then the tables' languages sorted by tag. A tag the settings hold that does not parse is logged once per write (`luna.i18n: I18nSettings.language: write the language as a BCP 47 tag: zh-CN`). `testing::set_system_languages(&[&str])` replaces the system's list for the calling thread.
+- **Resolving**: a message argument resolves from the language the outer message was found in, down its chain, so an outer message shown in English takes its arguments in English. A string `count` that is a number (`"1.0"`) chooses its form by its digits and is inserted as written; a count that is no number logs `<key>: count "many" is no number; showing the form other`, and a missing one logs as a missing argument (`<key>: no argument count`). A key nothing has logs `no message "<key>"; nearest: <id>`, the nearest English id by edit distance. `ar` writes Latin digits (ICU4X 2.4's data). `en-XA` is built from the whole English table when it becomes active, not per message.
+- **The watch** reads the project's tables and modules' table files again every `AssetSettings.watch_ms` (`AssetSettings::default()` without `luna.assets`) and compares their bytes, not their size and time; a change in any language of the active chain, English included, sends `LanguageChanged { from: L, to: L }` from the next `luna.i18n.switch`. Static modules' embedded tables are not read from the docs root.
+- **Checks**: `check_strings(dir, prefix)` takes the ids' prefix with its dot (`ui.`, empty for a project) and names it in `this module's ids start with ui.; …`, since it is not given the module's name. Besides the slice's rules it fails on an id English lacks (with the nearest), `source` in English, a translation of another shape, a malformed `source`, a file name that is not canonical, and a plural message lacking a category its language selects. Placeholders and tags are compared as multisets, each as often as the form that holds it most. `StringsReport { languages: Vec<LanguageReport { module, language, missing, stale }> }`, each entry a `Behind { id, source }` with the `source` to write; `module` is the prefix without its dot, or `project`. `testing::report(&Registry)` gives the same report of the tables loaded, per module and language.
+- **Crate**: features `contract` and default `module` as every module crate (`crates/luna/tests/paradigm.rs` lists it); `icu_decimal` with `alloc` and `icu_provider` with `sync`, so the cache is shared between threads. `LanguageChanged`'s channel keeps 64 events. luna-i18n ships no doc entries yet and runs neither `check_module` nor `check_docs`.
+- **luna-ui**: `UiTranslation`, `TRANSLATIONS_BLOB`, `spawn_translation`, `UiLabel::auto_translate`, the cache's catalogs, logs and locale symbol, the catalog lookup in `shown_text`, the translation test (`tests/text.rs`) and the doc entries are gone. `set_locale`, `UiSettings::locale`, `is_locale_rtl` (the list `luna_i18n::is_rtl` copies) and the three right-to-left layout tests (`tests/control.rs`, `tests/gpu.rs` Hebrew and Arabic) stay until L2 moves the locale to the active language: they test the locale's layout direction, not the catalogs.
+
 ## 6. The UI binding
 
 ### 6.1 `UiText` and its blobs
@@ -673,13 +688,25 @@ Cutting fonts, measured with fontTools 4.65.0 (`pyftsubset`'s library, every lay
   - L4: a switch frame loads no font (`FontDb` loads counted: 0).
   - L5: cutting the demo's Chinese font for one package (ceiling 400 ms, twice fontTools'); the cut sfnt (ceiling 220 KB).
 
+**As built (L1)**, measured on the i5-14490F:
+
+| What | Number | How | Kind |
+|---|---|---|---|
+| `text`, a plain message | median 65 ns; gate 130 ns | `cargo test --release -p luna-i18n --test speed -- --ignored`: the median of 7 runs of 100,000 calls; no other test running, load average about 5 on its 16 threads | measured |
+| `text`, one placeholder (`{index}`, an integer) | median 156 ns; gate 310 ns | same | measured |
+| `text`, a plural with its count | median 140 ns; gate 280 ns | same | measured |
+| growth of the demo's web module | +225,476 bytes uncompressed (+0.72%: 31,697,640 against 31,472,164), +67,904 bytes after `gzip -9` | `build_web.sh`'s first two steps (`cargo build --release`, opt-level 3, no LTO, no `wasm-opt`, the name section kept, then `wasm-bindgen --target web`), with and without `luna.i18n` in `luna::modules()` | measured |
+| the same, by part | code +147,183: `luna_i18n` 49.8 KB, `icu_locale_core` 40.9 KB, `luna_data` 10.5 KB, `hashbrown` 10.0 KB, `luna_ecs` 7.3 KB, `icu_locale_fallback` 5.8 KB, `luna_app` 4.6 KB, `parking_lot` 3.4 KB, `icu_decimal` 3.0 KB, `icu_plurals` 1.4 KB, the rest under 1.2 KB each; data +29,152 (the compiled plural rules, decimal symbols and fallback of every locale); function names +44,603 | the raw module's sections, code attributed by each function's crate in the name section | measured |
+
+- The web module grows in L1, not L2: `luna::modules()` lists `luna.i18n`, so every binary that reads a project links it, whether or not its project lists the module (the demo's does not until L7). The growth is 3.5 times the estimate's top: `luna_app::lang` and the fallback were not in the web module before, so `icu_locale_core` and `icu_locale_fallback` are new to it, and the published numbers are with opt-level `s`, LTO and `wasm-opt`, which luna's web build does not use. L2's ceiling of 130 KB for the whole growth is therefore exceeded before luna-ui links anything; L2 measures what the binding adds on top of these 225 KB and decides the ceiling again (a smaller web build profile is the lever, not the crates).
+
 ## 15. Dependencies
 
 | Crate | Version, features | Used by | Status |
 |---|---|---|---|
-| `icu_plurals`, `icu_plurals_data` | 2.4.0, `compiled_data` (default) | `luna-i18n`, everywhere | to fetch (L1) |
-| `icu_decimal`, `icu_decimal_data` | 2.4.0, `compiled_data` (default) | `luna-i18n`, everywhere | to fetch (L1) |
-| `fixed_decimal` | 0.7.3 | through both | to fetch (L1) |
+| `icu_plurals`, `icu_plurals_data` | 2.4.0, `compiled_data` (default) | `luna-i18n`, everywhere | in the lock (L1) |
+| `icu_decimal`, `icu_decimal_data` | 2.4.0, `compiled_data` (default), `alloc` | `luna-i18n`, everywhere | in the lock (L1) |
+| `fixed_decimal` | 0.7.3 | through both | in the lock (L1) |
 | `icu_locale_core`, `icu_locale_fallback`, `icu_provider`, `zerovec`, `writeable`, `displaydoc`, `smallvec` | as in the lock | through both, and `luna_app::lang` | in the lock and the cache |
 | `icu_properties` | 2.4.0 (`compiled_data`) | `luna-i18n` (bidi class, §4.4) | in the lock (`luna-text`) |
 | `sys-locale` | 0.3.2, `js` on wasm32 | `luna-i18n` | in the cache; `js-sys`, `wasm-bindgen`, `web-sys` in the lock |

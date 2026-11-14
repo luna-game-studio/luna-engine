@@ -36,7 +36,7 @@ use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX,
 };
 use crate::style::{StyleBox, value};
-use crate::text::{TEXT_BLOB, UiLabel};
+use crate::text::TEXT_BLOB;
 use crate::*;
 
 /// Blob of a line edit: the text shown while it holds none (Godot's `placeholder_text`).
@@ -1270,9 +1270,7 @@ fn spawn_parts(registry: &mut Registry, fields: &[Entity]) {
                 .expect("the clip part attaches");
         }
     }
-    for l in batch(registry, "label", &clips, TEXT_PART) {
-        registry.get_mut::<UiLabel>(l).unwrap().auto_translate = false;
-    }
+    batch(registry, "label", &clips, TEXT_PART);
 }
 
 /// The theme values field `e` gives its text part: its font, its size, its outline and the
@@ -1352,15 +1350,7 @@ fn parts(registry: &mut Registry, e: Entity) -> (Entity, Entity) {
     };
     let label = match part(registry, e, TEXT_PART) {
         Some(l) => l,
-        None => {
-            let l = spawn_part(registry, e, clip, "label", TEXT_PART);
-            let label = UiLabel {
-                auto_translate: false,
-                ..*registry.get::<UiLabel>(l).unwrap()
-            };
-            registry.insert(l, (label,));
-            l
-        }
+        None => spawn_part(registry, e, clip, "label", TEXT_PART),
     };
     (clip, label)
 }

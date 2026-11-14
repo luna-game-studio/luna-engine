@@ -381,16 +381,14 @@ impl Cache {
             track::<draw::UiTexture>(registry, Source::Everything),
             track_blob(registry, text::TEXT_BLOB, Source::Kind),
             track_blob(registry, text::TAB_STOPS_BLOB, Source::Kind),
-            // Fonts and translations reach any text node; unchanged paragraphs stay shaped.
+            // Fonts reach any text node; unchanged paragraphs stay shaped.
             track::<text::UiLabelSettings>(registry, Source::Everything),
             track::<text::UiFont>(registry, Source::Everything),
-            track::<text::UiTranslation>(registry, Source::Everything),
             track_blob(registry, text::FONT_DATA_BLOB, Source::Everything),
             track_blob(registry, text::FALLBACKS_BLOB, Source::Everything),
             track_blob(registry, text::SCRIPTS_BLOB, Source::Everything),
             track_blob(registry, text::VARIATIONS_BLOB, Source::Everything),
             track_blob(registry, text::FEATURES_BLOB, Source::Everything),
-            track_blob(registry, text::TRANSLATIONS_BLOB, Source::Everything),
         ];
         Cache {
             logs,

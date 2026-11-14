@@ -314,7 +314,6 @@ fn label(registry: &mut Registry, e: Entity, p: &UiProgress) {
             let label = UiLabel {
                 h_align: ALIGN_H_CENTER,
                 v_align: VALIGN_CENTER,
-                auto_translate: false,
                 ..UiLabel::default()
             };
             registry.insert(

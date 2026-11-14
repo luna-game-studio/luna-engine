@@ -243,6 +243,19 @@ impl Pack {
         (e.path == path).then(|| self.entry(e))
     }
 
+    /// The entries whose paths start with `prefix`, sorted by path.
+    pub fn list<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = Packed<'a>> + 'a {
+        let at = |n: &u32| &self.index[*n as usize];
+        let i = self
+            .by_path
+            .partition_point(|n| at(n).path.as_str() < prefix);
+        self.by_path[i..]
+            .iter()
+            .map(at)
+            .take_while(move |e| e.path.starts_with(prefix))
+            .map(|e| self.entry(e))
+    }
+
     /// Every entry, sorted by id and path.
     pub fn entries(&self) -> impl Iterator<Item = Packed<'_>> {
         self.index.iter().map(|e| self.entry(e))
