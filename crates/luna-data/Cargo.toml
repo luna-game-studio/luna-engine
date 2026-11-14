@@ -1,0 +1,20 @@
+[package]
+name = "luna-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "luna's data model: TOML on disk and JSON on the wire, with positions, edits, feature overrides and hashes"
+
+[dependencies]
+serde = "1"
+serde_json = "1"
+
+# No TOML code reaches the web module: packs carry the model as JSON there.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+toml = { version = "1.1.4", default-features = false, features = ["std", "parse", "serde"] }
+toml_edit = { version = "0.25.18", default-features = false, features = ["parse", "display"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+# A TOML 1.0 reader, to check that written text uses no TOML 1.1 syntax.
+toml_1_0 = { package = "toml", version = "=0.8.23", default-features = false, features = ["parse"] }

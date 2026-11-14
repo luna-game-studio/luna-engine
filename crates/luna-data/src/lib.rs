@@ -1,0 +1,23 @@
+//! luna's data model: the tree of tables, arrays, strings, numbers and booleans that every luna
+//! file holds and every tool sends. TOML is read with a position on every key and value and
+//! written as new canonical text or as an edit that keeps a file's comments and layout; JSON is
+//! read and written everywhere. The TOML parts are native only, so no TOML code reaches the web
+//! module.
+
+mod de;
+mod hash;
+mod id;
+pub mod json;
+mod model;
+mod reference;
+pub mod when;
+
+pub use de::from_item;
+pub use id::AssetId;
+pub use model::{Diagnostic, Float, Item, Key, Pos, Table, Value, Where};
+pub use reference::Reference;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod toml;
+#[cfg(not(target_arch = "wasm32"))]
+mod write;
