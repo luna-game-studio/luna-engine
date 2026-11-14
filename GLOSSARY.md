@@ -420,7 +420,7 @@ One of the slices of the sun's `shadow_distance` the directional shadow map is d
 _Avoid_: Shadow level, shadow stage
 
 **Decal**:
-A box in the world whose colour repaints the albedo of the surfaces inside it, applied in the lighting pass where the surface's position and normal are already in hand, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it. Its mode says how it lands: mixing by the colour's alpha as paint does, adding, or multiplying what is under it.
+A box in the world that paints a Material onto the opaque surfaces inside it, drawn into the G-buffer by a pass of its own after the surfaces and before the lighting, so the paint lands before the light and the decal takes the scene's shading rather than ignoring it. Its channels say what it writes (albedo, normal, roughness and metalness, emission, which adds light), its order where it lands among overlapping decals, and a receiver opts out with `NoDecals`.
 _Avoid_: Stamp, projector (the term is Decal; it does project, along its box's own axis, and is tested per pixel), deferred texture
 
 **Probe**:

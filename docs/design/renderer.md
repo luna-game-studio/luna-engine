@@ -18,6 +18,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 |---|---|
 | `Camera` | `fov_y: f32` (radians), `near: f32`, `active: u32` (nonzero = renders), `target: Option<Entity>` (none: the main camera, drawn to the output; a `GpuTexture` entity: a view of its own, see "Several cameras") |
 | `MeshInstance` | `mesh: Option<Entity>` (a `Mesh` entity), `material: Option<Entity>` (a `Material` entity; none or an entity without `Material` draws the default material) |
+| `NoDecals` | a marker: the `MeshInstance` beside it takes no decal ("Decals") |
 | `Mesh` | tag; the geometry is the blob `luna-renderer::mesh` (LVGM bytes, `VgMesh::to_bytes`) |
 | `Material` | `base_color: [f32;4]`, `metallic`, `roughness`, `emissive: [f32;3]`, `base_color_tex`, `normal_tex`, `metal_rough_tex`, `lightmap_tex`, `emissive_tex: Option<Entity>` (`Texture` entities; `lightmap_tex` is baked light added to what the surface gives off, `emissive_tex` multiplies `emissive`), `blend: u32` (`opaque`, `cutout`, `blend`, `add`: how the surface covers what is behind it, which no alpha changes), `alpha_cutoff: f32` (a cutout's threshold), `shading: u32` (`lit`, `unlit`, `transmitting`, on either path), `distortion: f32` (a see-through surface's index of refraction minus one: how far it shifts the opaque scene behind it, in fractions of the frame); see "Transparency" |
 | `MaterialSlots` | `materials: [Option<Entity>; 16]`: a material list; an instance whose `MeshInstance.material` names it draws cluster slot `s` with `materials[s]` (none: the default material) |
@@ -27,7 +28,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `DirectionalLight` | `color: [f32;3]`, `illuminance: f32`, and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`, `shadow_distance: f32`, `shadow_fade: f32`, `shadow_blend: f32`; it travels down the entity's own −Z ("Lights", "Directional shadows") |
 | `PointLight` | `color: [f32;3]`, `intensity: f32`, `range: f32` (position from the entity's pose) |
 | `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `inner_angle: f32`, `outer_angle: f32` (the cone's half-angles, radians), and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`; position from the entity's pose, and the cone points down its own −Z ("Lights") |
-| `Decal` | `color: [f32;4]`, `normal_threshold: f32`, `mode: u32` (0 mix, 1 add, 2 multiply), `texture: Option<Entity>`; a box placed by the entity's pose ("Decals") |
+| `Decal` | `material: Option<Entity>` (a `Material` entity), `channels: u32` (flags: albedo 1, normal 2, roughness and metalness 4, emission 8), `order: i32`, `fade: f32`, `normal_threshold: f32`; a box placed by the entity's pose ("Decals") |
 | `Probe` | `color: [f32;4]`, `blend: f32`; a sphere placed by the entity's pose ("Probes") |
 | `Fog` | `density: f32`, `color: [f32;3]`, `height: f32` (world meters), `height_falloff: f32`, `start_distance: f32`, `max_opacity: f32`, `cutoff_distance: f32` (0 for no end); one per scene, the lowest entity id of several ("Sky, atmosphere and fog") |
 | `LineSet` | `depth_test`, `cast_shadow: bool`; debug geometry in blobs `lines`, `triangles`, `text`, `batch_draws` ("Debug draw overlay") |
@@ -72,7 +73,7 @@ Meshes and textures can also be imported as assets (R11-35, `docs/design/paradig
    - decode `vis` into the triangle, fetch its 3 vertices, transform them, and compute barycentrics from the pixel ray;
    - interpolate the normal and uv;
    - write the G-buffer: `albedo_metal: Rgba8Unorm`, `normal_rough: Rgba16Float` (world normal xyz + roughness), `emissive: Rgba16Float`.
-7. **lighting** (compute, per pixel): decals repaint the albedo ("Decals"), then GGX/Lambert for the directional, point and spot lights ("Lights"), plus indirect light ("Indirect light") and fog ("Sky, atmosphere and fog") → `hdr: Rgba16Float`. Background pixels get the sky seen through the fog, with alpha 0 where every drawn pixel has 1.
+7. **lighting** (compute, per pixel): GGX/Lambert for the directional, point and spot lights ("Lights"), plus indirect light ("Indirect light") and fog ("Sky, atmosphere and fog") → `hdr: Rgba16Float`. Background pixels get the sky seen through the fog, with alpha 0 where every drawn pixel has 1.
    Clusters the forward pass blends are never in the raster pass's triangle list; they are
    drawn after the lighting pass (see Transparency).
 8. **tonemap** (render, fullscreen triangle): tonemap of `hdr` into the output target, which is the surface frame or an offscreen `Rgba8Unorm` target for headless runs and tests. With a debug view it instead shows data (see "Debug views").
@@ -85,7 +86,7 @@ Phase 2 adds **two-pass HZB occlusion culling** to steps 3–5 (built; see Imple
 - Pass 2 re-tests the candidates against it, and raster pass 2 draws them with `LoadOp::Load`.
 - Finally the HZB is rebuilt for the next frame.
 
-The effect families described below add passes around these eight. A frame with every family on records, in order: `velocity` and `dynamic_motion` after the material resolve and the dynamic meshes; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `ao`, `ao_blur`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `behind_copy` and `forward`; the strands and `strand_motion`; `exposure_measure`, `exposure_adapt`; `dof`; `motion_blur`; `taa`; the bloom chain; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
+The effect families described below add passes around these eight. A frame with every family on records, in order: `decals` after the material resolve and the dynamic meshes ("Decals"), `velocity` and `dynamic_motion` after it; the sun's cull chain (`shadow_clear`, `shadow_instance_cull`, `shadow_bvh_args_*` and `shadow_bvh_*`, `shadow_cluster_cull`, `shadow_finalize_args`, `shadow_expand`), the cascade passes; in the frame's first view, for each shadow atlas tile it draws, the tile's cull chain (`tile_clear`, `tile_instance_cull`, `tile_bvh_args_*` and `tile_bvh_*`, `tile_cluster_cull`, `tile_finalize_args`, `tile_expand`) and the tile (`shadow_tile_*`); `sky_prefilter`; `ao`, `ao_blur`; `lighting`; `ssr`, `ssr_resolve`, `ssr_add`; `transparent_clear`, `transparent_gather`, `transparent_count`, `transparent_sum`, `transparent_place`, `transparent_scatter`, `transparent_sort`, `behind_copy` and `forward`; the strands and `strand_motion`; `exposure_measure`, `exposure_adapt`; `dof`; `motion_blur`; `taa`; the bloom chain; `tonemap`; `fxaa`; `overlay_depth`, the debug overlay and the `overlay` slot; `upscale`; then the UI and `present`. Each exists only in a frame that asks for it; `sky_prefilter` only in a frame whose sky is not the one the kept texture holds. Every pass up to `taa` works at the frame's size, the target's times `render_scale`. A `taa` that resolves a smaller frame writes at the target's size, and the bloom chain, the tonemap, the debug overlay and the `overlay` slot then work at the target's size with no `upscale` after them unless the frame is sharpened; in every other frame they work at the frame's size and `upscale` is where it becomes the target's ("Render scale" and "The temporal scale-up" under "Post-process effects"). The UI and `present` work at the target's size always.
 
 ### Debug views
 
@@ -124,6 +125,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` debug fields | read_only | `debug_lines`, `debug_triangles`, `debug_texts`, `debug_batch_draws` the last frame drew with the debug draw overlay, `debug_batches` it keeps, `debug_uploaded_batch_bytes` of batch vertices and indices it uploaded |
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
+| `render.stats` decal field | read_only | `decals` the last frame's decal pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
 | `render.stats` effect fields | read_only | the main view's `post_fx` settings, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
@@ -441,7 +443,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     `texture_scale`, the frame's width over the history's, which is a mip bias of the scale's
     logarithm (−1 at 0.5), as Flax applies when it scales up. It is one function on both
     variants, so the material resolve, the cutout stage of the raster pass and the forward pass
-    all take it; the strands, the dynamic meshes and the decals sample no material image. One
+    all take it, and the decal pass ("Decals"); the strands and the dynamic meshes sample no material image. One
     frame alone is then sampled finer than its pixels and aliases; the jitter moves those samples
     across the target's pixels, and the history gathers the image's detail as it gathers the
     edges'. Every other frame, at scale 1, under modes 0 and 1 and in debug views, has
@@ -586,28 +588,87 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 
 ## Decals
 
-The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `src/views.rs`.
+`crates/luna-renderer/src/decals.rs` (the pass and `DecalGpu`), the `DECALS` shader in
+`src/shaders.rs`.
 
-- **A decal is a box.** A `Decal` entity's pose places it: the translation is the centre, the
-  scale the half extents, the rotation its axes. `color` is the rgb the surface takes and, in
-  alpha, how much of it is the decal.
-- **Applied in the lighting pass.** That pass already has the world position, the normal and the
-  albedo of the pixel it is shading, so it maps the position into each decal's unit cube — three
-  comparisons — and changes the albedo before any light is applied. A decal therefore changes
-  what a surface is *made of* and takes the same lighting the surface would; it costs no pass and
-  no texture write. The frame's decals are written to one buffer and counted in the view block,
-  so a despawned decal stops repainting, and every lit pixel tests every decal of the frame.
-- **Three ways to land.** `mode` 0 mixes the albedo towards the colour by its alpha, as paint
-  does; 1 adds the colour times its alpha; 2 multiplies the albedo by the colour, by its alpha.
-- **Facing.** The box projects along its own +Z. `normal_threshold` is how far a surface may
-  face away from that axis and still take the decal: a surface keeps its colour when the cosine
-  between its normal and the axis is below minus the threshold. At 0 only surfaces facing the
-  axis are painted, which keeps the box from painting the back of what it covers; at 1 everything
-  inside the box is.
-- **Not here.** A decal texture: `Decal::texture` names an image and the decal's block has a lane
-  for its layer, but the lane always carries the absent mark and the shader reads none, so a
-  decal is one flat colour.
-  Decals do not reach see-through surfaces, which the forward pass shades.
+- **A decal is a box that paints a material.** A `Decal` entity's pose places it: the translation
+  is the centre, the scale the half extents, the rotation its axes; it projects along its own +Z,
+  and the images of its `material` (a `Material` entity, none for the default material) lie over
+  the box's XY, u along +X and v along −Y. The material is sampled as a surface samples it (base
+  colour and its image, metal-roughness, normal, emissive; no lightmap), and its base colour's
+  alpha times its image's is the decal's weight: how much of the surface becomes the decal.
+- **Channels.** `channels` names what the decal writes, so one material serves a coloured stain, a
+  dent or a lit sign: `ALBEDO` (1) mixes the albedo towards the base colour, `NORMAL` (2) the normal
+  towards the material's normal image in the box's own tangent frame (+X along u, −Y along v,
+  around +Z; without an image, the box's +Z), `ROUGHNESS_METALNESS` (4) the roughness and the
+  metalness towards the material's, and `EMISSION` (8) *adds* the material's emission, times the
+  weight, to what the surface gives off. Nothing adds to the albedo, so reflectance never passes 1.
+  The default is albedo, roughness and metalness, and emission.
+- **A pass of its own.** `decals` runs after the material resolve and the dynamic meshes, before
+  the `after_gbuffer` slot, ambient occlusion and the lighting, in every view, only in a frame with
+  decals. Each decal's box is drawn as 36 vertices made in the vertex stage, its far faces only
+  (`CullMode::Front`), so a box the eye stands in is drawn too and each pixel once, with no depth
+  attachment. The fragment stage rebuilds the surface point from the depth, maps it into the box
+  (three comparisons) and samples the material. The G-buffer targets are the pass's colour
+  attachments: they are render targets on all three backends already (the dynamic meshes draw into
+  them), and `Rgba8Unorm` and `Rgba16Float` blend on every backend. So the decal is a raster pass,
+  not a compute pass over a screen tile list, and its cost follows the pixels its box covers; the
+  lighting pass binds no decal and loops over none.
+- **Two draws a decal.** A G-buffer target's alpha holds data -- the metalness, the roughness, the
+  shading in the emission's alpha -- so one blend cannot mix all four lanes by the decal's own
+  weight (that needs dual-source blending, which core WebGPU does not have). Each decal draws
+  twice with blends the RHI has: `Multiply` scales each lane it writes by `1 − weight` (1 for the
+  lanes it does not write, and for the emission), then `Additive` adds its own value times the
+  weight (0 elsewhere). The emission's alpha is multiplied by 1 and added 0, so the shading it
+  carries survives every decal.
+- **Order.** Decals land sorted by `order`, lower first, and by entity index at the same order, so
+  removing one never reorders the rest (the Registry's storage order changes on a removal).
+- **Fade and facing.** `fade` is the share of the box's half depth over which the weight falls to
+  0 towards each end (0 cuts at the ends). `normal_threshold` is how far a surface may face away
+  from the box's axis and still take the decal: it keeps its own when the cosine between its
+  facing and the axis is below minus the threshold, so at 0 only surfaces facing the axis are
+  painted and at 1 everything in the box is. The facing and the images' gradients come from the
+  neighbouring pixels' depths, the nearer neighbour on each axis, so a depth edge on one side is
+  not taken for the slope.
+- **Who takes none.** The fragment stage finds the surface under the pixel as the material resolve
+  does (visibility id → visible cluster → instance and material). An instance with `NoDecals` takes
+  none: the instance record carries it in its flags word (`TAKES_NO_DECAL`), written when the marker
+  comes or goes. An unlit surface takes none, so it keeps the roughness 1 that marks it and stays
+  out of screen-space reflection. A dynamic mesh takes none: the pixel reaches neither its
+  instance nor its material, and its surface moves under a box that does not. Where the pixel
+  holds the sky nothing is painted.
+- **Debug views.** The tonemap's `albedo` and `normal` views read the G-buffer after the decals,
+  so they show them.
+- **Residency.** A decal's material images are kept on the GPU while the sphere around its box is
+  inside a view, as an instance's are while its bounds are.
+- **Cost (R5.3).** No decals: no pass, no pipeline (made on the first frame with decals), and the
+  decal buffer is not written. With decals, commands follow their number (four a decal: two
+  pipelines, two draws) and the CPU writes every decal's 176-byte record each frame. Measured at 1920 × 1080 on an Intel Arc
+  B580 over a wall filling the frame: the lighting pass takes 0.71 to 0.73 ms on Vulkan with no
+  decal, one, a hundred small ones (about 1 600 pixels each) or a hundred five times larger
+  (about 9 800 pixels each); the decal pass takes 0.013 ms for one, 0.12 ms for the hundred small
+  and 0.39 ms for the hundred large, so it follows the pixels covered plus a small part per decal
+  (0.24 and 0.31 ms on WebGPU, 0.26 and 0.78 ms on WebGPU with binding arrays, read from the pass's
+  own timestamps).
+- **Tests.** Naga validation of both variants. Null backend: the pass sits right after the material
+  resolve and before the lighting, a hundred decals record 99 times one decal's commands more than
+  one, `render.stats` reports `decals`, and without decals the frame is the plain one. GPU (96 px;
+  wgpu, wgpu with binding arrays and Vulkan; no validation errors): an image whose left half is
+  opaque paints the left half of its box and leaves the right half and the wall outside the box as
+  they were, and a wall half way into the fade takes half the decal; a normal image tilted towards
+  the sun brightens a flat wall and one tilted away darkens it, and a smooth decal writing roughness
+  alone puts a highlight where the rough wall has none, both without writing the colour; three
+  decals of one order land by entity, removing the first changes nothing, and raising one's order
+  lands it last; an instance with `NoDecals` and an unlit wall are not painted, and the albedo view
+  shows a decal; a decal writing emission alone lights a dark wall red and leaves the albedo view as
+  it was; a decal facing away paints a ball only at threshold 1; a camera's target view shows two
+  overlapping decals (an image writing colour and roughness under a normal one) exactly as the main
+  view does.
+- **Not here.** Decals do not reach see-through surfaces, which the forward pass shades, or dynamic
+  meshes and strands. No layer mask and no minimum size on screen; a decal's normal replaces the
+  receiver's normal by the weight rather than bending it, so a normal decal over a curved surface
+  flattens it inside the box. Every pixel under a box's far faces runs the fragment stage, also
+  where the surface lies far in front of the box (marked shortcut).
 
 ## Indirect light
 
@@ -901,7 +962,7 @@ probe from the scene.
   (0.085 from roughness 0.29 to 0.31 at the default limit 0.3, of 0.687 from 0.1). A ray
   that leaves the screen or finds nothing writes nothing; the alpha marks the pixels that were
   marched, so a miss is averaged and filtered with the hits around it. The environment taken away
-  is the one before ambient occlusion and before decals repaint the albedo: under occlusion a
+  is the one before ambient occlusion: under occlusion a
   confident hit lands darker by what the occlusion removed (a code comment marks this).
 - **One sample per frame, averaged.** The direction a pixel reflects is drawn from the surface's own
   GGX lobe, seeded by the pixel's position and the frame's index, so a smooth surface reflects along
@@ -1149,7 +1210,7 @@ probe from the scene.
   the threshold), the maps' side and their number. A material row counts because it decides
   whether its surfaces cast: an opaque material edited to a blended one stops casting in the frame
   of the edit. Nothing else in the view block feeds a map -- not the camera's own projection, its
-  jitter, the lights, decals or probes. A cascade's box snaps its depth to a texel as it snaps its
+  jitter, the lights or probes. A cascade's box snaps its depth to a texel as it snaps its
   other two axes (half a texel deeper each way to keep the sphere inside), so a camera that moves
   less than a texel of the finest cascade, any way, gives the same transforms and keeps the maps.
   While it does, the maps hold casters cut at the level of detail of the frame that drew them; the

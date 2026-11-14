@@ -170,14 +170,18 @@ details = "An instance whose `luna-renderer::MeshInstance.material` names an ent
 fields = [{name = materials, type = "entity[16]"}]
 
 [entry luna-renderer::Decal kind=component]
-summary = "A box that repaints the surfaces inside it, like a poster stamped onto what it covers."
-details = "An entity holding `Decal` and a `Transform` is a box: the translation is its centre and the scale its half extents, and it projects along the box's own +Z. The lighting pass projects each pixel's world position into the box and, where it lands inside the unit cube and the surface faces away from the box's axis by no more than `normal_threshold` allows (0 keeps the decal to surfaces that face the axis, 1 paints everything inside the box), changes the surface's albedo before any light is applied. `mode` says how: 0 mixes `color`'s rgb in by `color.a` as paint does, 1 adds it scaled by `color.a`, and 2 multiplies the albedo by it as far as `color.a` says. A decal therefore changes what the surface is made of and takes the same lighting it would. `texture` is not sampled yet: every decal draws its flat `color`."
+summary = "A box that paints a material onto the opaque surfaces inside it, like a poster stamped onto what it covers."
+details = "An entity holding `Decal` and a `Transform` is a box: the translation is its centre and the scale its half extents, and it projects along the box's own +Z, the images of `material` (a `Material` entity; none for the default material) laid over the box's XY, u along +X and v along -Y. A pass of its own draws each box into the G-buffer after the surfaces and before the lighting, so a decal changes what the surface is made of and takes the lighting the surface would, and costs the pixels its box covers. The material's base colour alpha times its image's is how much of the surface becomes the decal. `channels` says what it writes: `albedo` (1) the base colour, `normal` (2) the material's normal image around the box's +Z (the box's +Z without one), `roughness_metalness` (4) the material's roughness and metalness, and `emission` (8) the material's emission, added to what the surface gives off; the default is albedo, roughness and metalness, and emission. Overlapping decals land in `order`, lower first, and by entity at the same order, so removing one reorders none. `fade` is the share of the box's depth over which it fades out towards each end (0 cuts at the ends). A surface facing away from the box's axis by more than `normal_threshold` allows keeps its own (0 keeps the decal to surfaces that face the axis, 1 paints everything inside the box). An instance with `NoDecals`, an unlit surface, a dynamic mesh and a see-through surface take none."
 fields = [
-    {name = color, type = "f32[4]"},
+    {name = material, type = entity},
+    {name = channels, type = u32},
+    {name = order, type = i32},
+    {name = fade, type = f32},
     {name = normal_threshold, type = f32},
-    {name = mode, type = u32},
-    {name = texture, type = entity},
 ]
+
+[entry luna-renderer::NoDecals kind=component]
+summary = "Marks a `MeshInstance` that no `Decal` paints."
 
 [entry luna-renderer::Probe kind=component]
 summary = "A sphere carrying the light of its surroundings, which the surfaces inside it take in place of the sky's."
