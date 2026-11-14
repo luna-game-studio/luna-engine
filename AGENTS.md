@@ -18,7 +18,16 @@ All coding tasks follow TDD.
 
 ## Build and test
 
-Builds and tests run on the build machine, never on this one: it has the GPU and the cores.
+The user decides which machine builds and tests run on, and can move them at any time: the
+build machine (the default) or this one. Use the machine the user last named until they name
+another. Tests run on that one machine's GPU; another GPU or vendor is tested only when the user
+asks for it, and timing gates are calibrated to that machine, with its CPU or GPU named beside
+the number.
+
+On this machine: plain `cargo` in each checkout with `CARGO_NET_OFFLINE=true` and that checkout's
+own `target/`, and `LUNA_VK_REQUIRE` (below) set in the environment.
+
+On the build machine:
 
     host  192.168.50.202, user loki
     tree  ~/luna-build/luna-engine
@@ -47,8 +56,9 @@ Login is by SSH key, so no password is kept in this repository. The copy goes on
 `target/` is excluded and stays on the build machine, never copied back. Settings that belong
 to that machine's drivers live in `~/luna-build/env.sh` there, sourced before every command.
 
-`LUNA_VK_REQUIRE`, set in that file, names what the machine's Vulkan must have, separated by
-commas. Unset, nothing is required and a test that finds less runs quietly with less.
+`LUNA_VK_REQUIRE`, set in that file (or in the environment on this machine), names what the
+machine's Vulkan must have, separated by commas. Unset, nothing is required and a test that
+finds less runs quietly with less.
 
 - `validation`: the Khronos validation layer. Without the layer a Vulkan device fails to open,
   so no test passes unvalidated.

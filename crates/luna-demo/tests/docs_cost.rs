@@ -73,6 +73,10 @@ fn loading_every_module_s_docs_stays_within_budget() {
         "docs: App with every module's docs in {app_ms:.2} ms, its first search in {best:.2} ms ({entries} hits for `entity`)"
     );
     if !cfg!(debug_assertions) {
-        assert!(best <= 5.0, "loading docs took {best:.2} ms, over 5 ms");
+        // About 5 ms on the machine the tests run on (an i5-14490F); twice that is a regression.
+        assert!(
+            best <= 10.0,
+            "the first docs search took {best:.2} ms, over 10 ms"
+        );
     }
 }
