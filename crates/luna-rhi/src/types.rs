@@ -315,7 +315,7 @@ pub struct BindGroupLayoutEntry {
 }
 
 /// A buffer range; `size: None` binds to the end of the buffer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct BufferBinding {
     pub buffer: BufferHandle,
     pub offset: u64,
@@ -332,7 +332,7 @@ impl BufferBinding {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum BindingResource {
     /// `size: None` binds to the end of the buffer.
     Buffer {
@@ -369,7 +369,7 @@ impl BindingResource {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct BindGroupEntry {
     pub binding: u32,
     pub resource: BindingResource,

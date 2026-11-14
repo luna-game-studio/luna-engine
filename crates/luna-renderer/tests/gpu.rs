@@ -864,6 +864,20 @@ fn on_the_bindless_path_each_pass_binds_group_0_once_and_vulkan_binds_one_global
 }
 
 #[test]
+fn a_settled_frame_on_the_bindless_path_creates_no_bind_group() {
+    let _gpu = one_at_a_time();
+    for backend in bindless_backends() {
+        let Some(mut app) = lit_sphere(backend, true) else {
+            continue;
+        };
+        app.update();
+        app.update();
+        let s = stats(&mut app);
+        assert_eq!(s["bind_groups"], 0, "{backend:?}: {s}");
+    }
+}
+
+#[test]
 fn every_path_records_the_same_frame_for_one_and_for_a_hundred_instances() {
     let _gpu = one_at_a_time();
     for backend in backends() {

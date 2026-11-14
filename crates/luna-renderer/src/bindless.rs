@@ -9,7 +9,8 @@
 //! given back are reused only after waiting for the GPU, so no frame in flight still reads them.
 //! wgpu checks usage per bound group over every resource in it (a storage-written texture and a
 //! sampled one conflict even in different slots), so there each pass gets a group 0 of the same
-//! layout holding just its own resources, numbered from 0 in each array.
+//! layout holding just its own resources, numbered from 0 in each array. Such a group is kept
+//! while frames keep binding the same resources, so a settled frame creates none.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -296,6 +297,8 @@ pub(crate) struct Bindless {
     entries: Vec<BindGroupLayoutEntry>,
     /// The one group 0 of every frame (Vulkan); `None` builds one per pass (wgpu).
     global: Option<BindGroupHandle>,
+    /// wgpu: each pass's group 0 by its entries, with the last frame that bound it.
+    pass_groups_0: HashMap<Vec<BindGroupEntry>, (BindGroupHandle, u64)>,
     placeholders: Option<Placeholders>,
     /// The slot tables, `PASS_STRIDE` apart.
     tables: BufferHandle,
@@ -354,6 +357,7 @@ impl Bindless {
             pipeline_layout,
             entries,
             global,
+            pass_groups_0: HashMap::new(),
             placeholders,
             tables,
             pass_groups: vec![(view, pass_group, 0)],
@@ -432,11 +436,19 @@ impl Bindless {
     }
 
     /// Gives back the slots of resources this frame did not bind, and drops the pass groups of
-    /// views it did not render (the main view's stays).
+    /// views it did not render (the main view's stays) and the groups 0 no pass of it bound.
     pub fn end_frame(&mut self, device: &mut Device) {
         self.buffers.sweep(self.frame);
         self.textures.sweep(self.frame);
         let frame = self.frame;
+        self.pass_groups_0.retain(|_, &mut (group, last)| {
+            let keep = last == frame;
+            if !keep {
+                // Destroying an object frames in flight use is deferred by the device.
+                device.destroy(group).ok();
+            }
+            keep
+        });
         let mut i = 0;
         self.pass_groups.retain(|&(_, group, last)| {
             i += 1;
@@ -542,9 +554,9 @@ impl Bindless {
     }
 
     /// A group 0 holding only this pass's resources (and the material textures), each array
-    /// numbered from 0.
+    /// numbered from 0; the one an earlier frame made when that holds the same.
     fn pass_group_0(
-        &self,
+        &mut self,
         ctx: &mut PassContext,
         layout: Layout,
         resources: &[BindingResource],
@@ -598,11 +610,18 @@ impl Bindless {
                     resource,
                 }
             })
-            .collect();
-        ctx.bind_group(&BindGroupDesc {
+            .collect::<Vec<_>>();
+        let frame = self.frame;
+        if let Some((group, last)) = self.pass_groups_0.get_mut(&entries) {
+            *last = frame;
+            return Ok(*group);
+        }
+        let group = ctx.device().create_bind_group(&BindGroupDesc {
             layout: self.layout,
-            entries,
-        })
+            entries: entries.clone(),
+        })?;
+        self.pass_groups_0.insert(entries, (group, frame));
+        Ok(group)
     }
 }
 
