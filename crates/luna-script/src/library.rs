@@ -173,12 +173,12 @@ impl Type {
         Some(match self {
             Type::Num | Type::Entity => {
                 let x = f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?);
-                if !x.is_finite() {
-                    Value::Null
-                } else if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
-                    json!(x as i64)
+                if x.is_finite() {
+                    // Parsed from the text `JSON.stringify` writes, Number::toString: integers
+                    // below 1e21 as digits, which parse as integers while they fit 64 bits.
+                    serde_json::from_str(&luna_script_rt::num_to_string(x)).ok()?
                 } else {
-                    json!(x)
+                    Value::Null
                 }
             }
             Type::Bool => Value::Bool(take(bytes, 1)?[0] != 0),

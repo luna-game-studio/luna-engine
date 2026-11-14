@@ -781,3 +781,28 @@ export function load(): void {{
         );
     }
 }
+
+#[test]
+fn a_handler_result_parses_to_the_same_json_in_both_forms() {
+    // `JSON.stringify` writes integers below 1e21 as digits, which parse as integers while they
+    // fit 64 bits; any other number parses as a double.
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+export function load(): void {
+  capability({ id: "t.json.numbers", effects: "read_only", summary: "Numbers.",
+    args: { x: "number" } }, (cx: CapabilityContext, { x }: { x: number }) => {
+    return { a: 9007199254740992 * x, b: 1152921504606846976 * x, c: -0 * x, d: 1e21 * x,
+      e: 0.1 * x, f: -9223372036854775808 * x, g: 18446744073709551616 * x, h: -9223372036854777856 * x };
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.json",
+        code,
+        &["main.ts#load/capability[t.json.numbers]"],
+        |app| app.invoke("t.json.numbers", json!({ "x": 1 })).unwrap(),
+    );
+    assert_eq!(r["a"], json!(9007199254740992u64));
+    assert_eq!(r["b"], json!(1152921504606847000u64));
+}
