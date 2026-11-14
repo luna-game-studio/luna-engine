@@ -5,7 +5,8 @@ use luna_tsc::{Form, Module, Output};
 
 /// A module that uses every construct T2 compiles: views of every field type, loops with
 /// labels, `continue` and `break`, `Math`, helpers, the trampoline, gets, sends, commands, a
-/// capability with arguments and a record result, throws, and an API entry.
+/// capability with arguments and a record result, throws, an API entry, and calls that take the
+/// context whose arguments call functions that take it too.
 const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, i64, system, u8, u32, Status } from "luna";
 import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 
@@ -18,6 +19,14 @@ const LIMIT = 100;
 function clampSpeed(v: number, max: number): number {
   if (v > max) return max;
   return v < -max ? -max : v;
+}
+
+function clamp(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function note(x: number): void {
@@ -49,6 +58,10 @@ export function load(): void {
         b.setSpeed(i, owner?.speed ?? Math.hypot(s, Math.sin(s)) % 7);
         const per = b.hits(i) / (b.small(i) | 1);
         if (b.live(i)) chunk.send(Hit, { who: chunk.entity(i), at: Math.max(s, per, chunk.step) / (n || 1) });
+        b.setSpeed(i, lerp(s, LIMIT, clamp(per, 0, 1)));
+        chunk.send(Hit, { who: chunk.entity(i), at: clamp(s, 0, 1) });
+        const k = clampSpeed(chunk.get(b.owner(i), Body)?.speed ?? 0, LIMIT);
+        note(chunk.get(clamp(b.owner(i), 0, b.owner(i)), Body)?.speed ?? k);
         note(s);
       }
     },
@@ -59,7 +72,7 @@ export function load(): void {
       const body = cx.registry.get(e, Body);
       if (!body) throw new Status("NOT_FOUND", `no body on ${e}`);
       if (by < 0) throw new RangeError(`boost ${by} below 0 (${hard})`);
-      cx.commands.insert(e, Body, { speed: body.speed + by, live: hard });
+      cx.commands.insert(e, Body, { speed: clampSpeed(body.speed + by, LIMIT), live: hard });
       return { speed: body.speed + by, hard };
     });
 
