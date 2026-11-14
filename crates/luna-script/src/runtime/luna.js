@@ -750,11 +750,11 @@ function failure(code, text) {
 }
 
 /** A checked entry's call of compiled function `id` with the first `len` bytes of the argument
- *  buffer, reading what `caps` returns: its result's length in the result buffer, or -1 when
- *  it is not linked and the interpreted body runs. A failure throws as the interpreted body
- *  would. */
-function enter(id, len, caps) {
-  if (caps && !captured.has(id)) {
+ *  buffer, reading what `caps` returns (at its first entry, or at every entry when `fresh`):
+ *  its result's length in the result buffer, or -1 when it is not linked and the interpreted
+ *  body runs. A failure throws as the interpreted body would. */
+function enter(id, len, caps, fresh) {
+  if (caps && (fresh || !captured.has(id))) {
     const r = raw.capture(id, JSON.stringify(captureValues(caps)));
     if (r === undefined) return -1;
     check(r);

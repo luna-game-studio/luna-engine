@@ -309,6 +309,18 @@ fn a_trampoline_that_enters_another_checked_entry_keeps_the_outer_arguments() {
 }
 
 #[test]
+fn a_nested_helper_reads_the_captures_of_the_closure_it_is_called_as() {
+    let (manifest, lib) = install("nested");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let before = compiled_calls();
+    for (k, v) in [(1, 2), (3, 6)] {
+        let r = app.invoke("counter_js.times", json!({ "k": k })).unwrap();
+        assert_eq!(r, json!({ "v": v }), "k = {k}");
+    }
+    assert_eq!(compiled_calls(), before + 2);
+}
+
+#[test]
 fn a_fault_in_compiled_code_names_the_typescript_file_line_and_column() {
     let (manifest, lib) = install("fault");
     let compiled = overflow(&manifest, Some(Library::File(lib)));
@@ -428,7 +440,9 @@ fn captured_negative_zero_infinity_and_nan_keep_their_bits() {
         both.push(read(&app, e, "example.counter_js::Edges").unwrap());
     }
     let bits = |b: &[u8]| -> Vec<u64> {
-        let bits = b.chunks(8).map(|c| u64::from_ne_bytes(c.try_into().unwrap()));
+        let bits = b
+            .chunks(8)
+            .map(|c| u64::from_ne_bytes(c.try_into().unwrap()));
         bits.collect()
     };
     let compiled = bits(&both[0]);
@@ -562,11 +576,11 @@ fn script_list_gives_form_library_build_and_counts() {
     assert_eq!(listed["form"], "compiled");
     assert_eq!(listed["library"], lib.display().to_string());
     assert_eq!(listed["build"], "5c1a2b3c4d5e6f70");
-    // Compiled: five systems, two handlers and three helpers; interpreted: `load`, five
+    // Compiled: five systems, two handlers and four helpers; interpreted: `load`, six
     // capabilities, `remember` and `relay`.
     assert_eq!(
         (listed["compiled"].clone(), listed["interpreted"].clone()),
-        (json!(10), json!(8))
+        (json!(11), json!(9))
     );
     assert_eq!(listed["stale"], 0);
     assert!(listed.get("functions").is_none(), "{listed}");

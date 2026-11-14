@@ -443,6 +443,8 @@ pub(crate) fn link(
             continue;
         };
         let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
+        // Declared inside another function: its key's path past the file is not a bare name.
+        let nested = f.key[f.file.len() + 1..].contains('/');
         let rewrite = match (d.kind.as_str(), d.sig()) {
             ("system" | "handler", _) => Some(Rewrite::Tag {
                 start: f.start,
@@ -454,16 +456,14 @@ pub(crate) fn link(
                 id: d.id,
                 sig,
                 captures: names(),
+                nested,
             }),
-            // Only a top-level function is in scope where the registration goes: its key's path
-            // past the file is a bare name.
-            ("script", Some(sig)) if !f.key[f.file.len() + 1..].contains('/') => {
-                Some(Rewrite::Script {
-                    id: d.id,
-                    sig,
-                    name: frame_name(&f.key).to_string(),
-                })
-            }
+            // Only a top-level function is in scope where the registration goes.
+            ("script", Some(sig)) if !nested => Some(Rewrite::Script {
+                id: d.id,
+                sig,
+                name: frame_name(&f.key).to_string(),
+            }),
             _ => None,
         };
         plans.entry(f.file.clone()).or_default().extend(rewrite);

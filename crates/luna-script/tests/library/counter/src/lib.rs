@@ -56,6 +56,7 @@ const REMEMBER: u32 = COMPILED_IDS + 8;
 const RELAYED: u32 = COMPILED_IDS + 9;
 const RELAY: u32 = COMPILED_IDS + 10;
 const EDGES: u32 = COMPILED_IDS + 11;
+const TIMES: u32 = COMPILED_IDS + 12;
 
 const DESCRIPTION: &str = r#"{
   "luna_tsc": 0,
@@ -90,7 +91,10 @@ const DESCRIPTION: &str = r#"{
     {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
      "params": ["num"], "result": "void"},
     {"key": "counter.ts#load/system[example.counter_js.edges].run", "fingerprint": "e2eef329983f9c2e",
-     "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]}
+     "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]},
+    {"key": "counter.ts#load/capability[counter_js.times]/times", "fingerprint": "72dc741f95c7cf97",
+     "kind": "helper", "id": 2147483660, "captures": [["k", "num"]],
+     "params": ["num"], "result": "num"}
   ],
   "sites": [
     ["counter.ts#load/system[example.counter_js.increment].run", 0],
@@ -110,7 +114,8 @@ const DESCRIPTION: &str = r#"{
     ["counter.ts#spawnCounter", 0],
     ["counter.ts#spawnCounter", 64],
     ["counter.ts#relayed", 51],
-    ["counter.ts#load/system[example.counter_js.edges].run", 0]
+    ["counter.ts#load/system[example.counter_js.edges].run", 0],
+    ["counter.ts#load/capability[counter_js.times]/times", 0]
   ],
   "cells": [],
   "layouts": {
@@ -161,6 +166,7 @@ mod site {
     pub const SPAWN_COUNTER_SPAWN: u32 = 15;
     pub const RELAYED_RELAY: u32 = 16;
     pub const EDGES: u32 = 17;
+    pub const TIMES: u32 = 18;
 }
 
 /// `example.counter_js::Stepped`.
@@ -236,6 +242,15 @@ fn call(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize,
         SPAWN_COUNTER => {
             let _slot = args.id()?;
             let r = spawn_counter(&mut cx);
+            out.number(rt::finish(&cx, r)?)?;
+        }
+        TIMES => {
+            let x = args.number()?;
+            let r = cx.closure(site::TIMES).and_then(|mut c| {
+                let k = c.number().map_err(|s| Fault::host(site::TIMES, s))?;
+                // return x * k;
+                Ok(x * k)
+            });
             out.number(rt::finish(&cx, r)?)?;
         }
         RELAYED => {

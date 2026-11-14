@@ -96,12 +96,14 @@ pub(crate) enum Rewrite {
         captures: Vec<String>,
     },
     /// The function starting at `start` begins with a checked entry into compiled function
-    /// `id`, whose parameters and result `sig` gives.
+    /// `id`, whose parameters and result `sig` gives. A `nested` function's captures are read
+    /// at every entry: each call of the function around it makes a closure of its own.
     Entry {
         start: u32,
         id: u32,
         sig: String,
         captures: Vec<String>,
+        nested: bool,
     },
     /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
     Script { id: u32, sig: String, name: String },
@@ -224,7 +226,11 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, it, flags);
         let Some(Rewrite::Entry {
-            id, sig, captures, ..
+            id,
+            sig,
+            captures,
+            nested,
+            ..
         }) = self.at(it.span.start)
         else {
             return;
@@ -239,7 +245,7 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             // Only plain parameters cross: the interpreted body runs.
             return;
         };
-        let Some(text) = entry(*id, sig, captures, &names) else {
+        let Some(text) = entry(*id, sig, captures, *nested, &names) else {
             return;
         };
         let entry = statements(self.allocator, &text);
@@ -252,7 +258,13 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
 /// runtime's argument buffer by the boundary encoding (little-endian, packed) and the
 /// function returns the compiled result; otherwise, or when the function is not linked, the
 /// interpreted body runs. `None` for a signature that does not cross.
-fn entry(id: u32, sig: &str, captures: &[String], names: &[String]) -> Option<String> {
+fn entry(
+    id: u32,
+    sig: &str,
+    captures: &[String],
+    nested: bool,
+    names: &[String],
+) -> Option<String> {
     let (params, result) = sig.split_once(':')?;
     if params.len() != names.len() {
         return None;
@@ -304,8 +316,13 @@ fn entry(id: u32, sig: &str, captures: &[String], names: &[String]) -> Option<St
     } else {
         checks.join(" && ")
     };
+    let fresh = if nested && !captures.is_empty() {
+        ", true"
+    } else {
+        ""
+    };
     Some(format!(
-        "if ({checks}) {{ {puts} if (__luna_enter({id}, {at}, {}) >= 0) {ret} }}",
+        "if ({checks}) {{ {puts} if (__luna_enter({id}, {at}, {}{fresh}) >= 0) {ret} }}",
         thunk(captures)
     ))
 }

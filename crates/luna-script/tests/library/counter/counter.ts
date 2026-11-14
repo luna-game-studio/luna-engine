@@ -144,6 +144,17 @@ export function load(): void {
     summary: "`relayed(a, b)`: a helper that calls back into the interpreter before it reads `b`.",
     input_schema: { type: "object" },
   }, (cx: CapabilityContext, { a, b }: { a: number; b: number }) => ({ v: relayed(a, b) }));
+
+  capability({
+    id: "counter_js.times", effects: "read_only",
+    summary: "`times(2)`, where each call makes a `times` that multiplies by its `k`.",
+    input_schema: { type: "object" },
+  }, (cx: CapabilityContext, { k }: { k: number }) => {
+    function times(x: number): number {
+      return x * k;
+    }
+    return { v: times(2) };
+  });
 }
 
 /** Counter `e`'s value times `gain`; past u32 it faults the module. */
