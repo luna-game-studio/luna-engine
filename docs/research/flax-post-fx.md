@@ -153,9 +153,11 @@ Worth refusing, for luna:
 
 ## 4. What luna takes
 
-- **`PostFxVolume` + `PostFxSettings` components** (`PostFxSettings` also on the renderer's
-  singleton, where it is the project default that Flax and Unreal keep in settings), with an
-  override mask per field group, blended per view from the camera position:
+- **`PostFxVolume` and one component per setting group** (`BloomSettings`, `ExposureSettings`
+  and the others, as Flax splits `PostProcessSettings`; each group also on the renderer's
+  singleton, where it is the project default that Flax and Unreal keep in settings), each setting
+  with an `override_<setting>` bool beside it (ADR 0040), blended per view from the camera
+  position:
   unbounded volume, priority, size, stable tiebreak, blend radius outside the bounds (Unreal's
   reading — it is the one that makes "walking in" a transition for a camera, and it needs no
   inside-the-box distance), blend weight, half-weight rule for enums.

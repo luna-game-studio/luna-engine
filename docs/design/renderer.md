@@ -22,8 +22,8 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `Material` | `base_color: [f32;4]`, `metallic`, `roughness`, `emissive: [f32;3]`, `base_color_tex`, `normal_tex`, `metal_rough_tex`, `lightmap_tex`, `emissive_tex: Option<Entity>` (`Texture` entities; `lightmap_tex` is baked light added to what the surface gives off, `emissive_tex` multiplies `emissive`), `blend: u32` (`opaque`, `cutout`, `blend`, `add`: how the surface covers what is behind it, which no alpha changes), `alpha_cutoff: f32` (a cutout's threshold), `shading: u32` (`lit`, `unlit`, `transmitting`, on either path), `distortion: f32` (a see-through surface's index of refraction minus one: how far it shifts the opaque scene behind it, in fractions of the frame); see "Transparency" |
 | `MaterialSlots` | `materials: [Option<Entity>; 16]`: a material list; an instance whose `MeshInstance.material` names it draws cluster slot `s` with `materials[s]` (none: the default material) |
 | `Texture` | `width`, `height: u32`; the texels are the blob `luna-renderer::pixels` (RGBA8, rows top to bottom, exactly `4 * width * height` bytes) |
-| `RenderSettings` | on the `luna.renderer` singleton: `debug_view: u32` (a `DebugView`), `lod_threshold_px: f32`, `occlusion: bool`, `backface_culling: bool`, `render_scale: f32`, `shadow_map_size: u32`, `shadow_cascades: u32`, `sharpen: f32`, `fog_shadows: bool`, `clouds: bool`, `atmosphere: bool`, `lens_flare: f32`, `white_temp: f32`, `white_tint: f32` (each named in the section of the family it switches) |
-| `PostFxSettings`, `PostFxVolume` | the post-process block and the volumes that blend it per view ("Post-process effects") |
+| `RenderSettings` | on the `luna.renderer` singleton: `debug_view: u32` (a `DebugView`), `lod_threshold_px: f32`, `occlusion: bool`, `backface_culling: bool`, `render_scale: f32`, `shadow_map_size: u32`, `shadow_cascades: u32` (each named in the section of the family it switches): the renderer's own switches, the same for every view |
+| `BloomSettings`, `ExposureSettings`, `ToneMappingSettings`, `ColorGradingSettings`, `CameraArtifactsSettings`, `DepthOfFieldSettings`, `MotionBlurSettings`, `AntialiasingSettings`, `AmbientOcclusionSettings`, `ReflectionSettings`, `PostFxVolume` | the post-process setting groups and the volumes that blend them per view ("Post-process effects") |
 | `DirectionalLight` | `color: [f32;3]`, `illuminance: f32`, and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`, `shadow_distance: f32`, `shadow_fade: f32`, `shadow_blend: f32`; it travels down the entity's own −Z ("Lights", "Directional shadows") |
 | `PointLight` | `color: [f32;3]`, `intensity: f32`, `range: f32` (position from the entity's pose) |
 | `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `inner_angle: f32`, `outer_angle: f32` (the cone's half-angles, radians), and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`; position from the entity's pose, and the cone points down its own −Z ("Lights") |
@@ -125,7 +125,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` strand fields | read_only | `strand_draws` and `strand_segments` the last frame's strand pass drew |
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` block, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` settings, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -201,27 +201,30 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 ## Post-process effects
 
 `crates/luna-renderer/src/post_fx.rs` and the bloom chain in `src/gpu.rs` (added with the map
-"post-process effects and the volumes that manage them"). Effects are driven by one settings block
+"post-process effects and the volumes that manage them"). Effects are driven by one set of settings
 per view, folded from volumes the way Unreal's post process volumes and Flax's PostFx volumes work;
 `docs/research/flax-post-fx.md` has the primary sources.
 
-- **Settings.** `PostFxSettings` holds what the renderer can draw: bloom (`bloom_intensity` — 0
-  turns it off — `bloom_threshold`, `bloom_threshold_knee`, `bloom_clamp`, `bloom_base_mix`,
-  `bloom_high_mix`), `exposure` in EV, `tonemap` (0 ACES, 1 Neutral, 2 None), grading
-  (`saturation`, `contrast`, `gamma`, `gain`, `offset`, and the same five per tonal range), and
-  `vignette` / `vignette_shape`, then the fields of the families that came after: grain, chromatic
-  aberration and fade, eye adaptation, `antialiasing`, depth of field, ambient occlusion,
-  motion vectors and motion blur, reflections, and a grading table (`grading_lut`,
-  `grading_lut_weight`). Each field has a bit in `overrides` (`PostFxSettings::BLOOM_INTENSITY` …
-  `GRADING_LUT_WEIGHT`, `ALL`), so a holder changes only what it means to change. On the
-  `luna.renderer` singleton the block is the project's look and its mask is ignored; on an entity
-  with a `PostFxVolume` it is that volume's contribution.
-59 of the mask's 64 bits taken. The fog is scene data, a `Fog` component, and no
-  volume blends it ("Sky, atmosphere and fog")  `RenderSettings` fields on the singleton, the same for every view, and no volume changes them:
-  `render_scale`, `shadow_map_size`, `shadow_cascades`, `sharpen`, `fog_shadows`,
-  `lens_flare`, `white_temp` and `white_tint`. A shadow's settings are its light's ("Directional
-  shadows") and the sky's are its `Sky` component's ("Sky, atmosphere and fog"), so no volume
-  blends them either.
+- **Settings.** A view's look is ten setting groups, one component each (ADR 0040), and
+  `PostFx` is one of each, the settings a view renders with: `BloomSettings` (`bloom_intensity`
+  — 0 turns it off — `bloom_threshold`, `bloom_threshold_knee`, `bloom_clamp`, `bloom_base_mix`,
+  `bloom_high_mix`), `ExposureSettings` (`exposure` in EV and eye adaptation), `ToneMappingSettings`
+  (`tonemap`, 0 ACES, 1 Neutral, 2 None, and the white balance), `ColorGradingSettings`
+  (`saturation`, `contrast`, `gamma`, `gain`, `offset`, the same five per tonal range, and the
+  grading table), `CameraArtifactsSettings` (vignette, grain, chromatic aberration, fade, lens
+  flare), `DepthOfFieldSettings`, `MotionBlurSettings`, `AntialiasingSettings` (`antialiasing` and
+  `sharpen`), `AmbientOcclusionSettings` and `ReflectionSettings`. Every setting `x` of a group is
+  followed, after the group's settings, by a bool `override_x`. On the `luna.renderer` singleton
+  the groups are the project's look and the overrides are ignored; on an entity with a
+  `PostFxVolume` a group is that volume's contribution, each setting only where its override is
+  true, and a volume holds only the groups it changes. An override is a field like any other: a
+  script, `luna.registry.set` and a scene file write it by name, and a snapshot or a scene file
+  keeps it by name, so a setting added to a group changes no stored volume.
+  What a volume blends is a view's look and nothing else. The fog (with whether the sun shadows
+  its glow) is scene data, a `Fog` component ("Sky, atmosphere and fog"); a shadow's settings are
+  its light's ("Directional shadows") and the sky's its `Sky` component's; `render_scale`, the
+  debug view, the culling and level-of-detail switches and the shadow maps' size and count are
+  `RenderSettings` fields on the singleton, the same for every view. No volume blends any of them.
 - **Volumes.** `PostFxVolume { half_extents, priority, blend_radius, blend_weight, bounded }` over
   the entity's own pose (`GlobalTransform`, else `RenderTransform`), so a rotated, scaled or
   parented volume is a rotated, scaled or parented box. An unbounded volume reaches every view; a
@@ -230,9 +233,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   scale stretches the box. The default radius is 1 m: measured outside the box as Unreal's is,
   and Unreal's default.
 - **Fold.** Per view, ascending `priority`, then the larger box, then the older entity: the tighter
-  volume wins, and the answer is deterministic. Each collected volume lerps its marked fields from
-  the running block by its weight (`blend_weight` × the radius fade); the modes (`tonemap`,
-  `antialiasing`, `motion_vectors`) do not lerp and take the volume's value from a weight of
+  volume wins, and the answer is deterministic. Each collected volume lerps the settings it marks from
+  the running settings by its weight (`blend_weight` × the radius fade); the modes (`tonemap`,
+  `antialiasing`) do not lerp: a volume switches them, taking its value from a weight of
   0.5. `auto_exposure` is an amount, 0 to 1, and lerps: a volume a quarter of the way in takes a
   quarter of the adapted exposure. The grading table cannot lerp either, and switches rather than
   blends: a volume that marks it replaces it wherever it reaches, at any weight, and
@@ -294,11 +297,12 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   draw, the tonal-range grading costs about 15 µs a pass over an ungraded one and a table lookup
   about 8 µs, so baking would save under 10 µs a view a frame and add a bake pass and a table
   whose input range has to cover the HDR image.
-- **Reach and reporting.** Everything is Registry data, so `ecs.set` on the singleton and
-  `ecs.spawn` of a volume are the whole interface (R6.1, R12.4); `luna_renderer::post_fx_at`
-  answers "what would a view at this point draw with" without a GPU, and `render.stats` reports the
-  main view's `post_fx` block, `post_fx_volumes` and `bloom_passes`.
-- **The other fields of the block.** Tonal-range grading (`*_shadows`, `*_midtones`,
+- **Reach and reporting.** Everything is Registry data, so `luna.registry.set` on the singleton and
+  `luna.registry.spawn` of a volume with the groups it changes are the whole interface (R6.1,
+  R12.4); `luna_renderer::post_fx_at` answers "what would a view at this point draw with" without
+  a GPU, and `render.stats` reports the main view's settings as `post_fx` (every setting of every
+  group by name, without the overrides), `post_fx_volumes` and `bloom_passes`.
+- **The other settings.** Tonal-range grading (`*_shadows`, `*_midtones`,
   `*_highlights` with `shadows_max` / `highlights_min`), `grain` / `grain_size` (the particle's
   size as a share of the frame's height, 1.6 pixels at 1080 rows by default) / `grain_speed`,
   `chromatic_aberration` (the red and blue channels read apart, growing from nothing in the middle
@@ -345,7 +349,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   frame's size; the temporal resolve runs before bloom and adds no pass after the tonemap, and
   is also what scales up a frame drawn below the target's size ("The temporal scale-up"). SMAA
   is not built: one spatial mode and one temporal mode are what the family asks for.
-- **Lens flare.** `RenderSettings::lens_flare` (0 off) adds, in the tonemap, five ghosts strung
+- **Lens flare.** `CameraArtifactsSettings::lens_flare` (0 off) adds, in the tonemap, five ghosts strung
   along the line from the sun's place on screen through the middle of the frame, on the far side
   of the middle: each a soft disc of the colour of the sun's own pixel, tinted, larger and weaker
   than the last (radius 0.03 + 0.025·i of the frame's height, weight 0.5 / i). A pixel outside
@@ -353,11 +357,11 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   while the sun is in the frame and its pixel is sky: the lighting pass
   writes alpha 0 for sky and 1 for geometry, and every pass between it and the tonemap
   (reflections, depth of field, motion blur, the temporal resolve) carries that alpha through.
-- **White balance.** `RenderSettings::white_temp` (kelvin, 6500 neutral, from 2000) and
+- **White balance.** `ToneMappingSettings::white_temp` (kelvin, 6500 neutral, from 2000) and
   `white_tint` (−1 to 1) are the white the image is balanced for: the colour of the light that
   should come out white, which is what the two settings of these names are in Flax and Unreal.
   The exposed image is multiplied before grading by a blackbody fit's value at 6500 K divided by
-  its value at `white_temp` (computed once a frame on the CPU), the latter leaned green by a positive tint, so a higher temperature
+  its value at `white_temp` (computed per view on the CPU), the latter leaned green by a positive tint, so a higher temperature
   warms the image, a positive tint leans it magenta, and the neutral setting multiplies by
   exactly one. It is an RGB gain, not a chromatic adaptation through a cone space.
 - **Render scale and where the scale-up happens.** `RenderSettings::render_scale` (0.05 to 1) is
@@ -473,7 +477,7 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
     192² target spreads as a 96² target drawing the same frame does (74 against 87, 96 against
     112, the scale-up's filter accounting for the difference), where the bias in those modes
     would give 152 and 191.
-- **Sharpening.** `RenderSettings::sharpen` (0 off) is one filter at every render scale, in the
+- **Sharpening.** `AntialiasingSettings::sharpen` (0 off) is one filter at every render scale, in the
   `upscale` pass after its own filter: the correction is four times the filtered colour minus
   the four source texels around the nearest one, limited to a quarter of the local contrast —
   the spread between the least and the greatest of that texel and those four — so a flat area
@@ -630,7 +634,7 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
   the sky's light at the radiance the sky is drawn with, with no strength to scale it: a black
   sky turns indirect light off and leaves emissive as the only unlit source. Fog's colour is no
   part of it.
-- **The exposure that goes with it.** The default `exposure` is −0.6 EV (`PostFxSettings::default()`; `NEUTRAL` keeps 0): a grey wall (base
+- **The exposure that goes with it.** The default `exposure` is −0.6 EV (`ExposureSettings::default()`; `NEUTRAL` keeps 0): a grey wall (base
   colour 0.5) lit at 45 degrees by a sun of illuminance 3 under the default sky then reads
   [174, 183, 196] at 96 pixels, where it read [184, 184, 185] with indirect light at 6% of the sky's
   radiance and exposure 0, within 6 of 765 in the three channels' sum; the light the sky
@@ -806,7 +810,7 @@ The decal loop in the `lighting` function of `src/shaders.rs`; `DecalGpu` in `sr
 - **The fog scatters the sun.** The fog's radiance is `color` plus the sun's colour times a
   forward Henyey-Greenstein phase (g = 0.6, `fog_phase`), so fog glows towards the sun and not
   away from it.
-- **Fog shadows.** `RenderSettings::fog_shadows` (on by default) multiplies that sun term by the
+- **Fog shadows.** `Fog::shadows` (on by default) multiplies that sun term by the
   share of the fog along the ray that the sun reaches: the variant's own `light_visibility` at
   eight points, each where an equal share of the ray's opacity has gathered (the inverse of the
   optical depth), so each counts the same and the points crowd where the fog is thick and near:
@@ -1017,7 +1021,7 @@ probe from the scene.
   first three. A light casts while `cast_shadows` is on and its strength is above 0, so a sun or
   a spot that sets nothing casts a shadow, and a scene file or a script that leaves the fields
   out gets the same. The sun's shadow is the one drawn; without a sun that casts, the view casts
-  no directional shadow. `PostFxSettings` has no shadow field and no volume blends one.
+  no directional shadow. No setting group has a shadow field and no volume blends one.
 - **The frame's budget.** `RenderSettings::shadow_map_size` (2048 by default, from 16 to 8192)
   is the side of each cascade map in texels and `RenderSettings::shadow_cascades` (4 by default,
   from 1 to 4) how many cascades the range is split into. They are what a frame may spend rather
@@ -1416,10 +1420,10 @@ probe from the scene.
 `crates/luna-renderer/src/gpu.rs` and the `velocity` pass in `src/shaders.rs` (ticket "a velocity
 buffer from the previous frame's transforms"), the first half of the temporal family.
 
-- **Setting.** `motion_vectors` (0 off — the default, so no frame pays) records one compute pass and
-  one `Rg32Float` image per view. Whatever reprojects asks for the pass on its own: motion blur,
-  the temporal resolve, the reflection resolve, and the debug view (`DebugView::Velocity`), so the
-  map can be looked at without any effect consuming it. `render.stats` reports
+- **When.** No setting turns the pass on: whatever reads it records it, so a frame that reads
+  none pays nothing. It is one compute pass and one `Rg32Float` image per view, recorded for
+  motion blur, the temporal resolve, the reflection resolve, and the debug view
+  (`DebugView::Velocity`), so the map can be looked at without any effect consuming it. `render.stats` reports
   `motion_vector_passes`, the views that recorded one, the main view among them.
 - **What it reads.** The inputs were already uploaded every frame: the visibility buffer gives the
   pixel's instance slot (through `visible`), the depth buffer gives its world position (the same
@@ -1442,8 +1446,7 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
 - **Debug view.** `DebugView::Velocity` shows it through the tonemap's existing debug branch (grey
   is still, red to the right, green upward), with a 1 x 1 placeholder bound on frames that have no
   map so the binding type never changes.
-- **Tests.** Null backend: the pass exists exactly while `motion_vectors` is on, once per frame, and
-  the rest of the frame is untouched. GPU, three backends: a still scene reprojects onto itself in
+- **Tests.** Null backend: the pass exists exactly while something reads it, once per frame. GPU, three backends: a still scene reprojects onto itself in
   grey (the sky too); a camera that slides right gives the ball a negative x velocity and no y; a
   ball that moves left does the same, and a ball that stops returns to zero; a dynamic ball
   written to the left does the same and one written in place again returns to zero; so does a

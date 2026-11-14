@@ -73,3 +73,5 @@ Superseded in part by ADR 0036. The block has no shadow field: a shadow's streng
 The two consequences about where effects are drawn and what waits were rewritten on the same date. They had said that effects are drawn in two places, the bloom chain and the tonemap, and that depth of field, motion blur, screen-space reflections, temporal anti-aliasing, lens flares and FXAA waited for motion vectors, a history buffer, a cubemap or a second image; all of those are built.
 
 Amended 2026-11-13. The fog is not part of the block: it is scene data, a `luna-renderer::Fog` component, one per scene, which every view looks through and no volume blends.
+
+Superseded by ADR 0040 in what the settings are: `PostFxSettings` and its override mask are gone. A view's look is ten setting groups, one component each, and a volume marks each setting it changes with an `override_<setting>` bool, written and stored by name. The amendment that put settings added after the mask filled in `RenderSettings` is undone: those that are a view's look are in the groups, and the fog's shadowing is the `Fog`'s. The fold, its order and the volume's box and blend radius stand.

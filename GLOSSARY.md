@@ -360,12 +360,16 @@ A screen-sized 32-bit target holding the visible cluster and triangle per pixel,
 **Dynamic Mesh**:
 A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry. It casts shadows into the cascades and the atlas tiles and writes its own motion from last frame's vertices.
 
-**Post FX Settings**:
-The block of look parameters one holder sets (bloom, exposure, tone mapping, grading, shadows, reflections, depth of field, motion blur, antialiasing), each field marked by a bit in its override mask so a holder changes only what it means to change. On the `luna.renderer` singleton it is the project's look; on a volume entity it is that volume's contribution. A look setting added while the mask was full is a `RenderSettings` field that no volume blends, and the fog is scene data, which no volume blends either.
-_Avoid_: Post-process material, effects list
+**Setting Group**:
+One component of a view's look parameters: `BloomSettings`, `ExposureSettings`, `ToneMappingSettings`, `ColorGradingSettings`, `CameraArtifactsSettings`, `DepthOfFieldSettings`, `MotionBlurSettings`, `AntialiasingSettings`, `AmbientOcclusionSettings` or `ReflectionSettings`. Each setting `x` has a bool `override_x` beside it, so a holder changes only what it means to change. On the `luna.renderer` singleton the groups are the project's look and the overrides are ignored; on a volume entity a group is that volume's contribution. The sky, the fog, a light's shadow and the renderer's own switches (`RenderSettings`) are not in any group, and no volume blends them.
+_Avoid_: Post FX settings block, override mask, post-process material, effects list
+
+**Override**:
+The `override_<setting>` bool of a Setting Group on a volume: true blends that setting into the views the volume reaches, false leaves it as it was. Written and stored by its name, like any field.
+_Avoid_: Override bit, mask
 
 **Post FX Volume**:
-An entity with a box and a blend weight whose `PostFxSettings` blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
+An entity with a box and a blend weight whose Setting Groups blend into every view whose eye stands inside the box or within its blend radius, in priority order: the way art direction reaches a camera.
 _Avoid_: Zone, trigger (for the effect)
 
 **Grading Table**:
@@ -454,12 +458,12 @@ The shift in exposure a view applies because its luminance differs from the valu
 _Avoid_: Auto exposure (Flax's name for the same thing; the engine says eye adaptation), tonemap exposure
 
 **Bloom**:
-The light that spreads past an edge because the frame's brightest pixels are blurred into it, added between the post-process block and the tonemap. Its threshold is a level of the scene as the adapted eye sees it, not of the display and not of the scene's raw light, so a scene the eye has adapted to blooms the same however bright it is.
+The light that spreads past an edge because the frame's brightest pixels are blurred into it, added between the post-process slot and the tonemap. Its threshold is a level of the scene as the adapted eye sees it, not of the display and not of the scene's raw light, so a scene the eye has adapted to blooms the same however bright it is.
 _Avoid_: Glow, glare
 
-**Post FX Block**:
-The settings one view renders with: the singleton's block folded with every volume that reaches that view's eye, computed per view each frame. An effect whose settings are `PostFxSettings` fields reads it and never the volumes. An effect whose setting is a `RenderSettings` field (white balance, lens flare, sharpening) reads the singleton instead, so it is the same in every view.
-_Avoid_: Settings stack (in prose)
+**Post FX**:
+The settings one view renders with (`PostFx`, one of each Setting Group): the singleton's groups folded with every volume that reaches that view's eye, computed per view each frame. Every effect reads it and never the volumes.
+_Avoid_: Settings stack (in prose), post FX block
 
 ## Resources
 
