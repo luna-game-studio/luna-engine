@@ -459,3 +459,83 @@ export function load(): void {
         json!([{ "x": 0.1f32 as f64, "n": -3, "on": true, "who": bits }, { "at": [0.5, 2] }, bits])
     );
 }
+
+#[test]
+fn a_number_that_is_not_an_entity_fails_the_same_in_both_forms() {
+    let code = r#"import { capability, component, system, u32 } from "luna";
+import type { CapabilityContext, Chunk, Entity } from "luna";
+
+export const Health = component("t.ent::Health", { hp: u32 });
+
+export function load(): void {
+  capability({ id: "t.ent.despawn", effects: "mutating", summary: "Despawns `e` plus `by`.",
+    args: { e: "entity", by: "number" } }, (cx: CapabilityContext, { e, by }: { e: Entity; by: number }) => {
+    cx.commands.despawn(e + by);
+    return { done: true };
+  });
+  capability({ id: "t.ent.get", effects: "read_only", summary: "The hit points of `e` times `by` over `by`.",
+    args: { e: "entity", by: "number" } }, (cx: CapabilityContext, { e, by }: { e: Entity; by: number }) => {
+    return { hp: cx.registry.get(e * by / by, Health)?.hp ?? -1 };
+  });
+  capability({ id: "t.ent.edit", effects: "mutating", summary: "Edits `e` plus `by`.",
+    args: { e: "entity", by: "number", op: "integer" } },
+    (cx: CapabilityContext, { e, by, op }: { e: Entity; by: number; op: number }) => {
+    const x = e + by;
+    if (op === 0) cx.commands.insert(x, Health, { hp: 1 });
+    if (op === 1) cx.commands.remove(x, Health);
+    if (op === 2) cx.commands.attach(x, e);
+    if (op === 3) cx.commands.attach(e, x);
+    if (op === 4) cx.commands.detach(x);
+    return { done: true };
+  });
+  system({ name: "t.ent.look", query: { read: [Health] }, reads: [Health],
+    run(chunk: Chunk) {
+      for (let i = 0; i < chunk.len; i++) {
+        if (chunk.get(chunk.entity(i) - 0.5, Health)) return;
+      }
+    },
+  });
+}
+"#;
+    let keys = [
+        "main.ts#load/capability[t.ent.despawn]",
+        "main.ts#load/capability[t.ent.get]",
+        "main.ts#load/capability[t.ent.edit]",
+        "main.ts#load/system[t.ent.look].run",
+    ];
+    let (r, ..) = same_in_both_forms("t.ent", code, &keys, |app| {
+        let e = spawn(app, &[("t.ent::Health", &7u32.to_ne_bytes())]);
+        let bits = e.to_bits() as f64;
+        let mut out = Vec::new();
+        let mut ask = |app: &mut App, id: &str, args: Value| {
+            let r = app.invoke(id, args).map_err(|e| e.to_string());
+            out.push(json!([id, format!("{r:?}")]));
+        };
+        ask(app, "t.ent.despawn", json!({ "e": bits, "by": 0.5 }));
+        ask(app, "t.ent.despawn", json!({ "e": 0, "by": -1 }));
+        ask(app, "t.ent.despawn", json!({ "e": bits, "by": -bits }));
+        ask(app, "t.ent.get", json!({ "e": bits, "by": 0 }));
+        ask(app, "t.ent.get", json!({ "e": bits, "by": 1 }));
+        for op in 0..5 {
+            ask(app, "t.ent.edit", json!({ "e": bits, "by": 0.5, "op": op }));
+        }
+        app.update();
+        let alive = app.registry.contains(e);
+        out.push(json!(["alive", alive, read(app, e, "t.ent::Health")]));
+        json!(out)
+    });
+    let text = r.to_string();
+    for x in [
+        "7.5 is not an entity",
+        "-1 is not an entity",
+        "\"invalid arguments: 0 is not an entity",
+        "NaN is not an entity",
+    ] {
+        assert!(text.contains(x), "{x}: {text}");
+    }
+    assert_eq!(
+        r.as_array().unwrap().last().unwrap()[1],
+        json!(true),
+        "{text}"
+    );
+}

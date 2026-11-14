@@ -145,7 +145,10 @@ impl Call {
         // SAFETY: the host writes exactly `size_of::<T>()` bytes or none.
         let dst =
             unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, size_of::<T>()) };
-        match self.host.get(Entity::from_number(entity).0, component, dst) {
+        match self
+            .host
+            .get(Entity::checked(site, entity)?, component, dst)
+        {
             // SAFETY: the host wrote the component's bytes; `T` is its layout.
             Ok(()) => Ok(Some(unsafe { v.assume_init() })),
             Err(status::NOT_FOUND) => Ok(None),
@@ -167,7 +170,7 @@ impl Call {
         component: u32,
         bytes: &[u8],
     ) -> Result<(), Fault> {
-        let e = Entity::from_number(entity).0;
+        let e = Entity::checked(site, entity)?;
         self.host
             .insert(e, component, bytes)
             .map_err(|s| Fault::host(site, s))
@@ -175,19 +178,22 @@ impl Call {
 
     /// `commands.remove(entity, C)`.
     pub fn remove(&mut self, site: u32, entity: f64, component: u32) -> Result<(), Fault> {
-        let e = Entity::from_number(entity).0;
+        let e = Entity::checked(site, entity)?;
         (self.host.remove(e, component)).map_err(|s| Fault::host(site, s))
     }
 
     /// `commands.despawn(entity)`.
     pub fn despawn(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
-        let e = Entity::from_number(entity).0;
+        let e = Entity::checked(site, entity)?;
         self.host.despawn(e).map_err(|s| Fault::host(site, s))
     }
 
     /// `commands.attach(child, parent)`.
     pub fn attach(&mut self, site: u32, child: f64, parent: f64) -> Result<(), Fault> {
-        let (c, p) = (Entity::from_number(child).0, Entity::from_number(parent).0);
+        let (c, p) = (
+            Entity::checked(site, child)?,
+            Entity::checked(site, parent)?,
+        );
         self.host
             .attach(c, p, None)
             .map_err(|s| Fault::host(site, s))
@@ -195,7 +201,7 @@ impl Call {
 
     /// `commands.detach(entity)`.
     pub fn detach(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
-        let e = Entity::from_number(entity).0;
+        let e = Entity::checked(site, entity)?;
         self.host.detach(e).map_err(|s| Fault::host(site, s))
     }
 
@@ -290,6 +296,21 @@ impl<'a> Chunk<'a> {
 pub struct Entity(pub u64);
 
 impl Entity {
+    /// The entity number `x` names as an argument of a host call, checked as the interpreted
+    /// call checks it: a whole number above 0 and below 2^53 (0 is never an entity). Anything
+    /// else fails the call with the interpreted call's status and message.
+    pub fn checked(site: u32, x: f64) -> Result<u64, Fault> {
+        if x > 0.0 && x.fract() == 0.0 && x < 9_007_199_254_740_992.0 {
+            return Ok(x as u64);
+        }
+        Err(Fault::status(
+            site,
+            status::INVALID,
+            format!("{x} is not an entity"),
+        ))
+    }
+
+    /// The entity number `x` stored in an entity field, wrapped as a typed array wraps it.
     pub fn from_number(x: f64) -> Entity {
         let low = crate::to_uint32(x);
         let high = crate::to_uint32((x / 4294967296.0).floor());
