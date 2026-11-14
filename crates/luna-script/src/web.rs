@@ -227,6 +227,14 @@ impl Engine for Browser {
         Ok(luna_realm_take(self.realm))
     }
 
+    fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
+        let hex: String = args.iter().map(|b| format!("{b:02x}")).collect();
+        self.call("call_script", function, &hex)?;
+        let out: String = serde_json::from_str(&luna_realm_take(self.realm)).unwrap_or_default();
+        let byte = |k: usize| u8::from_str_radix(out.get(2 * k..2 * k + 2)?, 16).ok();
+        Ok((0..out.len() / 2).filter_map(byte).collect())
+    }
+
     fn serve(
         &self,
         index: u32,
@@ -321,7 +329,7 @@ pub fn luna_script_raw(
         .map(|(k, kind)| match kind {
             Kind::Num => Arg::Num(a[k]),
             Kind::Text => Arg::Text(String::from_utf8_lossy(bytes(k)).into_owned()),
-            Kind::Bytes => Arg::Bytes(bytes(k)),
+            Kind::Bytes => Arg::Bytes(bytes(k).into()),
             Kind::Ids => {
                 let (ids, _) = bytes(k).as_chunks::<4>();
                 Arg::Ids(ids.iter().map(|b| u32::from_le_bytes(*b)).collect())

@@ -2,8 +2,8 @@
 [docs]
 
 [entry luna.script kind=singleton]
-summary = "The script host's singleton: holds `luna-script::ScriptSettings` and the blobs `luna-script::scripts` and `luna-script::eval_grants`."
-details = "The script host's singleton. `luna-script::ScriptSettings` is its policy; the blob `luna-script::scripts` is a JSON object by script module name with each module's entry file, backend, trust and last error, which `script.list` shows. The blob `luna-script::eval_grants`, set by the App, holds the most any `script.eval` may get, as JSON in the shape of a manifest's `grants` (`{\"registry_write\": [\"game\"], \"send\": [], \"invoke\": [\"physics\"]}`), where `*` in a list names every module, channel or capability area (`invoke`'s `*` leaves out the area `module`, which must be named). Without it, an eval may write every module's inputs, send to every channel and invoke the read-only capabilities of every area but `module`; a capability that changes the engine needs its area named, never through `*`. An eval never changes this singleton."
+summary = "The script host's singleton: holds `luna-script::ScriptSettings` and the blobs `luna-script::scripts`, `luna-script::eval_grants` and `luna-script::libraries`."
+details = "The script host's singleton. `luna-script::ScriptSettings` is its policy; the blob `luna-script::scripts` is a JSON object by script module name with each module's entry file, backend, trust and last error, which `script.list` shows. The blob `luna-script::eval_grants`, set by the App, holds the most any `script.eval` may get, as JSON in the shape of a manifest's `grants` (`{\"registry_write\": [\"game\"], \"send\": [], \"invoke\": [\"physics\"]}`), where `*` in a list names every module, channel or capability area (`invoke`'s `*` leaves out the area `module`, which must be named). Without it, an eval may write every module's inputs, send to every channel and invoke the read-only capabilities of every area but `module`; a capability that changes the engine needs its area named, never through `*`. An eval never changes this singleton. The blob `luna-script::libraries`, written by `luna_script::add_library` before a module loads, names each script module's library (the Rust its TypeScript was compiled to) as `{\"file\": path}` or `{\"linked\": n}` by module name."
 
 [entry luna-script::ScriptSettings kind=component]
 summary = "How `luna.script` runs script modules: `trust` 0 (trusted) or 1 (every script module sandboxed), `eval` 0 (off) or 1."
@@ -23,8 +23,8 @@ see_also = [script.list, module.reload]
 code = "[{\"id\": \"script.load\", \"args\": {\"path\": \"examples/orbit/orbit.luna\"}}]"
 
 [entry script.list kind=capability]
-summary = "Lists the script modules with their state, backend, trust, entry file and last error."
-details = "Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; for a trusted module `v8` in a native build with the feature `v8`, `browser` in the web build), `trust` (`own` or `none`) and `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null."
+summary = "Lists the script modules with their state, backend, trust, entry file, last error and form (compiled or interpreted)."
+details = "Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; for a trusted module `v8` in a native build with the feature `v8`, `browser` in the web build), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, else `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy opened), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled, but edited since), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed)."
 see_also = [script.load, module.list]
 
 [entry script.eval kind=capability]
@@ -68,9 +68,9 @@ code = "return luna.registry.query().length;"
 
 [entry script.describe kind=capability]
 summary = "Returns the TypeScript declarations of a module, API table, component or channel for script.eval, or of `luna` itself."
-details = "Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, headed by how `script.eval` code imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`."
+details = "Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, headed by how `script.eval` code imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `interpreted` or `stale`) and `reason`."
 keywords = ["types", "declarations", "d.ts", "signature", "script api"]
-returns = "`{ declarations, docs }`"
+returns = "`{ declarations, docs, functions? }`"
 errors = [
     {status = NOT_FOUND, when = "no enabled module has the named module, table, component or channel"},
     {status = INVALID, when = "more than one of `module`, `api`, `component` and `channel` is given"},

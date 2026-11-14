@@ -100,7 +100,7 @@ Crate `luna-script`, module `luna.script`, static, with QuickJS-NG always built 
 | capability `script.load { path } -> { name }` | adds the script module whose manifest is `path` (a `.luna` beside the entry file) at the invoke boundary |
 | capability `script.eval` | §8.1 (`destructive`) |
 | capability `script.describe` | §8.2 (`read-only`) |
-| capability `script.list` | script modules with their backend, trust, entry file and the last error with its TypeScript position |
+| capability `script.list` | script modules with their backend, trust, entry file and the last error with its TypeScript position; with a module library, its form, build and how many functions run compiled, interpreted or stale (`compiled-scripts.md` §5.4) |
 
 Rust: `luna_script::load(app, path) -> Result<String, ModuleError>` does what `script.load` does; a game adds its script modules at startup with it.
 

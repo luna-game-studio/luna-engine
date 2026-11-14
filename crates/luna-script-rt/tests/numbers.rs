@@ -1,0 +1,141 @@
+//! The number operations Rust spells differently from JavaScript give QuickJS-NG's results, bit
+//! for bit, on a table of edge values.
+
+use luna_script_rt::{js_round, max, min, num_to_string, to_int32, to_uint32};
+use rquickjs::{Context, Function, Runtime};
+
+const P31: f64 = 2147483648.0;
+const P32: f64 = 4294967296.0;
+const P53: f64 = 9007199254740992.0;
+
+/// NaN, signed zeros and infinities, halves, the 2^31, 2^32 and 2^53 boundaries, the extremes
+/// of f64 and f32, and numbers whose text changes layout (1e-7, 1e21).
+fn edges() -> Vec<f64> {
+    let mut v = vec![
+        f64::NAN,
+        0.0,
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.5,
+        -0.5,
+        1.5,
+        -1.5,
+        2.5,
+        -2.5,
+        0.49999999999999994,
+        -0.49999999999999994,
+        4503599627370495.5,
+        4503599627370497.0,
+        -4503599627370497.0,
+        P31 - 1.0,
+        P31,
+        P31 + 0.5,
+        -P31,
+        -P31 - 1.0,
+        P32 - 1.0,
+        P32 - 0.5,
+        P32,
+        P32 + 1.0,
+        -P32,
+        -P32 - 1.0,
+        3e9,
+        -3e9,
+        P53 - 1.0,
+        P53,
+        P53 + 2.0,
+        -P53,
+        1e21,
+        1e20,
+        123456789012345680000.0,
+        1e-7,
+        1e-6,
+        1.5e-7,
+        0.000001234,
+        123.456,
+        -123.456,
+        0.1 + 0.2,
+        1.0 / 3.0,
+        5e-324,
+        f64::MIN_POSITIVE,
+        f64::MAX,
+        -f64::MAX,
+        f32::MAX as f64,
+        f32::MIN_POSITIVE as f64,
+        1.401298464324817e-45,
+        3.4028235677973366e38,
+        100.0,
+        1e300,
+        -7.0,
+    ];
+    v.extend((0..40).map(|k| 1.7f64.powi(k) - 13.0));
+    v
+}
+
+/// Runs `f` with QuickJS-NG's function for each JavaScript text in `code`.
+fn quickjs(code: &[&str], f: impl FnOnce(&[Function])) {
+    let rt = Runtime::new().unwrap();
+    let ctx = Context::full(&rt).unwrap();
+    ctx.with(|ctx| {
+        let fns: Vec<Function> = code.iter().map(|c| ctx.eval(*c).unwrap()).collect();
+        f(&fns);
+    });
+}
+
+fn same(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
+#[test]
+fn to_int32_and_to_uint32_wrap_modulo_2_32_and_map_nan_and_infinities_to_0() {
+    quickjs(&["(x) => x | 0", "(x) => x >>> 0"], |js| {
+        for x in edges() {
+            let i: f64 = js[0].call((x,)).unwrap();
+            let u: f64 = js[1].call((x,)).unwrap();
+            assert_eq!(to_int32(x) as f64, i, "{x} | 0");
+            assert_eq!(to_uint32(x) as f64, u, "{x} >>> 0");
+        }
+    });
+}
+
+#[test]
+fn js_round_ties_toward_positive_infinity_and_keeps_negative_zero() {
+    quickjs(&["(x) => Math.round(x)"], |js| {
+        for x in edges() {
+            let r: f64 = js[0].call((x,)).unwrap();
+            assert!(same(js_round(x), r), "Math.round({x:e}) is {r:e}");
+        }
+    });
+}
+
+#[test]
+fn min_and_max_propagate_nan_and_order_signed_zeros() {
+    quickjs(
+        &["(a, b) => Math.min(a, b)", "(a, b) => Math.max(a, b)"],
+        |js| {
+            let edges = edges();
+            for &a in &edges[..12] {
+                for &b in &edges {
+                    let lo: f64 = js[0].call((a, b)).unwrap();
+                    let hi: f64 = js[1].call((a, b)).unwrap();
+                    assert!(same(min(a, b), lo), "Math.min({a:e}, {b:e}) is {lo:e}");
+                    assert!(same(max(a, b), hi), "Math.max({a:e}, {b:e}) is {hi:e}");
+                    let (lo, hi): (f64, f64) =
+                        (js[0].call((b, a)).unwrap(), js[1].call((b, a)).unwrap());
+                    assert!(same(min(b, a), lo), "Math.min({b:e}, {a:e}) is {lo:e}");
+                    assert!(same(max(b, a), hi), "Math.max({b:e}, {a:e}) is {hi:e}");
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn num_to_string_matches_string_of_the_number() {
+    quickjs(&["(x) => String(x)"], |js| {
+        for x in edges() {
+            let s: String = js[0].call((x,)).unwrap();
+            assert_eq!(num_to_string(x), s, "String({x:e})");
+        }
+    });
+}

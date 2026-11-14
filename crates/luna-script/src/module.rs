@@ -27,6 +27,8 @@ pub struct ScriptModule {
     /// layouts migrate on reload. Kept across reloads.
     owned: Vec<ComponentId>,
     host: Option<Arc<Host>>,
+    /// What its last load linked of its library: form, library, build, counts and functions.
+    report: Value,
 }
 
 impl ScriptModule {
@@ -45,6 +47,7 @@ impl ScriptModule {
             backend,
             owned: Vec::new(),
             host: None,
+            report: Value::Null,
         }
     }
 
@@ -63,11 +66,17 @@ impl ScriptModule {
             })?;
             Ok(ContractModule::new(ctx.registry(), &exports).js())
         });
-        let program = Arc::new(program.map_err(failed)?);
+        let mut program = program.map_err(failed)?;
+        let (library, plans, report) =
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program);
+        self.report = report;
+        program.relink(&plans).map_err(failed)?;
+        let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
+        Host::adopt(&host, library.map(Arc::new));
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
@@ -83,20 +92,41 @@ impl ScriptModule {
             unreachable!()
         };
         r.map_err(|(_, why)| failed(why))?;
+        if let Some(why) = host
+            .library
+            .get()
+            .and_then(|l| l.layout_error(ctx.registry()))
+        {
+            let r = &mut self.report;
+            r["form"] = json!("interpreted");
+            r["library_error"] = json!(why);
+            let compiled = r["compiled"].as_u64().unwrap_or(0);
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + compiled);
+            r["compiled"] = json!(0);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            for f in functions.filter(|f| f["form"] == "compiled") {
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(why);
+            }
+        }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
         self.host = Some(host);
         Ok(())
     }
 
-    /// What `script.list` shows of the module.
+    /// What `script.list` shows of the module, and `script.describe` of its functions.
     fn status(&self, error: Option<String>) -> Value {
-        json!({
+        let mut v = json!({
             "entry": self.entry,
             "backend": self.backend.name(),
             "trust": if self.sandboxed { "none" } else { "own" },
             "error": error,
-        })
+        });
+        for (k, x) in self.report.as_object().into_iter().flatten() {
+            v[k] = x.clone();
+        }
+        v
     }
 }
 

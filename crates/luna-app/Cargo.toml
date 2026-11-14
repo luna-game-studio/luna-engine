@@ -19,3 +19,6 @@ rayon.workspace = true
 
 [dev-dependencies]
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
+# The script host and a module library of a script module, linked beside the hot counter.
+luna-script = { path = "../luna-script" }
+luna-test-counter-library = { path = "../luna-script/tests/library/counter", features = ["linked"] }

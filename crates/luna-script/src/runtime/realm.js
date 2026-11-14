@@ -59,7 +59,8 @@ function require(r, name) {
 
 /** Runs entry `what` of the realm: `start` (the runtime, then contract runtime `text`),
  *  `evaluate` (module `text`, registration allowed), `load`, `unload`, `invoke` (capability
- *  `index` with the JSON `text`). Returns 0, its result's JSON kept for `luna_realm_take`, or 1
+ *  `index` with the JSON `text`), `call_script` (interpreted function `index` for the module's
+ *  library, with the arguments in hex; the result is in hex too). Returns 0, its result's JSON kept for `luna_realm_take`, or 1
  *  with the exception's. */
 export function luna_realm_call(id, what, index, text) {
   const r = realms[id], raw = r.raw;
@@ -82,6 +83,14 @@ export function luna_realm_call(id, what, index, text) {
       case "load": if (r.ns) v = raw.load(r.ns); break;
       case "unload": if (r.ns) v = raw.unload(r.ns); break;
       case "invoke": v = raw.invoke(index, text); break;
+      case "call_script": {
+        // The library's call of interpreted function `index`: arguments and result in hex.
+        const b = new r.w.Uint8Array(text.length / 2);
+        for (let k = 0; k < b.length; k++) b[k] = parseInt(text.substr(2 * k, 2), 16);
+        const out = new Uint8Array(raw.call_script(index, b.buffer));
+        v = Array.from(out, (x) => x.toString(16).padStart(2, "0")).join("");
+        break;
+      }
       default: throw new Error(`no realm entry \`${what}\``);
     }
     if (thenable(v)) return pending(r);

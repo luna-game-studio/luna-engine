@@ -473,6 +473,9 @@ const KEYWORD_BOOST: f64 = 2.0;
 const SUMMARY_BOOST: f64 = 2.0;
 const PARAM_BOOST: f64 = 1.5;
 const BODY_BOOST: f64 = 1.0;
+/// An operation is what an agent doing a task needs, so its score counts this much more than a
+/// reference entry's (a C or host function, a component) matching the same words.
+const OPERATION_BOOST: f64 = 1.5;
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
 
@@ -561,6 +564,9 @@ impl Index {
                 let df = self.df[t] as f64;
                 let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
                 score += idf * tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * e.len / self.avg_len));
+            }
+            if e.kind == "operation" {
+                score *= OPERATION_BOOST;
             }
             let is_exact = e.id.to_lowercase() == exact || e.title.to_lowercase() == exact;
             if score > 0.0 || is_exact || listing {

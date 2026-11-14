@@ -15,6 +15,7 @@ use luna_ecs::{
 use serde_json::Value as Json;
 
 use crate::backend::{Backend, ChunkCall, Column, Engine, Feed};
+use crate::library::Linked;
 use crate::raw::{Fail, Scope, Shared};
 use crate::replica::Live;
 use crate::source::Program;
@@ -22,9 +23,11 @@ use crate::source::Program;
 /// A loaded script module: its engine and what its systems and capabilities share.
 pub(crate) struct Host {
     pub(crate) name: String,
-    engine: Box<dyn Engine>,
+    pub(crate) engine: Box<dyn Engine>,
     program: Arc<Program>,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
+    /// The module's library, when one linked.
+    pub(crate) library: OnceLock<Arc<Linked>>,
     faulted: AtomicBool,
     /// Why it faulted.
     pub(crate) fault: Mutex<Option<String>>,
@@ -72,6 +75,7 @@ impl Host {
             engine,
             program,
             shared,
+            library: OnceLock::new(),
             faulted: AtomicBool::new(false),
             fault: Mutex::new(None),
             boundary: OnceLock::new(),
@@ -100,6 +104,8 @@ impl Host {
             let engine = engine.map_err(|why| (status::FAILED, why))?;
             let live = Some(Live::new(&self.name));
             let replica = Host::with(&self.name, engine, self.program.clone(), shared, live);
+            let replica = Arc::new(replica);
+            Host::adopt(&replica, self.library.get().cloned());
             let mut scope = Scope::Replay {
                 registry,
                 log: &log,
@@ -122,9 +128,17 @@ impl Host {
                 return Err((status::INVALID, why));
             }
             r?;
-            replicas.push(Arc::new(replica));
+            replicas.push(replica);
         }
         Ok(replicas[..n].to_vec())
+    }
+
+    /// Makes `host` its library's and its raw functions' host, with `library` when one linked.
+    pub(crate) fn adopt(host: &Arc<Host>, library: Option<Arc<Linked>>) {
+        let _ = host.shared.host.set(Arc::downgrade(host));
+        if let Some(l) = library {
+            let _ = host.library.set(l);
+        }
     }
 
     /// Keeps the tables its load took with `api.use` for its later calls.
@@ -159,7 +173,7 @@ impl Host {
 
     /// Runs `f` on the engine with `scope` as the call's scope, one call at a time; positions
     /// in the failure's text are mapped back to the TypeScript.
-    fn enter<R>(
+    pub(crate) fn enter<R>(
         &self,
         scope: Option<&mut Scope>,
         f: impl FnOnce(&dyn Engine) -> Result<R, Fail>,
@@ -216,9 +230,17 @@ impl Host {
         }
     }
 
-    /// Runs capability `index` with `args` on `app`'s Registry; its commands apply when it
-    /// succeeds. A thrown `luna.Status` is the capability's error; anything else faults.
-    pub(crate) fn invoke(&self, index: u32, app: &mut App, args: Json) -> Result<Json, CapError> {
+    /// Runs capability `index` with `args` on `app`'s Registry, from the library when it
+    /// registered `compiled` (its id and capture record) and the arguments are of its types;
+    /// its commands apply when it succeeds. A thrown `luna.Status` is the capability's error;
+    /// anything else faults.
+    pub(crate) fn invoke(
+        &self,
+        index: u32,
+        compiled: Option<&(u32, Vec<u8>)>,
+        app: &mut App,
+        args: Json,
+    ) -> Result<Json, CapError> {
         if self.faulted() {
             return Err(CapError::Failed(format!(
                 "script module `{}` faulted and is being unloaded",
@@ -240,8 +262,19 @@ impl Host {
         };
         // SAFETY: as above; the scope is done with the App once the call returned.
         let app = unsafe { &mut *app };
-        let args = args.to_string();
-        let r = self.enter(Some(&mut scope), |e| e.invoke(index, &args));
+        let r = self.enter(Some(&mut scope), |e| {
+            let library = self.library.get().zip(compiled);
+            let p = self.shared.current();
+            // SAFETY: the scope set for this call, which waits for the library.
+            let registry = unsafe { (*p).reader() };
+            let linked = library.and_then(|(l, (id, c))| Some((l, l.function(*id, registry)?, c)));
+            if let Some((l, f, captures)) = linked
+                && let Some(r) = l.handle(self, p, f, captures, &args)
+            {
+                return r.map(|v| v.to_string());
+            }
+            e.invoke(index, &args.to_string())
+        });
         match r {
             Ok(text) => {
                 cmds.apply(&mut app.registry);
@@ -317,6 +350,8 @@ pub(crate) struct ScriptSystem {
     parallel: bool,
     /// The rows of small chunk calls batched together: entities, then each term's.
     batched: Vec<Vec<u8>>,
+    /// Run from the module's library: the compiled system's id and its capture record.
+    pub(crate) compiled: Option<(u32, Vec<u8>)>,
 }
 
 /// Rows per call into the script, as the parallel host cuts chunks.
@@ -387,6 +422,7 @@ impl ScriptSystem {
             access: SystemAccess::new(registry, desc),
             fixed: desc.stage == Stage::Fixed,
             parallel: desc.parallel,
+            compiled: None,
         }
     }
 
@@ -411,6 +447,9 @@ impl ScriptSystem {
         let host = &self.host;
         if host.faulted() {
             return;
+        }
+        if let (Some((id, captures)), Some(library)) = (&self.compiled, host.library.get()) {
+            return self.run_compiled(library, *id, captures, registry, query);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.parallel && query.wants_threads(registry) && self.run_parallel(registry, query) {
@@ -456,6 +495,79 @@ impl ScriptSystem {
             failure.and_then(|()| checked(shared, batch.flush(terms, run)))
         };
         let r = host.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
+        let Scope::Chunk { violation, .. } = scope else {
+            unreachable!()
+        };
+        match failed(r, violation) {
+            Some(f) => host.fault(f),
+            None => cmds.apply(registry),
+        }
+    }
+
+    /// Runs compiled system `id` over each of the query's chunks within one call into the
+    /// module; a parallel system with enough rows runs its parts on the pool, each in a scope
+    /// and command buffer of its own, without replicas. Stops at the first failure.
+    fn run_compiled(
+        &self,
+        library: &Linked,
+        id: u32,
+        captures: &[u8],
+        registry: &mut Registry,
+        query: &mut QueryState,
+    ) {
+        let host = &*self.host;
+        let (dt, step) = self.clock(registry);
+        let clock = (dt, step as u64);
+        let reader: *const Registry = registry;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.parallel && query.wants_threads(registry) {
+            let reader = Reader(reader);
+            let failure = Mutex::new(None);
+            let stop = AtomicBool::new(false);
+            let buffers = query.par_chunk_commands(registry, |cmds, chunk| {
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut scope = Scope::Chunk {
+                    access: &self.access,
+                    registry: reader.get(),
+                    cmds,
+                    violation: None,
+                };
+                let part = Some(&mut scope as *mut Scope);
+                let r = library.run_chunk(host, id, captures, clock, &chunk, part);
+                let Scope::Chunk { violation, .. } = scope else {
+                    unreachable!()
+                };
+                if let Some(f) = failed(r, violation) {
+                    failure.lock().unwrap().get_or_insert(f);
+                    stop.store(true, Ordering::Release);
+                }
+            });
+            match failure.into_inner().unwrap() {
+                Some((code, why)) => host.fault((code, why.replace(crate::library::KEEP, ""))),
+                None => luna_ecs::Commands::apply_all(buffers, registry),
+            }
+            return;
+        }
+        let mut cmds = registry.commands();
+        let mut scope = Scope::Chunk {
+            access: &self.access,
+            registry: reader,
+            cmds: &mut cmds,
+            violation: None,
+        };
+        let shared = &*host.shared;
+        let r = host.enter(Some(&mut scope), |_| {
+            let mut failure = Ok(());
+            query.for_each_chunk_raw(registry, |chunk| {
+                if failure.is_ok() {
+                    let r = library.run_chunk(host, id, captures, clock, &chunk, None);
+                    failure = checked(shared, r);
+                }
+            });
+            failure
+        });
         let Scope::Chunk { violation, .. } = scope else {
             unreachable!()
         };

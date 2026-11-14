@@ -1,0 +1,13 @@
+[package]
+name = "luna-script-rt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What Rust compiled from a script module's TypeScript needs to mean what the TypeScript means: JavaScript's number conversions, faults at their TypeScript positions, and the calls, chunks and values that cross to the host"
+
+[dependencies]
+luna-abi = { path = "../luna-abi" }
+
+[dev-dependencies]
+# The reference: what the interpreter makes of the same numbers.
+rquickjs = { version = "0.14.0", features = ["disable-assertions", "loader", "parallel"] }

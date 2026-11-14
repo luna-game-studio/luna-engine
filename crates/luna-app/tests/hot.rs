@@ -711,3 +711,38 @@ fn a_linked_module_disables_enables_and_reloads_live_keeping_registry_data() {
     let docs = app.invoke("docs.get", json!({ "id": "counter::Counter" }));
     assert_eq!(docs.unwrap()["module"], "counter");
 }
+
+#[test]
+fn one_host_table_serves_a_hot_module_and_a_script_library_in_one_binary() {
+    let _serial = serial();
+    let mut app = App::new();
+    app.add_module(luna_script::ScriptHost).unwrap();
+    add_counter(&mut app, Form::Linked).unwrap();
+    let library = luna_test_counter_library::linked();
+    let module = "example.counter_js";
+    luna_script::add_library(&mut app, module, luna_script::Library::Linked(library));
+    let dir = workspace().join("crates/luna-script/tests/library/counter");
+    luna_script::load(&mut app, dir.join("counter.luna")).unwrap();
+    let hot = spawn_counter(&mut app, 0);
+    let spawned = app
+        .invoke("counter_js.spawn", json!({ "count": 1 }))
+        .unwrap();
+    let script = Entity::from_bits(spawned["entities"][0].as_u64().unwrap()).unwrap();
+    // The compiled handler inserts the gain and calls back into the interpreter.
+    app.invoke("counter_js.gain.set", json!({ "gain": 2 }))
+        .unwrap();
+    let before = luna_script::testing::compiled_calls();
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(luna_script::testing::compiled_calls() > before);
+    assert_eq!(app.module_state(module), Some(ModuleState::Enabled));
+    let id = app
+        .registry
+        .component_id_by_name("example.counter_js::Scaled")
+        .unwrap();
+    let p = app.registry.get_raw(script, id).unwrap();
+    // SAFETY: `Scaled` is a single u32; scaled before the frame's step: (3 - 1) * 2.
+    let scaled = unsafe { (p as *const u32).read_unaligned() };
+    assert_eq!((counter(&app, hot), scaled), (3, 4));
+}
