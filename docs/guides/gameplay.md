@@ -75,10 +75,15 @@ impl Module for CombatModule {
     }
 
     fn docs(&self) -> Vec<DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "examples/gameplay/docs/damage_zone.md",
+            "examples/gameplay/docs/damage_zone.zh-Hans.md",
+        );
+        files.push((
             "examples/gameplay/docs/combat.luna",
             include_str!("../docs/combat.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -158,7 +163,7 @@ impl Module for CombatModule {
 
 A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
-The module ships its docs in `docs/combat.luna` (kind `docs`: an `[entry <id> kind=…]` section per entry, each followed by its `[example]` sections): an entry for each component and the channel, and an operation (`op.combat.damage_zone`) whose `invoke` example the docs check runs. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same entries beside its manifest.
+The module ships its docs in `docs/`: `docs/combat.luna` (kind `docs`: an `[entry <id> kind=…]` section per entry, each followed by its `[example]` sections) holds an entry for each component and the channel, and `docs/damage_zone.md` the operation `op.combat.damage_zone`, a Markdown file whose TOML front matter between `+++` lines holds its id, summary, keywords and `refs`, followed by its goal, its steps as an ordered list and a `## Example:` section whose fenced `invoke` block the docs check runs. `docs/damage_zone.zh-Hans.md` is its Chinese translation: front matter only, with the Chinese summary and search terms and `source`, the hash of the English it was made from. `luna_app::doc_files!` embeds the Markdown natively; the web build takes the operations from the pack. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same files beside its manifest.
 
 ## 4. As a hot module
 

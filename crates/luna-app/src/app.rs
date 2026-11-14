@@ -600,6 +600,23 @@ impl App {
         self.docs.set_root(root);
     }
 
+    /// Takes a packed project's operations from its pack: `(module, JSON)` pairs, each the JSON
+    /// list of the module's operations the pack holds as `docs/<module>.json`. Modules' Markdown
+    /// files are not read from then on, as the browser has none.
+    pub fn set_pack_docs(&mut self, operations: impl IntoIterator<Item = (String, String)>) {
+        self.docs.set_packed(operations.into_iter().collect());
+    }
+
+    /// The operations of every enabled module, in English, by module: what a pack ships.
+    pub fn operations(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
+        let modules = self.docs.modules();
+        let operations = modules.map(|(m, d)| {
+            let list = d.entries.iter().filter(|e| e.kind == "operation");
+            (m.to_string(), list.cloned().collect::<Vec<_>>())
+        });
+        operations.filter(|(_, list)| !list.is_empty()).collect()
+    }
+
     /// Runs `f` with the context of an enabled module, as during its `load`: what `f` registers is
     /// owned by the module and removed when it is disabled.
     pub fn with_module<R>(

@@ -1,0 +1,242 @@
+//! Operation files: Markdown with TOML front matter between `+++` lines. The paragraphs before
+//! the steps are the goal, the first ordered list the steps, each `## Example: <title>`
+//! section's first fenced block an example, and everything else the details.
+
+use luna_data::{Diagnostic, Item, Pos, Table, Value, Where};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
+use serde::Deserialize;
+
+use super::DocExample;
+
+const NO_FRONT: &str = "an operation file starts with its front matter: TOML between `+++` lines";
+
+/// A Markdown doc file read into its parts, with the line each part starts on.
+pub(crate) struct Markdown {
+    pub(crate) front: Item,
+    /// The line of the opening `+++`.
+    pub(crate) front_line: u32,
+    pub(crate) goal: String,
+    pub(crate) goal_line: u32,
+    pub(crate) steps: Vec<(String, u32)>,
+    pub(crate) details: String,
+    pub(crate) details_line: u32,
+    pub(crate) examples: Vec<(DocExample, u32)>,
+}
+
+impl Markdown {
+    /// The front matter as `T`, each error at its line in the file.
+    pub(crate) fn front<'a, T: Deserialize<'a>>(&'a self) -> Result<T, Vec<Diagnostic>> {
+        luna_data::from_item(&self.front).map_err(|d| self.shift(d))
+    }
+
+    /// Diagnostics of the front matter's text at their lines in the file; one without a place
+    /// goes to the opening `+++`.
+    pub(crate) fn shift(&self, mut found: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        for d in &mut found {
+            d.at = match d.at {
+                Where::Pos(p) if p != Pos::NONE => Where::Pos(Pos {
+                    line: p.line + self.front_line,
+                    ..p
+                }),
+                _ => Where::Pos(self.at(0)),
+            };
+        }
+        found
+    }
+
+    /// Where line `n` of the front matter's text is in the file.
+    pub(crate) fn at(&self, n: u32) -> Pos {
+        Pos {
+            line: self.front_line + n,
+            col: 1,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Section {
+    Goal,
+    Body,
+    Example,
+}
+
+/// Reads a Markdown doc file into its front matter (parsed, not yet typed) and its body.
+pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
+    let line = |at: usize| text[..at].matches('\n').count() as u32 + 1;
+    let fail = |at: usize, message: &str| {
+        let at = Pos {
+            line: line(at),
+            col: 1,
+        };
+        Err(vec![Diagnostic::new(at, message)])
+    };
+    if text.trim_start().starts_with("---") {
+        return fail(0, "front matter is TOML between `+++` lines, not `---`");
+    }
+    let mut md = Markdown {
+        front: Item::new(Value::Table(Table::new())),
+        front_line: 0,
+        goal: String::new(),
+        goal_line: 0,
+        steps: Vec::new(),
+        details: String::new(),
+        details_line: 0,
+        examples: Vec::new(),
+    };
+    let (mut goal, mut details): (Vec<String>, Vec<(u32, &str)>) = (Vec::new(), Vec::new());
+    let mut front: Option<(usize, String)> = None;
+    let (mut depth, mut first, mut section) = (0, true, Section::Goal);
+    // What the open top-level block collects: front matter, an example's code, steps.
+    let (mut in_front, mut in_code, mut in_steps) = (false, false, false);
+    let options = Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        let slice = &text[range.clone()];
+        match event {
+            Event::Start(tag) if depth == 0 => {
+                depth += 1;
+                let opening = std::mem::replace(&mut first, false);
+                match tag {
+                    Tag::MetadataBlock(_) if opening => in_front = true,
+                    Tag::MetadataBlock(_) => return fail(range.start, "a second `+++` block"),
+                    _ if opening => return fail(0, NO_FRONT),
+                    Tag::Heading {
+                        level: HeadingLevel::H1,
+                        ..
+                    } => {
+                        return fail(
+                            range.start,
+                            "an operation has no first-level heading: its summary is the title",
+                        );
+                    }
+                    Tag::Heading {
+                        level: HeadingLevel::H2,
+                        ..
+                    } if example_title(slice).is_some() => {
+                        section = Section::Example;
+                        let title = example_title(slice).unwrap_or_default().to_string();
+                        let example = DocExample {
+                            title,
+                            ..Default::default()
+                        };
+                        md.examples.push((example, line(range.start)));
+                    }
+                    Tag::Paragraph if section == Section::Goal => {
+                        if goal.is_empty() {
+                            md.goal_line = line(range.start);
+                        }
+                        goal.push(joined(slice));
+                    }
+                    Tag::List(Some(_)) if section != Section::Example && md.steps.is_empty() => {
+                        (section, in_steps) = (Section::Body, true);
+                    }
+                    Tag::CodeBlock(CodeBlockKind::Fenced(info))
+                        if section == Section::Example
+                            && md.examples.last().is_some_and(|e| e.0.lang.is_empty()) =>
+                    {
+                        let lang = info.split_whitespace().next().unwrap_or("");
+                        if lang.is_empty() {
+                            return fail(range.start, "an example's fence names its language");
+                        }
+                        md.examples.last_mut().unwrap().0.lang = lang.to_string();
+                        in_code = true;
+                    }
+                    Tag::Heading {
+                        level: HeadingLevel::H2,
+                        ..
+                    } => {
+                        section = Section::Body;
+                        details.push((line(range.start), slice.trim_end()));
+                    }
+                    _ => {
+                        if section == Section::Goal {
+                            section = Section::Body;
+                        }
+                        details.push((line(range.start), slice.trim_end()));
+                    }
+                }
+            }
+            Event::Start(Tag::Item) if depth == 1 && in_steps => {
+                depth += 1;
+                md.steps.push((joined(item_text(slice)), line(range.start)));
+            }
+            Event::Start(_) => depth += 1,
+            Event::End(_) => {
+                depth -= 1;
+                if depth == 0 {
+                    (in_front, in_code, in_steps) = (false, false, false);
+                }
+            }
+            Event::Text(t) if in_front => {
+                let (_, front) = front.get_or_insert_with(|| (range.start, String::new()));
+                front.push_str(&t);
+            }
+            Event::Text(t) if in_code => md.examples.last_mut().unwrap().0.code.push_str(&t),
+            Event::Rule if depth == 0 => {
+                if std::mem::replace(&mut first, false) {
+                    return fail(0, NO_FRONT);
+                }
+                if section == Section::Goal {
+                    section = Section::Body;
+                }
+                details.push((line(range.start), slice.trim_end()));
+            }
+            _ => {}
+        }
+    }
+    let Some((at, front)) = front else {
+        return fail(0, NO_FRONT);
+    };
+    md.front_line = line(at) - 1;
+    md.front = luna_data::toml::parse(&front).map_err(|d| md.shift(d))?;
+    if let Some((_, at)) = md.examples.iter().find(|e| e.0.lang.is_empty()) {
+        let at = Pos { line: *at, col: 1 };
+        return Err(vec![Diagnostic::new(
+            at,
+            "an example section holds its code in a fenced block, its language after the fence",
+        )]);
+    }
+    md.goal = goal.join("\n\n");
+    md.details_line = details.first().map_or(0, |d| d.0);
+    md.details = (details.iter().map(|d| d.1))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(md)
+}
+
+/// The title of a `## Example: <title>` heading (empty for `## Example`), else `None`.
+fn example_title(heading: &str) -> Option<&str> {
+    let text = heading.lines().next().unwrap_or("");
+    let text = text.trim_start_matches('#').trim();
+    match text.strip_prefix("Example") {
+        Some("") => Some(""),
+        Some(rest) => Some(rest.strip_prefix(':')?.trim()),
+        None => None,
+    }
+}
+
+/// A list item's text without its marker (`1.`, `2)`).
+fn item_text(item: &str) -> &str {
+    let item = item
+        .trim_start()
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    item.strip_prefix(['.', ')']).unwrap_or(item)
+}
+
+/// Text as written, its lines joined by single spaces, as Markdown reads a paragraph.
+fn joined(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines.collect::<Vec<_>>().join(" ")
+}
+
+/// The code spans and link targets of Markdown `text`, in order.
+pub(crate) fn spans(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut code, mut links) = (Vec::new(), Vec::new());
+    for event in Parser::new(text) {
+        match event {
+            Event::Code(c) => code.push(c.to_string()),
+            Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.to_string()),
+            _ => {}
+        }
+    }
+    (code, links)
+}

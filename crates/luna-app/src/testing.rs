@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 mod docs;
-pub use docs::check_docs;
+pub use docs::{DocsReport, TranslationState, check_docs};
 
 use crate::{App, CapabilityDesc};
 

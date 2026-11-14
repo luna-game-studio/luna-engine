@@ -109,7 +109,7 @@ pub struct RenderImportModule;
 impl Module for RenderImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(RENDER_IMPORT, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-renderer/docs")
+            .docs_dir("crates/luna-renderer/docs/import")
             // The renderer owns the mesh and texture components the importers write.
             .requires(RENDERER, "*")
             .contract_components(&[
@@ -128,8 +128,8 @@ impl Module for RenderImportModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-renderer/docs/import.luna",
-            include_str!("../docs/import.luna"),
+            "crates/luna-renderer/docs/import/import.luna",
+            include_str!("../docs/import/import.luna"),
         )]
     }
 

@@ -197,3 +197,51 @@ mod mounts {
         assert_eq!(luna_scene::asset_path(&app.registry, id), None);
     }
 }
+
+/// Cooks the `web` package of a project at a fresh root whose package file is `package`, in an
+/// App with `luna.scene` and `luna.assets`; the pack.
+fn cook_docs(test: &str, package: &str) -> Pack {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let mut app = luna_app::App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let assets = luna_scene::AssetsModule::new(root.to_str().unwrap())
+        .with_project("[project]\nname = \"docs\"\n");
+    app.add_module(assets).unwrap();
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
+}
+
+const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
+
+#[test]
+fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
+    let pack = cook_docs("pack-docs", &format!("{WEB}docs = true\n"));
+    let operations = |module: &str| -> Vec<luna_app::DocEntry> {
+        let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
+        assert_eq!(entry.kind, "docs");
+        serde_json::from_slice(entry.data).unwrap()
+    };
+    let ids = |list: &[luna_app::DocEntry]| -> Vec<String> {
+        list.iter().map(|e| e.id.clone()).collect()
+    };
+    let scene = operations("luna.scene");
+    assert_eq!(ids(&scene), ["op.scene.save_load"]);
+    assert!(!scene[0].steps.is_empty() && scene[0].examples[0].lang == "eval");
+    assert_eq!(
+        ids(&operations("luna.assets")),
+        ["op.assets.edit_files", "op.assets.residency"]
+    );
+    assert!(ids(&operations("luna.core")).contains(&"op.docs.find".to_string()));
+
+    let pack = cook_docs("pack-no-docs", WEB);
+    let docs: Vec<&str> = pack
+        .entries()
+        .map(|e| e.path)
+        .filter(|p| p.starts_with("docs/"))
+        .collect();
+    assert!(docs.is_empty(), "{docs:?}");
+}

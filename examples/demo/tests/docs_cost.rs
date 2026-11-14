@@ -63,8 +63,14 @@ fn loading_every_module_s_docs_stays_within_budget() {
     let mut parse_ms = f64::MAX;
     for _ in 0..20 {
         let start = Instant::now();
-        for (_, text) in AllDocs.docs() {
-            luna::luna_app::parse_doc_file(text).unwrap();
+        for (path, text) in AllDocs.docs() {
+            if path.ends_with(".md") {
+                // A translation's front matter is no operation's, so it is refused after its
+                // Markdown is read like an operation's.
+                let _ = luna::luna_app::parse_operation(text);
+            } else {
+                luna::luna_app::parse_doc_file(text).unwrap();
+            }
         }
         parse_ms = parse_ms.min(start.elapsed().as_secs_f64() * 1e3);
     }

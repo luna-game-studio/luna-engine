@@ -48,6 +48,8 @@ fn the_doc_schema_lists_what_the_parser_reads() {
         goal: s("a"),
         steps: vec![s("a")],
         refs: vec![s("a")],
+        lang: s("zh-Hans"),
+        stale: true,
     };
     let entry = &schema["$defs"]["entry"]["properties"];
     assert_eq!(keys(entry), keys(&json!(full)));

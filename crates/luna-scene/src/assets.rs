@@ -296,7 +296,7 @@ pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Re
 impl Module for AssetsModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-scene/docs")
+            .docs_dir("crates/luna-scene/docs/assets")
             .requires(SCENE, "*")
             .contract_components(&[
                 Asset::NAME,
@@ -319,10 +319,17 @@ impl Module for AssetsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
-            "crates/luna-scene/docs/assets.luna",
-            include_str!("../docs/assets.luna"),
-        )]
+        let mut files = luna_app::doc_files!(
+            "crates/luna-scene/docs/assets/edit_files.md",
+            "crates/luna-scene/docs/assets/edit_files.zh-Hans.md",
+            "crates/luna-scene/docs/assets/residency.md",
+            "crates/luna-scene/docs/assets/residency.zh-Hans.md",
+        );
+        files.push((
+            "crates/luna-scene/docs/assets/assets.luna",
+            include_str!("../docs/assets/assets.luna"),
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1562,7 +1569,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, and of everything they reference; the other files those globs \
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
-                          the modules below the project's `module_dirs`, and their docs when \
+                          the modules below the project's `module_dirs`, and their docs and \
+                          every enabled module's operations (`docs/<module>.json`) when \
                           `docs = true`. `exclude_paths` globs win. Sources, import descriptions, \
                           presets and settings never ship. Imports reuse the import cache's \
                           entries whose key matches. Returns `{output, entries, imported}`: the \
@@ -1616,7 +1624,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let package = crate::Package::from_text(&text)
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
-            let cooked = crate::cook(&mut app.registry, &package).map_err(CapError::InvalidArgs)?;
+            let operations = if package.docs {
+                app.operations()
+            } else {
+                Vec::new()
+            };
+            let cooked = crate::cook(&mut app.registry, &package, &operations)
+                .map_err(CapError::InvalidArgs)?;
             let entries = crate::Pack::read(cooked.pack.clone()).map_err(CapError::Failed)?;
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)

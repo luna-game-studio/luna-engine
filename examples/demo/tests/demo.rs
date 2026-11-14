@@ -470,6 +470,32 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
     assert!(hot.contains(&"op.module.hot_reload".into()), "{hot:?}");
     let deferred = search(&mut app, "延迟渲染", None);
     assert_eq!(deferred[0], "op.render.deferred", "{deferred:?}");
+    let english = app
+        .invoke("docs.get", json!({ "id": "op.render.deferred" }))
+        .unwrap();
+    assert!(
+        !english["entry"]["keywords"].to_string().contains("延迟"),
+        "the Chinese query reaches it through its translation: {}",
+        english["entry"]
+    );
     let drop = search(&mut app, "drop a rigid body", None);
     assert_eq!(drop[0], "op.physics.drop_body", "{drop:?}");
+}
+
+#[test]
+fn search_with_lang_zh_hans_serves_the_deferred_operation_s_chinese_summary() {
+    let mut app = demo();
+    let args = json!({ "query": "延迟渲染", "lang": "zh-Hans", "limit": 5 });
+    let found = app.invoke("docs.search", args).unwrap();
+    let hit = &found["hits"][0];
+    assert_eq!(
+        (&hit["id"], &hit["lang"]),
+        (&json!("op.render.deferred"), &json!("zh-Hans")),
+        "{hit}"
+    );
+    assert!(
+        hit["summary"].as_str().unwrap().contains("延迟渲染"),
+        "{hit}"
+    );
+    assert!(hit.get("stale").is_none(), "{hit}");
 }

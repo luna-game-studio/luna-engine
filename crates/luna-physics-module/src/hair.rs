@@ -812,7 +812,7 @@ crate::slot!(HAIRS: PhysicsHairs, pub hairs_of, hairs_of_mut, take_hairs, put_ha
 impl Module for PhysicsHairModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(PHYSICS_HAIR, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-physics-module/docs")
+            .docs_dir("crates/luna-physics-module/docs/hair")
             .requires(PHYSICS, "*")
             .requires(RENDERER, "*")
             .provides_label(STEP)
@@ -820,8 +820,8 @@ impl Module for PhysicsHairModule {
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-physics-module/docs/hair.luna",
-            include_str!("../docs/hair.luna"),
+            "crates/luna-physics-module/docs/hair/hair.luna",
+            include_str!("../docs/hair/hair.luna"),
         )]
     }
 
