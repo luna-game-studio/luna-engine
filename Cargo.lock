@@ -2943,6 +2943,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-script-rt"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "rquickjs",
+]
+
+[[package]]
 name = "luna-text"
 version = "0.1.0"
 dependencies = [
