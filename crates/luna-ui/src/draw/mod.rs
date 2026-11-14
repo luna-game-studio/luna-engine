@@ -729,6 +729,7 @@ impl Draw {
             self.glyphs.upload(&mut self.images);
             drawn.extend(labels);
         }
+        self.release_targets();
         let patched = patch::apply(self, registry, before);
         let mut entries: Vec<Entity> = drawn.iter().copied().collect();
         entries.extend(geometry);
@@ -778,6 +779,21 @@ impl Draw {
         self.users.clear();
         for e in std::mem::take(&mut self.images).entities.into_values() {
             registry.despawn(e);
+        }
+    }
+
+    /// Stops publishing the textures drawn from where their owner holds them that no node draws
+    /// any more: the published entity names its texture, which keeps that asset loaded.
+    fn release_targets(&mut self) {
+        let unused: Vec<Entity> = (self.users.iter())
+            .filter(|(_, nodes)| nodes.is_empty())
+            .map(|(&t, _)| t)
+            .collect();
+        for t in unused {
+            self.users.remove(&t);
+            if self.images.targets.values().any(|v| v.0 == t) {
+                self.textures.place_target(t, None, &mut self.images);
+            }
         }
     }
 

@@ -151,3 +151,71 @@ fn rich_text_holds_the_images_and_fonts_its_text_names() {
     after(&mut ui, 10_000);
     assert_eq!([image, font].map(|a| state(&ui, a)), [Asset::UNLOADED; 2]);
 }
+
+/// The images drawn on the screen, back to front.
+fn images(ui: &mut UiTestApp) -> Vec<luna_renderer::UiPrim> {
+    let root = screen_root(ui.registry()).unwrap();
+    let d = luna_renderer::UiDrawData::read(&ui.app.registry, root);
+    let image = luna_renderer::PrimKind::Image as u32;
+    (d.order.iter().map(|&i| d.prims[i as usize]))
+        .filter(|p| p.kind_flags & 0xff == image)
+        .collect()
+}
+
+/// The entries and bytes `consumer` holds in the VRAM cache.
+fn held(ui: &mut UiTestApp, consumer: &str) -> (u64, u64) {
+    let s = ui.app.invoke("resource.stats", json!({})).unwrap();
+    let c = &s["vram"]["consumers"][consumer];
+    let n = |k: &str| c[k].as_u64().unwrap_or(0);
+    (n("entries"), n("bytes"))
+}
+
+#[test]
+fn rich_text_naming_a_stub_shows_it_once_it_reloads() {
+    let (mut ui, root) = app("rich-stub", Backend::NullExtended);
+    let image = import(&mut ui, &root, "dot.png", &png(4, 2, [0, 0, 255]));
+    after(&mut ui, 11_000);
+    assert_eq!(state(&ui, image), Asset::UNLOADED);
+
+    let label = rich(&mut ui, "a[img]dot.png[/img]b");
+    let parsed = rich_text_parsed_text(ui.registry(), label).unwrap();
+    assert_eq!(parsed, "a b", "the image is found, not missing");
+    assert_eq!(state(&ui, image), Asset::UNLOADED, "a parse loads nothing");
+    let drawn = images(&mut ui);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(
+        [drawn[0].rect[2], drawn[0].rect[3]],
+        [4.0, 2.0],
+        "at its size"
+    );
+
+    after(&mut ui, 1_000);
+    assert_eq!(state(&ui, image), Asset::READY, "the label holds it");
+    ui.step();
+    assert_eq!(images(&mut ui).len(), 1);
+    assert_eq!(
+        held(&mut ui, "luna-renderer.textures").0,
+        1,
+        "shown from its texels"
+    );
+}
+
+#[test]
+fn a_rich_text_image_keeps_no_copy_of_its_texels() {
+    let (mut ui, root) = app("no-copy", Backend::NullExtended);
+    let image = import(&mut ui, &root, "dot.png", &png(4, 2, [0, 255, 0]));
+    rich(&mut ui, "[img]dot.png[/img]");
+    let texture = ui.app.registry.get::<draw::UiTexture>(image).copied();
+    let size = draw::UiTexture {
+        width: 4,
+        height: 2,
+    };
+    assert_eq!(texture, Some(size));
+    let copy = ui.app.registry.blob_id(draw::PIXELS_BLOB);
+    let copy = copy.and_then(|b| ui.app.registry.blob(image, b));
+    assert_eq!(copy, None, "no luna-ui::pixels on the asset");
+    assert_eq!(images(&mut ui).len(), 1);
+    // The renderer's copy of the `Texture` (4 x 2 with its mips) is the one the UI samples.
+    assert_eq!(held(&mut ui, "luna-renderer.textures"), (1, 44));
+    assert_eq!(held(&mut ui, "luna-ui.textures"), (0, 0));
+}
