@@ -19,7 +19,13 @@ luna-abi = { path = "../luna-abi" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-format = { path = "../luna-format" }
+# The clock assets age on, shared with the VRAM cache.
+luna-resource = { path = "../luna-resource", default-features = false, features = ["contract"] }
 glam = "0.34"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+# Tests run the module whose clock they move.
+luna-resource = { path = "../luna-resource" }

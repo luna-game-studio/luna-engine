@@ -516,7 +516,9 @@ pub(crate) fn import(
         asset.state = Asset::FAILED;
     }
     registry.insert(target, (AssetId { id }, asset));
-    loaded.map(|_| (target, from_cache))
+    let (_, brought) = loaded?;
+    crate::residency::loaded(registry, db, target, &brought);
+    Ok((target, from_cache))
 }
 
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
@@ -721,7 +723,8 @@ fn plan(
 
 /// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0
 /// turns it off), it looks at the size and time of the files behind the loaded assets and
-/// imports again, or reads again in place, each asset whose files changed.
+/// imports again, or reads again in place, each asset whose files changed; a stub waits until
+/// it loads again.
 pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
     let settings = registry.find_singleton(ASSETS);
     let ms = settings
@@ -747,7 +750,13 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         (root, changed)
     };
     for (id, path) in changed {
-        let done = match (is_source(&path), find(registry, id)) {
+        // A stub's files are read when it loads again.
+        let found = find(registry, id);
+        let stub = found.and_then(|e| registry.get::<Asset>(e)).map(|a| a.state);
+        if stub == Some(Asset::UNLOADED) {
+            continue;
+        }
+        let done = match (is_source(&path), found) {
             (true, _) => import(registry, db, &path, None, None, false)
                 .map(|_| ())
                 .map_err(|e| e.to_string()),

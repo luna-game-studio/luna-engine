@@ -2,7 +2,7 @@
 //! the asset entities loaded from it by id. Code that holds only the Registry reaches it through
 //! [`find`], [`find_path`], [`load_asset`] and [`load_path`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,6 +14,7 @@ use crate::asset_ref::AssetRef;
 use crate::assets::Asset;
 use crate::index::{self, INDEX_FILE, Index, fnv1a_128, is_source};
 use crate::pack::Pack;
+use crate::residency::{self, AssetResidency};
 use crate::scene::{AssetId, load_into, resolve_refs, root_of, spawn_tree};
 
 /// What `luna.assets` knows about its project.
@@ -43,6 +44,8 @@ pub(crate) struct Database {
     pub package: Option<String>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
+    /// What the residency sweeps did, and what the next one needs.
+    pub residency: residency::Counters,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -151,6 +154,13 @@ impl Database {
         }
         let imported = || self.imported.iter().find(|i| i.1 == path).map(|i| *i.0);
         self.index.id(path).or_else(imported)
+    }
+
+    /// Whether the payload of asset `id` can be read back after it is unloaded: a mount holds
+    /// it, or its source was a file of the project when it loaded.
+    pub(crate) fn reloadable(&self, id: u64) -> bool {
+        let source = self.watched.get(&id).and_then(|w| w.files.first());
+        self.mounts.iter().any(|p| p.get(id).is_some()) || source.is_some_and(|f| f.1.is_some())
     }
 
     /// The newest mounted entry with asset id `id`: kind, path and binary scene.
@@ -388,7 +398,7 @@ fn id_text(id: u64) -> String {
 /// warning; its asset may have another id.
 pub fn load_asset(registry: &mut Registry, id: u64, hint: &str) -> Result<Entity, String> {
     if let Some(e) = holder(registry, id) {
-        return Ok(e);
+        return resident(registry, id, e);
     }
     let Some(db) = get(registry) else {
         return Err(format!("no entity holds the asset id {}", id_text(id)));
@@ -421,7 +431,7 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
     if let Some(id) = id
         && let Some(e) = holder(registry, id)
     {
-        return Ok(e);
+        return resident(registry, id, e);
     }
     let mounted = id.and_then(|id| Some((id, lock(&db).mounted(id)?)));
     if let Some((id, entry)) = mounted {
@@ -501,7 +511,7 @@ pub(crate) fn load_file(
     let mut resolve = |w: &mut Registry, id: u64, hint: &str| load_asset(w, id, hint);
     let (root, loaded) = match into {
         Some(target) => {
-            let all = load_into(registry, target, &scene, &mut resolve)
+            let (all, _) = load_into(registry, target, &scene, &mut resolve)
                 .map_err(|e| format!("{path}: {e}"))?;
             (target, all)
         }
@@ -577,7 +587,52 @@ fn load_mounted(
             registry.insert(e, (Prefab {},));
         }
     }
-    resolve_new(registry, db, id, root, &loaded, &path)
+    let root = resolve_new(registry, db, id, root, &loaded, &path)?;
+    if kind == "import" {
+        let brought: BTreeSet<_> = (loaded.iter())
+            .flat_map(|&e| registry.blobs_of(e).map(|(b, _)| b))
+            .collect();
+        residency::loaded(registry, db, root, &brought);
+    }
+    Ok(root)
+}
+
+/// `e`, the entity of asset `id`, with its payload: a stub is reloaded first.
+fn resident(registry: &mut Registry, id: u64, e: Entity) -> Result<Entity, String> {
+    let stub = registry.get::<Asset>(e).map(|a| a.state) == Some(Asset::UNLOADED);
+    match get(registry) {
+        Some(db) if stub => reload(registry, &db, id, e),
+        _ => Ok(e),
+    }
+}
+
+/// Writes the payload of stub `e`, asset `id`, back into its entities: from the newest mount
+/// holding it, else through its import (the import cache, or the importer when the source
+/// changed).
+fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<Entity, String> {
+    let mounted = lock(db).mounted(id);
+    match mounted {
+        Some((_, path, scene)) => {
+            let mut resolve = |w: &mut Registry, id: u64, hint: &str| load_asset(w, id, hint);
+            let (_, brought) = load_into(registry, e, &scene, &mut resolve)
+                .map_err(|err| format!("{path}: {err}"))?;
+            if let Some(a) = registry.get_mut::<Asset>(e) {
+                a.state = Asset::READY;
+            }
+            residency::loaded(registry, db, e, &brought);
+        }
+        None => {
+            let path = lock(db).path_of(id).map(str::to_string);
+            let path = path.ok_or_else(|| format!("no file has the id {}", id_text(id)))?;
+            crate::import::import(registry, db, &path, None, None, false)
+                .map_err(|err| err.to_string())?;
+        }
+    }
+    let bytes = registry.get::<AssetResidency>(e).map_or(0, |r| r.bytes);
+    let mut d = lock(db);
+    d.residency.reloads += 1;
+    d.residency.reload_bytes += bytes;
+    Ok(e)
 }
 
 /// Mounts the pack `bytes`: from now on its entries win over the project's files and earlier

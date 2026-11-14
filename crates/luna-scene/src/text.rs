@@ -1110,7 +1110,8 @@ pub(crate) fn is_word(s: &str) -> bool {
 /// as `id=`), then the other entities in pre-order with their [`Name`]s or generated unique
 /// names (`camera_1`, `entity_1`); components by full name and fields in descriptor order, short
 /// names where unique, fields at their default left out; outputs, transient and managed
-/// components, `Name`, `AssetId`, `Asset`, `PrefabInstance` and `Prefab` below the root left out;
+/// components, `Name`, `AssetId`, `Asset`, `PrefabInstance`, `Prefab` below the root and an
+/// import's payload record left out;
 /// references outside the tree as `@path#id`; blobs through their codec in `codecs`, else as
 /// strings or `base64` bytes.
 ///
@@ -1326,9 +1327,11 @@ pub fn write_scene(registry: &Registry, root: Entity, codecs: &Codecs) -> Result
             format!("the codec of blob `{full}` wrote `{text}`, which is no value: {e}")
         })
     };
+    // An import's record of its payload is the session's bookkeeping, not the file's.
+    let payload = w.blob_id(crate::residency::PAYLOAD_BLOB);
     let blobs = |e: Entity| -> BTreeMap<String, Vec<u8>> {
         w.blobs_of(e)
-            .filter(|(id, _)| Some(*id) != asset_refs)
+            .filter(|(id, _)| Some(*id) != asset_refs && Some(*id) != payload)
             .map(|(id, b)| (w.blob_name(id).unwrap().to_string(), b.to_vec()))
             .collect()
     };

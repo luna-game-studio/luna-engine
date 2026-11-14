@@ -2,7 +2,7 @@
 //! binary form) or written as text (`crate::text`); a prefab is a scene whose entities carry the core tag
 //! [`Prefab`], so queries skip them, and [`instantiate`] copies it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use luna_abi::status;
 use luna_app::{Api, ApiRegistry};
@@ -79,8 +79,9 @@ pub fn load(
 
 /// Copies the tree of `prefab` with its blobs, entity fields that point inside the tree pointing
 /// at the copies and the others at the same entities, drops the [`Prefab`] tag from the copies
-/// and the asset's [`AssetId`] and `Asset` from the copy's root, records [`PrefabInstance`] on the copy's root and attaches it under `parent`. Returns the
-/// copy's root.
+/// and the asset's [`AssetId`], `Asset` and payload record from the copy's root, records
+/// [`PrefabInstance`] on the copy's root and attaches it under `parent`. Assets the copies name
+/// that are stubs are loaded again before it returns. Returns the copy's root.
 pub fn instantiate(
     registry: &mut Registry,
     prefab: Entity,
@@ -111,6 +112,7 @@ pub fn instantiate(
     if let Some(p) = parent {
         registry.attach(root, p, None)?;
     }
+    crate::residency::reload_named(registry, &copies);
     Ok(root)
 }
 
@@ -172,13 +174,16 @@ pub fn save(registry: &Registry, root: Entity) -> Result<Vec<u8>, EcsError> {
     w.snapshot_tree(copies[&0])
 }
 
-/// Drops the [`AssetId`] and `Asset` a copy's root took from the asset it copies: the copy is not
-/// that asset.
+/// Drops the [`AssetId`], `Asset` and payload record a copy's root took from the asset it
+/// copies: the copy is not that asset.
 pub(crate) fn unmark_copy(registry: &mut Registry, root: Entity) {
     for name in [AssetId::NAME, crate::Asset::NAME] {
         if let Some(id) = registry.component_id_by_name(name) {
             registry.remove_raw(root, id);
         }
+    }
+    if let Some(b) = registry.blob_id(crate::residency::PAYLOAD_BLOB) {
+        registry.remove_blob(root, b);
     }
 }
 
@@ -294,18 +299,21 @@ pub(crate) fn tree(registry: &Registry, root: Entity) -> Vec<Entity> {
 /// tree without a counterpart are despawned, and the scene's other entities
 /// join the tree where the scene has them. Entity fields that name a scene entity with a
 /// counterpart name the counterpart, and asset references are resolved with `resolve`. Returns
-/// the tree.
+/// the tree and the blobs the scene brought.
 pub(crate) fn load_into(
     registry: &mut Registry,
     target: Entity,
     scene: &[u8],
     resolve: &mut Resolve,
-) -> Result<Vec<Entity>, EcsError> {
+) -> Result<(Vec<Entity>, BTreeSet<BlobId>), EcsError> {
     // shortcut: a component or blob the scene's entity lacks stays on its counterpart, so data
     // other modules keep on an asset (the UI's copy of a texture's texels) survives, and so does
     // one a file stopped naming, until the next session; drop such data once the Registry can tell
     // the two apart.
     let new = spawn_tree(registry, scene)?;
+    let brought: BTreeSet<BlobId> = (new.iter())
+        .flat_map(|&e| registry.blobs_of(e).map(|(b, _)| b))
+        .collect();
     let root = root_of(registry, &new)?;
     let mut map = HashMap::from([(root, target)]);
     let mut walk = vec![root];
@@ -352,7 +360,7 @@ pub(crate) fn load_into(
     // What is left of the scene's tree is what was copied.
     registry.despawn(root);
     resolve_refs(registry, &all, resolve)?;
-    Ok(all)
+    Ok((all, brought))
 }
 
 fn check_alive(registry: &Registry, e: Option<Entity>) -> Result<(), EcsError> {

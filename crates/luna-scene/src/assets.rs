@@ -12,7 +12,7 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
-use luna_ecs::{Component, Entity, Registry, Stage, Symbol, component};
+use luna_ecs::{Component, Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
 use luna_format::{Document, Span};
 use serde_json::{Value, json};
 
@@ -22,6 +22,7 @@ use crate::asset_ref;
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
+use crate::residency::{AssetResidency, PAYLOAD_BLOB, Preload, RESIDENCY};
 use crate::scene::{AssetId, Name, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
 
@@ -45,8 +46,8 @@ component! {
     /// the imported form (`u32::MAX` and 0 for an entity file); `key` (most significant word
     /// first) the FNV-1a 128 hash of an entity file's bytes, or an import's key: the hash of
     /// the source, the importer and its version, the resolved settings and the dependencies;
-    /// `state` [`Asset::READY`] or [`Asset::FAILED`]. Its id is its [`AssetId`]; where its file
-    /// is, the project's index knows (`luna.assets.v1`).
+    /// `state` [`Asset::READY`], [`Asset::FAILED`] or [`Asset::UNLOADED`]. Its id is its
+    /// [`AssetId`]; where its file is, the project's index knows (`luna.assets.v1`).
     #[derive(Default)]
     pub struct Asset {
         #[symbol] pub kind: u32,
@@ -62,6 +63,9 @@ impl Asset {
     pub const READY: u32 = 1;
     /// The importer failed; the entity holds whatever it wrote before failing.
     pub const FAILED: u32 = 2;
+    /// A stub: nothing used the import, so its payload went; its entities, their rows and the
+    /// blobs code wrote on them stay, and loading it, or a field naming it, brings it back.
+    pub const UNLOADED: u32 = 3;
 }
 
 component! {
@@ -91,20 +95,37 @@ component! {
 }
 
 component! {
-    /// On the `luna.assets` singleton: every `watch_ms` milliseconds, natively, the system
+    /// On the `luna.assets` singleton. Every `watch_ms` milliseconds, natively, the system
     /// `luna.assets.watch` looks at the files behind loaded assets and imports or reads again
-    /// those that changed; 0 turns it off. 500 in debug builds, 0 in release builds.
+    /// those that changed; 0 turns it off; 500 in debug builds, 0 in release builds. Every
+    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use and unloads the
+    /// imports nothing used for `idle_ms` (0: never by idle time), then, while the resident
+    /// imports hold more than `ram_budget_mb` MiB (0: no budget), the one unused longest;
+    /// `sweep_ms` 0 turns residency off. `reload_mb` bounds the MiB of stubs a frame reloads
+    /// because fields named them.
     pub struct AssetSettings {
         #[unit(ms)]
         pub watch_ms: u32,
+        pub ram_budget_mb: u32,
+        #[unit(ms)]
+        pub idle_ms: u32,
+        #[unit(ms)]
+        pub sweep_ms: u32,
+        pub reload_mb: u32,
     }
 }
 
 impl Default for AssetSettings {
     fn default() -> Self {
         let on = cfg!(debug_assertions) && !cfg!(target_arch = "wasm32");
+        // shortcut: the residency defaults are placeholders no measurement stands behind; set
+        // them from a scene switch measured with them.
         AssetSettings {
             watch_ms: if on { 500 } else { 0 },
+            ram_budget_mb: if cfg!(target_arch = "wasm32") { 256 } else { 1024 },
+            idle_ms: 10_000,
+            sweep_ms: 1000,
+            reload_mb: 16,
         }
     }
 }
@@ -269,15 +290,22 @@ impl Module for AssetsModule {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
-            .contract_components(&[Asset::NAME, AssetSettings::NAME])
+            .contract_components(&[
+                Asset::NAME,
+                AssetSettings::NAME,
+                AssetResidency::NAME,
+                Preload::NAME,
+            ])
             .contract_blobs(&[
                 SOURCE_BLOB,
                 DEPS_BLOB,
                 KINDS_BLOB,
                 CONTRACTS_BLOB,
                 PROJECT_BLOB,
+                PAYLOAD_BLOB,
             ])
             .provides_label(WATCH)
+            .provides_label(RESIDENCY)
             .provides_api(assets_api::NAME, 2)
             .provides_api(importer_api::NAME, 0)
     }
@@ -293,6 +321,9 @@ impl Module for AssetsModule {
         let registry = ctx.registry();
         registry.register::<Asset>();
         registry.register::<AssetSettings>();
+        registry.register::<AssetResidency>();
+        registry.register::<Preload>();
+        registry.register_blob(PAYLOAD_BLOB);
         registry.register_blob(SOURCE_BLOB);
         registry.register_blob(DEPS_BLOB);
         registry.register_blob(KINDS_BLOB);
@@ -334,6 +365,14 @@ impl Module for AssetsModule {
         ctx.add_system(Stage::Last, WATCH, move |registry| {
             crate::import::watch(registry, &d)
         });
+        let mut sweep = SystemDesc::new(RESIDENCY, Stage::Last);
+        sweep.labels = vec![RESIDENCY.into()];
+        sweep.after = vec![WATCH.into()];
+        sweep.exclusive = true;
+        let d = db.clone();
+        ctx.system(sweep, move |registry, _: &mut QueryState<()>| {
+            crate::residency::run(registry, &d)
+        })?;
         capabilities(ctx, db)
     }
 }
