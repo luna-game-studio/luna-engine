@@ -146,8 +146,19 @@ pub fn num_to_string(x: f64) -> String {
     if x.is_infinite() {
         return "Infinity".into();
     }
-    // `{:e}` gives the shortest round-trip digits: `d.ddde<exp>`.
-    let sci = format!("{x:e}");
+    // `{:e}` gives the shortest round-trip digits (`d.ddde<exp>`), but of two equally short
+    // ones it may take either; ECMA-262 takes the one closest to `x`, and of two as close the
+    // even one, which is `x` correctly rounded to as many digits, when that reads back as `x`.
+    let shortest = format!("{x:e}");
+    let k = shortest
+        .split_once('e')
+        .map_or(1, |(m, _)| m.replace('.', "").len());
+    let closest = format!("{x:.*e}", k - 1);
+    let sci = if closest.parse::<f64>() == Ok(x) {
+        closest
+    } else {
+        shortest
+    };
     let (mantissa, exp) = sci.split_once('e').expect("`{:e}` writes an exponent");
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
     let k = digits.len() as i32;
