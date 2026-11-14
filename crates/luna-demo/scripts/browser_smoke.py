@@ -40,6 +40,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -67,12 +68,15 @@ from mcp_smoke import (
 
 WEB = ROOT / "crates" / "luna-demo" / "web"
 # Hardware WebGPU in Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist. Without
-# VulkanFromANGLE a headed window composites the WebGPU canvas as black.
+# VulkanFromANGLE a headed window composites the WebGPU canvas as black. agent-browser splits its
+# --args at commas, so each feature has a flag of its own; it merges them into one list.
 CHROME_ARGS = ",".join(
     [
         "--no-sandbox",
         "--enable-unsafe-webgpu",
-        "--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan",
+        "--enable-features=Vulkan",
+        "--enable-features=VulkanFromANGLE",
+        "--enable-features=DefaultANGLEVulkan",
         "--use-vulkan=native",
         "--use-angle=vulkan",
         "--use-webgpu-adapter=default",
@@ -81,6 +85,9 @@ CHROME_ARGS = ",".join(
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows",
+        # Chrome's own log goes to a stderr pipe agent-browser never reads: once 64 KiB of WebGPU
+        # errors fill it, the page's main thread blocks writing the next line and the page freezes.
+        "--log-level=3",
     ]
 )
 TITLE = "luna browser smoke"
@@ -101,6 +108,12 @@ def serve(directory):
 
 class Browser:
     def __init__(self, name, args, headed, init_script=None):
+        # agent-browser splits `args` at commas and newlines. Whatever a flag's own comma cuts off
+        # reaches Chrome as a page to open: a second tab, in front, which hides the page and
+        # stops its frames.
+        stray = [a for a in re.split(r"[,\n]", args) if a and not a.startswith("-")]
+        if stray:
+            raise ValueError(f"Chrome flags with a comma inside: {stray} would open as pages; give each value a flag of its own")
         self.session = f"luna-browser-smoke-{name}-{os.getpid()}"
         self._cdp = None
         self.options = ["--session", self.session, "--args", args]
