@@ -2,6 +2,7 @@
 //! evaluated first, columns as external `ArrayBuffer`s detached after each call, and fuel,
 //! memory and stack limits for sandboxed modules.
 
+use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use rquickjs::{
 };
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, prelude, thrown};
-use crate::raw::{Arg, Fail, Kind, RAW, RawFn, Ret, Shared};
+use crate::raw::{Arg, Buf, Fail, Kind, RAW, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// How often QuickJS-NG calls the interrupt handler: every this many checkpoints.
@@ -189,6 +190,12 @@ unsafe fn external<'js>(
     }
 }
 
+thread_local! {
+    /// The context whose raw function runs on this thread: a trampoline from compiled code
+    /// that function called runs in it, since its runtime's lock is held already.
+    static NESTED: Cell<*mut qjs::JSContext> = const { Cell::new(std::ptr::null_mut()) };
+}
+
 /// Calls raw function `f` with the runtime's arguments.
 fn call_raw<'js>(
     ctx: &Ctx<'js>,
@@ -207,12 +214,14 @@ fn call_raw<'js>(
             }
             Kind::Bytes => {
                 let b = v.and_then(|v| ArrayBuffer::from_value(v.clone()));
-                // SAFETY: a buffer of this context, which runs no JavaScript during the call
-                // (a call back into the module is refused); the runtime passes distinct ones.
-                Arg::Bytes(match b.as_ref().and_then(ArrayBuffer::as_raw) {
-                    Some(p) => unsafe { &mut *p.as_ptr() },
-                    None => &mut [],
-                })
+                let raw = b.as_ref().and_then(ArrayBuffer::as_raw);
+                let (at, len) =
+                    raw.map_or((std::ptr::null_mut(), 0), |p| (p.as_ptr().cast(), p.len()));
+                // SAFETY: a buffer of this context, which `values` keep alive through the call.
+                // The raw function holds a slice of it only while no JavaScript runs (a
+                // compiled call copies its buffers in and out around the trampolines), and the
+                // runtime passes distinct buffers to one call.
+                Arg::Bytes(unsafe { Buf::new(at, len) })
             }
             Kind::Ids => {
                 let ids = v.map(|v| Vec::<u32>::from_js(ctx, v.clone()));
@@ -220,7 +229,9 @@ fn call_raw<'js>(
             }
         });
     }
+    let outer = NESTED.replace(ctx.as_raw().as_ptr());
     let r = shared.raw(f.raw, &mut args);
+    NESTED.set(outer);
     drop(args);
     let buffer = |b: Vec<u8>| ArrayBuffer::new(ctx.clone(), b).map(|b| b.into_value());
     Ok(match r {
@@ -500,6 +511,30 @@ impl Engine for QuickJs {
             },
             |_, v| v.as_string().and_then(|s| s.to_string().ok()),
         )
+    }
+
+    fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
+        let run = |ctx: &Ctx| -> Result<Vec<u8>, Fail> {
+            let r = (|| {
+                let raw = self.kept.lock().unwrap().raw.clone().restore(ctx)?;
+                let args = ArrayBuffer::new_copy(ctx.clone(), args)?;
+                let id = f64::from(function);
+                let v: Value = raw.get::<_, Function>("call_script")?.call((id, args))?;
+                let out = ArrayBuffer::from_value(v);
+                // SAFETY: copied before any more JavaScript runs.
+                let out = out.and_then(|b| unsafe { b.as_bytes() }.map(<[u8]>::to_vec));
+                Ok(out.unwrap_or_default())
+            })();
+            r.map_err(|e| self.limit(caught(ctx, e)))
+        };
+        let me = self.ctx.as_raw().as_ptr();
+        if NESTED.get() == me {
+            // SAFETY: a raw function of this context is running on this thread, so its
+            // runtime's lock is held for as long as this call.
+            let ctx = unsafe { Ctx::from_raw(self.ctx.as_raw()) };
+            return run(&ctx);
+        }
+        self.ctx.with(|ctx| run(&ctx))
     }
 
     fn refuel(&self) {

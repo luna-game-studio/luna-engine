@@ -93,11 +93,27 @@ pub(crate) fn describe(app: &mut App, args: Value) -> Result<Value, CapError> {
             }
             _ => continue,
         };
-        return Ok(json!({ "declarations": declarations, "docs": docs(app, &ids) }));
+        let mut out = json!({ "declarations": declarations, "docs": docs(app, &ids) });
+        if kind == "module" {
+            out["functions"] = functions(app, name);
+        }
+        return Ok(out);
     }
     Err(CapError::NotFound(format!(
         "no enabled module has the {kind} `{name}`"
     )))
+}
+
+/// Each function of script module `module` with its key, position and form (`compiled`,
+/// `interpreted` or `stale`) when it was loaded with a library; null otherwise.
+fn functions(app: &App, module: &str) -> Value {
+    let w = &app.registry;
+    let blob = (w
+        .find_singleton(crate::MODULE)
+        .zip(w.blob_id(crate::SCRIPTS)))
+    .and_then(|(e, b)| w.blob(e, b));
+    let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
+    all.map_or(Value::Null, |a| a[module]["functions"].clone())
 }
 
 /// The doc ids of a table's entries: `<table>.<entry>`.

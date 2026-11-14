@@ -93,6 +93,8 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 
 ## The four MCP tools
 
+*Designed by #439, built by slice F6 of [`luna-files.md`](luna-files.md):* `lang` on `luna_search` and `luna_read_doc`, and `lang` and `stale` in what they return ("The docs' language" below).
+
 `tools/list` is static, in this order, with `ttlMs: 3600000` and `cacheScope: "public"`. No `listChanged` is advertised. Tool-level failures the agent can fix are results with `isError: true` and an actionable message; only an unknown tool name is a JSON-RPC error (`-32602`).
 
 ### `luna_search`
@@ -104,18 +106,20 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
   "query":{"type":"string","description":"Keywords or a short phrase."},
   "kind":{"type":"string","enum":["any","capability","doc"],"default":"any"},
   "module":{"type":"string","description":"Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
-  "limit":{"type":"integer","minimum":1,"maximum":25,"default":8}}}
+  "limit":{"type":"integer","minimum":1,"maximum":25,"default":8},
+  "lang":{"type":"string","description":"Language to read hits in, a BCP 47 tag: 'en' or 'zh-Hans' ('zh', 'zh-CN' reach 'zh-Hans'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
 ```
 
-- Runs `docs.search` on the engine (`kind: "capability"` asks for capability entries, `"doc"` for every other kind).
-- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score}], total}`. A capability hit's id is the capability id; any other entry's id is `doc:<entry id>` (`doc:luna-scene::Transform`). `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`.
+- Runs `docs.search` on the engine (`kind: "capability"` asks for capability entries, `"doc"` for every other kind), with `lang`.
+- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score, lang, stale?}], total}`. A capability hit's id is the capability id; any other entry's id is `doc:<entry id>` (`doc:luna-scene::Transform`). `lang` is the language the hit's summary is in (`zh-Hans` or `en`), `stale` is true when that translation was made from an older English. `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`, with ` [stale]` after a stale one.
+- A query matches English and Chinese text whatever `lang` is, so `延迟渲染` finds the deferred-rendering operation in English hits too ("Docs" below).
 - Without an engine: an `isError` result with the no-engine message.
 
 ### `luna_describe`
 
 Annotations: `readOnlyHint: true`, `openWorldHint: false`. Input `{"id": string}` (required, no other fields).
 
-- Runs `docs.get` on the engine and returns the capability descriptor it carries as JSON in `structuredContent` (and as text). A former id (alias) reaches the renamed capability.
+- Runs `docs.get` on the engine and returns the capability descriptor it carries as JSON in `structuredContent` (and as text). A former id (alias) reaches the renamed capability. It takes no `lang`: a descriptor is code-facing and stays English; its doc entry in Chinese is `luna_read_doc`'s.
 - Unknown id: `isError` with the engine's message naming the three closest entry ids. A `doc:` id, or an entry that is not a capability, points to `luna_read_doc`. No engine: the no-engine message.
 
 ### `luna_invoke`
@@ -139,12 +143,17 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 {"type":"object","additionalProperties":false,"required":["id"],"properties":{
   "id":{"type":"string","description":"Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
   "offset":{"type":"integer","minimum":0,"default":0},
-  "max_chars":{"type":"integer","minimum":100,"maximum":50000,"default":8000}}}
+  "max_chars":{"type":"integer","minimum":100,"maximum":50000,"default":8000},
+  "lang":{"type":"string","description":"Language to read the entry in, a BCP 47 tag: 'en' or 'zh-Hans'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
 ```
 
-- Runs `docs.get` with the id (the `doc:` prefix may be omitted) and renders the entry as markdown: `# <id> (<kind>, module <module>)`, the summary, details, goal, numbered steps, parameters, fields, returns, errors, examples, since, deprecation and see-also; an operation ends with `## Uses`, one line per entry it references.
+- Runs `docs.get` with the id (the `doc:` prefix may be omitted) and `lang`, and renders the entry as markdown: `# <id> (<kind>, module <module>)`, the summary, details, goal, numbered steps, parameters, fields, returns, errors, examples, since, deprecation and see-also; an operation ends with `## Uses`, one line per entry it references, each in the language asked for. A translated entry's heading ends with its language (`(component, module game.combat, zh-Hans)`); a stale one has the line `> Translated from an older English text; read it with lang "en" for the current one.` under it. The headings and that note stay English: they are the page's structure, not the entry's text.
 - Offsets count characters. A cut page ends with `[truncated: chars A..B of N; call luna_read_doc with offset=B to continue]`.
 - Unknown id: `isError` with the engine's message naming the three closest ids.
+
+### The docs' language
+
+*Designed by #439* ([`luna-files.md`](luna-files.md) §8.7.7; slice F6): `luna_search` and `luna_read_doc` take `lang`, English by default. The bridge reads `LUNA_DOCS_LANG` when it starts and passes it as the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment (`"env": {"LUNA_DOCS_LANG": "zh-Hans"}`); a value the engine refuses fails each such call with the engine's message and the variable's name. Nothing else chooses the language: agents' clients send none, MCP has no language field (SEP-2792, which proposes one, is open; when clients send it, it would sit between `lang` and the variable), and Chinese changes what a model reads, so it is opt-in. `script.describe`, `luna_describe` and every schema stay English.
 
 ### The agent loop: scripting the engine
 
@@ -176,7 +185,9 @@ Under 1,000 characters: search first, describe before the first invoke of an id,
 
 *Amended by ADR 0046:* reference entries come from the modules' declarations and operations from Markdown; the store also serves modules that are loaded but not enabled, and not loaded (from their contract files), with `enabled` on every hit ([`luna-files.md`](luna-files.md) §8.3).
 
-The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first; a deprecated entry (its entry's or its capability's `deprecated` set) ranks after every other hit, so what replaces it comes first (S9). An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
+*Amended by #439:* entries have Chinese translations beside their English. The index holds a document per entry and language, with the average length counted per language (Chinese bigrams do not lengthen the English average) and document frequency over both; a query is scored against both languages, and the hits of one entry merge into one (its best score), served in the language `lang` asks for with `lang` and `stale` on each. The golden query `延迟渲染` reaches `op.render.deferred` through that operation's Chinese translation, which holds the Chinese keywords English entries no longer carry ([`luna-files.md`](luna-files.md) §8.7.4).
+
+The engine serves the structured docs of its loaded modules (`docs/design/modules.md` "Structured docs"); the bridge only forwards. Search is BM25 in `luna-app` (k1 = 1.2, b = 0.75) over the entries of the enabled modules plus the capabilities that have no entry, rebuilt when a module's docs or the catalog change. Field boosts: id 3, capability title 3, keywords 2, summary 2, params and fields 1.5, details, goal, steps and the capability description 1. An operation's score counts 1.5 times, so a task guide comes before a C or host function matching the same words (T1 added the host function `spawn_entity`, which outranked `op.ecs.edit_entities` for `spawn entity` without it). The tokenizer lowercases, splits on anything not a letter or digit and at camelCase and acronym boundaries, and turns CJK runs into overlapping bigrams; no stemming. An exact id or title match ranks first; a deprecated entry (its entry's or its capability's `deprecated` set) ranks after every other hit, so what replaces it comes first (S9). An empty query lists every entry that passes the filters, in id order and without a limit. People browse the same store over HTTP through `luna.docs_http` (`docs/design/modules.md` "Structured docs").
 
 Golden queries (`examples/demo/tests/demo.rs`, against the demo App's store): `spawn entity` → `op.ecs.edit_entities` in the top three (S10: before it was the removed `ecs.spawn`; the C function `luna_commands_spawn` may rank above it); `debug view` → `luna-renderer::RenderSettings` (S9: before it was `render.debug_view.set`, removed in S10); `hot reload module` → `op.module.hot_reload` in the top five; `延迟渲染` → `op.render.deferred`; `drop a rigid body` → `op.physics.drop_body` (S9: before it was `physics.body.create`, removed in S10). `crates/luna-agent-link/tests/link.rs` runs search, read and describe through a real bridge and engine.
 

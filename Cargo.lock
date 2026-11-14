@@ -2602,6 +2602,8 @@ dependencies = [
  "luna-ecs",
  "luna-example-hot-counter",
  "luna-format",
+ "luna-script",
+ "luna-test-counter-library",
  "parking_lot",
  "rayon",
  "semver",
@@ -2942,6 +2944,8 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-scene",
+ "luna-test-counter-library",
+ "luna-tsc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -2957,6 +2961,22 @@ dependencies = [
  "serde_json",
  "v8",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "luna-script-rt"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "rquickjs",
+]
+
+[[package]]
+name = "luna-test-counter-library"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-script-rt",
 ]
 
 [[package]]
@@ -2986,6 +3006,19 @@ dependencies = [
  "wasm-bindgen-test",
  "wuff",
  "zeno",
+]
+
+[[package]]
+name = "luna-tsc"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
 ]
 
 [[package]]

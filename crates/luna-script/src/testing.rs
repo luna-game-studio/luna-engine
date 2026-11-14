@@ -1,6 +1,7 @@
 //! Test helpers for script modules: run a module's checks and its own tests on every backend
 //! this build has, so a module whose behaviour depends on the engine is caught.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +33,34 @@ pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     }
     let _restore = Restore(CHOSEN.replace(Some(backend)));
     f()
+}
+
+thread_local! {
+    pub(crate) static CALLS: Cell<u64> = const { Cell::new(0) };
+    pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };
+    pub(crate) static TRAMPOLINES: Cell<u64> = const { Cell::new(0) };
+    pub(crate) static OPENED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many module library files this thread opened (each a fresh shadow copy).
+pub fn libraries_opened() -> u64 {
+    OPENED.get()
+}
+
+/// How many calls into module libraries this thread made: system chunks, handlers and checked
+/// entries that ran compiled.
+pub fn compiled_calls() -> u64 {
+    CALLS.get()
+}
+
+/// How many capture records this thread encoded for compiled callbacks and helpers.
+pub fn captures_encoded() -> u64 {
+    CAPTURES.get()
+}
+
+/// How many calls of interpreted functions module libraries made on this thread.
+pub fn trampolines() -> u64 {
+    TRAMPOLINES.get()
 }
 
 /// How many replicas of script modules named `module` are alive in this process: one per pool

@@ -1,0 +1,15 @@
+[package]
+name = "luna-tsc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The TypeScript compiler of script modules: its front, which names a module's functions and fingerprints them, is what luna.script links compiled functions by"
+
+[dependencies]
+oxc_allocator = "0.158"
+oxc_ast = "0.158"
+oxc_ast_visit = "0.158"
+oxc_parser = "0.158"
+oxc_semantic = "0.158"
+oxc_span = "0.158"
+oxc_syntax = "0.158"

@@ -61,9 +61,11 @@ pub(crate) fn prelude(platform: bool) -> String {
 
 /// The module contract modules import their handle maker from: the runtime's, handed over once
 /// through a global it deletes before any script runs.
+/// It also hands over the glue the files a module library links import (`luna:contract`).
 pub(crate) const CONTRACT: &str = "const handle = globalThis.__luna_handle;
 delete globalThis.__luna_handle;
-export { handle };";
+const { compiled, methods, enter, script, cx, f64, view, out, outView } = handle.glue;
+export { handle, compiled, methods, enter, script, cx, f64, view, out, outView };";
 
 /// A JavaScript engine a script module runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +197,14 @@ pub(crate) trait Engine: Send + Sync {
     fn script_eval(&self, entry: &str, test: Option<&str>) -> Result<Option<String>, Fail> {
         let _ = (entry, test);
         Err((status::PANIC, "script.eval runs on QuickJS-NG only".into()))
+    }
+    /// Calls interpreted function `function`, which the module's library calls by id, with
+    /// `args` encoded by its parameters, nested in the call in progress; returns its encoded
+    /// result.
+    fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
+        let _ = (function, args);
+        let why = "this script backend does not call interpreted functions from a module library";
+        Err((status::WRONG_PHASE, why.into()))
     }
     /// Refills a sandboxed module's fuel; engines without fuel ignore it.
     fn refuel(&self) {}

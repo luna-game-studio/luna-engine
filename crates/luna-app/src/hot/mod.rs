@@ -7,14 +7,16 @@
 
 mod native;
 
+pub use native::{HostScope, NativeLibrary, host_table, with_handle};
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use luna_abi::status;
 use luna_ecs::{
-    Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, QueryDesc, QueryState,
-    RawChunk, Registry, Stage, Symbol, SystemDesc,
+    Access, BlobId, ChannelId, ComponentId, EcsError, Entity, EventCursor, FixedTime, QueryDesc,
+    QueryState, RawChunk, Registry, Stage, Symbol, SystemDesc, Time,
 };
 use serde_json::Value;
 
@@ -70,7 +72,7 @@ impl Module for HotModule {
             error: None,
             apis: Vec::new(),
         };
-        let status = code.lib.load(handle(&mut scope));
+        let status = with_handle(&mut scope, |h| code.lib.load(h));
         let Scope::Load {
             ctx,
             error,
@@ -136,7 +138,7 @@ struct Loaded {
 pub(crate) struct Code {
     name: String,
     faulted: AtomicBool,
-    lib: native::Library,
+    lib: NativeLibrary,
     /// Set when `luna_module_load` succeeds, before any other call into the module.
     loaded: OnceLock<Loaded>,
 }
@@ -147,8 +149,8 @@ impl Code {
             name: manifest.name.clone(),
             faulted: AtomicBool::new(false),
             lib: match source {
-                Source::File(path) => native::Library::open(path)?,
-                Source::Linked(l) => native::Library::linked(&l.entries),
+                Source::File(path) => NativeLibrary::open(path)?,
+                Source::Linked(l) => NativeLibrary::linked(&l.entries),
             },
             loaded: OnceLock::new(),
         })
@@ -186,6 +188,8 @@ impl Code {
 /// A deferred structural change recorded during `run_chunk` or `invoke`.
 pub(crate) enum Op {
     Spawn(Vec<(ComponentId, Vec<u8>)>),
+    /// A spawn whose entity was reserved when it was made.
+    Commands(luna_ecs::Commands),
     Despawn(Entity),
     Insert(Entity, ComponentId, Vec<u8>),
     Remove(Entity, ComponentId),
@@ -202,6 +206,7 @@ fn apply(registry: &mut Registry, ops: Vec<Op>) -> Result<(), String> {
                 let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
                 registry.spawn_raw(&parts).map_err(|e| e.to_string())?;
             }
+            Op::Commands(c) => c.apply(registry),
             Op::Despawn(e) => {
                 registry.despawn(e);
             }
@@ -250,6 +255,8 @@ pub(crate) enum Scope<'a, 'c> {
         /// Read-only while the query that hands out the chunk runs: no structural change
         /// happens, and chunk reads never touch a component the query writes.
         registry: *const Registry,
+        /// The system runs in the `fixed` stage: `chunk_time` reads the fixed clock.
+        fixed: bool,
         /// One byte per row for the query's `write_marked` terms; null without such terms.
         marks: *mut u8,
         rows: usize,
@@ -277,16 +284,6 @@ pub(crate) enum Scope<'a, 'c> {
         /// A `query` is running; the Registry is borrowed by it.
         busy: bool,
     },
-}
-
-fn handle(scope: &mut Scope) -> u64 {
-    scope as *mut Scope as u64
-}
-
-/// # Safety
-/// `h` must be 0 or the handle of a scope that is alive and not otherwise borrowed.
-unsafe fn resolve<'x>(h: u64) -> Option<&'x mut Scope<'x, 'x>> {
-    unsafe { (h as *mut Scope<'x, 'x>).as_mut() }
 }
 
 /// A failing host call: its status and, during load, the reason reported if load fails.
@@ -451,6 +448,7 @@ fn serial_chunks(
     query: &mut QueryState,
     registry: &mut Registry,
     layouts: &SystemAccess,
+    fixed: bool,
     apis: &[Api],
     mut call: impl FnMut(u64, &RawChunk) -> i32,
 ) -> (Vec<Op>, i32) {
@@ -463,12 +461,13 @@ fn serial_chunks(
         let mut scope = Scope::Chunk {
             layouts,
             registry: reader,
+            fixed,
             marks: chunk.marks,
             rows: chunk.len,
             ops: Vec::new(),
             apis,
         };
-        let s = call(handle(&mut scope), &chunk);
+        let s = with_handle(&mut scope, |h| call(h, &chunk));
         if s < 0 {
             status = s;
         }
@@ -479,149 +478,12 @@ fn serial_chunks(
     (ops, status)
 }
 
-/// The host functions behind the native table. Errors are statuses.
 impl Scope<'_, '_> {
     fn fail(&mut self, (status, why): Failure) -> i32 {
         if let Scope::Load { error, .. } | Scope::Invoke { error, .. } = self {
             *error = Some(why);
         }
         status
-    }
-
-    pub(crate) fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
-        let Scope::Load { ctx, owned, .. } = self else {
-            return Err(status::WRONG_PHASE);
-        };
-        // shortcut: a module owns the components named `<module>::*`; use the registry of
-        // first registrations once modules record what they own.
-        let owner = format!("{}::", ctx.module_name());
-        let r = parse(json)
-            .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
-            .map_err(invalid)
-            .and_then(|d| {
-                let registry = ctx.registry();
-                let new = registry.component_id_by_name(&d.name).is_none();
-                // The owner may change a layout; its rows migrate by field name.
-                let id = if d.name.starts_with(&owner) {
-                    registry.migrate_component(d)
-                } else {
-                    registry.register_dynamic(d)
-                }
-                .map_err(ecs)?;
-                if new {
-                    owned.push(id);
-                }
-                Ok(id)
-            });
-        r.map(|id| id.0).map_err(|e| self.fail(e))
-    }
-
-    pub(crate) fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
-        let Scope::Load {
-            ctx, code, owned, ..
-        } = self
-        else {
-            return status::WRONG_PHASE;
-        };
-        let code = code.clone();
-        let r = (|| {
-            let v = parse(json).map_err(invalid)?;
-            let desc = parse_system(ctx.registry(), &v).map_err(invalid)?;
-            ctx.check_declaration(&desc, owned)
-                .map_err(|e| (status::DENIED, e.to_string()))?;
-            let registry = ctx.registry();
-            let mut sys = HotSystem {
-                terms: Terms::new(registry, &desc.query),
-                layouts: SystemAccess::new(registry, &desc),
-                code,
-                system,
-                parallel: desc.parallel,
-            };
-            ctx.system(desc, move |w, q: &mut QueryState| sys.run(w, q))
-                .map_err(module)?;
-            Ok::<_, Failure>(())
-        })();
-        r.map_or_else(|e| self.fail(e), |()| status::OK)
-    }
-
-    pub(crate) fn register_capability(&mut self, json: &[u8], capability: u32) -> i32 {
-        let Scope::Load { ctx, code, .. } = self else {
-            return status::WRONG_PHASE;
-        };
-        let code = code.clone();
-        let r = parse(json)
-            .and_then(|v| CapabilityDesc::from_json(&v))
-            .map_err(invalid)
-            .and_then(|desc| {
-                ctx.capability(desc, move |app, args| invoke(&code, capability, app, args))
-                    .map_err(module)
-            });
-        r.map_or_else(|e| self.fail(e), |()| status::OK)
-    }
-
-    pub(crate) fn provide_api(&mut self, json: &[u8], api: u32) -> i32 {
-        let Scope::Load { ctx, code, .. } = self else {
-            return status::WRONG_PHASE;
-        };
-        let code = code.clone();
-        let r = std::str::from_utf8(json)
-            .map_err(|_| "the API description is not UTF-8".to_string())
-            .and_then(ApiDesc::parse)
-            .map_err(invalid)
-            .and_then(|desc| {
-                let serve = move |call: &mut ApiCall| serve(&code, api, call);
-                ctx.provide(desc, Box::new(serve)).map_err(module)
-            });
-        r.map_or_else(|e| self.fail(e), |()| status::OK)
-    }
-
-    /// A handle to an API the manifest's `uses` lists (`DENIED` otherwise).
-    pub(crate) fn use_api(&mut self, name: &[u8], minor: u32) -> Result<u32, i32> {
-        let Scope::Load { ctx, apis, .. } = self else {
-            return Err(status::WRONG_PHASE);
-        };
-        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
-        match ctx.use_api(name, minor) {
-            Ok(api) => {
-                apis.push(api);
-                Ok(apis.len() as u32 - 1)
-            }
-            Err(e @ ModuleError::MissingApi { .. }) => {
-                Err(self.fail((status::NOT_FOUND, e.to_string())))
-            }
-            Err(e) => Err(self.fail(module(e))),
-        }
-    }
-
-    /// Calls an API entry with the Registry of a chunk (shared) or an invoke (exclusive).
-    pub(crate) fn api_call(
-        &mut self,
-        api: u32,
-        entry: u32,
-        input: &[u8],
-        output: &mut [u8],
-    ) -> i32 {
-        let (apis, registry) = match self {
-            // SAFETY: see `Scope::Chunk::registry`; a read scope's Registry is shared the same way.
-            Scope::Chunk { apis, registry, .. } | Scope::Read { apis, registry, .. } => {
-                (*apis, ApiRegistry::Chunk(unsafe { &**registry }))
-            }
-            // SAFETY: the invoke owns the Registry exclusively while no query runs.
-            Scope::Invoke {
-                code,
-                registry,
-                busy: false,
-                ..
-            } => (
-                code.apis(),
-                ApiRegistry::Exclusive(unsafe { &mut **registry }),
-            ),
-            _ => return status::WRONG_PHASE,
-        };
-        match apis.get(api as usize) {
-            Some(a) => a.call_raw(entry, registry, input, output),
-            None => status::NOT_FOUND,
-        }
     }
 
     /// Checks `need` in the chunk's layouts, or the invoke's Registry and module with `in_registry`,
@@ -643,23 +505,6 @@ impl Scope<'_, '_> {
             _ => return Err(status::WRONG_PHASE),
         };
         r.map_err(|e| self.fail(e))
-    }
-
-    /// Size of component `id`, for checking the data of a write the module may make.
-    pub(crate) fn component_size(&mut self, id: u32) -> Result<usize, i32> {
-        self.lookup(
-            |l| l.component(id, WRITE),
-            |w, code| {
-                let id = ComponentId(id);
-                let d = w
-                    .component_desc(id)
-                    .ok_or((status::NOT_FOUND, String::new()))?;
-                match code.write_denied(w, id) {
-                    Some(why) => Err((status::DENIED, format!("writes {why}"))),
-                    None => Ok(d.size as usize),
-                }
-            },
-        )
     }
 
     /// The Registry a chunk or an invoke outside a query may read.
@@ -689,22 +534,17 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// `data` holds the components' bytes back to back in `ids` order.
-    pub(crate) fn spawn(&mut self, ids: &[u32], data: &[u8]) -> i32 {
+    /// `data` cut into the components of `ids`, each checked for writing.
+    fn parts(&mut self, ids: &[u32], data: &[u8]) -> Result<Vec<(ComponentId, Vec<u8>)>, i32> {
         let mut parts = Vec::with_capacity(ids.len());
         let mut at = 0;
         for &id in ids {
-            let size = match self.component_size(id) {
-                Ok(s) => s,
-                Err(s) => return s,
-            };
-            let Some(bytes) = data.get(at..at + size) else {
-                return status::INVALID;
-            };
+            let size = self.component_size(id)?;
+            let bytes = data.get(at..at + size).ok_or(status::INVALID)?;
             parts.push((ComponentId(id), bytes.to_vec()));
             at += size;
         }
-        self.push(Op::Spawn(parts))
+        Ok(parts)
     }
 
     fn push(&mut self, op: Op) -> i32 {
@@ -717,14 +557,234 @@ impl Scope<'_, '_> {
         }
     }
 
-    pub(crate) fn despawn(&mut self, entity: u64) -> i32 {
+    /// The Registry of a load or of an invoke outside a query.
+    fn registry(&mut self) -> Result<&mut Registry, i32> {
+        match self {
+            Scope::Load { ctx, .. } => Ok(ctx.registry()),
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
+            Scope::Invoke {
+                registry,
+                busy: false,
+                ..
+            } => Ok(unsafe { &mut **registry }),
+            _ => Err(status::WRONG_PHASE),
+        }
+    }
+
+    fn events(
+        &self,
+        channel: u32,
+        since: u64,
+        pack: impl FnOnce(&mut dyn Iterator<Item = luna_ecs::Event<'_>>) -> Vec<u8>,
+    ) -> Result<(Vec<u8>, u64), i32> {
+        let registry = self.reader()?;
+        let channel = ChannelId(channel);
+        registry.channel_desc(channel).ok_or(status::NOT_FOUND)?;
+        let mut cursor = EventCursor {
+            channel,
+            next: since,
+        };
+        let mut events = match registry.read_events(&mut cursor) {
+            Ok(events) => events,
+            // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
+            Err(_) => registry
+                .read_events(&mut cursor)
+                .expect("cursor is at the oldest event"),
+        };
+        Ok((pack(&mut events), cursor.next))
+    }
+}
+
+/// The host functions behind the host table. Errors are statuses.
+impl HostScope for Scope<'_, '_> {
+    fn register_component(&mut self, json: &[u8]) -> Result<u32, i32> {
+        let Scope::Load { ctx, owned, .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        // shortcut: a module owns the components named `<module>::*`; use the registry of
+        // first registrations once modules record what they own.
+        let owner = format!("{}::", ctx.module_name());
+        let r = parse(json)
+            .and_then(|v| crate::reflect::parse_descriptor(&v).map_err(|e| e.0))
+            .map_err(invalid)
+            .and_then(|d| {
+                let registry = ctx.registry();
+                let new = registry.component_id_by_name(&d.name).is_none();
+                // The owner may change a layout; its rows migrate by field name.
+                let id = if d.name.starts_with(&owner) {
+                    registry.migrate_component(d)
+                } else {
+                    registry.register_dynamic(d)
+                }
+                .map_err(ecs)?;
+                if new {
+                    owned.push(id);
+                }
+                Ok(id)
+            });
+        r.map(|id| id.0).map_err(|e| self.fail(e))
+    }
+
+    fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
+        let Scope::Load {
+            ctx, code, owned, ..
+        } = self
+        else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = (|| {
+            let v = parse(json).map_err(invalid)?;
+            let desc = parse_system(ctx.registry(), &v).map_err(invalid)?;
+            ctx.check_declaration(&desc, owned)
+                .map_err(|e| (status::DENIED, e.to_string()))?;
+            let registry = ctx.registry();
+            let mut sys = HotSystem {
+                terms: Terms::new(registry, &desc.query),
+                layouts: SystemAccess::new(registry, &desc),
+                code,
+                system,
+                parallel: desc.parallel,
+                fixed: desc.stage == Stage::Fixed,
+            };
+            ctx.system(desc, move |w, q: &mut QueryState| sys.run(w, q))
+                .map_err(module)?;
+            Ok::<_, Failure>(())
+        })();
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    fn register_capability(&mut self, json: &[u8], capability: u32) -> i32 {
+        let Scope::Load { ctx, code, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = parse(json)
+            .and_then(|v| CapabilityDesc::from_json(&v))
+            .map_err(invalid)
+            .and_then(|desc| {
+                ctx.capability(desc, move |app, args| invoke(&code, capability, app, args))
+                    .map_err(module)
+            });
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    fn provide_api(&mut self, json: &[u8], api: u32) -> i32 {
+        let Scope::Load { ctx, code, .. } = self else {
+            return status::WRONG_PHASE;
+        };
+        let code = code.clone();
+        let r = std::str::from_utf8(json)
+            .map_err(|_| "the API description is not UTF-8".to_string())
+            .and_then(ApiDesc::parse)
+            .map_err(invalid)
+            .and_then(|desc| {
+                let serve = move |call: &mut ApiCall| serve(&code, api, call);
+                ctx.provide(desc, Box::new(serve)).map_err(module)
+            });
+        r.map_or_else(|e| self.fail(e), |()| status::OK)
+    }
+
+    /// A handle to an API the manifest's `uses` lists (`DENIED` otherwise).
+    fn use_api(&mut self, name: &[u8], minor: u32) -> Result<u32, i32> {
+        let Scope::Load { ctx, apis, .. } = self else {
+            return Err(status::WRONG_PHASE);
+        };
+        let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
+        match ctx.use_api(name, minor) {
+            Ok(api) => {
+                apis.push(api);
+                Ok(apis.len() as u32 - 1)
+            }
+            Err(e @ ModuleError::MissingApi { .. }) => {
+                Err(self.fail((status::NOT_FOUND, e.to_string())))
+            }
+            Err(e) => Err(self.fail(module(e))),
+        }
+    }
+
+    /// Calls an API entry with the Registry of a chunk (shared) or an invoke (exclusive).
+    fn api_call(&mut self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> i32 {
+        let (apis, registry) = match self {
+            // SAFETY: see `Scope::Chunk::registry`; a read scope's Registry is shared the same way.
+            Scope::Chunk { apis, registry, .. } | Scope::Read { apis, registry, .. } => {
+                (*apis, ApiRegistry::Chunk(unsafe { &**registry }))
+            }
+            // SAFETY: the invoke owns the Registry exclusively while no query runs.
+            Scope::Invoke {
+                code,
+                registry,
+                busy: false,
+                ..
+            } => (
+                code.apis(),
+                ApiRegistry::Exclusive(unsafe { &mut **registry }),
+            ),
+            _ => return status::WRONG_PHASE,
+        };
+        match apis.get(api as usize) {
+            Some(a) => a.call_raw(entry, registry, input, output),
+            None => status::NOT_FOUND,
+        }
+    }
+
+    /// Size of component `id`, for checking the data of a write the module may make.
+    fn component_size(&mut self, id: u32) -> Result<usize, i32> {
+        self.lookup(
+            |l| l.component(id, WRITE),
+            |w, code| {
+                let id = ComponentId(id);
+                let d = w
+                    .component_desc(id)
+                    .ok_or((status::NOT_FOUND, String::new()))?;
+                match code.write_denied(w, id) {
+                    Some(why) => Err((status::DENIED, format!("writes {why}"))),
+                    None => Ok(d.size as usize),
+                }
+            },
+        )
+    }
+
+    /// `data` holds the components' bytes back to back in `ids` order.
+    fn spawn(&mut self, ids: &[u32], data: &[u8]) -> i32 {
+        match self.parts(ids, data) {
+            Ok(parts) => self.push(Op::Spawn(parts)),
+            Err(s) => s,
+        }
+    }
+
+    fn spawn_entity(&mut self, ids: &[u32], data: &[u8]) -> Result<u64, i32> {
+        let parts = self.parts(ids, data)?;
+        let mut c = self.reader()?.commands();
+        let e = c.spawn_empty();
+        let parts: Vec<_> = parts.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+        c.insert_raw(e, &parts);
+        match self.push(Op::Commands(c)) {
+            status::OK => Ok(e.to_bits()),
+            s => Err(s),
+        }
+    }
+
+    /// A system that calls it declares reading the clock it runs on (`luna-ecs::Time` or
+    /// `luna-ecs::FixedTime`), as a read of any component.
+    fn chunk_time(&mut self) -> Result<(f64, u64), i32> {
+        match self {
+            // SAFETY: see `Scope::Chunk::registry`.
+            Scope::Chunk {
+                registry, fixed, ..
+            } => Ok(clock(unsafe { &**registry }, *fixed)),
+            _ => Err(status::WRONG_PHASE),
+        }
+    }
+
+    fn despawn(&mut self, entity: u64) -> i32 {
         match Entity::from_bits(entity) {
             Some(e) => self.push(Op::Despawn(e)),
             None => status::INVALID,
         }
     }
 
-    pub(crate) fn attach(&mut self, child: u64, parent: u64, before: u64) -> i32 {
+    fn attach(&mut self, child: u64, parent: u64, before: u64) -> i32 {
         let before = match before {
             0 => None,
             b => match Entity::from_bits(b) {
@@ -738,14 +798,14 @@ impl Scope<'_, '_> {
         }
     }
 
-    pub(crate) fn detach(&mut self, entity: u64) -> i32 {
+    fn detach(&mut self, entity: u64) -> i32 {
         match Entity::from_bits(entity) {
             Some(e) => self.push(Op::Detach(e)),
             None => status::INVALID,
         }
     }
 
-    pub(crate) fn insert(&mut self, entity: u64, component: u32, bytes: &[u8]) -> i32 {
+    fn insert(&mut self, entity: u64, component: u32, bytes: &[u8]) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
             return status::INVALID;
         };
@@ -758,7 +818,7 @@ impl Scope<'_, '_> {
         }
     }
 
-    pub(crate) fn remove(&mut self, entity: u64, component: u32) -> i32 {
+    fn remove(&mut self, entity: u64, component: u32) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
             return status::INVALID;
         };
@@ -769,7 +829,7 @@ impl Scope<'_, '_> {
     }
 
     /// The component's bytes, in an invoke only; the caller copies them out right away.
-    pub(crate) fn get(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+    fn get(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
         if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
         }
@@ -778,7 +838,7 @@ impl Scope<'_, '_> {
 
     /// The component's bytes, in a chunk if the system may read it; the caller copies them
     /// out right away.
-    pub(crate) fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+    fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
         match self {
             Scope::Chunk { layouts, .. } => {
                 layouts.component(component, READ)?;
@@ -797,7 +857,7 @@ impl Scope<'_, '_> {
         Ok(unsafe { std::slice::from_raw_parts(p, size) })
     }
 
-    pub(crate) fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+    fn component_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         let registry: &Registry = match self {
             Scope::Load { ctx, .. } => ctx.registry(),
@@ -815,21 +875,7 @@ impl Scope<'_, '_> {
             .ok_or(status::NOT_FOUND)
     }
 
-    /// The Registry of a load or of an invoke outside a query.
-    fn registry(&mut self) -> Result<&mut Registry, i32> {
-        match self {
-            Scope::Load { ctx, .. } => Ok(ctx.registry()),
-            // SAFETY: the invoke owns the Registry exclusively while no query runs.
-            Scope::Invoke {
-                registry,
-                busy: false,
-                ..
-            } => Ok(unsafe { &mut **registry }),
-            _ => Err(status::WRONG_PHASE),
-        }
-    }
-
-    pub(crate) fn register_channel(&mut self, json: &[u8]) -> Result<u32, i32> {
+    fn register_channel(&mut self, json: &[u8]) -> Result<u32, i32> {
         let Scope::Load { ctx, .. } = self else {
             return Err(status::WRONG_PHASE);
         };
@@ -840,13 +886,13 @@ impl Scope<'_, '_> {
         r.map(|id| id.0).map_err(|e| self.fail(e))
     }
 
-    pub(crate) fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+    fn channel_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         let id = self.registry()?.channel_id(name).ok_or(status::NOT_FOUND)?;
         Ok(id.0)
     }
 
-    pub(crate) fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
+    fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
         let bounds = self.lookup(
             |l| l.channel(channel, WRITE),
             |w, code| {
@@ -875,7 +921,7 @@ impl Scope<'_, '_> {
 
     /// The events from `since` on, packed with the 16-byte header, in an invoke only, and the
     /// next unread sequence number.
-    pub(crate) fn events_read(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+    fn events_read(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
         if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
         }
@@ -886,7 +932,7 @@ impl Scope<'_, '_> {
 
     /// The events from `since` on, packed with the step header, in a chunk if the system reads
     /// the channel, and the next unread sequence number.
-    pub(crate) fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+    fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
         if let Scope::Chunk { layouts, .. } = self {
             layouts.channel(channel, READ)?;
         }
@@ -897,36 +943,13 @@ impl Scope<'_, '_> {
         })
     }
 
-    fn events(
-        &self,
-        channel: u32,
-        since: u64,
-        pack: impl FnOnce(&mut dyn Iterator<Item = luna_ecs::Event<'_>>) -> Vec<u8>,
-    ) -> Result<(Vec<u8>, u64), i32> {
-        let registry = self.reader()?;
-        let channel = ChannelId(channel);
-        registry.channel_desc(channel).ok_or(status::NOT_FOUND)?;
-        let mut cursor = EventCursor {
-            channel,
-            next: since,
-        };
-        let mut events = match registry.read_events(&mut cursor) {
-            Ok(events) => events,
-            // The cursor moved to the oldest event kept; the module sees the gap in `seq`.
-            Err(_) => registry
-                .read_events(&mut cursor)
-                .expect("cursor is at the oldest event"),
-        };
-        Ok((pack(&mut events), cursor.next))
-    }
-
-    pub(crate) fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
+    fn blob_id(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.registry()?.register_blob(name).0)
     }
 
     /// The entity's blob, in an invoke only; the caller copies it out right away.
-    pub(crate) fn blob_get(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+    fn blob_get(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
         if !matches!(self, Scope::Invoke { .. }) {
             return Err(status::WRONG_PHASE);
         }
@@ -935,7 +958,7 @@ impl Scope<'_, '_> {
 
     /// The entity's blob, in a chunk if the system declares it; the caller copies it out right
     /// away.
-    pub(crate) fn read_blob(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+    fn read_blob(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
         if let Scope::Chunk { layouts, .. } = self {
             layouts.blob(blob, READ)?;
         }
@@ -944,7 +967,7 @@ impl Scope<'_, '_> {
         registry.blob(e, BlobId(blob)).ok_or(status::NOT_FOUND)
     }
 
-    pub(crate) fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+    fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         let registry: &Registry = match self {
             Scope::Load { ctx, .. } => ctx.registry(),
@@ -954,7 +977,7 @@ impl Scope<'_, '_> {
         Ok(e.to_bits())
     }
 
-    pub(crate) fn mark_changed(&mut self, row: u32) -> i32 {
+    fn mark_changed(&mut self, row: u32) -> i32 {
         let Scope::Chunk { marks, rows, .. } = self else {
             return status::WRONG_PHASE;
         };
@@ -969,7 +992,7 @@ impl Scope<'_, '_> {
         status::OK
     }
 
-    pub(crate) fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
+    fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
         let Some(e) = Entity::from_bits(entity) else {
             return status::INVALID;
         };
@@ -986,24 +1009,24 @@ impl Scope<'_, '_> {
         }
     }
 
-    pub(crate) fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+    fn singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.registry()?.singleton(name).to_bits())
     }
 
-    pub(crate) fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
+    fn symbol_intern(&mut self, name: &[u8]) -> Result<u32, i32> {
         let name = std::str::from_utf8(name).map_err(|_| status::INVALID)?;
         Ok(self.registry()?.intern(name).0)
     }
 
     /// The symbol's name; the caller copies it out right away.
-    pub(crate) fn symbol_name(&mut self, id: u32) -> Result<&[u8], i32> {
+    fn symbol_name(&mut self, id: u32) -> Result<&[u8], i32> {
         let registry: &Registry = self.registry()?;
         let name = registry.symbol_name(Symbol(id)).ok_or(status::NOT_FOUND)?;
         Ok(name.as_bytes())
     }
 
-    pub(crate) fn set_result(&mut self, json: &[u8]) -> i32 {
+    fn set_result(&mut self, json: &[u8]) -> i32 {
         let Scope::Invoke {
             result,
             busy: false,
@@ -1021,9 +1044,9 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Runs the query in `json` and calls `call(handle, chunk)` per chunk. Returns the status
-    /// for the module.
-    pub(crate) fn query(&mut self, json: &[u8], call: impl FnMut(u64, &RawChunk) -> i32) -> i32 {
+    /// Runs the query in `json` and calls the module's `run_chunk(system, ..)` per chunk.
+    /// Returns the status for the module.
+    fn query(&mut self, json: &[u8], system: u32) -> i32 {
         let Scope::Invoke {
             registry,
             ops,
@@ -1068,7 +1091,10 @@ impl Scope<'_, '_> {
             return status::INVALID;
         };
         *busy = true;
-        let (chunk_ops, status) = serial_chunks(&mut q, registry, &layouts, code.apis(), call);
+        let lib = &code.lib;
+        let call = |h, c: &RawChunk| lib.run_chunk(system, h, c);
+        let (chunk_ops, status) =
+            serial_chunks(&mut q, registry, &layouts, false, code.apis(), call);
         *busy = false;
         ops.extend(chunk_ops);
         status
@@ -1090,6 +1116,8 @@ struct HotSystem {
     layouts: SystemAccess,
     /// The chunks of a parallel system run on several threads.
     parallel: bool,
+    /// It runs in the `fixed` stage, on the fixed clock.
+    fixed: bool,
 }
 
 impl HotSystem {
@@ -1102,10 +1130,11 @@ impl HotSystem {
         let apis = self.code.apis();
         let lib = &self.code.lib;
         let call = |h, c: &RawChunk| lib.run_chunk(system, h, c);
+        let fixed = self.fixed;
         let (ops, s) = if self.parallel {
-            native::parallel_chunks(query, registry, layouts, &self.terms, apis, call)
+            native::parallel_chunks(query, registry, layouts, fixed, &self.terms, apis, call)
         } else {
-            serial_chunks(query, registry, layouts, apis, call)
+            serial_chunks(query, registry, layouts, fixed, apis, call)
         };
         let done = match s {
             s if s < 0 => Err(format!("run_chunk of system {system} returned status {s}")),
@@ -1114,6 +1143,20 @@ impl HotSystem {
         if let Err(why) = done {
             self.code.fault(&why);
         }
+    }
+}
+
+/// `(dt, step)`: `FixedTime`'s in the `fixed` stage, else `Time`'s delta and frame count.
+pub fn clock(registry: &Registry, fixed: bool) -> (f64, u64) {
+    let Some(core) = registry.find_singleton(luna_ecs::CORE) else {
+        return (0.0, 0);
+    };
+    if fixed {
+        let t = registry.get::<FixedTime>(core);
+        t.map_or((0.0, 0), |t| (t.dt, t.step))
+    } else {
+        let t = registry.get::<Time>(core);
+        t.map_or((0.0, 0), |t| (t.delta, t.frame))
     }
 }
 
@@ -1138,9 +1181,12 @@ fn serve(code: &Arc<Code>, api: u32, call: &mut ApiCall) -> i32 {
             busy: false,
         },
     };
-    let h = handle(&mut scope);
     let (entry, input) = (call.entry, call.input);
-    match code.lib.api_call(api, entry, h, input, call.output) {
+    let output = &mut *call.output;
+    let s = with_handle(&mut scope, |h| {
+        code.lib.api_call(api, entry, h, input, output)
+    });
+    match s {
         status::PANIC => {
             code.fault("api_call panicked");
             status::PANIC
@@ -1184,8 +1230,9 @@ fn invoke(
         error: None,
         busy: false,
     };
-    let h = handle(&mut scope);
-    let ran = code.lib.invoke(capability, h, args.as_bytes());
+    let ran = with_handle(&mut scope, |h| {
+        code.lib.invoke(capability, h, args.as_bytes())
+    });
     let Scope::Invoke {
         ops, result, error, ..
     } = scope

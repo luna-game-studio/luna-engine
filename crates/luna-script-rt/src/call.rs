@@ -1,0 +1,313 @@
+//! The call compiled code runs in, its chunk, and the faults it returns.
+
+use luna_abi::{Host, status};
+
+/// What a `throw` that is not a `Status` throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Throw {
+    Error,
+    RangeError,
+    TypeError,
+}
+
+impl Throw {
+    pub fn name(self) -> &'static str {
+        match self {
+            Throw::Error => "Error",
+            Throw::RangeError => "RangeError",
+            Throw::TypeError => "TypeError",
+        }
+    }
+}
+
+/// Why compiled code stopped, at fallible site `site` of the library's description: a thrown
+/// `Status` (the caller's status), any other throw (`PANIC`, which faults the module, with
+/// the message the interpreted code makes), or a host call that failed (its status, with the
+/// host's reason).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub status: i32,
+    pub site: u32,
+    /// Empty for a failed host call: the host keeps the reason.
+    pub message: String,
+}
+
+impl Fault {
+    /// `throw new Status(code, message)`.
+    pub fn status(site: u32, code: i32, message: String) -> Fault {
+        Fault {
+            status: code,
+            site,
+            message,
+        }
+    }
+
+    /// `throw new <kind>(message)`.
+    pub fn throw(site: u32, kind: Throw, message: &str) -> Fault {
+        Fault {
+            status: status::PANIC,
+            site,
+            message: format!("{}: {message}", kind.name()),
+        }
+    }
+
+    /// A host call that returned `code`.
+    pub fn host(site: u32, code: i32) -> Fault {
+        Fault {
+            status: code,
+            site,
+            message: String::new(),
+        }
+    }
+}
+
+/// Turns compiled code's result into the status its entry point returns, telling the host
+/// why first when it failed.
+pub fn finish<T>(cx: &Call, r: Result<T, Fault>) -> Result<T, i32> {
+    r.map_err(|f| {
+        cx.host.fail(f.status, f.site, &f.message);
+        f.status
+    })
+}
+
+/// The call of the host compiled code runs in: a chunk, a capability or an entry.
+pub struct Call {
+    host: Host,
+}
+
+impl Call {
+    pub fn new(host: Host) -> Call {
+        Call { host }
+    }
+
+    pub fn host(&self) -> Host {
+        self.host
+    }
+
+    /// The capture record of the callback this call runs, valid while the call is.
+    ///
+    /// ```compile_fail
+    /// // The record does not outlive the call.
+    /// fn keep(cx: luna_script_rt::Call) -> luna_script_rt::Reader<'static> {
+    ///     cx.closure(0).ok().unwrap()
+    /// }
+    /// ```
+    pub fn closure(&self, site: u32) -> Result<Reader<'_>, Fault> {
+        let bytes = self.host.closure().map_err(|s| Fault::host(site, s))?;
+        Ok(Reader::new(bytes))
+    }
+
+    /// `throw new Status(code, message)` at `site`.
+    pub fn status(&self, site: u32, code: i32, message: String) -> Fault {
+        Fault::status(site, code, message)
+    }
+
+    /// `throw new <kind>(message)` at `site`.
+    pub fn throw(&self, site: u32, kind: Throw, message: &str) -> Fault {
+        Fault::throw(site, kind, message)
+    }
+
+    /// Component `component` of `entity`, as `chunk.get` and `cx.registry.get` read it: `None`
+    /// when the entity has none.
+    pub fn read<T: Copy>(
+        &mut self,
+        site: u32,
+        entity: f64,
+        component: u32,
+    ) -> Result<Option<T>, Fault> {
+        let mut v = std::mem::MaybeUninit::<T>::uninit();
+        // SAFETY: the host writes exactly `size_of::<T>()` bytes or none.
+        let dst =
+            unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, size_of::<T>()) };
+        match self.host.get(Entity::from_number(entity).0, component, dst) {
+            // SAFETY: the host wrote the component's bytes; `T` is its layout.
+            Ok(()) => Ok(Some(unsafe { v.assume_init() })),
+            Err(status::NOT_FOUND) => Ok(None),
+            Err(s) => Err(Fault::host(site, s)),
+        }
+    }
+
+    /// `commands.spawn([[C, values], …])`: the entity the spawn reserved.
+    pub fn spawn(&mut self, site: u32, parts: &[(u32, &[u8])]) -> Result<f64, Fault> {
+        let e = self.host.spawn_entity(parts);
+        e.map(|e| e as f64).map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.insert(entity, C, values)`.
+    pub fn insert(
+        &mut self,
+        site: u32,
+        entity: f64,
+        component: u32,
+        bytes: &[u8],
+    ) -> Result<(), Fault> {
+        let e = Entity::from_number(entity).0;
+        self.host
+            .insert(e, component, bytes)
+            .map_err(|s| Fault::host(site, s))
+    }
+
+    /// `chunk.send(channel, record)`.
+    pub fn send(&mut self, site: u32, channel: u32, record: &[u8]) -> Result<(), Fault> {
+        self.host
+            .send_event(channel, record, &[])
+            .map_err(|s| Fault::host(site, s))
+    }
+
+    /// A call of interpreted function `function` whose result is not used, through the
+    /// trampoline.
+    pub fn call_script(&mut self, site: u32, function: u32, args: &[u8]) -> Result<(), Fault> {
+        let r = self.host.call_script(function, args, &mut []);
+        r.map(drop).map_err(|s| Fault::host(site, s))
+    }
+}
+
+/// The rows of one chunk a compiled system runs over.
+pub struct Chunk<'a> {
+    raw: luna_abi::Chunk<'a>,
+}
+
+impl<'a> Chunk<'a> {
+    pub fn new(raw: luna_abi::Chunk<'a>) -> Chunk<'a> {
+        Chunk { raw }
+    }
+
+    pub fn len(&self) -> usize {
+        self.raw.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.raw.is_empty()
+    }
+
+    /// `chunk.entity(i)`.
+    pub fn entity(&self, i: usize) -> f64 {
+        self.raw.entities()[i] as f64
+    }
+
+    /// `(chunk.dt, chunk.step)`.
+    pub fn time(&self, site: u32) -> Result<(f64, f64), Fault> {
+        let t = self.raw.host.chunk_time();
+        t.map(|(dt, step)| (dt, step as f64))
+            .map_err(|s| Fault::host(site, s))
+    }
+
+    /// The column of query term `term`.
+    ///
+    /// # Safety
+    /// `T` must be the term's component layout.
+    pub unsafe fn column<T>(&self, term: usize) -> &'a [T] {
+        unsafe { self.raw.column(term) }
+    }
+
+    /// The column of a `write` or `writeMarked` query term.
+    ///
+    /// # Safety
+    /// As for [`Chunk::column`]; the slice must not be taken twice at once.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn column_mut<T>(&self, term: usize) -> &'a mut [T] {
+        unsafe { self.raw.column_mut(term) }
+    }
+
+    /// Marks row `i` written in the `writeMarked` terms, as a marked view's setter does.
+    pub fn mark(&self, site: u32, i: usize) -> Result<(), Fault> {
+        self.raw.mark_changed(i).map_err(|s| Fault::host(site, s))
+    }
+}
+
+/// An entity in a record: its number as a script holds it, stored as a script's view stores
+/// it (the low 32 bits of the number, then the next 32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Entity(pub u64);
+
+impl Entity {
+    pub fn from_number(x: f64) -> Entity {
+        let low = crate::to_uint32(x);
+        let high = crate::to_uint32((x / 4294967296.0).floor());
+        Entity(u64::from(high) << 32 | u64::from(low))
+    }
+
+    pub fn number(self) -> f64 {
+        self.0 as f64
+    }
+}
+
+/// Reads values encoded by type, little-endian, in order: what crosses between the host and
+/// compiled code (arguments, results, capture records).
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0 }
+    }
+
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], i32> {
+        let b = self
+            .bytes
+            .get(self.at..self.at + N)
+            .ok_or(status::INVALID)?;
+        self.at += N;
+        Ok(b.try_into().expect("N bytes"))
+    }
+
+    /// A number, an entity or a symbol.
+    pub fn number(&mut self) -> Result<f64, i32> {
+        self.take().map(f64::from_le_bytes)
+    }
+
+    pub fn boolean(&mut self) -> Result<bool, i32> {
+        self.take::<1>().map(|b| b[0] != 0)
+    }
+
+    /// A handle's id, or a context's or chunk's slot.
+    pub fn id(&mut self) -> Result<u32, i32> {
+        self.take().map(u32::from_le_bytes)
+    }
+}
+
+/// Writes values encoded by type into a result buffer.
+pub struct Writer<'a> {
+    out: &'a mut [u8],
+    at: usize,
+}
+
+impl<'a> Writer<'a> {
+    pub fn new(out: &'a mut [u8]) -> Writer<'a> {
+        Writer { out, at: 0 }
+    }
+
+    fn put(&mut self, b: &[u8]) -> Result<(), i32> {
+        let to = self
+            .out
+            .get_mut(self.at..self.at + b.len())
+            .ok_or(status::LIMIT)?;
+        to.copy_from_slice(b);
+        self.at += b.len();
+        Ok(())
+    }
+
+    pub fn number(&mut self, x: f64) -> Result<(), i32> {
+        self.put(&x.to_le_bytes())
+    }
+
+    pub fn boolean(&mut self, b: bool) -> Result<(), i32> {
+        self.put(&[u8::from(b)])
+    }
+
+    pub fn id(&mut self, id: u32) -> Result<(), i32> {
+        self.put(&id.to_le_bytes())
+    }
+
+    /// How many bytes were written.
+    pub fn len(&self) -> usize {
+        self.at
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.at == 0
+    }
+}

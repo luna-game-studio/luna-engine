@@ -900,7 +900,7 @@ From INV §4. The prototype parses the demo scene (15.4 KB of text, 48 KB as JSO
 - No streaming or partial loading of packs; no compression or encryption.
 - No unloading: [`residency.md`](residency.md) turns imports nothing uses into stubs and reads them back.
 - No text loading or hot reload in the browser (§7.9).
-- No localization remaps.
+- No localization remaps. *Superseded by #437:* a language's string table remaps assets with baked text, and a switch reloads the remapped assets in use through the residency reload path ([`localization.md`](localization.md) §8).
 
 ## 15. Slices
 
