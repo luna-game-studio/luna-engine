@@ -76,8 +76,8 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
             ),
             ("checker.png", &checker.unwrap()),
             (
-                "checker.png.luna",
-                b"[import id=7n6g68cgg2 importer=luna.render_import.image]\n",
+                "checker.png.import.toml",
+                b"[import]\nid = \"7n6g68cgg2\"\nimporter = \"luna.render_import.image\"\n",
             ),
             (
                 "packages/web.luna",

@@ -1,0 +1,8 @@
+# Import settings shared by prop textures: at most 1024 texels a side, 512 in the web build.
+[preset]
+id = "6x7v05xdyj"
+importer = "luna.render_import.image"
+ImageImport = { max_size = 1024 }
+
+[preset.when.web]
+ImageImport = { max_size = 512 }

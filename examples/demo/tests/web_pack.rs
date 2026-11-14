@@ -88,7 +88,7 @@ fn the_demo_runs_from_its_web_pack_alone() {
         );
     }
     assert!(
-        !paths.iter().any(|p| p.0.ends_with(".png.luna")),
+        !paths.iter().any(|p| p.0.ends_with(".import.toml")),
         "{paths:?}"
     );
 
