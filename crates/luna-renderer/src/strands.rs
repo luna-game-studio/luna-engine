@@ -26,7 +26,7 @@ component! {
     /// count). `world_from_local` is column major; `color` linear RGB; `width` the ribbon width
     /// in meters (never drawn thinner than 1.5 pixels). Strands cast shadows from every light that
     /// casts one and are darkened by the shadows of the sun and of every spot and point light that
-    /// holds atlas tiles.
+    /// holds atlas tiles. Nothing of a strand blends: a set has a colour and no material.
     ///
     /// With motion vectors on they write their own motion: how far their transform and their
     /// positions moved since the frame before. The positions buffer is two buffers that take turns: in a frame a render

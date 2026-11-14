@@ -286,7 +286,9 @@ component! {
     /// draw into, sampled as drawn this frame), sampled with the mesh's texture coordinates;
     /// none, or an entity that is no texture, counts as none.
     /// Every cluster slot of a mesh drawn with it draws this material; [`MaterialSlots`] gives
-    /// each slot its own.
+    /// each slot its own. A [`DynamicMesh`] takes `blend` and `shading` as a cluster mesh does,
+    /// without the images, so a cutout one is kept or dropped whole; a [`StrandSet`] has no
+    /// material and blends nothing.
     /// `base_color_tex` holds sRGB-encoded color multiplied into `base_color`, `normal_tex` a
     /// tangent-space normal map, `metal_rough_tex` roughness in green and metalness in blue,
     /// multiplied into `roughness` and `metallic`.

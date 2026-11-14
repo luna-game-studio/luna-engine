@@ -358,7 +358,7 @@ A set of adjacent Clusters simplified together to produce the next coarser LOD l
 A screen-sized 32-bit target holding the visible cluster and triangle per pixel, resolved into material data later.
 
 **Dynamic Mesh**:
-A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry. It casts shadows into the cascades and the atlas tiles and writes its own motion from last frame's vertices.
+A triangle mesh whose vertices change every frame (a soft body): an entity with a `DynamicMesh` component and vertex and index blobs, drawn into the G-buffer with the cluster geometry. It casts shadows into the cascades and the atlas tiles and writes its own motion from last frame's vertices. Its material's blend holds: a cutout one is kept or dropped whole, and one that blends or adds is drawn by the forward pass instead, ordered among the see-through triangles as a whole by its middle, casting no shadow.
 
 **Setting Group**:
 One component of a view's look parameters: `BloomSettings`, `ExposureSettings`, `ToneMappingSettings`, `ColorGradingSettings`, `CameraArtifactsSettings`, `DepthOfFieldSettings`, `MotionBlurSettings`, `AntialiasingSettings`, `AmbientOcclusionSettings` or `ReflectionSettings`. Each setting `x` has a bool `override_x` beside it, so a holder changes only what it means to change. On the `luna.renderer` singleton the groups are the project's look and the overrides are ignored; on a volume entity a group is that volume's contribution. The sky, the fog, a light's shadow and the renderer's own switches (`RenderSettings`) are not in any group, and no volume blends them.
