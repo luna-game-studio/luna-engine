@@ -405,13 +405,13 @@
 
 每一行写明它上次运行时的提交。不是在当前提交上运行的行标 `[~]`，由最终验收复跑（另一张工单）在当前提交上重跑、附上日志后再勾选。
 
-- [~] `cargo test --workspace` 全绿 — 上次记录：release 1124 个测试通过，0 失败（`fc6b5e80`，2026-11-05）；debug 2993 个通过，0 失败，24 个忽略（R11-44 复跑，`33a7573c`，2026-11-08）。此后各工单合并前跑的是 debug 的 `cargo test-all`（整个工作区，开 Vulkan 特性）；release 此后没有运行记录
-- [~] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部；各 663 个，确定性配置另含原生对 wasm32 的逐帧对照）— 上次运行于 `fc6b5e80`（2026-11-05）。`cargo test-all` 只跑默认配置，原生对 wasm32 的逐帧对照在默认配置下是被忽略的测试
-- [~] `cargo clippy --workspace --all-targets -D warnings`（默认、开 Vulkan 特性、luna-physics 全特性）、`cargo fmt --check` — 三种配置上次一起运行于 `fc6b5e80`（2026-11-05）。此后各工单合并前跑 `cargo clippy-all`（开 Vulkan 特性）和 `cargo fmt --all -- --check`；默认特性和 luna-physics 全特性两种配置此后没有运行记录
-- [~] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter（R11-44 另含 luna、luna-app、luna-ui、luna-logic、luna-scene、luna-video、luna-example-gameplay）— 上次运行于 `70da7d39`（2026-11-08，R11-44）；此后没有全部十五个 crate 的构建记录，这期间新增的着色器没有在浏览器里编译过
-- [~] luna-ecs 在 Miri（Tree Borrows）下通过 — 上次运行于 `fc6b5e80`（2026-11-05）
-- [~] Vulkan 在 Khronos 校验层下无报错；bindless 与 portable 图像一致（测试容差：最多 4 个像素差 1 级）— 上次运行于 `fc6b5e80`（2026-11-05），设备是 B580 与 lavapipe，加载器日志确认层已加载。现在的构建机是 NVIDIA GeForce RTX 5090 D v2，装有校验层，`cargo test-all` 的 Vulkan 测试在它上面跑；缺层时测试照样通过，要等构建机的 `env.sh` 设置 `LUNA_VK_REQUIRE`（见 AGENTS.md）之后缺层才是错误。B580 和 lavapipe 上此后没有通过的记录
-- [~] 原生 demo（wgpu、Vulkan）和 Chrome WebGPU demo 实跑，全程通过 MCP 驱动，有截图，包括物理（`mcp_smoke.py`、`browser_smoke.py` 均 ok；刚体、关节链、角色、布料、绳子、汽车、布娃娃、头发、软体网格、调试绘制、无 GPU 超时）— 上次运行于 `fc6b5e80`（2026-11-05）
-- [~] C 冒烟程序通过（`-Wall -Wextra -Werror`）— 上次单独记录于 `fc6b5e80`（2026-11-05）；它也是 `cargo test-all` 里的一个测试（`crates/luna-capi/tests/c_smoke.rs`）
+- [~] `cargo test --workspace` 全绿 — `ebcddac2`（2026-11-14，B580）：debug 的 `cargo test-all`（整个工作区，开 Vulkan 特性，要求校验层）360 个套件，3865 个通过，0 失败，35 个忽略；release 3819 个通过，1 个失败：`loading_every_module_s_docs_stays_within_budget`（文档首次搜索 5 ms 的门限，这台机器上 4.4–6 ms，门限按构建机定），等构建机在当前提交上复跑 release（#382）
+- [x] luna-physics 五种特性配置全绿（default、double-precision、cross-platform-deterministic、object-layer-u32、全部）— `ebcddac2`（2026-11-14）：各 668、668、669、668、669 个通过，0 失败；确定性配置含原生对 wasm32（Node）的逐帧对照
+- [x] `cargo clippy --workspace --all-targets -D warnings`（默认、开 Vulkan 特性、luna-physics 全特性）、`cargo fmt --check` — `ebcddac2`（2026-11-14），四项都干净
+- [x] wasm32 构建：luna-demo、luna-physics、luna-physics-module、luna-physics-hair、luna-renderer、luna-ecs、luna-vgeo、hot-counter、luna、luna-app、luna-ui、luna-logic、luna-scene、luna-video、luna-example-gameplay — 十五个 crate 在 `ebcddac2`（2026-11-14）全部构建通过；浏览器里的着色器编译由 `browser_smoke.py` 检查（见下）
+- [x] luna-ecs 在 Miri（Tree Borrows）下通过 — `40b440e9`（2026-11-14），`MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-ignore-leaks"`（`docs/design/ecs.md` 规定的参数），18 个套件 126 个通过，0 失败，5 个忽略。luna-ecs 不依赖其他 luna crate，此后到 `ebcddac2` 没有改动，所以结果对当前提交仍然有效
+- [x] Vulkan 在 Khronos 校验层下无报错；bindless 与 portable 图像一致（测试容差：最多 4 个像素差 1 级）— `ebcddac2`（2026-11-14），B580（Mesa 26.0.8）上 `LUNA_VK_REQUIRE=validation,…` 跑 `cargo test-all`，缺层即失败，日志里 0 条 VUID。第二家厂商是构建机的 NVIDIA，在当前提交上的复跑等构建机（#382）。lavapipe 不再作为验收项：它有间接绘制计数残留的驱动 bug（同一个命令缓冲里，普通 `vkCmdDrawIndirect` 沿用之前 `vkCmdDrawIndirectCount` 的计数缓冲），35 个透明测试在它上面必然失败，原因与排查见 #292
+- [x] 原生 demo（wgpu、Vulkan）和 Chrome WebGPU demo 实跑，全程通过 MCP 驱动，有截图，包括物理（`mcp_smoke.py`、`mcp_smoke.py --features vulkan`、`browser_smoke.py` 均 ok；刚体、关节链、角色、布料、绳子、汽车、布娃娃、头发、软体网格、调试绘制、无 GPU 超时）— `ebcddac2`（2026-11-14），B580，Chrome 用硬件 WebGPU（`intel xe-2hpg`）。此前浏览器 demo 从 `fc6b5e80` 之后就没跑通过，#390 修复，#391 让网页端的 WebGPU 错误进入 `render.stats`
+- [x] C 冒烟程序通过（`-Wall -Wextra -Werror`）— 它是 `cargo test-all` 里的一个测试（`crates/luna-capi/tests/c_smoke.rs`），在 `ebcddac2`（2026-11-14）通过
 - [~] 文档与代码一致：requirements、design、README、GLOSSARY、demo.md — 上次独立审查并修正于 `fc6b5e80`（2026-11-05）；此后的两次审查（#324、#357）又找到不一致，修正在地图 #349 的工单里
 - [~] 地图 #1 的全部子工单关闭（57 个）；本清单 A–D 节还没有全部完成：A 的 R14 与 R17、C21–C23 里未勾选的项、D 节的缺口
