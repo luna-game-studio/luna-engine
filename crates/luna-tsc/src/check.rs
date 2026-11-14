@@ -371,6 +371,9 @@ struct State {
     done: HashMap<usize, (Ty, Vec<Cap>)>,
 }
 
+/// A function typed, with its captures, or why it runs interpreted.
+type Typing = R<(Function, Vec<Cap>)>;
+
 /// What a round collects beside the functions.
 #[derive(Default)]
 struct Round {
@@ -475,12 +478,12 @@ impl<'a> Ctx<'a> {
 
     /// Types every function, round after round until nothing changes: each one's result and
     /// the last round.
-    fn settle(&mut self) -> (Vec<R<(Function, Vec<Cap>)>>, Round) {
+    fn settle(&mut self) -> (Vec<Typing>, Round) {
         let mut state = State::default();
         let mut last = None;
         for _ in 0..self.funs.len() + 4 {
             let mut round = Round::default();
-            let results: Vec<R<(Function, Vec<Cap>)>> = (0..self.funs.len())
+            let results: Vec<Typing> = (0..self.funs.len())
                 .map(|f| self.function(&state, &mut round, f))
                 .collect();
             let mut next = State {
@@ -507,7 +510,7 @@ impl<'a> Ctx<'a> {
         last.expect("one round")
     }
 
-    fn typed(&self, results: Vec<R<(Function, Vec<Cap>)>>, round: Round) -> Typed {
+    fn typed(&self, results: Vec<Typing>, round: Round) -> Typed {
         let mut functions = Vec::new();
         let mut why = HashMap::new();
         for (f, r) in results.into_iter().enumerate() {
@@ -528,7 +531,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Types function `f`.
-    fn function(&mut self, state: &State, round: &mut Round, f: usize) -> R<(Function, Vec<Cap>)> {
+    fn function(&mut self, state: &State, round: &mut Round, f: usize) -> Typing {
         let fun = &self.funs[f];
         let file = &self.files[fun.file];
         if fun.kind == FunKind::Load {
