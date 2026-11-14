@@ -529,6 +529,31 @@ unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
 }
 
 #[test]
+fn a_library_typed_against_another_layout_runs_the_module_interpreted() {
+    let (manifest, lib) = install("layout");
+    let gain = "\"example.counter_js::Gain\", { value: u32 }";
+    edit(&manifest, gain, &gain.replace("u32", "f64"));
+    let before = compiled_calls();
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(listed["form"], "interpreted");
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.contains("`example.counter_js::Gain`"), "{listed}");
+    assert_eq!(listed["compiled"], 0, "{listed}");
+    for key in [INCREMENT, CLOCK, EDGES, SPAWN_COUNTER] {
+        assert_eq!(function(&mut app, key)["form"], "interpreted", "{key}");
+    }
+    play(&mut app);
+    // `edges` runs its method's interpreted body, `super` and all.
+    let e = spawn(&mut app, &[("example.counter_js::Edges", &[0; 24])]);
+    app.update();
+    let edges = read(&app, e, "example.counter_js::Edges").unwrap();
+    let zero = f64::from_ne_bytes(edges[..8].try_into().unwrap());
+    assert_eq!(zero.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(compiled_calls(), before);
+}
+
+#[test]
 fn a_library_built_for_another_module_links_nothing() {
     let (manifest, _) = install("other");
     let mut linked = luna_test_counter_library::linked();

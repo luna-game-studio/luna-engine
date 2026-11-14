@@ -97,8 +97,17 @@ impl ScriptModule {
             .get()
             .and_then(|l| l.layout_error(ctx.registry()))
         {
-            self.report["form"] = json!("interpreted");
-            self.report["library_error"] = json!(why);
+            let r = &mut self.report;
+            r["form"] = json!("interpreted");
+            r["library_error"] = json!(why);
+            let compiled = r["compiled"].as_u64().unwrap_or(0);
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + compiled);
+            r["compiled"] = json!(0);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            for f in functions.filter(|f| f["form"] == "compiled") {
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(why);
+            }
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
