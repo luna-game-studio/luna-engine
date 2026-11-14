@@ -2,6 +2,8 @@
 
 Resolves the design ticket #191 of map #190 (requirement R13). Evidence: [capability inventory](../research/assets.md) (INV, items G1–G44 for Godot, U/E/B/O/F for the other engines), the prototype that became `crates/luna-format` (slice A1), and the example files in [`assets-examples/`](assets-examples/), which follow this document line for line. Builds on paradigm §3–§6, §10, §11, §13.1 and §15, and on ADR 0006, 0011, 0012 and 0021. Decision record: ADR 0025.
 
+*Superseded by ADR 0045 and ADR 0046:* luna's files are TOML on disk and JSON on the wire over one data model, operations are Markdown, and API descriptions and reference docs come from code ([`luna-files.md`](luna-files.md)). Ids, references, composition, the import pipeline and packaging below stand; the syntax does not.
+
 Before packaging, every file of a luna game is written in one text format: scenes and prefabs, data assets such as materials, the import descriptions of external source files, presets, the project, packages, module manifests, module docs and API descriptions. The first section header of a file names its kind. Sources (images, models, fonts, video) are converted by importers into entities. The source and its import description are authoritative, and the converted entities are a cache that any checkout rebuilds. Packaging compiles the text into binary scenes in a pack, where the runtime finds each asset by its id.
 
 **Example files.** Each shows one part of the design, and together they form one project rooted at `assets-examples/`:
@@ -56,6 +58,8 @@ Before packaging, every file of a luna game is written in one text format: scene
 | A feature tag | a symbol in the active tag set of the App or package |
 
 ## 2. The format
+
+*Superseded by ADR 0045:* the syntax of this section (sections, lines, values, kinds by header, the canonical writer) is replaced by TOML files over one data model ([`luna-files.md`](luna-files.md) §2, §3); the diagnostics' substance stands (§13 there).
 
 ### 2.1 Lexical rules
 
@@ -207,6 +211,8 @@ A component's missing fields take the descriptor's default (paradigm §10.7), th
 
 ### 3.4 Contract files
 
+*Superseded by ADR 0045:* contract files are JSON, `.luna-cache/contracts/<module>.json` ([`luna-files.md`](luna-files.md) §10.1).
+
 To check a file whose components belong to a module that is not loaded (a native module not built for this machine, a script module whose host is off, an offline `asset.check`), `luna.assets` writes each module's data contract to `.luna-cache/contracts/<module>.luna` whenever the module loads. The file has kind `contract` and holds:
 
 - one `[component <full name>]` section per component, giving size, alignment, flags, and fields as `{name, kind, count, offset, default, hint}` maps;
@@ -224,6 +230,8 @@ These files are generated and never edited. Names resolve against loaded descrip
 - **Not done here.** There is no `asset.check` yet (A6): the tests and the acceptance check call `read_scene` against an App of only `luna.scene` and `luna.assets`, after one run of the demo's App with `luna.logic` and `game.combat` added (`examples/demo/tests/contracts.rs`). The examples checked that way are `scene.luna` and `modules/combat/damage_zone.luna`. The materials need the `material` kind, which A6 has `luna.renderer` register in its load, so it reaches the renderer's contract file. Files with `from=` (A5) need their prefabs as entities of the Registry (`find`), and an App without the prefabs' modules cannot load them; checking those offline needs the reader to expand a prefab from its file against the contracts, which belongs with A6's `asset.check`, the first caller that reads referenced files. Import descriptions and presets wait for A7, project and package files for A9. Channels are not in contract files, since no file holds events.
 
 ### 3.5 Schema kinds
+
+*Superseded by ADR 0045:* schema kinds are read from TOML by `luna_data::from_item` ([`luna-files.md`](luna-files.md) §3.3).
 
 `project`, `package`, `module`, `docs`, `api`, `contract` and `index` have schemas the engine owns, written as Rust types with serde derives (`ModuleManifest`, `DocEntry` and the rest, which keep `deny_unknown_fields`). `luna-format` provides a serde deserializer and serializer over a document:
 
@@ -243,6 +251,8 @@ Settings kinds (`import`, `preset`, `[importer]`, `[singleton]`) are Registry da
 ## 4. Kinds
 
 ### 4.1 Entity files: scenes and data assets
+
+*Superseded by ADR 0045:* entity files are `<name>.scene.toml` and `<name>.<kind>.toml`, a kind table and `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4).
 
 ```
 [scene id=q5p7tre7gk]
@@ -272,6 +282,8 @@ shape = {kind = box, half_extents = (0.5, 0.5, 0.5)}
 A scene may hold its materials as entities of its own tree, as the demo does (`[entity red]`). Every load of the scene then makes its own materials. Such a material moves to a file of its own (kind `material`) when several scenes share it (§6.4).
 
 ### 4.2 Import descriptions
+
+*Superseded by ADR 0045:* `<source>.import.toml` ([`luna-files.md`](luna-files.md) §5).
 
 An import description sits beside its source as `<source file name>.luna` (`checker.png.luna`) and has kind `import`:
 
@@ -305,6 +317,8 @@ A source file without a description gets one when it is first imported natively,
 
 ### 4.3 Presets
 
+*Superseded by ADR 0045:* `<name>.preset.toml` ([`luna-files.md`](luna-files.md) §5).
+
 ```
 [preset id=6x7v05xdyj importer=luna.render_import.image]
 ImageImport.max_size = 1024px
@@ -316,6 +330,8 @@ ImageImport.max_size = 512px
 A preset holds settings lines for one importer. Descriptions name it with `preset=@…`. It is an asset with an id, so it can be moved and renamed like any file.
 
 ### 4.4 The project
+
+*Superseded by ADR 0045:* `luna.toml` ([`luna-files.md`](luna-files.md) §6).
 
 `project.luna` marks the **project root**, the directory every asset path is relative to. It replaces the Rust code that assembles an App today (`luna-demo/src/lib.rs` `app`).
 
@@ -348,6 +364,8 @@ A preset holds settings lines for one importer. Descriptions name it with `prese
 
 ### 4.5 Module manifests
 
+*Superseded by ADR 0045 and ADR 0046:* `module.toml`, keeping only what is read before code runs ([`luna-files.md`](luna-files.md) §7).
+
 ```
 [module game.combat]
 version = "0.1.0"
@@ -368,6 +386,8 @@ docs = "docs"
 The fields are those of `ModuleManifest` (paradigm §10.1), with the same names and in its order: `version`, `abi`, `build`, `determinism`, `provides.labels`, `provides.apis` and `uses.apis` (lists of `{name, minor}` maps), `contract.*`, `grants.*`, `limits.*`, `docs`. Each `[requires <module> version=…]` section is one entry of `requires`. A native module's manifest is `<stem>.luna` beside its library, and a script module's is `<stem>.luna` beside its entry file. Static modules return their manifest from `Module::manifest` and have no file. `[when]` sections select per-platform values (grants a platform build needs, limits), as Godot's `.gdextension` selects libraries by feature tags (INV G37). The library itself is still found by its stem beside the manifest.
 
 ### 4.6 Module docs
+
+*Superseded by ADR 0046:* operations are Markdown with TOML front matter and reference entries come from declarations ([`luna-files.md`](luna-files.md) §8).
 
 ```
 [docs]
@@ -393,6 +413,8 @@ The structured docs of paradigm §15.1 move from `docs/*.toml` to `docs/*.luna`,
 
 ### 4.7 API descriptions
 
+*Superseded by ADR 0046:* tables are declared in code; descriptions are generated JSON and locks `api/<table>.lock.json` ([`luna-files.md`](luna-files.md) §9).
+
 `crates/*/api/<table>.json` and its `.lock.json` become `api/<table>.luna` and `<table>.lock.luna`:
 
 - the header is `[api <table> minor=<n>]`;
@@ -408,6 +430,8 @@ The append-only check (`crates/luna-abi/tests/abi_append_only.rs`) compares the 
 - **`toml`.** No crate of the workspace uses it, `crates/luna-capi/cbindgen.toml` became a `cbindgen::Config` in the header test, and no `*.toml` but `Cargo.toml` and `clippy.toml` is left under `crates/`. `toml` stays in `Cargo.lock` only because cbindgen, the header test's dev-dependency, needs it unconditionally; dropping it would mean dropping the generated-header check.
 
 ### 4.8 Packages
+
+*Superseded by ADR 0045:* `<name>.package.toml`, named by its file ([`luna-files.md`](luna-files.md) §6).
 
 A package describes one build, Godot's export preset (INV G38):
 
@@ -427,6 +451,8 @@ A package describes one build, Godot's export preset (INV G38):
 
 ### 4.9 Feature tags and `[when]`
 
+*Superseded by ADR 0045:* `when` sub-tables, the override naming more tags winning ([`luna-files.md`](luna-files.md) §2.6). The tags themselves stand.
+
 A `[when <tag> <tag> …]` section overrides the section right before it when all its tags are active. Several may follow one section, and later ones win.
 
 - **Built-in tags:** `native` or `web`; `linux`, `windows` or `macos`; `debug` or `release`.
@@ -437,6 +463,8 @@ Tags are resolved when a file is read: at load in development, or when cooking. 
 **As built (A9): tags.** The App holds the active set: `App::tags()` and `luna_app::tags(registry)` are `luna_app::builtin_tags()` (`native` or `web`; `linux`, `windows` or `macos` when the build is one of them, so the browser has none; `debug` or `release`) followed by the tags `App::add_tags` added (the project's `tags`), kept as blob `luna-app::tags` on the `luna.core` singleton, one per line. `Document::resolve` takes any string slice. Module manifests (`ModuleManifest::from_text(text, tags)`; hot, linked and script modules are read for the App's tags), import descriptions, presets and the project's sections follow the App's tags; `Project::from_text` takes the tags it is given plus the file's own. A `[when a b]` applies when every tag is active, in file order, so a later one wins.
 
 ### 4.10 Generated kinds
+
+*Superseded by ADR 0045:* generated files are JSON ([`luna-files.md`](luna-files.md) §10).
 
 `contract` (§3.4) and `index` (§7.4) are written by `luna.assets` under `.luna-cache/`, in the same format so people and agents can read them. They are never edited by hand.
 
@@ -464,6 +492,8 @@ Tags are resolved when a file is read: at load in development, or when cooking. 
 - **Why 50 bits.** 64 bits (13 characters) would not fit a JavaScript number. 40 bits (8 characters) gives a 1 in 220 chance of a collision among 100,000 independently drawn ids. Base 32 rather than 58 or 62 because ids name cache files, which must not differ only by case.
 
 ### 5.2 References
+
+*Superseded by ADR 0045:* references are strings with these sigils; the path-only form is built ([`luna-files.md`](luna-files.md) §4.3).
 
 | Written | Resolves to |
 |---|---|
@@ -522,6 +552,8 @@ A scan that finds two files claiming one id keeps the id for the file whose path
 - **Not built.** No `luna-asset` tool, no reimport or watch (A7), and an id drawn for a new file in the browser (A2's shortcut) is never needed since nothing there writes files.
 
 ## 6. Composition
+
+*Superseded by ADR 0045:* the semantics stand; the keys are `from`, `parent`, `without`, `removed` and `use` in `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4.2, §4.5).
 
 All composition is expanded when a file loads. The Registry holds plain rows and blobs, with `PrefabInstance { prefab }` on instance roots and `Name` on every entity, so `scene.save` can write the compact form back.
 
@@ -646,7 +678,7 @@ Natively, platform reads finish at once (`AssetRequest::poll`), so loading runs 
 2. otherwise reads the file (an entity file: parse, check, load as §4.1 describes; an import: description, settings, key, cache or importer, parts);
 3. resolves the file's references recursively.
 
-The asset entity is created before its references are resolved, so reference cycles between files terminate.
+The asset entity is created before its references are resolved, so reference cycles between files terminate. A tree `scene.load` or `instantiate` spawns reloads, before the call returns, every unloaded asset it reaches, through the assets it names as well (a material file's texture) ([`residency.md`](residency.md) §5.2, §13).
 
 ### 7.6 Reimport and hot reload
 
@@ -746,6 +778,8 @@ Sources, import descriptions, presets and settings never ship.
 
 ### 9.2 The pack
 
+*Superseded by ADR 0045:* the pack's text entries are the data model as JSON (`luna.json`, `module.json`, `docs/<module>.json`; [`luna-files.md`](luna-files.md) §10.4); the container stands.
+
 ```
 offset 0   "LUNAPACK", u32 format (1), u32 flags
            entry data, each entry 8-byte aligned
@@ -805,11 +839,14 @@ Blob codecs exchange the value text of §2.3 rather than JSON, so a codec writes
 
 ## 11. Agents and C
 
+*Superseded by ADR 0045:* `scene.load`, `asset.get`, `asset.save` and `asset.check` take and return the data model as JSON ([`luna-files.md`](luna-files.md) §11).
+
 Assets are files and formats, which paradigm §15.1 assigns to capabilities. The data they become is Registry data, which agents reach with `script.eval` (R6.1).
 
 | Capability | Does |
 |---|---|
 | `asset.list { kind?, under? }` | ids, paths, kinds and states from the index or packs |
+| `asset.stats` | what loaded imports hold in RAM, per payload blob, by residency state, and the unload and reload counters ([`residency.md`](residency.md) §8) |
 | `asset.get { id \| path }` | the file's canonical text, its kind, its references and what references it |
 | `asset.save { path, text }` | parse, check, write in canonical form; a new file gets an id; errors as `{path, line, col, message}` lists (`INVALID`) |
 | `asset.check { path?, text?, fix? }` | diagnostics without writing (with `fix`, rewrite hints, names and layout) |

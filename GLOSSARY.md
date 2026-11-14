@@ -105,11 +105,11 @@ A named set of Modules that is enabled or disabled together.
 _Avoid_: Package, bundle
 
 **Manifest**:
-What the host reads about a Module before running its code: name, version, ABI, requirements, provided and used API Tables, Data Contract, Grants and build.
+What the host reads about a Module before running its code and that its code does not say: name, version, ABI, entry file or library, requirements, provided and used API Tables, Grants, limits, determinism, docs directory and the Components it opens to the `gpu` Grant. A hot or script Module's is its `module.toml`.
 _Avoid_: Module descriptor
 
 **Data Contract**:
-The Components, Event Channels, Blob names, Labels and Singleton a Module registers and owns; it stays in the Registry when the Module's code goes.
+The Components, Event Channels, Blob names, Labels and Singleton a Module registers and owns; the host records it as the Module's owned data when it loads, and it stays in the Registry when the Module's code goes.
 _Avoid_: Schema (for a module's data), public types
 
 **Static Module**:
@@ -124,8 +124,12 @@ The versioned, append-only function table through which a Hot Module reaches the
 _Avoid_: Engine API (for the host table)
 
 **API Table**:
-A versioned set of functions a Module provides for other Modules' per-frame calls, brokered by the host and reached the same way from every build.
+A versioned set of functions a Module provides for other Modules' per-frame calls, brokered by the host and reached the same way from every build; declared in the code that provides it (`api!` in Rust, `api()` in TypeScript), which generates its JSON description.
 _Avoid_: Service, interface, singleton (for this)
+
+**API Lock**:
+`api/<table>.lock.json`: an API Table's description at the last release, written by a test on request, which the table may only grow from.
+_Avoid_: Lock file (alone), snapshot (for this)
 
 **Module Cache**:
 Private state a Module keeps for speed (a physics side world, GPU objects, layout arrays) that the Registry can always rebuild.
@@ -247,29 +251,34 @@ An API table registered for file extensions, a version and a settings Component,
 _Avoid_: Loader, asset processor
 
 **Luna File**:
-A `.luna` text file in the one format every pre-packaging file uses: Sections of `key = value` lines, the first Section's kind naming the file's kind.
-_Avoid_: Resource file, config file, TOML/JSON (for these files)
+A file luna reads before packaging, its kind in its name: TOML for data (`luna.toml`, `module.toml`, `<name>.<kind>.toml`, `<source>.import.toml`) and Markdown for an Operation.
+_Avoid_: Resource file, config file, `.luna` file (retired)
 
-**Section**:
-A `[kind name key=value]` header line and the lines after it, up to the next header.
-_Avoid_: Block, table, node (for this)
+**Data Model**:
+The tree every Luna File holds and every tool sends: tables, arrays, strings, integers, floats and booleans, without null or dates; key order means nothing and order lives in arrays. A TOML file and its JSON form are one Data Model.
+_Avoid_: Document, AST (for this)
+
+**Kind Table**:
+The top-level table of a Luna File named for its kind (`[scene]`, `[material]`, `[import]`, `[module]`): the file's own fields and, in an entity file, the root Entity's Components.
+_Avoid_: Header, Section (retired)
+
+**Entity Entry**:
+One `[[entity]]` table of an entity file or Import Description: an Entity of the file, a Prefab Instance, or a change to an Asset Part, named by its Local Name path.
+_Avoid_: Section (retired), node
 
 **Asset Id**:
-The 10-character, 50-bit random id an Asset's file carries in its header, which references use so that moving or renaming the file breaks nothing.
+The 10-character, 50-bit random id an Asset's file carries in its Kind Table (`id`), which references use so that moving or renaming the file breaks nothing.
 _Avoid_: GUID, UID, uuid
 
 **Local Name**:
-An entity's name in its file (`luna-scene::Name`, a symbol), unique among its siblings: a Section's name, and the steps of a path to a part of an Asset.
+An entity's name in its file (`luna-scene::Name`, a symbol), unique in the file: an Entity Entry's `name`, which `&name` refers to, and the steps of a path to a part of an Asset.
 _Avoid_: Label, tag, id (for this)
 
 **Asset Reference**:
-`@path#id` in a Luna File, optionally `:part` after it: the id decides, the path is a hint the writer keeps current.
-
-**Local Name**:
-The name an Entity has in its Luna File (`&red`), kept at runtime as its `Name` Component.
+The string `"@path#id"` in a Luna File, optionally `:part` after it: the id decides, the path is a hint the writer keeps current. `"@path"` alone resolves through the index and gets its id at the next tool save.
 
 **Import Description**:
-The Luna File beside a source file (`checker.png.luna`) holding the Asset Id, the Importer, a Preset, settings and Asset Part overrides; with the source it is the authoritative Asset.
+The Luna File beside a source file (`checker.png.import.toml`) holding the Asset Id, the Importer, a Preset, settings and Asset Part overrides; with the source it is the authoritative Asset.
 _Avoid_: Meta file, import file
 
 **Import Cache**:
@@ -284,34 +293,34 @@ _Avoid_: Sub-asset, sub-resource
 Moving an Entity, or an import's Asset Part, into a Luna File of its own, after which references reach that file's Asset and reimports leave it alone.
 
 **Preset**:
-A Luna File of Importer settings that Import Descriptions name.
+A Luna File (`<name>.preset.toml`) of Importer settings that Import Descriptions name.
 
 **Prefab Instance**:
-An Entity made by copying a Prefab (`from=` in a file), whose Asset Parts the file can override, remove or add to.
+An Entity made by copying a Prefab (`from` in an Entity Entry), whose Asset Parts the file can override, remove or add to.
 
 **Variant**:
-A Luna File whose root is an Instance of another file plus overrides, flattened when it loads.
+A Luna File whose Kind Table has `from`: its root is an Instance of another file plus overrides, flattened when it loads.
 _Avoid_: Inherited scene, subclass
 
 **Field Hint**:
 What a Component Descriptor says about a field beyond its kind: a unit, enum or flag names, a colour, a Symbol.
 
 **Contract File**:
-A generated Luna File holding a Module's Component Descriptors, so files are checked while the Module is not loaded.
+A generated JSON file (`.luna-cache/contracts/<module>.json`) holding a Module's Component Descriptors and Doc Entries, so files are checked, and docs found, while the Module is not loaded.
 
 **Feature Tag**:
-A name (`web`, `release`, a custom one) whose `[when]` Sections apply only while it is active; an App's active set is the built-in ones plus those its Project adds.
+A name (`web`, `release`, a custom one) whose `when` sub-tables apply only while it is active (the one naming more tags wins); an App's active set is the built-in ones plus those its Project adds.
 
 **Project**:
-The Luna File `project.luna` describing a game: its Modules (its own ones with their manifest and the form each takes per build), its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
+The Luna File `luna.toml` describing a game: its Modules (its own ones with their manifest and the form each takes per build), its module directories, its main Scene, Singleton settings and Importer defaults; its directory is the project root every Asset path is relative to.
 _Avoid_: Game config, manifest (for this)
 
 **Package**:
-A Luna File describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
+A Luna File (`<name>.package.toml`, named by its file) describing one build: platform, profile, Feature Tags, what to include and the Importer defaults.
 _Avoid_: Export preset
 
 **Pack**:
-The `.lpk` file a Package cooks: binary Scenes of Assets by Asset Id and path, and raw and text files (the Project, Module manifests) by path, which the runtime mounts.
+The `.lpk` file a Package cooks: binary Scenes of Assets by Asset Id and path, raw files by path, and the Project, Module manifests and Operations as JSON by path, which the runtime mounts.
 _Avoid_: Bundle, archive
 
 **Tag**:
@@ -341,11 +350,11 @@ The native process that speaks MCP to the agent and forwards Capability invocati
 The WebSocket connection a running engine opens to the MCP Bridge; the Bridge fetches the Capability Catalog and invokes Capabilities over it.
 
 **Doc Entry**:
-One structured description of a code id (a Capability, Component, Event Channel, Singleton, API Table entry, host or C function) or an Operation, kept inside its Module's `docs/` directory and served by the engine while the Module is loaded.
+One structured description of a code id (a Capability, Component, Event Channel, Singleton, API Table entry, host or C function), generated from the code's declaration and its doc comments, or an Operation; served by the engine for its Module, from Contract Files while the Module is not loaded.
 _Avoid_: Doc section (the markdown design docs are for people)
 
 **Operation**:
-A Doc Entry that guides a task: its goal, the steps, the entries it uses and an example.
+A Doc Entry that guides a task, written as a Markdown file in its Module's `docs/` with TOML front matter: its goal, the steps, the entries it uses and an example.
 _Avoid_: Recipe, tutorial
 
 ## Rendering
@@ -539,7 +548,7 @@ The bytes a Resource Cache may hold before it evicts least recently used unpinne
 _Avoid_: Limit, quota, capacity
 
 **Asset Residency**:
-Whether an Asset's payload, the Blobs its import put on its tree, is in the Registry. An import nothing uses lets its payload go after an idle time or under a RAM budget and reads it back from the Pack or the Import Cache when it is used again; Scenes, Prefabs and data Assets stay loaded.
+Whether an Asset's payload, the Blobs its import put on its tree, is in the Registry. An import nothing uses lets its payload go after an idle time or under a RAM budget and reads it back from the Pack or the Import Cache when it is used again: a load or a spawned tree that reaches it at once, a field pointed at it within `reload_mb` a frame. Scenes, Prefabs and data Assets stay loaded.
 _Avoid_: Streaming, asset cache, loaded/unloaded (for an entity's existence)
 
 **Stub**:
@@ -551,7 +560,7 @@ A resident Asset that the last mark found nothing using; it stays for the idle t
 _Avoid_: Cached asset, warm cache
 
 **Mark**:
-The pass on the sweep interval that finds the Assets in use: from every live Entity outside an Asset's tree through Entity fields and declared entity-list Blobs, and from a reached Asset through its own fields. A hold is any Entity whose field names the Asset (`luna-scene::Preload`).
+The pass on the sweep interval that finds the Assets in use: from every live Entity outside an Asset's tree (an Entity holding `Asset` and its descendants) through Entity fields and declared entity-list Blobs, and from a reached Asset through its own fields; an Asset whose tree holds a declared holding Blob is in use too. A hold is any Entity whose field names the Asset (`luna-scene::Preload`).
 _Avoid_: Reference count, garbage collection
 
 ## Physics

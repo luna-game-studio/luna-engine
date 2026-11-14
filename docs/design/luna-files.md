@@ -1,0 +1,1198 @@
+# luna's files: TOML on disk, JSON on the wire, Markdown for operations, declarations in code
+
+Resolves the design ticket #410 of map #406. The decisions it turns into a design are the thirteen of #409 and the human's amendment to decision 10 (operation docs take TOML front matter between `+++` lines, so luna has no YAML); the evidence is the research of #407 ([inventory](../research/luna-files-inventory.md), "INVENTORY §n", requirements R1–R20 and patterns P1–P9) and #408 ([formats](../research/luna-files-formats.md), "FORMATS §n"). It replaces the syntax of [`assets.md`](assets.md) §2 ("design §n" below) and of every kind the `.luna` format holds today, and takes the files [`compiled-scripts.md`](compiled-scripts.md) (map #396) adds. Decision records: ADR 0045 (the formats and the data model) and ADR 0046 (what code declares is not written again in files). Slices: [`luna-files-slices/`](luna-files-slices/) (F1–F13, §20).
+
+The engine is in development: nothing reads the old form after the last slice, and every file of the repository is rewritten once, by throwaway converters that are not committed.
+
+## 0. The design in twelve points
+
+1. **Three well-known syntaxes, one role each.** TOML for data people and agents write (the project, packages, module manifests, scenes, prefabs, data assets, import descriptions, presets), Markdown for operations (with TOML front matter between `+++` lines), JSON for what tools write and send (API locks, contract files, the index, build reports, schemas, the wire, packs). No YAML and no syntax of luna's own (§3).
+2. **One data model.** A TOML file and its JSON form are the same tree of tables, arrays, strings, numbers and booleans; key order means nothing, order lives in arrays. The new crate `luna-data` holds it with positions, reads TOML natively and JSON everywhere, writes both, resolves `when` tables and hashes the tree; it replaces `luna-format` (§2).
+3. **The kind is in the name.** `luna.toml`, `module.toml`, `<name>.<kind>.toml` (`crate.scene.toml`, `red.material.toml`, `web.package.toml`), `<source>.import.toml`, `docs/<name>.md`, `*.lock.json`; the scan knows a file's kind without opening it, and the kind table inside must agree (§3.1).
+4. **Entity files are a kind table and `[[entity]]` tables.** The kind table holds the id, `from` and the root's components; each `[[entity]]` holds `name`, the composition keys (`parent`, `from`, `use`, `without`, `removed`) and its components, one inline table or dotted lines each; CamelCase keys are components (§4).
+5. **References are strings with their sigils**: `"@path#id[:part]"`, `"@path"` (resolved by the index, the id added at the next save), `"&name"`, and `""` for none (§4.3).
+6. **Values are in the field's declared unit**, colours arrays in the field's own space, enums and flags names, `f32` read exactly from the number's text (§4.4).
+7. **Feature tags are `when` sub-tables** of the table they change, the one naming more tags winning and ties refused, in the project, packages, manifests, import descriptions and presets (§2.6).
+8. **Every tool write of an existing file is an edit** through `toml_edit`: untouched keys, comments and layout stay byte for byte; a Registry save diffs by entry name and key. New text has one canonical layout; files need not be in it, and hashes and packs use the data model (§3.4, §3.5).
+9. **Module manifests keep only what is read before code runs and is not said by code**: name, version, ABI, entry file or library, requirements, provided and used API tables, grants, limits, determinism, docs directory, and the components opened to the `gpu` grant. Contract lists, labels and `build` leave the file (§7).
+10. **API tables are declared in code**: Rust `api!` over `component!` or `layout!` records, TypeScript `api()` over `record()`s, with `///` or JSDoc docs; sizes and offsets are computed, the description is generated JSON, and `api/<table>.lock.json` is a snapshot a test writes on request (§9).
+11. **Reference docs come from declarations**: components, channels, API entries, capabilities, singletons, host and C functions; operations are Markdown. The docs store serves enabled modules from their live declarations, modules that are not enabled from their contract files, and the browser from the pack (§8).
+12. **Schemas and diagnostics**: one generated JSON Schema per kind for editors (Taplo's `.taplo.toml` associates them), the structural schema as the MCP input schema of `scene.load`, `asset.save` and `asset.check`, and `path:line:col: message` (or a JSON Pointer on the wire) for every error, with messages that say what to write for TOML's traps (§12, §13).
+
+## 1. Concepts
+
+| Concept | Meaning | Where |
+|---|---|---|
+| Data model | The tree every file of §3 holds and every tool sends: tables, arrays, strings, integers, floats (with their text), booleans; no null, no dates | `luna-data` |
+| Kind | What a file is: `project`, `package`, `module`, `scene`, a data kind (`material`, …), `import`, `preset`, `operation`; generated: `contract`, `index`, `report`, `update`, `lock`, `schema` | the file name (§3.1) |
+| Kind table | The top-level table named for the kind (`[scene]`, `[material]`, `[import]`, `[module]`, …): the file's own fields and, in an entity file, the root's components | every TOML file |
+| Entity entry | One `[[entity]]` table of an entity file or an import description: an entity of the file, an instance, or a part of an instance | §4 |
+| Name path | An entry's `name` or `parent`: names joined by `/` (`crate_2/lid`, `root/scene/hull`) | §4.2 |
+| Feature override | A `when.<tags>` sub-table of the table it changes | §2.6 |
+| Edit | A tool's write of an existing file: the parsed document changed in place, comments and layout kept | §3.4 |
+| Canonical layout | How new text is laid out; files need not be in it | §3.5 |
+| Declaration | Code that registers or provides something (`component!`, `api!`, `component()`, `api()`, `CapabilityDesc`, an `abi.json` function) and carries its docs | §8, §9 |
+| Operation | A Markdown doc of one task: front matter, goal, steps, examples | §8.1 |
+| API lock | `api/<table>.lock.json`: the last released description of a table, a generated snapshot | §9.4 |
+
+## 2. The data model
+
+### 2.1 Values
+
+| Value | TOML | JSON | Notes |
+|---|---|---|---|
+| boolean | `true` | `true` | |
+| integer | `42`, `-3`, `0xff`, `1_000_000` | `42` | `i64` |
+| float | `0.5`, `-0.0`, `1e-7`, `inf`, `nan` | `0.5` | `f64` and, when read from text, the text itself (§2.3) |
+| string | `"…"`, `'…'`, `"""…"""`, `'''…'''` | `"…"` | UTF-8 |
+| array | `[a, b]` | `[a, b]` | the only order in the model |
+| table | `[t]`, `t = { … }`, `t.k = …` | `{ … }` | keys unique; their order means nothing |
+
+There is no null: TOML has none, and JSON `null` is refused with a message naming `""` (the empty reference) or "leave the key out" (a default). TOML dates and times are refused ("luna takes no dates; write the value as a string or a number in the field's unit"). Absent stays apart from empty: a missing key is the default, `[]` and `""` are values (R9).
+
+### 2.2 Key order means nothing
+
+Tables are maps. A reader takes keys in any order and writes nothing that depends on it; everything ordered is an array: entities (`[[entity]]`), a project's `modules`, a package's `include_paths`. This is what lets one tree live in TOML, in JSON, in every agent's parser and in every language's map type (decision 2). The model keeps keys in the order it read or built them only so that diagnostics come out in reading order and new text comes out in the writer's order (§3.5).
+
+### 2.3 Positions and number text
+
+Every key and value read from TOML carries its 1-based line and column (columns in characters), so every error names `path:line:col` (R19, INVENTORY P8: today values carry no spans and list elements get their line's). A value read from JSON carries no position; a reader names it by its JSON Pointer (`/entity/3/RigidBody/shape`), built from the path it walked.
+
+A float read from TOML keeps the text it was written with (`toml::de::DeFloat::as_str`), so an `f32` field parses the text itself and gets the nearest `f32`, never a double rounding through `f64` (design §2.7 "Scalars as written", decision 6). A float from JSON has no text: the MCP server hands a capability its arguments already parsed into `serde_json::Value`, whose numbers are `f64`, so an `f32` field takes the `f64` rounded to `f32` (§17). A float made by code has no text either; the writers write the shortest text that reads back to the same value at the field's width (§3.5).
+
+### 2.4 In Rust: `luna-data`
+
+A new crate, dependencies `serde` and `serde_json` everywhere and, natively only, `toml` and `toml_edit` (§15). It replaces `luna-format` (`Document`, `Section`, `Line`, `Value`, `parse`, `write`, `from_document`, `to_document`, `AssetId`; `luna-format/src/lib.rs:16-70`), whose users move off it slice by slice and which F13 deletes.
+
+```rust
+/// A value of the data model.
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    Float(Float),
+    String(String),
+    Array(Vec<Item>),
+    Table(Table),
+}
+
+/// A float and, when it was read from TOML, its text: an `f32` field parses the text.
+pub struct Float { pub value: f64, pub text: Option<Box<str>> }
+
+/// A value and where it was written (`Pos::NONE` when code made it or JSON sent it).
+pub struct Item { pub value: Value, pub at: Pos }
+
+/// Keys in the order read or built; that order means nothing to readers.
+pub struct Table(Vec<(Key, Item)>);
+pub struct Key { pub name: String, pub at: Pos }
+pub struct Pos { pub line: u32, pub col: u32 }
+
+/// One error: where (a position in a file, or a JSON Pointer) and what to write instead.
+pub struct Diagnostic { pub at: Where, pub message: String }
+pub enum Where { Pos(Pos), Pointer(String) }
+```
+
+| Function | Does | Where |
+|---|---|---|
+| `toml::parse(text) -> Result<Item, Vec<Diagnostic>>` | TOML 1.1 to the model through `toml::de::DeTable::parse_recoverable`, every syntax error with its position and a luna message for TOML's traps (§13.1) | native |
+| `json::parse(text)`, `json::from_value(&serde_json::Value)` | JSON to the model, through serde_json | everywhere |
+| `Item::to_json() -> serde_json::Value`, `json::write(&Item) -> String` | the wire and pack form | everywhere |
+| `toml::write(&Item) -> String` | new text in the canonical layout (§3.5) | native |
+| `Edit::open(text)`, `Edit::apply(&new)`, `Edit::set`, `Edit::remove`, `Edit::push_entry`, `Edit::text()` | edits through `toml_edit::DocumentMut` (§3.4) | native |
+| `from_item::<T>(&Item) -> Result<T, Vec<Diagnostic>>` | serde over the model for schema kinds (`deny_unknown_fields`, positions in errors), the bridge `luna-format/src/de.rs` was | everywhere |
+| `when::resolve(&Item, tags) -> Result<Item, Vec<Diagnostic>>`, `when::conflicts(&Item)` | feature overrides (§2.6) | everywhere |
+| `Item::hash() -> u128` | the model's hash (§2.5) | everywhere |
+| `Reference::parse(&str)`, `Reference::to_string()` | `@path#id:part`, `@path`, `&name`, `""` (§4.3) | everywhere |
+| `AssetId` | moved unchanged from `luna-format/src/id.rs:10-60` | everywhere |
+| `build::json(path)` | for `build.rs`: a TOML file to its JSON in `OUT_DIR`, `cargo:rerun-if-changed` printed (§7.4) | build scripts |
+
+The `toml` and `toml_edit` parts are behind `cfg(not(target_arch = "wasm32"))` in `luna-data`'s own manifest, so no feature has to be kept off and no TOML code reaches the web module (decision 2; FORMATS §5.2: 241–273 KB saved).
+
+### 2.5 Hashes over the model
+
+Hashes that covered canonical text hash the model instead, so a comment or a layout change re-imports nothing and moves no pack byte (decision 2):
+
+- `Item::hash()` is FNV-1a 128 (the hash the index and import keys already use, `luna-scene/src/index.rs:157-164`) over a tagged byte form: a type byte, then a boolean's byte, an integer's `i64`, a float's `f64` bits, a string's length and UTF-8, an array's length and items, a table's length and its `(key, item)` pairs sorted by key bytes. Number text does not enter it.
+- An import's `Asset.key` hashes its import key with the hash of the description's entries (today the canonical text of its part sections, `luna-scene/src/import.rs:457-468`).
+- Pack text entries are the model as compact JSON with keys sorted (`json::write_sorted`), so a cook of unchanged files writes the same bytes.
+- A hot update's signature (compiled-scripts §10) covers the same tagged form of the update without its `signature` key.
+
+### 2.6 Feature overrides: `when`
+
+```toml
+[importer."luna.render_import.image"]
+ImageImport = { max_size = 4096 }
+
+[importer."luna.render_import.image".when.web]
+ImageImport = { max_size = 2048 }
+
+[importer."luna.render_import.image".when."web+debug"]
+ImageImport = { max_size = 512 }
+```
+
+- A `when` key of a table holds sub-tables keyed by tag sets: one tag, or several joined by `+`. An override applies when every tag of its set is active, and merges into its table key by key, tables recursively, arrays and scalars replaced.
+- **Specificity, not order.** Active overrides apply from fewer tags to more, so the one naming more tags wins for a key both set; two active overrides with the same number of tags that set the same key are an error naming both (`luna.toml:31:1: ImageImport.max_size is set by when.web (line 28) and when.debug (line 31) with web and debug both active; give one of them both tags (when."web+debug")`). Document order is not data (§2.2), so "later wins" cannot be the rule.
+- `when::conflicts` checks every combination of the tags a file names, so `luna-asset check` reports a tie that only some builds would meet (decision 7).
+- `when` is allowed in every table of the project, packages, module manifests, import descriptions and presets; it is an error in entity files (a save from the Registry could not write it back, design §4.9) and in operation front matter. Built-in and custom tags are design §4.9's.
+- `when::resolve` runs where `Document::resolve` runs today (`luna-format/src/lib.rs:84-113`, called from `luna-app/src/module.rs:230`, `luna/src/project.rs:140`, `luna-scene/src/import.rs:46`, `:162`, `:248`).
+
+## 3. Files on disk
+
+### 3.1 Names and kinds
+
+| Kind | File | Kind table | Id |
+|---|---|---|---|
+| project | `luna.toml` at the project root | `[project]` | no |
+| module manifest | `module.toml` in the module's directory (beside `Cargo.toml` for a mixed module) | `[module]` | no |
+| package | `<name>.package.toml`; its name is `<name>` | `[package]` | no |
+| scene, prefab | `<name>.scene.toml` | `[scene]` | yes |
+| data asset | `<name>.<kind>.toml` (`red.material.toml`) | `[<kind>]` | yes |
+| import description | `<source file name>.import.toml` beside the source (`ship.gltf.import.toml`) | `[import]` | yes |
+| preset | `<name>.preset.toml` | `[preset]` | yes |
+| operation | `docs/<name>.md` in a module's docs directory | `+++` front matter | no |
+| API lock | `api/<table>.lock.json` in the providing crate or module | — | no |
+| generated (never committed) | `.luna-cache/index.json`, `.luna-cache/contracts/<module>.json`, `.luna-cache/modules/<module>/report.json`, `.luna-cache/schemas/<kind>.schema.json`, `.luna-cache/imports/<id>.scene` (binary, unchanged) | — | — |
+
+- **The scan** (`luna-scene/src/index.rs:166-188`, `:223-276`) takes a `.toml` file as luna's only by these names: `luna.toml`, `module.toml`, and `<stem>.<kind>.toml` where `<kind>` is a lower-case word. Everything else (`Cargo.toml`, `rustfmt.toml`, `pyproject.toml`, `.taplo.toml`) is not luna's and is no source either. The kind comes from the name, without opening the file (R1); the id is read from the kind table when the file is hashed, which the scan does only for files whose size or time changed. A file whose kind table is missing or names another kind is an error at its first line (`red.material.toml:1:1: a material file starts with [material]; this one has [scene]`).
+- **Data kinds are registered at run time** (`luna_scene::register_kind`, `luna-scene/src/assets.rs:275`), after the scan ran (`luna.assets` loads first, design §5.5 A6). The index records the word as the kind; `asset.check` reports a word that is no kind it knows (`foo.bar.toml:1:1: no file kind is named "bar"; kinds: scene, material, input, theme, import, preset, package`).
+- **References name files by their paths**, so `@materials/red.material.toml#e4k62kd2pa`; a reference to an imported source names the source (`@models/ship.gltf#w84e430t70`), not its description. Path hints go stale on a rename and the writer refreshes them as today (design §5.4).
+- **`.luna` is retired.** After F13 no reader takes it; until then each slice's kinds move and the rest stay.
+
+### 3.2 TOML as luna uses it
+
+- The reader takes **TOML 1.1** (multi-line inline tables and trailing commas, which agents write; FORMATS §3.1); the writer emits **TOML 1.0**, so tools that know only 1.0 read every file luna writes (decision 8; every rewrite of FORMATS §4 is also 1.0).
+- A component or blob is **one inline table or dotted lines, never both** (`Transform = { … }` or `Transform.scale = …`); TOML itself refuses the mix, and luna's message says which form to keep (§13.1).
+- Keys holding `.`, `::`, `/`, `+` or spaces are quoted: `"luna-scene::Transform" = {}`, `[singleton."luna.script"]`, `when."web+debug"`, `"luna.scene" = "*"`.
+- Comments are `#`, on their own line or after a value. They are the file's: luna writes none, and keeps every one an edit does not remove (§3.4).
+
+### 3.3 The reader
+
+- `luna_data::toml::parse` reads with `toml::de::DeTable::parse_recoverable` (`toml-1.1.4/src/de/parser/detable.rs:32`), which keeps a byte span on every key and value and the text of every integer and float (`DeInteger::as_str`, `DeFloat::as_str`, `devalue.rs:43`, `:98`) and returns every syntax error it can recover from, not only the first (today the parser stops at the first, design §2.7 A1). Spans become line and column through one line table per file.
+- Loads never use `toml_edit`: FORMATS §5.1 measured `DeTable` with spans at 20.6 ms for 10,002 entities against 28.3 ms for `toml_edit::Document` and 36.8 ms for `DocumentMut`.
+- Schema kinds (project, package, manifest, front matter) are read by `from_item::<T>` into their Rust types, whose serde attributes stay (`deny_unknown_fields`, defaults); an unknown key names its line and the nearest known keys. Entity files and settings are read against component descriptors (§4).
+
+### 3.4 Edits: what a tool's write keeps
+
+Every tool write of an existing file is an edit of its document through `toml_edit::DocumentMut` (decision 8), which keeps "comments, spaces and relative order" and gives back a parsed file byte for byte (FORMATS §3.1, §5.1):
+
+- **Untouched** keys, values, entries, comments, blank lines and layout stay byte for byte.
+- **A changed value** is replaced in place; the key's decoration (the comment lines above it, its trailing comment) stays. Inside an inline table only the changed field's value is replaced.
+- **A removed key or entry** leaves with the comments attached to it (`toml_edit` keeps comment lines above a key or `[[entity]]` header in that item's decoration).
+- **A new key or entry** goes to its canonical place (§3.5): after the last kept key or entry that comes before it there, in the form of §3.5.
+- **Values compare as numbers**: a value whose text reads as the new value at the field's width (`0.50` for `0.5`, `20` for `20.0`, an `f32` field's text that parses to the same `f32`) is kept as written.
+
+**A Registry save** (`scene.save { root, path }`, `asset.save` of a loaded asset, `asset.create`; `luna-scene/src/database.rs:701-781`) writes the tree to the model as today's writer does (§4.6), then diffs it against the file's current document: the kind table key by key; `[[entity]]` tables matched by `name` (their name path), kept tables edited key by key, unmatched old ones removed, new ones inserted, the array then put in the new pre-order by moving the kept tables with their decoration. A comment therefore stays on the entity and the line it was written on whatever else moves (R18), which today's `keep_comments` (`database.rs:758-781`) approximates by re-attaching comments to a rewritten file. A save to a path with no file writes new text.
+
+**Other tool edits** change only what they are about: path hints (`refresh_hints`, `database.rs:681-699`, and `index::edit_file`, `index.rs:405-418`), an id repair (`index.rs:277-354`: the `id` value only), `use` entries appended by extraction (`text.rs:36-46`), an id added to a path-only reference, a created import description. `asset.check { fix }` fixes hints, ambiguous short names and path-only references; it no longer rewrites layout, since files need not be canonical (design §7.8 `check fix` loses "non-canonical layout").
+
+### 3.5 The canonical layout of new text
+
+Used for every file a tool creates and every key or entry an edit adds:
+
+- **Order.** The kind table first; then other top-level tables by name (`[importer."…"]`, `[module."…"]`, `[requires]`, `[singleton."…"]`), each followed by its `when` sub-tables in tag-set order; then `[[entity]]` tables in pre-order. In a kind table: `id`, `from`, `without`, then the schema's own fields in its declared order, then components by full name, then blobs by full name. In an entry: `name`, `parent`, `from`, `use`, `without`, `removed`, components by full name, blobs by full name. Fields in descriptor order.
+- **Form.** A component or blob value is an inline table while its line is at most 100 characters, else dotted lines (`Material.base_color = […]`, one per field); a component at all its defaults is `Camera = {}`. An array longer than the line goes one element per line, indented four spaces, each followed by a comma. Strings are basic strings (`"…"`); a string holding newlines (a blob's text, a shader) is a multi-line literal string (`'''`) unless it holds `'''`, then a multi-line basic string. Keys are bare when they can be and quoted otherwise.
+- **Numbers.** An `f32` field's value in the shortest text that reads back to the same `f32`, an `f64` field's likewise, an integer-valued float as an integer (`[0, 0.5, 0]`), negative zero as `-0.0`, and `inf`, `-inf`, `nan`. Integers in decimal.
+- **Spacing.** One blank line before every table header but the first, none inside a table, one newline at the end, no comments.
+
+`luna_data::toml::write` writes a model in the order its tables hold their keys; the scene writer (§4.6) builds them in this order. Files need not be in this layout: checks check content, and hashes and packs use the model (§2.5), so a hand-formatted file is never rewritten to be canonical (decision 8).
+
+## 4. Entity files: scenes, prefabs and data assets
+
+### 4.1 Shape
+
+```toml
+# A warehouse floor with crates and the ship: prefab instances, overrides on their parts,
+# removed parts and components, and an entity added inside an instance.
+[scene]
+id = "sjmvgtf2de"
+Transform = {}
+
+[[entity]]
+name = "floor"
+RigidBody = { shape = "&floor_shape", motion_type = "static", layer = 0 }
+MeshInstance = { mesh = "@cube.lvgm#14xjzccnr6", material = "&concrete" }
+Transform = { translation = [0, -0.5, 0], scale = [20, 0.5, 30] }
+
+[[entity]]
+name = "floor_shape"
+shape = { kind = "box", half_extents = [20, 0.5, 30] }
+
+[[entity]]
+name = "concrete"
+Material = { base_color = [0.5, 0.5, 0.48, 1], roughness = 0.95 }
+
+[[entity]]
+name = "crate_1"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+Transform = { translation = [-2, 0.5, 0] }
+
+# A label added under the first crate's lid.
+[[entity]]
+name = "label"
+parent = "crate_1/lid"
+MeshInstance.mesh = "@cube.lvgm#14xjzccnr6"
+MeshInstance.material = "@materials/red.material.toml#e4k62kd2pa"
+Transform = { translation = [0, 0.6, 0], scale = [0.3, 0.05, 0.3] }
+
+# Only the lid of this one is painted.
+[[entity]]
+name = "crate_2"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+Transform = { translation = [0, 0.5, 0] }
+
+[[entity]]
+name = "crate_2/lid"
+MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
+
+# A prop: no body, and no lid.
+[[entity]]
+name = "crate_3"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+without = ["RigidBody"]
+Transform = { translation = [2, 0.5, 0] }
+
+[[entity]]
+name = "crate_3/lid"
+removed = true
+
+[[entity]]
+name = "heavy"
+from = "@prefabs/crate_heavy.scene.toml#8fmkxebgn4"
+Transform = { translation = [0, 0.5, 3] }
+
+[[entity]]
+name = "ship"
+from = "@models/ship.gltf#w84e430t70:scene"
+Transform = { translation = [0, 0, -20] }
+```
+
+`docs/design/assets-examples/scenes/warehouse.luna`, converted (`warehouse.scene.toml`): 61 lines against 49. Its JSON form, the object `scene.load` takes and `asset.get` returns, is the same tree: `{"scene": {"id": "sjmvgtf2de", "Transform": {}}, "entity": [{"name": "floor", "RigidBody": {…}, …}, …]}`.
+
+- **The kind table** (`[scene]`, or a data kind's `[material]`) is the root entity, named `root`. It holds the header keys (`id`, and for a variant `from` and `without`) and the root's components and blobs (decision 3).
+- **`[[entity]]` tables** are the other entities, in pre-order (a parent before its children, siblings in order): an array of tables is TOML's ordered list, so sibling order rests on no key order (§2.2). A `[[entity]]` whose `parent` names an entity written after it is an error (`parent = "lid" names an entity written later; write the parent first`).
+- **A data kind** (`material`, `input`, `theme`, and kinds modules register) is an entity file whose root holds the component the kind names (design §4.1); its kind table is named for the kind and its file is `<name>.<kind>.toml`.
+
+### 4.2 Keys
+
+| Key | On | Meaning |
+|---|---|---|
+| `id = "q5p7tre7gk"` | kind table | the asset's id (design §5.1); tools add it, a file handed to `scene.load` may leave it out |
+| `name = "lid"` | entry | the entity's local name, kept as `luna-scene::Name`; required, unique in the file |
+| `name = "crate_2/lid"` | entry | a name path with `/` addresses a part of an instance in the file: the entry's components replace the part's fields it sets, the rest stay; a path that names no part is an error, never a new entity |
+| `parent = "crate_1/lid"` | entry with a plain name | adds the entity under that entity or part; absent, under the root |
+| `from = "@…"` | entry | the entity is an instance of that asset (a prefab, a data asset or an import's part) |
+| `from = "@…"` | kind table | the file is a variant of that asset; its root is the copy's root, its parts `root/<part>` |
+| `without = ["RigidBody", "shape"]` | an instance, a part, a variant's kind table | takes those components or blobs off the copy |
+| `removed = true` | a part | drops the part and its subtree; the entry holds nothing else |
+| `use = "@…"` | a part | replaces the part by that asset; references to the part (in the file, or from other files through `:part`) reach the asset; the entry holds nothing else |
+| `Transform = { … }` | any table above | a component: a key whose last `::` segment starts with an upper-case letter (`Transform`, `"luna-scene::Transform"`) |
+| `shape = { … }` | any table above | a blob: any other key that is not a structural key |
+
+- **Components and blobs** are named by their full name or by the part after `::` when it is unique among the descriptors the Registry and the contract files know (design §3.2); an ambiguous short name names every candidate. A full name is quoted (`"luna-scene::Transform" = {}`).
+- **Blob names** may not be `id`, `name`, `parent`, `from`, `use`, `without`, `removed`, `when`, `importer` or `preset`; `register_blob` refuses them (decision 3).
+- **Names** are any non-empty string without `/`, `:` or `#`, not starting with `&` or `@`: `/` joins name paths and `:`/`#` delimit references (§4.3). They no longer need to be words, so a part renamed to `Left Door` can be extracted (design §8 refuses it, because a section name had to be a word).
+- **No templates, constants or includes** (design §6.5 stands).
+
+### 4.3 References
+
+| Written | Resolves to |
+|---|---|
+| `"&floor_shape"` | the entity of this file with that name; `"&root"` is the root |
+| `"&crate_2/lid"`, `"&root/lid"` | an entity inside an instance of this file (a variant's or an import's parts start at `root`) |
+| `"@cube.lvgm#14xjzccnr6"` | the asset with that id; the path is a hint the writer keeps current |
+| `"@models/ship.gltf#w84e430t70:textures/hull_albedo"` | the entity below that asset at that name path |
+| `"@prefabs/crate.scene.toml"`, `"@models/ship.gltf:scene"` | the asset at that path, through the index natively and `find_path` in a pack; the next tool save of the file writes its id (design §5.2's path-only form, never built until now: `luna-scene/src/text.rs:65-68` refuses it today) |
+| `""` | none: entity 0 |
+
+- A reference is a string, and its sigil is read only where a reference belongs: entity fields, `from`, `use`, `preset`, a project's `main_scene` and a package's `include` (decision 4). A string field or a blob string holding `"@x"` is a string. `name` and `parent` take name paths without a sigil.
+- **The path** runs from after `@` to the first `#` or `:`, so asset paths may not hold `#` or `:` (a file named so is reported by the scan and cannot be referenced). An id is 10 characters of lower-case Crockford base 32 (`AssetId::parse`).
+- **Finding referrers** stays a text search for `#<id>` before parsing (`referencing`, `luna-scene/src/assets.rs:672-685`); `references` and the hint refresh read every string that parses as `@path#id` with an id the index has, which an id's 50 random bits make unambiguous.
+- In a binary scene nothing changes: `luna-scene::asset_refs` records (design §5.2).
+
+### 4.4 Values
+
+Field values are typed by the component's descriptor (design §3.1), now without spellings of their own (decision 6):
+
+| Field | Written | Not written |
+|---|---|---|
+| a float with `unit(kg)` | `mass = 20` (in the declared unit) | `20kg`, `"20kg"`: a number carries no unit; the unit is in the schema, the editor's hover and the docs |
+| `f32` | the shortest text that reads back to the same `f32`; integer-valued as integers | |
+| a fixed array, vector, quaternion | an array of the exact length: `translation = [0, 0.5, 0]` | a tuple form |
+| `color(linear)`, `color(srgb)` | an array of 3 or 4 numbers in the field's own space | `#hex`: a linear field's `#d93326` is `[0.69387174, 0.033104766, 0.019382361, 1]` |
+| `values(…)` (an enum) | a name as a string, `motion_type = "static"`; a number without a name stays a number | a bare word |
+| `flags(…)` | an array of names, `flags = ["repeat"]`; a bit without a name as a number in it | |
+| `symbol` | a string | |
+| an entity field | a reference (§4.3) | `none` |
+| a blob through a codec | the codec's value in the model: `shape = { kind = "box", half_extents = [0.5, 0.5, 0.5] }` | |
+| a blob without a codec | a string (text, a shader), in a multi-line string when long | `base64"…"` |
+
+- **Bytes without a codec** were `base64"…"` (design §2.3) and no file in the repository holds one. A blob that holds bytes that are not UTF-8 text is written as `{ base64 = "…" }`, a one-key table no codec can be confused with, since such a blob has no codec. Decision 6 says "base64 strings": a bare string cannot be both a text blob and bytes, so the table marks which (§17).
+- **Codecs take the model as JSON.** `luna.scene.codec.v2` hands a codec the value text of design §2.3 in blob `luna-scene::value` (`luna-scene/src/scene.rs:16-21`), and the physics codec converts that text to the JSON its readers take and back (`to_json`, `to_text`, `luna-physics-module/src/codec.rs:75-120`). `luna.scene.codec.v3` hands the value as JSON in the same blob and takes JSON back; the physics codec drops its conversion (`luna.physics.codec.v3`). The bump follows A4's from v1 to v2: the table's meaning changed.
+- **Defaults are left out**, absent stays apart from empty (R9): a missing key is the field's default (or, on a part, the prefab's value); `[]` and `""` are values.
+
+### 4.5 Composition, prefabs and variants
+
+The semantics of design §6 stand; only the spelling changes. The crate prefab and its variant (`docs/design/assets-examples/prefabs/`):
+
+```toml
+# A wooden crate: a dynamic box with a lid on top. Scenes place copies of it with `from`;
+# each copy gets its own shape and material entities, since they are part of its tree.
+[scene]
+id = "q5p7tre7gk"
+RigidBody = { shape = "&crate_shape", mass = 20 }
+MeshInstance = { mesh = "@cube.lvgm#14xjzccnr6", material = "&wood" }
+Transform = { scale = [0.5, 0.5, 0.5] }
+
+[[entity]]
+name = "crate_shape"
+shape = { kind = "box", half_extents = [0.5, 0.5, 0.5] }
+
+[[entity]]
+name = "wood"
+Material = { roughness = 0.8, base_color_tex = "@textures/crate_albedo.png#2jcsb9g1a3" }
+
+[[entity]]
+name = "lid"
+MeshInstance = { mesh = "@cube.lvgm#14xjzccnr6", material = "&wood" }
+Transform = { translation = [0, 1.1, 0], scale = [1.05, 0.1, 1.05] }
+```
+
+```toml
+# A variant of the crate: four times the mass and an iron lid. Loading it loads
+# crate.scene.toml, copies it and applies these keys, so the Registry holds a plain tree.
+[scene]
+id = "8fmkxebgn4"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+RigidBody = { mass = 80 }
+
+[[entity]]
+name = "root/lid"
+MeshInstance = { material = "&iron" }
+
+[[entity]]
+name = "iron"
+Material.base_color = [0.10224173, 0.114435375, 0.13286832, 1]
+Material.metallic = 0.9
+Material.roughness = 0.4
+```
+
+A data asset and its variant (`docs/design/assets-examples/materials/`):
+
+```toml
+# The project's red paint. Everything that names this file shares one material entity.
+[material]
+id = "e4k62kd2pa"
+Material = { base_color = [0.69387174, 0.033104766, 0.019382361, 1], roughness = 0.6 }
+```
+
+```toml
+# red.material.toml with a clear coat. Fields not set here come from red.material.toml when
+# this file loads, so a change to red's colour reaches the glossy paint too.
+[material]
+id = "34ymbsdj8c"
+from = "@materials/red.material.toml#e4k62kd2pa"
+Material = { metallic = 0.25, roughness = 0.15 }
+```
+
+The gameplay example's damage zone (`examples/gameplay/damage_zone.luna`; the design examples hold a copy at `modules/combat/damage_zone.luna`, which `examples/demo/tests/contracts.rs:12` reads), as a file and as the JSON an `invoke` doc example sends:
+
+```toml
+# A damage zone: a static sensor that hurts what stands in it each time its repeating timer
+# fires, every half second, with a 4 x 2 x 4 box as its shape.
+[scene]
+id = "56b0vwtj4b"
+DamageZone = { damage = 5 }
+Timer = { remaining = 0.5, period = 0.5, flags = ["repeat"] }
+RigidBody = { shape = "&zone_shape", motion_type = "static", layer = 0, sensor = true }
+Transform = {}
+
+[[entity]]
+name = "zone_shape"
+shape = { kind = "box", half_extents = [2, 1, 2] }
+```
+
+```json
+{ "scene": { "DamageZone": { "damage": 5 }, "Timer": { "remaining": 0.5, "period": 0.5, "flags": ["repeat"] },
+             "RigidBody": { "shape": "&zone_shape", "motion_type": "static", "layer": 0, "sensor": true },
+             "Transform": {} },
+  "entity": [{ "name": "zone_shape", "shape": { "kind": "box", "half_extents": [2, 1, 2] } }] }
+```
+
+The demo scene (`examples/demo/assets/scene.luna`, 582 lines and 100 entities) becomes `demo.scene.toml` (a scene named `scene` would be `scene.scene.toml`); its head:
+
+```toml
+# The demo scene: a field of high-poly spheres on a ground slab, those on the diagonal
+# checker-textured, next to a pyramid of boxes that two thrown balls knock over, lit by a
+# sun and four coloured lamps. Its meshes and texture are imported assets.
+[scene]
+id = "4nqfxpn5nv"
+Looks.sphere = "@sphere.lvgm#kna1gt9a62"
+Looks.cube = "@cube.lvgm#14xjzccnr6"
+Looks.materials = ["&red", "&orange", "&green", "&blue", "&purple"]
+Looks.cloth = "&cloth"
+Looks.tire = "&tire"
+
+[[entity]]
+name = "red"
+Material = { base_color = [0.85, 0.2, 0.15, 1], roughness = 0.6 }
+
+# … the other paints, the ground, the shapes …
+
+[[entity]]
+name = "ball_0_0"
+RigidBody = { shape = "&ball_shape" }
+MeshInstance = { mesh = "@sphere.lvgm#kna1gt9a62", material = "&paint_0_0" }
+Transform = { translation = [-6, 1, -6] }
+```
+
+What it costs and saves, against the `.luna` form: a `[[entity]]` header and a `name` line per entity, and quotes on strings and references (FORMATS §4.7: the warehouse 1,546 bytes and 51 quote characters against 1,400 and 1; 21% punctuation against 15%); the `Component.` prefix on every field line, 29.5% of today's scene text (INVENTORY P3), is written once per component; unit suffixes (20 numbers in the repository, decision 6) become plain numbers and the 3 `#hex` colours arrays.
+
+### 4.6 The reader and the writer
+
+`luna-scene/src/text.rs` (1,591 lines) keeps its structure and changes its input and output:
+
+- **`read_scene(registry, &Item, codecs, find) -> Result<Vec<u8>, Vec<Diagnostic>>`** (today over a `luna_format::Document`, `text.rs:200-210`): the kind table instead of the header section, `[[entity]]` tables instead of `[entity …]` and `[remove …]` sections, the composition keys of §4.2 instead of section attributes and `-key` lines (`text.rs:352-369`, `:559-590`, `:632-680`), values per §4.4 (`read_field`, `text.rs:803-886`, and `scalar`, `:948-1018`, lose units, `#hex`, words and `base64"…"`, and read references from strings). Every error it finds comes back, each at its key's position or its JSON Pointer. `read_parts` (`text.rs:215-244`) reads an import description's entries the same way.
+- **`write_scene(registry, root, codecs) -> Result<Item, String>`** (`text.rs:1124-1442`) builds the model in the order of §3.5 (it already chooses names, leaves out defaults and diffs instances against their prefabs, design §4.10 A4, §6 A5); `luna_data::toml::write` turns it into new text and `luna_data::Edit` into an edit of an existing file (§3.4).
+- **Contract files** read and write field defaults with the same field functions (`luna-scene/src/contract.rs:14`, `:183-240`), so they move to JSON with this slice (§10.1).
+
+## 5. Import descriptions and presets
+
+`ship.gltf.import.toml` (`docs/design/assets-examples/models/ship.gltf.luna`):
+
+```toml
+# ship.gltf's import description. The importer makes the parts `scene` (the node tree, which
+# scenes place with `from`), `meshes/<name>`, `materials/<name>` and `textures/<name>` below
+# the asset's root. The entries after the settings change those parts after every import,
+# the way a scene changes the parts of an instance, so a re-exported ship keeps them.
+[import]
+id = "w84e430t70"
+importer = "luna.render_import.gltf"
+GltfImport.scale = 0.01 # exported in centimetres
+GltfImport.cameras = false
+
+[import.when.web]
+GltfImport.max_texture_size = 1024
+
+# Tuned by hand since it was extracted: the importer's material is replaced by the file's
+# entity, and references to `materials/hull_paint` reach that entity.
+[[entity]]
+name = "root/materials/hull_paint"
+use = "@models/ship_hull_paint.material.toml#shjzn0f7en"
+
+# The flag uses the project's red paint instead of the material in the file.
+[[entity]]
+name = "root/materials/flag"
+use = "@materials/red.material.toml#e4k62kd2pa"
+
+# The hull gets a static body around the deck.
+[[entity]]
+name = "root/scene/hull"
+RigidBody = { shape = "&hull_shape", motion_type = "static", layer = 0 }
+
+[[entity]]
+name = "hull_shape"
+parent = "root/scene/hull"
+shape = { kind = "box", half_extents = [4, 1.5, 12] }
+
+# Helpers the artist left in the file.
+[[entity]]
+name = "root/scene/rigging_helpers"
+removed = true
+```
+
+A description with a preset, the preset, and a description with nothing but its id (`textures/crate_albedo.png.luna`, `presets/props.luna`, `examples/demo/assets/checker.png.luna`):
+
+```toml
+# The crate's colour texture. Its size budget comes from the props preset; the file only adds
+# a flip, since the paint tool that exported it writes rows bottom to top.
+[import]
+id = "2jcsb9g1a3"
+importer = "luna.render_import.image"
+preset = "@presets/props.preset.toml#6x7v05xdyj"
+ImageImport = { flip_y = true }
+```
+
+```toml
+# Import settings shared by prop textures: at most 1024 texels a side, 512 in the web build.
+[preset]
+id = "6x7v05xdyj"
+importer = "luna.render_import.image"
+ImageImport = { max_size = 1024 }
+
+[preset.when.web]
+ImageImport = { max_size = 512 }
+```
+
+```toml
+# checker.png's import description. The PNG and this file are the asset; the texture made from
+# them is a cache under .luna-cache/ that any checkout rebuilds. The importer's default
+# settings apply, so the file holds only the id and the importer.
+[import]
+id = "7n6g68cgg2"
+importer = "luna.render_import.image"
+```
+
+- **The kind table** holds `id`, `importer` (always written, design §4.2), `preset` and the settings: the importer's settings component (`GltfImport`, `ImageImport`) as one inline table or dotted lines; any other component or key is an error naming the settings component (`luna-scene/src/import.rs:93-145`). The converter keeps a field on a dotted line where it carries a comment, as `scale` does above.
+- **Entries** are composition over the importer's output, whose root is `root`, exactly as in a variant (§4.2): `root/<part>` overrides a part, `use` replaces one, `removed` drops one, a plain name with `parent = "root/<part>"` adds an entity. `when` is allowed in the kind table only: entries are Registry data (design §4.9).
+- **Settings resolve** as design §7.2 says, now over tables: the component's default, then the project's (or the package's) `[importer."<name>"]` table with its `preset` and `when` sub-tables, then the description's preset (its kind table, `when` resolved), then the description's kind table (`when` resolved), each step merging the settings component's fields over the previous (`settings`, `import.rs:195-239`). Each file's settings are read alone first, so an error names its file (`check_alone`, `import.rs:177-193`).
+- **Tools write descriptions as edits**: a missing description is created as new text (`import.rs:657-663`), extraction appends a `use` entry (`text.rs:36-46`), id repairs change the `id` value.
+- **`Asset.key`** hashes the import key with `Item::hash` of the entries (§2.5), not their canonical text.
+
+## 6. The project and packages
+
+`luna.toml` (`examples/demo/assets/project.luna`):
+
+```toml
+# The luna demo's project: the modules it runs, its first scene and the settings it starts with.
+# The directory holding this file is the project root; asset paths are relative to it.
+[project]
+name = "Luna demo"
+version = "0.1.0"
+main_scene = "@demo.scene.toml#4nqfxpn5nv"
+modules = [
+    "luna.platform",
+    "luna.scene",
+    "luna.assets",
+    "luna.renderer",
+    "luna.resource",
+    "luna.render_import",
+    "luna.physics",
+    "luna.physics_hair",
+    "luna.ui",
+    "luna.ui_import",
+    "luna.video",
+    "luna.script",
+    "demo",
+]
+# Native and script modules: each module's manifest is found below these directories.
+module_dirs = ["modules"]
+
+[singleton."luna.script"]
+# Agents drive the demo, so they may run code in it.
+ScriptSettings = { eval = 1 }
+
+# Default import settings for every image in the project.
+[importer."luna.render_import.image"]
+ImageImport = { max_size = 4096 }
+
+[importer."luna.render_import.image".when.web]
+ImageImport = { max_size = 2048 }
+```
+
+With #396's module list (compiled-scripts §7.1's example, converted):
+
+```toml
+[project]
+name = "Gameplay"
+version = "0.1.0"
+modules = ["luna.core", "luna.physics", "luna.logic", "luna.script", "game.combat", "game.armor"]
+module_dirs = ["mods"]
+
+[module."game.armor"]
+path = "modules/armor"
+form = "compiled"
+
+[module."game.combat"]
+path = "scripts/combat"
+form = "compiled"
+
+[module."game.combat".when.debug]
+form = "interpreted"
+```
+
+| Table | Holds | Read by |
+|---|---|---|
+| `[project]` | `name`, `version`, `main_scene` (a reference), `modules` (static modules and plugins linked into the binary, in load order), `module_dirs`, `tags`, and `update_keys` (compiled-scripts §10) | `luna::Project` (`luna/src/project.rs:86-160`) |
+| `[singleton."<module>"]` | components written to that module's singleton each time it loads (design §4.4 A9) | `luna.assets` (`luna-scene/src/assets.rs`, `project_sections`) |
+| `[importer."<importer>"]` | `preset` and the importer's settings component: the project's defaults (§5) | `luna.assets` |
+| `[module."<name>"]` | `path` (the module's directory, holding its `module.toml`) and `form` (`interpreted` or `compiled`) of one of the game's own modules (compiled-scripts §7.1; its `path` named the manifest file, which is now always `module.toml`) | `luna::Project` |
+
+`when` sub-tables may sit in any of them. A project file inside a pack is the model as JSON at `luna.json` (§10.4); `Project::from_text` becomes `Project::from_item` over either.
+
+`packages/web.package.toml` (`examples/demo/assets/packages/web.luna`):
+
+```toml
+# The demo's web build: one pack the page fetches, cooked with the tags `web` and `release`.
+# The main scene and everything it references are always in it.
+[package]
+platform = "web"
+profile = "release"
+# Fonts and the video are named by path from code, so no scene references them.
+include_paths = ["fonts/**", "video/**"]
+docs = true
+output = "../web/pkg/demo.lpk"
+
+# The web build's image defaults, in place of the project's.
+[importer."luna.render_import.image"]
+ImageImport = { max_size = 1024 }
+```
+
+The package's name is its file name's stem (`web`); the `[package web]` header that held it and the `name` field of `luna_scene::Package` (`luna-scene/src/cook.rs:24-52`) go, and `asset.pack { package: "web" }` finds `**/web.package.toml`. `include` takes references (strings that are parsed again today, `cook.rs:201`).
+
+## 7. Module manifests
+
+### 7.1 What stays, by reader
+
+Decision 11: a manifest keeps what is read before any of the module's code runs and is not said by code. Each field of `ModuleManifest` (`luna-app/src/module.rs:165-201`) against its readers:
+
+| Field | Read by | Before code runs | Said by code | Verdict |
+|---|---|---|---|---|
+| `name`, `version` | resolution (`luna-app/src/app.rs:388-405`) | yes | no | stays |
+| `abi` | resolution (`app.rs:381-386`) | yes | no | stays |
+| `build` | nothing from the file: the host sets it (`app.rs:254`, `:269`; `luna-script/src/lib.rs:342`) | — | — | leaves the file; stays in the Rust type |
+| `determinism` | `luna-script/src/module.rs:54`, `luna-script/src/testing.rs:146` | yes | no | stays |
+| `requires` | resolution (`app.rs:388-405`) | yes | no | stays |
+| `provides.apis` | resolution finds the provider of every used table (`app.rs:406-418`); `provide` checks it (`module.rs:524-541`); contract files list importers by it (`luna-scene/src/contract.rs:157`) | yes | the minor also in the declaration (§9) | stays: resolution orders modules before any `load` |
+| `provides.labels` | only `testing::check_module` (`luna-app/src/testing.rs:131-135`), against the labels the systems declare; the schedule matches labels at run time (`luna-ecs/src/schedule.rs:619`) | no | yes (every `SystemDesc.labels`) | goes |
+| `uses.apis` | resolution (`app.rs:406-418`), `use_api` (`module.rs:560-578`) | yes | no | stays |
+| `contract.components`, `channels`, `blobs` | after `load`, refusing what the load registered beyond them (`app.rs:528-543`); `check_module` both ways (`testing.rs:96-121`) | no | yes (what the load registers, which the host records anyway, `app.rs:521-524`) | go, with `ModuleError::Undeclared` and the check |
+| `contract.gpu` | other modules' grants (`app.rs:440-450`): components the `gpu` grant opens | when another module loads | no | stays as `open_to_gpu` |
+| `grants` | grant checks at the hot host (paradigm §10.4) | yes | no | stays |
+| `limits` | sandboxed script modules (`luna-script/src/module.rs:68`) | yes | no | stays |
+| `docs` | enable (`app.rs:545-554`), `check_docs` (`luna-app/src/testing/docs.rs:78-103`) | yes | no | stays |
+
+Two fields are new, because the fixed name `module.toml` (decision 9) drops the stem that paired a manifest with its code: `<stem>.luna` beside `<stem>.ts` made a script module and beside `lib<stem>.so` a native one (`luna/src/project.rs:350-380`, `luna-app/src/app.rs:236-238`):
+
+| Field | Meaning |
+|---|---|
+| `script = "turret.ts"` | the module is a script module and this is its entry file, relative to the manifest (the same name `luna_module!(…, script = "…")` takes for a mixed module, compiled-scripts §6.1) |
+| `library = "counter"` | the module is native and its library is `<prefix>counter.<ext>` or `counter.<ext>` beside the manifest, as `Project::load_module` looks for it today (`luna/src/project.rs:370-376`); `App::load_hot_module(path)`, given the library's path, reads the `module.toml` in its directory (a library without one gets the manifest named after its stem, as today, `app.rs:242-244`) |
+
+`module.list` shows the data a module registered (`owned`, which stays the module's while it is unloaded, paradigm §10.1) where it showed the manifest's contract lists. Static modules drop `contract_components`, `contract_channels`, `contract_blobs` and `provides_label` from their manifest builders (19 source files, e.g. `luna-scene/src/lib.rs:260-273`, `luna-physics-module/src/lib.rs:2076`); the renderer's `contract_gpu` becomes `open_to_gpu` (`luna-renderer/src/lib.rs:1267`).
+
+### 7.2 The file
+
+`module.toml` beside the manifest's code: `crates/luna-script/examples/turret/module.toml` (`turret.luna`):
+
+```toml
+# The example turret script module's manifest, read before any of its code runs. Its table is
+# declared in `turret.ts`.
+[module]
+name = "game.turret"
+version = "0.1.0"
+script = "turret.ts"
+docs = "docs"
+provides.apis = { "game.turret.v1" = 0 }
+uses.apis = { "luna.physics.query.v1" = 0 }
+# Applied when luna.script sandboxes its script modules.
+limits = { fuel_per_frame = 10_000_000, memory_mb = 16 }
+
+[requires]
+"luna.scene" = "*"
+```
+
+`examples/gameplay/scripts/combat/module.toml`, `examples/hot-counter/module.toml` and `examples/hot-ui/module.toml`:
+
+```toml
+# The combat module's manifest as a TypeScript script module, read before any of its code runs.
+# It registers the Rust module's components, so its docs are the Rust module's.
+[module]
+name = "game.combat"
+version = "0.1.0"
+script = "combat.ts"
+docs = "../../docs"
+
+[requires]
+"luna.core" = "*"
+"luna.physics" = "^0.1"
+"luna.logic" = "^0.1"
+```
+
+```toml
+# The counter module's manifest, read by the host before the module's code loads. It sits in the
+# library's directory, next to `libcounter.so`.
+[module]
+name = "counter"
+version = "0.1.0"
+abi = "2.4"
+library = "counter"
+docs = "docs"
+provides.apis = { "counter.v1" = 0 }
+```
+
+```toml
+# The badge module's manifest, read by the host before the module's code loads.
+[module]
+name = "badge"
+version = "0.1.0"
+abi = "2.5"
+library = "badge"
+docs = "docs"
+# Defines a widget kind by spawning a `luna-ui::UiKindDef` entity.
+grants.registry_write = ["luna.ui"]
+```
+
+- `provides.apis` and `uses.apis` are tables from table name to minor, and `requires` a table from module name to semver range: their order meant nothing already (resolution orders modules by dependency), and one key per item drops the `{name, minor}` records and `[requires]` sections that repeated their keys (INVENTORY P3, P5).
+- The JSON form, which C passes to `luna_module_begin_manifest` (`luna-capi/src/module.rs:393-418`) and packs carry, is the same tree: `{"module": {"name": "game.turret", …, "provides": {"apis": {"game.turret.v1": 0}}}, "requires": {"luna.scene": "*"}}`.
+- `when` sub-tables select per-build values (`[module.when.web]`), as `[when]` did.
+
+### 7.3 Where manifests are found
+
+- **`module_dirs`**: every `module.toml` below them (`Project::load_module_dirs`, `luna/src/project.rs:316-347`, which today parses every `.luna` file there to find kind `module`); a manifest with `script` loads through `luna.script`, one with `library` through `App::load_hot_module`, one with neither is an error naming both keys.
+- **`[module."<name>"]`** (#396): the manifest in `path`.
+- **A hot module's sidecar**: `module.toml` in the library's directory (`app.rs:236-249`); the tests install each hot module into its own directory already (`luna-app/tests/common/mod.rs:43-56`).
+- **A mixed module**: `module.toml` beside `Cargo.toml`, which `luna_tsc::build("module.toml")` reads (compiled-scripts §6.1).
+- **Static modules** build their manifest in Rust and have no file, as today.
+
+### 7.4 Linked modules on the web
+
+A linked module (a hot module crate compiled into the binary) carries its manifest as text through `luna_module!` (`luna-abi/src/lib.rs:759-776`), and `App::add_linked_module` parses it at run time (`app.rs:266-271`); the web demo links two (`examples/demo/src/web.rs:11-12`). With no TOML parser in the web module, the crate turns its manifest into JSON when it builds: its `build.rs` calls `luna_data::build::json("module.toml")`, `luna_module!(M, manifest = "module.toml", …)` includes `OUT_DIR/module.toml.json`, and `add_linked_module` reads JSON on every target. A mixed module's `build.rs` already calls `luna_tsc::build`, which does the same. The six example hot module crates gain a two-line `build.rs`.
+
+## 8. Docs
+
+Decision 10 splits today's doc files (34 files, 718 entries: 274 components, 143 C functions, 132 API entries, 81 capabilities, 32 host functions, 28 operations, 16 channels, 12 singletons): **operations** are written, in Markdown; **reference entries** are generated from the declarations that already say what they document. `DocEntry` (`luna-app/src/docs.rs:21-68`) stays the shape `docs.search`, `docs.get` and `luna_docs_get` return; only where entries come from changes.
+
+### 8.1 Operations in Markdown
+
+`examples/gameplay/docs/damage_zone.md` (from the operation entry of `examples/gameplay/docs/combat.luna`):
+
+````markdown
++++
+id = "op.combat.damage_zone"
+summary = "Place a damage zone that hurts damageable entities standing in it each time its timer fires."
+keywords = ["damage", "zone", "hazard", "health", "trap", "伤害区域"]
+refs = [
+    "luna-example-gameplay::DamageZone",
+    "luna-example-gameplay::Inside",
+    "luna-example-gameplay::Health",
+    "luna-example-gameplay::HitEvent",
+    "luna-logic::Timer",
+    "luna-logic::Tags",
+    "scene.load",
+    "physics.step",
+]
++++
+
+Entities tagged `combat.damageable` with a `Health` lose health while they stand inside an
+area, and each hit is recorded.
+
+1. Load a scene whose root is a sensor `RigidBody` with a `DamageZone` (damage per hit) and a
+   repeating `luna-logic::Timer` (its period is the hit interval), and a child with the zone's
+   shape blob.
+2. Give each target a `Health`, a body and the `combat.damageable` tag in its `luna-logic::Tags`
+   (the symbol `luna.registry.symbol("combat.damageable")` returns in `script.eval`).
+3. Step the simulation: targets inside lose `damage` health each time the timer fires, and
+   `luna-example-gameplay::HitEvent` records each hit (read it with
+   `luna.registry.events(HitEvent, since)` in `script.eval`).
+
+## Example: a 4 x 2 x 4 zone dealing 5 damage every half second
+
+```invoke
+[
+  {"id": "scene.load", "args": {"scene": {
+    "scene": {"DamageZone": {"damage": 5},
+              "Timer": {"remaining": 0.5, "period": 0.5, "flags": ["repeat"]},
+              "RigidBody": {"shape": "&zone_shape", "motion_type": "static", "layer": 0, "sensor": true},
+              "Transform": {}},
+    "entity": [{"name": "zone_shape", "shape": {"kind": "box", "half_extents": [2, 1, 2]}}]}}},
+  {"id": "physics.step", "args": {"steps": 60}}
+]
+```
+````
+
+| Part of the file | `DocEntry` field |
+|---|---|
+| front matter between `+++` lines: `id`, `summary`, `keywords`, `refs`, `see_also`, `since`, `deprecated` (any other key is an error naming these) | the same fields; `kind` is `operation` |
+| the paragraphs before the first list | `goal` |
+| the first ordered list, one step per item (Markdown kept) | `steps` |
+| a `## Example: <title>` section's first fenced block, whose info string is its language: `invoke` (a JSON list of calls) and `eval` (TypeScript for `script.eval`) run, any other (`ts`, `rust`, `toml`, `json`) is shown | `examples` (`lang`, `title`, `code`) |
+| everything else in the body (prose after the list, other `##` sections) | `details`, Markdown as written |
+
+- **Files.** One operation per file, any `*.md` in the module's docs directory; the file name is free (`damage_zone.md`) and the id is the front matter's. A file without front matter, or a first-level heading (the summary is the title), is an error that says so.
+- **Front matter is TOML** (the amendment to decision 10): `luna_data::toml::parse` reads it with the same diagnostics as every TOML file, its positions shifted to the file's lines (`damage_zone.md:4:1: …`), and `from_item::<OperationFront>` types it. No other Markdown front matter is read; a `---` block is an error naming `+++`.
+- **Examples** keep their languages as fence info strings (decision 10): today's `[example lang=invoke title="…"]` with `code = """…"""` becomes `## Example: …` and a ` ```invoke ` fence, so the code is written as it reads, without the indentation and quoting of a text block. 13 `invoke` and 71 `eval` examples run under `check_docs` as today.
+- **The reader** is `pulldown-cmark` (§15) with `Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS`, which yields the `+++` block as one metadata event before the body; the parser walks the events once. Natively only: the web module parses no Markdown (§8.4).
+- **What the move costs.** GitHub renders YAML front matter as a table and shows `+++` TOML front matter as text at the top of the page; agents and editors read it as TOML. That is the amendment's trade: one syntax for every hand-written data block in luna (§19).
+
+### 8.2 Reference entries from declarations
+
+| Kind (entries today) | Declaration | Summary and details | Fields, params, errors |
+|---|---|---|---|
+| `component` (274), `channel` (16) | `component!` (`luna-ecs/src/component.rs:319-358`), a script's `component()` / `channel()` | the struct's `///` (a script's JSDoc) | each field's `///` and its descriptor: type, count, unit or hint |
+| `api` (132) | `api!` in Rust, `api()` in TypeScript (§9) | the entry's `///` (JSDoc) | `params` from the input record, `returns` from the output record, `errors` from `status` |
+| `capability` (81) | `CapabilityDesc` (`luna-app/src/capability.rs:43-68`) | `summary`, `description` | `examples`, `docs` as `see_also`, `since`, `deprecated` |
+| `host_function` (32) | `abi.json`'s `doc` (all 32 have one) | `doc` | `params`, `result` |
+| `c_function` (143) | the function's `///` in `luna-capi` (cbindgen already copies it into `luna.h`) | `doc`, which the header test writes into `abi.json` on request | `params`, `result` |
+| `singleton` (12) | the singleton's components | generated: "Singleton of `<module>` holding …" | its components' entries as `see_also` |
+
+- **One rule for doc text** in every declaration: the first paragraph is the summary (at most 160 characters, as today's `check_docs` checks), the rest is `details`; a heading `Example: <title>` followed by a fenced block is an example, its info string its language as in §8.1. Decision 10 says "the first line"; a `///` summary often runs over two lines (`Inside`'s does), so the rule is rustdoc's, the first paragraph (§17). Rustdoc links (``[`Inside`]``) become code spans.
+- **`component!` captures docs.** Its struct and field attributes are matched as token trees (`$(#[$($a:tt)*])*`), a helper picks the `doc = "…"` attributes out and the one hint it takes today, and the descriptor gains `ComponentDesc.doc` and `FieldDesc.doc` (`luna-ecs/src/component.rs:37-45`, `:198-207`). The docs are not layout: `same_layout` and Registry snapshots ignore them, `ecs.component.list` leaves them out, contract files and descriptor JSON carry them.
+- **Fields are no longer written twice.** A doc entry's `fields` came from the doc file and `check_docs` compared their units with the descriptor's (`luna-app/src/testing/docs.rs:163-180`); generated from the descriptor, they cannot differ, and the check goes.
+- **Singletons** have no declaration of their own; the 12 written entries' prose moves by hand to the components and capabilities it describes.
+- `blob` and `symbols` entries (kinds in `luna_abi::docs::KINDS`, `luna-abi/src/lib.rs:81-92`) have none today; a blob has no declaration that carries text (§19).
+
+### 8.3 The docs store
+
+| Module | Reference entries | Operations |
+|---|---|---|
+| enabled | generated at enable from what its load registered (`owned` components and channels, its capabilities, the tables it provides) and its descriptors' docs | its `docs/*.md`: embedded for a static module, read from its docs directory for a hot or script one (`app.rs:545-554`) |
+| loaded, not enabled | the entries it had, kept with `enabled: false` | kept |
+| not loaded | from its contract file, which carries its doc entries (§10.1) | from its contract file |
+| in the browser | generated from live declarations, as natively | from the pack: `docs/<module>.json`, the module's operations as `DocEntry` JSON, written by the cook when the package has `docs = true` |
+
+Search hits and `docs.get` carry `enabled`, so an agent sees a component of a module it could enable instead of nothing (today a disabled module's docs leave the store, `app.rs:650-659`).
+
+### 8.4 Docs in the web module
+
+Static modules embed their operation files with `luna_app::doc_files!("docs/damage_zone.md", …)`, which expands to the `(path, include_str!(…))` pairs natively and to nothing on `wasm32`; the browser takes operations from the pack and reference entries from declarations, so the web module holds no Markdown, no TOML and no parser for either (decision 2), and no operation text it would not use.
+
+### 8.5 `check_docs`
+
+`testing::check_docs(make_app, module)` (`luna-app/src/testing/docs.rs:71-212`) checks: every operation file parses (§8.1) with a goal and steps; every component, channel, API entry, capability and C function the module declares has a summary (the declaration's first paragraph), at most 160 characters; `see_also` and `refs` name loaded entries; `errors` use status names; examples run. The embedded files of a static module are exactly the `*.md` files of its docs directory. `LUNA_DOCS_DRAFT` and `tools/docs_draft.py` go: nothing is drafted from a descriptor that the descriptor's own docs would not say.
+
+### 8.6 Example: a component's docs
+
+`examples/gameplay/src/lib.rs:42-48`, with docs on its fields (the sentence about `missed` moves from the struct's summary to the field):
+
+```rust
+component! {
+    /// The damageable entities inside a zone, the first `count` of `entities`.
+    #[derive(Default)]
+    pub struct Inside {
+        /// How many of `entities` are inside.
+        pub count: u32,
+        /// Entities that entered while the list was full and are not tracked.
+        pub missed: u32,
+        pub entities: [Option<Entity>; INSIDE_MAX],
+    }
+    flags: OUTPUT | ROLLBACK
+}
+```
+
+`docs.get { id: "luna-example-gameplay::Inside" }` returns the entry it returns today, with the summary, the details and the fields' summaries from these comments and the fields' types from the descriptor.
+
+## 9. API tables declared in code
+
+Decision 11: a table's description (its functions, their threads, statuses and records, with sizes and offsets) is said by the code that provides it; the description is generated JSON, and the lock is a snapshot of it. Today 34 tables and 132 functions are written twice: in `api/<table>.luna` with offsets by hand, and in the provider's Rust or TypeScript (`api_facade!`, `luna-app/src/api.rs:436-460`; `provide_api` over an `include_str!` of the `api/` file, in 32 static modules' tables and the hot counter's).
+
+### 9.1 Rust: `luna_app::api!`
+
+```rust
+luna_app::api! {
+    /// Ray and shape queries against the simulation, callable from any chunk.
+    pub mod query = "luna.physics.query.v1", minor 0 {
+        /// The first body hit by the ray from `origin` along `direction` within
+        /// `max_distance`: its entity (none when nothing was hit), `distance`, `fraction`
+        /// of `max_distance`, the hit `point`, the surface `normal` and the `sub_shape` id.
+        ///
+        /// `INVALID` for a zero or non-finite direction or a negative `max_distance`;
+        /// `FAILED` while `luna.physics` holds no simulation.
+        0 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, FAILED)]
+            fn raycast(RayQuery) -> QueryHit;
+        /// Sweeps a shape from `position` … (as today's description says).
+        1 => #[since(0)] #[thread(chunk)] #[status(OK, INVALID, NOT_FOUND, FAILED)]
+            fn shape_cast(ShapeQuery) -> QueryHit;
+    }
+}
+
+// In the module's load:
+ctx.provide(query::table(), serve_query)?;
+```
+
+- The macro generates what `api_facade!` generates (one function per entry calling `Api::call`, `NAME`), plus `table() -> ApiDesc`: name, minor, and per entry its id, name, `since`, `thread`, `status`, `deprecated` (from `#[deprecated(note = "…")]`), `doc`, and the input and output records from their types' descriptors, so sizes and offsets are the compiler's (`ApiDesc`, `luna-app/src/api.rs:105-178`).
+- Records are `component!` types (they are today: `RayQuery`, `QueryHit`); a record used only by a table is still declared with `component!` and never registered.
+- `ModuleContext::provide(ApiDesc, imp)` replaces `provide_api(text, imp)` for Rust callers; `ApiDesc::parse` reads JSON only.
+
+### 9.2 Hot modules and C
+
+- **Hot modules in Rust** use `luna_abi::api!`, the same syntax over `layout!` records (compiled-scripts T5's `#[repr(C)]` structs with descriptors), and pass the generated JSON to the host's `provide_api` (`counter.v1`, today `host.provide_api(include_str!("../api/counter.v1.luna"), …)` at `examples/hot-counter/src/lib.rs:466`).
+- **C modules** pass the description as JSON to `luna_provide_api`, as they may today (`ApiDesc::parse` takes JSON already, `luna-app/src/api.rs:116-119`); they have no declarations to generate it from.
+
+### 9.3 TypeScript: `api()` and `record()`
+
+```ts
+/** The turret's last target, shots fired and seconds until it fires again. */
+export const TurretRef = record("game.turret.v1::TurretRef", { turret: entity });
+export const TurretState = record("game.turret.v1::TurretState", {
+  target: entity, shots: u32, cooldown: f32,
+});
+export const Reload = record("game.turret.v1::Reload", { turret: entity, cooldown: f32 });
+export const Shots = record("game.turret.v1::Shots", { shots: u32 });
+
+/** Reads and reloads turrets. */
+export const TurretV1 = api("game.turret.v1", { minor: 0 }, {
+  /**
+   * The turret's last target (0 for none), the shots it fired and the seconds until it fires
+   * again; `NOT_FOUND` if the entity is not a turret.
+   */
+  state: { since: 0, thread: "chunk", status: ["OK", "NOT_FOUND"], input: TurretRef, output: TurretState },
+  /**
+   * Sets the seconds until the turret fires again, when the call returns, and returns the shots
+   * it fired; `NOT_FOUND` if the entity is not a turret.
+   */
+  reload: { since: 0, thread: "exclusive", status: ["OK", "NOT_FOUND"], input: Reload, output: Shots },
+});
+
+export function load(): void {
+  api.provide(TurretV1, {
+    state(cx, { turret: e }) { /* … */ },
+    reload(cx, { turret: e, cooldown }) { /* … */ },
+  });
+}
+```
+
+- `record(name, fields)` lays fields out as `component()` does (C layout over the field kinds); `api(name, { minor }, entries)` describes a table in entry order (ids 0, 1, …), and `api.provide(table, impl)` replaces `api.provide("<name>", impl)` reading `api/<name>.luna` (`luna-script/src/raw.rs:398-421`). The runtime (`luna.js`) builds the description from the call; JSDoc becomes `doc` through the transform, as `component()`'s does (§8.2).
+- Order is in the call (entries as an object literal keep insertion order in JavaScript, which the runtime reads; the description lists them as an array with their ids), so no key order of the data model is relied on (§2.2).
+- `luna-tsc` reads the same calls from the source to type `api.provide` and to write compiled descriptions (compiled-scripts §2.2, which read `api/<table>.luna`).
+
+### 9.4 The generated description and its lock
+
+```json
+{
+  "api": { "name": "game.turret.v1", "minor": 0 },
+  "functions": [
+    {
+      "id": 0, "name": "state", "since": 0, "thread": "chunk", "status": ["OK", "NOT_FOUND"],
+      "doc": "The turret's last target (0 for none), …",
+      "input": { "name": "game.turret.v1::TurretRef", "size": 8, "align": 8,
+                 "fields": [{ "name": "turret", "offset": 0, "kind": "entity", "count": 1 }] },
+      "output": { "name": "game.turret.v1::TurretState", "size": 16, "align": 8, "fields": [ … ] }
+    }
+  ]
+}
+```
+
+- The description is what `provide` receives and what contract files (§10.1), `luna-tsc` and the TypeScript bindings read; nobody writes it by hand.
+- **The lock** `api/<table>.lock.json` beside the provider (a crate's or a module's directory) is the description at the last release. `luna_app::testing::check_api_locks(make_app, module, dir)` compares every table the module provides with its lock by the append-only rules of today's check (`luna-abi/tests/abi_append_only.rs:54-100`: entries only added, existing entries unchanged, minor raised with additions), and with `LUNA_UPDATE_LOCKS=1` writes the locks instead. Today 27 of the 34 locks are byte copies of their descriptions, kept by hand.
+- `abi.lock.json` stays as it is: `abi.json` is hand-written (its host functions are declared there and `host.rs` is generated from it, `luna-abi/tests/generated.rs`), so its lock is a copy made at release, which decision 11's "(as abi.lock.json)" describes for API locks only by analogy (§17).
+
+## 10. Generated files are JSON
+
+Every file a tool writes and only tools read is the data model as JSON (decision 11), read with serde_json on every target and never edited by hand:
+
+### 10.1 Contract files
+
+`.luna-cache/contracts/<module>.json` (today `<module>.luna`, `luna-scene/src/contract.rs:1-5`, written when a module loads, `contract.rs:403`): the module's components with their descriptors, its blobs and which have a codec, the data kinds whose component it owns, and the importers among the tables it provides (`contract`, `contract.rs:116-195`).
+
+```json
+{
+  "contract": "game.combat",
+  "components": [
+    { "name": "luna-example-gameplay::Health", "size": 8, "align": 4, "flags": ["rollback"],
+      "fields": [{ "name": "current", "kind": "f32", "count": 1, "offset": 0, "default": 0 },
+                 { "name": "max", "kind": "f32", "count": 1, "offset": 4, "default": 0 }],
+      "doc": "Health of a damageable entity; never below zero." }
+  ],
+  "blobs": [],
+  "codecs": [],
+  "kinds": [],
+  "importers": []
+}
+```
+
+- Field defaults are values of the model (`"default": 1`), written by the field writer of the scene files (§4.4), which is why contract files move with the entity files in F2: today they read and write defaults with the scene text's field functions (`contract.rs:14`, `:183-240`).
+- The index blob `CONTRACTS_BLOB` on `luna.assets`' singleton keeps its one-line-per-item form (it is not a file).
+- #396 T6 adds what `luna-tsc` and `luna.script` read from contracts; F9 adds the module's doc entries (§8.3). Whichever of F2 and T6 lands later carries the other's change.
+
+### 10.2 The index
+
+`.luna-cache/index.json` (today `.luna-cache/index.luna`, `luna-scene/src/index.rs:11`): `{"files": {"prefabs/crate.scene.toml": {"id": "q5p7tre7gk", "kind": "scene", "size": 857, "mtime": 1763110000000000000, "hash": "<32 hex digits>"}, …}}`, the fields of today's `[file]` sections (`index.rs:15-24`, `:88-112`), keyed by path. The index is not the model's input to any hash, so its key order does not matter either. The scan reads it, compares sizes and times, and hashes only changed files (§3.1).
+
+### 10.3 Build reports, hot updates and locks
+
+- `.luna-cache/modules/<module>/report.json`, the build report of a compiled module (compiled-scripts §2.4's `report.luna`).
+- The signed differential update (compiled-scripts §10), JSON whose signature covers the model's hash form without the `signature` key (§2.5).
+- `api/<table>.lock.json` (§9.4).
+
+Whichever of the #396 slices that write these (T2, T9) and F11 lands later converts the other's.
+
+### 10.4 Packs
+
+A pack's text entries (today canonical `.luna`, `luna-scene/src/cook.rs:170-173`, `:270-323`) are the model as compact JSON with sorted keys (§2.5):
+
+| Entry | From | Read by |
+|---|---|---|
+| `luna.json` | `luna.toml`'s `[project]` and `[singleton."…"]` tables, `when` kept, and the package's `[singleton."…"]` tables (today `project.luna`, `cook.rs:274-292`) | `Project::from_pack` (`luna/src/project.rs:184-193`) |
+| `<dir>/module.json` | each `module.toml` below `module_dirs` | the browser's module loader |
+| `docs/<module>.json` | the operations of every module the project enables, as `DocEntry` JSON, with `docs = true` | the docs store (§8.3) |
+| `.ts`, `.js` sources | as written | `luna.script` |
+
+Scenes, prefabs and data assets stay binary scenes in packs (design §4.7); import descriptions and presets are cooking inputs and are not shipped. A pack holds no TOML, so the web module needs no TOML parser (decision 2).
+
+## 11. Agents and the wire
+
+Agents send and receive the data model as JSON objects (decision 2). What changes in the capabilities:
+
+| Capability | Today | New |
+|---|---|---|
+| `scene.load` | `scene`: `.luna` text, or a binary scene as bytes, or a project path (`luna-scene/src/api.rs:184-213`) | `scene`: an entity file as a JSON object (§4.1), or bytes; `path`: a scene file of the project. Text is not taken (§19) |
+| `asset.get` | `{text, kind, references, referenced_by}` with canonical text | `{path, id, kind, data, text, references, referenced_by}`: `data` the model, `text` the file as written (comments included) |
+| `asset.save` | `{path, text}`: `.luna` text, written canonical | `{path, data}` or `{path, text}`: `data` is written as an edit of the existing file (§3.4) or as new canonical text; `text` (TOML) is checked and written as given |
+| `asset.check` | `{path?, text?, fix?}` | `{path?, data?, text?, fix?}` |
+| `scene.save`, `asset.create` | `.luna` files | `.toml` files, through edits (§3.4) |
+| `module.list` | each manifest's contract lists | `owned` (what the module registered) |
+| `docs.search`, `docs.get` | entries of enabled modules | the same entries, from §8, with `enabled` |
+
+- **Errors** list every diagnostic: `INVALID` with `materials/red.material.toml:4:14: …` for files and text, `/entity/3/RigidBody/shape: …` for data (§13).
+- **The description** of `scene.load` (1,801 characters of `.luna` syntax) gives way to its input schema (§12.3) and a few lines on references and composition, which point at `docs.get` for components.
+- **Doc examples** send objects: the `invoke` example of §8.1 is plain JSON, where today's sends `.luna` text escaped inside a JSON string inside a TOML-like text block (INVENTORY P1).
+
+## 12. Schemas and editors
+
+### 12.1 One schema per kind
+
+`luna_scene::schemas(registry) -> Vec<(kind, serde_json::Value)>` writes `.luna-cache/schemas/<kind>.schema.json` for every kind of §3.1 that is TOML, with the contract files (`contract.rs:403`), so they follow the modules the project loads; `luna-asset schemas` writes them for a project without running it.
+
+- **Entity kinds** (`scene`, each data kind) and **import descriptions** are generated from the component descriptors the Registry and the contract files know: an object per component with its fields (`type` from the field kind, arrays of the exact length, `enum` for `values(…)` and `flags(…)` names), each component under its short name when unique and its full name, field docs and units as `description` ("Mass of a dynamic body. Unit: kg."), the structural keys of §4.2, references as strings with a `pattern`.
+- **Schema kinds** (`project`, `package`, `module`, `preset`'s header) come from their Rust types through `schemars` (§15), with a post-pass to the common keywords.
+- **Keywords** are those drafts 4 to 2020-12 share (`type`, `properties`, `additionalProperties`, `required`, `items`, `minItems`, `maxItems`, `enum`, `pattern`, `description`, `anyOf`, `$ref` into `definitions`), so Taplo (draft 4), Tombi and VS Code's JSON support read them (decision 12, FORMATS §3.1). `const` is written as a one-value `enum`; no `$schema` keyword.
+
+### 12.2 Editor association
+
+The project root's `.taplo.toml`, written by `luna-asset schemas` when missing and committed with the project:
+
+```toml
+# Schemas for luna's files, generated by `luna-asset schemas` from the project's modules.
+[[rule]]
+include = ["**/*.scene.toml"]
+[rule.schema]
+path = ".luna-cache/schemas/scene.schema.json"
+
+[[rule]]
+include = ["**/*.material.toml"]
+[rule.schema]
+path = ".luna-cache/schemas/material.schema.json"
+
+[[rule]]
+include = ["luna.toml"]
+[rule.schema]
+path = ".luna-cache/schemas/project.schema.json"
+```
+
+One rule per kind; files carry no `#:schema` line (decision 12). Tombi reads its own `tombi.toml` and Taplo's file is not one of its inputs (§19).
+
+### 12.3 MCP input schemas
+
+`scene.load`, `asset.save` and `asset.check` declare the **structural** schema of an entity file as the input schema of `scene`/`data`: the kind table and `entity` array, `name` and the composition keys, references as patterned strings, and components as objects of any fields. Decision 12 names "the kind's schema"; the full one is per project and changes as modules load, while a capability's input schema is fixed when it registers (`CapabilityDesc.input_schema`, registered by `luna.scene` before most modules load) and comes back whole from every `luna_describe` and with every rejected call (`docs/design/mcp.md` "`luna_invoke`"), so the component part stays with `docs.get` and the editor schema (§17).
+
+## 13. Diagnostics
+
+Every reader reports every error it finds as `path:line:col: message` (1-based, columns in characters) or `pointer: message` for JSON data, with a message that says what to write.
+
+### 13.1 TOML's traps
+
+| Written | Message |
+|---|---|
+| `Transform = { scale = [2, 2, 2] }` then `Transform.translation = [0, 1, 0]` | `Transform is an inline table at 4:1; add translation inside its braces, or write every field as Transform.<field> lines` |
+| `mass = -0` in a float field | `-0 is the integer 0; write -0.0 for negative zero` |
+| `material = none`, `"null"`, JSON `null` | `there is no none; write "" for no entity, or leave the key out for the default` |
+| `mesh = @cube.lvgm#14xjzccnr6` | `a reference is a string: write "@cube.lvgm#14xjzccnr6"` |
+| `[singleton.luna.script]` | `module names hold dots; quote them: [singleton."luna.script"]` |
+| `luna-scene::Transform = {}` | `a full component name is quoted: "luna-scene::Transform" = {}` |
+| `[entity]` | `entities are an array of tables: write [[entity]]` |
+| `mass = "20kg"`, `max_size = "1024px"` | `RigidBody.mass is a number in kg: write mass = 20` |
+| `base_color = "#d93326"` | `Material.base_color is a linear colour [r, g, b, a]: #d93326 is [0.69387174, 0.033104766, 0.019382361, 1]` |
+| `motion_type = static` | `a name is a string: write "static"` (TOML's own error, reworded) |
+| a duplicate key or `[[entity]]` name | both positions |
+| a TOML date or time | `luna takes no dates; write the value as a string or a number in the field's unit` |
+
+### 13.2 Descriptor errors
+
+Unchanged in substance from today's reader (design §2.7, A1): an unknown component, field, enum or flag name with the nearest names; a wrong type or array length; a reference that resolves to nothing; an ambiguous short name with every candidate; a part path that names no part. Each now carries its own position (today list elements get their line's, INVENTORY P8).
+
+## 14. Speed and size gates
+
+Decision 12 sets the gates again from the new reader, on the machine the tests run on (Intel Core i5-14490F); FORMATS §5.1 measured the crates there. Release builds; `#[ignore]` timing tests as today.
+
+| Gate | Today | New | Test |
+|---|---|---|---|
+| TOML parse of the demo scene (`luna_data::toml::parse`, positions) | 100 µs (`luna-format/tests/speed.rs:40`) | 300 µs (measured 193 µs with `DeTable`, FORMATS §5.1) | `crates/luna-data/tests/speed.rs` |
+| TOML parse of 10,002 entities | 10 ms | 30 ms (measured 20.6 ms) | the same |
+| JSON parse of 10,002 entities into the model | — | 10 ms (serde_json measured 6.8 ms) | the same |
+| Demo scene text to binary scene | 400 µs (`examples/demo/tests/scene_text.rs:85`, measured 257 µs) | 500 µs | the same test, over `demo.scene.toml` |
+| Registry save of the demo scene as an edit (§3.4) | — | set by F2 from its measurement | `examples/demo/tests/scene_text.rs` |
+| First docs search with every module's docs | 10 ms (`examples/demo/tests/docs_cost.rs:46`, about 5 ms) | 10 ms, with Markdown parsing and generated entries | the same |
+| The web module's dependency graph | — | no `toml`, `toml_edit`, `toml_parser` or `pulldown-cmark` for `wasm32-unknown-unknown` | `luna-data/tests/web_graph.rs` (F1), over `cargo metadata` |
+
+The load of a scene from a pack (binary) and the browser's JSON (`luna.json`, manifests, docs) have no new gate: packs keep binary scenes, and the JSON entries are a few kilobytes.
+
+## 15. Dependencies
+
+| Crate | Version | Where | Status in this repository |
+|---|---|---|---|
+| `toml` | 1.1.4, `default-features = false`, features `std`, `parse`, `serde` (its `de` module, with `DeTable`, needs `serde`) | `luna-data`, native only | in the local cargo cache, not in `Cargo.lock`; its own dependencies `toml_parser` 1.1.5, `toml_datetime` 1.1.2, `serde_spanned` 1.1.2, `toml_writer` 1.2.0 and `winnow` 1.0.5 are in `Cargo.lock` already |
+| `toml_edit` | 0.25.18, features `parse`, `display` | `luna-data`, native only | in `Cargo.lock` (through `proc-macro-crate`) |
+| `pulldown-cmark` | 0.13, `default-features = false` | `luna-app`, native only | not in the cache: F6 fetches it once, which an offline build cannot (§19) |
+| `schemars` | 1.2.3 | `luna-scene`, native only | in `Cargo.lock` (through `rmcp`) |
+| `serde_json` | as today | everywhere | already linked by every target |
+
+No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves the workspace in F13.
+
+## 16. What changes per crate
+
+| Crate | Changes | Slices |
+|---|---|---|
+| `luna-data` (new) | the model, TOML reader and writer, edits, JSON, `when`, hash, references, `AssetId`, diagnostics, `build::json` | F1 |
+| `luna-format` | deleted | F13 |
+| `luna-scene` | `text.rs` over the model (§4.6); `database.rs` saves as edits; `index.rs` scans by names, `index.json`; `assets.rs` kinds, checks, capabilities (§11); `contract.rs` JSON; `import.rs` descriptions, presets, settings, `Asset.key`; `cook.rs` packages and JSON pack entries; `scene.rs` codec v3; `api.rs` `scene.load`; schemas | F2, F3, F4, F9, F12 |
+| `luna-physics-module` | codec v3 over JSON; `query` and codec tables through `api!`; manifest builder without contract lists and labels | F2, F5, F10 |
+| `luna-app` | `ModuleManifest` fields (§7.1), `module.toml` sidecars, `add_linked_module` reads JSON; `docs.rs` operations from Markdown, generated entries, store of §8.3; `testing/docs.rs`; `api!`, `provide(ApiDesc)`, `check_api_locks`; `testing::check_module` without contract and label checks | F5, F6, F7, F8, F9, F10 |
+| `luna-ecs` | `component!` captures docs; `ComponentDesc.doc`, `FieldDesc.doc`; its doc file becomes generated entries | F7 |
+| `luna-abi` | `luna_module!` includes the JSON manifest and `doc_files!`-style docs; `luna_abi::api!` over `layout!`; `docs/host.luna` and `docs/capi.luna` replaced by entries from `abi.json`; `docs.schema.json` describes the JSON entries only | F5, F8, F10 |
+| `luna-capi` | the manifest JSON's new shape (`requires` and `provides.apis` as maps); the header test writes C functions' `///` into `abi.json` on request | F5, F8 |
+| `luna` | `Project` over `luna.toml` and `luna.json`; `module_dirs` finds `module.toml`; `luna-asset schemas` | F4, F5, F12 |
+| `luna-script` | manifests with `script`; `api()`, `record()`, `api.provide(table, impl)` in `luna.js` and the transform; JSDoc docs; declarations from JSON contracts | F5, F9, F11 |
+| `luna-tsc` (#396) | reads `module.toml` and `api()` declarations; writes `report.json` and the JSON description | F5, F11 |
+| `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and declaration docs; API tables through `api!` | F5, F6–F8, F10 |
+| `luna-mcp`, `luna-docs-http` | nothing beyond the capabilities they serve (§11) | — |
+| examples | every `.luna` file converted by its slice; six hot module crates gain a `build.rs` (§7.4) | F2–F11 |
+| tools | `tools/docs_draft.py` deleted | F8 |
+
+## 17. Precisions and departures from #409
+
+The decisions stand; these say where the code needed more than a decision said, or where a decision could not hold as written.
+
+1. **Decision 13's order meets #396 in two places it did not name.** (a) Contract files read and write field defaults with the scene text's field functions (`luna-scene/src/contract.rs:14`, `:183-240`), so slice 1 cannot change entity values without changing contract files, which T6 also changes: F2 moves contract files to JSON (decision 13 put "contracts JSON" in slice 4), and of F2 and T6 the later carries the other's change. (b) Reference entries from TypeScript JSDoc go through the transform (`luna-script/src/transform.rs`, which T1 changes) and docs of modules that are not loaded go through contract files (T6), so the docs part that touches them is F9, after T6; F6–F8 run beside #396 as decision 13 says.
+2. **Decision 9's fixed `module.toml` loses the stem that paired a manifest with its code** (`luna/src/project.rs:350-380`, `luna-app/src/app.rs:236-238`), so the manifest gains `script = "<entry>.ts"` and `library = "<stem>"`, and a directory holds one module (§7.1, §7.3). The repository's 13 manifests are already one per directory.
+3. **Decision 2 (no TOML parser in the browser) and linked hot modules**, whose manifests are parsed at run time in the web build (`luna-app/src/app.rs:266-271`, `examples/demo/src/web.rs:11-12`): each such crate turns its `module.toml` into JSON in `build.rs` (§7.4). Static modules' operation docs reach the browser through the pack, not the binary (§8.4).
+4. **Decision 11's "(as `abi.lock.json`)"**: no test writes `abi.lock.json`; it is a copy made by hand at release (`luna-abi/tests/abi_append_only.rs:104`). API locks are written by `check_api_locks` with `LUNA_UPDATE_LOCKS=1` (§9.4); `abi.lock.json` stays as it is.
+5. **Decision 11's open manifest question, answered per reader** (§7.1): `contract.components`, `channels`, `blobs`, `provides.labels` and `build` leave the file; `provides.apis`, `uses.apis`, `abi`, `determinism`, `grants`, `limits`, `docs` stay; `contract.gpu` stays as `open_to_gpu`.
+6. **Decision 12's MCP input schemas** are the structural schema, not the kind's full one, since a capability's input schema is fixed at registration, before the modules whose components it would list, and is returned whole by every `luna_describe` and rejected call (§12.3).
+7. **Decision 6**: (a) the three `#hex` colours become linear arrays with long digits (`#d93326` is `[0.69387174, 0.033104766, 0.019382361, 1]`), the cost of one spelling; (b) bytes without a codec are `{ base64 = "…" }`, since a bare string is a text blob (§4.4); (c) floats from JSON carry no text, because MCP arguments arrive as `serde_json::Value`; an `f32` field takes the `f64` rounded, which can differ from rounding the text only for a text within an `f64` rounding error of an `f32` rounding boundary.
+8. **Decision 3**: a key is a component when the segment after its last `::` starts with an upper-case letter (`"luna-scene::Transform"`), since full names start with a crate name in lower case.
+9. **Decision 5**: `without` is also allowed on a variant's kind table (a variant that drops a root component), which today's `-key` lines allow on a variant's root.
+10. **Decision 4**: asset paths may not hold `#` or `:` (they delimit the reference), and entity names any string without `/`, `:` or `#` (no longer words), so imported parts with spaces can be extracted. Sigils are also read in `preset`, a project's `main_scene` and a package's `include`.
+11. **Decision 7**: `when` is allowed in every table of the five kinds it names, and in operation front matter it is not.
+12. **Decision 9**: a package's name is its file name's stem; `[package]` holds no `name`.
+13. **The codec tables** become `luna.scene.codec.v3` and `luna.physics.codec.v3`: they exchange JSON instead of value text (§4.4).
+14. **Decision 8**: `asset.save { text }` writes the text as given, after checking it; only `data` goes through the canonical writer or an edit.
+15. **Decision 10**: a reference entry's summary is its doc's first paragraph (rustdoc's rule), not its first line; the goal of an operation is the paragraphs before the steps, not only the first.
+
+## 18. What this design does not do
+
+- No formatter: files need not be canonical, and no tool rewrites a file for layout.
+- No TOML, YAML, JSON5 or Markdown parser in the web module; no YAML anywhere.
+- No `#:schema` lines in files, and no Tombi configuration (§19).
+- No change to the binary scene format, the pack container, asset ids, path hints, import caches, composition at load or the descriptor types (ADR 0025's parts that stand).
+- No committed converter: each slice converts its files once with a throwaway program over `luna-format`.
+- No reference entries for blobs or symbol namespaces (§19).
+
+## 19. Open questions
+
+1. **Agents' first-try validity of TOML** is the weakest evidence of the three formats (FORMATS §2, decision 1's risk). The diagnostics of §13.1 are the answer; how often agents hit them is measured once F2 lands, by the `asset.check` errors of agent sessions.
+2. **`scene.load` takes no TOML text.** Decision 2 makes the wire JSON; an agent that wrote a `.scene.toml` loads it by `path`. Taking `text` as `asset.save` does would be one line; it is left out until an agent needs it.
+3. **Tombi** reads `tombi.toml`, not `.taplo.toml`; writing both is cheap, but which editors luna's users run is unknown.
+4. **Blobs have no docs.** `register_blob(name)` carries no text and no blob has an entry today; a doc argument there would make `blob` entries generated like the rest.
+5. **`pulldown-cmark` is not in the local cargo cache**, and builds on this machine run offline: F6 needs it fetched once (or vendored) before it can build.
+6. **JSON number text on the wire** (§17 item 7c): serde_json's `arbitrary_precision` would keep it, but it changes `serde_json::Number` for every crate in the graph (`rmcp` included); left out.
+7. **`luna-tsc` reads the manifest** (`luna_tsc::build("<stem>.luna")` in T2 and T5): if those land before F5, F5 converts their reading; if F5's names reach them first, they read `module.toml` from the start.
+8. **The front matter amendment's cost**: GitHub shows a `+++` block as text above a rendered operation, where it renders YAML front matter as a table. Accepted by the human; noted for readers of the docs on GitHub.
+
+## 20. Slices
+
+In decision 13's order. Each converts the repository's files of its kinds once, with a throwaway converter over `luna-format` that keeps comments and is not committed; each says which files it converts. F6–F8 do not wait for #396; F4, F5, F9, F10 and F11 start after #396 T6.
+
+| Slice | What | Converts | Depends on |
+|---|---|---|---|
+| [F1](luna-files-slices/F1.md) | `luna-data`: the model, TOML reader with positions, JSON, edits, canonical writer, hash, `when`, references, `AssetId`, diagnostics | nothing | — |
+| [F2](luna-files-slices/F2.md) | Entity files: scenes, prefabs, data assets; the scan and `index.json`; saves as edits; contract files as JSON; `scene.load` and `asset.*` take the model; codec v3 | 7 scenes and prefabs, 3 materials, scene texts in tests and docs | F1 |
+| [F3](luna-files-slices/F3.md) | Import descriptions and presets: settings with `when`, entries, `Asset.key` from the model | 10 import descriptions, 1 preset | F2 |
+| [F4](luna-files-slices/F4.md) | The project and packages: `luna.toml`, `*.package.toml`, `[module."…"]`, JSON pack entries | 2 projects, 2 packages | F3, #396 T6 |
+| [F5](luna-files-slices/F5.md) | Module manifests: `module.toml`, the fields of §7.1, `build.rs` JSON for linked modules, the C manifest JSON | 13 manifests and manifest texts in tests | F4 |
+| [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter | 28 operations | F1 |
+| [F7](luna-files-slices/F7.md) | Component and channel entries from `///` | 290 entries into `///` comments | F6 |
+| [F8](luna-files-slices/F8.md) | Capability, API, singleton, host and C function entries from their declarations | 400 entries; every remaining `docs/*.luna` deleted | F7 |
+| [F9](luna-files-slices/F9.md) | JSDoc on script declarations; docs of modules not enabled or not loaded | script modules' entries into JSDoc | F8, F2, #396 T6 |
+| [F10](luna-files-slices/F10.md) | API tables declared in Rust; JSON locks; `check_api_locks` | Rust and hot module tables (`api/*.luna` of crates and hot examples) | F8, F5, #396 T5, T6 |
+| [F11](luna-files-slices/F11.md) | API tables declared in TypeScript; `report.json` and the update file | script modules' `api/*.luna`; #396's reports and updates | F10, #396 T6 |
+| [F12](luna-files-slices/F12.md) | Schemas per kind, `.taplo.toml`, MCP input schemas, `luna-asset schemas` | — | F5 |
+| [F13](luna-files-slices/F13.md) | `luna-format` deleted; every `.luna` mention gone; glossary and guides swept | 216 mentions in 34 Markdown files, 329 header lines in 46 sources | F1–F12 |

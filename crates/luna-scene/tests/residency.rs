@@ -617,6 +617,56 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
 }
 
 #[test]
+fn a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names() {
+    let files = [
+        ("t.txt", "t"),
+        ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "red.luna",
+            "[paint id=e4k62kd2pa]\nPaint.texture = @t.txt#w84e430t70\n",
+        ),
+        (
+            "level.luna",
+            "[scene id=q5p7tre7gk]\nPointer.at = @red.luna#e4k62kd2pa\n",
+        ),
+        (
+            "crate.luna",
+            "[scene id=6x7v05xdyj]\n\n[entity lid]\nPointer.at = @red.luna#e4k62kd2pa\n",
+        ),
+    ];
+    let root = project("spawned-through", &files);
+    let mut app = app(&root);
+    let red = load(&mut app, "red.luna");
+    let prefab = load(&mut app, "crate.luna");
+    let t = luna_scene::find_path(&app.registry, "t.txt").unwrap();
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::UNLOADED);
+    assert_eq!(
+        state(&app, red),
+        Asset::READY,
+        "an entity file stays loaded"
+    );
+
+    let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
+    let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
+    assert_eq!(
+        state(&app, t),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
+
+    app.registry.despawn(level);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::UNLOADED);
+    luna_scene::instantiate(&mut app.registry, prefab, None).unwrap();
+    assert_eq!(
+        state(&app, t),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
+}
+
+#[test]
 fn a_field_pointed_at_a_stub_reloads_it_at_the_next_sweep() {
     let root = project("pointed", &[("a.txt", "hello")]);
     let mut app = app(&root);
@@ -635,6 +685,136 @@ fn a_field_pointed_at_a_stub_reloads_it_at_the_next_sweep() {
     assert_eq!(text(&app, a).as_deref(), Some("hello"));
     assert!(in_use(&app, a));
     assert_eq!(stats(&mut app)["reloads"], 1);
+}
+
+/// Six MiB of text with no one-word line: the payload is the text alone.
+fn six_mib() -> String {
+    "z ".repeat(3 << 20)
+}
+
+const FIVE: [&str; 5] = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+
+#[test]
+fn stubs_pointed_at_in_one_frame_reload_within_reload_mb_a_frame() {
+    let big = six_mib();
+    let root = project("bounded", &FIVE.map(|p| (p, big.as_str())));
+    let mut app = app(&root);
+    let mut assets = FIVE.map(|p| load(&mut app, p));
+    after(&mut app, 11_000);
+    assert!(assets.iter().all(|&a| state(&app, a) == Asset::UNLOADED));
+    settings(&mut app).reload_mb = 16;
+    for a in assets {
+        point(&mut app, a);
+    }
+    assets.sort();
+    let resident = |app: &App| assets.map(|a| state(app, a) == Asset::READY);
+
+    after(&mut app, 1_000);
+    assert_eq!(
+        resident(&app),
+        [true, true, false, false, false],
+        "two fit in 16 MiB, lowest entity first"
+    );
+    let s = stats(&mut app);
+    assert_eq!(
+        (s["reloads"].as_u64(), s["reloads_deferred"].as_u64()),
+        (Some(2), Some(3))
+    );
+    app.update();
+    assert_eq!(
+        resident(&app),
+        [true, true, true, true, false],
+        "the next frame, without a sweep"
+    );
+    app.update();
+    assert_eq!(resident(&app), [true; 5]);
+    let s = stats(&mut app);
+    assert_eq!(
+        (s["reloads"].as_u64(), s["reloads_deferred"].as_u64()),
+        (Some(5), Some(3)),
+        "each waiting reload counted once"
+    );
+    assert_eq!(s["reload_bytes"], 5 * (6 << 20));
+}
+
+#[test]
+fn the_first_waiting_stub_reloads_even_when_it_is_larger_than_reload_mb() {
+    let big = six_mib();
+    let root = project("bounded-first", &[("a.txt", &big), ("b.txt", "b")]);
+    let mut app = app(&root);
+    let [a, b] = ["a.txt", "b.txt"].map(|p| load(&mut app, p));
+    after(&mut app, 11_000);
+    settings(&mut app).reload_mb = 1;
+    point(&mut app, a);
+    point(&mut app, b);
+
+    after(&mut app, 1_000);
+    assert_eq!(
+        state(&app, a.min(b)),
+        Asset::READY,
+        "six MiB, the bound one"
+    );
+    assert_eq!(state(&app, a.max(b)), Asset::UNLOADED, "the next one waits");
+    app.update();
+    assert_eq!(state(&app, a.max(b)), Asset::READY);
+    assert_eq!(stats(&mut app)["reloads_deferred"], 1);
+}
+
+#[test]
+fn loads_are_not_bounded() {
+    let big = six_mib();
+    let ids = [
+        "w84e430t70",
+        "2jcsb9g1a3",
+        "e4k62kd2pa",
+        "6x7v05xdyj",
+        "4nqfxpn5nv",
+    ];
+    let mut files: Vec<(String, String)> =
+        FIVE.iter().map(|p| (p.to_string(), big.clone())).collect();
+    let mut level = "[scene id=q5p7tre7gk]\n".to_string();
+    for (p, id) in FIVE.iter().zip(ids) {
+        let description = format!("[import id={id} importer=game.text]\n");
+        files.push((format!("{p}.luna"), description));
+        level += &format!("\n[entity {}]\nPointer.at = @{p}#{id}\n", &p[..1]);
+    }
+    files.push(("level.luna".into(), level));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let root = project("loads-unbounded", &files);
+    let mut app = app(&root);
+    settings(&mut app).reload_mb = 16;
+    let assets = FIVE.map(|p| load(&mut app, p));
+    after(&mut app, 11_000);
+    let resident = |app: &App| assets.map(|a| state(app, a) == Asset::READY);
+    assert_eq!(resident(&app), [false; 5]);
+
+    let api = app.api(assets_api::NAME).unwrap();
+    for id in ids {
+        let key = luna_scene::AssetKey {
+            id: bits(id),
+            path: u32::MAX,
+        };
+        assets_api::load(&api, &mut app.registry, &key).unwrap();
+    }
+    assert_eq!(resident(&app), [true; 5], "each load reloads its stub");
+
+    after(&mut app, 11_000);
+    assert_eq!(resident(&app), [false; 5]);
+    app.invoke("scene.load", json!({ "path": "level.luna" }))
+        .unwrap();
+    assert_eq!(
+        resident(&app),
+        [true; 5],
+        "all five before the call returned"
+    );
+    let s = stats(&mut app);
+    assert_eq!(
+        (s["reloads"].as_u64(), s["reloads_deferred"].as_u64()),
+        (Some(10), Some(0))
+    );
 }
 
 #[test]
@@ -903,9 +1083,10 @@ fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
         "unloads_budget",
         "reloads",
         "reload_bytes",
+        "reloads_deferred",
     ];
     let counters = counters.map(|k| s[k].as_u64().unwrap());
-    assert_eq!(counters, [1, 1, 0, 0, 0]);
+    assert_eq!(counters, [1, 1, 0, 0, 0, 0]);
     assert_eq!(s["warm_hits"], 0);
     assert!(s["mark_rows"].as_u64().unwrap() >= 1);
     assert!(s["mark_ms"].as_f64().unwrap() >= 0.0);

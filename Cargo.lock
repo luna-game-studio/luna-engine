@@ -2642,6 +2642,7 @@ dependencies = [
  "luna-format",
  "luna-physics-module",
  "luna-vgeo",
+ "png",
  "rayon",
  "serde_json",
  "wasm-bindgen",
