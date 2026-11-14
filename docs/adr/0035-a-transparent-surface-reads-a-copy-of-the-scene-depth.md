@@ -38,3 +38,9 @@ Amended 2026-11-12.
 - The shader part this record named `SCENE_SHADOWED` was split into `SCENE_SHADOW_MAPS`, the four declarations, and `CASCADE_BODIES`, the functions that read them. The forward pass includes both.
 - The depth copy is bound at 15: the cascade maps are at 9 to 12, the light list at 13 and the post-process block at 14.
 - The forward pass takes a second copy for the same reason. A pass may not read the colour it attaches either, so a transfer pass copies the lit image before the pass draws, and a distorting surface reads that copy, bound at 16.
+
+Superseded in part 2026-11-13 (#374, #372).
+
+- A see-through surface takes no screen-space ambient occlusion: occlusion is a pass of its own over the opaque surfaces' depth and normals, and a surface that is not in that depth would only be darkened by what lies behind it. The forward pass no longer calls `ssao`, and the depth copy, its transfer pass and its binding are gone.
+- "A pass may not bind the depth it attaches" is the render graph's own rule (it refuses one texture as `ShaderRead` and `DepthRead` in one pass), not a limit of Vulkan or WebGPU. No pass needs it lifted now, so the graph keeps it.
+- The copy of the lit image a distorting surface reads stays, for the reason given above for colour.
