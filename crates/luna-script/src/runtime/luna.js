@@ -680,9 +680,18 @@ const ARGS = new ArrayBuffer(4096), OUT = new ArrayBuffer(4096);
 const argsView = new DataView(ARGS), outView = new DataView(OUT);
 const argsF64 = new Float64Array(ARGS), outF64 = new Float64Array(OUT);
 
-/** The values a capture thunk lists, handles by their ids. */
+const BITS = new DataView(new ArrayBuffer(8));
+
+/** The values a capture thunk lists for JSON: handles by their ids, numbers by their IEEE 754
+ *  bits in 16 hex digits, which JSON keeps for every number (-0, the infinities, NaN too). */
 function captureValues(caps) {
-  return (caps ? caps() : []).map((v) => (v !== null && typeof v === "object" && typeof v.id === "number" ? v.id : v));
+  return (caps ? caps() : []).map((v) => {
+    if (v !== null && typeof v === "object" && typeof v.id === "number") return v.id;
+    if (typeof v !== "number") return v;
+    BITS.setFloat64(0, v);
+    const word = (at) => BITS.getUint32(at).toString(16).padStart(8, "0");
+    return word(0) + word(4);
+  });
 }
 
 /** Tags `fn`, the callback the library compiled as `key`, whose compiled body reads what `caps`

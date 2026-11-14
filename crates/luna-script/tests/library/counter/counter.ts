@@ -10,6 +10,7 @@ export const Counter = component("example.counter_js::Counter", { value: u32 });
 export const Scaled = component("example.counter_js::Scaled", { value: u32 });
 export const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
 export const Clock = component("example.counter_js::Clock", { dt: f64, step: f64, fixedDt: f64, fixedStep: f64 });
+export const Edges = component("example.counter_js::Edges", { zero: f64, inf: f64, nan: f64 });
 export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
 
 // The gains set since the module loaded, in a file of a subdirectory: a cache `load` empties.
@@ -70,6 +71,21 @@ export function load(): void {
       for (let i = 0; i < chunk.len; i++) {
         k.setFixedDt(i, chunk.dt);
         k.setFixedStep(i, chunk.step);
+      }
+    },
+  });
+
+  // Numbers JSON has no text for, captured.
+  const zero = -0, inf = -Infinity, nan = NaN;
+  system({
+    name: "example.counter_js.edges",
+    query: { write: [Edges] },
+    run(chunk: Chunk) {
+      const d = chunk.write(Edges);
+      for (let i = 0; i < chunk.len; i++) {
+        d.setZero(i, zero);
+        d.setInf(i, inf);
+        d.setNan(i, nan);
       }
     },
   });

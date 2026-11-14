@@ -19,6 +19,7 @@ const MODULE: &str = "example.counter_js";
 const INCREMENT: &str = "counter.ts#load/system[example.counter_js.increment].run";
 const SCALE: &str = "counter.ts#load/system[example.counter_js.scale].run";
 const CLOCK: &str = "counter.ts#load/system[example.counter_js.clock].run";
+const EDGES: &str = "counter.ts#load/system[example.counter_js.edges].run";
 const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
 const SCALED: &str = "counter.ts#scaled";
 const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
@@ -403,13 +404,38 @@ fn captures_are_encoded_once_when_the_system_is_registered() {
     let (manifest, lib) = install("captures");
     let before = captures_encoded();
     let mut app = counter(&manifest, Some(Library::File(lib)));
-    // Four systems and two handlers registered from the library.
-    assert_eq!(captures_encoded(), before + 6);
+    // Five systems and two handlers registered from the library.
+    assert_eq!(captures_encoded(), before + 7);
     play(&mut app);
     // `spawnCounter`'s, at its first checked entry.
-    assert_eq!(captures_encoded(), before + 7);
+    assert_eq!(captures_encoded(), before + 8);
     play(&mut app);
-    assert_eq!(captures_encoded(), before + 7);
+    assert_eq!(captures_encoded(), before + 8);
+}
+
+#[test]
+fn captured_negative_zero_infinity_and_nan_keep_their_bits() {
+    let (manifest, lib) = install("edges");
+    let mut both = Vec::new();
+    for l in [Some(Library::File(lib)), None] {
+        let compiled = l.is_some();
+        let mut app = counter(&manifest, l);
+        if compiled {
+            assert_eq!(function(&mut app, EDGES)["form"], "compiled");
+        }
+        let e = spawn(&mut app, &[("example.counter_js::Edges", &[0; 24])]);
+        app.update();
+        both.push(read(&app, e, "example.counter_js::Edges").unwrap());
+    }
+    let bits = |b: &[u8]| -> Vec<u64> {
+        let bits = b.chunks(8).map(|c| u64::from_ne_bytes(c.try_into().unwrap()));
+        bits.collect()
+    };
+    let compiled = bits(&both[0]);
+    assert_eq!(compiled[0], (-0.0f64).to_bits());
+    assert_eq!(compiled[1], f64::NEG_INFINITY.to_bits());
+    assert!(f64::from_bits(compiled[2]).is_nan());
+    assert_eq!(compiled, bits(&both[1]));
 }
 
 fn on_threads<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
@@ -536,11 +562,11 @@ fn script_list_gives_form_library_build_and_counts() {
     assert_eq!(listed["form"], "compiled");
     assert_eq!(listed["library"], lib.display().to_string());
     assert_eq!(listed["build"], "5c1a2b3c4d5e6f70");
-    // Compiled: four systems, two handlers and three helpers; interpreted: `load`, five
+    // Compiled: five systems, two handlers and three helpers; interpreted: `load`, five
     // capabilities, `remember` and `relay`.
     assert_eq!(
         (listed["compiled"].clone(), listed["interpreted"].clone()),
-        (json!(9), json!(8))
+        (json!(10), json!(8))
     );
     assert_eq!(listed["stale"], 0);
     assert!(listed.get("functions").is_none(), "{listed}");

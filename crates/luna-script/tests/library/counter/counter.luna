@@ -7,5 +7,6 @@ contract.components = [
     example.counter_js::Scaled,
     example.counter_js::Gain,
     example.counter_js::Clock,
+    example.counter_js::Edges,
 ]
 contract.channels = [example.counter_js::Stepped]

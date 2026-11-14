@@ -55,6 +55,7 @@ const SPAWN_COUNTER: u32 = COMPILED_IDS + 7;
 const REMEMBER: u32 = COMPILED_IDS + 8;
 const RELAYED: u32 = COMPILED_IDS + 9;
 const RELAY: u32 = COMPILED_IDS + 10;
+const EDGES: u32 = COMPILED_IDS + 11;
 
 const DESCRIPTION: &str = r#"{
   "luna_tsc": 0,
@@ -87,7 +88,9 @@ const DESCRIPTION: &str = r#"{
      "kind": "helper", "id": 2147483657, "captures": [],
      "params": ["num", "num"], "result": "num"},
     {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
-     "params": ["num"], "result": "void"}
+     "params": ["num"], "result": "void"},
+    {"key": "counter.ts#load/system[example.counter_js.edges].run", "fingerprint": "e2eef329983f9c2e",
+     "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]}
   ],
   "sites": [
     ["counter.ts#load/system[example.counter_js.increment].run", 0],
@@ -106,7 +109,8 @@ const DESCRIPTION: &str = r#"{
     ["counter.ts#scaled", 157],
     ["counter.ts#spawnCounter", 0],
     ["counter.ts#spawnCounter", 64],
-    ["counter.ts#relayed", 51]
+    ["counter.ts#relayed", 51],
+    ["counter.ts#load/system[example.counter_js.edges].run", 0]
   ],
   "cells": [],
   "layouts": {
@@ -121,7 +125,11 @@ const DESCRIPTION: &str = r#"{
        "fields": [{"name": "dt", "offset": 0, "kind": "f64", "count": 1},
                   {"name": "step", "offset": 8, "kind": "f64", "count": 1},
                   {"name": "fixedDt", "offset": 16, "kind": "f64", "count": 1},
-                  {"name": "fixedStep", "offset": 24, "kind": "f64", "count": 1}]}
+                  {"name": "fixedStep", "offset": 24, "kind": "f64", "count": 1}]},
+      {"name": "example.counter_js::Edges", "size": 24, "align": 8,
+       "fields": [{"name": "zero", "offset": 0, "kind": "f64", "count": 1},
+                  {"name": "inf", "offset": 8, "kind": "f64", "count": 1},
+                  {"name": "nan", "offset": 16, "kind": "f64", "count": 1}]}
     ],
     "channels": [
       {"name": "example.counter_js::Stepped", "size": 16, "align": 8,
@@ -152,6 +160,7 @@ mod site {
     pub const SPAWN_COUNTER: u32 = 14;
     pub const SPAWN_COUNTER_SPAWN: u32 = 15;
     pub const RELAYED_RELAY: u32 = 16;
+    pub const EDGES: u32 = 17;
 }
 
 /// `example.counter_js::Stepped`.
@@ -194,6 +203,10 @@ fn run_chunk(system: u32, chunk: luna_abi::Chunk<'_>) -> Result<(), i32> {
         SCALE => Captures::read(&cx, site::SCALE).and_then(|cap| scale(&mut cx, &chunk, &cap)),
         CLOCK => clock(&chunk),
         FIXED_CLOCK => fixed_clock(&chunk),
+        EDGES => cx.closure(site::EDGES).and_then(|mut c| {
+            let mut n = || c.number().map_err(|s| Fault::host(site::EDGES, s));
+            edges(&chunk, [n()?, n()?, n()?])
+        }),
         _ => return Err(status::NOT_FOUND),
     };
     rt::finish(&cx, r)
@@ -305,6 +318,18 @@ fn fixed_clock(chunk: &rt::Chunk) -> Result<(), Fault> {
         let (dt, step) = chunk.time(site::FIXED_CLOCK_TIME)?;
         row[2] = dt;
         row[3] = step;
+    }
+    Ok(())
+}
+
+/// counter.ts `load/system[example.counter_js.edges].run`, with `[zero, inf, nan]`.
+fn edges(chunk: &rt::Chunk, captured: [f64; 3]) -> Result<(), Fault> {
+    // const d = chunk.write(Edges);
+    // SAFETY: term 0 is `Edges`, three f64s.
+    let d = unsafe { chunk.column_mut::<[f64; 3]>(0) };
+    for row in d.iter_mut() {
+        // d.setZero(i, zero); d.setInf(i, inf); d.setNan(i, nan);
+        *row = captured;
     }
     Ok(())
 }

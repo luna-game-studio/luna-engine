@@ -254,13 +254,25 @@ impl Function {
         Some(format!("{}:{}", params?, self.result.code()?))
     }
 
-    /// Its capture record from the values of its captures (JSON: numbers, booleans, handles
-    /// by id), in order.
+    /// Its capture record from the values of its captures (JSON: numbers as their bits in 16
+    /// hex digits, booleans, handles by id), in order.
     pub(crate) fn captures(&self, values: &Value) -> Result<Vec<u8>, String> {
         let values = values.as_array().map_or(&[][..], Vec::as_slice);
         let mut out = Vec::new();
+        // A number comes as its bits in hex.
+        let encode = |t: &Type, v: &Value, out: &mut Vec<u8>| match (t, v.as_str()) {
+            (Type::Num | Type::Entity, Some(hex)) => match u64::from_str_radix(hex, 16) {
+                Ok(bits) if hex.len() == 16 => {
+                    out.extend(bits.to_le_bytes());
+                    true
+                }
+                _ => false,
+            },
+            (Type::Num | Type::Entity, None) => false,
+            _ => t.encode(v, out),
+        };
         let fits = values.len() == self.captures.len()
-            && (self.captures.iter().zip(values)).all(|((_, t), v)| t.encode(v, &mut out));
+            && (self.captures.iter().zip(values)).all(|((_, t), v)| encode(t, v, &mut out));
         if !fits {
             let names: Vec<&str> = self.captures.iter().map(|(n, _)| n.as_str()).collect();
             return Err(format!(
