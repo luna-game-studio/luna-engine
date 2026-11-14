@@ -1,7 +1,10 @@
 //! The number operations Rust spells differently from JavaScript give QuickJS-NG's results, bit
 //! for bit, on a table of edge values.
 
-use luna_script_rt::{js_round, max, min, num_to_string, to_int32, to_uint32};
+use luna_script_rt::{
+    is_integer, js_round, max, min, num_to_string, pow, sign, to_int8, to_int16, to_int32,
+    to_uint8, to_uint16, to_uint32, truthy,
+};
 use rquickjs::{Context, Function, Runtime};
 
 const P31: f64 = 2147483648.0;
@@ -136,6 +139,60 @@ fn num_to_string_matches_string_of_the_number() {
         for x in edges() {
             let s: String = js[0].call((x,)).unwrap();
             assert_eq!(num_to_string(x), s, "String({x:e})");
+        }
+    });
+}
+
+#[test]
+fn small_typed_array_stores_truthiness_sign_and_is_integer_match_javascript() {
+    quickjs(
+        &[
+            "(x) => new Uint8Array([x])[0]",
+            "(x) => new Int8Array([x])[0]",
+            "(x) => new Uint16Array([x])[0]",
+            "(x) => new Int16Array([x])[0]",
+            "(x) => (x ? 1 : 0)",
+            "(x) => Math.sign(x)",
+            "(x) => (Number.isInteger(x) ? 1 : 0)",
+        ],
+        |js| {
+            for x in edges() {
+                let call = |k: usize| -> f64 { js[k].call((x,)).unwrap() };
+                assert_eq!(f64::from(to_uint8(x)), call(0), "Uint8Array of {x:e}");
+                assert_eq!(f64::from(to_int8(x)), call(1), "Int8Array of {x:e}");
+                assert_eq!(f64::from(to_uint16(x)), call(2), "Uint16Array of {x:e}");
+                assert_eq!(f64::from(to_int16(x)), call(3), "Int16Array of {x:e}");
+                assert_eq!(f64::from(u8::from(truthy(x))), call(4), "{x:e} ? 1 : 0");
+                assert!(same(sign(x), call(5)), "Math.sign({x:e})");
+                assert_eq!(
+                    f64::from(u8::from(is_integer(x))),
+                    call(6),
+                    "Number.isInteger({x:e})"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn pow_follows_ecma_262_where_c_differs() {
+    quickjs(&["(x, y) => x ** y"], |js| {
+        let special = [
+            f64::NAN,
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            2.0,
+            0.5,
+        ];
+        for &x in &special {
+            for &y in &special {
+                let r: f64 = js[0].call((x, y)).unwrap();
+                assert!(same(pow(x, y), r), "{x:e} ** {y:e} is {r:e}");
+            }
         }
     });
 }

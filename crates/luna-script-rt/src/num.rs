@@ -19,6 +19,58 @@ pub fn to_uint32(x: f64) -> u32 {
     modulo_2_32(x)
 }
 
+/// `x` as a `Uint8Array` stores it: modulo 2^8 after truncation.
+pub fn to_uint8(x: f64) -> u8 {
+    modulo_2_32(x).to_le_bytes()[0]
+}
+
+/// `x` as an `Int8Array` stores it.
+pub fn to_int8(x: f64) -> i8 {
+    to_uint8(x).cast_signed()
+}
+
+/// `x` as a `Uint16Array` stores it: modulo 2^16 after truncation.
+pub fn to_uint16(x: f64) -> u16 {
+    let [a, b, _, _] = modulo_2_32(x).to_le_bytes();
+    u16::from_le_bytes([a, b])
+}
+
+/// `x` as an `Int16Array` stores it.
+pub fn to_int16(x: f64) -> i16 {
+    to_uint16(x).cast_signed()
+}
+
+/// Whether `x` is truthy: neither ±0 nor NaN.
+pub fn truthy(x: f64) -> bool {
+    x != 0.0 && !x.is_nan()
+}
+
+/// `Math.sign(x)`: ±0 and NaN are themselves.
+pub fn sign(x: f64) -> f64 {
+    if x.is_nan() || x == 0.0 {
+        x
+    } else {
+        x.signum()
+    }
+}
+
+/// `Number.isInteger(x)`.
+pub fn is_integer(x: f64) -> bool {
+    x.is_finite() && x.trunc() == x
+}
+
+/// `x ** y` and `Math.pow(x, y)` as `luna.math` computes them: `libm`'s `pow`, except that a
+/// NaN exponent gives NaN, and so does ±1 to ±∞, as ECMA-262 says and C does not.
+pub fn pow(x: f64, y: f64) -> f64 {
+    if y == 0.0 {
+        1.0
+    } else if y.is_nan() || (y.is_infinite() && x.abs() == 1.0) {
+        f64::NAN
+    } else {
+        libm::pow(x, y)
+    }
+}
+
 /// `Math.round(x)`: ties toward +∞ (`Math.round(-2.5)` is −2), and −0 for values in [−0.5, 0).
 pub fn js_round(x: f64) -> f64 {
     if !x.is_finite() || x == 0.0 {

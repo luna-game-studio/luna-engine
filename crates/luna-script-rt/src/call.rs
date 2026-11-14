@@ -2,6 +2,32 @@
 
 use luna_abi::{Host, status};
 
+/// A record a layout describes, as compiled code holds it: a `repr(C)` struct of numbers,
+/// entities and byte arrays whose padding is fields of its own, so that every byte is a value's
+/// and every bit pattern is a value.
+///
+/// # Safety
+/// The type must be such a struct.
+pub unsafe trait Plain: Copy {}
+
+/// The bytes of record `v`.
+pub fn bytes<T: Plain>(v: &T) -> &[u8] {
+    // SAFETY: `Plain` records have every byte initialised.
+    unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), size_of::<T>()) }
+}
+
+/// A record of zeros.
+pub fn zeroed<T: Plain>() -> T {
+    // SAFETY: every bit pattern of a `Plain` record is a value.
+    unsafe { std::mem::zeroed() }
+}
+
+/// The bytes of record `v`, to write.
+fn bytes_mut<T: Plain>(v: &mut T) -> &mut [u8] {
+    // SAFETY: as `bytes`; any bytes written are a value.
+    unsafe { std::slice::from_raw_parts_mut((v as *mut T).cast::<u8>(), size_of::<T>()) }
+}
+
 /// What a `throw` that is not a `Status` throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Throw {
@@ -147,6 +173,48 @@ impl Call {
             .map_err(|s| Fault::host(site, s))
     }
 
+    /// `commands.remove(entity, C)`.
+    pub fn remove(&mut self, site: u32, entity: f64, component: u32) -> Result<(), Fault> {
+        let e = Entity::from_number(entity).0;
+        (self.host.remove(e, component)).map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.despawn(entity)`.
+    pub fn despawn(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
+        let e = Entity::from_number(entity).0;
+        self.host.despawn(e).map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.attach(child, parent)`.
+    pub fn attach(&mut self, site: u32, child: f64, parent: f64) -> Result<(), Fault> {
+        let (c, p) = (Entity::from_number(child).0, Entity::from_number(parent).0);
+        self.host
+            .attach(c, p, None)
+            .map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.detach(entity)`.
+    pub fn detach(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
+        let e = Entity::from_number(entity).0;
+        self.host.detach(e).map_err(|s| Fault::host(site, s))
+    }
+
+    /// Entry `entry` of the table behind wrapper `api` with `input`: its output record, which
+    /// the host fills from zeros.
+    pub fn api_call<I: Plain, O: Plain>(
+        &mut self,
+        site: u32,
+        api: u32,
+        entry: u32,
+        input: &I,
+    ) -> Result<O, Fault> {
+        let mut out: O = zeroed();
+        let r = self
+            .host
+            .api_call(api, entry, bytes(input), bytes_mut(&mut out));
+        r.map(|()| out).map_err(|s| Fault::host(site, s))
+    }
+
     /// `chunk.send(channel, record)`.
     pub fn send(&mut self, site: u32, channel: u32, record: &[u8]) -> Result<(), Fault> {
         self.host
@@ -263,6 +331,19 @@ impl<'a> Reader<'a> {
         self.take::<1>().map(|b| b[0] != 0)
     }
 
+    /// A record of its layout's bytes.
+    pub fn record<T: Plain>(&mut self) -> Result<T, i32> {
+        let mut v: T = zeroed();
+        let n = size_of::<T>();
+        let b = self
+            .bytes
+            .get(self.at..self.at + n)
+            .ok_or(status::INVALID)?;
+        bytes_mut(&mut v).copy_from_slice(b);
+        self.at += n;
+        Ok(v)
+    }
+
     /// A handle's id, or a context's or chunk's slot.
     pub fn id(&mut self) -> Result<u32, i32> {
         self.take().map(u32::from_le_bytes)
@@ -300,6 +381,11 @@ impl<'a> Writer<'a> {
 
     pub fn id(&mut self, id: u32) -> Result<(), i32> {
         self.put(&id.to_le_bytes())
+    }
+
+    /// A record as its layout's bytes.
+    pub fn record<T: Plain>(&mut self, v: &T) -> Result<(), i32> {
+        self.put(bytes(v))
     }
 
     /// How many bytes were written.

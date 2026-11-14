@@ -1,0 +1,339 @@
+//! The typer: what luna proves about a module's values, what it compiles, and why the rest runs
+//! interpreted. Types come from luna's declarations and proofs, never from annotations.
+
+use luna_tsc::{Form, Module, Output, Reason};
+
+/// The module `t.typing` with `main` as its only file.
+fn compile(main: &str) -> Output {
+    try_compile(main).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn try_compile(main: &str) -> Result<Output, String> {
+    luna_tsc::compile(&Module {
+        name: "t.typing".into(),
+        files: vec![("main.ts".into(), main.into())],
+        contracts: Vec::new(),
+        provides: vec![table()],
+    })
+}
+
+/// `t.typing.v1`, which the module may provide: `peek` from any chunk and `poke` from
+/// exclusive code, each taking an entity and giving a number.
+fn table() -> serde_json::Value {
+    let input = serde_json::json!({ "name": "t.typing.v1::In", "size": 8, "align": 8,
+        "fields": [{ "name": "e", "offset": 0, "kind": "entity", "count": 1 }] });
+    let output = serde_json::json!({ "name": "t.typing.v1::Out", "size": 8, "align": 8,
+        "fields": [{ "name": "v", "offset": 0, "kind": "f64", "count": 1 }] });
+    serde_json::json!({ "api": { "name": "t.typing.v1" }, "functions": [
+        { "name": "peek", "thread": "chunk", "input": input, "output": output },
+        { "name": "poke", "thread": "exclusive", "input": input, "output": output },
+    ] })
+}
+
+/// A module whose system `t.typing.step` runs `body` over `query`, with the components
+/// `P { x: f64, y: f64 }`, `U { a: u32, b: u32 }` and `F { x: f32, y: f32 }`.
+fn system(query: &str, body: &str) -> String {
+    format!(
+        r#"import {{ component, f32, f64, system, u32 }} from "luna";
+import type {{ Chunk }} from "luna";
+const P = component("t.typing::P", {{ x: f64, y: f64 }});
+const U = component("t.typing::U", {{ a: u32, b: u32 }});
+const F = component("t.typing::F", {{ x: f32, y: f32 }});
+export function load(): void {{
+  system({{
+    name: "t.typing.step",
+    query: {query},
+    run(chunk: Chunk) {{
+{body}
+    }},
+  }});
+}}
+"#
+    )
+}
+
+const STEP: &str = "main.ts#load/system[t.typing.step].run";
+
+fn compiled(out: &Output, key: &str) -> String {
+    let e = out
+        .entry(key)
+        .unwrap_or_else(|| panic!("no {key} in {:?}", out.report));
+    assert_eq!(e.form, Form::Compiled, "{key}: {:?} {}", e.reason, e.detail);
+    out.function(key).unwrap().to_string()
+}
+
+/// Function `key`'s reason and detail; it must run interpreted.
+fn interpreted(out: &Output, key: &str) -> (Reason, String) {
+    let e = out
+        .entry(key)
+        .unwrap_or_else(|| panic!("no {key} in {:?}", out.report));
+    assert_eq!(e.form, Form::Interpreted, "{key} compiled");
+    (e.reason.unwrap(), e.detail.clone())
+}
+
+/// Where `needle` is in `hay`.
+fn at(hay: &str, needle: &str) -> usize {
+    hay.find(needle)
+        .unwrap_or_else(|| panic!("no `{needle}` in {hay}"))
+}
+
+#[test]
+fn a_loop_index_below_chunk_len_is_an_integer_and_its_row_reads_have_no_bounds_check() {
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, p.x(i) + p.y(i));
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "i"), Some("index"));
+    assert!(rust.contains("for i in 0..chunk.len()"), "{rust}");
+    assert!(rust.contains("[i].x") && rust.contains("[i].y"), "{rust}");
+    assert!(!rust.contains(".get("), "{rust}");
+}
+
+#[test]
+fn u32_times_u32_stays_a_double_and_its_store_wraps_as_a_typed_array_store() {
+    let out = compile(&system(
+        "{ write: [U] }",
+        "      const u = chunk.write(U);
+      for (let i = 0; i < chunk.len; i++) {
+        const v = u.a(i) * u.b(i);
+        u.setA(i, v);
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "v"), Some("num"));
+    assert!(
+        rust.contains("let v: f64 = (f64::from(t0[i].a) * f64::from(t0[i].b));"),
+        "{rust}"
+    );
+    assert!(rust.contains("t0[i].a = rt::to_uint32(v);"), "{rust}");
+}
+
+#[test]
+fn fround_of_f32_operands_is_f32_arithmetic() {
+    let out = compile(&system(
+        "{ write: [F] }",
+        "      const f = chunk.write(F);
+      for (let i = 0; i < chunk.len; i++) {
+        const s = Math.fround(f.x(i) * f.y(i));
+        const d = Math.fround(f.x(i) * 2);
+        f.setX(i, s);
+        f.setY(i, d);
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "s"), Some("f32"));
+    assert_eq!(out.type_of(STEP, "d"), Some("f32"));
+    assert!(rust.contains("let s: f32 = (t0[i].x * t0[i].y);"), "{rust}");
+    // A double operand: the product in f64, then rounded once.
+    assert!(
+        rust.contains("let d: f32 = ((f64::from(t0[i].x) * 2.0_f64) as f32);"),
+        "{rust}"
+    );
+    assert!(rust.contains("t0[i].x = s;"), "{rust}");
+}
+
+#[test]
+fn bit_operators_give_int32() {
+    let out = compile(&system(
+        "{ write: [U] }",
+        "      const u = chunk.write(U);
+      for (let i = 0; i < chunk.len; i++) {
+        const a = u.a(i) | 0;
+        const b = u.b(i) >>> 1;
+        const c = ~a ^ (b << 3);
+        u.setA(i, c);
+        u.setB(i, b);
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "a"), Some("int32"));
+    assert_eq!(out.type_of(STEP, "b"), Some("uint32"));
+    assert_eq!(out.type_of(STEP, "c"), Some("int32"));
+    assert!(
+        rust.contains("let a: i32 = (rt::to_int32(f64::from(t0[i].a)) | 0);")
+            || rust.contains("rt::to_int32(f64::from(t0[i].a))"),
+        "{rust}"
+    );
+    assert!(rust.contains(".wrapping_shr("), "{rust}");
+    // An int32 stored in a u32 field wraps as ToUint32 does.
+    assert!(rust.contains("t0[i].a = (c).cast_unsigned();"), "{rust}");
+    assert!(rust.contains("t0[i].b = b;"), "{rust}");
+}
+
+#[test]
+fn an_annotation_never_changes_a_type_and_a_disagreeing_one_warns() {
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        const k: number = i;
+        const s: string = p.y(i);
+        p.setX(i, k + s);
+      }",
+    ));
+    compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "k"), Some("index"));
+    assert_eq!(out.type_of(STEP, "s"), Some("num"));
+    let annotated: Vec<&String> = out
+        .warnings
+        .iter()
+        .filter(|w| w.contains("annotated"))
+        .collect();
+    assert_eq!(annotated.len(), 1, "{:?}", out.warnings);
+    assert!(
+        annotated[0].starts_with("main.ts:14:15: 's' is annotated string, luna says number"),
+        "{}",
+        annotated[0]
+    );
+}
+
+#[test]
+fn as_any_and_non_null_keep_a_function_interpreted_unless_luna_proves_them() {
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, (p.y(i) as any) + 1);
+      }",
+    ));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Unsound);
+    assert!(detail.contains("'as' at main.ts:13:20"), "{detail}");
+
+    let out = compile(
+        r#"import { api, capability, component, f64 } from "luna";
+import type { ApiContext, CapabilityContext, Entity } from "luna";
+const P = component("t.typing::P", { x: f64, y: f64 });
+export function load(): void {
+  capability({ id: "t.typing.x", args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    return { x: cx.registry.get(e, P)!.x };
+  });
+  api.provide("t.typing.v1", {
+    peek(cx: ApiContext, { e }: { e: Entity }) {
+      return { v: cx.registry.get(e, P)?.x ?? 0 };
+    },
+    poke(cx: ApiContext, { e }: { e: Entity }) {
+      cx.commands!.insert(e, P, { x: 1 });
+      return { v: 1 };
+    },
+  });
+}
+"#,
+    );
+    let (reason, detail) = interpreted(&out, "main.ts#load/capability[t.typing.x]");
+    assert_eq!(reason, Reason::Unsound);
+    assert!(detail.contains("'!' at main.ts:6:17"), "{detail}");
+    compiled(&out, "main.ts#load/api[t.typing.v1].peek");
+    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].poke");
+    assert!(rust.contains("cx.insert("), "{rust}");
+}
+
+#[test]
+fn eval_of_a_string_new_function_and_function_fail_the_build_with_their_position() {
+    for (line, at) in [
+        ("  eval(\"1 + 1\");", "main.ts:3:3: `eval` of a string"),
+        (
+            "  const f = new Function(\"return 1\");",
+            "main.ts:3:13: `Function`",
+        ),
+        (
+            "  const g = Function(\"return 1\");",
+            "main.ts:3:13: `Function`",
+        ),
+    ] {
+        let e = try_compile(&format!(
+            "export function load(): void {{\n  const x = 1;\n{line}\n}}\n"
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("{line} built"));
+        assert!(e.starts_with(at), "{e}");
+    }
+    // A binding of the module named `eval` is not the global.
+    try_compile(
+        "function eval(x: number) { return x; }\nexport function load(): void { eval(1); }\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_helper_called_with_two_types_is_interpreted_as_polymorphic() {
+    let out = compile(&format!(
+        "{}function note(x: number | boolean): void {{}}\n",
+        system(
+            "{ read: [P] }",
+            "      const p = chunk.read(P);
+      for (let i = 0; i < chunk.len; i++) {
+        note(p.x(i));
+        note(p.y(i) > 0);
+      }",
+        )
+    ));
+    let (reason, detail) = interpreted(&out, "main.ts#note");
+    assert_eq!(reason, Reason::Polymorphic);
+    assert!(
+        detail.contains("(number) at main.ts:13:9") && detail.contains("(boolean) at main.ts:14:9"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
+    let module = system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, twice(p.y(i)));
+      }",
+    );
+    let out = compile(&format!(
+        "{module}function twice(x: number): number {{ return [x, x].length; }}\n"
+    ));
+    assert_eq!(interpreted(&out, "main.ts#twice").0, Reason::Construct);
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::UntypedResult);
+    assert!(detail.contains("'twice'"), "{detail}");
+    // Once it compiles, so does its caller.
+    let out = compile(&format!(
+        "{module}function twice(x: number): number {{ return x * 2; }}\n"
+    ));
+    compiled(&out, "main.ts#twice");
+    let rust = compiled(&out, STEP);
+    assert!(
+        rust.contains("t0[i].x = f1_twice(cx, &Cap1 {  }, t0[i].y)?;"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn operands_are_evaluated_in_source_order() {
+    // `a[i] += f()` of an array compiles with arrays; here the same order on a column and a
+    // local: the left operand is read before `f` runs, and arguments run left to right.
+    let out = compile(&format!(
+        "{}function f(x: number): number {{ return x + 1; }}\nfunction g(x: number): number {{ return x * 2; }}\n",
+        system(
+            "{ write: [P] }",
+            "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        let a = p.x(i);
+        a += f(a);
+        p.setY(i, p.y(i) + g(a) - f(a));
+      }",
+        )
+    ));
+    let rust = compiled(&out, STEP);
+    assert!(
+        rust.contains("a = (a + f1_f(cx, &Cap1 {  }, a)?);"),
+        "{rust}"
+    );
+    let store = &rust[at(&rust, "t0[i].y = ")..];
+    let (read, g, f) = (
+        at(store, "t0[i].y +"),
+        at(store, "f2_g("),
+        at(store, "f1_f("),
+    );
+    assert!(read < g && g < f, "{store}");
+}
