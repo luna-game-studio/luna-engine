@@ -161,6 +161,21 @@ pub(crate) struct ChunkCall<'a> {
     pub(crate) marks: Option<*mut u8>,
 }
 
+impl ChunkCall<'_> {
+    /// Runs `f` over the call as a chunk of its own rows, as compiled code takes one.
+    pub(crate) fn as_raw<R>(&self, f: impl FnOnce(&luna_ecs::RawChunk) -> R) -> R {
+        let columns: Vec<*mut u8> = self.columns.iter().map(|c| c.0).collect();
+        // SAFETY: `entities` holds `rows` entities, 8-aligned: a chunk's, or a batch's `u64`s.
+        let entities = unsafe { std::slice::from_raw_parts(self.entities.cast(), self.rows) };
+        f(&luna_ecs::RawChunk {
+            entities,
+            columns: &columns,
+            len: self.rows,
+            marks: self.marks.unwrap_or(std::ptr::null_mut()),
+        })
+    }
+}
+
 /// Runs the chunk calls of one system run: the engine hands the host a function that runs one
 /// chunk call, and the host feeds it the query's chunks.
 pub(crate) type Feed<'f> =

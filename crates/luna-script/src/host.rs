@@ -365,8 +365,9 @@ pub(crate) struct ScriptSystem {
     /// Its chunks run on the pool, on the module's replicas, when there are enough rows.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     parallel: bool,
-    /// The rows of small chunk calls batched together: entities, then each term's.
-    batched: Vec<Vec<u8>>,
+    /// The rows of small chunk calls batched together: entities, then each term's, aligned
+    /// for compiled code's columns.
+    batched: Vec<Vec<u64>>,
     /// Run from the module's library: the compiled system's id and its capture record.
     pub(crate) compiled: Option<(u32, Vec<u8>)>,
 }
@@ -421,6 +422,46 @@ fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
     }
 }
 
+/// Hands the query's chunks to `run` in calls of at most [`ROWS`] rows, small chunk calls
+/// copied together into `batched` (see [`SMALL`]): the calls of `run` a system gets, in both
+/// forms. Stops at the first failure or undeclared access.
+fn calls(
+    batched: &mut [Vec<u64>],
+    terms: &[(usize, bool)],
+    shared: &Shared,
+    registry: &mut Registry,
+    query: &mut QueryState,
+    run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let mut columns = Vec::with_capacity(terms.len());
+    let mut batch = Batch {
+        data: batched,
+        rows: 0,
+        spans: Vec::new(),
+        columns: Vec::new(),
+    };
+    let mut failure = Ok(());
+    query.for_each_chunk_raw(registry, |chunk| {
+        if failure.is_err() {
+            return;
+        }
+        failure = cut(&chunk, terms, &mut columns, |call| {
+            if call.rows <= SMALL && call.marks.is_none() {
+                if batch.rows + call.rows > ROWS {
+                    checked(shared, batch.flush(terms, run))?;
+                }
+                batch.push(terms, call);
+                Ok(())
+            } else {
+                // The marks are read as soon as the chunk's callback returns.
+                checked(shared, batch.flush(terms, run))?;
+                checked(shared, run(call))
+            }
+        });
+    });
+    failure.and_then(|()| checked(shared, batch.flush(terms, run)))
+}
+
 impl ScriptSystem {
     pub(crate) fn new(host: Arc<Host>, index: u32, registry: &Registry, desc: &SystemDesc) -> Self {
         let size = |id: ComponentId| registry.component_desc(id).map_or(0, |d| d.size as usize);
@@ -434,7 +475,7 @@ impl ScriptSystem {
         ScriptSystem {
             host,
             index,
-            batched: sizes.map(|size| vec![0; ROWS * size]).collect(),
+            batched: sizes.map(|size| vec![0; ROWS * size / 8]).collect(),
             terms,
             access: SystemAccess::new(registry, desc),
             fixed: desc.stage == Stage::Fixed,
@@ -461,12 +502,16 @@ impl ScriptSystem {
     /// calls batched), all within one call into the module; stops at the first failure or
     /// undeclared access. A parallel system with enough rows runs on the pool instead.
     pub(crate) fn run(&mut self, registry: &mut Registry, query: &mut QueryState) {
-        let host = &self.host;
+        let host = Arc::clone(&self.host);
         if host.faulted() {
             return;
         }
-        if let (Some((id, captures)), Some(library)) = (&self.compiled, host.library.get()) {
-            return self.run_compiled(library, *id, captures, registry, query);
+        if let Some(library) = host.library.get()
+            && let Some((id, captures)) = self.compiled.take()
+        {
+            self.run_compiled(library, id, &captures, registry, query);
+            self.compiled = Some((id, captures));
+            return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.parallel && query.wants_threads(registry) && self.run_parallel(registry, query) {
@@ -482,34 +527,9 @@ impl ScriptSystem {
             violation: None,
         };
         let (index, terms, shared) = (self.index, &self.terms, &*host.shared);
-        let mut columns = Vec::with_capacity(terms.len());
-        let mut batch = Batch {
-            data: &mut self.batched,
-            rows: 0,
-            spans: Vec::new(),
-            columns: Vec::new(),
-        };
+        let batched = &mut self.batched;
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
-            let mut failure = Ok(());
-            query.for_each_chunk_raw(registry, |chunk| {
-                if failure.is_err() {
-                    return;
-                }
-                failure = cut(&chunk, terms, &mut columns, |call| {
-                    if call.rows <= SMALL && call.marks.is_none() {
-                        if batch.rows + call.rows > ROWS {
-                            checked(shared, batch.flush(terms, run))?;
-                        }
-                        batch.push(terms, call);
-                        Ok(())
-                    } else {
-                        // The marks are read as soon as the chunk's callback returns.
-                        checked(shared, batch.flush(terms, run))?;
-                        checked(shared, run(call))
-                    }
-                });
-            });
-            failure.and_then(|()| checked(shared, batch.flush(terms, run)))
+            calls(batched, terms, shared, registry, query, run)
         };
         let r = host.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
         let Scope::Chunk { violation, .. } = scope else {
@@ -521,11 +541,12 @@ impl ScriptSystem {
         }
     }
 
-    /// Runs compiled system `id` over each of the query's chunks within one call into the
-    /// module; a parallel system with enough rows runs its parts on the pool, each in a scope
-    /// and command buffer of its own, without replicas. Stops at the first failure.
+    /// Runs compiled system `id` over the calls of `run` the script gets (see [`calls`]) within
+    /// one call into the module; a parallel system with enough rows runs its parts on the
+    /// pool, each in a scope and command buffer of its own, without replicas. Stops at the
+    /// first failure.
     fn run_compiled(
-        &self,
+        &mut self,
         library: &Linked,
         id: u32,
         captures: &[u8],
@@ -536,6 +557,7 @@ impl ScriptSystem {
         let (dt, step) = self.clock(registry);
         let clock = (dt, step as u64);
         let reader: *const Registry = registry;
+        let terms = &self.terms[..];
         #[cfg(not(target_arch = "wasm32"))]
         if self.parallel && query.wants_threads(registry) {
             let reader = Reader(reader);
@@ -552,7 +574,10 @@ impl ScriptSystem {
                     violation: None,
                 };
                 let part = Some(&mut scope as *mut Scope);
-                let r = library.run_chunk(host, id, captures, clock, &chunk, part);
+                let mut columns = Vec::with_capacity(terms.len());
+                let r = cut(&chunk, terms, &mut columns, |call| {
+                    call.as_raw(|c| library.run_chunk(host, id, captures, clock, c, part))
+                });
                 let Scope::Chunk { violation, .. } = scope else {
                     unreachable!()
                 };
@@ -575,15 +600,11 @@ impl ScriptSystem {
             violation: None,
         };
         let shared = &*host.shared;
+        let batched = &mut self.batched;
         let r = host.enter(Some(&mut scope), |_| {
-            let mut failure = Ok(());
-            query.for_each_chunk_raw(registry, |chunk| {
-                if failure.is_ok() {
-                    let r = library.run_chunk(host, id, captures, clock, &chunk, None);
-                    failure = checked(shared, r);
-                }
-            });
-            failure
+            calls(batched, terms, shared, registry, query, &mut |call| {
+                call.as_raw(|c| library.run_chunk(host, id, captures, clock, c, None))
+            })
         });
         let Scope::Chunk { violation, .. } = scope else {
             unreachable!()
@@ -673,7 +694,7 @@ unsafe impl Sync for Reader {}
 /// Rows of small chunk calls copied together into one call of `run`.
 struct Batch<'b> {
     /// Entities, then each query term's rows; [`ROWS`] rows each.
-    data: &'b mut [Vec<u8>],
+    data: &'b mut [Vec<u64>],
     rows: usize,
     /// Per chunk call batched: its first row in the batch and its rows.
     spans: Vec<(usize, usize)>,
@@ -690,7 +711,7 @@ impl Batch<'_> {
             // SAFETY: the chunk call's rows hold `c.rows * size` bytes; the buffer holds
             // `ROWS` rows and the batch has room for these.
             unsafe {
-                let to = buf.as_mut_ptr().add(self.rows * size);
+                let to = buf.as_mut_ptr().cast::<u8>().add(self.rows * size);
                 std::ptr::copy_nonoverlapping(p, to, c.rows * size);
             }
         }
@@ -713,11 +734,13 @@ impl Batch<'_> {
         let columns: Vec<Column> = data
             .iter_mut()
             .zip(terms)
-            .map(|(b, &(size, read_only))| (b.as_mut_ptr(), self.rows * size, read_only))
+            .map(|(b, &(size, read_only))| {
+                (b.as_mut_ptr().cast::<u8>(), self.rows * size, read_only)
+            })
             .collect();
         let r = run(&ChunkCall {
             rows: self.rows,
-            entities: ents.as_ptr(),
+            entities: ents.as_ptr().cast::<u8>(),
             columns: &columns,
             marks: None,
         });
@@ -725,9 +748,11 @@ impl Batch<'_> {
         for (&(at, rows), to) in self.spans.iter().zip(to) {
             for ((buf, &(size, read_only)), &(p, ..)) in data.iter().zip(terms).zip(to) {
                 if !read_only {
-                    let from = buf[at * size..].as_ptr();
                     // SAFETY: as in `push`; the chunk's rows are still where they were.
-                    unsafe { std::ptr::copy_nonoverlapping(from, p, rows * size) };
+                    unsafe {
+                        let from = buf.as_ptr().cast::<u8>().add(at * size);
+                        std::ptr::copy_nonoverlapping(from, p, rows * size);
+                    }
                 }
             }
         }

@@ -677,3 +677,51 @@ export function load(): void {
         ])
     );
 }
+
+#[test]
+fn a_compiled_system_gets_the_calls_of_run_the_interpreter_gets() {
+    // Small chunks reach `run` batched into one call: what runs once per call (a `return`, a
+    // send outside the row loop, `chunk.len`) runs as often in both forms.
+    let code = r#"import { channel, component, f64, system, u32 } from "luna";
+import type { Chunk } from "luna";
+
+export const A = component("t.calls::A", { x: f64 });
+export const B = component("t.calls::B", { y: u32 });
+export const Calls = channel("t.calls::Calls", { rows: u32 });
+
+export function load(): void {
+  system({ name: "t.calls.each", stage: "fixed", query: { write: [A] }, sends: [Calls],
+    run(chunk: Chunk) {
+      chunk.send(Calls, { rows: chunk.len });
+      const a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        a.setX(i, a.x(i) + chunk.len);
+        if (a.x(i) > 10) return;
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.calls",
+        code,
+        &["main.ts#load/system[t.calls.each].run"],
+        |app| {
+            let x = |v: f64| v.to_ne_bytes();
+            let es = [
+                spawn(app, &[("t.calls::A", &x(20.0))]),
+                spawn(app, &[("t.calls::A", &x(0.0)), ("t.calls::B", &[0; 4])]),
+                spawn(app, &[("t.calls::A", &x(1.0)), ("t.calls::B", &[0; 4])]),
+            ];
+            app.run_fixed(1);
+            let xs: Vec<f64> = (es.iter())
+                .map(|e| {
+                    f64::from_ne_bytes(read(app, *e, "t.calls::A").unwrap().try_into().unwrap())
+                })
+                .collect();
+            json!(xs)
+        },
+    );
+    // One call of three rows, which ends at the first.
+    assert_eq!(r, json!([23.0, 0.0, 1.0]));
+}
