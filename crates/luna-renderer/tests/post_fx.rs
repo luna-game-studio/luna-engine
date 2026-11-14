@@ -391,7 +391,11 @@ fn a_volume_switches_the_grading_table_and_blends_its_weight() {
     ]);
     settings.grading_lut = Some(table);
     settings.grading_lut_weight = 1.0;
-    assert_eq!(PostFxSettings::NEUTRAL.grading_lut, None, "no table by default");
+    assert_eq!(
+        PostFxSettings::NEUTRAL.grading_lut,
+        None,
+        "no table by default"
+    );
     assert_eq!(PostFxSettings::NEUTRAL.grading_lut_weight, 0.0);
     for weight in [0.25, 0.75] {
         let mut registry = Registry::new();

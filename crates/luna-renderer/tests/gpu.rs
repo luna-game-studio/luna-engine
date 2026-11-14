@@ -3326,7 +3326,10 @@ fn furthest(a: &Image, b: &Image, f: impl Fn([u8; 4]) -> [u8; 4]) -> i32 {
         .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
         .map(|(x, y)| {
             let (p, q) = (a.pixel(x, y), f(b.pixel(x, y)));
-            (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).max().unwrap()
+            (0..3)
+                .map(|c| (p[c] as i32 - q[c] as i32).abs())
+                .max()
+                .unwrap()
         })
         .max()
         .unwrap()
@@ -3417,7 +3420,7 @@ fn a_volume_fades_a_grading_table_in_by_its_weight() {
         app.update();
         let half = frame(&mut app);
         let off = furthest(&half, &plain, |[r, g, b, a]| {
-            let mid = ((r as u32 + b as u32 + 1) / 2) as u8;
+            let mid = (r as u32 + b as u32).div_ceil(2) as u8;
             [mid, g, mid, a]
         });
         println!("{backend:?}: half a swap: off by {off}");

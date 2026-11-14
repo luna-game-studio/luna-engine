@@ -4468,7 +4468,8 @@ impl Gpu {
             None
         };
         let key = (e, TextureUse::Material);
-        self.textures.insert(key, TextureGpu { texture }, bytes, now);
+        self.textures
+            .insert(key, TextureGpu { texture }, bytes, now);
         self.texture_uploads += 1;
         Ok(())
     }
@@ -4649,7 +4650,10 @@ impl Gpu {
         let mut applied = vec![];
         for plan in views.iter_mut() {
             let s = plan.fx_settings;
-            let Some(e) = s.grading_lut.filter(|_| s.grading_lut_weight > 0.0 && plan.lit()) else {
+            let Some(e) = s
+                .grading_lut
+                .filter(|_| s.grading_lut_weight > 0.0 && plan.lit())
+            else {
                 continue;
             };
             let Some((width, height, rgba)) =
@@ -8050,7 +8054,10 @@ impl Gpu {
         // table binds the 1 x 1 placeholder, which the shader reads as none.
         let grading_lut = plan.grading_lut.map(|(texture, view, desc)| {
             let rest = ResourceState::ShaderRead(CS);
-            (g.import_texture("grading_lut", texture, desc, rest, rest), view)
+            (
+                g.import_texture("grading_lut", texture, desc, rest, rest),
+                view,
+            )
         });
         let mut tonemap = g.add_pass("tonemap", PassKind::Render);
         if let Some((lut, _)) = grading_lut {
