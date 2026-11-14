@@ -3304,6 +3304,127 @@ fn grading_gain_scales_the_scene_before_tone_mapping() {
     }
 }
 
+/// A colour-grading table of `n` slices of `n` x `n` side by side, each texel `f` of the colour
+/// encoded for the screen it stands for.
+fn grading_table(n: u32, f: impl Fn([u8; 3]) -> [u8; 3]) -> (u32, u32, Vec<u8>) {
+    let level = |i: u32| (i as f32 * 255.0 / (n - 1) as f32).round() as u8;
+    let mut texels = Vec::with_capacity((4 * n * n * n) as usize);
+    for g in 0..n {
+        for b in 0..n {
+            for r in 0..n {
+                let [r, g, b] = f([level(r), level(g), level(b)]);
+                texels.extend([r, g, b, 255]);
+            }
+        }
+    }
+    (n * n, n, texels)
+}
+
+/// The largest difference of any channel of any pixel between `a` and what `f` makes of `b`.
+fn furthest(a: &Image, b: &Image, f: impl Fn([u8; 4]) -> [u8; 4]) -> i32 {
+    (0..SIZE)
+        .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let (p, q) = (a.pixel(x, y), f(b.pixel(x, y)));
+            (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).max().unwrap()
+        })
+        .max()
+        .unwrap()
+}
+
+#[test]
+fn an_identity_grading_table_keeps_the_image_and_a_swapping_one_swaps_red_and_blue() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let plain = frame(&mut app);
+        let sky = plain.pixel(2, 2);
+        assert!(
+            sky[2] as i32 > sky[0] as i32 + 40,
+            "{backend:?}: the sky is blue, so a swap shows: {sky:?}"
+        );
+        for n in [16, 32] {
+            let (w, h, identity) = grading_table(n, |c| c);
+            let table = spawn_texture(&mut app.registry, w, h, identity);
+            set_fx(&mut app, |fx| {
+                fx.grading_lut = Some(table);
+                fx.grading_lut_weight = 1.0;
+            });
+            app.update();
+            let kept = furthest(&frame(&mut app), &plain, |p| p);
+            println!("{backend:?}: {n} slices, identity: off by {kept}");
+            assert!(kept <= 1, "{backend:?}: {n} slices keep the image: {kept}");
+            // The same entity's texels changing is a new table.
+            let (_, _, swap) = grading_table(n, |[r, g, b]| [b, g, r]);
+            let blob = app.registry.register_blob(PIXELS_BLOB);
+            app.registry.set_blob(table, blob, swap);
+            app.update();
+            let swapped = frame(&mut app);
+            let off = furthest(&swapped, &plain, |[r, g, b, a]| [b, g, r, a]);
+            println!("{backend:?}: {n} slices, swap: off by {off}");
+            assert!(off <= 1, "{backend:?}: {n} slices swap red and blue: {off}");
+            assert_eq!(
+                stats(&mut app)["texture_bytes"],
+                json!(4 * w * h),
+                "{backend:?}: the table is counted in the VRAM cache"
+            );
+            // At weight 0 the table is not applied at all.
+            set_fx(&mut app, |fx| fx.grading_lut_weight = 0.0);
+            app.update();
+            assert_eq!(differing(&frame(&mut app), &plain), 0, "{backend:?}");
+            app.registry.despawn(table);
+        }
+        // An image that is no strip of slices is no table.
+        let square = spawn_texture(&mut app.registry, 4, 4, vec![255; 64]);
+        set_fx(&mut app, |fx| {
+            fx.grading_lut = Some(square);
+            fx.grading_lut_weight = 1.0;
+        });
+        app.update();
+        assert_eq!(differing(&frame(&mut app), &plain), 0, "{backend:?}");
+    }
+}
+
+#[test]
+fn a_volume_fades_a_grading_table_in_by_its_weight() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = post_fx_scene(backend, |_| {}) else {
+            continue;
+        };
+        let plain = frame(&mut app);
+        let (w, h, swap) = grading_table(32, |[r, g, b]| [b, g, r]);
+        let table = spawn_texture(&mut app.registry, w, h, swap);
+        // Halfway in: the table replaces the defaults' none, and half its weight blends in.
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            PostFxVolume {
+                bounded: false,
+                blend_weight: 0.5,
+                ..PostFxVolume::default()
+            },
+            PostFxSettings {
+                grading_lut: Some(table),
+                grading_lut_weight: 1.0,
+                ..PostFxSettings::overriding(&[
+                    PostFxSettings::GRADING_LUT,
+                    PostFxSettings::GRADING_LUT_WEIGHT,
+                ])
+            },
+        ));
+        app.update();
+        let half = frame(&mut app);
+        let off = furthest(&half, &plain, |[r, g, b, a]| {
+            let mid = ((r as u32 + b as u32 + 1) / 2) as u8;
+            [mid, g, mid, a]
+        });
+        println!("{backend:?}: half a swap: off by {off}");
+        assert!(off <= 1, "{backend:?}: red and blue meet halfway: {off}");
+    }
+}
+
 #[test]
 fn a_bounded_volume_changes_the_view_that_stands_in_it() {
     let _gpu = one_at_a_time();

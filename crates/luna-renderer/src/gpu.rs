@@ -1315,6 +1315,8 @@ struct ViewPlan {
     /// Whether this view draws the shadow atlas's tiles, which every view reads: the frame's first
     /// does.
     draws_tiles: bool,
+    /// The grading table the tone map applies, when it applies one.
+    grading_lut: Option<(TextureHandle, TextureViewHandle, TextureDesc)>,
 }
 
 impl ViewPlan {
@@ -2311,6 +2313,7 @@ impl Pipelines {
                             dimension: ViewDimension::D2Array,
                         },
                         READ,
+                        sampled(SampleType::UnfilterableFloat),
                     ],
                     target: OUTPUT_FORMAT,
                     depth: None,
@@ -2670,6 +2673,8 @@ pub(crate) struct PostFxGpu {
     /// its target this frame steps while the scene got brighter and while it got darker, as speed
     /// times seconds.
     pub adaptation: [f32; 4],
+    /// How much of the grading table the tone map mixes in (0 none), then unused.
+    pub grading_lut: [f32; 4],
 }
 
 /// A blackbody's colour at a temperature in kelvin, from Helland's fit: red is at full below
@@ -2860,6 +2865,7 @@ impl PostFxGpu {
                 ],
                 false => [0.0; 4],
             },
+            grading_lut: [s.grading_lut_weight.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
         }
     }
 
@@ -2874,8 +2880,9 @@ mod post_fx_block_tests {
     use super::*;
     use luna_ecs::{Component, Registry};
 
-    /// Settings the CPU acts on itself: which passes a frame records.
-    const NOT_IN_THE_BLOCK: [&str; 2] = ["antialiasing", "motion_vectors"];
+    /// Settings the CPU acts on itself: which passes a frame records, and the table the tone map
+    /// binds.
+    const NOT_IN_THE_BLOCK: [&str; 3] = ["antialiasing", "motion_vectors", "grading_lut"];
 
     fn block(settings: &PostFxSettings, frame: u32) -> PostFxGpu {
         let temporal = Temporal {
@@ -2905,7 +2912,8 @@ mod post_fx_block_tests {
         for (_, value) in base.as_object_mut().unwrap() {
             let settled = match &*value {
                 serde_json::Value::Array(a) => serde_json::json!(vec![0.6; a.len()]),
-                v if v.is_u64() => serde_json::json!(0),
+                // An entity: none.
+                v if v.is_u64() || v.is_null() => serde_json::json!(0),
                 _ => serde_json::json!(0.6),
             };
             *value = settled;
@@ -2921,7 +2929,7 @@ mod post_fx_block_tests {
             let mut changed = base.clone();
             changed[&name] = match &base[&name] {
                 serde_json::Value::Array(a) => serde_json::json!(vec![1.7; a.len()]),
-                v if v.is_u64() => serde_json::json!(1),
+                v if v.is_u64() || v.is_null() => serde_json::json!(1),
                 _ => serde_json::json!(1.7),
             };
             let reaches = block(&built(&changed), 7) != before;
@@ -3785,9 +3793,18 @@ fn sorted<C: luna_ecs::Component>(
 }
 
 /// One material texture resident in the VRAM cache: its GPU objects (bindless only) and its
-/// texture index (the material array's layer on the portable path).
+/// texture index (the material array's layer on the portable path). A grading table's are its own
+/// on both paths.
 struct TextureGpu {
     texture: Option<(TextureHandle, TextureViewHandle)>,
+}
+
+/// What a texture entity is resident in the VRAM cache as: an image may be a material's and a
+/// grading table at once, and each use has its own GPU copy.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum TextureUse {
+    Material,
+    GradingLut,
 }
 
 /// Everything the renderer owns on the GPU. Dropping it releases the device and all objects.
@@ -3826,10 +3843,11 @@ pub(crate) struct Gpu {
     texture_logs: ChangeFeed,
     /// The textures each `Material` or `MaterialSlots` entity names, for those that name any.
     material_textures: HashMap<Entity, Vec<Entity>>,
-    /// Material textures resident in the VRAM cache and the references that pin the ones the
-    /// last frame drew.
-    textures: ResourceCache<Entity, TextureGpu>,
+    /// Material textures and grading tables resident in the VRAM cache, and the references that
+    /// pin the textures the last frame drew and the tables its views applied.
+    textures: ResourceCache<(Entity, TextureUse), TextureGpu>,
     texture_refs: HashMap<Entity, ResourceRef>,
+    lut_refs: HashMap<Entity, ResourceRef>,
     /// Textures the policy evicted, until they are uploaded again or their texels change.
     textures_evicted: HashSet<Entity>,
     /// Textures whose upload failed, not tried again until their texels change.
@@ -4000,6 +4018,7 @@ impl Gpu {
             material_textures: HashMap::new(),
             textures: ResourceCache::new(0, 0),
             texture_refs: HashMap::new(),
+            lut_refs: HashMap::new(),
             textures_evicted: HashSet::new(),
             textures_failed: HashSet::new(),
             started: luna_platform::Instant::now(),
@@ -4322,7 +4341,9 @@ impl Gpu {
                 any |= self.texture_slots.get(e).is_none();
                 continue;
             }
-            let resident = self.texture_slots.get(e).is_some() || self.textures.find(&e).is_some();
+            self.free_grading_lut(e)?;
+            let resident = self.texture_slots.get(e).is_some()
+                || self.textures.find(&(e, TextureUse::Material)).is_some();
             if resident {
                 self.free_texture(e)?;
             }
@@ -4446,7 +4467,8 @@ impl Gpu {
             }
             None
         };
-        self.textures.insert(e, TextureGpu { texture }, bytes, now);
+        let key = (e, TextureUse::Material);
+        self.textures.insert(key, TextureGpu { texture }, bytes, now);
         self.texture_uploads += 1;
         Ok(())
     }
@@ -4455,7 +4477,7 @@ impl Gpu {
     fn free_texture(&mut self, e: Entity) -> Result<()> {
         self.texture_refs.remove(&e);
         let slot = self.texture_slots.remove(e);
-        if let Some(r) = self.textures.find(&e)
+        if let Some(r) = self.textures.find(&(e, TextureUse::Material))
             && let Some((_, res)) = self.textures.remove(r)
             && let (Some(slot), Some(texture)) = (slot, res.texture)
         {
@@ -4608,18 +4630,104 @@ impl Gpu {
     /// Pins texture `e`, which the frame draws, if it is resident and not pinned yet.
     fn pin_texture(&mut self, e: Entity, now: u64) {
         if !self.texture_refs.contains_key(&e)
-            && let Some(r) = self.textures.find(&e)
+            && let Some(r) = self.textures.find(&(e, TextureUse::Material))
             && self.textures.acquire(r, now).is_some()
         {
             self.texture_refs.insert(e, r);
         }
     }
 
+    /// Makes resident the grading table each of `views` applies and lets the others go by the
+    /// resource policy, as material textures go: a table a view applies is pinned. A view applies
+    /// its table when its weight is above 0, it draws the lit image and the image is a strip of
+    /// slices, `n` slices of `n` x `n` side by side; any other shape is no table. Each table is a
+    /// texture of its own, one level, which the tone map filters itself, so a slice never bleeds
+    /// into its neighbour.
+    fn sync_grading_luts(&mut self, registry: &mut Registry, views: &mut [ViewPlan]) -> Result<()> {
+        let now = luna_resource::now_ms(registry);
+        let blob = registry.register_blob(PIXELS_BLOB);
+        let mut applied = vec![];
+        for plan in views.iter_mut() {
+            let s = plan.fx_settings;
+            let Some(e) = s.grading_lut.filter(|_| s.grading_lut_weight > 0.0 && plan.lit()) else {
+                continue;
+            };
+            let Some((width, height, rgba)) =
+                texels(registry, e, blob).filter(|&(w, h, _)| h >= 2 && w == h * h)
+            else {
+                continue;
+            };
+            let desc = TextureDesc::d2(
+                TextureFormat::Rgba8Unorm,
+                width,
+                height,
+                TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+            );
+            let key = (e, TextureUse::GradingLut);
+            let r = match self.textures.find(&key) {
+                Some(r) => r,
+                None => {
+                    let d = &mut self.device;
+                    let texture = d.create_texture(&desc)?;
+                    write_levels(d, texture, 0, &[(width, height, rgba.to_vec())])?;
+                    ready_for_sampling(d, &[texture])?;
+                    let view = d.create_texture_view(&TextureViewDesc::whole(texture))?;
+                    let resident = TextureGpu {
+                        texture: Some((texture, view)),
+                    };
+                    self.textures
+                        .insert(key, resident, u64::from(4 * width * height), now)
+                }
+            };
+            if !self.lut_refs.contains_key(&e) && self.textures.acquire(r, now).is_some() {
+                self.lut_refs.insert(e, r);
+            }
+            let gpu = self.textures.get(r).and_then(|t| t.texture);
+            plan.grading_lut = gpu.map(|(texture, view)| (texture, view, desc));
+            applied.push(e);
+        }
+        let released: Vec<(Entity, ResourceRef)> = (self.lut_refs.iter())
+            .filter(|(e, _)| !applied.contains(e))
+            .map(|(e, r)| (*e, *r))
+            .collect();
+        for (e, r) in released {
+            self.textures.release(r, now);
+            self.lut_refs.remove(&e);
+        }
+        Ok(())
+    }
+
+    /// Frees the grading table made from `e`, whose texels changed or are gone.
+    fn free_grading_lut(&mut self, e: Entity) -> Result<()> {
+        self.lut_refs.remove(&e);
+        if let Some((_, resident)) = self.textures.remove_key(&(e, TextureUse::GradingLut))
+            && let Some((texture, view)) = resident.texture
+        {
+            // Frames in flight may still read it.
+            self.device.wait_idle()?;
+            self.device.destroy(view)?;
+            self.device.destroy(texture)?;
+        }
+        Ok(())
+    }
+
     /// Sweeps the cache by its policy and frees what it evicts: the GPU objects after a device
     /// idle, and the texture index. Returns whether a texture went.
     fn evict_textures(&mut self, now: u64) -> Result<bool> {
         let mut any = false;
-        for luna_resource::Evicted { key: e, value, .. } in self.textures.sweep(now) {
+        for luna_resource::Evicted { key, value, .. } in self.textures.sweep(now) {
+            let e = match key {
+                (e, TextureUse::Material) => e,
+                (_, TextureUse::GradingLut) => {
+                    // No view applies it, or it would be pinned; one that does uploads it again.
+                    if let Some((texture, view)) = value.texture {
+                        self.device.wait_idle()?;
+                        self.device.destroy(view)?;
+                        self.device.destroy(texture)?;
+                    }
+                    continue;
+                }
+            };
             if let (Some(slot), Some(texture)) = (self.texture_slots.remove(e), value.texture) {
                 self.destroy_texture(slot, texture)?;
             }
@@ -5587,6 +5695,7 @@ impl Gpu {
                 shadows_drawn: view.shadows_drawn_before,
                 shadow_passes: view.shadow_passes,
                 draws_tiles: views.is_empty(),
+                grading_lut: None,
             });
             clips.push(clip);
             slots.use_texture(target.0);
@@ -5632,8 +5741,10 @@ impl Gpu {
             shadows_drawn: self.main.shadows_drawn_before,
             shadow_passes: self.main.shadow_passes,
             draws_tiles: views.is_empty(),
+            grading_lut: None,
         });
         clips.push(clip);
+        self.sync_grading_luts(registry, &mut views)?;
 
         let lists = draw_lists(registry);
         if self.ui.is_none() && !lists.is_empty() {
@@ -7934,7 +8045,17 @@ impl Gpu {
             true => intermediate(g, "ldr"),
             false => out,
         };
-        g.add_pass("tonemap", PassKind::Render)
+        // Uploaded and made ready to sample, like the material textures; a view that applies no
+        // table binds the 1 x 1 placeholder, which the shader reads as none.
+        let grading_lut = plan.grading_lut.map(|(texture, view, desc)| {
+            let rest = ResourceState::ShaderRead(CS);
+            (g.import_texture("grading_lut", texture, desc, rest, rest), view)
+        });
+        let mut tonemap = g.add_pass("tonemap", PassKind::Render);
+        if let Some((lut, _)) = grading_lut {
+            tonemap = tonemap.texture(lut, Access::Sampled(FS));
+        }
+        tonemap
             .texture(sky_faces, Access::Sampled(FS))
             .buffer(view, Access::Uniform(FS))
             .buffer(fx_buffer, Access::Uniform(FS))
@@ -7974,6 +8095,10 @@ impl Gpu {
                         TextureRange::ALL,
                     )?));
                     res.push(BindingResource::whole(ctx.buffer(exposure)));
+                    res.push(match grading_lut {
+                        Some((_, view)) => BindingResource::TextureView(view),
+                        None => tex(ctx, no_velocity_texture)?,
+                    });
                     ctx.push(Command::SetRenderPipeline(p.tonemap.1));
                     binder.bind(ctx, p.tonemap.0, &res)?;
                     ctx.push(fullscreen());

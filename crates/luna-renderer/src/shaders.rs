@@ -150,6 +150,8 @@ struct PostFx {
     // its target this frame steps while the scene got brighter and while it got darker, as speed
     // times seconds
     adaptation: vec4f,
+    // how much of the grading table the tone map mixes in (0 none), then unused
+    grading_lut: vec4f,
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -3837,6 +3839,8 @@ const TONEMAP: &str = r#"
 @group(0) @binding(12) var sky_cube: texture_2d_array<f32>;
 // The view's adapted exposure in EV, which eye adaptation keeps.
 @group(0) @binding(13) var<storage, read> adapted: array<f32>;
+// The grading table: N slices of N x N side by side, or one texel when the view applies none.
+@group(0) @binding(14) var grading_lut: texture_2d<f32>;
 
 // Narkowicz's ACES filmic fit.
 fn aces(x: vec3f) -> vec3f {
@@ -3889,6 +3893,40 @@ fn grade(c: vec3f) -> vec3f {
     let midtones = correct(c, l, post.midtones, post.midtones_extra.x);
     let highlights = correct(c, l, post.highlights, post.highlights_start.x);
     return shadows * w_shadows + midtones * w_midtones + highlights * w_highlights;
+}
+
+// Slice `slice` of the grading table at `rg`, counted in texels from the centre of its first and
+// clamped inside the slice, so its neighbour never bleeds in: a bilinear fetch, made of four loads
+// so that it needs no sampler on either path.
+fn grading_slice(rg: vec2f, slice: u32, n: u32) -> vec3f {
+    let base = vec2u(floor(rg));
+    let next = min(base + vec2u(1u), vec2u(n - 1u));
+    let t = fract(rg);
+    let x = slice * n;
+    let a = textureLoad(grading_lut, vec2u(x + base.x, base.y), 0).rgb;
+    let b = textureLoad(grading_lut, vec2u(x + next.x, base.y), 0).rgb;
+    let c = textureLoad(grading_lut, vec2u(x + base.x, next.y), 0).rgb;
+    let d = textureLoad(grading_lut, vec2u(x + next.x, next.y), 0).rgb;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+// The grading table applied to a tone-mapped colour: looked up by the colour encoded for the
+// screen, as an image editor makes a table, in the two slices of blue around it and mixed between
+// them, then mixed in by the weight.
+fn grading_table(c: vec3f) -> vec3f {
+    let n = textureDimensions(grading_lut).y;
+    if post.grading_lut.x <= 0.0 || n < 2u {
+        return c;
+    }
+    let encoded = linear_to_srgb(saturate(c));
+    let at = encoded * f32(n - 1u);
+    let slice = min(u32(at.b), n - 2u);
+    let looked = mix(
+        grading_slice(at.rg, slice, n),
+        grading_slice(at.rg, slice + 1u, n),
+        at.b - f32(slice),
+    );
+    return srgb_to_linear(mix(encoded, looked, post.grading_lut.x));
 }
 
 fn hash21(p: vec2f) -> f32 {
@@ -4014,6 +4052,7 @@ fn tonemap(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             color = grade(color * post.white.rgb);
         }
         color = tone_map(color, u32(post.tone.y));
+        color = grading_table(color);
         if post.white.w > 0.0 {
             color *= vignette((vec2f(p) + vec2f(0.5)) / size);
         }
