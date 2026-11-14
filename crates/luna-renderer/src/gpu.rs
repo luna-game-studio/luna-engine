@@ -5155,7 +5155,13 @@ impl Gpu {
         }
         let uploaded_before = self.device.uploaded_bytes();
         self.sync_assets(registry)?;
-        let mut slots = self.slots.prepare(&mut self.device, registry)?;
+        // A strand set's positions are kept for a frame, for the strands' own motion.
+        let scene = self
+            .scene
+            .get_or_insert_with(|| SceneQueries::new(registry));
+        let strand_sets = sorted(registry, &mut scene.strand_sets);
+        let kept: Vec<Entity> = strand_sets.iter().filter_map(|(_, s)| s.positions).collect();
+        let mut slots = self.slots.prepare(&mut self.device, registry, &kept)?;
         self.sync_render_targets(registry, &mut slots)?;
         let settings = registry
             .find_singleton(RENDERER)
@@ -5257,7 +5263,6 @@ impl Gpu {
             frame
         });
         // No strands add no pass.
-        let scene = self.scene.as_mut().unwrap();
         let slot_data = &self.slots;
         let buffer = |e: Option<Entity>| {
             let (handle, size) = slot_data.storage_buffer(e?)?;
@@ -5267,12 +5272,15 @@ impl Gpu {
                 state: REST,
             })
         };
-        let draws: Vec<StrandDraw> = sorted(registry, &mut scene.strand_sets)
+        let draws: Vec<StrandDraw> = strand_sets
             .into_iter()
-            .filter_map(|(_, set)| {
+            .filter_map(|(entity, set)| {
                 let (positions, segments) = (buffer(set.positions)?, buffer(set.segments)?);
                 let draw = StrandDraw {
+                    entity,
                     positions,
+                    // Positions no pass wrote this frame are where they were.
+                    previous: slots.previous(positions.handle).unwrap_or(positions.handle),
                     segments,
                     set,
                 };
@@ -5314,7 +5322,12 @@ impl Gpu {
                 let gpu = self.strands.as_mut().unwrap();
                 Some(gpu.prepare(&mut self.device, draws)?)
             }
-            true => None,
+            true => {
+                if let Some(gpu) = &mut self.strands {
+                    gpu.forget();
+                }
+                None
+            }
         };
         let strand_counts = strands.as_ref().map_or((0, 0), StrandFrame::counts);
         // No dynamic meshes add no pass.
@@ -6082,7 +6095,8 @@ impl Gpu {
         // What casts into the shadow maps besides the clusters, imported once for every view.
         // shortcut: the atlas tiles are drawn in the frame's first view, so with a camera target
         // drawn before the main view they read strand positions before the main view's slot passes
-        // write them, a frame late; draw the tiles after the slot passes if a scene shows it.
+        // write them: a frame late, or two in a frame a pass writes them, whose buffer then still
+        // holds the frame before last's; draw the tiles after the slot passes if a scene shows it.
         let casters = Casters {
             dynamic: dynamic.map(|d| {
                 let buffers = d.import(&mut g);
@@ -7585,6 +7599,10 @@ impl Gpu {
                 depth,
                 (sky_faces, forward_maps, atlas),
             );
+            // A strand moves by its own positions and transform, which only its own draw knows.
+            if let Some(map) = velocity {
+                strands.add_motion_pass(g, binder, view, buffers, map, depth);
+            }
         }
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);

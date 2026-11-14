@@ -334,6 +334,9 @@ struct Buffer {
     handle: BufferHandle,
     desc: BufferDesc,
     usage: u32,
+    /// For a buffer whose contents are kept for a frame: the buffer it takes turns with, which
+    /// holds them as they were before the last frame that wrote them.
+    spare: Option<BufferHandle>,
 }
 
 #[derive(Clone, Copy)]
@@ -395,12 +398,45 @@ struct FramePass {
     target: Option<Res>,
 }
 
+impl FramePass {
+    /// Whether the pass writes buffer `h`: it binds it writable and has groups to dispatch.
+    fn writes(&self, h: BufferHandle) -> bool {
+        let idle = matches!(self.work, Work::Groups(g) if g.contains(&0));
+        !idle
+            && (self.bindings.iter()).any(|b| {
+                matches!(b, Bound::Res(Res::Buffer(x, _), Access::StorageWrite(_)) if *x == h)
+            })
+    }
+
+    /// Binds buffer `to` wherever the pass binds `from`.
+    fn rebind(&mut self, from: BufferHandle, to: BufferHandle) {
+        let swap = |r: &mut Res| {
+            if let Res::Buffer(h, _) = r
+                && *h == from
+            {
+                *h = to;
+            }
+        };
+        for b in &mut self.bindings {
+            if let Bound::Res(r, _) = b {
+                swap(r);
+            }
+        }
+        if let Work::DispatchIndirect(r, _) | Work::DrawIndirect(r, _) = &mut self.work {
+            swap(r);
+        }
+    }
+}
+
 /// The passes of one frame, sorted by slot and order; describes the graph of `describe_frame`.
 #[derive(Clone, Default)]
 pub(crate) struct SlotFrame {
     passes: Vec<FramePass>,
     /// The textures the frame's passes use.
     textures: Vec<TextureHandle>,
+    /// Kept buffers the frame's passes write: the one they write, and the one holding the
+    /// contents as the frame before left them.
+    kept: Vec<(BufferHandle, BufferHandle)>,
 }
 
 /// The renderer's GPU objects for render-slot entities, and its compiled pass shaders.
@@ -484,8 +520,14 @@ impl Slots {
     }
 
     /// Follows the Registry's slot entities: creates, uploads and frees GPU data, drops the
-    /// programs of changed shaders, and resolves every pass for this frame.
-    pub fn prepare(&mut self, device: &mut Device, registry: &mut Registry) -> Result<SlotFrame> {
+    /// programs of changed shaders, and resolves every pass for this frame. The contents of the
+    /// `GpuBuffer` entities of `kept` are kept for a frame (see [`Slots::keep`]).
+    pub fn prepare(
+        &mut self,
+        device: &mut Device,
+        registry: &mut Registry,
+        kept: &[Entity],
+    ) -> Result<SlotFrame> {
         let blobs = Blobs::new(registry);
         self.sync_buffers(device, registry, blobs)?;
         self.sync_textures(device, registry, blobs)?;
@@ -532,7 +574,48 @@ impl Slots {
             registry.set_blob(e, blobs.error, why.as_bytes());
             self.errors.insert(e, why);
         }
+        self.keep(device, kept, &mut frame)?;
         Ok(frame)
+    }
+
+    /// Swaps each buffer of `kept` that a pass of `frame` writes with its spare, so the passes
+    /// write over what the frame before last left and what the frame before left stays: they
+    /// bind the spare, and `frame` tells which buffer holds the contents as they were. A pass
+    /// writing a kept buffer therefore writes all of it and does not read it. Spares of buffers
+    /// no longer kept are freed.
+    fn keep(&mut self, device: &mut Device, kept: &[Entity], frame: &mut SlotFrame) -> Result<()> {
+        for (e, b) in &mut self.buffers {
+            if !kept.contains(e)
+                && let Some(spare) = b.spare.take()
+            {
+                device.destroy(spare)?;
+            }
+        }
+        for e in kept {
+            let Some(b) = self.buffers.get_mut(e) else {
+                continue;
+            };
+            let old = b.handle;
+            // Two strand sets may read one buffer: it swaps once.
+            let swapped = frame.kept.iter().any(|&(now, _)| now == old);
+            if swapped || !frame.passes.iter().any(|p| p.writes(old)) {
+                continue;
+            }
+            let new = match b.spare {
+                Some(spare) => spare,
+                None => {
+                    let spare = device.create_buffer(&b.desc)?;
+                    device.write_buffer(spare, 0, &vec![0; b.desc.size as usize])?;
+                    spare
+                }
+            };
+            (b.handle, b.spare) = (new, Some(old));
+            for p in &mut frame.passes {
+                p.rebind(old, new);
+            }
+            frame.kept.push((new, old));
+        }
+        Ok(())
     }
 
     /// After a frame ran: its textures rest in shader-read state, and readbacks start (at most
@@ -620,6 +703,9 @@ impl Slots {
             if !same {
                 if let Some(h) = self.buffers.remove(&e) {
                     device.destroy(h.handle)?;
+                    if let Some(spare) = h.spare {
+                        device.destroy(spare)?;
+                    }
                 }
                 let Some(w) = want else { continue };
                 let mut usage = BufferUsage::COPY_DST | BufferUsage::COPY_SRC;
@@ -646,6 +732,7 @@ impl Slots {
                         handle,
                         desc,
                         usage,
+                        spare: None,
                     },
                 );
             }
@@ -1258,6 +1345,12 @@ impl SlotFrame {
     pub fn binds_buffer(&self, handle: BufferHandle) -> bool {
         (self.passes.iter().flat_map(|p| &p.bindings))
             .any(|b| matches!(b, Bound::Res(Res::Buffer(h, _), _) if *h == handle))
+    }
+
+    /// For a kept buffer the frame's passes write into `handle`: the buffer holding its contents
+    /// as the frame before left them.
+    pub fn previous(&self, handle: BufferHandle) -> Option<BufferHandle> {
+        (self.kept.iter()).find_map(|&(now, before)| (now == handle).then_some(before))
     }
 
     /// Marks render-slot texture `t` as used by the frame (it rests in shader-read state after).

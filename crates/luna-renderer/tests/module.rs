@@ -681,6 +681,20 @@ fn strands_draw_after_lighting_with_commands_independent_of_their_count() {
 }
 
 #[test]
+fn strands_write_their_own_motion_right_after_they_are_drawn() {
+    let mut app = scene();
+    add_strands(&mut app, 8);
+    app.update();
+    let passes = live_passes(&mut app);
+    assert!(!passes.contains(&"strand_motion".to_owned()), "{passes:?}");
+    post_fx(&mut app).motion_vectors = 1;
+    app.update();
+    let passes = live_passes(&mut app);
+    let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
+    assert_eq!(at("strand_motion"), at("strands") + 1, "{passes:?}");
+}
+
+#[test]
 fn a_strand_set_skips_buffers_that_are_not_there_and_draws_once_they_are() {
     let stats = |app: &mut App| app.invoke("render.stats", json!({})).unwrap();
     let mut app = scene();

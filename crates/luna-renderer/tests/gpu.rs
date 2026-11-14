@@ -7895,6 +7895,160 @@ fn a_dynamic_mesh_that_moves_writes_its_own_motion_and_one_that_stops_writes_non
     }
 }
 
+/// A camera three meters in front of the origin showing the motion view, and the strand of
+/// `spawn_strand` a metre wide.
+fn strand_motion_scene(backend: Backend) -> Option<(App, luna_ecs::Entity)> {
+    let mut app = new_app(backend, SIZE)?;
+    let camera = app.registry.spawn((
+        Transform::from_translation([0.0, 0.0, 3.0]),
+        Camera {
+            fov_y: FOV,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    set_fx(&mut app, |fx| fx.motion_vectors = 1);
+    set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
+    Some((app, camera))
+}
+
+#[test]
+fn a_new_strand_writes_the_camera_s_motion_and_one_its_transform_moves_its_own() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some((mut app, camera)) = strand_motion_scene(backend) else {
+            continue;
+        };
+        app.update();
+        // The strand comes as the camera slides right: at its depth that moves it left on
+        // screen, where the sky behind it stays.
+        spawn_strand(&mut app, Vec3::ZERO);
+        each::<StrandSet>(&mut app, |s| s.width = 1.0);
+        app.registry
+            .get_mut::<Transform>(camera)
+            .unwrap()
+            .translation = [0.4, 0.0, 3.0];
+        app.update();
+        let first = center(&frame(&mut app));
+        app.update();
+        let still = center(&frame(&mut app));
+        // Its transform takes it right.
+        let at = glam::Mat4::from_translation(Vec3::new(0.3, 0.0, 0.0)).to_cols_array();
+        each::<StrandSet>(&mut app, |s| s.world_from_local = at);
+        app.update();
+        let moving = center(&frame(&mut app));
+        app.update();
+        let stopped = center(&frame(&mut app));
+        println!(
+            "{backend:?}: first {first:?}, still {still:?}, moving {moving:?}, stopped {stopped:?}"
+        );
+        assert!(
+            first[0] < 176 && first[1].abs_diff(188) < 12,
+            "{backend:?}: the camera's slide moved the new strand left, {first:?}"
+        );
+        assert!(
+            still[0].abs_diff(188) < 6,
+            "{backend:?}: a still strand reprojects onto itself, {still:?}"
+        );
+        assert!(
+            moving[0] > 200 && moving[1].abs_diff(188) < 12,
+            "{backend:?}: the strand went right, {moving:?}"
+        );
+        assert!(
+            stopped[0].abs_diff(188) < 6,
+            "{backend:?}: a strand that stopped has no velocity, {stopped:?}"
+        );
+    }
+}
+
+/// A pass shader that writes the strand of `spawn_strand` moved `sway[0]` along x.
+const SWAY: &str = "
+@group(0) @binding(0) var<storage, read_write> positions: array<f32>;
+@group(0) @binding(1) var<storage, read> sway: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if 3u * i + 2u < arrayLength(&positions) {
+        positions[3u * i] = sway[0];
+        positions[3u * i + 1u] = -2.0 + 0.5 * f32(i);
+        positions[3u * i + 2u] = 0.0;
+    }
+}";
+
+/// Adds a `simulate` pass of `SWAY` writing the positions of `app`'s one strand set; returns the
+/// buffer whose first word is how far it sways, which starts at 0.
+fn sway_strand(app: &mut App) -> luna_ecs::Entity {
+    let mut positions = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &StrandSet)>()
+        .for_each(&mut app.registry, |(_, s)| positions = s.positions);
+    let sway = app.registry.spawn((GpuBuffer {
+        size: 4,
+        usage: GpuBuffer::STORAGE,
+    },));
+    set_sway(app, sway, 0.0);
+    let bindings = [
+        Binding::Resource(positions.unwrap()),
+        Binding::Resource(sway),
+    ];
+    slot_pass(app, Slot::Simulate, RenderPass::COMPUTE, SWAY, &bindings);
+    sway
+}
+
+fn set_sway(app: &mut App, sway: luna_ecs::Entity, x: f32) {
+    let data = app.registry.register_blob(DATA_BLOB);
+    app.registry.set_blob(sway, data, x.to_le_bytes());
+}
+
+#[test]
+fn a_strand_its_pass_sways_writes_its_own_motion_and_none_while_the_pass_rests() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some((mut app, _)) = strand_motion_scene(backend) else {
+            continue;
+        };
+        spawn_strand(&mut app, Vec3::ZERO);
+        each::<StrandSet>(&mut app, |s| s.width = 1.0);
+        let sway = sway_strand(&mut app);
+        app.update();
+        app.update();
+        let still = center(&frame(&mut app));
+        // The pass sways the strand left.
+        set_sway(&mut app, sway, -0.3);
+        app.update();
+        let moving = center(&frame(&mut app));
+        // The pass dispatches nothing: the strand stays where it was last written.
+        each::<RenderPass>(&mut app, |p| p.groups = [0; 3]);
+        app.update();
+        let resting = center(&frame(&mut app));
+        // The pass writes it where it is again.
+        each::<RenderPass>(&mut app, |p| p.groups = [1, 1, 1]);
+        app.update();
+        let rewritten = center(&frame(&mut app));
+        println!(
+            "{backend:?}: still {still:?}, moving {moving:?}, resting {resting:?}, rewritten \
+             {rewritten:?}"
+        );
+        assert!(
+            still[0].abs_diff(188) < 6,
+            "{backend:?}: a strand written in place reprojects onto itself, {still:?}"
+        );
+        assert!(
+            moving[0] < 176 && moving[1].abs_diff(188) < 12,
+            "{backend:?}: the strand swayed left, {moving:?}"
+        );
+        assert!(
+            resting[0].abs_diff(188) < 6,
+            "{backend:?}: a strand no pass wrote has no velocity, {resting:?}"
+        );
+        assert!(
+            rewritten[0].abs_diff(188) < 6,
+            "{backend:?}: a strand written where it was has no velocity, {rewritten:?}"
+        );
+    }
+}
+
 #[test]
 fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
     let _gpu = one_at_a_time();
@@ -8698,6 +8852,106 @@ fn a_dynamic_ball_crossing_the_frame_leaves_no_trail_and_stays_as_smooth_as_an_i
             dynamic.1,
             instance.1
         );
+    }
+}
+
+/// How a strand in `strand_crossing` gets where it is.
+#[derive(Clone, Copy, Debug)]
+enum StrandMove {
+    Still,
+    Transform,
+    Pass,
+}
+
+/// A dark strand 0.6 m wide in front of `dark_ball`'s sky (the ball out of view), resolved over
+/// time: still, or crossing the frame at ten pixels a frame moved by its transform or by a pass
+/// that writes its positions. Then how many pixels of the last frame lie further from the
+/// strand's middle than its outline and a few pixels of ramp yet differ from the sky, and how
+/// many lie between the strand's tone and the sky's.
+fn strand_crossing(backend: Backend, moved: StrandMove) -> Option<(usize, u32)> {
+    const STEP: f32 = 0.17;
+    const WIDTH: f32 = 0.6;
+    let mut app = dark_ball(backend, 2)?;
+    let mut ball = None;
+    app.registry
+        .query::<(luna_ecs::Entity, &MeshInstance)>()
+        .for_each(&mut app.registry, |(e, _)| ball = Some(e));
+    app.registry.get_mut::<Transform>(ball?).unwrap().translation = [100.0, 0.0, 0.0];
+    spawn_strand(&mut app, Vec3::ZERO);
+    each::<StrandSet>(&mut app, |s| {
+        s.width = WIDTH;
+        s.color = [0.0; 3];
+    });
+    let sway = sway_strand(&mut app);
+    let place = |app: &mut App, x: f32| match moved {
+        StrandMove::Pass => set_sway(app, sway, x),
+        _ => {
+            let at = glam::Mat4::from_translation(Vec3::new(x, 0.0, 0.0)).to_cols_array();
+            each::<StrandSet>(app, |s| s.world_from_local = at);
+        }
+    };
+    let mut x = 0.9;
+    place(&mut app, x);
+    for _ in 0..8 {
+        app.update();
+    }
+    for _ in 0..10 {
+        if !matches!(moved, StrandMove::Still) {
+            x -= STEP;
+            place(&mut app, x);
+        }
+        app.update();
+    }
+    let image = frame(&mut app);
+    let sky = luminance(image.pixel(2, 2));
+    let half = EDGE_SIZE as f32 / 2.0;
+    let per_meter = half / 4.0 / (FOV / 2.0).tan();
+    let (middle, reach) = (half + x * per_meter, WIDTH / 2.0 * per_meter + 6.0);
+    let tone = luminance(image.pixel(middle as u32, EDGE_SIZE / 2));
+    let pixels = || (0..EDGE_SIZE).flat_map(|y| (0..EDGE_SIZE).map(move |x| (x, y)));
+    let trail = pixels()
+        .filter(|&(px, _)| (px as f32 - middle).abs() > reach)
+        .filter(|&(px, py)| luminance(image.pixel(px, py)).abs_diff(sky) > 40)
+        .count();
+    let between = (tone.min(sky) + 40)..(tone.max(sky) - 40);
+    let smoothed = pixels()
+        .filter(|&(px, py)| between.contains(&luminance(image.pixel(px, py))))
+        .count();
+    Some((trail, smoothed as u32))
+}
+
+#[test]
+fn a_strand_crossing_the_frame_leaves_no_trail_and_stays_as_smooth_as_a_still_one() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let (Some(still), Some(moved), Some(swayed)) = (
+            strand_crossing(backend, StrandMove::Still),
+            strand_crossing(backend, StrandMove::Transform),
+            strand_crossing(backend, StrandMove::Pass),
+        ) else {
+            continue;
+        };
+        println!(
+            "{backend:?}: trail and smoothed outline pixels {still:?} still, {moved:?} moved by \
+             its transform, {swayed:?} moved by a pass"
+        );
+        for (how, crossing) in [("transform", moved), ("pass", swayed)] {
+            assert!(
+                crossing.0 <= still.0 + 20,
+                "{backend:?}: the strand its {how} moves leaves {} pixels behind, a still one {}",
+                crossing.0,
+                still.0
+            );
+            // Taken for still, the crossing strand's history is clamped away along its outline,
+            // which then keeps next to no smoothed pixels.
+            assert!(
+                crossing.1 * 10 >= still.1 * 9,
+                "{backend:?}: the outline of the strand its {how} moves keeps {} smoothed pixels, \
+                 a still one's {}",
+                crossing.1,
+                still.1
+            );
+        }
     }
 }
 

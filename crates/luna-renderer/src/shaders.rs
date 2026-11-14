@@ -4923,27 +4923,38 @@ fn ui_style_box(p: UiPrim, at: vec2f, ppu: f32) -> vec4f {
 
 const STRANDS: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
-// Five per draw: the model matrix columns, then (linear rgb color, width in meters).
+// Nine per draw: the model matrix columns, then (linear rgb color, width in meters), then the
+// model matrix columns of the frame before.
 @group(0) @binding(1) var<storage, read> strand_items: array<vec4f>;
 // Packed xyz per vertex, local space.
 @group(0) @binding(2) var<storage, read> strand_positions: array<f32>;
 // Per segment, the first of its two vertices. The shadow passes bind these four and nothing after
 // them.
 @group(0) @binding(3) var<storage, read> strand_segments: array<u32>;
-@group(0) @binding(4) var<storage, read> lights: array<Light>;
-// The prefiltered sky, after the light grid's two at 5 and 6, then the sun's four cascades; the
-// local lights' atlas follows them at 12.
-@group(0) @binding(7) var sky_cube: texture_2d_array<f32>;
-@group(0) @binding(8) var scene_shadow_map: texture_depth_2d;
-@group(0) @binding(9) var scene_shadow_map_c1: texture_depth_2d;
-@group(0) @binding(10) var scene_shadow_map_c2: texture_depth_2d;
-@group(0) @binding(11) var scene_shadow_map_c3: texture_depth_2d;
+// The positions as the frame before left them. The motion pass binds these five.
+@group(0) @binding(4) var<storage, read> strand_previous: array<f32>;
+@group(0) @binding(5) var<storage, read> lights: array<Light>;
+// The prefiltered sky, after the light grid's two at 6 and 7, then the sun's four cascades; the
+// local lights' atlas follows them at 13.
+@group(0) @binding(8) var sky_cube: texture_2d_array<f32>;
+@group(0) @binding(9) var scene_shadow_map: texture_depth_2d;
+@group(0) @binding(10) var scene_shadow_map_c1: texture_depth_2d;
+@group(0) @binding(11) var scene_shadow_map_c2: texture_depth_2d;
+@group(0) @binding(12) var scene_shadow_map_c3: texture_depth_2d;
 
 struct StrandOut {
-    @builtin(position) position: vec4f,
+    // The motion pass draws the ribbons again and keeps the fragments the depth already holds, so
+    // both passes have to put each one at the same depth.
+    @builtin(position) @invariant position: vec4f,
     @location(0) world: vec3f,
     @location(1) tangent: vec3f,
     @location(2) @interpolate(flat) item: u32,
+}
+
+// Item `item`'s model matrix: this frame's at `at` 0, the frame before's at 5.
+fn strand_model(item: u32, at: u32) -> mat4x4f {
+    let i = 9u * item + at;
+    return mat4x4f(strand_items[i], strand_items[i + 1u], strand_items[i + 2u], strand_items[i + 3u]);
 }
 
 fn strand_point(m: mat4x4f, v: u32) -> vec3f {
@@ -4960,8 +4971,8 @@ struct StrandCorner {
 // face `towards`, a place (w 1) or a way (w 0), and never narrower than `least` times the distance
 // from that place.
 fn strand_corner(index: u32, item: u32, towards: vec4f, least: f32) -> StrandCorner {
-    let m = mat4x4f(strand_items[5u * item], strand_items[5u * item + 1u], strand_items[5u * item + 2u], strand_items[5u * item + 3u]);
-    let width = strand_items[5u * item + 4u].w;
+    let m = strand_model(item, 0u);
+    let width = strand_items[9u * item + 4u].w;
     let first = strand_segments[index / 6u];
     let corner = index % 6u;
     // Corners 1, 2 and 4 sit at the segment's end; 2, 4 and 5 on its positive side.
@@ -4984,6 +4995,40 @@ fn strand_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u
     // view.viewport.z is pixels per meter at distance 1: never thinner than a pixel and a half.
     let c = strand_corner(index, item, vec4f(view.eye.xyz, 1.0), 1.5 / view.viewport.z);
     return StrandOut(view.clip_from_world * vec4f(c.world, 1.0), c.world, c.tangent, item);
+}
+
+struct StrandMotionOut {
+    @builtin(position) @invariant position: vec4f,
+    @location(0) world: vec3f,
+    // Where the point was a frame ago.
+    @location(1) before: vec3f,
+}
+
+// The ribbons as `strand_vs` places them, each corner with where it was a frame ago: moved as the
+// point of the strand it stands beside moved, by its positions and its transform.
+@vertex
+fn strand_motion_vs(@builtin(vertex_index) index: u32, @builtin(instance_index) item: u32) -> StrandMotionOut {
+    let c = strand_corner(index, item, vec4f(view.eye.xyz, 1.0), 1.5 / view.viewport.z);
+    let first = strand_segments[index / 6u];
+    let v = select(first, first + 1u, ((22u >> (index % 6u)) & 1u) == 1u);
+    let now = strand_point(strand_model(item, 0u), v);
+    let p = vec3f(strand_previous[3u * v], strand_previous[3u * v + 1u], strand_previous[3u * v + 2u]);
+    let then = (strand_model(item, 5u) * vec4f(p, 1.0)).xyz;
+    return StrandMotionOut(view.clip_from_world * vec4f(c.world, 1.0), c.world, c.world + then - now);
+}
+
+// The strand's own motion, written over what the motion pass wrote for its pixels, which is what
+// lies behind it: as that pass writes it, this frame's place less last frame's, without the
+// frames' jitter.
+@fragment
+fn strand_motion_fs(in: StrandMotionOut) -> @location(0) vec4f {
+    let now = view.clip_from_world * vec4f(in.world, 1.0);
+    let prev = view.prev_clip_from_world * vec4f(in.before, 1.0);
+    var v = vec2f(0.0);
+    if prev.w > 0.0 && now.w > 0.0 {
+        v = now.xy / now.w - prev.xy / prev.w - view.jitter.zw;
+    }
+    return vec4f(v, 0.0, 1.0);
 }
 
 // A shadow map takes the ribbons turned to its light, as wide as they are.
@@ -5013,7 +5058,7 @@ fn strand_facing(t: vec3f, l: vec3f, otherwise: vec3f) -> vec3f {
 
 @fragment
 fn strand_fs(in: StrandOut) -> @location(0) vec4f {
-    let albedo = strand_items[5u * in.item + 4u].rgb;
+    let albedo = strand_items[9u * in.item + 4u].rgb;
     let t = normalize(in.tangent);
     let v = normalize(view.eye.xyz - in.world);
     // A strand has no normal of its own: the sky's light reaches it as it reaches a surface facing
@@ -5913,12 +5958,12 @@ pub(crate) fn debug_draw(v: Variant) -> Shader {
     shader
 }
 /// The strands, lit with the sun's cascades and the local lights' atlas, which follows the
-/// cascades at 12.
+/// cascades at 13.
 pub(crate) fn strands(v: Variant) -> Shader {
-    let atlas = local_shadows(12);
+    let atlas = local_shadows(13);
     let mut parts = STRANDS_PARTS.to_vec();
     parts.push(&atlas);
-    let mut shader = lit(v, &parts, 5);
+    let mut shader = lit(v, &parts, 6);
     shader.source += &caster_entries("strand");
     shader
 }

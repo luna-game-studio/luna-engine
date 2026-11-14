@@ -5,6 +5,8 @@
 //! A [`StrandSet`] entity draws every frame until changed or despawned. Without strand sets the
 //! frame has no strand pass.
 
+use std::collections::HashMap;
+
 use glam::Mat4;
 use luna_ecs::{Entity, component};
 use luna_render_graph::{
@@ -25,6 +27,14 @@ component! {
     /// in meters (never drawn thinner than 1.5 pixels). Strands cast shadows from every light that
     /// casts one and are darkened by the shadows of the sun and of every spot and point light that
     /// holds atlas tiles.
+    ///
+    /// Strands write their own motion: how far their transform and their positions moved since
+    /// the frame before. The positions buffer is two buffers that take turns: in a frame a render
+    /// pass writes it (binds it writable and dispatches work), the pass writes into the one that
+    /// holds the positions of the frame before last, so it writes every position and reads none,
+    /// and the other keeps the frame before's. Positions only written from the CPU move with
+    /// their transform alone; a set drawn for the first time, or from other positions or another
+    /// segment count than the frame before, has the camera's motion only.
     pub struct StrandSet {
         pub positions: Option<Entity>,
         pub segments: Option<Entity>,
@@ -57,7 +67,11 @@ pub(crate) struct StrandBuffer {
 /// A strand set with its buffers found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrandDraw {
+    pub entity: Entity,
     pub positions: StrandBuffer,
+    /// The buffer holding the positions as the frame before left them: `positions` when no pass
+    /// wrote them this frame.
+    pub previous: BufferHandle,
     pub segments: StrandBuffer,
     pub set: StrandSet,
 }
@@ -69,14 +83,19 @@ impl StrandDraw {
 }
 
 /// The strand pass's pipeline (made on the first frame with strands), the pipelines that draw the
-/// strands depth-only into the shadow maps, and the per-draw items.
+/// strands depth-only into the shadow maps and into the motion vectors, and the per-draw items.
 pub(crate) struct StrandGpu {
     layout: Layout,
     pipeline: RenderPipelineHandle,
     /// One per shadow map, over a layout that binds the view, the items, the positions and the
     /// segments.
     shadow: (Layout, [RenderPipelineHandle; 5]),
+    /// Over a layout that binds those four and the positions of the frame before.
+    motion: (Layout, RenderPipelineHandle),
     items: GpuBuffer,
+    /// What each set drawn the frame before was drawn from: its positions entity and size, its
+    /// segment count and its transform.
+    drawn: HashMap<Entity, (Option<Entity>, u64, u32, [f32; 16])>,
 }
 
 /// What one frame's strand pass draws.
@@ -85,15 +104,17 @@ pub(crate) struct StrandFrame {
     layout: Layout,
     pipeline: RenderPipelineHandle,
     shadow: (Layout, [RenderPipelineHandle; 5]),
+    motion: (Layout, RenderPipelineHandle),
     items: GpuBuffer,
     draws: Vec<StrandDraw>,
 }
 
-/// A frame's strand buffers in its graph: the items, then each draw's positions and segments.
+/// A frame's strand buffers in its graph: the items, then each draw's positions, segments and
+/// positions of the frame before.
 #[derive(Clone)]
 pub(crate) struct StrandBuffers {
     items: BufferId,
-    draws: Vec<(BufferId, BufferId)>,
+    draws: Vec<[BufferId; 3]>,
 }
 
 impl StrandGpu {
@@ -111,10 +132,12 @@ impl StrandGpu {
             device,
             shaders::strands,
             stages,
-            // The view, the items, the positions and segments, the lights, the light grid's two,
-            // the prefiltered sky, the sun's four cascades and the local lights' atlas.
+            // The view, the items, the positions and segments, the positions of the frame before,
+            // the lights, the light grid's two, the prefiltered sky, the sun's four cascades and
+            // the local lights' atlas.
             &[
                 UNIFORM,
+                READ,
                 READ,
                 READ,
                 READ,
@@ -162,30 +185,85 @@ impl StrandGpu {
             "strand",
             Topology::TriangleList,
         )?;
+        let (motion_module, motion_layout, motion_pipeline_layout) = variants.layouts(
+            device,
+            shaders::strands,
+            stages,
+            &[UNIFORM, READ, READ, READ, READ],
+        )?;
+        let motion = device.create_render_pipeline(&RenderPipelineDesc {
+            layout: motion_pipeline_layout,
+            vertex: ShaderEntry::new(motion_module, "strand_motion_vs"),
+            vertex_buffers: vec![],
+            fragment: Some(ShaderEntry::new(motion_module, "strand_motion_fs")),
+            color_targets: vec![ColorTarget {
+                format: TextureFormat::Rg32Float,
+                blend: BlendMode::Replace,
+            }],
+            primitive: PrimitiveState {
+                cull: CullMode::None,
+                ..PrimitiveState::default()
+            },
+            // Keeps the fragments at the depth the strand pass left, so a strand covers only its
+            // own.
+            depth: Some(DepthState {
+                format: TextureFormat::Depth32Float,
+                write: false,
+                compare: CompareFn::GreaterEqual,
+            }),
+        })?;
         Ok(StrandGpu {
             layout,
             pipeline,
             shadow: (shadow_layout, shadow),
+            motion: (motion_layout, motion),
             items: GpuBuffer::new(device, 16, BufferUsage::STORAGE)?,
+            drawn: HashMap::new(),
         })
     }
 
-    /// Uploads each draw's transform, color and width (five `vec4f` per draw).
-    pub fn prepare(&mut self, device: &mut Device, draws: Vec<StrandDraw>) -> Result<StrandFrame> {
+    /// Uploads each draw's transform, color and width and its transform of the frame before
+    /// (nine `vec4f` per draw). A set drawn the frame before from the same positions and as many
+    /// segments moves from where it was then; any other set has only the camera's motion, its
+    /// positions and transform of the frame before taken to be this frame's.
+    pub fn prepare(
+        &mut self,
+        device: &mut Device,
+        mut draws: Vec<StrandDraw>,
+    ) -> Result<StrandFrame> {
         let mut items: Vec<[f32; 4]> = vec![];
-        for d in &draws {
-            items.extend(Mat4::from_cols_array(&d.set.world_from_local).to_cols_array_2d());
+        let mut drawn = HashMap::with_capacity(draws.len());
+        for d in &mut draws {
+            let now = d.set.world_from_local;
+            let held = (d.set.positions, d.positions.size, d.segment_count());
+            let before = match self.drawn.get(&d.entity) {
+                Some(&(p, size, n, before)) if (p, size, n) == held => before,
+                _ => {
+                    d.previous = d.positions.handle;
+                    now
+                }
+            };
+            drawn.insert(d.entity, (held.0, held.1, held.2, now));
+            items.extend(Mat4::from_cols_array(&now).to_cols_array_2d());
             let [r, g, b] = d.set.color;
             items.push([r, g, b, d.set.width]);
+            items.extend(Mat4::from_cols_array(&before).to_cols_array_2d());
         }
+        self.drawn = drawn;
         self.items.write(device, bytemuck::cast_slice(&items))?;
         Ok(StrandFrame {
             layout: self.layout,
             pipeline: self.pipeline,
             shadow: self.shadow,
+            motion: self.motion,
             items: self.items,
             draws,
         })
+    }
+
+    /// After a frame that drew no strands: the next one finds none drawn the frame before.
+    pub fn forget(&mut self) {
+        self.drawn.clear();
     }
 }
 
@@ -208,10 +286,15 @@ impl StrandFrame {
         };
         let draws = (self.draws.iter())
             .map(|d| {
-                (
+                let previous = StrandBuffer {
+                    handle: d.previous,
+                    ..d.positions
+                };
+                [
                     import(g, "strand_positions", d.positions),
                     import(g, "strand_segments", d.segments),
-                )
+                    import(g, "strand_previous", previous),
+                ]
             })
             .collect();
         StrandBuffers {
@@ -256,23 +339,19 @@ impl StrandFrame {
                 pass = pass.texture(map, Access::Sampled(FS));
             }
         }
-        let mut read = vec![];
-        for &(positions, segments) in &buffers.draws {
-            for id in [positions, segments] {
-                if !read.contains(&id) {
-                    read.push(id);
-                    pass = pass.buffer(id, Access::StorageRead(VS));
-                }
-            }
-        }
+        pass = Self::declare_draws(pass, buffers);
         let (binder, layout, pipeline) = (binder.clone(), self.layout, self.pipeline);
         let (draws, per_draw) = (self.draws.clone(), buffers.draws.clone());
         pass.color_attachment(hdr, LoadOp::Load, StoreOp::Store)
             .depth_attachment(depth, LoadOp::Load, StoreOp::Store, true)
             .record(move |ctx| {
                 ctx.push(Command::SetRenderPipeline(pipeline));
-                for (i, (d, (positions, segments))) in draws.iter().zip(&per_draw).enumerate() {
-                    let ids = [view, items, *positions, *segments, lights, runs, list];
+                for (i, (d, [positions, segments, previous])) in
+                    draws.iter().zip(&per_draw).enumerate()
+                {
+                    let ids = [
+                        view, items, *positions, *segments, *previous, lights, runs, list,
+                    ];
                     let mut res: Vec<_> = ids
                         .iter()
                         .map(|&id| BindingResource::whole(ctx.buffer(id)))
@@ -301,19 +380,68 @@ impl StrandFrame {
             });
     }
 
+    /// Adds the pass that writes each strand's own motion into `velocity`, over what the motion
+    /// pass wrote for its pixels: the ribbons again, kept where `depth` holds them.
+    pub fn add_motion_pass(
+        &self,
+        g: &mut RenderGraph<'static>,
+        binder: &Binder,
+        view: BufferId,
+        buffers: &StrandBuffers,
+        velocity: TextureId,
+        depth: TextureId,
+    ) {
+        let (binder, (layout, pipeline), items) = (binder.clone(), self.motion, buffers.items);
+        let pass = g
+            .add_pass("strand_motion", PassKind::Render)
+            .buffer(view, Access::Uniform(ShaderStages::VERTEX | ShaderStages::FRAGMENT))
+            .buffer(items, Access::StorageRead(ShaderStages::VERTEX));
+        let (draws, per_draw) = (self.draws.clone(), buffers.draws.clone());
+        Self::declare_draws(pass, buffers)
+            .color_attachment(velocity, LoadOp::Load, StoreOp::Store)
+            .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
+            // Kept as the motion pass is, for a consumer that reads the map next frame.
+            .side_effect()
+            .record(move |ctx| {
+                ctx.push(Command::SetRenderPipeline(pipeline));
+                for (i, (d, [positions, segments, previous])) in
+                    draws.iter().zip(&per_draw).enumerate()
+                {
+                    let res: Vec<_> = [view, items, *positions, *segments, *previous]
+                        .iter()
+                        .map(|&id| BindingResource::whole(ctx.buffer(id)))
+                        .collect();
+                    binder.bind(ctx, layout, &res)?;
+                    ctx.push(Command::Draw {
+                        vertex_count: 6 * d.segment_count(),
+                        instance_count: 1,
+                        first_vertex: 0,
+                        first_instance: i as u32,
+                    });
+                }
+                Ok(())
+            });
+    }
+
     /// What the strands' shadow draws read, declared on a pass that draws into a shadow map.
     pub fn declare_shadow<'g>(
         pass: PassBuilder<'g, 'static>,
         buffers: &StrandBuffers,
     ) -> PassBuilder<'g, 'static> {
-        let mut pass = pass.buffer(buffers.items, Access::StorageRead(ShaderStages::VERTEX));
+        let pass = pass.buffer(buffers.items, Access::StorageRead(ShaderStages::VERTEX));
+        Self::declare_draws(pass, buffers)
+    }
+
+    /// Every draw's buffers, read by the vertex stage, declared once each.
+    fn declare_draws<'g>(
+        mut pass: PassBuilder<'g, 'static>,
+        buffers: &StrandBuffers,
+    ) -> PassBuilder<'g, 'static> {
         let mut read = vec![];
-        for &(positions, segments) in &buffers.draws {
-            for id in [positions, segments] {
-                if !read.contains(&id) {
-                    read.push(id);
-                    pass = pass.buffer(id, Access::StorageRead(ShaderStages::VERTEX));
-                }
+        for id in buffers.draws.iter().flatten() {
+            if !read.contains(id) {
+                read.push(*id);
+                pass = pass.buffer(*id, Access::StorageRead(ShaderStages::VERTEX));
             }
         }
         pass
@@ -331,7 +459,7 @@ impl StrandFrame {
         map: usize,
     ) -> Result<()> {
         ctx.push(Command::SetRenderPipeline(self.shadow.1[map]));
-        for (i, (d, (positions, segments))) in self.draws.iter().zip(&buffers.draws).enumerate() {
+        for (i, (d, [positions, segments, _])) in self.draws.iter().zip(&buffers.draws).enumerate() {
             let res: Vec<_> = [view, buffers.items, *positions, *segments]
                 .iter()
                 .map(|&id| BindingResource::whole(ctx.buffer(id)))
