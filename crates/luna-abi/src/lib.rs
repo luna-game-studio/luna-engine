@@ -568,12 +568,20 @@ impl Host {
         Ok((dt, step))
     }
 
-    /// The capture record of the compiled callback this call runs. Valid until the call
-    /// returns: never keep it.
-    pub fn closure(self) -> Result<&'static [u8], i32> {
+    /// The capture record of the compiled callback this call runs, borrowed from the call's
+    /// handle: valid until the call returns.
+    ///
+    /// ```compile_fail
+    /// // The record does not outlive the handle.
+    /// fn keep(host: luna_abi::Host) -> &'static [u8] {
+    ///     host.closure().unwrap()
+    /// }
+    /// ```
+    pub fn closure(&self) -> Result<&[u8], i32> {
         let (mut p, mut len) = (std::ptr::null(), 0);
         check(host!(closure(self.0, &mut p, &mut len)))?;
-        // SAFETY: the host keeps the record alive and unchanged for the call.
+        // SAFETY: the host keeps the record alive and unchanged for the call, which the handle
+        // borrowed here does not outlive.
         Ok(if len == 0 {
             &[]
         } else {

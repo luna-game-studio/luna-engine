@@ -84,8 +84,15 @@ impl Call {
         self.host
     }
 
-    /// The capture record of the callback this call runs.
-    pub fn closure(&self, site: u32) -> Result<Reader<'static>, Fault> {
+    /// The capture record of the callback this call runs, valid while the call is.
+    ///
+    /// ```compile_fail
+    /// // The record does not outlive the call.
+    /// fn keep(cx: luna_script_rt::Call) -> luna_script_rt::Reader<'static> {
+    ///     cx.closure(0).ok().unwrap()
+    /// }
+    /// ```
+    pub fn closure(&self, site: u32) -> Result<Reader<'_>, Fault> {
         let bytes = self.host.closure().map_err(|s| Fault::host(site, s))?;
         Ok(Reader::new(bytes))
     }
