@@ -1,4 +1,4 @@
-//! The design examples' `models/ship.gltf.luna` applied to a stand-in model (the renderer's
+//! The design examples' `models/ship.gltf.import.toml` applied to a stand-in model (the renderer's
 //! glTF test asset): its settings, the extracted and replaced materials, the body added to a
 //! node and the removed helpers hold after every import, in this session and the next.
 
@@ -73,7 +73,7 @@ fn id_of(app: &App, e: Entity) -> String {
     app.registry.get::<AssetId>(e).unwrap().to_string()
 }
 
-/// Imports the ship and checks what its description's sections say; returns the asset.
+/// Imports the ship and checks what its description's entries say; returns the asset.
 fn check(app: &mut App, force: bool) -> Entity {
     let args = json!({ "path": "models/ship.gltf", "force": force });
     let out = app.invoke("asset.import", args).unwrap();
@@ -119,7 +119,7 @@ fn check(app: &mut App, force: bool) -> Entity {
 }
 
 #[test]
-fn a_part_section_adds_a_body_to_a_gltf_node_after_every_import() {
+fn an_entry_adds_a_body_to_a_gltf_node_after_every_import() {
     let root = project();
     let mut app = open(&root);
     let ship = check(&mut app, false);

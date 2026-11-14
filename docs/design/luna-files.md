@@ -505,7 +505,7 @@ GltfImport.scale = 0.01 # exported in centimetres
 GltfImport.cameras = false
 
 [import.when.web]
-GltfImport.max_texture_size = 1024
+GltfImport = { max_texture_size = 1024 }
 
 # Tuned by hand since it was extracted: the importer's material is replaced by the file's
 # entity, and references to `materials/hull_paint` reach that entity.
@@ -571,6 +571,17 @@ importer = "luna.render_import.image"
 - **Settings resolve** as design §7.2 says, now over tables: the component's default, then the project's (or the package's) `[importer."<name>"]` table with its `preset` and `when` sub-tables, then the description's preset (its kind table, `when` resolved), then the description's kind table (`when` resolved), each step merging the settings component's fields over the previous (`settings`, `import.rs:195-239`). Each file's settings are read alone first, so an error names its file (`check_alone`, `import.rs:177-193`).
 - **Tools write descriptions as edits**: a missing description is created as new text (`import.rs:657-663`), extraction appends a `use` entry (`text.rs:36-46`), id repairs change the `id` value.
 - **`Asset.key`** hashes the import key with `Item::hash` of the entries (§2.5), not their canonical text.
+
+**As built (F3).** Where the code departs from §5, or says more:
+
+- **What is resolved.** Only the kind table's `when` tables resolve (`when::resolve` over `[import]` or `[preset]`), each file for itself before its settings merge, so a `when` in an entry is never merged away: the entity reader refuses it at its key, as in an entity file ("an entity takes no `when`"). A description holds `[import]` and `[[entity]]` tables and a preset `[preset]` alone; another top-level key is an error at its position. A `preset` may be path-only (`"@presets/props.preset.toml"`), resolved through the index, and must name a `<name>.preset.toml` whose `importer` is the description's.
+- **Settings merge.** Each layer (the project's or the package's `[importer]` sections with their `preset=`, the description's preset, the description) is read alone first against the settings component, so its errors name its own file; then their fields merge in that order, each over the ones before, and the merged component is read once. A key of the kind table other than `id`, `importer`, `preset`, `when` and the settings component, by its full or short name, is an error at the key naming the settings component ("an import's settings are the fields of `luna-renderer::ImageImport`; `Line` is none"). An importer without a settings component refuses any setting.
+- **`Asset.key`** of an import without entries is its cache key's hash alone, as before F3, so the key of an asset dependency, which enters its dependant's cache key, did not change for the repository's descriptions.
+- **The project's `[importer …]` sections** are still `.luna` and `importer_defaults` turns their lines into the model (`luna_text::components_of`); the bridge no longer reads descriptions or presets, and a `.luna` file whose kind is `import` or `preset` is refused by `asset.check` and `asset.save`.
+- **Extraction** appends the entry with `Edit::push_entry`; the part's name path is checked with the name rule (no `/`, `:` or `#`), no longer as words. A comment at the very end of the file stays last, after the new entry, since `toml_edit` keeps a document's trailing comments at its end.
+- **Tools.** `asset.get` returns `data` for descriptions and presets too. `asset.save` takes TOML `text` for a description or a preset, checked for syntax, kind table and stale hints, with its id chosen against its source's path, and refuses `data` for them; `asset.check` checks their syntax, kind table and hints, not their settings or entries, which need the importer (an import reports those).
+- **The demo** reads the ids of the descriptions it carries with `luna_data::toml::parse`; `luna-format` left its dependencies.
+- **Conversion.** The eleven files (ten descriptions and one preset) were converted by a throwaway converter over `luna-format`, comments carried; a component whose lines carried a comment stayed in dotted lines (`GltfImport` in `ship.gltf.import.toml`), the others became inline tables, and unit suffixes plain numbers in the field's unit. Two phrases of the ship's comment that named the old syntax (`from=`, "sections") were reworded by hand. Each was checked by importing every source of both example projects (the design examples with the renderer's stand-in ship, a checker, the demo's cooked meshes) through the old and the new pipeline, without and with the `web` tag: the 26 imports gave the same cache keys, so the same settings bytes, importer, dependencies and source, and the same asset trees after the entries.
 
 ## 6. The project and packages
 

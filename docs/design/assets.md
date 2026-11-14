@@ -12,9 +12,9 @@ Before packaging, every file of a luna game is written in one text format: scene
 |---|---|
 | `project.luna` | the demo's project: modules, main scene, a singleton setting, importer defaults with `[when web]` |
 | `demo.scene.toml` | the demo scene (`examples/demo/assets/scene.json`, 48 KB, then `scene.luna`, 15 KB) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
-| `sphere.lvgm.luna`, `cube.lvgm.luna`, `checker.png.luna` | import descriptions with nothing but an id and an importer |
-| `textures/crate_albedo.png.luna`, `presets/props.luna` | a PNG description with a preset and a setting; a preset with a `[when web]` override |
-| `models/ship.gltf.luna`, `models/ship_hull_paint.material.toml` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
+| `sphere.lvgm.import.toml`, `cube.lvgm.import.toml`, `checker.png.import.toml` | import descriptions with nothing but an id and an importer |
+| `textures/crate_albedo.png.import.toml`, `presets/props.preset.toml` | a PNG description with a preset and a setting; a preset with a `when.web` override |
+| `models/ship.gltf.import.toml`, `models/ship_hull_paint.material.toml` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
 | `materials/red.material.toml`, `materials/red_glossy.material.toml` | a material asset and its variant |
 | `prefabs/crate.scene.toml`, `prefabs/crate_heavy.scene.toml` | a prefab and a variant that overrides a part |
 | `scenes/warehouse.scene.toml` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
@@ -134,8 +134,8 @@ code = """
 |---|---|---|---|---|---|
 | `scene` | any `*.luna` | yes | `id`, `from` | entity sections (§4.1) | descriptors |
 | data kinds: `material`, `input`, `theme`, and kinds modules register | any `*.luna` | yes | `id`, `from` | entity sections; the root holds the kind's component | descriptors |
-| `import` | `<source file name>.luna` beside the source | yes | `id`, `importer`, `preset` | settings lines, part sections (§4.2) | settings descriptor |
-| `preset` | any `*.luna` | yes | `id`, `importer` | settings lines (§4.3) | settings descriptor |
+| `import` | `<source file name>.import.toml` beside the source (F3) | yes | `id`, `importer`, `preset` | settings, entries (§4.2) | settings descriptor |
+| `preset` | `<name>.preset.toml` (F3) | yes | `id`, `importer` | settings (§4.3) | settings descriptor |
 | `project` | `project.luna` at the project root | no | | fields, `[singleton]`, `[importer]` (§4.4) | engine |
 | `package` | any `*.luna`, conventionally `packages/<name>.luna` | no | name | fields, `[importer]`, `[singleton]` (§4.8) | engine |
 | `module` | `<stem>.luna` beside a native library or a script's entry file | no | module name | manifest fields, `[requires]` (§4.5) | engine (`ModuleManifest`) |
@@ -283,51 +283,60 @@ A scene may hold its materials as entities of its own tree, as the demo does (th
 
 ### 4.2 Import descriptions
 
-*Superseded by ADR 0045:* `<source>.import.toml` ([`luna-files.md`](luna-files.md) §5).
+*Superseded by ADR 0045:* `<source>.import.toml` ([`luna-files.md`](luna-files.md) §5). As built (F3), `models/ship.gltf.import.toml`, its comments left out:
 
-An import description sits beside its source as `<source file name>.luna` (`checker.png.luna`) and has kind `import`:
-
-```
-[import id=w84e430t70 importer=luna.render_import.gltf]
-GltfImport.scale = 0.01 // exported in centimetres
+```toml
+[import]
+id = "w84e430t70"
+importer = "luna.render_import.gltf"
+GltfImport.scale = 0.01 # exported in centimetres
 GltfImport.cameras = false
 
-[when web]
-GltfImport.max_texture_size = 1024px
+[import.when.web]
+GltfImport = { max_texture_size = 1024 }
 
-[entity root/materials/hull_paint use=@models/ship_hull_paint.luna#shjzn0f7en]
+[[entity]]
+name = "root/materials/hull_paint"
+use = "@models/ship_hull_paint.material.toml#shjzn0f7en"
 
-[entity root/scene/hull]
-RigidBody.shape = &hull_shape
-RigidBody.motion_type = static
-RigidBody.layer = 0
+[[entity]]
+name = "root/scene/hull"
+RigidBody = { shape = "&hull_shape", motion_type = "static", layer = 0 }
 
-[entity hull_shape parent=root/scene/hull]
-shape = {kind = box, half_extents = (4, 1.5, 12)}
+[[entity]]
+name = "hull_shape"
+parent = "root/scene/hull"
+shape = { kind = "box", half_extents = [4, 1.5, 12] }
 
-[remove root/scene/rigging_helpers]
+[[entity]]
+name = "root/scene/rigging_helpers"
+removed = true
 ```
 
-- `id` is the asset's id (§5.1). `importer` names the importer (§7.1), and is always written, so registering another importer for the extension never silently changes an asset. `preset=@…` names a preset (§4.3).
-- **Header lines** set fields of the importer's settings component (§7.2).
-- **Part sections** treat the import's output as an instance whose root is `root` (§7.3), with the composition syntax of §6. `[entity root/<part>]` overrides component fields of a part after every import. `use=@…` replaces a part with an asset (§6.4). `[entity name parent=root/<part>]` adds an entity. `[remove root/<part>]` drops a part.
-- The description holds only what a person decided. Hashes, output lists and importer versions live in the cache (§7.4), so the committed file changes only when someone changes a setting.
+- An import description sits beside its source as `<source file name>.import.toml` (`checker.png.import.toml`). Its kind table `[import]` holds `id`, the asset's id (§5.1), `importer`, which names the importer (§7.1) and is always written, so registering another importer for the extension never silently changes an asset, and `preset = "@….preset.toml#id"`, a preset (§4.3).
+- **The settings** are the kind table's other key: the importer's settings component, by its full or short name, as one inline table or dotted lines (§7.2). Any other key is an error naming the settings component.
+- **`when` tables** of the kind table (`[import.when.web]`, `[import.when."web+debug"]`) override its settings for builds with those tags, the one naming more tags winning; an entry takes none, since entries are Registry data.
+- **Entries** treat the import's output as a variant whose root is `root` (§7.3), with the composition keys of §6. An entry named `root/<part>` overrides component fields of a part after every import, `use = "@…"` on it replaces the part with an asset (§6.4), `removed = true` drops it, and an entry with a plain name and `parent = "root/<part>"` adds an entity.
+- The description holds only what a person decided. Hashes, output lists and importer versions live in the cache (§7.4), so the committed file changes only when someone changes a setting, and `Asset.key` hashes the entries' model, so a comment or a layout change imports nothing again.
 
-A source file without a description gets one when it is first imported natively, with a new id, the extension's default importer and no settings. A file whose extension has no importer and no description is not an asset: a package can still ship it raw by `include_paths` (§4.8).
+A source file without a description gets one when it is first imported natively, with a new id, the extension's default importer and no settings: `[import]`, `id` and `importer`, in the canonical layout. A file whose extension has no importer and no description is not an asset: a package can still ship it raw by `include_paths` (§4.8).
 
 ### 4.3 Presets
 
-*Superseded by ADR 0045:* `<name>.preset.toml` ([`luna-files.md`](luna-files.md) §5).
+*Superseded by ADR 0045:* `<name>.preset.toml` ([`luna-files.md`](luna-files.md) §5). As built (F3), `presets/props.preset.toml`:
 
+```toml
+# Import settings shared by prop textures: at most 1024 texels a side, 512 in the web build.
+[preset]
+id = "6x7v05xdyj"
+importer = "luna.render_import.image"
+ImageImport = { max_size = 1024 }
+
+[preset.when.web]
+ImageImport = { max_size = 512 }
 ```
-[preset id=6x7v05xdyj importer=luna.render_import.image]
-ImageImport.max_size = 1024px
 
-[when web]
-ImageImport.max_size = 512px
-```
-
-A preset holds settings lines for one importer. Descriptions name it with `preset=@…`. It is an asset with an id, so it can be moved and renamed like any file.
+A preset holds the settings of one importer and their `when` tables, and nothing else. Descriptions name it with `preset = "@presets/props.preset.toml#6x7v05xdyj"`. It is an asset with an id, so it can be moved and renamed like any file.
 
 ### 4.4 The project
 
@@ -606,8 +615,8 @@ The root is an instance of the base, named `root`. Its parts are addressed as `r
 - An entity of a file's tree is **embedded**: every load or instance copies it.
 - An entity in a file of its own is **external**: references share one asset entity.
 - **Extraction** moves an entity into its own file. `asset.create { entity, path }` writes the entity's subtree as a new data-asset file with a new id, and rewrites the references to it in the file being edited as `@path#id`.
-- For an import's part, extraction also adds `[entity root/<part> use=@path#id]` to the description.
-- `use=` on an entity section replaces that part: the part is dropped, and every reference to it, inside the file or from other files through `:part`, reaches the named asset instead. Importing again does not touch the extracted file, and that is the point: it is now hand-maintained (INV G27).
+- For an import's part, extraction also appends the entry `[[entity]]`, `name = "root/<part>"`, `use = "@path#id"` to the description, an edit that leaves the rest of the file byte for byte (F3).
+- `use` on an entry replaces that part: the part is dropped, and every reference to it, inside the file or from other files through `:part`, reaches the named asset instead. Importing again does not touch the extracted file, and that is the point: it is now hand-maintained (INV G27).
 
 ### 6.5 What is not here
 
@@ -645,9 +654,9 @@ An import's settings are one component value, the importer's settings component,
 1. the component's default;
 2. the `[importer <name>]` section of the package being cooked, or the project's when no package is;
 3. the description's preset;
-4. the description's header lines.
+4. the description's own settings.
 
-At steps 2–4, `[when]` sections follow their section and apply for the active tags. The importer receives the result on a scratch entity. Two imports with the same resolved value share a cache entry. A per-build budget (a smaller web texture) is a `[when web]` in the project's or a preset's section, or a package `[importer]` default. It is not a cap over per-file values, since a description that chose a size chose it on purpose.
+At steps 2–4, `[when]` sections follow their section and apply for the active tags; in a description or a preset (F3), the `when` tables of its kind table resolve in that file before its settings merge over the earlier steps'. The importer receives the result on a scratch entity. Two imports with the same resolved value share a cache entry. A per-build budget (a smaller web texture) is a `[when web]` in the project's or a preset's section, or a package `[importer]` default. It is not a cap over per-file values, since a description that chose a size chose it on purpose.
 
 ### 7.3 Parts
 
@@ -658,7 +667,7 @@ An importer that produces more than one entity spawns them below the asset entit
 
 The glTF importer (§8) makes all four. A single-entity import (a PNG, an LVGM mesh) writes onto the asset entity itself and has no parts.
 
-After every import, and when the import comes from the cache, `luna.assets` applies the description's part sections in file order: overrides, `use=` replacements, added entities, removals. Overrides on parts are Registry data checked against descriptors. They can add components the importer knows nothing about (a `RigidBody` on a glTF node), which is how per-node physics, collision shapes and similar post-processing are expressed without scripts (INV G28).
+After every import, and when the import comes from the cache, `luna.assets` applies the description's entries as a variant's are applied: overrides, `use` replacements, added entities, removals. Overrides on parts are Registry data checked against descriptors. They can add components the importer knows nothing about (a `RigidBody` on a glTF node), which is how per-node physics, collision shapes and similar post-processing are expressed without scripts (INV G28).
 
 ### 7.4 The cache and the index
 
@@ -727,7 +736,7 @@ Text is still accepted where it is handed over directly: `scene.load` of text, `
 - **Descriptions** are read from `<path>.luna` on every `asset.import` (natively; the browser reads no files and imports with the `id` argument). `[when]` sections resolve for `luna_app::builtin_tags()` (made public; A9 adds the project's tags). The header takes `id`, `importer` and `preset` only, and its lines must name the settings component (full or short name), else INVALID at the line; a description without `importer=` takes the extension's default. A source without a description gets `[import id=… importer=…]` written beside it when the root is an existing directory (the id from the `id` argument, else drawn new), and the index is refreshed; elsewhere its id is kept in memory only. `path_asset_id` and path-derived ids are gone.
 - **Settings.** The preset is found by id in the index, else by its path hint, must be kind `preset` with the same `importer=`, and is read alone first so its errors name its file. The preset's lines and then the description's are read by `read_scene` as one `[scene]` section; the root it spawns is the scratch settings entity, given the component's default when no line names it. The project's and package's `[importer]` step waits for A9.
 - **Running.** The importer writes onto a fresh entity, not the asset; its tree is saved (`save`, so references leaving it become `asset_refs`), despawned and cached. The output, imported or from the cache, gets the part sections and is then loaded into the asset entity in place by `load_into`: entities are matched by `Name` path, matched ones take the new rows and blobs, old ones without a counterpart are despawned, new ones are attached, entity fields are repointed and asset references resolved. So every import, cache hit and reimport writes into the same entities and references to the asset and its parts survive. Components and blobs the new tree lacks stay (shortcut, marked in the code: the UI's rich text keeps its copy of a texture's texels on the asset entity, which removing them broke).
-- **Key and cache.** The key (`import::cache_key`, a function of these inputs alone) is FNV-1a 128 over the source's hash, the table name and version, the settings component's name and row bytes, each dependency line with its file's hash or its asset's `Asset.key`, and `luna_ecs::SNAPSHOT_FORMAT` (made public). `Asset.key` (`import::asset_key`) hashes that key again with the canonical text of the part sections, so a changed part section applies again without importing; the cache entry holds the plain key, since it holds the output before parts. An entry is `LUNAIMPT`, the key (`u128`, little-endian) and the binary scene, written by `database::write_whole` (a temporary name, then a rename) only when the root is a directory; only `<id>.scene` is read, so a leftover temporary file is ignored. When the asset already holds the same `Asset` (key, importer, version, `READY`; `import::is_current`, never true for a cook), or the cache holds the key, no importer runs and `cached` is true; `force` skips both.
+- **Key and cache.** The key (`import::cache_key`, a function of these inputs alone) is FNV-1a 128 over the source's hash, the table name and version, the settings component's name and row bytes, each dependency line with its file's hash or its asset's `Asset.key`, and `luna_ecs::SNAPSHOT_FORMAT` (made public). `Asset.key` (`import::asset_key`) hashes that key again with the model's hash of the description's entries (F3; the canonical text of the part sections before it), so a changed entry applies again without importing and a comment changes nothing; the cache entry holds the plain key, since it holds the output before parts. An entry is `LUNAIMPT`, the key (`u128`, little-endian) and the binary scene, written by `database::write_whole` (a temporary name, then a rename) only when the root is a directory; only `<id>.scene` is read, so a leftover temporary file is ignored. When the asset already holds the same `Asset` (key, importer, version, `READY`; `import::is_current`, never true for a cook), or the cache holds the key, no importer runs and `cached` is true; `force` skips both.
 - **Parts.** `read_parts` reads the description's sections after the header as a variant whose header is `[scene from=@#<id>]`, its `find` giving the output just loaded, so A5's machinery applies unchanged (`root/…` paths, overrides, `use=`, added entities, `[remove]`); the root's `PrefabInstance` and its record are dropped. The parts `use=` replaced are kept per import (`Database::used`), and `resolve_refs` follows a reference to such a part, or below it, to the replacing asset, so `@a.txt#…:hello` from another file reaches the extracted file. The pipeline never writes descriptions after creating them, so `use=` stays as written.
 - **Dependencies.** A `file` line's file is read and attached to `source` as a child named by the path as written, holding blob `luna-scene::source`; an `asset` line's source is imported (so a stale dependency imports first) or its entity file loaded, and the asset entity is attached under `source` for the call and detached after. A cycle of `asset` dependencies is INVALID, naming its files (`a.txt -> b.txt -> a.txt`; A8): `database::enter_import` adds a source to those being imported and returns a guard that takes it out again when it drops, however the import ends.
 - **Failure.** An importer error, a part section error or a failed load marks the asset entity (spawned if new) `FAILED`, caches nothing and returns the error; the next import runs again.

@@ -41,36 +41,38 @@ const ASSETS: [(&str, &[u8], &str); 5] = [
     (
         "sphere.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/sphere.lvgm")),
-        include_str!("../assets/sphere.lvgm.luna"),
+        include_str!("../assets/sphere.lvgm.import.toml"),
     ),
     (
         "cube.lvgm",
         include_bytes!(concat!(env!("OUT_DIR"), "/cube.lvgm")),
-        include_str!("../assets/cube.lvgm.luna"),
+        include_str!("../assets/cube.lvgm.import.toml"),
     ),
     (
         PICTURE,
         include_bytes!("../assets/checker.png"),
-        include_str!("../assets/checker.png.luna"),
+        include_str!("../assets/checker.png.import.toml"),
     ),
     (
         FONT,
         include_bytes!("../assets/fonts/Inter_Regular.woff2"),
-        include_str!("../assets/fonts/Inter_Regular.woff2.luna"),
+        include_str!("../assets/fonts/Inter_Regular.woff2.import.toml"),
     ),
     (
         CLIP,
         include_bytes!("../assets/video/clip.ogv"),
-        include_str!("../assets/video/clip.ogv.luna"),
+        include_str!("../assets/video/clip.ogv.import.toml"),
     ),
 ];
 
-/// The `id=` of an import description's header.
+/// The `id` of an import description's kind table.
 #[cfg(not(target_arch = "wasm32"))]
 fn description_id(text: &str) -> String {
-    let doc = luna_format::parse(text).expect("an import description");
-    let id = doc.sections[0].attrs.iter().find(|a| a.0 == "id");
-    id.expect("a description with an id").1.to_text()
+    let file = luna_data::toml::parse(text).expect("an import description");
+    let id = file
+        .as_table()
+        .and_then(|t| t.get("import")?.as_table()?.get("id")?.as_str());
+    id.expect("a description with an id").to_string()
 }
 
 /// The demo's project file: its directory is the project root.

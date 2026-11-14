@@ -433,7 +433,10 @@ fn the_mark_over_many_chunks_reaches_every_named_asset() {
 fn an_asset_named_only_by_an_unused_asset_is_unloaded_and_by_a_used_one_is_kept() {
     let files = [
         ("t.txt", "t"),
-        ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "t.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
+        ),
         (
             "red.paint.toml",
             "[paint]\nid = \"e4k62kd2pa\"\nPaint = { texture = \"@t.txt#w84e430t70\" }\n",
@@ -520,7 +523,10 @@ fn bits(id: &str) -> u64 {
 fn loading_a_stub_reloads_it_into_the_same_entities() {
     let files = [
         ("a.txt", "hello"),
-        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "a.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
+        ),
         ("b.txt", "b"),
         // A field that names a part of `a.txt`, from an asset nothing uses.
         (
@@ -572,9 +578,15 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
 fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
     let files = [
         ("a.txt", "a"),
-        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "a.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
+        ),
         ("b.txt", "b"),
-        ("b.txt.luna", "[import id=2jcsb9g1a3 importer=game.text]\n"),
+        (
+            "b.txt.import.toml",
+            "[import]\nid = \"2jcsb9g1a3\"\nimporter = \"game.text\"\n",
+        ),
         (
             "level.scene.toml",
             "[scene]\nid = \"q5p7tre7gk\"\nPointer = { at = \"@a.txt#w84e430t70\" }\n",
@@ -620,7 +632,10 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
 fn a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names() {
     let files = [
         ("t.txt", "t"),
-        ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "t.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
+        ),
         (
             "red.paint.toml",
             "[paint]\nid = \"e4k62kd2pa\"\nPaint = { texture = \"@t.txt#w84e430t70\" }\n",
@@ -774,8 +789,8 @@ fn loads_are_not_bounded() {
         FIVE.iter().map(|p| (p.to_string(), big.clone())).collect();
     let mut level = "[scene]\nid = \"q5p7tre7gk\"\n".to_string();
     for (p, id) in FIVE.iter().zip(ids) {
-        let description = format!("[import id={id} importer=game.text]\n");
-        files.push((format!("{p}.luna"), description));
+        let description = format!("[import]\nid = \"{id}\"\nimporter = \"game.text\"\n");
+        files.push((format!("{p}.import.toml"), description));
         level += &format!(
             "\n[[entity]]\nname = \"{}\"\nPointer = {{ at = \"@{p}#{id}\" }}\n",
             &p[..1]
@@ -902,8 +917,8 @@ fn a_development_reload_of_unchanged_files_does_not_read_the_source() {
     let files = [
         ("a.txt", "hello"),
         (
-            "a.txt.luna",
-            "[import id=w84e430t70 importer=game.text]\n\n[entity root/hello]\nLine.number = 9\n",
+            "a.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n\n[[entity]]\nname = \"root/hello\"\nLine.number = 9\n",
         ),
     ];
     let root = project("unchanged", &files);
@@ -921,7 +936,7 @@ fn a_development_reload_of_unchanged_files_does_not_read_the_source() {
     assert_eq!(
         app.registry.get::<Line>(hello),
         Some(&Line { number: 9 }),
-        "with its part sections"
+        "with its entries"
     );
     assert_eq!(runs(&app), 1, "imported once");
     assert_eq!(stats(&mut app)["reloads"], 1);
@@ -953,7 +968,10 @@ fn a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path() {
                    include = [@a.txt#w84e430t70]\n\n[importer game.text]\nShout.upper = true\n";
     let files = [
         ("a.txt", "hello"),
-        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "a.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
+        ),
         ("packages/web.luna", package),
     ];
     let root = project("cooked", &files);
@@ -1110,8 +1128,8 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
         ("bad.txt", ""),
         ("never.txt", "n"),
         (
-            "never.txt.luna",
-            "[import id=w84e430t70 importer=game.text]\n",
+            "never.txt.import.toml",
+            "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n",
         ),
         (
             "red.paint.toml",

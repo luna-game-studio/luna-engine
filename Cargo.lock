@@ -2652,7 +2652,6 @@ dependencies = [
  "luna-example-gameplay",
  "luna-example-hot-counter",
  "luna-example-hot-jump",
- "luna-format",
  "luna-physics-module",
  "luna-vgeo",
  "png",

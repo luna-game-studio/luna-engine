@@ -33,7 +33,7 @@ pub(crate) struct Database {
     /// The registered importers, in registration order; the last one of an extension is its
     /// default.
     pub importers: Vec<Importer>,
-    /// The parts each import replaced with `use=`, by the import's id: part path and asset.
+    /// The parts each import replaced with `use`, by the import's id: part path and asset.
     pub used: HashMap<u64, Vec<(String, AssetRef)>>,
     /// The files behind each loaded asset, by id, with their size and time when it loaded.
     pub watched: HashMap<u64, Watched>,
@@ -77,9 +77,9 @@ pub(crate) struct Watched {
     pub path: String,
     /// Each file with its size and modification time then; none for a file that was missing.
     pub files: Vec<(String, Option<(u64, u64)>)>,
-    /// For an import, the key of the cache entry it loaded under and its part sections, which a
-    /// reload takes while the files are as they were.
-    pub cached: Option<(u128, Vec<luna_format::Section>)>,
+    /// For an import, the key of the cache entry it loaded under and its description's entries,
+    /// which a reload takes while the files are as they were.
+    pub cached: Option<(u128, Vec<Item>)>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Database>>;
@@ -323,7 +323,7 @@ pub fn asset_path(registry: &Registry, id: u64) -> Option<String> {
     Some(lock(&get(registry)?).path_of(id)?.to_string())
 }
 
-/// The asset that replaced part `part` of the import with id `id` (`use=` in its description),
+/// The asset that replaced part `part` of the import with id `id` (`use` in its description),
 /// with the rest of the part path below it.
 pub(crate) fn used(registry: &Registry, id: u64, part: &str) -> Option<AssetRef> {
     let db = get(registry)?;
@@ -451,7 +451,10 @@ pub fn load_path(registry: &mut Registry, path: &str) -> Result<Entity, String> 
         .get(&path)
         .is_some_and(|e| e.kind == "import");
     if description {
-        return load_path(registry, path.strip_suffix(".luna").unwrap());
+        return load_path(
+            registry,
+            path.strip_suffix(crate::import::DESCRIPTION).unwrap(),
+        );
     }
     if is_source(&path) {
         return crate::import::import(registry, &db, &path, None, None, false)
@@ -759,10 +762,10 @@ fn refresh_model(db: &Database, item: &mut Item) {
     }
 }
 
-/// Writes `.luna` file `path` (an import description, a preset, a package) of the project in
-/// canonical form and returns the path and the id it has. A kind with ids keeps the id of the
-/// file it replaces, else the document's unless another file has it, else gets a new one.
-/// References get the paths where the project has their assets now.
+/// Writes `.luna` file `path` (a package) of the project in canonical form and returns the path
+/// and the id it has. A kind with ids keeps the id of the file it replaces, else the document's
+/// unless another file has it, else gets a new one. References get the paths where the project
+/// has their assets now.
 pub(crate) fn save(
     registry: &Registry,
     db: &Shared,
@@ -786,11 +789,7 @@ pub(crate) fn save(
     let mut id = None;
     if has_id(registry, &header.kind) {
         let d = lock(db);
-        let mine = match header.kind.as_str() {
-            "import" => path.strip_suffix(".luna").unwrap(),
-            _ => &path,
-        };
-        let free = |id: &luna_format::AssetId| d.path_of(id.bits()).is_none_or(|p| p == mine);
+        let free = |id: &luna_format::AssetId| d.path_of(id.bits()).is_none_or(|p| p == path);
         let kept = old
             .as_ref()
             .and_then(|o| o.sections.first())
