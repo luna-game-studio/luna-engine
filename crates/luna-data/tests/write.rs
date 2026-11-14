@@ -202,3 +202,15 @@ plain = "a \"b\" \\ c"
     );
     assert_eq!(toml::parse(&text).unwrap(), item);
 }
+
+#[test]
+fn a_float_with_text_is_written_as_its_text_whatever_the_width() {
+    use luna_data::{Float, Table, Value};
+    let mut t = Table::new();
+    let precise = Float {
+        value: 0.123_456_789_012_345,
+        text: Some("0.123456789012345".into()),
+    };
+    t.insert("a", Item::new(Value::Float(precise)));
+    assert_eq!(toml::write(&t, Width::F32), "a = 0.123456789012345\n");
+}

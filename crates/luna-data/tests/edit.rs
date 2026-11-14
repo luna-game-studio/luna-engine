@@ -258,3 +258,27 @@ fn entries_matched_by_name_keep_their_comments_when_the_order_changes() {
         "a renamed entry is a new one"
     );
 }
+
+#[test]
+fn a_float_with_text_replaces_a_value_that_differs_only_past_f32_precision() {
+    use luna_data::{Float, Item, Value};
+    let text = "[scene]\nRange = { value = 0.12345679 }\n";
+    let mut new = model(text);
+    let range = new.get_mut("scene").unwrap();
+    let Value::Table(scene) = &mut range.value else {
+        unreachable!()
+    };
+    let Value::Table(r) = &mut scene.get_mut("Range").unwrap().value else {
+        unreachable!()
+    };
+    let value = Float {
+        value: 0.123_456_789_012_345,
+        text: Some("0.123456789012345".into()),
+    };
+    r.insert("value", Item::new(Value::Float(value)));
+    assert_eq!(
+        edited(text, &new),
+        "[scene]\nRange = { value = 0.123456789012345 }\n",
+        "the text says which width the number has"
+    );
+}
