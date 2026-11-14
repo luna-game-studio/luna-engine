@@ -11,15 +11,15 @@ Before packaging, every file of a luna game is written in one text format: scene
 | File | Shows |
 |---|---|
 | `project.luna` | the demo's project: modules, main scene, a singleton setting, importer defaults with `[when web]` |
-| `scene.luna` | today's demo scene (`examples/demo/assets/scene.json`, 48 KB) translated: 15 KB, defaults left out, enums, units, colours, local and asset references, blobs through the physics codec |
+| `demo.scene.toml` | the demo scene (`examples/demo/assets/scene.json`, 48 KB, then `scene.luna`, 15 KB) as TOML: defaults left out, enums, colours, local and asset references, blobs through the physics codec |
 | `sphere.lvgm.luna`, `cube.lvgm.luna`, `checker.png.luna` | import descriptions with nothing but an id and an importer |
 | `textures/crate_albedo.png.luna`, `presets/props.luna` | a PNG description with a preset and a setting; a preset with a `[when web]` override |
-| `models/ship.gltf.luna`, `models/ship_hull_paint.luna` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
-| `materials/red.luna`, `materials/red_glossy.luna` | a material asset and its variant |
-| `prefabs/crate.luna`, `prefabs/crate_heavy.luna` | a prefab and a variant that overrides a part |
-| `scenes/warehouse.luna` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
+| `models/ship.gltf.luna`, `models/ship_hull_paint.material.toml` | a glTF import with settings, an extracted material, a part replaced by a shared material, a body added to a node, a removed node |
+| `materials/red.material.toml`, `materials/red_glossy.material.toml` | a material asset and its variant |
+| `prefabs/crate.scene.toml`, `prefabs/crate_heavy.scene.toml` | a prefab and a variant that overrides a part |
+| `scenes/warehouse.scene.toml` | prefab instances with overrides, removed parts and components, an added entity, an instance of an import's part |
 | `modules/combat/combat.luna`, `modules/combat/docs/combat.luna` | the gameplay example's module manifest and docs, translated from TOML |
-| `modules/combat/damage_zone.luna` | the gameplay example's damage zone, translated from JSON |
+| `modules/combat/damage_zone.scene.toml` | the gameplay example's damage zone, translated from JSON, then from `.luna` |
 | `packages/web.luna` | the demo's web build |
 
 ## 0. The design in twelve points
@@ -252,34 +252,34 @@ Settings kinds (`import`, `preset`, `[importer]`, `[singleton]`) are Registry da
 
 ### 4.1 Entity files: scenes and data assets
 
-*Superseded by ADR 0045:* entity files are `<name>.scene.toml` and `<name>.<kind>.toml`, a kind table and `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4).
+*Superseded by ADR 0045:* entity files are `<name>.scene.toml` and `<name>.<kind>.toml`, a kind table and `[[entity]]` tables ([`luna-files.md`](luna-files.md) §4). As built (F2), `prefabs/crate.scene.toml`:
 
+```toml
+[scene]
+id = "q5p7tre7gk"
+RigidBody = { shape = "&crate_shape", mass = 20 }
+MeshInstance = { mesh = "@cube.lvgm#14xjzccnr6", material = "&wood" }
+Transform = { scale = [0.5, 0.5, 0.5] }
+
+[[entity]]
+name = "crate_shape"
+shape = { kind = "box", half_extents = [0.5, 0.5, 0.5] }
 ```
-[scene id=q5p7tre7gk]
-RigidBody.shape = &crate_shape
-RigidBody.mass = 20kg
-MeshInstance.mesh = @cube.lvgm#14xjzccnr6
-MeshInstance.material = &wood
-Transform.scale = (0.5, 0.5, 0.5)
 
-[entity crate_shape]
-shape = {kind = box, half_extents = (0.5, 0.5, 0.5)}
-```
-
-- The header section is the **root entity**, whose local name is `root`. Every other entity is an `[entity <name>]` section, a child of `root` unless `parent=<name or name path>` says otherwise. A parent's section comes before its children's.
-- Local names are words, unique in the file. Loading gives each entity `luna-scene::Name`.
-- `[entity <instance>/<part>]` addresses an entity inside an instance, and `[remove …]` removes one (§6).
+- The kind table (`[scene]`, or a data kind's `[material]`) is the **root entity**, whose local name is `root`. Every other entity is an `[[entity]]` table with a `name`, a child of `root` unless `parent = "<name or name path>"` says otherwise. A parent's table comes before its children's.
+- Local names are any non-empty string without `/`, `:` or `#`, unique in the file. Loading gives each entity `luna-scene::Name`.
+- An entry named by a path, `name = "<instance>/<part>"`, addresses an entity inside an instance, and `removed = true` on it removes one (§6).
 - A **data kind** is an entity file whose root must hold a component a module names for it. The modules of this map register `material` (`luna-renderer::Material`, by `luna.renderer`), `input` (`luna-platform-module::ActionSet`, by `luna.platform`) and `theme` (`luna-ui::UiTheme`, by `luna.ui`). A game registers its own the same way, through `luna.assets.v1` `register_kind { kind, component }`, for loot tables, dialogue and the like. A kind adds a check and a name for tools; loading is the same for every entity file.
 
 **How an entity file loads** depends on how it is reached:
 
 | Reached by | Becomes |
 |---|---|
-| `scene.load` of its text or path | a new tree of live entities each time, attached under the given parent |
-| a reference `@file#id` in an entity field | the **asset entity**, loaded once per id and shared. A data kind's tree is live (a material renders). A `scene`'s tree is tagged `Prefab`, so queries skip it and spawners instantiate it (paradigm §11.2) |
-| `from=@file#id` | an instance: the file is loaded as a prefab (as above) and copied (§6) |
+| `scene.load` of its JSON form or path | a new tree of live entities each time, attached under the given parent |
+| a reference `"@file#id"` in an entity field | the **asset entity**, loaded once per id and shared. A data kind's tree is live (a material renders). A `scene`'s tree is tagged `Prefab`, so queries skip it and spawners instantiate it (paradigm §11.2) |
+| `from = "@file#id"` | an instance: the file is loaded as a prefab (as above) and copied (§6) |
 
-A scene may hold its materials as entities of its own tree, as the demo does (`[entity red]`). Every load of the scene then makes its own materials. Such a material moves to a file of its own (kind `material`) when several scenes share it (§6.4).
+A scene may hold its materials as entities of its own tree, as the demo does (the `[[entity]]` named `red`). Every load of the scene then makes its own materials. Such a material moves to a file of its own (kind `material`) when several scenes share it (§6.4).
 
 ### 4.2 Import descriptions
 
@@ -559,41 +559,47 @@ All composition is expanded when a file loads. The Registry holds plain rows and
 
 ### 6.1 Instances and overrides
 
-```
-[entity crate_2 from=@prefabs/crate.luna#q5p7tre7gk]
-Transform.translation = (0, 0.5, 0)
+```toml
+[[entity]]
+name = "crate_2"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+Transform = { translation = [0, 0.5, 0] }
 
-[entity crate_2/lid]
-MeshInstance.material = @materials/red_glossy.luna#34ymbsdj8c
+[[entity]]
+name = "crate_2/lid"
+MeshInstance = { material = "@materials/red_glossy.material.toml#34ymbsdj8c" }
 ```
 
-- `from=` on an entity section makes the entity an instance: the referenced file is loaded as a prefab (§4.1) and copied with `instantiate`. The copy's root takes the section's name, and its other entities keep their prefab names.
-- The section's lines are writes to the instance root.
-- `[entity <inst>/<part path>]` sections write to entities inside the instance. A section name with `/` always addresses an existing entity, and a typo is an error, never a new entity.
-- `[entity <name> parent=<inst>/<part>]` adds an entity inside an instance.
-- `from=` may name a part of another asset (`@models/ship.gltf#w84e430t70:scene`).
+- `from` on an entry makes the entity an instance: the referenced file is loaded as a prefab (§4.1) and copied with `instantiate`. The copy's root takes the entry's name, and its other entities keep their prefab names.
+- The entry's components and blobs are writes to the instance root.
+- Entries named `<inst>/<part path>` write to entities inside the instance. A name with `/` always addresses an existing entity, and a typo is an error, never a new entity.
+- An entry with `parent = "<inst>/<part>"` adds an entity inside an instance.
+- `from` may name a part of another asset (`"@models/ship.gltf#w84e430t70:scene"`).
 - Instances nest. A prefab holding instances is flattened when it is loaded, and its instances' parts are addressed by longer paths (`crate_1/bolt/head`).
 - `instantiate` keeps references that point outside the copied tree pointing at the same entities, since the copy lives in the same Registry. Today's GUID detour, which clears references to entities without a GUID, goes away.
 
 ### 6.2 Removal
 
-- `-Component` in an instance's section removes that component from the copy; `-blob` removes a blob.
-- `[remove <inst>/<part>]` despawns that part and its subtree.
+- `without = ["Component", "blob"]` on an instance, a part or a variant's kind table removes those components and blobs from the copy.
+- An entry `name = "<inst>/<part>"` with `removed = true` despawns that part and its subtree.
 - Godot cannot express either (INV G8). Unity can (INV U6).
 
 ### 6.3 Variants
 
-`from=` on a file's header section makes the whole file a variant:
+`from` on a file's kind table makes the whole file a variant:
 
+```toml
+[scene]
+id = "8fmkxebgn4"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+RigidBody = { mass = 80 }
+
+[[entity]]
+name = "root/lid"
+MeshInstance = { material = "&iron" }
 ```
-[scene id=8fmkxebgn4 from=@prefabs/crate.luna#q5p7tre7gk]
-RigidBody.mass = 80kg
 
-[entity root/lid]
-MeshInstance.material = &iron
-```
-
-The root is an instance of the base, named `root`. Its parts are addressed as `root/<part>`, and the file's own entities are added as usual. A data asset's variant works the same way (`[material id=34ymbsdj8c from=@materials/red.luna#e4k62kd2pa]`). A variant is flattened when it loads. Its asset entity is an ordinary tree, and a change to the base reaches the variant at its next load. Edits do not propagate into instances already in a running Registry (ADR 0021).
+The root is an instance of the base, named `root`. Its parts are addressed as `root/<part>`, and the file's own entities are added as usual. A data asset's variant works the same way (`[material]` with `from = "@materials/red.material.toml#e4k62kd2pa"`). A variant is flattened when it loads. Its asset entity is an ordinary tree, and a change to the base reaches the variant at its next load. Edits do not propagate into instances already in a running Registry (ADR 0021).
 
 ### 6.4 Embedded, external and extracted
 
