@@ -5,11 +5,12 @@
 //! entity fields into asset trees, and from a reached asset along its own fields.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use luna_app::ModuleCache;
 use luna_ecs::{
-    Access, BlobId, ComponentId, Disabled, Entity, EntityMap, Hierarchy, Prefab, QueryDesc,
-    Registry, ScalarKind, Symbol, component,
+    Access, BlobId, ChangeCursor, ComponentId, Disabled, Entity, EntityMap, Hierarchy, Prefab,
+    QueryDesc, Registry, ScalarKind, Symbol, component,
 };
 use serde_json::{Value, json};
 
@@ -45,6 +46,117 @@ component! {
     pub struct Preload { pub asset: Option<Entity> }
 }
 
+/// What modules declared to the mark of one Registry: blobs of fixed-size records each naming
+/// an entity (name, record size, offset of the entity), and blobs that keep the asset whose tree
+/// holds them in use. Every declaring module keeps it, and so does `luna.assets`.
+#[derive(Default)]
+pub struct DeclaredBlobs(Mutex<Declared>);
+
+#[derive(Clone, Default)]
+struct Declared {
+    lists: Vec<(String, usize, usize)>,
+    holding: Vec<String>,
+}
+
+static DECLARED: ModuleCache<DeclaredBlobs> = ModuleCache::new();
+
+/// The declarations of `registry`, made on the first call.
+pub(crate) fn declarations(registry: &Registry) -> Arc<DeclaredBlobs> {
+    if let Some(d) = DECLARED.get(registry) {
+        return d;
+    }
+    let d = Arc::new(DeclaredBlobs::default());
+    DECLARED.set(registry, &d);
+    d
+}
+
+impl DeclaredBlobs {
+    fn get(&self) -> Declared {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// The entity bits each `stride`-byte record of `bytes` holds at `offset`.
+fn records(bytes: &[u8], stride: usize, offset: usize) -> impl Iterator<Item = u64> + '_ {
+    let chunks = bytes.chunks_exact(stride);
+    chunks.map(move |r| u64::from_le_bytes(r[offset..offset + 8].try_into().unwrap()))
+}
+
+/// The entities holding each declared blob, and where the mark stopped reading the blob's
+/// change log; `None` until the first mark looks at every entity.
+pub(crate) type Holders = BTreeMap<BlobId, (ChangeCursor, Option<BTreeSet<Entity>>)>;
+
+/// The entities holding blob `blob`, followed from mark to mark through its change log; every
+/// entity is looked at the first time and after the log dropped entries.
+fn holders_of(registry: &mut Registry, kept: &mut Holders, blob: BlobId) -> Vec<Entity> {
+    let (cursor, set) = kept
+        .entry(blob)
+        .or_insert_with(|| (registry.track_blob_changes(blob), None));
+    let log = match set {
+        Some(_) => registry.read_changes(cursor).map(<[Entity]>::to_vec),
+        None => None,
+    };
+    match (set.as_mut(), log) {
+        (Some(set), Some(log)) => {
+            for e in log {
+                match registry.blob(e, blob) {
+                    Some(_) => set.insert(e),
+                    None => set.remove(&e),
+                };
+            }
+        }
+        _ => {
+            let all = holding(registry, None);
+            *set = Some(
+                all.into_iter()
+                    .filter(|&e| registry.blob(e, blob).is_some())
+                    .collect(),
+            );
+        }
+    }
+    set.iter().flatten().copied().collect()
+}
+
+/// Declares blob `name` a list of `stride`-byte records, each naming an entity (its bits, `u64`
+/// little endian) at byte `offset`: the assets the records name are in use while the entity
+/// holding the blob is, as if a field of it named them. Works in any load order; the caller
+/// keeps the returned declarations for as long as they should hold (`luna.assets` keeps them
+/// too).
+pub fn entity_blob(
+    registry: &Registry,
+    name: &str,
+    stride: u32,
+    offset: u32,
+) -> Arc<DeclaredBlobs> {
+    let (stride, offset) = (stride as usize, offset as usize);
+    assert!(
+        offset + 8 <= stride,
+        "a record of `{name}` too short to hold an entity"
+    );
+    let d = declarations(registry);
+    let mut g = d.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if !g.lists.iter().any(|l| l.0 == name) {
+        g.lists.push((name.to_string(), stride, offset));
+    }
+    drop(g);
+    d
+}
+
+/// Declares blob `name` a hold: an asset whose tree holds it is in use, whatever names it (a
+/// script fallback font, which no field names). Works in any load order, as [`entity_blob`].
+pub fn holding_blob(registry: &Registry, name: &str) -> Arc<DeclaredBlobs> {
+    let d = declarations(registry);
+    let mut g = d.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if !g.holding.iter().any(|h| h == name) {
+        g.holding.push(name.to_string());
+    }
+    drop(g);
+    d
+}
+
 /// What the sweeps did since the module loaded, and what the next one needs: statistics, kept
 /// in the database rather than the Registry.
 #[derive(Default)]
@@ -64,6 +176,8 @@ pub(crate) struct Counters {
     /// The bytes of the resident imports the last sweep left, and the bytes loads added since.
     pub resident_bytes: u64,
     pub loaded_bytes: u64,
+    /// The entities holding the declared blobs as of the last mark.
+    pub holders: Holders,
 }
 
 fn settings(registry: &Registry) -> AssetSettings {
@@ -82,12 +196,13 @@ fn tag_sets(registry: &mut Registry) -> [Vec<ComponentId>; 4] {
     [vec![], vec![p], vec![d], vec![p, d]]
 }
 
-/// Every entity holding component `id`, prefab and disabled ones included, sorted.
-fn holding(registry: &mut Registry, id: ComponentId) -> Vec<Entity> {
+/// Every entity holding component `id` (every live entity without one), prefab and disabled
+/// ones included, sorted.
+fn holding(registry: &mut Registry, id: Option<ComponentId>) -> Vec<Entity> {
     let mut out = Vec::new();
     for with in tag_sets(registry) {
         let desc = QueryDesc {
-            terms: vec![Access::Read(id)],
+            terms: id.map(Access::Read).into_iter().collect(),
             with,
             ..QueryDesc::default()
         };
@@ -200,14 +315,35 @@ struct Mark {
     rows: u64,
 }
 
+/// Marks what the entity `bits` names as a slot of `owner`: an asset reached from outside every
+/// asset tree, or an edge from `owner`'s asset into another.
+fn follow(
+    of: &EntityMap<u32>,
+    owner: Entity,
+    bits: u64,
+    reached: &mut [u64],
+    edges: &mut Vec<(u32, u32)>,
+) {
+    let Some(&to) = Entity::from_bits(bits).and_then(|t| of.get(&t)) else {
+        return;
+    };
+    match of.get(&owner) {
+        None => reached[to as usize / 64] |= 1 << (to % 64),
+        Some(&from) if from != to => edges.push((from, to)),
+        Some(_) => {}
+    }
+}
+
 /// Finds the assets in use. Roots are the live entities outside every asset tree, prefab and
 /// disabled ones included; the rows of each component with entity fields are walked in
 /// parallel over chunks, each worker setting bits in its own set of reached assets and keeping
-/// the slots that lead from one asset's tree into another's as edges; the sets are merged, and
-/// the edges of reached assets followed.
-fn mark(registry: &mut Registry) -> Mark {
+/// the slots that lead from one asset's tree into another's as edges; the sets are merged, the
+/// records of the declared entity blobs are followed as slots of the entities holding them, an
+/// asset whose tree holds a declared holding blob is reached, and the edges of reached assets
+/// followed.
+fn mark(registry: &mut Registry, declared: &DeclaredBlobs, kept: &mut Holders) -> Mark {
     let asset = registry.register::<Asset>();
-    let roots = holding(registry, asset);
+    let roots = holding(registry, Some(asset));
     let mut of: EntityMap<u32> = EntityMap::default();
     for (i, &r) in roots.iter().enumerate() {
         for e in asset_tree(registry, r) {
@@ -229,20 +365,13 @@ fn mark(registry: &mut Registry) -> Mark {
             q.par_for_each_chunk_raw(registry, |chunk| {
                 let (mut reached, mut edges) = (vec![0u64; words], Vec::new());
                 let rows = chunk.columns[0] as *const u8;
-                for (r, owner) in chunk.entities.iter().enumerate() {
+                for (r, &owner) in chunk.entities.iter().enumerate() {
                     for &at in &slots {
                         // SAFETY: the column holds `chunk.len` rows of `size` bytes, with an
                         // entity at `at`.
                         let bits =
                             unsafe { rows.add(r * size + at).cast::<u64>().read_unaligned() };
-                        let Some(&to) = Entity::from_bits(bits).and_then(|t| of.get(&t)) else {
-                            continue;
-                        };
-                        match of.get(owner) {
-                            None => reached[to as usize / 64] |= 1 << (to % 64),
-                            Some(&from) if from != to => edges.push((from, to)),
-                            Some(_) => {}
-                        }
+                        follow(&of, owner, bits, &mut reached, &mut edges);
                     }
                 }
                 let mut f = found.lock().unwrap_or_else(PoisonError::into_inner);
@@ -252,7 +381,32 @@ fn mark(registry: &mut Registry) -> Mark {
             });
         }
     }
-    let (reached, edges, rows) = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let (mut reached, mut edges, rows) = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let declared = declared.get();
+    for (name, stride, offset) in &declared.lists {
+        let Some(blob) = registry.blob_id(name) else {
+            continue;
+        };
+        for owner in holders_of(registry, kept, blob) {
+            for bits in records(
+                registry.blob(owner, blob).unwrap_or_default(),
+                *stride,
+                *offset,
+            ) {
+                follow(&of, owner, bits, &mut reached, &mut edges);
+            }
+        }
+    }
+    for name in &declared.holding {
+        let Some(blob) = registry.blob_id(name) else {
+            continue;
+        };
+        for owner in holders_of(registry, kept, blob) {
+            if let Some(&i) = of.get(&owner) {
+                reached[i as usize / 64] |= 1 << (i % 64);
+            }
+        }
+    }
     let mut in_use: Vec<bool> = (0..roots.len())
         .map(|i| reached[i / 64] >> (i % 64) & 1 == 1)
         .collect();
@@ -278,7 +432,7 @@ fn mark(registry: &mut Registry) -> Mark {
 
 /// The system `luna.assets.residency`: every `sweep_ms` (0 turns residency off), and at once
 /// after a load pushed the resident imports over the budget, it sweeps.
-pub(crate) fn run(registry: &mut Registry, db: &Shared) {
+pub(crate) fn run(registry: &mut Registry, db: &Shared, declared: &DeclaredBlobs) {
     let s = settings(registry);
     if s.sweep_ms == 0 {
         return;
@@ -295,17 +449,25 @@ pub(crate) fn run(registry: &mut Registry, db: &Shared) {
             return;
         }
     }
-    sweep(registry, db, &s, now);
+    sweep(registry, db, declared, &s, now);
 }
 
 /// Marks, stamps each import (one reached is in use now; one not keeps its stamp), reloads the
 /// stubs in use, unloads the warm imports unused for `idle_ms`, then, while the resident ones
 /// exceed the budget, the warm one unused longest (ties to the lower entity).
-fn sweep(registry: &mut Registry, db: &Shared, s: &AssetSettings, now: u64) {
+fn sweep(
+    registry: &mut Registry,
+    db: &Shared,
+    declared: &DeclaredBlobs,
+    s: &AssetSettings,
+    now: u64,
+) {
     // Times the walk for `asset.stats`; nothing simulated reads it.
     #[allow(clippy::disallowed_methods)]
     let started = luna_platform::Instant::now();
-    let mark = mark(registry);
+    let mut holders = std::mem::take(&mut lock(db).residency.holders);
+    let mark = mark(registry, declared, &mut holders);
+    lock(db).residency.holders = holders;
     let mark_ms = started.elapsed().as_secs_f64() * 1e3;
     let import = registry.symbol("import");
     let imports: Vec<(Entity, bool)> = (mark.roots.iter().zip(&mark.in_use))
@@ -411,8 +573,8 @@ fn stub_of(registry: &Registry, mut e: Entity) -> Option<Entity> {
     }
 }
 
-/// Reloads the stubs the entity fields of `entities` name, so a tree copied from a prefab is
-/// whole when its call returns.
+/// Reloads the stubs the entity fields and declared entity blobs of `entities` name, so a tree
+/// copied from a prefab is whole when its call returns.
 pub(crate) fn reload_named(registry: &mut Registry, entities: &[Entity]) {
     if registry.component_id::<Asset>().is_none() {
         return;
@@ -422,6 +584,17 @@ pub(crate) fn reload_named(registry: &mut Registry, entities: &[Entity]) {
         for &e in entities {
             let slots = asset_ref::slots_of(registry, e, id);
             stubs.extend(slots.iter().filter_map(|s| stub_of(registry, s.target?)));
+        }
+    }
+    let declared = DECLARED.get(registry).map(|d| d.get()).unwrap_or_default();
+    for (name, stride, offset) in &declared.lists {
+        let Some(blob) = registry.blob_id(name) else {
+            continue;
+        };
+        for &e in entities {
+            let bytes = registry.blob(e, blob).unwrap_or_default();
+            let named = records(bytes, *stride, *offset).filter_map(Entity::from_bits);
+            stubs.extend(named.filter_map(|t| stub_of(registry, t)));
         }
     }
     for root in stubs {
@@ -441,7 +614,7 @@ pub(crate) fn stats(registry: &mut Registry, db: &Shared) -> Value {
     let (mut resident, mut resident_bytes, mut in_use) = (0, 0, 0);
     let (mut warm, mut warm_bytes, mut unloaded) = (0, 0, 0);
     let mut by_blob: BTreeMap<String, u64> = BTreeMap::new();
-    for root in holding(registry, asset) {
+    for root in holding(registry, Some(asset)) {
         let a = *registry.get::<Asset>(root).unwrap();
         if Some(Symbol(a.kind)) != import {
             continue;

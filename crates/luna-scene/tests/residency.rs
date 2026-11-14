@@ -150,7 +150,11 @@ fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
 /// An App over the project at `root` with the text importer and the clock of `luna.resource`;
 /// the watch system is off, so files change only where a test says so.
 fn app(root: &Path) -> App {
-    let mut app = App::new();
+    with_modules(App::new(), root)
+}
+
+/// `app` with the modules of [`app`] loaded.
+fn with_modules(mut app: App, root: &Path) -> App {
     app.add_module(ResourceModule::default()).unwrap();
     app.add_module(SceneModule).unwrap();
     app.add_module(AssetsModule::new(root.to_str().unwrap()))
@@ -882,4 +886,99 @@ fn the_writer_leaves_out_residency_and_the_payload_record() {
         Some("hello"),
         "the copy's own text"
     );
+}
+
+/// A blob of 12-byte records, each naming an entity at byte 4, as a module's list of entities
+/// may be laid out.
+const REFS: &str = "game::refs";
+
+/// The bytes of [`REFS`] naming `targets`.
+fn refs(targets: &[Entity]) -> Vec<u8> {
+    let record = |t: &Entity| [7u32.to_le_bytes().as_slice(), &t.to_bits().to_le_bytes()].concat();
+    targets.iter().flat_map(record).collect()
+}
+
+#[test]
+fn a_declared_entity_blob_holds_the_assets_its_records_name() {
+    let files = [("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")];
+    let root = project("entity-blob", &files);
+    let app = App::new();
+    // Declared before `luna.assets` loads, as a module loaded first declares it.
+    let _declared = luna_scene::entity_blob(&app.registry, REFS, 12, 4);
+    let mut app = with_modules(app, &root);
+    let [a, b, c] = ["a.txt", "b.txt", "c.txt"].map(|p| load(&mut app, p));
+    let blob = app.registry.register_blob(REFS);
+    let holder = app.registry.spawn_empty();
+    app.registry.set_blob(holder, blob, refs(&[a, b]));
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    let states = |app: &App| [a, b, c].map(|e| state(app, e));
+    assert_eq!(states(&app), [Asset::READY, Asset::READY, Asset::UNLOADED]);
+
+    app.registry.set_blob(holder, blob, refs(&[a]));
+    after(&mut app, 11_000);
+    assert_eq!(
+        states(&app),
+        [Asset::READY, Asset::UNLOADED, Asset::UNLOADED],
+        "a record no longer there holds nothing"
+    );
+
+    app.registry.despawn(holder);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED);
+}
+
+#[test]
+fn a_declared_holding_blob_keeps_its_asset_in_use() {
+    let root = project("holding-blob", &[("a.txt", "hello"), ("b.txt", "b")]);
+    let mut app = app(&root);
+    let [a, b] = ["a.txt", "b.txt"].map(|p| load(&mut app, p));
+    let _declared = luna_scene::holding_blob(&app.registry, "game::pinned");
+    let pinned = app.registry.register_blob("game::pinned");
+    // Held by any entity of the asset's tree, as code writes it on an asset after it loads.
+    let hello = part(&app, a, "hello");
+    app.registry.set_blob(hello, pinned, b"yes".to_vec());
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(state(&app, b), Asset::UNLOADED, "nothing holds it");
+
+    app.registry.remove_blob(hello, pinned);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED);
+}
+
+#[test]
+fn a_spawned_tree_reloads_the_stubs_its_declared_blobs_name() {
+    let files = [
+        ("a.txt", "a"),
+        ("crate.luna", "[scene id=6x7v05xdyj]\n\n[entity lid]\n"),
+    ];
+    let root = project("spawned-blob", &files);
+    let mut app = app(&root);
+    let _declared = luna_scene::entity_blob(&app.registry, REFS, 12, 4);
+    let prefab = load(&mut app, "crate.luna");
+    let a = load(&mut app, "a.txt");
+    // Code names `a` in a blob of the prefab's part; nothing uses the prefab, so `a` goes.
+    let lid = app.registry.children(prefab).next().unwrap();
+    let blob = app.registry.register_blob(REFS);
+    app.registry.set_blob(lid, blob, refs(&[a]));
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::UNLOADED);
+
+    let copy = luna_scene::instantiate(&mut app.registry, prefab, None).unwrap();
+    let copied = app.registry.children(copy).next().unwrap();
+    assert_eq!(blob_of(&app, copied), Some(refs(&[a])));
+    assert_eq!(
+        state(&app, a),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
+    assert_eq!(text(&app, a).as_deref(), Some("a"));
+}
+
+fn blob_of(app: &App, e: Entity) -> Option<Vec<u8>> {
+    blob(&app.registry, e, REFS).map(<[u8]>::to_vec)
 }

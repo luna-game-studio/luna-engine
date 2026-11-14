@@ -40,7 +40,9 @@ pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, Package, cook};
 pub use database::{asset_path, find, find_path, load_asset, load_path, mount};
 pub use pack::{Pack, PackEntry, Packed, write_pack};
-pub use residency::{AssetResidency, PAYLOAD_BLOB, Preload, RESIDENCY};
+pub use residency::{
+    AssetResidency, DeclaredBlobs, PAYLOAD_BLOB, Preload, RESIDENCY, entity_blob, holding_blob,
+};
 pub use scene::{
     AssetId, BlobRef, Codecs, DECODE, ENCODE, Name, PrefabInstance, VALUE_BLOB, instantiate, load,
     save,

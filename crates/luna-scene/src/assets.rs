@@ -375,8 +375,10 @@ impl Module for AssetsModule {
         sweep.after = vec![WATCH.into()];
         sweep.exclusive = true;
         let d = db.clone();
+        // What other modules declared to the mark, whether they loaded before or after this.
+        let declared = crate::residency::declarations(ctx.registry());
         ctx.system(sweep, move |registry, _: &mut QueryState<()>| {
-            crate::residency::run(registry, &d)
+            crate::residency::run(registry, &d, &declared)
         })?;
         capabilities(ctx, db)
     }
