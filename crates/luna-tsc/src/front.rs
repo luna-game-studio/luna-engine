@@ -24,6 +24,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_semantic::{ScopeFlags, Semantic, SemanticBuilder, SymbolId};
 use oxc_span::{GetSpan, SourceType};
+use oxc_syntax::module_record::{ExportExportName, ExportLocalName};
 
 /// A keyed function of a script module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,11 +61,15 @@ struct Found {
 }
 
 /// What other files may import from one file: its top-level functions' keys and its other
-/// top-level declarations' texts, by name.
+/// top-level variables' declaration texts, by local name; its exports' local names, by the
+/// name they are exported as (`export { scale as double }`: `double` is `scale`); and the files
+/// it imports or re-exports from.
 #[derive(Default)]
 struct Top {
     keys: HashMap<String, String>,
     texts: HashMap<String, String>,
+    exports: HashMap<String, String>,
+    imports: Vec<String>,
 }
 
 /// The keyed functions of a module's files (path and text, in the order the module's program
@@ -86,16 +91,42 @@ pub fn functions(
         .enumerate()
         .map(|(i, f)| (f.function.key.clone(), i))
         .collect();
-    // Imports resolve to the other file's function or declaration.
+    let texts: HashMap<&str, &str> = files.iter().copied().collect();
+    // Every file `file` reaches through its imports and re-exports, itself included, hashed.
+    let deep = |file: &str| {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![file.to_string()];
+        while let Some(f) = stack.pop() {
+            if let Some(t) = tops.get(f.as_str())
+                && seen.insert(f.clone())
+            {
+                stack.extend(t.imports.iter().cloned());
+            }
+        }
+        let mut h = Fnv::new();
+        for f in &seen {
+            h.write(f.as_bytes());
+            h.write(&[0]);
+            h.write(texts.get(f.as_str()).unwrap_or(&"").as_bytes());
+            h.write(&[0]);
+        }
+        h.0
+    };
+    // A named import of a function or variable resolves to the other file's function or
+    // declaration; any other import (a default or namespace import, a re-export, a class, enum
+    // or type) reads as everything the other file reaches.
     for f in &mut found {
         for free in &mut f.free {
             if let Free::Import(file, name) = free {
                 let top = tops.get(file.as_str());
-                *free = match top.and_then(|t| t.keys.get(name.as_str())) {
-                    Some(key) => Free::Function(key.clone()),
-                    None => {
-                        let text = top.and_then(|t| t.texts.get(name.as_str()));
-                        let text = text.cloned().unwrap_or_else(|| format!("{file}#{name}"));
+                let local = top.and_then(|t| t.exports.get(name.as_str()));
+                let key = local.and_then(|l| top?.keys.get(l));
+                let text = local.and_then(|l| top?.texts.get(l));
+                *free = match (key, text) {
+                    (Some(key), _) => Free::Function(key.clone()),
+                    (None, Some(text)) => Free::Text(name.clone(), text.clone()),
+                    (None, None) => {
+                        let text = format!("{file}#{:016x}", deep(file));
                         Free::Text(name.clone(), text)
                     }
                 };
@@ -193,6 +224,17 @@ fn file(
         .with_build_nodes(true)
         .build(&parsed.program)
         .semantic;
+    let record = &parsed.module_record;
+    let mut exports = HashMap::new();
+    for e in &record.local_export_entries {
+        if let (ExportExportName::Name(n), ExportLocalName::Name(l)) =
+            (&e.export_name, &e.local_name)
+        {
+            exports.insert(n.name.to_string(), l.name.to_string());
+        }
+    }
+    let requested = record.requested_modules.keys();
+    let imports = requested.filter_map(|spec| resolve(path, spec)).collect();
     let mut v = Walk {
         semantic: &semantic,
         path: path.to_string(),
@@ -204,7 +246,12 @@ fn file(
         waiting: HashMap::new(),
         declared: HashMap::new(),
         decls: Vec::new(),
-        top: Top::default(),
+        declaration: None,
+        top: Top {
+            exports,
+            imports,
+            ..Top::default()
+        },
         text,
     };
     v.visit_program(&parsed.program);
@@ -263,8 +310,9 @@ fn file(
     Ok((out, top))
 }
 
-/// What a binding that is not a keyed function means: its declaration's text, or for an import
-/// from another file of the module, that file and the imported name.
+/// What a binding that is not a keyed function means: its declaration's text (a variable's
+/// with its `const`, `let` or `var`), or for an import from another file of the module, that
+/// file and the imported name (`default` for a default import, `*` for a namespace).
 fn declaration(
     semantic: &Semantic,
     symbol: SymbolId,
@@ -275,19 +323,25 @@ fn declaration(
 ) -> Free {
     let node = semantic.symbol_declaration(symbol);
     let span = |s: oxc_span::Span| text[s.start as usize..s.end as usize].to_string();
-    let parent = match semantic.nodes().parent_kind(node.id()) {
+    let parent = semantic.nodes().parent_kind(node.id());
+    let import = match parent {
         AstKind::ImportDeclaration(d) => Some(d),
         _ => None,
     };
-    match (node.kind(), parent) {
-        (AstKind::ImportSpecifier(s), Some(d)) => {
-            let source = d.source.value.as_str();
-            match source.and_then(|source| resolve(path, source)) {
-                Some(file) => Free::Import(file, s.imported.name().to_string()),
-                None => Free::Text(name, span(d.span)),
+    let from = |d: &ImportDeclaration| d.source.value.as_str().and_then(|s| resolve(path, s));
+    match (node.kind(), import) {
+        (AstKind::ImportSpecifier(s), Some(d)) => match from(d) {
+            Some(file) => Free::Import(file, s.imported.name().to_string()),
+            None => Free::Text(name, span(d.span)),
+        },
+        (kind, Some(d)) => match from(d) {
+            Some(file) => {
+                let star = matches!(kind, AstKind::ImportNamespaceSpecifier(_));
+                Free::Import(file, if star { "*" } else { "default" }.to_string())
             }
-        }
-        (_, Some(d)) => Free::Text(name, span(d.span)),
+            None => Free::Text(name, span(d.span)),
+        },
+        (AstKind::VariableDeclarator(_), None) => Free::Text(name, span(parent.span())),
         (kind, None) => Free::Text(name, span(kind.span())),
     }
 }
@@ -312,6 +366,8 @@ struct Walk<'s, 'a> {
     declared: HashMap<u32, String>,
     /// Per found function, the text of the call that registers it, or empty.
     decls: Vec<String>,
+    /// The variable declaration being visited.
+    declaration: Option<oxc_span::Span>,
     top: Top,
     text: &'s str,
 }
@@ -436,6 +492,12 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
         walk::walk_call_expression(self, it);
     }
 
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        let outer = self.declaration.replace(it.span);
+        walk::walk_variable_declaration(self, it);
+        self.declaration = outer;
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let Some(id) = it.id.get_binding_identifier() {
             let scoping = self.semantic.scoping();
@@ -449,7 +511,7 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                 (Some(symbol), None)
                     if scoping.symbol_scope_id(symbol) == scoping.root_scope_id() =>
                 {
-                    let s = it.span;
+                    let s = self.declaration.unwrap_or(it.span);
                     let text = self.text[s.start as usize..s.end as usize].to_string();
                     self.top.texts.insert(id.name.to_string(), text);
                 }

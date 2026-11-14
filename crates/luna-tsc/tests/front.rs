@@ -140,3 +140,126 @@ fn a_callbacks_fingerprint_changes_with_the_call_that_registers_it() {
         "a helper the system calls"
     );
 }
+
+/// Whether `main.ts`'s `caller`, which imports with `import` and returns `call`, changes its
+/// fingerprint when the module's other files change from `before` to `after` (each a list of
+/// files, `util.ts` first; `./x` resolves to `x.ts`).
+fn caller_changes(
+    import: &str,
+    call: &str,
+    before: &[(&str, &str)],
+    after: &[(&str, &str)],
+) -> bool {
+    let main = format!("{import}\nexport function caller(s: any): number {{ return {call}; }}\n");
+    let print = |others: &[(&str, &str)]| {
+        let mut files = vec![("main.ts", main.as_str())];
+        files.extend_from_slice(others);
+        let resolve = |_: &str, spec: &str| spec.strip_prefix("./").map(|f| format!("{f}.ts"));
+        fingerprint(&functions(&files, resolve).unwrap(), "main.ts#caller")
+    };
+    print(before) != print(after)
+}
+
+#[test]
+fn a_caller_of_a_renamed_export_changes_with_the_function() {
+    let util = |k: &str| {
+        format!("function scale(x: number) {{ return x * {k}; }}\nexport {{ scale as double }};\n")
+    };
+    let (a, b) = (util("2"), util("3"));
+    assert!(caller_changes(
+        "import { double } from \"./util\";",
+        "double(1)",
+        &[("util.ts", &a)],
+        &[("util.ts", &b)]
+    ));
+}
+
+#[test]
+fn a_caller_of_a_default_import_changes_with_the_function() {
+    let util = |k: &str| format!("export default function half(x: number) {{ return x / {k}; }}\n");
+    let (a, b) = (util("2"), util("3"));
+    assert!(caller_changes(
+        "import half from \"./util\";",
+        "half(1)",
+        &[("util.ts", &a)],
+        &[("util.ts", &b)]
+    ));
+}
+
+#[test]
+fn a_caller_through_a_namespace_import_changes_with_the_function() {
+    let util = |k: &str| format!("export function half(x: number) {{ return x / {k}; }}\n");
+    let (a, b) = (util("2"), util("3"));
+    assert!(caller_changes(
+        "import * as u from \"./util\";",
+        "u.half(1)",
+        &[("util.ts", &a)],
+        &[("util.ts", &b)]
+    ));
+}
+
+#[test]
+fn a_caller_of_a_re_export_changes_with_the_function_it_names() {
+    let util = "export { third } from \"./other\";\n";
+    let other = |k: &str| format!("export function third(x: number) {{ return x / {k}; }}\n");
+    let (a, b) = (other("3"), other("4"));
+    assert!(caller_changes(
+        "import { third } from \"./util\";",
+        "third(1)",
+        &[("util.ts", util), ("other.ts", &a)],
+        &[("util.ts", util), ("other.ts", &b)],
+    ));
+}
+
+#[test]
+fn a_caller_of_an_imported_enum_class_or_type_changes_with_it() {
+    let cases = [
+        (
+            "Mode",
+            "Mode.A",
+            "export enum Mode { A = 1 }\n",
+            "export enum Mode { A = 2 }\n",
+        ),
+        (
+            "Box",
+            "new Box().v()",
+            "export class Box { v() { return 1; } }\n",
+            "export class Box { v() { return 2; } }\n",
+        ),
+        (
+            "Shape",
+            "(s as Shape).w",
+            "export interface Shape { w: number }\n",
+            "export interface Shape { w: string }\n",
+        ),
+        (
+            "Size",
+            "(s as Size)",
+            "export type Size = number;\n",
+            "export type Size = string;\n",
+        ),
+    ];
+    for (name, call, a, b) in cases {
+        let import = format!("import {{ {name} }} from \"./util\";");
+        assert!(
+            caller_changes(&import, call, &[("util.ts", a)], &[("util.ts", b)]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_constant_turned_into_a_variable_changes_its_readers() {
+    let import = "import { K } from \"./util\";";
+    assert!(caller_changes(
+        import,
+        "K",
+        &[("util.ts", "export const K = 1;\n")],
+        &[("util.ts", "export let K = 1;\n")]
+    ));
+    let main = MAIN.replace("const LIMIT = 100;", "let LIMIT = 100;");
+    assert_ne!(
+        fingerprint(&front(&main), "main.ts#clamp"),
+        fingerprint(&front(MAIN), "main.ts#clamp")
+    );
+}
