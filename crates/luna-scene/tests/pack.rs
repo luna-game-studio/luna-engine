@@ -201,6 +201,14 @@ mod mounts {
 /// Cooks the `web` package of a project at a fresh root whose package file is `package`, in an
 /// App with `luna.scene` and `luna.assets`; the pack.
 fn cook_docs(test: &str, package: &str) -> Pack {
+    let (root, mut app) = docs_project(test, package);
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
+}
+
+/// An empty project at a fresh root with `package` as `packages/web.luna`, and an App on it.
+fn docs_project(test: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("packages")).unwrap();
@@ -210,9 +218,7 @@ fn cook_docs(test: &str, package: &str) -> Pack {
     let assets = luna_scene::AssetsModule::new(root.to_str().unwrap())
         .with_project("[project]\nname = \"docs\"\n");
     app.add_module(assets).unwrap();
-    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
-        .unwrap();
-    Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
+    (root, app)
 }
 
 const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
@@ -244,4 +250,23 @@ fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
         .filter(|p| p.starts_with("docs/"))
         .collect();
     assert!(docs.is_empty(), "{docs:?}");
+}
+
+#[test]
+fn cook_ships_the_operations_it_is_handed() {
+    let (_, mut app) = docs_project("pack-handed", WEB);
+    let op = luna_app::DocEntry {
+        id: "op.x".into(),
+        kind: "operation".into(),
+        summary: "X.".into(),
+        ..Default::default()
+    };
+    let package = luna_scene::Package::from_text(WEB).unwrap();
+    let handed = [("game.x".to_string(), vec![op.clone()])];
+    let cooked = luna_scene::cook(&mut app.registry, &package, &handed).unwrap();
+    let pack = Pack::read(cooked.pack).unwrap();
+    let entry = pack.get_path("docs/game.x.json");
+    let list: Option<Vec<luna_app::DocEntry>> =
+        entry.map(|e| serde_json::from_slice(e.data).unwrap());
+    assert_eq!(list, Some(vec![op]));
 }

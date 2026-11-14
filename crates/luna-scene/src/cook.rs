@@ -147,8 +147,8 @@ pub(crate) fn glob(glob: &str, path: &str) -> bool {
 /// Cooks `package` from the project of `luna.assets` in `registry` into a pack, with the
 /// package's feature tags active and its `[importer]` sections in place of the project's;
 /// the App's tags are put back after. Imports reuse the import cache's entries whose key
-/// matches. With the package's `docs`, `operations` (the enabled modules' operations, by
-/// module) ship as `docs/<module>.json`, each the JSON list of the module's entries.
+/// matches. `operations` (by module; `asset.pack` hands the enabled modules' when the package
+/// has `docs`) ship as `docs/<module>.json`, each the JSON list of the module's entries.
 pub fn cook(
     registry: &mut Registry,
     package: &Package,
@@ -333,7 +333,7 @@ fn cook_in(
             kind => text(path, canonical(path, &body)?, kind),
         });
     }
-    for (module, list) in operations.iter().filter(|_| package.docs) {
+    for (module, list) in operations {
         let json = serde_json::to_string(list).map_err(|e| e.to_string())?;
         entries.push(text(&format!("docs/{module}.json"), json, "docs"));
     }
