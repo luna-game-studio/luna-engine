@@ -83,6 +83,13 @@ pub fn pow(x: f64, y: f64) -> f64 {
     }
 }
 
+/// `Math.hypot(x, y)`. Compiled here, never into a module's crate: copied there, where every
+/// call of a codegen unit passes -0 as `y`, libm's `hypot` compiles to a function that returns 0.
+#[inline(never)]
+pub fn hypot(x: f64, y: f64) -> f64 {
+    libm::hypot(x, y)
+}
+
 /// `Math.round(x)`: ties toward +∞ (`Math.round(-2.5)` is −2), and −0 for values in [−0.5, 0).
 pub fn js_round(x: f64) -> f64 {
     if !x.is_finite() || x == 0.0 {

@@ -2,7 +2,7 @@
 //! for bit, on a table of edge values.
 
 use luna_script_rt::{
-    is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
+    hypot, is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
     to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
 };
 use rquickjs::{Context, Function, Runtime};
@@ -235,4 +235,20 @@ fn a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal() {
             }
         },
     );
+}
+
+#[test]
+fn hypot_of_a_zero_an_infinity_or_nan_follows_ecma_262() {
+    // An infinity wins over NaN; a zero leaves the other's magnitude.
+    quickjs(&["(x, y) => Math.hypot(x, y)"], |js| {
+        let special = [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+        for x in edges() {
+            for y in special {
+                for (a, b) in [(x, y), (y, x)] {
+                    let want: f64 = js[0].call((a, b)).unwrap();
+                    assert!(same(hypot(a, b), want), "hypot({a}, {b}): {want}");
+                }
+            }
+        }
+    });
 }

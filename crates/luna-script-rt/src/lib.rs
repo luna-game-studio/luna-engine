@@ -10,6 +10,6 @@ pub use call::{Call, Chunk, Entity, Fault, Plain, Reader, Throw, Writer, bytes, 
 /// The transcendental functions compiled code calls, the ones `luna.math` ports.
 pub use libm;
 pub use num::{
-    is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
+    hypot, is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
     to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
 };

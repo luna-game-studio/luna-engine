@@ -347,3 +347,21 @@ fn operands_are_evaluated_in_source_order() {
     );
     assert!(read < g && g < f, "{store}");
 }
+
+#[test]
+fn math_hypot_is_the_runtime_s_hypot_compiled_in_its_own_crate() {
+    // libm's `hypot`, copied into a module's crate where every call of a codegen unit passes
+    // -0 as `y`, compiles to a function that returns 0.
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, Math.hypot(p.y(i), -0));
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert!(
+        rust.contains("t0[l_i].x = rt::store_f64(rt::hypot(t0[l_i].y, (-0.0_f64)));"),
+        "{rust}"
+    );
+}

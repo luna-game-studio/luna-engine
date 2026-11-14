@@ -1121,7 +1121,8 @@ impl Em<'_, '_> {
                 self.conv(&xs[0], &Ty::Num(N::U32))
             ),
             "pow" => format!("rt::pow({}, {})", a[0], a[1]),
-            "atan2" | "hypot" => format!("rt::libm::{name}({}, {})", a[0], a[1]),
+            "hypot" => format!("rt::hypot({}, {})", a[0], a[1]),
+            "atan2" => format!("rt::libm::atan2({}, {})", a[0], a[1]),
             _ => format!("rt::libm::{name}({})", a[0]),
         }
     }
