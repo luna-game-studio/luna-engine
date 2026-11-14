@@ -2789,6 +2789,7 @@ dependencies = [
  "luna-physics-hair",
  "luna-platform",
  "luna-renderer",
+ "luna-resource",
  "luna-rhi",
  "luna-scene",
  "rayon",

@@ -31,4 +31,5 @@ serde_json = "1"
 [dev-dependencies]
 # Tests run the modules this crate only knows the contract of.
 luna-renderer = { path = "../luna-renderer" }
+luna-resource = { path = "../luna-resource" }
 luna-scene = { path = "../luna-scene" }
