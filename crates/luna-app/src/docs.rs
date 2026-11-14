@@ -620,8 +620,10 @@ fn markdown_files(files: Vec<(String, String)>, docs: &mut Parsed) {
     let mut translated: Vec<(&str, &str, Translation)> = Vec::new();
     for (name, text) in &files {
         let stem = name.strip_suffix(".md").unwrap_or(name);
-        // An English operation's file name holds no dot before `.md`.
-        let parsed = match stem.rsplit_once('.').filter(|(_, tag)| !tag.contains('/')) {
+        // An English operation's file name holds no dot before `.md`; its directories may.
+        let file = stem.rsplit(['/', '\\']).next().unwrap_or(stem);
+        let tagged = file.rsplit_once('.').map(|(_, tag)| tag);
+        let parsed = match tagged.map(|tag| (&stem[..stem.len() - tag.len() - 1], tag)) {
             Some((of, tag)) => parse_translation(text).map(|mut t| {
                 t.lang = tag.to_string();
                 translated.push((name, of, t));
@@ -966,11 +968,18 @@ impl Index {
         let mut translations: Vec<&Translation> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (module, docs) in modules {
+            let mut won = std::collections::HashSet::new();
             for e in docs.entries.iter().filter(|e| seen.insert(e.id.as_str())) {
                 let cap = (e.kind == "capability").then(|| caps.get(&e.id)).flatten();
                 work.push((module, Cow::Borrowed(e), cap));
+                won.insert(e.id.as_str());
             }
-            translations.extend(&docs.translations);
+            // A translation goes with its module's entry: an id another module won is not its.
+            translations.extend(
+                docs.translations
+                    .iter()
+                    .filter(|t| won.contains(t.entry.id.as_str())),
+            );
         }
         for (module, d) in caps.iter().filter(|(_, d)| !seen.contains(d.id.as_str())) {
             work.push((module, Cow::Owned(capability_entry(d)), Some(d)));
@@ -1025,10 +1034,15 @@ impl Index {
         terms.dedup();
         let exact = query.trim().to_lowercase();
         let n = self.entries.len() as f64;
-        let bm25 = |e: &Indexed| {
+        // A translation scores only the terms its English document lacks, so an English query
+        // scores an entry the same whether or not it is translated.
+        let bm25 = |e: &Indexed, english: Option<&Indexed>| {
             let avg_len = self.avg_len[&e.lang];
             let mut score = 0.0;
-            for t in &terms {
+            for t in terms
+                .iter()
+                .filter(|t| english.is_none_or(|en| !en.tf.contains_key(*t)))
+            {
                 let Some(&tf) = e.tf.get(t) else { continue };
                 let df = self.df[t] as f64;
                 let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
@@ -1043,7 +1057,7 @@ impl Index {
         let mut shown: Vec<&Indexed> = self.entries.iter().collect();
         for (i, t) in &self.translated {
             if !listing {
-                best[*i] = best[*i].max(bm25(t));
+                best[*i] = best[*i].max(bm25(t, Some(&self.entries[*i])));
             }
             if t.lang == lang {
                 shown[*i] = t;
@@ -1051,7 +1065,11 @@ impl Index {
         }
         let mut scored: Vec<(bool, f64, &Indexed)> = Vec::new();
         for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| keep(e)) {
-            let score = if listing { 0.0 } else { bm25(e).max(best[i]) };
+            let score = if listing {
+                0.0
+            } else {
+                bm25(e, None).max(best[i])
+            };
             let is_exact = e.id.to_lowercase() == exact || e.title.to_lowercase() == exact;
             if score > 0.0 || is_exact || listing {
                 scored.push((is_exact, score, shown[i]));

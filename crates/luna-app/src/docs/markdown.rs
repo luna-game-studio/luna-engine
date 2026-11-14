@@ -62,6 +62,8 @@ enum Section {
 
 /// Reads a Markdown doc file into its front matter (parsed, not yet typed) and its body.
 pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
+    // A CRLF checkout reads as the LF one, so its English hashes the same.
+    let text = &*text.replace("\r\n", "\n");
     let line = |at: usize| text[..at].matches('\n').count() as u32 + 1;
     let fail = |at: usize, message: &str| {
         let at = Pos {
@@ -88,6 +90,8 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
     let (mut depth, mut first, mut section) = (0, true, Section::Goal);
     // What the open top-level block collects: front matter, an example's code, steps.
     let (mut in_front, mut in_code, mut in_steps) = (false, false, false);
+    // The open step has its paragraph; a loose list wraps each step's text in one.
+    let mut step_paragraph = false;
     let options = Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         let slice = &text[range.clone()];
@@ -156,8 +160,20 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
                 }
             }
             Event::Start(Tag::Item) if depth == 1 && in_steps => {
-                depth += 1;
+                (depth, step_paragraph) = (depth + 1, false);
                 md.steps.push((joined(item_text(slice)), line(range.start)));
+            }
+            Event::Start(tag) if depth == 2 && in_steps && !inline(&tag) => {
+                if !matches!(tag, Tag::Paragraph) || std::mem::replace(&mut step_paragraph, true) {
+                    let n = md.steps.len();
+                    let one = "a step is a single paragraph, without lists, code blocks or more \
+                               paragraphs";
+                    return fail(
+                        range.start,
+                        &format!("step {n} holds more than its text: {one}"),
+                    );
+                }
+                depth += 1;
             }
             Event::Start(_) => depth += 1,
             Event::End(_) => {
@@ -212,6 +228,20 @@ fn example_title(heading: &str) -> Option<&str> {
         Some(rest) => Some(rest.strip_prefix(':')?.trim()),
         None => None,
     }
+}
+
+/// Whether `tag` is inline: emphasis, a link or an image within a paragraph's text.
+fn inline(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::Link { .. }
+            | Tag::Image { .. }
+    )
 }
 
 /// A list item's text without its marker (`1.`, `2)`).

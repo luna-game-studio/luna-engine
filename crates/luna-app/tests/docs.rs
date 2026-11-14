@@ -160,6 +160,39 @@ fn a_file_without_front_matter_or_with_a_first_level_heading_is_refused() {
     );
 }
 
+#[test]
+fn a_file_with_crlf_line_ends_reads_as_with_lf_ones() {
+    let crlf = SPEED_UP.replace('\n', "\r\n") + "\r\nThe wheel has\r\nno brake.\r\n";
+    let lf = format!("{SPEED_UP}\nThe wheel has\nno brake.\n");
+    let e = parse_operation(&crlf).unwrap();
+    assert_eq!(e, parse_operation(&lf).unwrap());
+    assert!(!e.details.contains('\r'), "{:?}", e.details);
+}
+
+#[test]
+fn a_step_holding_a_list_a_code_block_or_a_second_paragraph_is_refused_naming_its_line() {
+    let step = "2. Double it,\n   then write it back.";
+    let with = |inside: &str| SPEED_UP.replace(step, &format!("2. Double it.\n{inside}"));
+    let one = "a step is a single paragraph, without lists, code blocks or more paragraphs";
+    let list = with("   - then write it back.");
+    assert_eq!(
+        refused(&list),
+        [format!("15:1: step 2 holds more than its text: {one}")]
+    );
+    let code = with("\n   ```invoke\n   []\n   ```");
+    assert_eq!(
+        refused(&code),
+        [format!("16:1: step 2 holds more than its text: {one}")]
+    );
+    let more = with("\n   Then write it back.");
+    assert_eq!(
+        refused(&more),
+        [format!("16:1: step 2 holds more than its text: {one}")]
+    );
+    let loose = SPEED_UP.replace("\n2. Double", "\n\n2. Double");
+    assert_eq!(parse_operation(&loose).unwrap().steps.len(), 2);
+}
+
 const SPIN_DOCS: &str = r#"
 [docs]
 
@@ -713,4 +746,80 @@ fn docs_get_serves_refs_in_the_language_and_the_capability_descriptor_in_english
     assert_eq!(got["refs"][1]["lang"], "en");
     let cap = get_in(&mut app, "spin.get", "zh-Hans").unwrap();
     assert_eq!(cap["capability"]["title"], "Get spin");
+}
+
+/// An operation far longer than the others, so its English document's length weighs on its
+/// score.
+fn drift() -> String {
+    let friction = "Friction takes a little of the speed away each frame. ".repeat(60);
+    format!(
+        "+++\nid = \"game.spin.drift\"\nsummary = \"Let the wheel drift to a stop.\"\n\
+         keywords = [\"drift\"]\n+++\n\nThe wheel slows down on its own.\n\n\
+         1. Stop driving it.\n\n{friction}\n"
+    )
+}
+
+const DRIFT_ZH: &str = "+++\nid = \"game.spin.drift\"\nsummary = \"让轮子自己慢慢停下。\"\n\
+                        keywords = [\"滑行\"]\nsource = \"0000000000000000\"\n+++\n";
+
+#[test]
+fn a_translation_changes_no_english_score_of_its_entry() {
+    let drift = drift();
+    let query = json!({ "query": "drift spin" });
+    let english = hits(&mut spinning_with(&[("drift.md", &drift)]), query.clone());
+    let both = [("drift.md", drift.as_str()), ("drift.zh-Hans.md", DRIFT_ZH)];
+    let translated = hits(&mut spinning_with(&both), query);
+    assert!(
+        english.iter().any(|h| h["id"] == "game.spin.drift"),
+        "{english:?}"
+    );
+    assert_eq!(translated, english);
+}
+
+#[test]
+fn an_operation_below_a_dotted_directory_of_a_windows_path_is_english() {
+    let zh = "+++\nid = \"game.spin.slow_down\"\nsummary = \"让轮子转得更慢。\"\n+++\n";
+    let mut app = spinning_with(&[
+        ("john.smith\\slow_down.md", SLOW_DOWN),
+        ("john.smith\\slow_down.zh-Hans.md", zh),
+    ]);
+    let got = get_in(&mut app, "game.spin.slow_down", "zh-Hans").unwrap();
+    assert_eq!(
+        (&got["entry"]["lang"], &got["entry"]["summary"]),
+        (&json!("zh-Hans"), &json!("让轮子转得更慢。"))
+    );
+}
+
+/// A second module with an operation of the spin module's id and a translation of it.
+struct Rival(&'static str);
+
+impl Module for Rival {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            docs: Some("crates/game-rival/docs".into()),
+            ..ModuleManifest::new("game.rival", "0.1.0")
+        }
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        vec![
+            ("crates/game-rival/docs/speed_up.md", SPEED_UP),
+            ("crates/game-rival/docs/speed_up.zh-Hans.md", self.0),
+        ]
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_translation_from_the_module_whose_entry_lost_its_id_is_not_served() {
+    let zh = speed_up_zh(&speed_up_source(), false).leak();
+    let mut app = spinning();
+    app.add_module(Rival(zh)).unwrap();
+    let found = hits(&mut app, json!({ "query": "faster", "lang": "zh-Hans" }));
+    let hit = found.iter().find(|h| h["id"] == "game.spin.speed_up");
+    let english = (&json!("en"), &json!("Make the wheel spin faster."));
+    assert_eq!(hit.map(|h| (&h["lang"], &h["summary"])), Some(english));
+    let got = get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap();
+    assert_eq!((&got["entry"]["lang"], &got["entry"]["summary"]), english);
 }
