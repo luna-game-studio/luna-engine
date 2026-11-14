@@ -5,6 +5,8 @@
 //! module.
 
 mod de;
+#[cfg(not(target_arch = "wasm32"))]
+mod edit;
 mod hash;
 mod id;
 pub mod json;
@@ -13,6 +15,8 @@ mod reference;
 pub mod when;
 
 pub use de::from_item;
+#[cfg(not(target_arch = "wasm32"))]
+pub use edit::Edit;
 pub use id::AssetId;
 pub use model::{Diagnostic, Float, Item, Key, Pos, Table, Value, Where};
 pub use reference::Reference;
