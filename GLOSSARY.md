@@ -357,6 +357,14 @@ _Avoid_: Doc section (the markdown design docs are for people)
 A Doc Entry that guides a task, written as a Markdown file in its Module's `docs/` with TOML front matter: its goal, the steps, the entries it uses and an example.
 _Avoid_: Recipe, tutorial
 
+**Translation**:
+A Doc Entry's text in a language other than English, kept beside the English and never in code (a translated Operation file, or an entry of its Module's translation table), with the hash of the English it was made from. Where it leaves a field out, the reader gets the English.
+_Avoid_: Localization (that is a game's text for its players), locale file
+
+**Stale Translation**:
+A Translation whose English has changed since it was made: still served, marked as stale, and reported until someone updates it.
+_Avoid_: Outdated translation, fuzzy entry
+
 ## Rendering
 
 **RHI**:

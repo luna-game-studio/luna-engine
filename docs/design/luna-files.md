@@ -1,6 +1,8 @@
 # luna's files: TOML on disk, JSON on the wire, Markdown for operations, declarations in code
 
-Resolves the design ticket #410 of map #406. The decisions it turns into a design are the thirteen of #409 and the human's amendment to decision 10 (operation docs take TOML front matter between `+++` lines, so luna has no YAML); the evidence is the research of #407 ([inventory](../research/luna-files-inventory.md), "INVENTORY §n", requirements R1–R20 and patterns P1–P9) and #408 ([formats](../research/luna-files-formats.md), "FORMATS §n"). It replaces the syntax of [`assets.md`](assets.md) §2 ("design §n" below) and of every kind the `.luna` format holds today, and takes the files [`compiled-scripts.md`](compiled-scripts.md) (map #396) adds. Decision records: ADR 0045 (the formats and the data model) and ADR 0046 (what code declares is not written again in files). Slices: [`luna-files-slices/`](luna-files-slices/) (F1–F13, §20).
+Resolves the design ticket #410 of map #406. The decisions it turns into a design are the thirteen of #409 and the human's amendment to decision 10 (operation docs take TOML front matter between `+++` lines, so luna has no YAML); the evidence is the research of #407 ([inventory](../research/luna-files-inventory.md), "INVENTORY §n", requirements R1–R20 and patterns P1–P9) and #408 ([formats](../research/luna-files-formats.md), "FORMATS §n"). It replaces the syntax of [`assets.md`](assets.md) §2 ("design §n" below) and of every kind the `.luna` format holds today, and takes the files [`compiled-scripts.md`](compiled-scripts.md) (map #396) adds. Decision records: ADR 0045 (the formats and the data model) and ADR 0046 (what code declares is not written again in files). Slices: [`luna-files-slices/`](luna-files-slices/) (F1–F15, §20).
+
+§8.7 adds the Chinese translations of the engine docs, designed by #439 from its six decisions (recorded on that ticket) and the research #438 ([docs translations](../research/docs-translations.md), "TRANSLATIONS §n"); slices F6–F9 build the mechanism and F14 translates.
 
 The engine is in development: nothing reads the old form after the last slice, and every file of the repository is rewritten once, by throwaway converters that are not committed.
 
@@ -16,7 +18,7 @@ The engine is in development: nothing reads the old form after the last slice, a
 8. **Every tool write of an existing file is an edit** through `toml_edit`: untouched keys, comments and layout stay byte for byte; a Registry save diffs by entry name and key. New text has one canonical layout; files need not be in it, and hashes and packs use the data model (§3.4, §3.5).
 9. **Module manifests keep only what is read before code runs and is not said by code**: name, version, ABI, entry file or library, requirements, provided and used API tables, grants, limits, determinism, docs directory, and the components opened to the `gpu` grant. Contract lists, labels and `build` leave the file (§7).
 10. **API tables are declared in code**: Rust `api!` over `component!` or `layout!` records, TypeScript `api()` over `record()`s, with `///` or JSDoc docs; sizes and offsets are computed, the description is generated JSON, and `api/<table>.lock.json` is a snapshot a test writes on request (§9).
-11. **Reference docs come from declarations**: components, channels, API entries, capabilities, singletons, host and C functions; operations are Markdown. The docs store serves enabled modules from their live declarations, modules that are not enabled from their contract files, and the browser from the pack (§8).
+11. **Reference docs come from declarations**: components, channels, API entries, capabilities, singletons, host and C functions; operations are Markdown. The docs store serves enabled modules from their live declarations, modules that are not enabled from their contract files, and the browser from the pack (§8). Chinese sits beside the English, never in code (`docs/<name>.zh-Hans.md`, `docs/zh-Hans.docs.toml`), marked with a hash of the English it was made from; `lang` asks for it, English is the default, and every entry says its `lang` and whether it is `stale` (§8.7).
 12. **Schemas and diagnostics**: one generated JSON Schema per kind for editors (Taplo's `.taplo.toml` associates them), the structural schema as the MCP input schema of `scene.load`, `asset.save` and `asset.check`, and `path:line:col: message` (or a JSON Pointer on the wire) for every error, with messages that say what to write for TOML's traps (§12, §13).
 
 ## 1. Concepts
@@ -34,6 +36,8 @@ The engine is in development: nothing reads the old form after the last slice, a
 | Declaration | Code that registers or provides something (`component!`, `api!`, `component()`, `api()`, `CapabilityDesc`, an `abi.json` function) and carries its docs | §8, §9 |
 | Operation | A Markdown doc of one task: front matter, goal, steps, examples | §8.1 |
 | API lock | `api/<table>.lock.json`: the last released description of a table, a generated snapshot | §9.4 |
+| Translation | A doc entry's text in another language, beside the English: `docs/<name>.<lang>.md` for an operation, an entry of `docs/<lang>.docs.toml` for a reference entry; it carries `source`, the hash of the English it was made from | §8.7 |
+| Stale translation | A translation whose `source` is not the hash of its English as it is now: served marked `stale`, reported by `check_docs` | §8.7.2 |
 
 ## 2. The data model
 
@@ -126,6 +130,7 @@ Hashes that covered canonical text hash the model instead, so a comment or a lay
 - An import's `Asset.key` hashes its import key with the hash of the description's entries (today the canonical text of its part sections, `luna-scene/src/import.rs:457-468`).
 - Pack text entries are the model as compact JSON with keys sorted (`json::write_sorted`), so a cook of unchanged files writes the same bytes.
 - A hot update's signature (compiled-scripts §10) covers the same tagged form of the update without its `signature` key.
+- `Item::hash64()` is FNV-1a 64 over the same tagged form. Written as 16 lower-case hex digits it is the `source` marker of a translation (§8.7.2), and of a translated message in a game's string tables (map #433, #436 decision 9), so luna has one staleness marker. F6 adds it.
 
 ### 2.6 Feature overrides: `when`
 
@@ -143,7 +148,7 @@ ImageImport = { max_size = 512 }
 - A `when` key of a table holds sub-tables keyed by tag sets: one tag, or several joined by `+`. An override applies when every tag of its set is active, and merges into its table key by key, tables recursively, arrays and scalars replaced.
 - **Specificity, not order.** Active overrides apply from fewer tags to more, so the one naming more tags wins for a key both set; two active overrides with the same number of tags that set the same key are an error naming both (`luna.toml:31:1: ImageImport.max_size is set by when.web (line 28) and when.debug (line 31) with web and debug both active; give one of them both tags (when."web+debug")`). Document order is not data (§2.2), so "later wins" cannot be the rule.
 - `when::conflicts` checks every combination of the tags a file names, so `luna-asset check` reports a tie that only some builds would meet (decision 7).
-- `when` is allowed in every table of the project, packages, module manifests, import descriptions and presets; it is an error in entity files (a save from the Registry could not write it back, design §4.9) and in operation front matter. Built-in and custom tags are design §4.9's.
+- `when` is allowed in every table of the project, packages, module manifests, import descriptions and presets; it is an error in entity files (a save from the Registry could not write it back, design §4.9), in operation front matter and in translation tables (§8.7.1). Built-in and custom tags are design §4.9's.
 - `when::resolve` runs where `Document::resolve` runs today (`luna-format/src/lib.rs:84-113`, called from `luna-app/src/module.rs:230`, `luna/src/project.rs:140`, `luna-scene/src/import.rs:46`, `:162`, `:248`).
 
 ## 3. Files on disk
@@ -160,10 +165,12 @@ ImageImport = { max_size = 512 }
 | import description | `<source file name>.import.toml` beside the source (`ship.gltf.import.toml`) | `[import]` | yes |
 | preset | `<name>.preset.toml` | `[preset]` | yes |
 | operation | `docs/<name>.md` in a module's docs directory | `+++` front matter | no |
+| translated operation | `docs/<name>.<lang>.md` beside `docs/<name>.md` (`damage_zone.zh-Hans.md`) | `+++` front matter | no |
+| docs translation table | `docs/<lang>.docs.toml` in a docs directory (`zh-Hans.docs.toml`) | none: its top-level tables are entry ids | no |
 | API lock | `api/<table>.lock.json` in the providing crate or module | — | no |
 | generated (never committed) | `.luna-cache/index.json`, `.luna-cache/contracts/<module>.json`, `.luna-cache/modules/<module>/report.json`, `.luna-cache/schemas/<kind>.schema.json`, `.luna-cache/imports/<id>.scene` (binary, unchanged) | — | — |
 
-- **The scan** (`luna-scene/src/index.rs:166-188`, `:223-276`) takes a `.toml` file as luna's only by these names: `luna.toml`, `module.toml`, and `<stem>.<kind>.toml` where `<kind>` is a lower-case word. Everything else (`Cargo.toml`, `rustfmt.toml`, `pyproject.toml`, `.taplo.toml`) is not luna's and is no source either. The kind comes from the name, without opening the file (R1); the id is read from the kind table when the file is hashed, which the scan does only for files whose size or time changed. A file whose kind table is missing or names another kind is an error at its first line (`red.material.toml:1:1: a material file starts with [material]; this one has [scene]`).
+- **The scan** (`luna-scene/src/index.rs:166-188`, `:223-276`) takes a `.toml` file as luna's only by these names: `luna.toml`, `module.toml`, and `<stem>.<kind>.toml` where `<kind>` is a lower-case word. Everything else (`Cargo.toml`, `rustfmt.toml`, `pyproject.toml`, `.taplo.toml`) is not luna's and is no source either. The kind comes from the name, without opening the file (R1); the id is read from the kind table when the file is hashed, which the scan does only for files whose size or time changed. A file whose kind table is missing or names another kind is an error at its first line (`red.material.toml:1:1: a material file starts with [material]; this one has [scene]`). Two kinds have no kind table and no id, because their name already says the kind and the language and every top-level table is a key: `docs` (`zh-Hans.docs.toml`, §8.7.1) and a game's string tables (`zh-Hans.strings.toml`, map #433, #436 decision 1). The scan lists them as luna's files and not as assets, and opens neither.
 - **Data kinds are registered at run time** (`luna_scene::register_kind`, `luna-scene/src/assets.rs:275`), after the scan ran (`luna.assets` loads first, design §5.5 A6). The index records the word as the kind; `asset.check` reports a word that is no kind it knows (`foo.bar.toml:1:1: no file kind is named "bar"; kinds: scene, material, input, theme, import, preset, package`).
 - **References name files by their paths**, so `@materials/red.material.toml#e4k62kd2pa`; a reference to an imported source names the source (`@models/ship.gltf#w84e430t70`), not its description. Path hints go stale on a rename and the writer refreshes them as today (design §5.4).
 - **`.luna` is retired.** After F13 no reader takes it; until then each slice's kinds move and the rest stay.
@@ -629,7 +636,7 @@ platform = "web"
 profile = "release"
 # Fonts and the video are named by path from code, so no scene references them.
 include_paths = ["fonts/**", "video/**"]
-docs = true
+docs = ["en"]
 output = "../web/pkg/demo.lpk"
 
 # The web build's image defaults, in place of the project's.
@@ -637,7 +644,7 @@ output = "../web/pkg/demo.lpk"
 ImageImport = { max_size = 1024 }
 ```
 
-The package's name is its file name's stem (`web`); the `[package web]` header that held it and the `name` field of `luna_scene::Package` (`luna-scene/src/cook.rs:24-52`) go, and `asset.pack { package: "web" }` finds `**/web.package.toml`. `include` takes references (strings that are parsed again today, `cook.rs:201`).
+The package's name is its file name's stem (`web`); the `[package web]` header that held it and the `name` field of `luna_scene::Package` (`luna-scene/src/cook.rs:24-52`) go, and `asset.pack { package: "web" }` finds `**/web.package.toml`. `include` takes references (strings that are parsed again today, `cook.rs:201`). `docs`, a boolean today (`cook.rs:43-45`), lists the languages whose docs the pack carries, English first: `["en"]`, `["en", "zh-Hans"]` for Chinese too, none when left out (§8.7.8).
 
 ## 7. Module manifests
 
@@ -750,7 +757,7 @@ A linked module (a hot module crate compiled into the binary) carries its manife
 
 ## 8. Docs
 
-Decision 10 splits today's doc files (34 files, 718 entries: 274 components, 143 C functions, 132 API entries, 81 capabilities, 32 host functions, 28 operations, 16 channels, 12 singletons): **operations** are written, in Markdown; **reference entries** are generated from the declarations that already say what they document. `DocEntry` (`luna-app/src/docs.rs:21-68`) stays the shape `docs.search`, `docs.get` and `luna_docs_get` return; only where entries come from changes.
+Decision 10 splits today's doc files (34 files, 718 entries: 274 components, 143 C functions, 132 API entries, 81 capabilities, 32 host functions, 28 operations, 16 channels, 12 singletons): **operations** are written, in Markdown; **reference entries** are generated from the declarations that already say what they document. `DocEntry` (`luna-app/src/docs.rs:21-68`) stays the shape `docs.search`, `docs.get` and `luna_docs_get` return; only where entries come from changes, and the store adds `lang` and `stale` when it serves one (§8.7.3). English is the source; Chinese translations sit beside it (§8.7).
 
 ### 8.1 Operations in Markdown
 
@@ -760,7 +767,7 @@ Decision 10 splits today's doc files (34 files, 718 entries: 274 components, 143
 +++
 id = "op.combat.damage_zone"
 summary = "Place a damage zone that hurts damageable entities standing in it each time its timer fires."
-keywords = ["damage", "zone", "hazard", "health", "trap", "伤害区域"]
+keywords = ["damage", "zone", "hazard", "health", "trap"]
 refs = [
     "luna-example-gameplay::DamageZone",
     "luna-example-gameplay::Inside",
@@ -808,7 +815,7 @@ area, and each hit is recorded.
 | a `## Example: <title>` section's first fenced block, whose info string is its language: `invoke` (a JSON list of calls) and `eval` (TypeScript for `script.eval`) run, any other (`ts`, `rust`, `toml`, `json`) is shown | `examples` (`lang`, `title`, `code`) |
 | everything else in the body (prose after the list, other `##` sections) | `details`, Markdown as written |
 
-- **Files.** One operation per file, any `*.md` in the module's docs directory; the file name is free (`damage_zone.md`) and the id is the front matter's. A file without front matter, or a first-level heading (the summary is the title), is an error that says so.
+- **Files.** One operation per file, any `*.md` in the module's docs directory; the file name is free (`damage_zone.md`) and the id is the front matter's. A file without front matter, or a first-level heading (the summary is the title), is an error that says so. A name with a language tag before `.md` (`damage_zone.zh-Hans.md`) is a translation (§8.7.1), so an English operation's file name holds no dot before `.md`. An English entry's `keywords` are English: the Chinese one this entry has today (`伤害区域`) moves into its translation (§8.7.4).
 - **Front matter is TOML** (the amendment to decision 10): `luna_data::toml::parse` reads it with the same diagnostics as every TOML file, its positions shifted to the file's lines (`damage_zone.md:4:1: …`), and `from_item::<OperationFront>` types it. No other Markdown front matter is read; a `---` block is an error naming `+++`.
 - **Examples** keep their languages as fence info strings (decision 10): today's `[example lang=invoke title="…"]` with `code = """…"""` becomes `## Example: …` and a ` ```invoke ` fence, so the code is written as it reads, without the indentation and quoting of a text block. 13 `invoke` and 71 `eval` examples run under `check_docs` as today.
 - **The reader** is `pulldown-cmark` (§15) with `Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS`, which yields the `+++` block as one metadata event before the body; the parser walks the events once. Natively only: the web module parses no Markdown (§8.4).
@@ -838,17 +845,19 @@ area, and each hit is recorded.
 | enabled | generated at enable from what its load registered (`owned` components and channels, its capabilities, the tables it provides) and its descriptors' docs | its `docs/*.md`: embedded for a static module, read from its docs directory for a hot or script one (`app.rs:545-554`) |
 | loaded, not enabled | the entries it had, kept with `enabled: false` | kept |
 | not loaded | from its contract file, which carries its doc entries (§10.1) | from its contract file |
-| in the browser | generated from live declarations, as natively | from the pack: `docs/<module>.json`, the module's operations as `DocEntry` JSON, written by the cook when the package has `docs = true` |
+| in the browser | generated from live declarations, as natively | from the pack: `docs/<module>.json`, the module's operations as `DocEntry` JSON, written by the cook when the package's `docs` lists languages |
+
+Translations load with the English from the same places: a static module embeds its `docs/*.<lang>.md` and `docs/<lang>.docs.toml`, a hot or script module's are read from its docs directory, the browser reads `docs/<module>.<lang>.json` from the pack, and a module served from its contract file is served in English, since contract files carry no translations (§8.7.3).
 
 Search hits and `docs.get` carry `enabled`, so an agent sees a component of a module it could enable instead of nothing (today a disabled module's docs leave the store, `app.rs:650-659`).
 
 ### 8.4 Docs in the web module
 
-Static modules embed their operation files with `luna_app::doc_files!("docs/damage_zone.md", …)`, which expands to the `(path, include_str!(…))` pairs natively and to nothing on `wasm32`; the browser takes operations from the pack and reference entries from declarations, so the web module holds no Markdown, no TOML and no parser for either (decision 2), and no operation text it would not use.
+Static modules embed their operation files and translations with `luna_app::doc_files!("docs/damage_zone.md", "docs/damage_zone.zh-Hans.md", "docs/zh-Hans.docs.toml", …)`, which expands to the `(path, include_str!(…))` pairs natively and to nothing on `wasm32`; the browser takes operations and translations from the pack as JSON and reference entries from declarations, so the web module holds no Markdown, no TOML and no parser for either (decision 2), and no operation or translation text it would not use.
 
 ### 8.5 `check_docs`
 
-`testing::check_docs(make_app, module)` (`luna-app/src/testing/docs.rs:71-212`) checks: every operation file parses (§8.1) with a goal and steps; every component, channel, API entry, capability and C function the module declares has a summary (the declaration's first paragraph), at most 160 characters; `see_also` and `refs` name loaded entries; `errors` use status names; examples run. The embedded files of a static module are exactly the `*.md` files of its docs directory. `LUNA_DOCS_DRAFT` and `tools/docs_draft.py` go: nothing is drafted from a descriptor that the descriptor's own docs would not say.
+`testing::check_docs(make_app, module)` (`luna-app/src/testing/docs.rs:71-212`) checks: every operation file parses (§8.1) with a goal and steps; every component, channel, API entry, capability and C function the module declares has a summary (the declaration's first paragraph), at most 160 characters; `see_also` and `refs` name loaded entries; `errors` use status names; examples run. The embedded files of a static module are exactly the `*.md` and `*.docs.toml` files of its docs directory. `LUNA_DOCS_DRAFT` and `tools/docs_draft.py` go: nothing is drafted from a descriptor that the descriptor's own docs would not say. Translations add the checks and the report of §8.7.5, and `check_docs` returns that report.
 
 ### 8.6 Example: a component's docs
 
@@ -870,6 +879,229 @@ component! {
 ```
 
 `docs.get { id: "luna-example-gameplay::Inside" }` returns the entry it returns today, with the summary, the details and the fields' summaries from these comments and the fields' types from the descriptor.
+
+### 8.7 Translations
+
+English is the source and the default; Chinese (`zh-Hans`) is provided beside it. "Decision n" in this section is one of #439's six, recorded on that ticket from TRANSLATIONS §8. Nothing in the mechanism is particular to Chinese: a language is a tag in a file name, and the engine's own docs carry English and Chinese. Game text is map #433's; it shares the language tags, the fallback chain and the `source` marker (§8.7.11).
+
+#### 8.7.1 Where translations live
+
+**Operations** are translated as files: `docs/<name>.zh-Hans.md` beside `docs/<name>.md`, so a listing of `docs/` shows which are missing (decision 1; MDN and Kubernetes keep a parallel file per page, TRANSLATIONS §2.1, §2.4). `examples/gameplay/docs/damage_zone.zh-Hans.md`, the translation of §8.1's file:
+
+````markdown
++++
+id = "op.combat.damage_zone"
+summary = "放置一个伤害区域：每当它的计时器触发，站在区域内的可受伤实体就会受到伤害。"
+keywords = ["伤害区域", "伤害", "陷阱", "危险区域", "生命值"]
+source = "8c3f5e0a17d2b964"
++++
+
+带有 `Health` 且标记为 `combat.damageable` 的实体站在某个区域内时会损失生命值，每次命中都会被记录。
+
+1. 加载一个场景：它的根是一个传感器 `RigidBody`，带有 `DamageZone`（每次命中的伤害）和重复触发的 `luna-logic::Timer`（周期即命中间隔），还有一个持有区域形状 blob 的子实体。
+2. 给每个目标一个 `Health`、一个刚体，并在它的 `luna-logic::Tags` 中加上 `combat.damageable` 标签（`script.eval` 中 `luna.registry.symbol("combat.damageable")` 返回这个符号）。
+3. 推进模拟：区域内的目标在计时器每次触发时损失 `damage` 点生命值，`luna-example-gameplay::HitEvent` 记录每次命中（在 `script.eval` 中用 `luna.registry.events(HitEvent, since)` 读取）。
+
+## Example: 4 x 2 x 4 的区域，每半秒造成 5 点伤害
+
+```invoke
+[
+  {"id": "scene.load", "args": {"scene": {
+    "scene": {"DamageZone": {"damage": 5},
+              "Timer": {"remaining": 0.5, "period": 0.5, "flags": ["repeat"]},
+              "RigidBody": {"shape": "&zone_shape", "motion_type": "static", "layer": 0, "sensor": true},
+              "Transform": {}},
+    "entity": [{"name": "zone_shape", "shape": {"kind": "box", "half_extents": [2, 1, 2]}}]}}},
+  {"id": "physics.step", "args": {"steps": 60}}
+]
+```
+````
+
+- **Front matter** holds `id` (the English operation's), `summary`, `keywords` (search terms in Chinese, not a translation of the English ones) and `source` (§8.7.2); any other key is an error naming these four. `refs`, `see_also`, `since` and `deprecated` are the English file's.
+- **The body** is either absent, so the goal, steps, details and examples are served from English, or the whole body translated: the goal, as many steps as the English, the other sections, and every `## Example:` section with its title translated and its fence copied as it is. `## Example:` is syntax and stays English. Code spans, links and identifiers are kept.
+- **The file name** is the English file's stem, a dot and a canonical BCP 47 tag; Chinese takes its script, as #436 decision 5 names it (`zh-Hans`, never `zh-hans`, `zh-CN` or `zh_CN`). The table's name follows the same rule.
+- **Chinese lines are not wrapped**: Markdown turns a line break inside a paragraph into a space, which Chinese text does not have.
+
+**Reference entries** have no file to copy, since their English is in `///`, JSDoc, `CapabilityDesc` and `abi.json`, and no project puts a translation into code (TRANSLATIONS §3). They are translated in one table per docs directory and language, `docs/zh-Hans.docs.toml`, keyed by entry id (decision 1). A module whose docs come from several crates has one in each: the core's components in `crates/luna-ecs/docs/`, its capabilities in `crates/luna-app/docs/`, host and C functions in `crates/luna-abi/docs/`. The combat module's table, `examples/gameplay/docs/zh-Hans.docs.toml`, for the declarations of §8.6 and `examples/gameplay/src/lib.rs:31-53`:
+
+```toml
+# 战斗模块的中文译文：伤害区域的组件与命中事件。
+["luna-example-gameplay::Health"]
+summary = "可受伤实体的生命值，不会低于零。"
+keywords = ["生命值", "血量"]
+source = "2b7e4c19d0a83f56"
+
+["luna-example-gameplay::DamageZone"]
+summary = "使传感器成为伤害区域：区域的计时器每触发一次，造成 `damage` 点伤害。"
+source = "e0915c7a3b48d26f"
+
+["luna-example-gameplay::Inside"]
+summary = "区域内的可受伤实体，即 `entities` 的前 `count` 个。"
+fields.count = "`entities` 中位于区域内的数量。"
+fields.missed = "列表已满时进入、未被记录的实体数。"
+source = "5d1a8e3f60c2b7a4"
+
+["luna-example-gameplay::HitEvent"]
+summary = "某个区域击中了 `target`，造成 `amount` 点伤害，使它剩下 `health` 点生命值。"
+source = "93c06b2d4e7f1a58"
+```
+
+A capability, from `crates/luna-physics-module/docs/zh-Hans.docs.toml` (`physics.step`'s `CapabilityDesc`, `luna-physics-module/src/caps.rs:232-247`), and a C function with parameters and an error, from `crates/luna-abi/docs/zh-Hans.docs.toml` (`luna_docs_get`):
+
+```toml
+["physics.step"]
+summary = "立即运行若干个完整的固定步，无论是否暂停，并把结果写回实体。"
+details = "把 `fixed` 阶段运行 `steps` 次，让每个模块的固定步系统与物理一起运行，然后把 `PhysicsSettings.paused` 恢复为原值（这些步中它为 false）。每一步的长度是 `luna-ecs::FixedTime` 的 `dt`。设置了 `paused` 时，可以一步一步地检查场景。"
+keywords = ["单步", "步进", "推进模拟", "物理"]
+examples.0.title = "以 60 Hz 推进一秒"
+source = "47f2a90c1e6d3b85"
+```
+
+```toml
+["luna_docs_get"]
+summary = "把已加载模块的文档条目 `id` 以 JSON 写入 `out`，与 `docs.get` 能力返回的相同。"
+details = "JSON 为 `{entry, module, capability?, refs?}`。搜索请用 `luna_capability_invoke` 调用 `docs.search`。"
+params.app = "App。"
+params.id = "条目 id。"
+params.id_len = "`id` 的字节长度。"
+params.out = "接收 JSON；用 `luna_buf_free` 释放。"
+errors.NOT_FOUND = "没有已加载的模块为 `id` 写了文档"
+source = "c58e17b0294af3d6"
+```
+
+| Key | Replaces | Entries |
+|---|---|---|
+| `summary` | the summary; required in every translation | all |
+| `details` | the details (a capability's `description`) | all |
+| `fields.<name>` | that field's summary | components, channels, singletons |
+| `params.<name>` | that parameter's summary | API entries, capabilities, host and C functions |
+| `returns` | the returns text, when it is prose | API entries, capabilities, host and C functions |
+| `errors.<STATUS>` | when that status happens | entries with `errors` |
+| `examples.<n>.title` | the title of the `n`th example, from 0 (a capability example's `note`) | entries with examples |
+| `keywords` | search terms in the language, served instead of the English ones | all |
+| `source` | the hash of the English (§8.7.2); required | all |
+
+- **Entry ids are quoted keys**: `["physics.step"]`, never `[physics.step]`, which TOML reads as a table `step` inside `physics` (§13.1).
+- **No kind table and no `when`**: the file's name gives its kind and language (§3.1), as a game's string tables do (#436 decision 1).
+- **Code never holds a translation**: no Chinese in `///`, JSDoc, `CapabilityDesc` or `abi.json`, keywords included (decision 1). `check_docs` fails on CJK characters in an English entry's `keywords`.
+
+#### 8.7.2 The `source` marker and staleness
+
+A translation records the English it was made from (decision 2). The **English view** of an entry is a table of the model holding its English under the keys its translation uses, empty fields left out: `summary`, `details`, `keywords`, `fields.<name>`, `params.<name>`, `returns`, `errors.<STATUS>`, `examples.<n>.title`; for an operation also `goal`, `steps` and `examples.<n>.code`, since its translated file copies the code. `source` is `Item::hash64()` of that table (§2.5), as 16 lower-case hex digits. `Inside`'s view, from §8.6:
+
+```toml
+summary = "The damageable entities inside a zone, the first `count` of `entities`."
+fields.count = "How many of `entities` are inside."
+fields.missed = "Entities that entered while the list was full and are not tracked."
+```
+
+- **Computed from the entry as served**, never from files or git, so the store computes it natively, in a pack and in the browser alike (TRANSLATIONS §8.2: MDN's commit markers go unread, and 32 of 40 sampled pages were behind). An operation's view is its served fields, not its Markdown, so the browser computes it from the pack's `DocEntry` JSON.
+- **Any change to the English text** a translation depends on makes it stale, a typo fix included; a reference translation holds no code, so a changed example's code does not make it stale.
+- **Stale is served, marked**: a slightly old Chinese entry helps more than none (decision 2), so the store serves it with `"stale": true`, and `check_docs` reports it (§8.7.5) without failing.
+- **Where the value comes from**: `check_docs` reports every missing, stale and partial translation with the `source` the English hashes to now, and a translation without `source` fails, naming that value. Updating a stale translation is reading the English, changing the Chinese, and writing the new value.
+
+The `source` values in this section's examples are illustrative.
+
+#### 8.7.3 Loading, fallback and the `lang` and `stale` fields
+
+- **Loading.** Translations load and unload with their module's English, from the places of §8.3, and are parsed on first use with the rest of the module's docs. A file that does not parse is skipped with its error, as an English file is, and fails `check_docs`. A translated operation file is read into the same table form as a table entry (`summary`, `keywords`, `goal`, `steps`, `details`, `examples.<n>.title`), so the store holds, per module and language, one map from entry id to translation.
+- **Languages.** The store serves English and every language a loaded translation is in.
+- **Resolving `lang`.** `lang` is a BCP 47 tag, `en` by default, resolved by `luna_app::lang::resolve(tag, languages)`: parsed by `icu_locale_core`, walked down CLDR's fallback chain (`icu_locale_fallback`'s `LocaleFallbacker`) to the first language the store has, and ending in English (decision 4, #436 decision 5). The store's languages are compared in the form the fallbacker normalizes them to, since it drops a default script (`zh-Hans` is `zh`, `icu_locale_fallback-2.4.0/src/lib.rs:71-85`). So `zh`, `zh-CN`, `zh-SG` and `zh-Hans-TW` reach `zh-Hans`; `zh-TW` and `zh-HK` reach `zh-Hant`, which has no docs, so English, never Simplified; `fr` English. A POSIX spelling (`zh_CN`) or a tag that does not parse is `INVALID`, with a message naming the BCP 47 form.
+- **Fallback by entry, field by field** (decision 3). Asked for `zh-Hans`, an entry with a Chinese translation is served with each field the translation holds replaced: summary, details, goal, steps, field and parameter summaries, returns, error texts, example titles, keywords. Everything else is the English entry's: ids, kinds, types, units, example code (so a stale translation never serves code that no longer runs), `refs`, `see_also`, `since`, `deprecated`. An entry without a translation is served in English.
+- **`lang` and `stale`.** `DocEntry` gains `lang` (`zh-Hans` when a translation was applied, else `en`) and `stale` (true when the translation's `source` is not the English view's hash; left out when false). The store sets both when it serves an entry; files and contract files never hold them. Every search hit carries them too, so a reader knows which entries came in Chinese and which are behind their English (HTTP's `Content-Language`, MCP's proposed `contentLanguage` of SEP-2792, TRANSLATIONS §4.2).
+- **`docs.get { id, lang? }`** serves `entry` and each of `refs` in that language; `capability`, the descriptor, stays English, as `luna_describe` shows it (§8.7.9). `docs.get { id: "luna-example-gameplay::Inside", lang: "zh-Hans" }`:
+
+```json
+{ "entry": { "id": "luna-example-gameplay::Inside", "kind": "component", "lang": "zh-Hans",
+             "summary": "区域内的可受伤实体，即 `entities` 的前 `count` 个。",
+             "fields": [{ "name": "count", "type": "u32", "summary": "`entities` 中位于区域内的数量。" },
+                        { "name": "missed", "type": "u32", "summary": "列表已满时进入、未被记录的实体数。" },
+                        { "name": "entities", "type": "entity[8]" }] },
+  "module": "game.combat" }
+```
+
+- **Modules that are not loaded** are served from their contract files, which stay English (decision 4: they are code-facing), so their entries come with `lang: "en"` whatever `lang` asks.
+
+#### 8.7.4 Search: one index, a document per entry and language
+
+- **Documents.** Each entry keeps its English document as today (`mcp.md` "Docs": BM25, the field boosts, CJK bigrams). Each translation adds a document under the same id holding the id, the translation's own fields and its keywords, with the same boosts; English fields it falls back to stay in the English document only (decision 5).
+- **Lengths per language, rarity over both.** The average document length that BM25 normalizes by is counted per language, so Chinese documents, longer in index terms because of their bigrams, never lengthen the English average (in one document holding both languages, a translated entry was about 2.4 times as long as before, TRANSLATIONS §5). Document frequency is counted over every document, so an identifier in a Chinese document's code spans is as rare as it is in English, and a handful of translations cannot make it look rarer. TRANSLATIONS §5 simulated the shapes on luna's entries: one document per entry and language kept English rankings at a known-item MRR of 0.909–0.914 at any coverage (0.908 untranslated), where one document holding both languages pushed translated entries down to 0.80–0.82 while coverage was partial.
+- **Merged by entry.** A query is scored against every document; an entry scores its best document's score and is one hit, served in the language asked for. The exact-id rule and the deprecation order hold per entry as today; `total` counts entries; an empty query lists every entry once, in id order.
+- **So a Chinese query finds Chinese text whatever `lang` asks**: `延迟渲染` reaches `op.render.deferred` through its translation with `lang` left at `en`, and comes back as an English hit. An English query is scored on English documents as before, and a translated entry only gains a second chance to match.
+- **Today's Chinese keywords move into translations** (decision 5): 41 keywords on 27 entries, and three capability descriptors that hold Chinese keywords in code. F6 moves those of the 22 operation entries (20 operations; the combat operation is in three directories) into front-matter translations, F7 those of the four UI components (`UiTextEdit`, `UiLineEdit`, `UiSpinBox`, `UiTextArea`) into `crates/luna-ui/docs/zh-Hans.docs.toml`, F8 `script.eval`'s and those of `docs_http.get`, `resource.stats` and `asset.stats` into their modules' tables. Each moved entry gets its summary translated with it, since a translation holds at least the summary. The golden query `延迟渲染` keeps passing through every slice.
+
+#### 8.7.5 `check_docs`
+
+`check_docs` fails on a broken translation (decision 2), each problem with its `path:line:col`:
+
+| Fails | Example message |
+|---|---|
+| a translation file that does not parse | as every TOML file (§13) |
+| a file name whose tag is not a canonical BCP 47 tag (Chinese with its script), or whose stem names no English operation file of the directory | `docs/damage_zone.zh_CN.md: write the language as zh-Hans` |
+| an id no entry of the module has; a translated operation whose `id` is not its English file's | `zh-Hans.docs.toml:12:1: game.combat has no entry "luna-example-gameplay::Hp"; nearest: luna-example-gameplay::Health` |
+| a key that names no field of its entry, or one whose English is empty; `goal` or `steps` in a table | `zh-Hans.docs.toml:16:1: Inside has no field "missing"; its keys: summary, fields.count, fields.missed, keywords` |
+| a front matter key other than `id`, `summary`, `keywords`, `source` | names the four |
+| no `summary`, or no `source` | `…: source is missing; the English hashes to "5d1a8e3f60c2b7a4"` |
+| two translations of one entry in one language | both positions |
+| in a fresh translation only: code spans of a field that differ from the English field's (compared as sets with counts), link targets that differ, another number of steps or examples, example code that differs, a summary over 160 characters | `damage_zone.zh-Hans.md:12:1: step 2 lacks the code span luna-logic::Tags` |
+| CJK characters in an English entry's `keywords` | names the translation to move them to |
+
+- **Fresh translations only** are compared with their English: a stale one was made from an English text the store no longer has, so it is reported and never compared. An English change therefore never fails `check_docs`: it leaves translations stale (decision 6).
+- **The report.** `check_docs(make_app, module)` returns `Ok(DocsReport)`: per language, the module's entries without a translation (`missing`), its stale translations (`stale`), and its fresh translations that leave out a field whose English has text (`partial`: a front-matter-only operation, an entry without its `details`), each with the `source` the English hashes to now. Entries are counted for `zh-Hans` and any other language the module ships. With `LUNA_DOCS_REPORT=<file>` it also appends the report to that file as JSON lines (`{"module", "lang", "id", "state", "source"}`, `state` one of the three), so one run of `cargo test-all` lists every module's (decision 2: reported per module as a list, without failing).
+- **Embedded files**: a static module's `doc_files!` list is exactly the `*.md` and `*.docs.toml` files of its docs directory, translations included (§8.5).
+
+#### 8.7.6 `luna.docs_http`
+
+The language is in the URL (decision 4); `Accept-Language` only picks where a URL without one goes (TRANSLATIONS §4.1).
+
+| Path | Answer |
+|---|---|
+| `/en/…`, `/zh-Hans/…`: `index.html`, `kind/<kind>.html`, `entry/<id>.html`, `search.html?q=`, `status.html` | the page in that language; a prefix the store does not serve is 404 |
+| the same paths without a language (`/`, `/entry/<id>.html`, …) | 302 to `/<lang>/<path>`, `<lang>` picked from `Accept-Language` among the store's languages through the fallback chain of §8.7.3; English when the header is absent, `*` or matches nothing; `Vary: Accept-Language`; a short body with the link |
+| `/api/search?query=…&lang=…`, `/api/get?id=…&lang=…` | the capability's JSON, `lang` passed as the capability takes it; not negotiated |
+
+- **Every page** sets `<html lang="…">` and `Content-Language`, and its header links the same page in each other language ("English", "中文"); a page's links stay in its language.
+- **An entry served in English on a Chinese page** has `lang="en"` on its content, and a stale entry shows a note ("此译文早于当前的英文原文。") linking its English page, as Kubernetes' outdated banner does (TRANSLATIONS §2.4).
+- **The page chrome** (Goal, Steps, Parameters, Fields, Returns, Errors, Examples, Uses, See also, the counts) comes from a two-language table in `pages.rs`; kind names stay as the code spells them.
+- **The static export** writes one tree per language (`en/`, `zh-Hans/`, each with its `search.json`) and a root `index.html` linking them, since a static host cannot negotiate.
+
+#### 8.7.7 MCP
+
+- `luna_search` and `luna_read_doc` take `lang` and pass it to `docs.search` and `docs.get`; hits carry `lang` and `stale` (`mcp.md` "The four MCP tools"). `luna_describe` takes none: a capability's descriptor is code-facing and stays English (decision 4).
+- **`LUNA_DOCS_LANG`**, read by the bridge when it starts, is the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment. Without it, English: agents' clients send no language (TRANSLATIONS §4.1), MCP has no language field yet (§4.2), and SEP-2792 warns that translating model-facing text changes model behaviour, so Chinese is opt-in.
+
+#### 8.7.8 Packs
+
+- A package's `docs` lists the languages whose docs its pack carries, English first: `docs = ["en", "zh-Hans"]` (§6). The web pack carries Chinese only when its package lists `zh-Hans` (decision 6).
+- For each listed language other than English, the cook writes `docs/<module>.<lang>.json` for every module the project enables: the module's translations keyed by entry id, operations' included, in the table form of §8.7.1 (with `goal` and `steps` for operations), as JSON with sorted keys (§2.5). The browser's store reads them as a native store reads the files.
+
+```json
+{"luna-example-gameplay::Health": {"keywords": ["生命值", "血量"], "source": "2b7e4c19d0a83f56", "summary": "可受伤实体的生命值，不会低于零。"},
+ "op.combat.damage_zone": {"goal": "带有 `Health` 且标记为 …", "keywords": ["伤害区域", …], "source": "8c3f5e0a17d2b964", "steps": ["加载一个场景：…", …], "summary": "放置一个伤害区域：…"}}
+```
+
+#### 8.7.9 What stays English
+
+Code-facing text stays English (decision 4): `script.describe`'s declarations and their doc summaries, `luna.h`, generated declarations, contract files, capability descriptors as `luna_describe` and `docs.get`'s `capability` return them (title, description, input schema), `luna_docs_get` (the C function serves `docs.get` with its `id` only; a C caller wanting Chinese invokes `docs.get` with `lang` through `luna_capability_invoke`), and the structure `luna_read_doc` renders (its headings). A capability's `title` and an entry's `deprecated` text have no translation key either; both are short, and the keys can be added when a reader needs them (§19).
+
+#### 8.7.10 Who translates, and when
+
+- **The mechanism** comes with the slices that shape the files (decision 6): F6 builds it with operations (files, `lang`, `stale`, the hash, the index, the checks and the report, `luna.docs_http`, MCP, packs), F7 the table for components and channels, F8 the keys of capabilities, API entries, singletons, host and C functions, F9 the table for script modules' JSDoc entries. Each slice's tests cover a translated example, and each moves the Chinese keywords of what it converts (§8.7.4).
+- **The content** is F14, after F8 (its script-module group F14g also after F9): every entry translated into Chinese module by module by agents, checked by `check_docs` and read in samples by the lead before each merge (TRANSLATIONS §1.3: about 150,000 Chinese characters; §7: Vue and MDN translate docs with AI under review).
+- **Afterwards**, a change to English docs updates the Chinese in the same change or leaves it reported stale, and the checklist keeps a row for docs whose translation is stale.
+
+#### 8.7.11 Shared with game localization
+
+Map #433 translates a game's text with string tables (#436); the two keep one way to translate:
+
+| | Engine docs | Game string tables (#436) |
+|---|---|---|
+| Language tags | BCP 47, `zh-Hans`; POSIX spellings refused | the same (#436 decision 5) |
+| Fallback | CLDR's chain ending in English, `luna_app::lang::resolve` | the same chain (#436 decision 5) |
+| File | `docs/<lang>.docs.toml`, a table per entry id, no kind table | `strings/<lang>.strings.toml`, a table per message id, no kind table (#436 decision 1) |
+| Staleness | `source` = `Item::hash64()` of the English view, served marked and reported | `source` = the same hash of the English message's text fields, shown and reported (#436 decision 9) |
+
+`luna_app::lang` and `Item::hash64` are written once, by F6, for both: `luna-i18n` is a module crate, so it depends on `luna-app`, and it reads its tables through `luna-data` (#436 decision 12), so the design of #437 can take them rather than write a second copy.
 
 ## 9. API tables declared in code
 
@@ -1014,7 +1246,8 @@ A pack's text entries (today canonical `.luna`, `luna-scene/src/cook.rs:170-173`
 |---|---|---|
 | `luna.json` | `luna.toml`'s `[project]` and `[singleton."…"]` tables, `when` kept, and the package's `[singleton."…"]` tables (today `project.luna`, `cook.rs:274-292`) | `Project::from_pack` (`luna/src/project.rs:184-193`) |
 | `<dir>/module.json` | each `module.toml` below `module_dirs` | the browser's module loader |
-| `docs/<module>.json` | the operations of every module the project enables, as `DocEntry` JSON, with `docs = true` | the docs store (§8.3) |
+| `docs/<module>.json` | the operations of every module the project enables, as `DocEntry` JSON, when the package's `docs` lists languages | the docs store (§8.3) |
+| `docs/<module>.<lang>.json` | that module's translations into each language `docs` lists besides English, keyed by entry id (§8.7.8) | the docs store |
 | `.ts`, `.js` sources | as written | `luna.script` |
 
 Scenes, prefabs and data assets stay binary scenes in packs (design §4.7); import descriptions and presets are cooking inputs and are not shipped. A pack holds no TOML, so the web module needs no TOML parser (decision 2).
@@ -1031,7 +1264,7 @@ Agents send and receive the data model as JSON objects (decision 2). What change
 | `asset.check` | `{path?, text?, fix?}` | `{path?, data?, text?, fix?}` |
 | `scene.save`, `asset.create` | `.luna` files | `.toml` files, through edits (§3.4) |
 | `module.list` | each manifest's contract lists | `owned` (what the module registered) |
-| `docs.search`, `docs.get` | entries of enabled modules | the same entries, from §8, with `enabled` |
+| `docs.search`, `docs.get` | entries of enabled modules | the same entries, from §8, with `enabled`; `lang` asks for a language, and every hit and entry carries its `lang` and, when it applies, `stale` (§8.7.3) |
 
 - **Errors** list every diagnostic: `INVALID` with `materials/red.material.toml:4:14: …` for files and text, `/entity/3/RigidBody/shape: …` for data (§13).
 - **The description** of `scene.load` (1,801 characters of `.luna` syntax) gives way to its input schema (§12.3) and a few lines on references and composition, which point at `docs.get` for components.
@@ -1090,6 +1323,7 @@ Every reader reports every error it finds as `path:line:col: message` (1-based, 
 | `[singleton.luna.script]` | `module names hold dots; quote them: [singleton."luna.script"]` |
 | `luna-scene::Transform = {}` | `a full component name is quoted: "luna-scene::Transform" = {}` |
 | `[entity]` | `entities are an array of tables: write [[entity]]` |
+| `[physics.step]`, `[luna-scene::Transform]` in a translation table | `an entry id is one quoted key: ["physics.step"]` (TOML reads the first as a table step inside physics, and refuses the second) |
 | `mass = "20kg"`, `max_size = "1024px"` | `RigidBody.mass is a number in kg: write mass = 20` |
 | `base_color = "#d93326"` | `Material.base_color is a linear colour [r, g, b, a]: #d93326 is [0.69387174, 0.033104766, 0.019382361, 1]` |
 | `motion_type = static` | `a name is a string: write "static"` (TOML's own error, reworded) |
@@ -1113,7 +1347,7 @@ Decision 12 sets the gates again from the new reader, on the machine the tests r
 | JSON parse of 10,002 entities into the model | — | 10 ms, measured 8.8 ms (serde_json alone 6.8 ms) | the same |
 | Demo scene text to binary scene | 400 µs (`examples/demo/tests/scene_text.rs:85`, measured 257 µs) | 500 µs | the same test, over `demo.scene.toml` |
 | Registry save of the demo scene as an edit (§3.4) | — | set by F2 from its measurement | `examples/demo/tests/scene_text.rs` |
-| First docs search with every module's docs | 10 ms (`examples/demo/tests/docs_cost.rs:46`, about 5 ms) | 10 ms, with Markdown parsing and generated entries | the same |
+| First docs search with every module's docs | 10 ms (`examples/demo/tests/docs_cost.rs:46`, about 5 ms) | 10 ms, with Markdown parsing, generated entries and every translation (F14 measures it as the Chinese set grows, §19) | the same |
 | The web module's dependency graph | — | no `toml`, `toml_edit`, `toml_parser` or `pulldown-cmark` for `wasm32-unknown-unknown` | `luna-data/tests/web_graph.rs` (F1), over `cargo metadata` |
 
 The load of a scene from a pack (binary) and the browser's JSON (`luna.json`, manifests, docs) have no new gate: packs keep binary scenes, and the JSON entries are a few kilobytes.
@@ -1129,6 +1363,7 @@ The load of a scene from a pack (binary) and the browser's JSON (`luna.json`, ma
 | `pulldown-cmark` | 0.13, `default-features = false` | `luna-app`, native only | not in the cache: F6 fetches it once, which an offline build cannot (§19) |
 | `schemars` | 1.2.3 | `luna-scene`, native only | in `Cargo.lock` (through `rmcp`) |
 | `serde_json` | as today | everywhere | already linked by every target |
+| `icu_locale_core`, `icu_locale_fallback` | 2.4.0, `default-features = false`, the fallback with `compiled_data` | `luna-app` (`luna_app::lang`, §8.7.3), everywhere | in `Cargo.lock` (through `luna-text` and `icu_segmenter`) and in the local cargo cache; every binary that links `luna-text` links them already |
 
 No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves the workspace in F13.
 
@@ -1136,19 +1371,21 @@ No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves
 
 | Crate | Changes | Slices |
 |---|---|---|
-| `luna-data` (new) | the model, TOML reader and writer, edits, JSON, `when`, hash, references, `AssetId`, diagnostics, `build::json` | F1 |
+| `luna-data` (new) | the model, TOML reader and writer, edits, JSON, `when`, hash, references, `AssetId`, diagnostics, `build::json`; `Item::hash64` (§2.5) | F1, F6 |
 | `luna-format` | deleted | F13 |
-| `luna-scene` | `text.rs` over the model (§4.6); `database.rs` saves as edits; `index.rs` scans by names, `index.json`; `assets.rs` kinds, checks, capabilities (§11); `contract.rs` JSON; `import.rs` descriptions, presets, settings, `Asset.key`; `cook.rs` packages and JSON pack entries; `scene.rs` codec v3; `api.rs` `scene.load`; schemas | F2, F3, F4, F9, F12 |
+| `luna-scene` | `text.rs` over the model (§4.6); `database.rs` saves as edits; `index.rs` scans by names, `index.json`, `docs` tables listed and not assets; `assets.rs` kinds, checks, capabilities (§11); `contract.rs` JSON; `import.rs` descriptions, presets, settings, `Asset.key`; `cook.rs` packages, JSON pack entries, `docs` as a list of languages and `docs/<module>.<lang>.json`; `scene.rs` codec v3; `api.rs` `scene.load`; schemas | F2, F3, F4, F6, F7, F9, F12 |
 | `luna-physics-module` | codec v3 over JSON; `query` and codec tables through `api!`; manifest builder without contract lists and labels | F2, F5, F10 |
-| `luna-app` | `ModuleManifest` fields (§7.1), `module.toml` sidecars, `add_linked_module` reads JSON; `docs.rs` operations from Markdown, generated entries, store of §8.3; `testing/docs.rs`; `api!`, `provide(ApiDesc)`, `check_api_locks`; `testing::check_module` without contract and label checks | F5, F6, F7, F8, F9, F10 |
+| `luna-app` | `ModuleManifest` fields (§7.1), `module.toml` sidecars, `add_linked_module` reads JSON; `docs.rs` operations from Markdown, generated entries, store of §8.3, translations, `lang` and `stale`, the index by entry and language (§8.7); `lang.rs` (`luna_app::lang`); `testing/docs.rs` with the translation checks and `DocsReport`; `api!`, `provide(ApiDesc)`, `check_api_locks`; `testing::check_module` without contract and label checks | F5, F6, F7, F8, F9, F10 |
 | `luna-ecs` | `component!` captures docs; `ComponentDesc.doc`, `FieldDesc.doc`; its doc file becomes generated entries | F7 |
 | `luna-abi` | `luna_module!` includes the JSON manifest and `doc_files!`-style docs; `luna_abi::api!` over `layout!`; `docs/host.luna` and `docs/capi.luna` replaced by entries from `abi.json`; `docs.schema.json` describes the JSON entries only | F5, F8, F10 |
 | `luna-capi` | the manifest JSON's new shape (`requires` and `provides.apis` as maps); the header test writes C functions' `///` into `abi.json` on request | F5, F8 |
 | `luna` | `Project` over `luna.toml` and `luna.json`; `module_dirs` finds `module.toml`; `luna-asset schemas` | F4, F5, F12 |
 | `luna-script` | manifests with `script`; `api()`, `record()`, `api.provide(table, impl)` in `luna.js` and the transform; JSDoc docs; declarations from JSON contracts | F5, F9, F11 |
 | `luna-tsc` (#396) | reads `module.toml` and `api()` declarations; writes `report.json` and the JSON description | F5, F11 |
-| `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and declaration docs; API tables through `api!` | F5, F6–F8, F10 |
-| `luna-mcp`, `luna-docs-http` | nothing beyond the capabilities they serve (§11) | — |
+| `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and declaration docs; Chinese keywords move into translations; API tables through `api!` | F5, F6–F8, F10 |
+| `luna-mcp` | `lang` on `luna_search` and `luna_read_doc`, `lang` and `stale` in their output, `LUNA_DOCS_LANG` (§8.7.7) | F6 |
+| `luna-docs-http` | pages under `/<lang>/`, locale-less paths sent by `Accept-Language`, `Content-Language`, links between languages, the chrome in two languages, `lang` on the JSON endpoints, the export per language (§8.7.6) | F6 |
+| every crate and example with docs | `docs/*.zh-Hans.md` and `docs/zh-Hans.docs.toml`: every entry in Chinese | F14 |
 | examples | every `.luna` file converted by its slice; six hot module crates gain a `build.rs` (§7.4) | F2–F11 |
 | tools | `tools/docs_draft.py` deleted | F8 |
 
@@ -1172,6 +1409,17 @@ The decisions stand; these say where the code needed more than a decision said, 
 14. **Decision 8**: `asset.save { text }` writes the text as given, after checking it; only `data` goes through the canonical writer or an edit.
 15. **Decision 10**: a reference entry's summary is its doc's first paragraph (rustdoc's rule), not its first line; the goal of an operation is the paragraphs before the steps, not only the first.
 
+The six decisions of #439 (translations, §8.7) hold as decided; where the code needed more:
+
+16. **#439 decision 2's hash "for an operation: its summary, keywords and body"** is taken over the body as served (goal, steps, details, example titles and code), not its Markdown text, so the browser, which gets operations as `DocEntry` JSON, computes it too. For a reference entry it covers the keys its translation may hold, so a changed example's code, which no reference translation holds, does not make one stale (§8.7.2).
+17. **#439 decision 2's failing checks** (code spans, links, example code) compare a translation with the English it was made from, which the store has only while the translation is fresh. A stale translation is reported and not compared, so an English change never fails `check_docs`, as decision 6's "or leaves it reported stale" needs (§8.7.5).
+18. **#439 decision 1's translation must hold `summary`**, so `lang: "zh-Hans"` always means at least a Chinese summary. The Chinese keywords decision 5 moves come with their entry's summary translated, and a translated operation file may hold front matter only (§8.7.1, §8.7.4).
+19. **#439 decision 1's "one table per module"** is one per docs directory: a module whose entries come from several crates (the core: `luna-ecs`, `luna-app`, `luna-abi`) has a table beside each crate's declarations (§8.7.1).
+20. **#439 decision 4's locale-less URLs** redirect to a language prefix, and English has its own (`/en/…`), so a Chinese page's link to its English page is never sent back to Chinese by the reader's `Accept-Language`. The JSON endpoints take `lang` as a parameter and are not negotiated (§8.7.6).
+21. **#439 decision 4 keeps contract files English**, so a module that is not loaded is served in English whatever `lang` asks; `luna_docs_get` keeps its arguments (the C ABI is append-only) and serves English (§8.7.3, §8.7.9).
+22. **#439 decision 6's "docs languages"** are the package's `docs` key, which was a boolean: `docs = ["en", "zh-Hans"]` (§6, §8.7.8).
+23. **#439 decision 4's CLDR fallback** compares the store's languages in the form `icu_locale_fallback` normalizes them to, since it drops a default script: `zh-CN` walks to `zh`, which is how it reaches `zh-Hans` (§8.7.3).
+
 ## 18. What this design does not do
 
 - No formatter: files need not be canonical, and no tool rewrites a file for layout.
@@ -1180,6 +1428,7 @@ The decisions stand; these say where the code needed more than a decision said, 
 - No change to the binary scene format, the pack container, asset ids, path hints, import caches, composition at load or the descriptor types (ADR 0025's parts that stand).
 - No committed converter: each slice converts its files once with a throwaway program over `luna-format`.
 - No reference entries for blobs or symbol namespaces (§19).
+- No translation inside code, no gettext catalogs, no machine translation in the build, and no search that hides one language: translations are files beside the English, written by agents and checked (§8.7).
 
 ## 19. Open questions
 
@@ -1191,10 +1440,16 @@ The decisions stand; these say where the code needed more than a decision said, 
 6. **JSON number text on the wire** (§17 item 7c): serde_json's `arbitrary_precision` would keep it, but it changes `serde_json::Number` for every crate in the graph (`rmcp` included); left out.
 7. **`luna-tsc` reads the manifest** (`luna_tsc::build("<stem>.luna")` in T2 and T5): if those land before F5, F5 converts their reading; if F5's names reach them first, they read `module.toml` from the start.
 8. **The front matter amendment's cost**: GitHub shows a `+++` block as text above a rendered operation, where it renders YAML front matter as a table. Accepted by the human; noted for readers of the docs on GitHub.
+9. **The first search's cost with every translation** is unmeasured (TRANSLATIONS §8.5): with every entry translated the index holds about 2.5 times today's terms (§5's simulation: twice the documents, at a mean of 143 terms against 114). F14 measures it against the 10 ms gate after each module group; if it goes over, building the Chinese documents only on the first query that asks for or matches Chinese is the first remedy to weigh.
+10. **MCP's `_meta` language (SEP-2792)**, if it lands and clients send it, would be a default between `lang` and `LUNA_DOCS_LANG`; not built while it is a proposal.
+11. **Modules that are not loaded are English only**, because contract files stay English (#439 decision 4). If readers miss their Chinese, a contract file could name the module's docs directory so the store reads its tables.
+12. **A capability's `title` and an entry's `deprecated` text** — decided by the lead: both are translation keys (`title`, `deprecated`), added by F8, so a Chinese hit shows a Chinese title.
+13. **The demo's web package** — decided by the lead: the last F14 group measures the `docs/*.zh-Hans.json` entries of a demo pack and lists `zh-Hans` in the web package when they are under 500 KB (the human asked for Chinese to be provided).
+14. **F14's order** — decided by the lead (decisions are delegated on this map): the script modules F9 generates are their own group, F14g, after F9; F14a–F14f need only F8, so #396 T6 delays only F14g.
 
 ## 20. Slices
 
-In decision 13's order. Each converts the repository's files of its kinds once, with a throwaway converter over `luna-format` that keeps comments and is not committed; each says which files it converts. F6–F8 do not wait for #396; F4, F5, F9, F10 and F11 start after #396 T6.
+In decision 13's order. Each converts the repository's files of its kinds once, with a throwaway converter over `luna-format` that keeps comments and is not committed; each says which files it converts. F6–F8 do not wait for #396; F4, F5, F9, F10 and F11 start after #396 T6. F6–F9 also build the translations of what they convert (§8.7.10); F14 converts nothing and translates every entry, in module groups, each one agent's ticket.
 
 | Slice | What | Converts | Depends on |
 |---|---|---|---|
@@ -1203,11 +1458,13 @@ In decision 13's order. Each converts the repository's files of its kinds once, 
 | [F3](luna-files-slices/F3.md) | Import descriptions and presets: settings with `when`, entries, `Asset.key` from the model | 10 import descriptions, 1 preset | F2 |
 | [F4](luna-files-slices/F4.md) | The project and packages: `luna.toml`, `*.package.toml`, `[module."…"]`, JSON pack entries | 2 projects, 2 packages | F3, #396 T6 |
 | [F5](luna-files-slices/F5.md) | Module manifests: `module.toml`, the fields of §7.1, `build.rs` JSON for linked modules, the C manifest JSON | 13 manifests and manifest texts in tests | F4 |
-| [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter | 28 operations | F1 |
-| [F7](luna-files-slices/F7.md) | Component and channel entries from `///` | 290 entries into `///` comments | F6 |
-| [F8](luna-files-slices/F8.md) | Capability, API, singleton, host and C function entries from their declarations | 400 entries; every remaining `docs/*.luna` deleted | F7 |
-| [F9](luna-files-slices/F9.md) | JSDoc on script declarations; docs of modules not enabled or not loaded | script modules' entries into JSDoc | F8, F2, #396 T6 |
+| [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter; translations: operation files, `lang`, `stale`, the source hash, the index by entry and language, checks and report | 28 operations; Chinese keywords of 22 operation entries into front-matter translations | F1 |
+| [F7](luna-files-slices/F7.md) | Component and channel entries from `///`; the translation table `docs/<lang>.docs.toml` | 290 entries into `///` comments; four UI components' Chinese keywords into a table | F6 |
+| [F8](luna-files-slices/F8.md) | Capability, API, singleton, host and C function entries from their declarations; their translation keys | 400 entries; every remaining `docs/*.luna` deleted; four capabilities' Chinese keywords into tables | F7 |
+| [F9](luna-files-slices/F9.md) | JSDoc on script declarations; docs of modules not enabled or not loaded; script modules' tables | script modules' entries into JSDoc | F8, F2, #396 T6 |
 | [F10](luna-files-slices/F10.md) | API tables declared in Rust; JSON locks; `check_api_locks` | Rust and hot module tables (`api/*.luna` of crates and hot examples) | F8, F5, #396 T5, T6 |
 | [F11](luna-files-slices/F11.md) | API tables declared in TypeScript; `report.json` and the update file | script modules' `api/*.luna`; #396's reports and updates | F10, #396 T6 |
 | [F12](luna-files-slices/F12.md) | Schemas per kind, `.taplo.toml`, MCP input schemas, `luna-asset schemas` | — | F5 |
 | [F13](luna-files-slices/F13.md) | `luna-format` deleted; every `.luna` mention gone; glossary and guides swept | 216 mentions in 34 Markdown files, 329 header lines in 46 sources | F1–F12 |
+| [F14](luna-files-slices/F14.md) | Every entry in Chinese, module by module, in seven groups (F14a–F14g) | nothing; about 300,000 characters of English prose translated | F8 (F14g also F9) |
+| [F15](luna-files-slices/F15.md) | Docs in two languages over `luna.docs_http` (pages under `/<lang>/`), MCP (`lang`, `LUNA_DOCS_LANG`) and packs (doc languages per package) | the demo's web package lists `[en]` | F6 |
