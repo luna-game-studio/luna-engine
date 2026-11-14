@@ -1,0 +1,4 @@
+# The project's red paint. Everything that names this file shares one material entity.
+[material]
+id = "e4k62kd2pa"
+Material = { base_color = [0.69387174, 0.033104766, 0.019382361, 1], roughness = 0.6 }

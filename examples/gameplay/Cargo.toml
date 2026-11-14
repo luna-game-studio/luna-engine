@@ -20,6 +20,7 @@ luna-logic = { path = "../../crates/luna-logic", default-features = false, featu
 luna-physics-module = { path = "../../crates/luna-physics-module", default-features = false, features = ["contract"] }
 
 [dev-dependencies]
+luna-data = { path = "../../crates/luna-data" }
 # Tests run the modules this crate only knows the contract of.
 luna-logic = { path = "../../crates/luna-logic" }
 luna-physics-module = { path = "../../crates/luna-physics-module" }

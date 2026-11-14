@@ -278,14 +278,21 @@ fn same(old: &TValue, new: &Value, w: Width) -> bool {
         (TValue::String(s), Value::String(n)) => s.value() == n,
         (TValue::Boolean(b), Value::Bool(n)) => b.value() == n,
         (TValue::Integer(i), Value::Int(n)) => i.value() == n,
-        (TValue::Integer(i), Value::Float(f)) => number(*i.value() as f64, None, f.value, w),
-        (TValue::Float(x), Value::Float(f)) => number(*x.value(), raw(x), f.value, w),
+        // A float with text was written at its own width (an f64 field's), whatever the file's.
+        (TValue::Integer(i), Value::Float(f)) => {
+            number(*i.value() as f64, None, f.value, wide(f, w))
+        }
+        (TValue::Float(x), Value::Float(f)) => number(*x.value(), raw(x), f.value, wide(f, w)),
         (TValue::Float(x), Value::Int(n)) => number(*x.value(), raw(x), *n as f64, w),
         (TValue::Array(a), Value::Array(n)) => {
             a.len() == n.len() && a.iter().zip(n).all(|(o, n)| same(o, &n.value, w))
         }
         _ => false,
     }
+}
+
+fn wide(f: &crate::Float, w: Width) -> Width {
+    if f.text.is_some() { Width::F64 } else { w }
 }
 
 fn number(old: f64, text: Option<String>, new: f64, w: Width) -> bool {

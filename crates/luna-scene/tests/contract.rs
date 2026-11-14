@@ -10,7 +10,7 @@ use luna_scene::{
     AssetsModule, CodecName, Codecs, ImporterName, KindName, SceneModule, assets_api, codec_api,
     importer_api, read_scene,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// `current` (kg, default 100), `state` (`alive` or `dead`) and `source` (an entity).
 fn health(name: &str) -> ComponentDesc {
@@ -131,13 +131,13 @@ fn app(root: &Path, modules: Vec<Box<dyn Module>>) -> App {
 }
 
 fn contract_path(root: &Path, module: &str) -> PathBuf {
-    root.join(format!(".luna-cache/contracts/{module}.luna"))
+    root.join(format!(".luna-cache/contracts/{module}.json"))
 }
 
-/// The errors of reading `text` as an entity file against `app`'s Registry, one per line.
+/// The errors of reading TOML `text` as an entity file against `app`'s Registry, one per line.
 fn check(app: &App, text: &str) -> Result<(), String> {
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    read_scene(&app.registry, &doc, &Codecs::new(), &|_| None)
+    let file = luna_data::toml::parse(text).map_err(|e| e[0].to_string())?;
+    read_scene(&app.registry, &file, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -145,60 +145,50 @@ fn check(app: &App, text: &str) -> Result<(), String> {
         })
 }
 
-const COMBAT: &str = "\
-[contract game.combat]
-blobs = [game::note, game::shape]
-codecs = [game::shape]
-
-[component game::Health size=16 align=8]
-fields = [
-    {name = current, kind = f32, count = 1, offset = 0, default = 100kg, hint = {unit = kg}},
-    {name = state, kind = u32, count = 1, offset = 4, default = alive, hint = {values = {alive = 0, dead = 1}}},
-    {name = source, kind = entity, count = 1, offset = 8, default = none},
-]
-
-[kind zone component=game::Health]
-
-[importer game.sound.v1 version=3 extensions=[wav] settings=game::Health]
-";
-
-#[test]
-fn loading_a_module_writes_its_contract_file() {
-    let root = root("writes");
-    app(&root, vec![Box::new(Combat)]);
-    let written = std::fs::read_to_string(contract_path(&root, "game.combat")).unwrap();
-    assert_eq!(written, COMBAT);
-    assert!(
-        contract_path(&root, "luna.scene").exists(),
-        "modules loaded before luna.assets get one too"
-    );
+fn contract(root: &Path, module: &str) -> Value {
+    let text = std::fs::read_to_string(contract_path(root, module)).unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 #[test]
-fn an_unchanged_contract_is_not_rewritten() {
-    let root = root("unchanged");
-    app(&root, vec![Box::new(Combat)]);
-    let path = contract_path(&root, "game.combat");
-    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-    let file = std::fs::File::options().write(true).open(&path).unwrap();
-    file.set_modified(old).unwrap();
-    drop(file);
-    app(&root, vec![Box::new(Combat)]);
-    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
-
-    std::fs::write(&path, "[contract game.combat]\n").unwrap();
-    app(&root, vec![Box::new(Combat)]);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), COMBAT);
-}
-
-#[test]
-fn a_file_is_checked_against_the_contract_of_a_module_that_is_not_loaded() {
+fn contract_files_are_json_and_files_are_checked_against_them_while_the_module_is_not_loaded() {
     let root = root("offline");
-    let zone = "[zone]\nHealth.current = 5kg\nHealth.state = dead\n";
+    let zone = "[zone]\nHealth = { current = 5, state = \"dead\" }\n";
     let err = check(&app(&root, vec![]), zone).unwrap_err();
     assert!(err.contains("no file kind is named \"zone\""), "{err}");
 
     app(&root, vec![Box::new(Combat)]);
+    let written = contract(&root, "game.combat");
+    assert_eq!(written["contract"], "game.combat");
+    assert_eq!(written["blobs"], json!(["game::note", "game::shape"]));
+    assert_eq!(written["codecs"], json!(["game::shape"]));
+    assert_eq!(
+        written["kinds"],
+        json!([{ "kind": "zone", "component": "game::Health" }])
+    );
+    assert_eq!(
+        written["importers"],
+        json!([{ "table": "game.sound.v1", "version": 3, "extensions": ["wav"],
+                 "settings": "game::Health" }])
+    );
+    let health = &written["components"][0];
+    assert_eq!(
+        (&health["name"], &health["size"]),
+        (&json!("game::Health"), &json!(16))
+    );
+    let defaults: Vec<&Value> = (health["fields"].as_array().unwrap().iter())
+        .map(|f| &f["default"])
+        .collect();
+    assert_eq!(
+        defaults,
+        [&json!(100.0), &json!("alive"), &json!("")],
+        "defaults as entity files write values"
+    );
+    assert!(
+        contract_path(&root, "luna.scene").exists(),
+        "modules loaded before luna.assets get one too"
+    );
+
     let offline = app(&root, vec![]);
     assert!(
         offline
@@ -212,10 +202,31 @@ fn a_file_is_checked_against_the_contract_of_a_module_that_is_not_loaded() {
         err.starts_with("2:8:") && err.contains("did you mean \"current\""),
         "{err}"
     );
-    let err = check(&offline, "[scene]\nHealth.state = undead\n").unwrap_err();
-    assert!(err.contains("no value is named \"undead\""), "{err}");
-    let err = check(&offline, "[zone]\nTransform\n").unwrap_err();
+    let err = check(&offline, "[scene]\nHealth.state = \"undead\"\n").unwrap_err();
+    assert!(
+        err.contains("\"undead\"") && err.contains("alive, dead"),
+        "{err}"
+    );
+    let err = check(&offline, "[zone]\nTransform = {}\n").unwrap_err();
     assert!(err.contains("holds `game::Health`"), "{err}");
+}
+
+#[test]
+fn an_unchanged_contract_is_not_rewritten() {
+    let root = root("unchanged");
+    app(&root, vec![Box::new(Combat)]);
+    let path = contract_path(&root, "game.combat");
+    let written = std::fs::read_to_string(&path).unwrap();
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    app(&root, vec![Box::new(Combat)]);
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+
+    std::fs::write(&path, "{ \"contract\": \"game.combat\" }\n").unwrap();
+    app(&root, vec![Box::new(Combat)]);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
 }
 
 #[test]
@@ -228,14 +239,14 @@ fn a_short_name_shared_with_a_contract_file_is_ambiguous() {
         err.contains("\"Health\" names several components: game::Health, medic::Health"),
         "{err}"
     );
-    let text = "[scene]\nmedic::Health.hp = 1\n";
+    let scene = json!({ "scene": { "medic::Health": { "hp": 1 } } });
     let root = medic
-        .invoke("scene.load", json!({ "scene": text }))
+        .invoke("scene.load", json!({ "scene": scene }))
         .unwrap();
     let saved = medic.invoke("scene.save", root).unwrap();
     assert_eq!(
-        saved.as_str().unwrap(),
-        text,
+        saved,
+        json!({ "scene": { "medic::Health": { "hp": 1.0 } } }),
         "the writer writes the full name"
     );
 }
@@ -245,8 +256,8 @@ fn a_codec_blob_of_an_unloaded_module_is_checked_for_syntax_only() {
     let root = root("codec");
     app(&root, vec![Box::new(Combat)]);
     let offline = app(&root, vec![]);
-    check(&offline, "[scene]\nshape = {anything = (1, 2)}\n").unwrap();
+    check(&offline, "[scene]\nshape = { anything = [1, 2] }\n").unwrap();
     check(&offline, "[scene]\nnote = \"hello\"\n").unwrap();
-    let err = check(&offline, "[scene]\nnote = {a = 1}\n").unwrap_err();
+    let err = check(&offline, "[scene]\nnote = { a = 1 }\n").unwrap_err();
     assert!(err.contains("has no codec"), "{err}");
 }

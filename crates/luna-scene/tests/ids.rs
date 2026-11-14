@@ -11,7 +11,7 @@ const ROCK: &str = "7n6g68cgg2";
 
 fn rock_id() -> AssetId {
     AssetId {
-        id: luna_format::AssetId::parse(ROCK).unwrap().bits(),
+        id: luna_data::AssetId::parse(ROCK).unwrap().bits(),
     }
 }
 
@@ -106,5 +106,9 @@ fn names_survive_save_and_load() {
     let saved = b
         .invoke("scene.save", json!({ "root": loaded.to_bits() }))
         .unwrap();
-    assert_eq!(saved, json!("[scene]\n\n[entity crate.lid]\n"));
+    assert_eq!(
+        saved,
+        json!({ "scene": {}, "entity": [{ "name": "crate.lid" }] }),
+        "the file as the data model"
+    );
 }

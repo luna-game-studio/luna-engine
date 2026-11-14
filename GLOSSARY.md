@@ -357,6 +357,14 @@ _Avoid_: Doc section (the markdown design docs are for people)
 A Doc Entry that guides a task, written as a Markdown file in its Module's `docs/` with TOML front matter: its goal, the steps, the entries it uses and an example.
 _Avoid_: Recipe, tutorial
 
+**Translation**:
+A Doc Entry's text in a language other than English, kept beside the English and never in code (a translated Operation file, or an entry of its Module's translation table), with the hash of the English it was made from. Where it leaves a field out, the reader gets the English.
+_Avoid_: Localization (that is a game's text for its players), locale file
+
+**Stale Translation**:
+A Translation, or a Message in a Language other than English, whose English has changed since it was made: still served, marked as stale, and reported until someone updates it.
+_Avoid_: Outdated translation, fuzzy entry
+
 ## Rendering
 
 **RHI**:
@@ -710,3 +718,49 @@ _Avoid_: Draw command, quad
 **Glyph Atlas**:
 A texture page holding rasterized glyphs (coverage, colour or MSDF) that text is drawn from.
 _Avoid_: Font texture, glyph cache
+
+## Localization
+
+**Localization**:
+Making a game's player-visible text, numbers, fonts and pictures with baked text follow the player's Language.
+_Avoid_: i18n (the module's name only), internationalization, translation (a Doc Entry's text in another language)
+
+**Language**:
+One of the languages a game ships, named by a BCP 47 tag (`en`, `zh-Hans`); English is always one and comes first.
+_Avoid_: Locale, culture, POSIX names (`zh_CN`)
+
+**Active Language**:
+The Language a running game shows its text in: the player's own when the game has it, else English, until the game, the player or an agent changes it.
+_Avoid_: Current locale
+
+**String Table**:
+One Language's Messages for a project or a Module, a file per Language; not an Asset.
+_Avoid_: Catalog, translation file, locale file
+
+**Message**:
+A piece of player-visible text named by a Message Id, with named placeholders and, when it counts something, one form per plural category.
+_Avoid_: String, label text, translation
+
+**Message Id**:
+The dotted name code and UI use for a Message (`ui.dialog.ok`) instead of its text; a Module's start with its own prefix.
+_Avoid_: Translation key, source string
+
+**Fallback Chain**:
+The Languages a lookup tries in order: the one asked for, its more general forms that the game ships, then English. Traditional Chinese never falls back to Simplified.
+_Avoid_: Locale fallback
+
+**Text Binding**:
+A UI element's link to a Message and its arguments, so what it shows, its tooltip and its accessibility name follow the Active Language.
+_Avoid_: Auto-translate, localized string
+
+**Pseudo-locale**:
+The built-in Language `en-XA`: English accented, lengthened and bracketed, to show where layouts break before any translation exists.
+_Avoid_: Fake language, test locale
+
+**Language Font**:
+A font a project names for a Language or a script, held while the game runs and cut to the packed text's characters unless the project keeps it whole.
+_Avoid_: Locale font
+
+**Asset Remap**:
+A Language's replacement of one Asset by another (a title picture with baked text), shown while that Language is active without changing what names the Asset.
+_Avoid_: Localized asset, locale variant

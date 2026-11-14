@@ -1,0 +1,760 @@
+# Game localization: string tables, languages, fonts and per-language assets
+
+Resolves the design ticket #437 of map #433. The twelve decisions are #436's, recorded on that ticket from the research; "decision n" in this document is one of them. Evidence: [localization in engines and well-known formats](../research/game-localization.md) (#434, cited as LOC), [where player-visible text lives in luna](../research/luna-text-inventory.md) (#435, cited as TEXT) and [engine docs in two languages](../research/docs-translations.md) (#438). Builds on [`luna-files.md`](luna-files.md) (the data model of F1, and §8.7, the docs' translations, which share the language tags, the fallback chain and the `source` marker), [`residency.md`](residency.md) (the reload path), [`ui.md`](ui.md) §8.2 (text in the UI) and paradigm §3.4 and §15 (module settings are Registry data; capability ids). Decision record: ADR 0047.
+
+Today luna-ui translates a label by looking its exact English text up in catalogs that only tests fill (TEXT §2.4), no font luna ships has a Chinese character, numbers print with `.` and no grouping, and nothing switches a picture, a window title or a string built by `format!`. This document says how a game names its text, where the text of each language lives, how a running game picks and changes its language, and what a package carries.
+
+## 0. The design in twelve points
+
+1. **String tables are TOML files, one per language**: `strings/<lang>.strings.toml` in the project and in any module that shows text, a table per message id holding `text` or CLDR plural forms, `description` in English, `source` in translations; JSON in packs; no kind table; not assets (§2).
+2. **Ids, not English, name text.** English is the source table. A label, a script or a title names an id and passes arguments; text without an id is shown as written. luna-ui's catalogs, `UiTranslation` and `auto_translate` are removed (§2.3, §6.5).
+3. **Messages are text with `{name}` placeholders**, plurals chosen on `count` by `icu_plurals`, luna's BBCode as markup, and isolates around inserted text whose direction differs from the message's (§2.4, §4).
+4. **Numbers are formatted by `icu_decimal`** everywhere, so native, the browser and both script forms agree; no dates (§4.3).
+5. **Languages are BCP 47 tags** listed in `luna.toml`, English first, resolved through CLDR's fallback chain to English with `luna_app::lang`, the code the docs use; the game starts in the player's language (§3).
+6. **The module `luna.i18n`** (crate `luna-i18n`) loads the tables, holds the language as Registry data (`I18nSettings`, `I18nState`), sends `luna-i18n::LanguageChanged`, and serves `text` to Rust and `luna.i18n.text` to TypeScript (§5).
+7. **UI binds text with `UiText { key, tooltip, name }`** and the blob `text_args`; luna-ui resolves bound text on load, on a change and on every `LanguageChanged`, and relays out what changed. Placeholders, rich text, tree cells, tooltips and accessibility names follow (§6).
+8. **Fonts are named per language or script in `luna.toml`** and held from the start; luna-text tries the active language's fonts before the script fallbacks; the cooker cuts each font to the characters of the packed tables with `skera`, unless the language's fonts are marked `full` (§7).
+9. **A language's table may remap assets with baked text**; a switch reloads the remapped assets in use through the residency reload path (§8).
+10. **The window title is a message**, and so is the web page's title, which follows it (§9).
+11. **Checks, `en-XA` and three capabilities** keep agents' translations safe: `check_strings`, `i18n.check` (run by `luna-asset check`), `i18n.missing.list`, `i18n.language.set` (§10, §11).
+12. **Packages choose their languages; luna-ui and the demo ship English and Chinese.** luna-ui's 116 built-in strings become `ui.*`; the demo's 99 sites become `demo.*`, with a language menu (§12, §13).
+
+## 1. Concepts
+
+| Concept | Meaning | Where |
+|---|---|---|
+| Language | A BCP 47 tag a game ships (`en`, `zh-Hans`); English is always one | `[project] languages` |
+| String table | One language's messages for the project or a module | `strings/<lang>.strings.toml` |
+| Message | A text with placeholders, or one form per plural category, under an id | a table in a string table |
+| Message id | The dotted name of a message (`ui.dialog.ok`); APIs call it `key` | the table's path |
+| English view | The table of a message's English text fields, which `source` hashes | `text` or the plural keys |
+| Stale translation | A message whose `source` is not the English view's hash: shown, marked, reported | |
+| Active language | The listed language the game shows | `luna-i18n::I18nState.language` |
+| Requested language | What settings, a script or an agent asked for; empty means the system's | `luna-i18n::I18nSettings.language` |
+| Fallback chain | Requested tag, its CLDR parents among the listed languages, then English | `luna_app::lang::resolve` |
+| Text binding | A UI element's message id and arguments | `luna-ui::UiText`, blobs `text_args`, `text_keys` |
+| Language font | A font named for a language or script in `[fonts]` | blob `luna-i18n::fonts` |
+| Asset remap | A language's replacement of one asset by another | `[assets]` in a table; blob `luna-scene::asset_remaps` |
+| Pseudo-locale | `en-XA`: English accented, lengthened and bracketed, built in | §3.4 |
+
+## 2. String tables
+
+### 2.1 Files and where they live
+
+| Owner | Files | Read by |
+|---|---|---|
+| The project | `strings/<lang>.strings.toml` under the project root | `luna.i18n`, through `luna_scene::project_files` (§5.3) |
+| A static module | `strings/<lang>.strings.toml` in its crate (`crates/luna-ui/strings/zh-Hans.strings.toml`) | embedded as JSON by `build.rs`, returned by `Module::strings()` |
+| A hot or script module | `strings/` beside its manifest | the host, when the module loads |
+| A pack | `strings/<lang>.strings.json` (the project's), `strings/<module>/<lang>.strings.json` (script and hot modules') | the same readers, from the mounted pack |
+
+- **The name gives the kind and the language.** `<lang>` is a canonical BCP 47 tag (`zh-Hans`, never `zh-hans`, `zh-CN` or `zh_CN`); a file whose tag is not canonical is an error naming the canonical form. As for `docs/<lang>.docs.toml` (luna-files §8.7.1), there is no kind table and no `when`: every top-level table is an id or the remap table `assets` (§8). The scan lists these files as luna's and not as assets, and opens neither (luna-files §3.1).
+- **Not assets.** They have no id, nothing references them, and they are not imported: `luna.i18n` reads them from directories as the docs store reads docs (decision 1).
+
+### 2.2 A message
+
+The demo's English table, `examples/demo/assets/strings/en.strings.toml` (excerpt; the texts are today's literals in `examples/demo/src/ui.rs`, the line of each in §13):
+
+```toml
+# The demo's text in English, the source of every other language.
+[demo.title]
+text = "luna demo"
+description = "The window title and the web page's title."
+
+[demo.panel.title]
+text = "luna UI"
+description = "The heading at the top of the side panel."
+
+[demo.tab.controls]
+text = "Controls"
+description = "A tab of the side panel: buttons, ranges, text fields and menus."
+
+[demo.dialog.drop_spheres]
+one = "Drop {count} more sphere into the scene?"
+other = "Drop {count} more spheres into the scene?"
+description = "The confirmation dialog's question; count is how many spheres its OK button drops."
+
+[demo.containers.flow]
+text = "Flow wraps its children onto more lines"
+description = "Split at spaces into one button per word, to show a flow container wrapping."
+
+[demo.layout.row]
+text = "Row {index} of a long list that scrolls"
+description = "One of the twelve rows of the scroll container; index counts from 0."
+
+[demo.layout.settings]
+text = "{title} settings"
+description = "The body of a foldable section; title is the section's name, demo.layout.physics and the others."
+
+[demo.layout.physics]
+text = "Physics"
+description = "A foldable section's title in the Layout tab, and the title of demo.layout.settings."
+
+[demo.layout.rendering]
+text = "Rendering"
+description = "A foldable section's title in the Layout tab, and the title of demo.layout.settings."
+
+[demo.text.rich]
+text = "[b]luna[/b] draws its own [color=#7fd4ff]rich text[/color]: [img width=32]checker.png[/img] a picture and [font=fonts/Inter_Regular.woff2]an imported font[/font]."
+description = "A rich text label's BBCode. Keep the tags and both paths as they are."
+
+[demo.language.zh-Hans]
+text = "简体中文"
+description = "Simplified Chinese in its own words, in the language menu. Every language keeps it."
+```
+
+`examples/demo/assets/strings/zh-Hans.strings.toml` (the `source` values are each message's real hash, §2.5):
+
+```toml
+# 演示的简体中文文本。
+[demo.title]
+text = "luna 演示"
+source = "cbda0f37ea42067b"
+
+[demo.panel.title]
+text = "luna 界面"
+source = "ffd3b6f219ac4780"
+
+[demo.tab.controls]
+text = "控件"
+source = "7c1d7242b0508ca9"
+
+[demo.dialog.drop_spheres]
+other = "再往场景里投放 {count} 个球体？"
+source = "90c472418f4eb77c"
+
+[demo.containers.flow]
+text = "流式布局 会把 子控件 排到 更多的 行 上"
+source = "478a06699e8ab2c0"
+
+[demo.layout.row]
+text = "可滚动长列表的第 {index} 行"
+source = "25648794f4217125"
+
+[demo.layout.settings]
+text = "{title}设置"
+source = "17daee23de349f3a"
+
+[demo.layout.physics]
+text = "物理"
+source = "e753b5a329756301"
+
+[demo.layout.rendering]
+text = "渲染"
+source = "aa663c8a06468d3e"
+
+[demo.text.rich]
+text = "[b]luna[/b] 自己绘制[color=#7fd4ff]富文本[/color]：[img width=32]checker.png[/img] 一张图片，以及[font=fonts/Inter_Regular.woff2]一种导入的字体[/font]。"
+source = "ea2493eb87673605"
+
+[demo.language.zh-Hans]
+text = "简体中文"
+source = "8749e34f06eb9522"
+```
+
+| Key | Holds | In |
+|---|---|---|
+| `text` | a message without plural forms | any table |
+| `zero`, `one`, `two`, `few`, `many`, `other` | the forms of a plural message, chosen by `count` (§4.2); `other` is required | any table |
+| `description` | what the message is for and where it shows, for translators and agents | English only |
+| `source` | the English view's hash when the translation was made, 16 lower-case hex digits | translations only |
+
+- **A message is a table holding `text` or plural keys.** A table holding neither is a level of ids. A message may have messages below it (`[menu]` with `text`, and `[menu.start]`).
+- **A translation has the English message's shape.** A plain English message is translated with `text`; a plural one with the categories the language uses (English `one` and `other`, Chinese only `other`, Arabic all six). A category the language never selects is an error, so a translation does not carry dead forms.
+- **No `description` in a translation**: it is English's, and an agent asked to translate reads it there (§11).
+
+### 2.3 Ids
+
+- **Dotted names.** Each part is letters, digits, `_` or `-` (`demo.language.zh-Hans`), so it is a TOML bare key. TOML reads `[demo.layout.row]` as tables `demo` → `layout` → `row`, and the reader takes the path as the id; a quoted header (`["demo.layout.row"]`) would be one key with dots in it, which the reader refuses with the header to write instead.
+- **Reserved parts**: `text`, `zero`, `one`, `two`, `few`, `many`, `other`, `description` and `source` are never id parts, and the top-level `assets` is the remap table.
+- **A module's ids start with its prefix**: its name without a leading `luna.`, then a dot. `luna.ui`'s are `ui.*`, a module `game.hud`'s `game.hud.*`. The project's ids are free, and a project id equal to a module's replaces it, so a game can reword `ui.dialog.ok` in its own tables.
+- **Text without an id is shown as written** (player names, debug text, `scene.json` in the demo's recent-files menu): only bound text is translated (decision 2).
+
+### 2.4 Placeholders, plurals and markup
+
+- **`{name}` inserts the argument `name`**; `{{` and `}}` are literal braces. A name is letters, digits and `_`. Anything else between braces (`{0}`, `{count, plural, …}`) is an error at its position: there is one placeholder form.
+- **Plurals select on `count`** (§4.2). There is no select or gender form; one can be added later as another key form without changing these files (decision 3).
+- **Markup is luna's BBCode**, read by rich text labels only (`luna-ui` `widgets/rich_text.rs:590-618`). A label that is not rich shows tags as text. A placeholder inside a tag's brackets (`[color={c}]`) is an error: the arguments are text, never markup, so an argument cannot open a tag. Paths in tags stay literal, as in `demo.text.rich`.
+
+### 2.5 The `source` marker
+
+`source` is `Item::hash64()` (FNV-1a 64 over the model's tagged form, luna-files §2.5) of the message's **English view**: a table of its English `text`, or of its plural keys, without `description` or `source`. It is the docs' marker (luna-files §8.7.2) applied to a message, so luna has one way to say a translation is behind (decision 9). Computed for real messages:
+
+| Id | English view | `source` |
+|---|---|---|
+| `menu.start` | `{ text = "Start" }` | `87e8621085cbb69a` |
+| `hud.keys` | `{ one = "You found {count} key.", other = "You found {count} keys." }` | `fccfa08c64f60f96` |
+| `demo.dialog.drop_spheres` | `{ one = "Drop {count} more sphere into the scene?", other = "… spheres …" }` | `90c472418f4eb77c` |
+| `ui.dialog.ok` | `{ text = "OK" }` | `923910ae231f594f` |
+| `ui.progress.percent` | `{ text = "{value}%" }` | `37a2bc9172b6fd67` |
+
+(#436 decision 1's `9c1f04a2d7e3b5a8` for `menu.start` was illustrative.)
+
+- **Computed when the tables load**, natively, from a pack and in the browser alike, never from files or git.
+- **A stale translation is shown and marked**: a slightly old Chinese sentence helps a Chinese player more than English (decision 9). `i18n.check` counts it, `i18n.missing.list` lists it with the English it should now say, and `check_strings` reports it without failing.
+- **A translation without `source`** is stale, and `check_strings` fails on it, naming the value to write.
+
+### 2.6 In packs
+
+The cook writes each table as the model in compact JSON with keys sorted (`luna_data::json::write_sorted`), without `description` (packs are for players). `strings/zh-Hans.strings.json` in the demo's pack begins:
+
+```json
+{"demo":{"containers":{"flow":{"source":"478a06699e8ab2c0","text":"流式布局 会把 子控件 排到 更多的 行 上"}},"dialog":{"drop_spheres":{"other":"再往场景里投放 {count} 个球体？","source":"90c472418f4eb77c"}},…
+```
+
+Static modules' tables are compiled in and never packed. Only the languages the package lists are packed (§12).
+
+## 3. Languages
+
+### 3.1 Tags and the list
+
+- **Tags are BCP 47**, parsed by `icu_locale_core` through `luna_app::lang::parse`, the function the docs' `lang` uses (luna-files §8.7.3). A POSIX spelling (`zh_CN`) or a tag that does not parse is refused with a message naming the BCP 47 form (`write the language as a BCP 47 tag: zh-CN`).
+- **The project lists its languages**: `[project] languages = ["en", "zh-Hans"]`, English first and required; a list without it, or with it elsewhere, fails the project's load. A package may list fewer (§12). Without a project (tests, tools) the languages are English and every language a loaded table is in.
+- **`luna::Project` reads the list** and writes it to `luna.i18n`'s singleton as the blob `luna-i18n::languages` (the tags, one per line), after enabling the modules; tests call `luna_i18n::set_languages`. Until map #406's F4 converts the project to `luna.toml`, the `.luna` form spells the same key (`languages = [en, zh-Hans]`), and whichever of F4 and this work lands later converts the other's lines.
+
+### 3.2 The fallback chain
+
+A lookup in language L tries L, then CLDR's parents of L that are listed, then English (`luna_app::lang::resolve`, `icu_locale_fallback`'s chain, compared in the form the fallbacker normalizes to, luna-files §8.7.3). With `["en", "zh-Hans"]` listed:
+
+| Requested | Active | Why |
+|---|---|---|
+| `zh-CN`, `zh-SG`, `zh-Hans-CN`, `zh` | `zh-Hans` | `zh-CN` → `zh` (= `zh-Hans`, LOC §5.4) |
+| `zh-TW`, `zh-HK` | `en` | → `zh-Hant`, not listed → English; never Simplified (decision 5) |
+| `en-GB` | `en` | → `en-001` → `en` |
+| `fr-FR` | `en` | not listed |
+| `zh_CN` | — | refused; the active language stays |
+
+Each message falls back on its own: a message missing in `zh-Hans` shows its English, the rest of the screen stays Chinese. luna-ui's same-language fallback, which could show Simplified to a Traditional reader (`text.rs:1131-1148`), goes.
+
+### 3.3 The starting language and a switch
+
+- **`I18nSettings.language`** (a symbol) is what is requested; empty, the default, means the system's. `I18nState.language` is the listed language shown. A project fixes it with `[singleton."luna.i18n"] I18nSettings = { language = "zh-Hans" }`; a game's settings menu, a script or an agent writes it.
+- **The system's languages** come from `sys-locale` (`get_locales`, the player's ordered preferences; `navigator.languages` in the browser through its `js` feature). The first whose chain reaches a listed language other than through the final English wins, else English: preferences `["fr-FR", "zh-CN"]` start a `["en", "zh-Hans"]` game in Chinese.
+- **The language is chosen when `luna.i18n` loads**, so modules enabled after it (luna-ui requires it) build their text in it. A later change is applied by `luna.i18n.switch` in `First`, which sets `I18nState` and sends `LanguageChanged { from, to }`; luna-ui's layout runs after it in the same frame, so no frame shows the old text in the new layout. `from` and `to` are equal when the active language's tables reloaded (§5.2), so the same handler rebuilds text after a translator's save.
+- `set_language` writes the setting; `text` returns the old language until the next `First`, and `i18n.language.set` switches at once (§11).
+
+### 3.4 The pseudo-locale `en-XA`
+
+`en-XA` is built in (decision 10): requested like any tag and never listed, packed or chosen from the system. Each English message is turned into it when first asked for: letters `acdeghijklnorstuwyzACDEGHIJKLNORSTUWYZ` become `àçďéĝĥíĵķļñöŕšţüŵýžÀÇĎÉĜĤÍĴĶĻÑÖŔŠŢÜŴÝŽ` (Latin-1 and Latin Extended-A, which luna-ui's built-in Open Sans has), placeholders, `{{`, `}}` and BBCode tags are kept, and `~` is added for 40% of the characters outside them, rounded up, all inside `«…»` (not `[…]`, which is BBCode):
+
+| English | `en-XA` |
+|---|---|
+| `Start` | `«Šţàŕţ~~»` |
+| `Cancel` | `«Çàñçéļ~~~»` |
+| `{value}%` | `«{value}%~»` |
+| `{title} settings` | `«{title} šéţţíñĝš~~~~»` |
+| `Drop {count} more spheres into the scene?` | `«Ďŕöp {count} möŕé špĥéŕéš íñţö ţĥé šçéñé?~~~~~~~~~~~~~~»` |
+| `[b]luna[/b] draws its own [color=#7fd4ff]rich text[/color]` | `«[b]ļüñà[/b] ďŕàŵš íţš öŵñ [color=#7fd4ff]ŕíçĥ ţéxţ[/color]~~~~~~~~~~~~»` |
+
+A text that overflows, a label that never changes (unbound) and a string built outside the tables all show at once. It plurals as English and shapes as `en`.
+
+## 4. Resolving a message
+
+### 4.1 `text(key, args)`
+
+1. **Find the message** along the chain (§3.2): the project's tables, then the modules', in the active language, then each fallback. Not even in English: the result is the key itself, logged once per key (`luna.i18n: no message "demo.layout.colums"; nearest: demo.layout.columns`).
+2. **Choose the form**: a plain message's `text`; a plural message's form for `count` (§4.2).
+3. **Insert the arguments** (§4.3), isolating where the directions differ (§4.4).
+
+Messages are parsed when their table loads (placeholders found, tags checked), so a lookup is a hash map access and a copy. LOC §5.3 measured a lookup with plural choice and substitution at 87.9 ns; the demo panel's 190 bound labels resolve in about 17 µs (derived), a small part of the 5.5–14.6 ms switch frame TEXT §9.3 measured.
+
+### 4.2 Plurals
+
+The category comes from `icu_plurals`' cardinal rules of the language the message was found in, applied to `count` as it is formatted (a `Decimal` with its fraction digits, so English `1` is `one` and `1.0` is `other`, as CLDR says). A form the message lacks uses `other`. A missing or non-numeric `count` uses `other` and is logged once. `en-XA` uses English's rules.
+
+### 4.3 Arguments and numbers
+
+| Argument | Rust | TypeScript, JSON | Inserted |
+|---|---|---|---|
+| integer | `Arg::Int(i64)` | a number that is integral below 2^53 | `icu_decimal`'s `DecimalFormatter` for the language: `12,345` in `en` and `zh-Hans`, `12.345` in `de` |
+| number | `Arg::Number(f64)` | any other finite number | the same, from the shortest round-trip digits (Rust's `{}` of the `f64`, parsed as a `Decimal`); `NaN`, `Infinity`, `-Infinity` are written as JavaScript writes them |
+| string | `Arg::Str(String)` | a string | as given |
+| message | `Arg::Message(String)` | `{ "key": "…" }` | that message resolved in the same language, without arguments (one level) |
+
+- **One formatter for every target** (decision 4): QuickJS has no `Intl`, and the browser's would differ from the native result, so scripts call the same Rust (§5.5).
+- **A missing argument** leaves `{name}` in the text and is logged once per key and name; an unused one is ignored.
+- **Message arguments** carry built strings whose parts are themselves text: `{title} settings` takes `title = { key = "demo.layout.physics" }` and reads `Physics settings` or `物理设置`, where `format!("{title} settings")` fixed the English word order (TEXT §8).
+- **No dates** (decision 4).
+
+### 4.4 Isolation
+
+Inserted text is wrapped in Unicode isolates when its direction differs from the message's, as MessageFormat 2's default bidi strategy does (UTS #35 Part 9): a string whose first strong character (by `icu_properties`' bidi class) is right-to-left, inserted into a left-to-right message, gets RLI…PDI, and a left-to-right one in a right-to-left message LRI…PDI. Numbers, strings without a strong character and strings of the message's direction are inserted bare. English and Chinese, both left to right, therefore get no isolates, so their window titles, logs, tests and `ui.find` read as written. luna-text gives the isolates no glyph and no advance (LOC §7.4). A message's direction is its language's: `luna_i18n::is_rtl` is the list in `luna-ui/src/layout/mod.rs:1150-1156` (`ar dv he fa ff ku ur`), moved.
+
+## 5. The module `luna.i18n`
+
+### 5.1 Data
+
+| Name | Kind | Holds |
+|---|---|---|
+| `luna-i18n::I18nSettings { #[symbol] language }` | component on the singleton, input | the requested tag; empty for the system's |
+| `luna-i18n::I18nState { #[symbol] language }` | component on the singleton, output | the active language |
+| `luna-i18n::LanguageChanged { #[symbol] from, #[symbol] to }` | channel | each change, and each reload of the active tables (`from == to`) |
+| `luna-i18n::languages` | blob on the singleton, input | the listed tags, one per line |
+| `luna-i18n::fonts` | blob on the singleton, input | 16-byte records: font entity (`u64`), language symbol (`u32`, 0 for a script), script tag (`[u8; 4]`, zero for a language); declared with `luna_scene::entity_blob(registry, "luna-i18n::fonts", 16, 0)`, so the residency mark holds them (§7.2) |
+| `luna-scene::asset_remaps` | blob on the `luna.assets` singleton, written by `luna.i18n` | 16-byte records sorted by the first: asset id → asset id, the active language's remaps (§8) |
+
+The tables, parsed messages, plural rules and decimal formatters are the module's cache (a `luna_app::Slot`), which `text` reads through the Registry as `luna_scene::load_asset` reads its database. A snapshot carries the settings and the state; a restored App reads the tables again.
+
+### 5.2 Systems
+
+- `luna.i18n.switch` (`First`, label exported): resolves `I18nSettings`, applies a change (§3.3), recomputes the remaps (§8), and applies tables a watch or a module reload replaced.
+- `luna.i18n.watch` (`Last`, native): every `AssetSettings.watch_ms`, the size and time of the project's and hot and script modules' table files, as the asset watch polls its files (`luna-scene/src/import.rs:765-818`). A changed file is read again; when it is in the active language's chain, `LanguageChanged { from: L, to: L }` follows. This is how an agent's saved translation reaches the running game (decision 10). Static modules' embedded tables change with a rebuild, or are read from `<root>/<path>` when the App has a docs root (`App::set_docs_root`, modules.md "Structured docs"), as their docs are.
+
+### 5.3 Where tables come from
+
+- **Static modules**: `Module::strings()` beside `Module::docs()` (`luna-app/src/module.rs:396-399`) returns `(path, JSON)` pairs. The crate's `build.rs` calls `luna_data::build::json("strings/zh-Hans.strings.toml")` per file, which fails the build on a broken table with its `path:line:col`, and `luna_i18n::strings!("strings/en.strings.toml", "strings/zh-Hans.strings.toml")` includes the JSON, so the web module parses no TOML.
+- **Hot and script modules**: the host reads `strings/` beside the manifest natively, or `strings/<module>/` from the mounted packs.
+- **Every module's tables reach `luna.i18n`** through `ModuleExports.strings` (`module.rs:732-738`) and `on_module_enabled` (`:494-499`), which calls back for modules enabled before `luna.i18n` too. A module enabled again replaces its tables; there is no disable hook, so a disabled module's tables stay until then, adding only ids under its own prefix.
+- **The project**: `luna_scene::project_files(registry, "strings/")`, a new contract function of `luna.assets`: the files under that directory of the project root natively, or the pack entries under that path (`Pack::get_path`, `luna-scene/src/pack.rs:239`, with a prefix listing beside it), newest mount first. `luna.i18n` does not require `luna.assets`; it reads the project's tables when `luna.assets` is enabled, before or after it.
+
+### 5.4 Rust
+
+```rust
+use luna_i18n::{args, msg};
+
+// A one-off string: the confirmation dialog's question for 20 spheres.
+let q: String = luna_i18n::text(&app.registry, "demo.dialog.drop_spheres", args! { count: 20 });
+
+// Text that a label shows and keeps showing in the active language.
+luna_ui::set_text(registry, label, msg("demo.layout.settings").with(args! { title: msg("demo.layout.physics") }));
+
+// Plain text, never translated.
+luna_ui::set_text(registry, item, "scene.json");
+```
+
+| Function | Does |
+|---|---|
+| `text(&Registry, key: &str, args: Args) -> String` | §4; the key when nothing has it |
+| `args! { name: value, … }` | `Args`, each value `impl Into<Arg>` (integers, floats, `&str`, `String`, `Message`) |
+| `msg(key) -> Message`, `Message::with(Args)` | a message to bind or pass |
+| `Text` (`Plain(String)` or `Message(Message)`), `From<&str>`, `From<String>`, `From<Message>`; `resolve(&Registry, &Text) -> String` | what UI helpers and `set_title` take |
+| `language(&Registry) -> String`, `languages(&Registry) -> Vec<String>` | the active and the listed languages |
+| `set_language(&mut Registry, tag) -> Result<(), LangError>` | writes `I18nSettings`; refuses a tag that does not parse |
+| `set_languages`, `set_fonts(&mut Registry, key, &[Entity])` | the project's list and fonts, for tests and Apps without a project |
+| `is_rtl(language) -> bool` | §4.4 |
+| `testing::check_strings(dir, prefix) -> Result<StringsReport, Vec<String>>` | §10 |
+
+Code that builds text itself (outside a binding) rebuilds it on `LanguageChanged` (decision 8). The demo's flow buttons, one per word of `demo.containers.flow`, are rebuilt by its `demo.ui` system when the event arrives (§13).
+
+### 5.5 TypeScript
+
+```ts
+import { i18n } from "luna";
+import { LanguageChanged } from "luna.i18n";
+
+// The HUD's line for the keys the player holds, in the active language. The system that
+// writes it builds it again when luna.registry.events(LanguageChanged, since) has a new event.
+const line = i18n.text("hud.keys", { count: keys });
+i18n.text("demo.layout.settings", { title: { key: "demo.layout.physics" } }); // "物理设置"
+i18n.language();           // "zh-Hans"
+i18n.languages();          // ["en", "zh-Hans"]
+i18n.setLanguage("zh-CN"); // zh-Hans from the next frame
+i18n.setLanguage("zh_CN"); // throws Status INVALID, naming zh-CN
+```
+
+- `luna.js` gains `export const i18n` beside `math` (`luna-script/src/runtime/luna.js:13`), `luna.d.ts` its declaration (beside `math`, `luna.d.ts:22`), and the raw function table (`luna-script/src/raw.rs:1065`) `i18n_text(key, args_json)`, `i18n_language()`, `i18n_languages()` and `i18n_set_language(tag)`, each calling `luna-i18n`. QuickJS natively and the browser's realm (`web.rs`) bind the same raw functions, so a script gets the Rust result on every target.
+- `"luna.i18n"` is a contract module like `"luna.scene"`: its components and channel come from `luna.i18n`'s contract.
+- **The compiled form** (ADR 0042) compiles strings later (compiled-scripts §2.1, "strings as values"), so a function that calls `i18n.text` runs interpreted until then, which gives the same result by construction (decision 8 asks for equal results, and this is the interpreter's).
+
+### 5.6 C and hot modules
+
+They reach localization through data: `UiText`, `text_args`, `I18nSettings`, `I18nState` and `LanguageChanged` are ordinary Registry data. A string-returning call for them is §19's.
+
+## 6. The UI binding
+
+### 6.1 `UiText` and its blobs
+
+```rust
+component! {
+    /// The messages an element shows, by id; 0 leaves that text as written.
+    pub struct UiText {
+        #[symbol] pub key: u32,      // what the element shows (§6.2)
+        #[symbol] pub tooltip: u32,  // its tooltip
+        #[symbol] pub name: u32,     // its accessibility name
+    }
+}
+```
+
+- **`luna-ui::text_args`**: the arguments, a JSON object (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`), shared by the three messages. Once F2's codec v3 exists luna-ui gives the blob a codec, so an entity file writes it as a table; before, it is a text blob, written as a string (whichever lands later adds the codec).
+- **`luna-ui::text_keys`**: for a tree item, the key of each column's `cell_text`, and for a tree, of each of its `column_titles` (`widgets/tree.rs:45-51`), separated by NUL as those blobs are; an empty key leaves that column as written.
+- An entity file binds a HUD label as data (the form after F2):
+
+```toml
+[[entity]]
+name = "hud/keys"
+# … the label's UI components …
+UiText = { key = "hud.keys" }
+text_args = { count = 3 }
+```
+
+### 6.2 What `key` binds, per kind
+
+| Element | `key` gives | As written today in |
+|---|---|---|
+| labels, buttons, check boxes and buttons, link buttons, menu items, tabs, foldable titles, item list items, dialog text | the shown text | blob `luna-ui::text` |
+| line edits, text edits | the placeholder; the edited text is the player's | `luna-ui::placeholder` (`line_edit.rs:42-43`) |
+| rich text labels | the BBCode | `luna-ui::text` |
+| tab container pages | the tab's title | `luna-ui::name` (`tab_container.rs:34`) |
+| tree items, trees | nothing: `text_keys` binds the columns | `cell_text`, `column_titles` |
+
+`tooltip` replaces the `luna-ui::tooltip` blob (`input/tooltip.rs:21`) and `name` the `luna-ui::a11y_name` blob (`a11y/mod.rs:38`). A bound element's blob keeps what code wrote and is not shown while the key is set: the binding is the input, the resolved text is derived.
+
+### 6.3 Resolving and relayout
+
+- **The resolved text lives in luna-ui's text cache**, not the Registry: per bound entity its shown text, tooltip and name. `shown_text` (`text.rs:1131`) returns it, accessibility reads it (`text_of`, `a11y/roles.rs:276-278`; the name, `a11y/mod.rs:188`; the tooltip, `:147`; a placeholder, `roles.rs:372`), the tooltip window shows it (`input/tooltip.rs:37-55`), and `ui.find` matches it.
+- **Resolved again** when `UiText` or `text_args` change (change logs), and for every bound entity on `LanguageChanged`. A result equal to the last marks nothing; a different one marks the node for measure and paint, as a text blob write does today (`ui.md` §3.4). The paragraph language becomes `I18nState.language` (`text.rs:697-699`, `:1198-1201`, `:1222`), and `UiRichText.language` 0 (`widgets/rich_text.rs:77`) means the active language.
+- **Layout direction**: `UiSettings::root_layout_direction`'s `DIR_LOCALE` (`components.rs:24`) is renamed `DIR_LANGUAGE`, and right to left comes from `luna_i18n::is_rtl` of the active language (`layout/mod.rs:1094-1107`).
+- **Player edits clear a key**: an editable tree cell the player edits loses its column's key, as it keeps no translation today (`tree_view.rs:1311`).
+- **Cost**: TEXT §9.3 measured the demo panel switching with catalogs at 9.7–14.6 ms for the first switch (new glyphs rasterized) and 5.5–7.1 ms later; a binding redoes the same work, and resolving adds about 17 µs (§4.1).
+
+### 6.4 Helpers
+
+luna-ui's helpers that take text take `impl Into<luna_i18n::Text>`, so a `&str` call stays as it is and a `Message` binds: `set_text` (`text.rs:301`), `menu::add_item` (`widgets/menu.rs:415-427`), `option_add_item` and `menu_bar_add_menu` (`menu_button.rs:351-370`, `:457-472`), `add_tab` (`tabs.rs:801`), `tree::set_item_text` and `set_column_title` (`tree.rs:1231`, `:1630`), the tooltip setter and `add_dialog_cancel_button` (`dialog.rs:409-417`). A `Plain` writes the blob and clears the key; a `Message` writes the key and `text_args`.
+
+### 6.5 What goes
+
+No compatibility (decision 2): `UiTranslation` and blob `luna-ui::translations` (`text.rs:43-44`, `:264-297`), `spawn_translation` (`:428-442`), `set_locale` (`:444-450`), `UiLabel::auto_translate` (`:181-182`, `:214`), the cache's catalogs and locale (`:559-562`, `:575-646`, `:938-953`), the catalog lookup in `shown_text` (`:1131-1148`), `UiSettings::locale` (`components.rs:235`) and the `en` it interns at load (`lib.rs:298-302`), and the tests that used them (`tests/text.rs:90-113`, `tests/control.rs:319-327`, `tests/gpu.rs:1482`, `:1496`). The text cache, `text::UiText` (`text.rs:551`), is renamed `TextCache`, freeing the name for the component.
+
+### 6.6 luna-ui's built-in strings
+
+The 116 sites of TEXT §2.6 (90 drawn, 26 only announced) become messages in `crates/luna-ui/strings/en.strings.toml` and `zh-Hans.strings.toml`, bound by the widgets that show them. Excerpt:
+
+```toml
+# luna-ui's built-in text in English. Every id starts with `ui.`.
+[ui.dialog.ok]
+text = "OK"
+description = "A dialog's accept button."
+
+[ui.dialog.cancel]
+text = "Cancel"
+description = "A dialog's cancel button."
+
+[ui.edit.select_all]
+text = "Select All"
+description = "An item of the context menu of line edits, text edits and selectable rich text."
+
+[ui.progress.percent]
+text = "{value}%"
+description = "A progress bar's label; value is the percentage, a whole number."
+
+[ui.file_dialog.title.open_file]
+text = "Open a File"
+description = "The file dialog's title when it opens one file; the system's native dialog shows it too."
+
+[ui.file_dialog.refresh]
+text = "Refresh files."
+description = "The tooltip of the file dialog's refresh button."
+
+[ui.color_picker.channel.hue]
+text = "Hue"
+description = "The accessibility name of the colour picker's H slider."
+
+[ui.key.ctrl]
+text = "Ctrl"
+description = "The Control key in a menu item's shortcut, as in Ctrl+S."
+```
+
+```toml
+[ui.dialog.ok]
+text = "确定"
+source = "923910ae231f594f"
+
+[ui.dialog.cancel]
+text = "取消"
+source = "19f374ec0d4e96ff"
+
+[ui.edit.select_all]
+text = "全选"
+source = "7e893a0c52cff3ea"
+
+[ui.progress.percent]
+text = "{value}%"
+source = "37a2bc9172b6fd67"
+
+[ui.file_dialog.title.open_file]
+text = "打开文件"
+source = "a16e6779fe01dc4b"
+
+[ui.file_dialog.refresh]
+text = "刷新文件。"
+source = "4249eddf7e883cdb"
+
+[ui.color_picker.channel.hue]
+text = "色相"
+source = "29da9ceb26fd4a92"
+
+[ui.key.ctrl]
+text = "Ctrl"
+source = "d9930099c8df8432"
+```
+
+- **The progress label** (`widgets/range/progress.rs:263`, `:314-318`) is `ui.progress.percent` with `value`, so the number is formatted for the language and a language that writes `%40` (Turkish) says so in its message.
+- **Accelerator names** (`widgets/menu.rs:815-834`) are messages because some languages rename keys (German writes `Strg`); Chinese keeps `Ctrl`.
+- **The native file dialog's title** (`widgets/file_dialog.rs:1966`) is resolved before it is handed to the system.
+- Groups (by TEXT §2.6): `ui.file_dialog.*` 41, `ui.color_picker.*` 31 (with the accessibility names of the 19 announced-only sites they own), `ui.graph.*` 8, `ui.edit.*` 7 (one set for line edits, text edits and rich text, `rich_text_input.rs:420-431`), `ui.key.*` 5, `ui.dialog.*` 2, `ui.progress.*` 1, and the accessibility words `ui.a11y.*` (`folder`, `file`, ` connected to …`, the graph slot actions, `a11y/roles.rs:851-867`, `:938`, `:965-970`, `:1043`).
+
+## 7. Fonts
+
+### 7.1 `[fonts]`
+
+```toml
+# luna.toml: the Chinese face for Simplified Chinese text, cut to the packed tables' characters.
+[fonts]
+zh-Hans = ["@fonts/NotoSansSC-Regular.ttf"]
+
+# A game where players type names in Chinese keeps the whole font instead.
+# zh-Hans = { fonts = ["@fonts/NotoSansSC-Regular.ttf"], full = true }
+```
+
+- **A key is a language tag or a four-letter ISO 15924 script** (`Hani`, `Arab`). A value is an array of font references, or a table with `fonts` and `full` (decision 6's `full = true`).
+- **A package's `[fonts]`** replaces the project's entry for each key it names, so a desktop package can keep a font whole that the web package cuts.
+- `luna::Project` loads each referenced font and writes the records of `luna-i18n::fonts` (§5.1); tests call `luna_i18n::set_fonts`. Until F4 the `.luna` project spells the same section.
+
+### 7.2 At run time
+
+- **Every listed language's fonts are held from the start**: `luna-i18n::fonts` is a declared entity blob, so the residency mark finds them in use and never unloads them. A switch therefore loads no font, and no frame stalls on one (decision 6; TEXT §9.3 measured up to 124 ms when a whole WOFF2 loads inside a frame). A cut font costs little to hold: the demo's Chinese font is about 110 KB as packed (§14).
+- **luna-text tries the active language's fonts before the script fallbacks.** `FontDb` (`luna-text/src/fonts.rs:162-185`) gains `set_language_fallbacks(&[FontId])`, and `select` (`shape.rs:690-704`) tries the element's stack, then those fonts, then the script fallbacks. luna-ui sets them from `luna-i18n::fonts` and `I18nState` on every switch: the active language's fonts first, then the other listed languages' in list order, so a language menu's `简体中文` draws in an English game. Script keys join the script's fallbacks with the fonts whose `luna-ui::scripts` blob names it (`text.rs:321`, `:850-876`). Where Simplified and Traditional differ, the active language's face wins (decision 6).
+- **The packed font is sfnt.** The cooker writes the cut font uncompressed (§7.3), so loading it is parsing it: 0.02 ms for a whole OpenType face against 117–124 ms to decode the same as WOFF2 (TEXT §9.3). In development the importer keeps the source file as today.
+
+### 7.3 Cutting fonts in the cooker
+
+- **What a font keeps**: the characters of every table the package carries (the project's and its script and hot modules' from their files, and the static modules' compiled in, which `luna.assets` keeps from `ModuleExports.strings` as `luna.i18n` does), in every packed language, plus a base set: ASCII `U+0020–007E`, CJK symbols and punctuation `U+3000–303F`, full-width forms `U+FF01–FF5E` and `‘’“”…·—` (260 characters). Every language's characters go into every cut font, so a language name or a quoted word in another script draws wherever the font has it.
+- **How**: the cooker imports each font with blob `luna-scene::keep_chars` (UTF-8) on the import's settings entity (`api/luna.assets.importer.v2.luna`: entry 0 takes `luna-scene::Import { asset, source, settings }`). The font importer (`luna.ui_import.font`, `luna-ui/src/import.rs:62`) decodes WOFF and WOFF2 with `wuff` (in the lock), cuts with `luna_text::cut(bytes, face, &chars)` (native only), and stores the sfnt in `font_data`. It writes the requested characters the font lacks to `luna-scene::lacking_chars` on the asset. The import key hashes `keep_chars` with the settings, so each character set is a cache entry of its own.
+- **The cutter is `skera` 0.4.0**, the fontations project's port of HarfBuzz's subsetter: it keeps `cmap`, `GSUB`, `GPOS`, `GDEF`, `glyf`, `gvar`, `hmtx`, `name`, `OS/2` and `post` and passes `fvar`, `avar` and `STAT` through, with HarfBuzz's default layout features, so the cut font shapes as the whole one. It depends on `skrifa` 0.44 and `write-fonts` 0.50, the fontations line luna-text already links (`skrifa` 0.44, `read-fonts` 0.41), so no second copy comes in. Decision 6's first candidate, `subsetter` (typst), writes fonts "most likely unusable in any other contexts than PDF writing" (its README); a shaper needs the layout tables it drops.
+- **TrueType outlines only.** `skera` cuts CFF and CFF2 from 0.10.0, which is on fontations' `read-fonts` 0.47, ahead of the 0.41 that parley pins. A font with CFF outlines in a cut language fails the cook: `fonts/NotoSansCJK-Regular.otf: CFF outlines cannot be cut yet; use a TrueType build of the font or keep it whole (full = true)`. Noto Sans SC from Google Fonts is TrueType with a weight axis (`ofl/notosanssc/NotoSansSC[wght].ttf`).
+- **Coverage**: for each cut language, the characters of its tables that none of its fonts has, from `lacking_chars`, are listed in the cook's result per language and message (`zh-Hans: 渲 (demo.layout.rendering) is in no font`); `luna-asset pack` prints them. GB 2312's 3,755 most common hanzi lack `渲`, so a font cut to them before it reaches the project shows the check working on the demo's own text.
+- **Whole fonts** (`full = true`): imported and packed as they are, for text players type (decision 6). A packaged whole font is held like a cut one (§19: holding only the active language's whole fonts).
+
+## 8. Per-language assets
+
+```toml
+# strings/zh-Hans.strings.toml
+[assets]
+"@textures/title.png#7n6g68cgg2" = "@textures/title.zh-Hans.png#4kq1v0d2xe"
+```
+
+- **A non-English table may hold `[assets]`**, from an asset reference to the one shown in that language (decision 7). Both are imports by the same importer (a texture for a texture, a video stream for a video stream); anything else, and an English `[assets]`, is a check failure. Only assets with baked text use it (decision 7).
+- **The asset keeps its entity.** `luna.i18n` writes the active language's pairs, resolved to ids, to `luna-scene::asset_remaps` on every switch. `luna.assets` reads that blob when it loads or reloads an asset: asset `title.png` keeps its entity, `AssetId` and every field that names it, and gets `title.zh-Hans.png`'s payload, from the pack entry or the import cache of that id, written with `load_into` (`luna-scene/src/database.rs:615-641`). Nothing that names the asset changes, so no scene, material or script needs to know.
+- **A switch reloads what is in use.** When the blob changes, every resident asset whose remap changed goes on the residency reload list (`residency.rs:466-490`), bounded by `reload_mb` a frame like any reload (residency §5.2). The reload writes over the resident payload, as a reimport does, so the old language's picture shows until the new one lands, never a placeholder. A stub reloads with the new remap when it is next in use; a warm asset becomes a stub as it would.
+- **The cooker packs each listed language's targets** as roots, so a remap never points outside the pack.
+- **`asset.list`** shows a remapped asset's state with `remapped_from`, and `asset.stats` counts remap reloads among reloads.
+
+## 9. The window and page title
+
+- `platform.title.set` takes `{ "title": "luna demo" }` as today, or `{ "key": "demo.title", "args": {…} }` (`luna-platform-module/src/lib.rs:219-231`, the descriptor at `:997-1015`); `platform.get` returns the shown title (`:206-217`).
+- Rust: `luna_platform_module::set_title(&mut Registry, impl Into<luna_i18n::Text>)`. A message title is resolved again on `LanguageChanged`.
+- In the browser `luna_platform::set_title` already sets `document.title` (`luna-platform/src/app.rs:24-32`), so the page title follows. The page's `<title>` in `examples/demo/web/index.html:6` shows until the module starts, and its help line (`:16`) is the page's, outside the game, and stays English.
+
+## 10. Checks
+
+`check_strings(dir, prefix)` (a test helper every module with tables runs on its `strings/`, the demo on its project's) and `i18n.check` (on everything the App has loaded) fail on:
+
+| Fails | Example message |
+|---|---|
+| a table that does not parse | as every TOML file (luna-files §13) |
+| a file name whose tag is not canonical BCP 47 | `strings/zh_CN.strings.toml: write the language as zh-Hans` |
+| a module id outside its prefix | `crates/luna-ui/strings/en.strings.toml:12:1: luna.ui's ids start with ui.; this one is dialog.ok` |
+| a translated id English lacks | `zh-Hans.strings.toml:41:1: English has no demo.layout.colums; nearest: demo.layout.columns` |
+| placeholders or BBCode tags that differ from English's, compared as sets with counts, in a fresh translation | `zh-Hans.strings.toml:44:1: demo.layout.row lacks {index}, which English has` |
+| a placeholder in a tag, a brace form other than `{name}`, `{{` and `}}` | `en.strings.toml:7:12: {count, plural, …} is not a placeholder; write the forms as one, other` |
+| a plural message without `other`, or lacking a category its language uses, or holding one it never selects | `zh-Hans.strings.toml:20:1: zh-Hans selects only other; remove one` |
+| a translation of another shape than English's (`text` for a plural message) | names the keys English has |
+| `description` in a translation, `source` in English, a translation without `source` | `…: source is missing; the English hashes to "90c472418f4eb77c"` |
+| a reserved word as an id part, a quoted dotted header | names the reserved words or the header to write |
+| `[assets]` in English, a reference that resolves to nothing, two importers, an asset that is not an import | `zh-Hans.strings.toml:3:1: textures/title.zh-Hans.png is imported by luna.ui_import.font, title.png by luna.render_import.image` |
+| a bound key English lacks: `UiText`, `text_keys` and title keys in the Registry (the main scene's, every loaded scene's, what code built) | `entity hud/keys: no message "hud.key"; nearest: hud.keys` |
+| a listed language without a table, a package language the project does not list | names the file to add |
+
+- **Stale and missing are reported, not failures**: `StringsReport` lists per language and module the missing ids and the stale ones with the English view's hash now, as `check_docs` reports translations (luna-files §8.7.5), so an English change never fails a test.
+- **Fresh translations only** are compared with their English: a stale one was made from text the tables no longer hold.
+- **`luna-asset check`** runs `i18n.check` after `asset.check` (`luna/src/tool.rs:80-130`) when the project enables `luna.i18n`.
+- **Keys in scenes that are not loaded** are checked when a test loads them; reading `UiText` keys from entity files without loading them waits for F2 (§19).
+
+## 11. Agents: capabilities
+
+| Id | Effects | Input | Output |
+|---|---|---|---|
+| `i18n.check` | read-only | `module`?, `language`? | `languages`, `language` (active), per module and language `messages`, `missing`, `stale`, `path`; `problems` with `at` (`path:line:col`) and `message`; `ok` |
+| `i18n.missing.list` | read-only | `language` (required), `module`?, `stale`? (true lists only stale ones) | `entries`: `id`, `state` (`missing` or `stale`), `module`, `write_to` (the table to edit), `english` (the English view), `description`, `source` (to write), and for a stale one its current `translation`; `total` |
+| `i18n.language.set` | mutating | `language` (a BCP 47 tag; empty for the system's) | `requested`, `language` (active), `from`; applied at once, so the next frame draws it; `INVALID` for `zh_CN` with the BCP 47 form |
+
+After an agent adds a third foldable section, `Audio`, to the English table:
+
+```json
+{"id": "i18n.missing.list", "args": {"language": "zh-Hans"}}
+→ {"entries": [
+    {"id": "demo.layout.audio", "state": "missing", "module": "project",
+     "write_to": "strings/zh-Hans.strings.toml", "english": {"text": "Audio"},
+     "description": "A foldable section's title in the Layout tab, and the title of demo.layout.settings.",
+     "source": "1dd4a494f1e87a0c"}],
+   "total": 1}
+```
+
+- **Agents translate by writing files**: they list what is missing, write the tables with the given `source`, and the watch reloads them into the running game (§5.2); `i18n.language.set` then `platform.screenshot` shows the result.
+- **Ids**: decision 10 named `i18n.status` and `i18n.missing`; neither `status` nor `missing` is a verb of `luna_app::testing::VERBS` (`luna-app/src/testing.rs:163-213`, paradigm §15.2), which every capability id ends with so agents can search by verb. They are `i18n.check` (validation without an effect, the verb `asset.check` uses) and `i18n.missing.list`.
+- The active language is also Registry data: `I18nState` on the `luna.i18n` singleton, readable by any registry capability.
+
+## 12. Packages and packs
+
+```toml
+# packages/web.package.toml
+[package]
+platform = "web"
+profile = "release"
+include_paths = ["fonts/**", "video/**"]
+languages = ["en", "zh-Hans"]
+docs = ["en"]
+output = "../web/pkg/demo.lpk"
+```
+
+- **`languages`** lists the languages the pack carries, English first, a subset of the project's; left out, the project's (decision 11). The pack's project (`luna.json`, or `project.luna` before F4) lists the package's languages, so the packaged game offers exactly those.
+- **The pack carries**, per listed language: the project's and script and hot modules' tables as JSON (§2.6), the fonts of `[fonts]` for those languages and scripts, cut or whole (§7.3), and the targets of their remaps (§8). `docs` is the docs' own list and independent (luna-files §8.7.8).
+- **The cook's report** gains per language the messages packed and the characters each cut font kept and lacks.
+
+## 13. The demo
+
+The demo is the first game in two languages (decision 11). Its 99 sites (TEXT §8) become `demo.*` messages in `examples/demo/assets/strings/`; it starts in the player's language and gets a language menu.
+
+| Site (`examples/demo/src/ui.rs`) | Today | Becomes |
+|---|---|---|
+| panel title `:196` | `add_text(…, "luna UI")` | `msg("demo.panel.title")` |
+| 8 tab pages `:209-223` | `page(registry, tabs, "Controls")`, which writes `NAME_BLOB` | the page's `UiText.key` (`demo.tab.controls`, …) |
+| confirmation dialog `:229` | `"Drop 20 more spheres into the scene?"` | `msg("demo.dialog.drop_spheres").with(args! { count: 20 })` |
+| grid buttons `:418` | `format!("Grid {i}")` | `msg("demo.containers.grid_button").with(args! { index: i })` |
+| flow words `:422` | 7 literals | `text(…, "demo.containers.flow", …)` split at spaces, rebuilt on `LanguageChanged` (code-built text, §5.4) |
+| rows `:444` | `format!("Row {i} of a long list that scrolls")` | `demo.layout.row` with `index` |
+| foldable bodies `:464` | `format!("{title} settings")` | `demo.layout.settings` with `title = msg("demo.layout.physics")` and the others |
+| graph ports `:614` | `format!("{title} port")` | `demo.graph.port` with a message `title` |
+| rich text `:542-545` | `format!` over `PICTURE` and `FONT` | `demo.text.rich`, the paths literal in the message |
+| placeholder `:298`, tree items and columns `:506-521`, tooltips | literals | bound keys (`text_keys` for the tree) |
+| the recent file `scene.json` `:320-332`, the editors' contents `:564`, `:593-596` | literals | stay as written: a file name and editable text |
+| the window title | never set (`luna`) | `demo.title`: `luna demo` / `luna 演示`, and the page title with it |
+
+- **The language menu**: an option button under the panel title (`demo.language.label`, `Language` / `语言`) listing each listed language by its own name (`demo.language.en` = `English`, `demo.language.zh-Hans` = `简体中文`, kept in every table), writing `I18nSettings` when chosen.
+- **The Chinese wording** of all 93 texts and luna-ui's drawn strings was written for this design's measurement (193 distinct hanzi for the demo, 273 with luna-ui's, §14); the tables take it.
+- **The font**: `examples/demo/assets/fonts/NotoSansSC-Regular.ttf` (SIL OFL, with its licence file as Inter's): Noto Sans SC's Regular instance cut once, outside the repository, to GB 2312 and the base set, 2,174,412 bytes as TrueType (978,768 as WOFF2, which the importer also reads; §19 weighs the smaller cut). The packs cut it again to about 110 KB (§14). `[fonts] zh-Hans` names it.
+- **Screenshots**: the demo's tests take the panel in English, in Chinese and in `en-XA`, attached to the ticket of the slice that ships them.
+
+## 14. Measurements and gates
+
+The machine is the test machine's Intel Core i5-14490F. Nothing was built in the repository; the crates of this design that are not in the local cargo cache (`icu_plurals`, `icu_decimal`, their data crates, `fixed_decimal`, `skera`, `write-fonts`) could not be built here, so their numbers are published ones or estimates, as marked.
+
+| What | Number | Source | Kind |
+|---|---|---|---|
+| plural rules in a wasm32 module (`icu_plurals`, cardinal, `en`) | 28,885 bytes | ICU4X's CI size benchmark, example `unread_emails`, commit 83cd889 (2026-10-27): `wasm32-unknown-unknown`, opt-level `s`, LTO, one codegen unit, `panic = abort`, `-Z build-std`, `wasm-opt -Os`, compiled data for every locale | published, not built here |
+| ordinal plural rules | 27,656 bytes | `elevator_floors`, same | published |
+| decimal formatting (`icu_decimal`, `bn`) | 37,948 bytes | `code_line_diff`, same | published |
+| a language tag parsed (`icu_locale_core`) | 11,394 bytes | `filter_langids`, same | published |
+| `fixed_decimal` alone | 7,169 bytes | `permyriad`, same | published |
+| growth of luna's web module | 30–65 KB uncompressed, under 0.2% of the demo's 30.7 MB | the two examples above, less the locale and provider code luna links already (`icu_locale_core` and the fallback, +42.2 KB small, LOC §5.2) | estimate |
+| a 10,000-string Chinese table | 428 KB as TOML, parsed in 5.7 ms by `toml` (1.2 ms as JSON) | LOC §5.3 | measured by #434 (not with `luna-data`) |
+| a lookup with plural choice and substitution | 87.9 ns | LOC §5.3 | measured by #434, without number formatting |
+| resolving the demo panel's bound text | about 17 µs | 190 labels × 90 ns | derived |
+| a switch of the demo panel | first 9.7–14.6 ms, later 5.5–7.1 ms a frame | TEXT §9.3, with catalogs, null renderer | measured by #435; a binding does the same relayout, so not measured again |
+| distinct hanzi in the Chinese text | demo 193; demo and luna-ui's drawn strings 273 | this design's Chinese wording | counted |
+
+Cutting fonts, measured with fontTools 4.65.0 (`pyftsubset`'s library, every layout feature kept), on one P-core, median of 7, as a proxy for `skera`, whose speed is not measured here. The kept set is the hanzi plus the 260-character base set.
+
+| Font | Whole | Cut to | Glyphs | sfnt | WOFF2 | Time |
+|---|---|---|---|---|---|---|
+| Noto Sans CJK SC (CFF, the system's TTC, face 2) | 16,437,340 | demo | 685 | 111,188 | 82,052 | 376 ms |
+| | | demo + luna-ui | 821 | 142,208 | 105,776 | 507 ms |
+| Noto Sans SC Regular (TrueType, instanced from Google Fonts' variable font: 5.6 s) | 10,595,892 | GB 2312 level 1 (3,755 hanzi) | 4,083 | 1,158,852 | 546,292 | 688 ms |
+| | | GB 2312 (6,763 hanzi): the demo's source font | 7,091 | 2,174,412 | 978,768 | |
+| | | demo | 521 | 88,448 | 45,124 | 175 ms |
+| | | demo + luna-ui | 601 | 110,168 | 56,556 | 199 ms (90 ms from the GB 2312 level 1 cut) |
+| the same, variable (weight axis kept) | 17,772,300 | demo + luna-ui | | 184,100 | 105,604 | |
+| Droid Sans Fallback (TrueType) | 4,033,420 | demo + luna-ui | | 58,328 | 27,412 | about 730 ms |
+
+- A whole Chinese face is 10.6–16.4 MB; the demo's cut is 110 KB packed (sfnt) and would be 57 KB as WOFF2: the cut is what makes Chinese fit a web pack (decision 6).
+- **Gates**, each set by its slice at twice its measured number on the i5-14490F, and failing above the ceiling given here:
+  - L1: `text` for a plain, a placeholder and a plural message (ceiling 1 µs each).
+  - L2: the demo web module's growth once luna-ui links `luna-i18n` (ceiling 130 KB uncompressed, twice the estimate's top); the switch frames of a panel built as the demo's in the null-renderer test (ceilings 29 ms for the first, 14.2 ms for later ones, twice TEXT §9.3's worst).
+  - L4: a switch frame loads no font (`FontDb` loads counted: 0).
+  - L5: cutting the demo's Chinese font for one package (ceiling 400 ms, twice fontTools'); the cut sfnt (ceiling 220 KB).
+
+## 15. Dependencies
+
+| Crate | Version, features | Used by | Status |
+|---|---|---|---|
+| `icu_plurals`, `icu_plurals_data` | 2.4.0, `compiled_data` (default) | `luna-i18n`, everywhere | to fetch (L1) |
+| `icu_decimal`, `icu_decimal_data` | 2.4.0, `compiled_data` (default) | `luna-i18n`, everywhere | to fetch (L1) |
+| `fixed_decimal` | 0.7.3 | through both | to fetch (L1) |
+| `icu_locale_core`, `icu_locale_fallback`, `icu_provider`, `zerovec`, `writeable`, `displaydoc`, `smallvec` | as in the lock | through both, and `luna_app::lang` | in the lock and the cache |
+| `icu_properties` | 2.4.0 (`compiled_data`) | `luna-i18n` (bidi class, §4.4) | in the lock (`luna-text`) |
+| `sys-locale` | 0.3.2, `js` on wasm32 | `luna-i18n` | in the cache; `js-sys`, `wasm-bindgen`, `web-sys` in the lock |
+| `skera` | 0.4.0 | `luna-text` `cut`, native only | to fetch (L5) |
+| `write-fonts` | 0.50.0 (`font-types`, `log`, `read-fonts` 0.41 as in the lock) | through `skera` | to fetch (L5) |
+| `hashbrown` 0.17, `thiserror` | as cached | through `skera` | in the cache |
+| `wuff` | 0.2.10 | `luna-text`, the importer's decode | in the lock |
+
+None of these reaches the web module except the ICU crates of `luna-i18n` (§14). `skera` and `write-fonts` are native only and link into the cooker.
+
+## 16. What changes per crate
+
+| Crate | Changes | Slices |
+|---|---|---|
+| `luna-i18n` (new) | the module `luna.i18n`: tables from modules, the project and packs; messages parsed; the chain; plurals; numbers; isolation; `en-XA`; `I18nSettings`, `I18nState`, `LanguageChanged`, blobs `languages` and `fonts`; the system language; switch and watch systems; `text`, `args!`, `msg`, `Text`, `strings!`; `testing::check_strings`; capabilities; the remap blob | L1, L4, L6, L8 |
+| `luna-app` | `Module::strings()` beside `docs()` (`src/module.rs:396-399`); `ModuleExports.strings` (`:732-738`); `luna_app::lang` (`src/lang.rs`) and `luna-data`'s `Item::hash64`, written by F6, or by L1 to F6's own text (`luna-files-slices/F6.md` Contents) if L1 lands first | L1 |
+| `luna-scene` | `project_files` and a prefix listing of `Pack` (`src/pack.rs:239`); cook: `languages`, tables as JSON, `ModuleExports.strings` kept by `luna.assets` for static modules' characters, `[fonts]` with `keep_chars` and `lacking_chars`, remap targets as roots, the report (`src/cook.rs:20-52`, `:175-336`); `asset_remaps` read on load and reload (`src/database.rs:406`, `:615-641`) and remapped assets queued for reload (`src/residency.rs:466-490`) | L1, L5, L8 |
+| `luna-ui` | catalogs, `auto_translate` and the translation tests removed (§6.5); `UiText`, `text_args`, `text_keys`, the cache renamed and resolving, `shown_text`, accessibility, tooltips, placeholders, rich text, trees, helpers taking `Text`; `UiSettings::locale` and `DIR_LOCALE` replaced (`src/components.rs:24`, `:235`, `src/lib.rs:298-302`, `:479`, `src/layout/mod.rs:1094-1107`, `:1150-1156`); `strings/` with `ui.*` in `en` and `zh-Hans` and the 116 sites; language fonts (`src/text.rs:850-876`); the font importer cuts (`src/import.rs:62`) | L1, L2, L3, L4, L5 |
+| `luna-text` | `FontDb::set_language_fallbacks` (`src/fonts.rs:162-185`) and `select` (`src/shape.rs:690-704`); `cut` with `skera`, native only | L4, L5 |
+| `luna-platform-module` | `platform.title.set` takes a key; `set_title` taking `Text`; the title resolved again on `LanguageChanged` (`src/lib.rs:219-231`, `:997-1015`) | L6 |
+| `luna-script` | raw functions `i18n_*` (`src/raw.rs:1065`); `i18n` in `runtime/luna.js` and `runtime/luna.d.ts`; script modules' `strings/` read by the host | L6 |
+| `luna` | `Project.languages` and `[fonts]` (`src/project.rs:90-117`, `:120-160`), written to `luna.i18n` by `Project::app` (`:206`); `modules()` gains `luna.i18n`, and `luna.ui` adds it when missing as `luna.physics` adds `luna.scene` (`:57-71`); `luna-asset check` runs `i18n.check` (`src/tool.rs:80-130`) | L1, L4, L6 |
+| `examples/demo` | `src/ui.rs` on keys, the language menu, `assets/strings/`, the font, the project's `languages` and `[fonts]`, the web package's `languages`, the title | L7 |
+
+## 17. Precisions and departures from #436
+
+1. **Capability ids** (decision 10): `i18n.status` and `i18n.missing` become `i18n.check` and `i18n.missing.list`, because every capability id ends with a verb of `luna_app::testing::VERBS` (`luna-app/src/testing.rs:163-213`) and neither `status` nor `missing` is one (§11).
+2. **The subsetter** (decision 6): `skera` 0.4.0 instead of `subsetter`, which writes fonts for PDF only. `skera` before 0.10 cuts TrueType outlines only, so decision 6's `.otf` example becomes the TrueType Noto Sans SC, and a CFF font in a cut language fails the cook (§7.3).
+3. **Isolation** (decision 3 says "placeholders are wrapped in FSI/PDI"): only text whose direction differs from the message's is isolated, as MessageFormat 2's default strategy does, and numbers never are, so English and Chinese output holds no invisible characters (§4.4).
+4. **`UiText` has `tooltip` and `name` beside `key`**, and tree columns bind through `text_keys`: luna-ui's built-in tooltips and accessibility names are messages too (decision 8 named `{ key, args }`; `args` is the blob `text_args`) (§6.1).
+5. **The component's name** was taken by luna-ui's text cache (`text.rs:551`), which is renamed `TextCache`.
+6. **Fonts are held from the start** rather than loaded when a switch asks (decision 6, "loads its fonts before it takes effect, off the frame"): with cut fonts packed as sfnt there is nothing to do off the frame, and no switch loads a font (§7.2). Whole fonts are held too (§19).
+7. **Packs carry sfnt**, not WOFF2: no WOFF2 encoder is in the cache, and loading sfnt costs nothing (§7.2).
+8. **A package's `[fonts]`** overrides the project's per key, which is where `full = true` differs between packages (§7.1).
+9. **Static modules' tables are embedded as JSON** by `build.rs` through `luna_data::build::json`, so every target reads one form (§5.3).
+10. **Message-valued arguments** (`{ key = "…" }`, one level) let built strings such as `{title} settings` translate their parts (§4.3).
+11. **The compiled script form** runs `i18n.text` callers interpreted until strings compile, which keeps decision 8's equal results (§5.5).
+12. **The channel is `luna-i18n::LanguageChanged`**, crate-named as every channel is (decision 8 wrote `luna.i18n::`).
+13. **`luna_app::lang` and `Item::hash64` are F6's** (luna-files §8.7.11); L1 writes them to F6's text if it lands first, and depends on F1 only, as decision 12 says.
+14. **Before F4** the project and packages are `.luna` files; slices that add `languages` and `[fonts]` spell them there, and whichever of F4 and the slice lands later converts the other's lines (§3.1).
+15. **Packages' `languages` comes with the cooker slice (L5)**, before the demo (decision 12 put it with the demo): the cook needs it to choose tables and fonts.
+16. **No new measurement of Chinese relayout** (decision 12 asked for one): #435 measured the switch on the demo panel (§14), and a binding redoes that work.
+
+## 18. What this design does not do
+
+- No dates, times, currencies, units or lists (decision 4), and no select or gender forms (decision 3).
+- No localized number entry: spin boxes and other number widgets keep `.` and no grouping (`widgets/spin_box.rs:241-258`); their text is edited by players, and reading localized numbers is input work for later.
+- No right-to-left pseudo-locale (`ar-XB`); `en-XA` only.
+- No exchange formats (`.po`, XLIFF); an exporter can come when a human translator needs one (decision 1).
+- No translation of engine docs: that is luna-files §8.7's.
+- No voice or subtitle timing; a voice line with baked speech is remapped like a picture (§8).
+- No font fetched on demand from a second pack; a whole font is in the pack.
+- No string-returning call for C and hot modules (§19).
+
+## 19. Open questions
+
+1. **CFF fonts.** `skera` 0.10 cuts CFF and CFF2, on fontations' `read-fonts` 0.47. luna can move when parley's line reaches it, or pin a second fontations copy for the cooker only (native, so the web module would not grow). Until then OpenType-CFF fonts (Noto Sans CJK, Source Han) are cut only after conversion, or kept whole.
+2. **Holding whole fonts.** A game with whole fonts for several CJK languages (about 10–16 MB each) holds them all. Holding only the active language's whole fonts, with a switch that waits a frame for the target's to load, can come with a game that ships more than one.
+3. **`UiText` keys in entity files that are not loaded**: after F2 the index reads entity files as the model, so `i18n.check` can read their `UiText` keys without loading them.
+4. **C and hot modules' text**: a host function returning a string into a caller's buffer (`luna_i18n_text`), or an API table entry writing to a blob. Neither has a caller yet.
+5. **`skera`'s speed** on the demo's font is unmeasured (§14); L5 measures it and sets its gate.
+6. **A disabled module's tables** stay until it is enabled again (§5.3); a disable hook in `luna-app` would drop them, if one is wanted for anything else.
+7. **The demo's source font**: all of GB 2312 (979 KB as WOFF2 in git, more than the demo's other assets, 268 KB) covers any Chinese the demo is likely to add; the level-1 cut (546 KB) lacks `渲`, used by the demo today. Decided by the lead: L7 commits the GB 2312 cut (979 KB); the cooker cuts every package's copy to its tables anyway, so the repository's size is the only cost, and the demo's Chinese can grow without a font change.
+
+## 20. Slices
+
+In decision 12's order, its steps split where one agent's work would be too wide. Every slice fetches only what its row names into the cargo cache, once, before its build.
+
+| Slice | What | Depends on | Fetches |
+|---|---|---|---|
+| [L1](localization-slices/L1.md) | `luna-i18n` core: tables from modules and the project, ids, messages, chain, plurals, numbers, isolation, `en-XA`, settings, state, `LanguageChanged`, the system language, the watch, `check_strings`; luna-ui's catalogs removed | F1 (and F6's `lang` and `hash64`, or writes them) | `icu_plurals`, `icu_plurals_data`, `icu_decimal`, `icu_decimal_data` 2.4.0, `fixed_decimal` 0.7.3 |
+| [L2](localization-slices/L2.md) | UI binding: `UiText`, `text_args`, `text_keys`, resolving and relayout, accessibility, tooltips, placeholders, rich text, trees, helpers taking `Text`; `UiSettings::locale` replaced | L1 | — |
+| [L3](localization-slices/L3.md) | luna-ui's 116 built-in strings as `ui.*` in English and Chinese | L2 | — |
+| [L4](localization-slices/L4.md) | Fonts at run time: `[fonts]` and `languages` in the project, held fonts, language fallbacks in luna-text | L2 | — |
+| [L5](localization-slices/L5.md) | The cooker: packages' `languages`, tables in packs, fonts cut with `skera`, whole fonts, coverage | L4 | `skera` 0.4.0, `write-fonts` 0.50.0 |
+| [L6](localization-slices/L6.md) | Scripts (`luna.i18n` in TypeScript), the three capabilities, `luna-asset check`, the window title | L2 | — |
+| [L7](localization-slices/L7.md) | The demo in English and Chinese with a language menu, its font, packages and titles, screenshots | L3, L5, L6 | — |
+| [L8](localization-slices/L8.md) | Per-language asset remaps | L1, L5 | — |

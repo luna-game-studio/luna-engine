@@ -3,7 +3,7 @@
 
 use std::fmt::{Display, LowerExp};
 
-use crate::{Item, Table, Value};
+use crate::{Float, Item, Pos, Table, Value};
 
 /// The width of the float fields being written: their values are written in the shortest text
 /// that reads back to the same number at this width.
@@ -135,6 +135,9 @@ pub(crate) fn inline(item: &Item, width: Width) -> String {
     match &item.value {
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
+        // A float made by code with its text keeps it: the scene writer gives an f64 field's
+        // value its shortest text, which a file-wide F32 width would cut.
+        Value::Float(Float { text: Some(t), .. }) if item.at == Pos::NONE => t.to_string(),
         Value::Float(f) => match width {
             Width::F32 => float(f.value as f32, (f.value as f32).fract() == 0.0),
             Width::F64 => float(f.value, f.value.fract() == 0.0),

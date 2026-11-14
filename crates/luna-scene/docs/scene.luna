@@ -7,12 +7,12 @@ keywords = ["scene", "prefab", "save", "load", "instantiate", "场景", "预制�
 goal = "A tree of entities becomes reusable data and comes back with its references remapped."
 steps = [
     "Build the tree in `script.eval` with `luna.registry.spawn` and `luna.registry.attach`; give entities `luna-scene::Transform`.",
-    "Save it with `scene.save` (the root entity); the result is the scene as text (`[scene]` and `[entity name]` sections), or as bytes with `binary`.",
+    "Save it with `scene.save` (the root entity); the result is the entity file as JSON (`{\"scene\": {…}, \"entity\": [{\"name\": …}, …]}`), as bytes with `binary`, or written to a project file with `path`.",
     "Load it under a parent with `scene.load`, or copy a prefab already in the Registry with `luna.scene.v1` `instantiate`.",
 ]
 refs = [scene.save, scene.load, luna.scene.v1.instantiate]
 
-[example lang=eval title="Build a two-entity tree and save it as scene text"]
+[example lang=eval title="Build a two-entity tree and save it as an entity file"]
 code = """
     import { Transform } from "luna.scene";
     const root = luna.registry.spawn([[Transform, { translation: [0, 1, 0] }]]);
@@ -21,10 +21,10 @@ code = """
     """
 
 [entry scene.load kind=capability]
-summary = "Spawns a scene from its text or binary form and returns its root."
+summary = "Spawns a scene from an entity file as JSON, its binary form or a project file and returns its root."
 
 [entry scene.save kind=capability]
-summary = "Writes an entity and its descendants as a scene."
+summary = "Writes an entity and its descendants as an entity file, or into a project file."
 
 [entry luna-scene::Transform kind=component]
 summary = "Position, orientation (quaternion xyzw) and scale of an entity relative to its parent, or to the world for a root."
@@ -106,11 +106,11 @@ details = "Writes the tree of `root` as a binary scene into blob `luna-scene::sc
 params = [{name = root, type = entity}, {name = target, type = entity}]
 returns = "luna-scene::Empty"
 
-[entry luna.scene.codec.v2.register kind=api]
-summary = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files."
-details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in scene files. The codec table's entry 0 (`decode`) reads one value in the text form of scene files (`{kind = box, half_extents = (2, 1, 2)}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such a value into `luna-scene::value`; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. The codecs are listed in blob `luna-scene::codecs` of the `luna.scene` singleton, one `blob codec` per line. `NOT_FOUND` if a symbol is not interned."
+[entry luna.scene.codec.v3.register kind=api]
+summary = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in entity files."
+details = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in entity files. The codec table's entry 0 (`decode`) reads one value of the data model as JSON (`{\"kind\": \"box\", \"half_extents\": [2, 1, 2]}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such JSON into `luna-scene::value`, or writes nothing for bytes it has no value for, which files then hold as `{\"base64\": \"…\"}`; a `{\"base64\": \"…\"}` value is read as bytes without the codec; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. The codecs are listed in blob `luna-scene::codecs` of the `luna.scene` singleton, one `blob codec` per line. `NOT_FOUND` if a symbol is not interned."
 params = [{name = blob, type = u32}, {name = codec, type = u32}]
 returns = "luna-scene::Empty"
 
 [entry luna.scene kind=singleton]
-summary = "The `luna.scene` singleton: holds blob `luna-scene::codecs`, the blob codecs of scene files, one `blob codec` per line."
+summary = "The `luna.scene` singleton: holds blob `luna-scene::codecs`, the blob codecs of entity files, one `blob codec` per line."

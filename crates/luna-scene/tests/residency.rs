@@ -435,13 +435,13 @@ fn an_asset_named_only_by_an_unused_asset_is_unloaded_and_by_a_used_one_is_kept(
         ("t.txt", "t"),
         ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
         (
-            "red.luna",
-            "[paint id=e4k62kd2pa]\nPaint.texture = @t.txt#w84e430t70\n",
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = { texture = \"@t.txt#w84e430t70\" }\n",
         ),
     ];
     let root = project("material", &files);
     let mut app = app(&root);
-    let red = load(&mut app, "red.luna");
+    let red = load(&mut app, "red.paint.toml");
     let t = luna_scene::find_path(&app.registry, "t.txt").unwrap();
     assert_eq!(app.registry.get::<Paint>(red).unwrap().texture, Some(t));
     let instance = point(&mut app, red);
@@ -513,7 +513,7 @@ fn a_warm_asset_that_comes_back_is_not_read_again() {
 }
 
 fn bits(id: &str) -> u64 {
-    luna_format::AssetId::parse(id).unwrap().bits()
+    luna_data::AssetId::parse(id).unwrap().bits()
 }
 
 #[test]
@@ -524,13 +524,13 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
         ("b.txt", "b"),
         // A field that names a part of `a.txt`, from an asset nothing uses.
         (
-            "red.luna",
-            "[paint id=e4k62kd2pa]\nPaint.texture = @a.txt#w84e430t70:hello\n",
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = { texture = \"@a.txt#w84e430t70:hello\" }\n",
         ),
     ];
     let root = project("reload", &files);
     let mut app = app(&root);
-    let red = load(&mut app, "red.luna");
+    let red = load(&mut app, "red.paint.toml");
     let a = luna_scene::find_path(&app.registry, "a.txt").unwrap();
     let hello = part(&app, a, "hello");
     let b = load(&mut app, "b.txt");
@@ -576,18 +576,18 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
         ("b.txt", "b"),
         ("b.txt.luna", "[import id=2jcsb9g1a3 importer=game.text]\n"),
         (
-            "level.luna",
-            "[scene id=q5p7tre7gk]\nPointer.at = @a.txt#w84e430t70\n",
+            "level.scene.toml",
+            "[scene]\nid = \"q5p7tre7gk\"\nPointer = { at = \"@a.txt#w84e430t70\" }\n",
         ),
         (
-            "crate.luna",
-            "[scene id=6x7v05xdyj]\n\n[entity lid]\nPointer.at = @b.txt#2jcsb9g1a3\n",
+            "crate.scene.toml",
+            "[scene]\nid = \"6x7v05xdyj\"\n\n[[entity]]\nname = \"lid\"\nPointer = { at = \"@b.txt#2jcsb9g1a3\" }\n",
         ),
     ];
     let root = project("spawned", &files);
     let mut app = app(&root);
     let a = load(&mut app, "a.txt");
-    let prefab = load(&mut app, "crate.luna");
+    let prefab = load(&mut app, "crate.scene.toml");
     let b = luna_scene::find_path(&app.registry, "b.txt").unwrap();
     after(&mut app, 11_000);
     assert_eq!(
@@ -595,7 +595,7 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
         (Asset::UNLOADED, Asset::UNLOADED)
     );
 
-    let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
+    let out = app.invoke("scene.load", json!({ "path": "level.scene.toml" }));
     let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
     assert_eq!(app.registry.get::<Pointer>(level).unwrap().at, Some(a));
     assert_eq!(
@@ -622,22 +622,22 @@ fn a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names() {
         ("t.txt", "t"),
         ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
         (
-            "red.luna",
-            "[paint id=e4k62kd2pa]\nPaint.texture = @t.txt#w84e430t70\n",
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = { texture = \"@t.txt#w84e430t70\" }\n",
         ),
         (
-            "level.luna",
-            "[scene id=q5p7tre7gk]\nPointer.at = @red.luna#e4k62kd2pa\n",
+            "level.scene.toml",
+            "[scene]\nid = \"q5p7tre7gk\"\nPointer = { at = \"@red.paint.toml#e4k62kd2pa\" }\n",
         ),
         (
-            "crate.luna",
-            "[scene id=6x7v05xdyj]\n\n[entity lid]\nPointer.at = @red.luna#e4k62kd2pa\n",
+            "crate.scene.toml",
+            "[scene]\nid = \"6x7v05xdyj\"\n\n[[entity]]\nname = \"lid\"\nPointer = { at = \"@red.paint.toml#e4k62kd2pa\" }\n",
         ),
     ];
     let root = project("spawned-through", &files);
     let mut app = app(&root);
-    let red = load(&mut app, "red.luna");
-    let prefab = load(&mut app, "crate.luna");
+    let red = load(&mut app, "red.paint.toml");
+    let prefab = load(&mut app, "crate.scene.toml");
     let t = luna_scene::find_path(&app.registry, "t.txt").unwrap();
     after(&mut app, 11_000);
     assert_eq!(state(&app, t), Asset::UNLOADED);
@@ -647,7 +647,7 @@ fn a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names() {
         "an entity file stays loaded"
     );
 
-    let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
+    let out = app.invoke("scene.load", json!({ "path": "level.scene.toml" }));
     let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
     assert_eq!(
         state(&app, t),
@@ -772,13 +772,16 @@ fn loads_are_not_bounded() {
     ];
     let mut files: Vec<(String, String)> =
         FIVE.iter().map(|p| (p.to_string(), big.clone())).collect();
-    let mut level = "[scene id=q5p7tre7gk]\n".to_string();
+    let mut level = "[scene]\nid = \"q5p7tre7gk\"\n".to_string();
     for (p, id) in FIVE.iter().zip(ids) {
         let description = format!("[import id={id} importer=game.text]\n");
         files.push((format!("{p}.luna"), description));
-        level += &format!("\n[entity {}]\nPointer.at = @{p}#{id}\n", &p[..1]);
+        level += &format!(
+            "\n[[entity]]\nname = \"{}\"\nPointer = {{ at = \"@{p}#{id}\" }}\n",
+            &p[..1]
+        );
     }
-    files.push(("level.luna".into(), level));
+    files.push(("level.scene.toml".into(), level));
     let files: Vec<(&str, &str)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -803,7 +806,7 @@ fn loads_are_not_bounded() {
 
     after(&mut app, 11_000);
     assert_eq!(resident(&app), [false; 5]);
-    app.invoke("scene.load", json!({ "path": "level.luna" }))
+    app.invoke("scene.load", json!({ "path": "level.scene.toml" }))
         .unwrap();
     assert_eq!(
         resident(&app),
@@ -971,12 +974,15 @@ fn a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path() {
 #[test]
 fn entity_files_and_failed_imports_are_never_unloaded() {
     let files = [
-        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+        (
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
+        ),
         ("empty.txt", ""),
     ];
     let root = project("kept", &files);
     let mut app = app(&root);
-    let red = load(&mut app, "red.luna");
+    let red = load(&mut app, "red.paint.toml");
     assert!(luna_scene::load_path(&mut app.registry, "empty.txt").is_err());
     let failed = luna_scene::find_path(&app.registry, "empty.txt").unwrap();
     assert_eq!(state(&app, failed), Asset::FAILED);
@@ -1050,7 +1056,10 @@ fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
         ("a.txt", "hello"),
         ("b.txt", "hi there"),
         ("c.txt", "c"),
-        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+        (
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
+        ),
     ];
     let root = project("stats", &files);
     let mut app = app(&root);
@@ -1058,7 +1067,7 @@ fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
     unload(&mut app, c);
     // `a` holds its text and a part's word, `b` its text alone.
     let [_, b] = ["a.txt", "b.txt"].map(|p| load(&mut app, p));
-    load(&mut app, "red.luna");
+    load(&mut app, "red.paint.toml");
     point(&mut app, b);
     after(&mut app, 1_000);
 
@@ -1104,7 +1113,10 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
             "never.txt.luna",
             "[import id=w84e430t70 importer=game.text]\n",
         ),
-        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+        (
+            "red.paint.toml",
+            "[paint]\nid = \"e4k62kd2pa\"\nPaint = {}\n",
+        ),
     ];
     let root = project("list", &files);
     let mut app = app(&root);
@@ -1113,7 +1125,7 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
     let ready = load(&mut app, "ready.txt");
     point(&mut app, ready);
     load(&mut app, "warm.txt");
-    load(&mut app, "red.luna");
+    load(&mut app, "red.paint.toml");
     assert!(luna_scene::load_path(&mut app.registry, "bad.txt").is_err());
     after(&mut app, 1_000);
 
@@ -1130,7 +1142,7 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
         ("gone.txt", "unloaded", Some(2)),
         ("never.txt", "not_loaded", None),
         ("ready.txt", "ready", Some(2)),
-        ("red.luna", "ready", None),
+        ("red.paint.toml", "ready", None),
         ("warm.txt", "warm", Some(2)),
     ];
     assert_eq!(got, want);
@@ -1148,7 +1160,7 @@ fn the_writer_leaves_out_residency_and_the_payload_record() {
     let out = app
         .invoke("scene.save", json!({ "root": a.to_bits() }))
         .unwrap();
-    let written = out.as_str().unwrap();
+    let written = out.to_string();
     assert!(written.contains("hello"), "{written}");
     assert!(!written.contains("AssetResidency"), "{written}");
     assert!(!written.contains("payload"), "{written}");
@@ -1233,12 +1245,15 @@ fn a_declared_holding_blob_keeps_its_asset_in_use() {
 fn a_spawned_tree_reloads_the_stubs_its_declared_blobs_name() {
     let files = [
         ("a.txt", "a"),
-        ("crate.luna", "[scene id=6x7v05xdyj]\n\n[entity lid]\n"),
+        (
+            "crate.scene.toml",
+            "[scene]\nid = \"6x7v05xdyj\"\n\n[[entity]]\nname = \"lid\"\n",
+        ),
     ];
     let root = project("spawned-blob", &files);
     let mut app = app(&root);
     let _declared = luna_scene::entity_blob(&app.registry, REFS, 12, 4);
-    let prefab = load(&mut app, "crate.luna");
+    let prefab = load(&mut app, "crate.scene.toml");
     let a = load(&mut app, "a.txt");
     // Code names `a` in a blob of the prefab's part; nothing uses the prefab, so `a` goes.
     let lid = app.registry.children(prefab).next().unwrap();

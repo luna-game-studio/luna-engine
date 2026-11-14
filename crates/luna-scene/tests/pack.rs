@@ -10,7 +10,7 @@ fn entries() -> Vec<PackEntry> {
         data: data.to_vec(),
     };
     vec![
-        entry(7, "scene", "scenes/main.luna", b"main scene"),
+        entry(7, "scene", "scenes/main.scene.toml", b"main scene"),
         entry(0, "raw", "fonts/LICENSE.txt", b"license"),
         entry(3, "import", "a.png", b"pixels"),
         entry(0, "project", "project.luna", b"[project]\n"),
@@ -25,7 +25,7 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
     let main = pack.get(7).unwrap();
     assert_eq!(
         (main.kind, main.path, main.data),
-        ("scene", "scenes/main.luna", &b"main scene"[..])
+        ("scene", "scenes/main.scene.toml", &b"main scene"[..])
     );
     assert_eq!(pack.get(3).unwrap().data, b"pixels");
     assert!(pack.get(5).is_none());
@@ -41,7 +41,7 @@ fn a_pack_round_trips_and_finds_assets_by_id_and_path() {
             (0, "fonts/LICENSE.txt"),
             (0, "project.luna"),
             (3, "a.png"),
-            (7, "scenes/main.luna")
+            (7, "scenes/main.scene.toml")
         ],
         "sorted by id, then path"
     );
@@ -127,18 +127,18 @@ mod mounts {
     /// The binary scene of an asset whose root sits at `x`.
     fn scene_at(x: f32) -> Vec<u8> {
         let mut app = app();
-        let text = format!("[scene id={ID}]\nTransform.translation = ({x}, 0, 0)\n");
-        let root = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+        let scene = json!({ "scene": { "id": ID, "Transform": { "translation": [x, 0, 0] } } });
+        let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
         let root = Entity::from_bits(root["root"].as_u64().unwrap()).unwrap();
         luna_scene::save(&app.registry, root).unwrap()
     }
 
     fn pack_at(x: f32) -> Vec<u8> {
-        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        let id = luna_data::AssetId::parse(ID).unwrap().bits();
         write_pack(vec![PackEntry {
             id,
             kind: "scene".into(),
-            path: "a.luna".into(),
+            path: "a.scene.toml".into(),
             data: scene_at(x),
         }])
     }
@@ -162,15 +162,18 @@ mod mounts {
         let mut app = app();
         mount(&mut app, pack_at(1.0)).unwrap();
         mount(&mut app, pack_at(2.0)).unwrap();
-        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        let id = luna_data::AssetId::parse(ID).unwrap().bits();
         let path = luna_scene::asset_path(&app.registry, id);
-        assert_eq!(path.as_deref(), Some("a.luna"));
-        let asset = luna_scene::load_path(&mut app.registry, "a.luna").unwrap();
+        assert_eq!(path.as_deref(), Some("a.scene.toml"));
+        let asset = luna_scene::load_path(&mut app.registry, "a.scene.toml").unwrap();
         assert_eq!(
             luna_scene::load_asset(&mut app.registry, id, "").unwrap(),
             asset
         );
-        assert_eq!(luna_scene::find_path(&app.registry, "a.luna"), Some(asset));
+        assert_eq!(
+            luna_scene::find_path(&app.registry, "a.scene.toml"),
+            Some(asset)
+        );
         let t = app.registry.get::<Transform>(asset).unwrap();
         assert_eq!(t.translation, [2.0, 0.0, 0.0], "the later mount wins");
         assert!(
@@ -190,7 +193,7 @@ mod mounts {
             assert_eq!(mount(&mut app, bad), Err(status::INVALID));
         }
         assert_eq!(app.registry.entity_count(), before, "nothing loads");
-        let id = luna_format::AssetId::parse(ID).unwrap().bits();
+        let id = luna_data::AssetId::parse(ID).unwrap().bits();
         assert_eq!(luna_scene::asset_path(&app.registry, id), None);
     }
 }

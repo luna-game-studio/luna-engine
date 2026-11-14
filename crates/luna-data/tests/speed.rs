@@ -23,7 +23,7 @@ fn time(iters: u32, mut f: impl FnMut()) -> f64 {
 
 /// The demo scene with its entities repeated `copies` times under new names.
 fn scene(copies: usize) -> String {
-    let text = include_str!("demo.scene.toml");
+    let text = include_str!("../../../examples/demo/assets/demo.scene.toml");
     let (head, body) = text.split_at(text.find("\n[[entity]]").unwrap());
     let mut t = head.to_string();
     for k in 0..copies {

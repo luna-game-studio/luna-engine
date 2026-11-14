@@ -18,19 +18,10 @@ import {
 import { PhysicsHair } from "luna.physics_hair";
 import { Transform } from "luna.scene";
 
-// A value in the text form of scene files: `{kind = box, half_extents = (1, 1, 1)}`.
-function text(v: unknown): string {
-  if (Array.isArray(v)) return `(${v.join(", ")})`;
-  if (typeof v === "object" && v !== null) {
-    return `{${Object.entries(v).map(([k, x]) => `${k} = ${text(x)}`).join(", ")}}`;
-  }
-  return String(v);
-}
-
-// A shape entity made from the shape's value text by the codec scene files use.
+// A shape entity made from the shape's JSON by the codec entity files use.
 function shape(desc: object): number {
   const e = luna.registry.spawn([]);
-  luna.registry.setBlob(e, blob("luna-scene::value"), utf8(text(desc)));
+  luna.registry.setBlob(e, blob("luna-scene::value"), utf8(JSON.stringify(desc)));
   luna.api(codec).decode({ entity: e, blob: blob("luna-physics-module::shape").id });
   return e;
 }

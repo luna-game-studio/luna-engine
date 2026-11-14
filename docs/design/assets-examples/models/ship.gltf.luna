@@ -11,10 +11,10 @@ GltfImport.max_texture_size = 1024px
 
 // Tuned by hand since it was extracted: the importer's material is replaced by the file's
 // entity, and references to `materials/hull_paint` reach that entity.
-[entity root/materials/hull_paint use=@models/ship_hull_paint.luna#shjzn0f7en]
+[entity root/materials/hull_paint use=@models/ship_hull_paint.material.toml#shjzn0f7en]
 
 // The flag uses the project's red paint instead of the material in the file.
-[entity root/materials/flag use=@materials/red.luna#e4k62kd2pa]
+[entity root/materials/flag use=@materials/red.material.toml#e4k62kd2pa]
 
 // The hull gets a static body around the deck.
 [entity root/scene/hull]
