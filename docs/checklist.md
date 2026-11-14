@@ -378,7 +378,7 @@
 
 - [x] 设计：编译的脚本模块、混合模块、工程模块列表、ADR 0042–0044、切片 T1–T9 — #401
 - [x] T1 宿主一侧：ABI 2.6 与 `HostScope`（一张宿主表同时服务热模块和脚本模块的库），`luna-script-rt` 的数值语义与故障，`luna-tsc::front`（函数键与指纹），`luna.script` 打开并按指纹链接模块库（测试里用手写的库）：编译的系统、检查入口、跳板、捕获、故障位置、并行分块、网页按模块名链接 — #411
-- [ ] T2 编译器核心：`luna-tsc` 定型、生成 IR 并输出第一批子集的 Rust，`build()` 与构建报告，随编译形式发布的模块在解释执行时用 `luna.math`，`check_script_module` 两种形式都跑并比较快照哈希，`counter`、`orbit`、`spin`、`turret` 的系统和辅助函数编译通过；补上 `luna.d.ts` 的缺口；门槛在 i5-14490F 上标定 — #412
+- [x] T2 编译器核心：`luna-tsc` 定型、生成 IR 并输出第一批子集的 Rust，`build()` 与构建报告，随编译形式发布的模块在解释执行时用 `luna.math`，`check_script_module` 两种形式都跑并比较快照哈希，`counter`、`orbit`、`spin`、`turret` 的系统和辅助函数编译通过；补上 `luna.d.ts` 的缺口；门槛在 i5-14490F 上标定 — #412
 - [ ] T3 差分模糊测试与 test262 子集（覆盖 T2 的子集，之后每个扩大子集的切片一起扩展） — #413
 - [ ] T4 记录（每次调用的 arena）、对象展开、数组、`Map`、闭包与模块单元、`try`；示例模块的每个回调和辅助函数都编译；回退在 `script.describe`、`script.list`、构建警告和报告里都有 — #414
 - [ ] T5 混合模块：`layout!`、`luna_module!(…, script = …)`、`src/script.rs`、`"<module>/rust"`，双向调用、模块内重入、一个契约和一个故障范围、两部分一起重载；示例 `examples/mixed/armor` — #415
