@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentOperator, BinaryExpression, BinaryOperator,
-    BindingIdentifier, Expression, Function, ObjectProperty, Program, PropertyKey, Statement,
+    Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind, Program, Statement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -89,7 +89,8 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
 #[derive(Clone, Debug)]
 pub(crate) enum Rewrite {
     /// The callback starting at `start` becomes `__luna_compiled(key, fn, () => [captures])`,
-    /// which registers the library's body for it.
+    /// which registers the library's body for it; a method stays one, and the object around
+    /// it becomes `__luna_methods([[name, key, () => [captures]], …], object)`.
     Tag {
         start: u32,
         key: String,
@@ -110,9 +111,10 @@ pub(crate) enum Rewrite {
 }
 
 /// The runtime's glue a rewritten file imports.
-const GLUE: &str = "import { compiled as __luna_compiled, enter as __luna_enter, script as \
-                    __luna_script, cx as __luna_cx, f64 as __luna_f64, view as __luna_view, \
-                    out as __luna_out, outView as __luna_outv } from \"luna:contract\";";
+const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
+                    __luna_enter, script as __luna_script, cx as __luna_cx, f64 as __luna_f64, \
+                    view as __luna_view, out as __luna_out, outView as __luna_outv } from \
+                    \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -152,6 +154,41 @@ impl Link<'_, '_> {
             Rewrite::Script { .. } => false,
         })
     }
+
+    /// `__luna_compiled(key, 0, captures)` for a tagged callback starting at `start`, its
+    /// argument 1 to be the callback.
+    fn tag(&self, start: u32) -> Option<String> {
+        let Some(Rewrite::Tag { key, captures, .. }) = self.at(start) else {
+            return None;
+        };
+        let key = serde_json::to_string(key).expect("a string");
+        Some(format!("__luna_compiled({key}, 0, {})", thunk(captures)))
+    }
+
+    /// `__luna_methods([[name, key, captures], …], 0)` for an object with tagged methods, its
+    /// argument 1 to be the object.
+    fn methods(&self, o: &ObjectExpression) -> Option<String> {
+        let tagged: Vec<String> = (o.properties.iter())
+            .filter_map(|p| match p {
+                ObjectPropertyKind::ObjectProperty(p) if p.method => Some(p),
+                _ => None,
+            })
+            .filter_map(|p| {
+                let (Expression::FunctionExpression(f), Some(name)) =
+                    (&p.value, p.key.static_name())
+                else {
+                    return None;
+                };
+                let Some(Rewrite::Tag { key, captures, .. }) = self.at(f.span.start) else {
+                    return None;
+                };
+                let name = serde_json::to_string(name.as_str()?).expect("a string");
+                let key = serde_json::to_string(key).expect("a string");
+                Some(format!("[{name}, {key}, {}]", thunk(captures)))
+            })
+            .collect();
+        (!tagged.is_empty()).then(|| format!("__luna_methods([{}], 0)", tagged.join(", ")))
+    }
 }
 
 /// `() => [a, b]`, or `null` for no captures.
@@ -184,16 +221,15 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
-        let start = match it {
-            Expression::FunctionExpression(f) => f.span.start,
-            Expression::ArrowFunctionExpression(f) => f.span.start,
+        let text = match it {
+            Expression::FunctionExpression(f) => self.tag(f.span.start),
+            Expression::ArrowFunctionExpression(f) => self.tag(f.span.start),
+            Expression::ObjectExpression(o) => self.methods(o),
             _ => return,
         };
-        let Some(Rewrite::Tag { key, captures, .. }) = self.at(start) else {
+        let Some(text) = text else {
             return;
         };
-        let key = serde_json::to_string(key).expect("a string");
-        let text = format!("__luna_compiled({key}, 0, {})", thunk(captures));
         let text = self.allocator.alloc_str(&text);
         let parsed = Parser::new(self.allocator, text, SourceType::mjs()).parse_expression();
         let Ok(mut call) = parsed else {
@@ -207,19 +243,14 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
-        walk_mut::walk_object_property(self, it);
-        // A tagged method is a property whose value is the tag; its function keeps its name.
-        let Expression::CallExpression(c) = &mut it.value else {
-            return;
-        };
-        if !it.method {
-            return;
-        }
-        it.method = false;
-        if let (PropertyKey::StaticIdentifier(name), Some(Argument::FunctionExpression(f))) =
-            (&it.key, c.arguments.get_mut(1))
-        {
-            f.id = Some(BindingIdentifier::new(SPAN, name.name, &self.ast));
+        // A method is not tagged in place, which would make it a function expression (no
+        // `super`, a binding of its name in its body): the object around it is.
+        match &mut it.value {
+            Expression::FunctionExpression(f) if it.method => {
+                self.visit_property_key(&mut it.key);
+                self.visit_function(f, ScopeFlags::Function);
+            }
+            _ => walk_mut::walk_object_property(self, it),
         }
     }
 

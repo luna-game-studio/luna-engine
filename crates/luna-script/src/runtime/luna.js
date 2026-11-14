@@ -701,6 +701,13 @@ function compiled(key, fn, caps) {
   return fn;
 }
 
+/** Tags the methods of `obj` the library compiled, `[name, key, caps]` each, as `compiled`
+ *  tags a function; returns `obj`. */
+function methods(list, obj) {
+  for (const [name, key, caps] of list) compiled(key, obj[name], caps);
+  return obj;
+}
+
 /** Names the compiled body of `fn` in a registration's JSON, with the values it captures. */
 function tagged(json, fn) {
   const tag = typeof fn === "function" ? tags.get(fn) : undefined;
@@ -849,7 +856,7 @@ const registry = Object.freeze({ get });
 const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
-  compiled, enter, script, cx, f64: argsF64, view: argsView, out: outF64, outView,
+  compiled, methods, enter, script, cx, f64: argsF64, view: argsView, out: outF64, outView,
 });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));

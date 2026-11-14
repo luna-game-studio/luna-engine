@@ -90,7 +90,7 @@ const DESCRIPTION: &str = r#"{
      "params": ["num", "num"], "result": "num"},
     {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
      "params": ["num"], "result": "void"},
-    {"key": "counter.ts#load/system[example.counter_js.edges].run", "fingerprint": "e2eef329983f9c2e",
+    {"key": "counter.ts#load/system[example.counter_js.edges].run", "fingerprint": "207779c9733eb958",
      "kind": "system", "id": 2147483659, "captures": [["zero", "num"], ["inf", "num"], ["nan", "num"]]},
     {"key": "counter.ts#load/capability[counter_js.times]/times", "fingerprint": "72dc741f95c7cf97",
      "kind": "helper", "id": 2147483660, "captures": [["k", "num"]],

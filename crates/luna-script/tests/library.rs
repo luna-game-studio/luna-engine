@@ -426,6 +426,14 @@ fn captures_are_encoded_once_when_the_system_is_registered() {
 }
 
 #[test]
+fn a_compiled_method_stays_a_method() {
+    // `edges`'s `run` reads `super`, which only a method has.
+    let (manifest, lib) = install("method");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    assert_eq!(function(&mut app, EDGES)["form"], "compiled");
+}
+
+#[test]
 fn captured_negative_zero_infinity_and_nan_keep_their_bits() {
     let (manifest, lib) = install("edges");
     let mut both = Vec::new();

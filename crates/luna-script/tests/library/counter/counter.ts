@@ -75,14 +75,15 @@ export function load(): void {
     },
   });
 
-  // Numbers JSON has no text for, captured.
+  // Numbers JSON has no text for, captured. `run` is a method, so it has `super`: the object's
+  // prototype.
   const zero = -0, inf = -Infinity, nan = NaN;
   system({
     name: "example.counter_js.edges",
     query: { write: [Edges] },
     run(chunk: Chunk) {
-      const d = chunk.write(Edges);
-      for (let i = 0; i < chunk.len; i++) {
+      const d = chunk.write(Edges), rows = super.hasOwnProperty ? chunk.len : 0;
+      for (let i = 0; i < rows; i++) {
         d.setZero(i, zero);
         d.setInf(i, inf);
         d.setNan(i, nan);
