@@ -12,3 +12,7 @@ A scene is entities with components, blobs and hierarchy, authored as JSON (name
 
 - Edits to a prefab do not propagate to existing instances; variants are flattened at load.
 - Entity ids are not stable across sessions; GUIDs are.
+
+## Status
+
+Amended by ADR 0041 (2026-11-14): an imported asset holds its imported form in blobs while it is resident. One that nothing uses becomes a stub after an idle time or under a RAM budget: its entities stay, its payload blobs go, and a reload writes them back into the same entities.

@@ -642,7 +642,7 @@ After every import, and when the import comes from the cache, `luna.assets` appl
 
 Natively, platform reads finish at once (`AssetRequest::poll`), so loading runs where it is called: in a capability, an exclusive API entry, or an exclusive system. `luna.assets.v1` `load { id }`:
 
-1. returns the asset entity if one with that `AssetId` exists;
+1. returns the asset entity if one with that `AssetId` exists, reloading its payload first when it is unloaded ([`residency.md`](residency.md) §5);
 2. otherwise reads the file (an entity file: parse, check, load as §4.1 describes; an import: description, settings, key, cache or importer, parts);
 3. resolves the file's references recursively.
 
@@ -757,7 +757,7 @@ strings    the string table
 trailer    u64 index offset
 ```
 
-The index sits at the end, so cooking streams entries out first. Entries are stored uncompressed in format 1: the web server compresses transfers, and native packs are memory-read once. Compression is a flag a later format can use.
+The index sits at the end, so cooking streams entries out first. Entries are stored uncompressed in format 1: the web server compresses transfers, and native packs are memory-mapped, so the OS page cache holds what reloads read ([`residency.md`](residency.md) §5.1). Compression is a flag a later format can use.
 
 ### 9.3 At runtime
 
@@ -788,7 +788,7 @@ Cooking runs every importer with the package's tags, so `[when web]` settings ta
 | `luna-scene::Name { name: u32 #[symbol] }` | component | `luna.scene` |
 | `luna-scene::PrefabInstance { prefab }` | component (kept) | `luna.scene` |
 | `luna-scene::Asset { kind, importer, version, key: [u32; 4], state }` | component (changed) | `luna.assets` |
-| `luna-scene::AssetSettings { watch_ms: u32 #[unit(ms)] }` | singleton component | `luna.assets` |
+| `luna-scene::AssetSettings { watch_ms: u32 #[unit(ms)] }` | singleton component; residency adds `ram_budget_mb`, `idle_ms`, `sweep_ms`, `reload_mb` ([`residency.md`](residency.md) §4) | `luna.assets` |
 | `luna-scene::asset_refs` | blob (replaces `guid_refs`) | `luna.scene` |
 | `luna-scene::value` | blob: one value in the text form, exchanged with codecs (replaces `luna-scene::json`) | `luna.scene` |
 | `luna-scene::deps` | blob: an importer's scan output | `luna.assets` |
@@ -852,6 +852,7 @@ From INV §4. The prototype parses the demo scene (15.4 KB of text, 48 KB as JSO
 - No signal connections, metadata, templates or constants; no post-import scripts (INV §3).
 - No references inside blobs; no typed entity references.
 - No streaming or partial loading of packs; no compression or encryption.
+- No unloading: [`residency.md`](residency.md) turns imports nothing uses into stubs and reads them back.
 - No text loading or hot reload in the browser (§7.9).
 - No localization remaps.
 

@@ -33,6 +33,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
 | Assets: the `.luna` text format, asset ids, import pipeline, packaging | [design/assets.md](design/assets.md) | `luna-format`, `luna-scene` |
 | Resources: references, the VRAM cache every consumer shares, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer`, `luna-ui` |
+| Asset residency: stubs, the mark, the warm tier, reloading from the pack or the import cache | [design/residency.md](design/residency.md) | `luna-scene`, `luna-ecs`, consumers |
 
 ## Decisions (ADRs)
 
@@ -73,6 +74,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0037](adr/0037-the-suns-casters-are-culled-from-the-suns-own-view.md) The sun's casters are culled from the sun's own view (supersedes 0030's casters).
 - [0038](adr/0038-local-lights-cast-into-tiles-of-one-shadow-atlas.md) Local lights cast into tiles of one shadow atlas (supersedes 0033's entry point per map and 0036's one shadowing spot).
 - [0039](adr/0039-a-point-light-casts-into-six-tiles-drawn-past-their-edges.md) A point light casts into six tiles drawn past their edges.
+- [0041](adr/0041-unused-imports-become-stubs-after-an-idle-time-under-a-ram-budget.md) Unused imports become stubs after an idle time, under a RAM budget; in use is reachability (amends 0021 and 0027).
 
 ## Research notes
 

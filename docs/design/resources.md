@@ -163,7 +163,7 @@ The VRAM cache is a `ModuleCache` slot keyed by the Registry, like the renderer'
 
 ## 7. What this does not do
 
-- **Asset bytes stay in the Registry.** A resource is the derived runtime form. Moving authored bytes out is a later map with its own ADR, because it changes scenes, packs, change logs and every importer.
+- **Asset bytes are not moved out of the Registry.** A resource is the derived runtime form. An asset's bytes are the Registry's while it is resident; an import nothing uses lets them go after an idle time or under a RAM budget and reads them again from the pack or the import cache ([`residency.md`](residency.md), ADR 0041). Moving authored bytes into a store behind handles would change scenes, packs, change logs and every importer, and is not planned.
 - **No mip-level streaming.** A texture is resident whole or not at all. Mip streaming is Unreal's answer to a much larger pool; luna's textures fit this granularity.
 - **No priority beyond LRU.** Distance and screen coverage could order eviction later; idle time and the last frame that drew a texture are enough for the first consumer.
 - **Drawn means in a view's frustum, not on its pixels.** Instances hidden by occlusion keep their textures resident (§4, "What drawn means"); the exact answer needs feedback from the GPU cull.

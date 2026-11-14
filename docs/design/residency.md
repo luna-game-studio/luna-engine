@@ -1,0 +1,231 @@
+# Asset residency: unloading, the warm tier and reloading
+
+Resolves the design ticket #394 of map #389 (requirement R15.1, the RAM half). Evidence: [asset residency research](../research/asset-residency.md) (#393). Builds on ADR 0012 (the entity is the one handle), ADR 0021 (assets are entities), ADR 0025 (imports are regenerable caches), ADR 0027 and [`resources.md`](resources.md) (the VRAM cache), [`assets.md`](assets.md) §5, §7 and §9 (references, the import pipeline, packs) and paradigm §3.4 (module settings are Registry data). Decision record: ADR 0041.
+
+Today an asset, once loaded, stays in the Registry for the session, and a packaged build holds it twice (the pack and the Registry). This document says when a loaded asset may let its bytes go, what is left of it, what brings it back and what that costs.
+
+## 0. The design in ten points
+
+1. **An unloaded asset is a stub.** Its entities stay: `AssetId`, `Asset`, `Name`, its rows and the blobs code wrote on it. The blobs its import put there (the payload) are dropped and `Asset.state` is `UNLOADED`. Every entity field, script id and VRAM entry that named it still names the same entity, and a reload writes the payload back into those entities with `load_into`, as a reimport does (§2).
+2. **Only imports are unloaded.** Meshes, textures, fonts, video and glTF trees hold their bytes in payload blobs. Entity files (scenes, prefabs, materials, input maps, themes) hold rows, which a stub would keep anyway, and some act by being present (an input map is read by the platform module whether or not anything names it). They stay loaded, and they pass use on to the imports they name (§3).
+3. **In use is reachability.** On the sweep interval a mark starts from every live entity outside an asset tree, follows entity fields (`ScalarKind::Entity`, as `asset_ref::remap` reads them) and the blobs their owners declare as entity lists into asset trees, and from a reached asset through its own fields to the assets it names. Whatever is reached is in use. A hold is an entity like any other: `luna-scene::Preload { asset }`; despawning it lets go. There is no count and no hold API (§3).
+4. **The warm tier is a delay.** An import that leaves use stays resident (warm) for `idle_ms`, then becomes a stub. While resident imports exceed `ram_budget_mb`, the warm one unused longest goes first. An import in use is never unloaded; the budget is then exceeded and `asset.stats` says so. One that comes back while warm costs nothing (§4).
+5. **Residency is Registry data.** `luna-scene::AssetResidency { bytes, last_used_ms, in_use }` on each import's root and `Asset.state`; the policy is `AssetSettings` on the `luna.assets` singleton. A plain system over those rows runs it, not a `ResourceCache` (§4.3).
+6. **Below the warm tier, a reload reads the pack or the import cache.** A packaged native build memory-maps its pack, the browser keeps the fetched pack, and a reload copies an entry once into the Registry. In development a reload reads `.luna-cache` and skips reading and hashing a source whose files did not change. No RAM copy of unloaded payloads is kept (§5).
+7. **Loads are synchronous; a field write is caught up within a byte bound.** `load`, `load_path`, `scene.load`, `instantiate` and every load that spawns a tree reload the stubs they reach before they return. A stub the mark finds in use because code pointed a field at it is reloaded by the residency system, at most `reload_mb` a frame, with the consumers' placeholders until then (§5.2).
+8. **Consumers treat an unload as a payload blob removed** and a reload as one written. The renderer, the UI, video and physics are checked against that; the UI's and the physics module's gaps are fixed, and the UI's copy of a texture's texels is removed (§6).
+9. **Snapshots carry what is resident.** A stub restores as a stub, a resident asset with its payload. Change logs see unloads and reloads as blob removals and writes. Hot reload of a stub does nothing until it reloads, and the reload reads the changed file (§7).
+10. **Agents and scripts see it all as data.** `asset.stats` reports resident bytes per payload blob, warm and unloaded counts, unloads, reloads and warm hits; `asset.list` reports each asset's state; policy changes are ordinary writes (§8).
+
+## 1. Concepts
+
+| Concept | Meaning | Where |
+|---|---|---|
+| Asset | An entity tree loaded from a file or an import, shared by id (ADR 0021) | `AssetId`, `Asset` |
+| Payload | The blobs an import's output put on the asset's tree: texels, a mesh, a font file, an Ogg file, a physics shape | `luna-scene::payload` lists their names |
+| Resident | The payload is in the Registry | `Asset.state = READY` |
+| In use | Reached by the last mark | `AssetResidency.in_use` |
+| Warm asset | Resident and not in use: kept for `idle_ms` or until the budget needs its bytes | derived: `READY` and not `in_use` |
+| Stub | An asset whose payload was dropped; its entities stay | `Asset.state = UNLOADED` |
+| Hold | A live entity whose entity field names an asset; `Preload` is the one made for that alone | `luna-scene::Preload` |
+| Mark | The pass that finds the assets in use | system `luna.assets.residency` |
+| Sweep | The mark, then reloads of stubs in use, then unloads | same system |
+
+## 2. States
+
+| State | Entities | Payload | `Asset.state` | `asset.list` |
+|---|---|---|---|---|
+| Not loaded | none | in the pack or the project's files | — | `not_loaded` |
+| In use | live | in the Registry | `READY` | `ready` |
+| Warm | live | in the Registry | `READY` | `warm` |
+| Unloaded | live (stub) | in the pack or `.luna-cache` | `UNLOADED` | `unloaded` |
+| Failed | live | whatever the importer wrote | `FAILED` | `failed` |
+
+`asset.list` said `unloaded` for an id with no entity; that is `not_loaded` now (no compatibility kept). A failed import is never unloaded: there is nothing to read back.
+
+**What a stub keeps.** Every entity of the tree with all its components, and every blob that is not payload. **Payload** is exactly what the import's output (the binary scene `load_into` copies in) put on the tree, by blob name: luna.assets writes the names into blob `luna-scene::payload` on the root at every load and reload, and an unload removes those blobs from every entity of the tree. So data code wrote on an asset after it loaded survives an unload and a reload: a font's `fallbacks` and `scripts`, a texture's `UiTexture`. `load_into` already keeps components and blobs the new tree lacks (A7's shortcut), which is what makes that hold.
+
+**Bytes.** `AssetResidency.bytes` is the payload's size, set at every load; it stays on a stub, so a reload can be planned against `reload_mb` before it reads anything.
+
+**What leaves with the payload.** Everything a consumer derived from it: GPU pool ranges and textures, the `FontDb` face, the parsed video stream, the physics module's cached shape (§6).
+
+## 3. In use: the mark
+
+### 3.1 Roots and what the mark follows
+
+- **Roots** are every live entity that is not in an asset tree, Prefab- and Disabled-tagged ones included: scene entities, instances, UI nodes, singletons (whose settings name assets, `UiSettings.default_font`), the UI's and renderer's published entities (`UiDrawTarget`), `Preload` entities. An instance's copy is a root: `instantiate` drops `AssetId` from it.
+- **An asset tree** is an entity with `AssetId` and its descendants. Entity files are trees too: they are never unloaded, but use flows through them.
+- **Edges** are the entity fields of every component except `luna-ecs::Hierarchy` (the tree's own links), each array element a slot, and the records of **declared entity blobs** (§3.3). A slot is followed when it names an entity of an asset tree; it then marks that tree's asset.
+- **Asset to asset.** Slots on entities of an asset tree are kept as edges from that asset, and only a reached asset's edges are followed: a material file names its textures, a prefab its meshes and materials, a glTF's material parts its texture parts or another image asset. `PrefabInstance.prefab` is a field like any other, so an instance holds its prefab and everything the prefab names, including what the instance overrode. That errs on the side of keeping.
+
+### 3.2 Why reachability
+
+The fields are POD and have no hook on write (ADR 0012), so counting them would mean reading every changed row's old and new values; Unity's `UnloadUnusedAssets` and Unreal's collector answer the same question by a walk. The research's alternative, a scene's list of assets held while it is loaded (`cook`'s closure), needs a scene list the Registry does not have and still misses every field a script writes at run time. A walk on an interval sees every field, whoever wrote it, and needs no API.
+
+### 3.3 What a field does not say, and how it is said
+
+Entity fields are not the only references. The mark sees these as well:
+
+- **Entity lists in blobs.** A module declares a blob of fixed-size records with an entity at a fixed offset: `luna_scene::entity_blob(registry, name, stride, offset)`, a contract function that works in any load order (the declarations live in a `ModuleCache` keyed by the Registry). The UI declares `luna-ui::fallbacks` (8, 0), `luna-ui::font_pages` (8, 0), `luna-ui::frames` (8, 0), `luna-ui::theme_items` and `luna-ui::theme_overrides` (28, 12). In a theme record the value is an entity only for fonts, icons and style boxes; a colour or a number read as entity bits names no live asset (the generation check fails) or, at worst, keeps one resident.
+- **Blobs that mean "used everywhere".** `luna_scene::holding_blob(registry, name)`: an asset whose tree holds the blob is in use. The UI declares `luna-ui::scripts`: a script-fallback font is used by any text of that script, and nothing names it.
+- **Rich text paths.** A label names images and fonts by path inside its text. The label writes the assets its last parse found into its own blob `luna-ui::rich_assets` (8-byte entity bits), declared as an entity blob, so they are held while the label shows them.
+- **A script's variable or a module's Rust state** is not seen. An id kept that way may become a stub after the idle time; reading its payload then finds none, pointing a field at it brings it back at the next sweep, and `load` brings it back at once. A script that needs an asset kept spawns `Preload`.
+- **Blobs of variable-size records** (a text edit's gutter icons, `luna-ui::line_gutters`) cannot be declared with a stride and are not followed; the owner holds such an icon with an entity field. Recorded in §11.
+
+### 3.4 Cost
+
+One pass over the rows of every table holding a component with entity fields, plus the asset trees: per row one lookup of whether it is in an asset tree, per non-empty slot one lookup of the asset it names; then the asset edges, and every entity holding a declared blob.
+
+Measured with a throwaway test (not kept) of exactly that walk over `luna-ecs` queries, release, Intel Core i5-14490F: 1,000 assets (500 meshes, 300 textures, 200 materials naming two textures each, 50 asset trees of 10 Prefab-tagged parts), `MeshInstance` rows with two entity fields, single-field `UiImage` rows, and rows without entity fields (not read):
+
+| Rows read (slots) | Live entities | Median |
+|---|---|---|
+| 12,700 (about 25,000) | 23,550 | 0.31 ms |
+| 120,700 (about 240,000) | 221,550 | 1.8 ms |
+| 1,020,700 (about 2,040,000) | 1,021,550 | 15.7 ms |
+
+About 15 ns a row on one thread. Residency is on by default and luna's scenes reach a million rows, where one thread would spend a whole frame once a second, so the mark walks chunks in parallel from the start (`par_for_each_chunk_raw`: rows are independent; each worker sets bits in its own set of reached assets, and the sets are merged before the asset edges are followed). §10 gates it at 100,000 and at 1,000,000 rows. Marking a share of the tables per frame waits for a scene the parallel walk does not fit. ADR 0027 rejected walking the Registry every frame; this walk runs on the interval, and `sweep_ms = 0` turns it and all unloading off.
+
+## 4. Unloading: idle time and the budget
+
+### 4.1 Data
+
+| Item | Kind | Owner |
+|---|---|---|
+| `luna-scene::Asset.state` | gains `UNLOADED = 3` | `luna.assets` |
+| `luna-scene::AssetResidency { bytes: u64, last_used_ms: u64, in_use: bool }` | component on each import's root | `luna.assets` |
+| `luna-scene::payload` | blob on each import's root: the payload's blob names, one a line | `luna.assets` |
+| `luna-scene::Preload { asset: Option<Entity> }` | component: a hold | `luna.assets` |
+| `luna-scene::AssetSettings` | gains `ram_budget_mb`, `idle_ms #[unit(ms)]`, `sweep_ms #[unit(ms)]`, `reload_mb` | `luna.assets` singleton |
+
+Defaults, placeholders until the R4 measurement: `ram_budget_mb` 1024 natively and 256 in the browser (0 for no budget), `idle_ms` 10,000 (Flax's 10 s and the VRAM cache's idle time; 0 for no idle unloading), `sweep_ms` 1000 (0 turns residency off), `reload_mb` 16 (the renderer's `RELOAD_BYTES`). A project sets them in `[singleton luna.assets]`, with `[when web]` for the browser.
+
+Time is `luna_resource::now_ms(registry)`, the one clock of the Registry's caches, so tests move it with `advance_clock` and the VRAM cache and the assets age alike. `luna-scene` depends on `luna-resource` with `contract` only.
+
+### 4.2 The sweep
+
+The exclusive system `luna.assets.residency` (`Last`, after `luna.assets.watch`) runs a sweep when `sweep_ms` has passed since the last one, and at once when a load pushed resident bytes over the budget. Otherwise it reads the settings and the clock and returns, the cost of a settled frame. A sweep:
+
+1. **Marks** (§3).
+2. **Stamps.** Each import reached gets `in_use = true` and `last_used_ms = now`; one that was warm counts a warm hit. Each import not reached gets `in_use = false` and keeps its stamp, so its idle time runs from the last sweep that found it in use. A load stamps the asset too, so one loaded and not named yet is warm for `idle_ms` from its load.
+3. **Reloads** the stubs found in use (§5.2).
+4. **Unloads by idle time:** every warm import with `now − last_used_ms ≥ idle_ms`.
+5. **Unloads by budget:** while the resident imports' bytes exceed the budget, the warm one with the smallest `last_used_ms`, ties to the lower entity. When only imports in use are left, `over_budget` is set until a sweep finds the bytes under budget again.
+
+Unloading is: remove the payload blobs from every entity of the tree (each removal logged), set `Asset.state = UNLOADED`. Marking and unloading run in one system, so nothing is unloaded on a stale mark.
+
+### 4.3 Registry rows, not a `ResourceCache`
+
+`luna_resource::ResourceCache` has the same policy (LRU, idle time, a byte budget) and was the research's suggestion. It is not used here:
+
+- **State.** The cache keeps its entries in Rust, outside snapshots. Whether an asset is a stub is visible in the Registry (its blobs are there or not), so the residency state has to be Registry data, or a restored snapshot and the cache disagree.
+- **Use.** The cache's "in use" is pins that a consumer acquires and releases. Here use is a set the mark recomputes on every sweep; feeding it to the cache would acquire and release every asset on every sweep.
+- **Size.** Imports number in hundreds to thousands; sorting the warm ones by stamp in a sweep is cheap. The policy is fifty lines over rows, and agents read and write it with `luna.registry` like any data.
+
+The VRAM cache keeps its role: it bounds what consumers derived on the GPU. An unload frees those derived forms through the change logs, so the two budgets compose: RAM bounds the payloads, VRAM the GPU copies of the payloads in use.
+
+## 5. Reloading
+
+### 5.1 What a reload reads
+
+| Build | Reads | Measured for a 2048 × 2048 texture / 196,608-triangle mesh (research §9) |
+|---|---|---|
+| Packaged native | the memory-mapped pack, entry copied once into the Registry | 6.2 ms / 0.7–1.1 ms with two copies (resident pack); R3 measures the mapped, one-copy path |
+| Browser | the fetched pack in memory, copied once | as above |
+| Development | `.luna-cache/imports/<id>.scene`, without reading or hashing the source when its files did not change | 30–34 ms / 8.5–9.9 ms including the source's read and hash |
+| Development, files changed | the importer, as a reimport | 92 ms / 12 ms |
+
+- **The pack is mapped.** `Project::open` of a `.lpk` maps it with `memmap2` (in `Cargo.lock` already) instead of `fs::read` and `Arc::from`, which held it whole and copied it once more. `Pack` keeps its bytes behind one shared handle (an `Arc` of a map or of fetched bytes), so the OS page cache is the warm tier below the Registry and is bounded by the OS. The pack must not be rewritten while the game runs. The browser keeps the fetched bytes: there is no page cache to fall back on.
+- **One copy.** A load from a pack today copies the entry (`Database::mounted`, `e.data.to_vec()`), spawns it (a copy) and, through `load_into`, copies every row and blob again onto the target. A reload reads the entry where it is (a clone of the pack's handle, outside the database's lock), spawns the scene once, and `load_into` **moves** each blob onto the target with a new `Registry::take_blob` instead of `to_vec` and `set_blob`. Each payload byte is then copied once, from the pack into the Registry.
+- **Development without rehashing.** The database keeps, per loaded import, its files with their size and time and the plain cache key it was loaded under (`Watched`). A reload whose files all have the size and time they had reads the cache entry under that key and applies the part sections; it reads and hashes no source and resolves no settings. A file that changed sends the reload through the full import, which finds the new key. After a snapshot restored into a new session the database has no such record, and the first reload takes the full path.
+- **No RAM copy of unloaded payloads.** The pack, mapped or fetched, already is one, at 6 ms for 16 MiB against 0.5 ms for a copy that would hold the bytes a third time. A RAM tier comes back with a measured case: a compressed pack (format 1 reserves the flag) or a decode at load.
+
+### 5.2 When a reload happens
+
+- **Loads reload synchronously, as loads are today.** `load_asset` and `load_path`, and so `luna.assets.v1` `load` and `load_path`, reload a stub they find before returning it. Every load that spawns a tree (`scene.load`, an entity file, `instantiate`, `load_into`) walks the new tree's slots and declared blobs once, after its references resolve, and reloads the stubs they name. So a scene or prefab is whole when its call returns, and simulation never sees a stub through a tree it spawned: a physics shape named by a spawned body is loaded in the same call on every run.
+- **A field written later is caught up.** A stub that the mark finds in use because code pointed a field at it without a load is reloaded by the residency system in that sweep and the frames after it, at most `reload_mb` MiB of `AssetResidency.bytes` a frame: the first one always goes, so one larger than the bound still returns; the others wait, lowest entity first, and `reloads_deferred` counts them. Until its payload is back, each consumer shows what it shows for a missing blob (§6): a mesh not drawn, a surface with its material's factors, a transparent UI image, the built-in font face. When this happens is wall-clock time, so simulation must load what it uses (it does, through spawned trees and `load`).
+- **`find` never loads.** `luna.assets.v1` `find` and `find_path` (chunk threads) return the stub; `Asset.state` says what it is.
+- **Not on a worker thread.** A load that streams in the background needs a load that writes the Registry only when it lands; that is later work (§11).
+
+### 5.3 Unload and reload in the change logs
+
+An unload is a `Removed` entry per payload blob and a `Written` `Asset`; a reload is `Inserted` blobs, written rows and a `Written` `Asset`, as a reimport. Consumers that follow those logs need nothing else, and a log that dropped entries makes them resync, as always.
+
+## 6. Consumers
+
+| Consumer | On unload | On reload | Work |
+|---|---|---|---|
+| Renderer meshes (`sync_meshes`) | frees the mesh's pool ranges, looks at every instance again (its shortcut) | uploads the mesh; waiting instances draw | none; tests |
+| Renderer textures (`sync_textures`) | frees the GPU texture and its index; materials draw their factors | uploaded by the first frame that draws it | none; tests |
+| UI images (rich text) | — | — | `mirror` stops copying texels: the asset's `UiTexture` has no `luna-ui::pixels`, so the UI draws the `Texture`'s (`resources.md` §5), which removes the second copy and the A7 shortcut it needed; an image whose texture has no texels draws the UI's transparent placeholder (a test pins it) |
+| Rich text lookups | — | the label parses again (it follows `Asset`) | a stub is found, not reported missing; the label holds what it found (§3.3) |
+| Fonts (`sync_fonts`) | the font falls back to the built-in face; the `FontDb` face stays (it cannot unload) | the face loads again | `FontDb::unload(id)` drops a face's data and keeps its id, called when a font's data goes or changes |
+| Video (`luna-video`) | `parse` drops the stream's parsed `Media` | parses again | test that a player started on a stub plays once it reloads |
+| Physics shapes | the cached shape goes (`edited_shapes`) | bodies made from it reshape | a body naming a shape without its blob gets no body and nothing makes it later (`edited_shapes` follows only shapes bodies were made from): such bodies wait and are made when the blob arrives |
+| VRAM cache | entries of a freed texture leave with it | — | none |
+
+**One copy of each asset's bytes.** The UI's texel copy goes (above). The others:
+
+- **The `FontDb`.** For WOFF and WOFF2 (the demo's Inter is WOFF2) the `FontDb` holds the decompressed font, a derived form like a GPU texture, not a second copy of the blob; it now lives only while the asset is resident. For TTF and OTF it holds the same bytes as the blob, because a Registry blob is a `Box<[u8]>` and the `FontDb` keeps an `Arc`. Sharing them needs blobs that can be shared (`Arc<[u8]>` storage in `luna-ecs`, or a way to lend one), which every `set_blob` caller would feel. Not cheap; a later ticket (§11).
+- **Video.** A parsed stream keeps every demuxed packet (`VideoTrack.packets: Vec<Vec<u8>>`), about the file's size again, while the asset is resident. Keeping packet ranges into the blob instead is a change to the demuxer, since a packet may span Ogg pages. A later ticket (§11).
+- **The pack.** Natively, mapped pages are the page cache's, not the process's. In the browser the fetched pack is a copy of every asset by design: it is the tier reloads read.
+
+## 7. References, logs, snapshots, hot reload, determinism
+
+- **References.** A stub is a live entity, so no field, id or key goes stale. `save` writes references to a stub as to any asset (its `AssetId` is there), so a scene saved while its assets are stubs is the same file.
+- **Snapshots** carry what is resident (decision of this design; moving payloads out of snapshots is §11): `Asset.state`, `AssetResidency` and the payload blobs are Registry data, so a restore gives back stubs as stubs and resident assets with their payloads, and every consumer resyncs from the dropped logs. `last_used_ms` comes from the clock of the session that saved it; restored into another process it reads as just used or long idle, and the next sweep corrects `in_use`. The text writer leaves `AssetResidency` and `luna-scene::payload` out, as it does `Asset`, and `unmark_copy` drops `AssetResidency` from copies.
+- **Hot reload.** The watch system skips stubs: it does not import a changed source of an unloaded asset, so a change makes nothing resident. The next reload compares the files' size and time with those it loaded under, finds the change and imports through the full path. A resident asset, warm or in use, is reimported as today.
+- **Despawning an asset by hand** is unchanged: the database forgets it and the next load makes a new entity.
+- **Determinism.** Unloading and the reloads a field write causes run on the wall clock. Simulation reads only payloads of assets in use, which are never unloaded, and the trees it spawns reload their stubs in the same call, so it does not depend on residency. A script that reads a payload through an id it kept in a variable is the exception; such a script uses `Preload` or `load`. A snapshot's hash does cover residency (payload blobs, `Asset.state`, `AssetResidency`), so runs that compare hashes with each other turn residency off with `sweep_ms = 0`.
+
+## 8. API and capabilities
+
+- **Policy** is `AssetSettings` on the `luna.assets` singleton, written like every module setting: `luna.registry.set` in `script.eval`, a `[singleton luna.assets]` section of the project, any Registry write. A changed policy is obeyed by the next sweep.
+- **Holds** are `Preload` entities: `luna.registry.spawn({ "luna-scene::Preload": { asset } })` after `load`, despawned to let go.
+- **`luna.assets.v1`** keeps its entries; `load` and `load_path` reload a stub (§5.2). No new table: residency has no verbs beyond loading, holding and settings.
+- **Contract functions** for module authors: `luna_scene::entity_blob` and `luna_scene::holding_blob` (§3.3).
+- **Capability `asset.stats`** (read-only), beside `resource.stats`: the policy; `resident_bytes` and `resident` (imports), `in_use`, `warm` and `warm_bytes`, `unloaded` (stubs), `over_budget`; `by_blob`, resident bytes per payload blob name (`luna-renderer::pixels`, `luna-renderer::mesh`, `luna-ui::font_data`, `luna-video::ogg`, …), which is what each kind of asset holds; counters since the module loaded: `unloads`, `unloads_idle`, `unloads_budget`, `reloads`, `reload_bytes`, `reloads_deferred`, `warm_hits`; and the last mark's `mark_ms` and `mark_rows`. Counters are in the database, not the Registry: they are statistics, not state.
+- **`asset.list`** gives each asset `state` (`ready`, `warm`, `unloaded`, `failed`, `not_loaded`) and, for an import with an entity, `bytes`.
+- **C** gets nothing new: capabilities are invoked as today and `AssetSettings` is a component.
+- **Docs** in `crates/luna-scene/docs/assets.luna`: the operation of bounding loaded assets, `AssetSettings`'s fields, `Preload`, `AssetResidency`, `asset.stats`.
+
+## 9. Native and browser
+
+| | Native, packaged | Native, development | Browser |
+|---|---|---|---|
+| Below the warm tier | the mapped pack (OS page cache) | `.luna-cache` | the fetched pack |
+| Unload frees | payload to the allocator, which returns large blocks to the OS | the same | payload to the allocator; wasm memory never shrinks, so the budget bounds how high it grows |
+| Default budget | 1024 MiB | 1024 MiB | 256 MiB |
+| Hot reload | none | the watch system, skipping stubs | none |
+
+## 10. Measurements and gates
+
+- **The mark** (§3.4): 1.8 ms for 120,700 rows and 15.7 ms for 1,020,700 rows on one thread of the i5-14490F. Gates for the parallel walk, release, Intel Core i5-14490F (16 threads): at most 4 ms for 100,000 two-field rows and 20,000 one-field rows over 1,000 assets, and at most 6 ms for 1,000,000 two-field rows and 20,000 one-field rows; R4 lowers each to twice its measured median.
+- **The scene switch** (R4). Scenes A and B share a 2048 × 2048 texture and the 196,608-triangle mesh and each has an asset of its own; a packaged project on the mapped pack, null renderer:
+  - A, despawn A, B within `idle_ms`, despawn B, A within `idle_ms`: the shared assets are warm hits and nothing is read from the pack (`reloads` 0, `reload_bytes` 0 on the way back). This is a count, so it holds on every machine.
+  - The same with the clock moved past `idle_ms` between the scenes: the return to A reloads every asset from the pack. Gate, release, Intel Core i5-14490F: the reload of the texture and the mesh within one `scene.load` at most 12 ms. The research measured 6.2 + 1.1 ms with two copies from a resident pack; R4 sets the gate at twice its own median and writes both numbers here.
+  - `asset.stats` before and after, recorded here: resident bytes per payload blob, warm hits, reloads.
+- **The settled frame** of `luna.assets.residency` between sweeps: one settings read and one clock read, recorded by R4.
+
+## 11. What this design does not do
+
+- **Asset payloads stay in snapshots.** A save carries whatever is resident (6.3 MB of the demo's 15.8 MB snapshot is asset blobs). Writing stubs into saves and reloading by id after a restore is a later step.
+- **No unloading of entity files.** Scenes, prefabs and data assets stay loaded; a large blob inside one (an inline physics mesh) is not managed.
+- **No loading on a worker thread.** Reloads run in the frame, bounded by `reload_mb`; loads are synchronous.
+- **No RAM tier for unloaded payloads** until a compressed pack or a decode at load gives one a measured hit rate.
+- **No partial residency.** An asset is resident whole: a glTF tree with all its parts, a texture with all its texels.
+- **Blobs of variable-size records** are not followed by the mark (`luna-ui::line_gutters`); their owners hold what they name with a field.
+- **Shared font bytes** (TTF and OTF held by the blob and the `FontDb`) and **video packets as ranges** (the parsed stream's copy) are later tickets.
+- **The mark walks every row** on its interval, in parallel; marking a share of the tables per frame waits for a scene that needs it.
+- **No priority beyond least recent use**, as for the VRAM cache.
+
+## 12. Slices
+
+Drafts in [`residency-slices/`](residency-slices/).
+
+| Slice | Contents | Depends on |
+|---|---|---|
+| R1 | States, payload record, `AssetResidency`, `AssetSettings` fields, `Preload`, the mark over entity fields, the sweep (idle and budget), synchronous reloads of stubs by loads and spawned trees, stubs found in use reloaded at the sweep, the watch skipping stubs, `asset.stats`, `asset.list` | — |
+| R2 | Declared entity and holding blobs; the UI's declarations, rich text holds and stubs, the texel copy removed, `FontDb::unload`; physics bodies waiting for a shape; renderer and video tests | R1 |
+| R3 | The mapped pack, one copy per reload (`Registry::take_blob`, `load_into` moving blobs, entries read in place), development reloads without rehashing | R1 |
+| R4 | Reloads bounded by `reload_mb`, the scene-switch measurement and gates, docs as built, glossary, demo and agent docs | R1, R2, R3 |
