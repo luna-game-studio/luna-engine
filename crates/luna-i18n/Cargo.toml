@@ -1,0 +1,41 @@
+[package]
+name = "luna-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The luna.i18n module: string tables, the language, plurals, numbers and the pseudo-locale en-XA"
+
+[features]
+default = ["module"]
+# The data contract other module crates build against: components, the channel, blob names and
+# the functions that read and write them.
+contract = []
+# The running module: its `Module` impl, which loads its systems.
+module = ["contract"]
+
+[dependencies]
+luna-ecs = { path = "../luna-ecs" }
+luna-app = { path = "../luna-app" }
+luna-data = { path = "../luna-data" }
+luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
+icu_locale_core = { version = "2.4.0", default-features = false }
+icu_plurals = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data", "alloc"] }
+fixed_decimal = { version = "0.7.3", default-features = false }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# The module cache is shared between threads.
+icu_provider = { version = "2.4.0", default-features = false, features = ["sync"] }
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sys-locale = "0.3.2"
+
+# The browser's languages, from `navigator.languages`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+sys-locale = { version = "0.3.2", features = ["js"] }
+
+[dev-dependencies]
+# Tests run the project's tables through `luna.assets`.
+luna-scene = { path = "../luna-scene" }
+# A static module whose tables are embedded as JSON by its build script.
+luna-test-i18n-module = { path = "tests/module" }

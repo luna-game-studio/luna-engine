@@ -22,7 +22,6 @@ use luna_text::{
 use super::{AreaState, UiTextArea, WRAP_NONE, edit_caused, with_area};
 use crate::events::{CAUSE_AGENT, CAUSE_API, CAUSE_POINTER};
 use crate::style::{DATA_CONSTANT, DATA_STYLEBOX, StyleBox, value};
-use crate::text::UiLabel;
 use crate::widgets::line_edit::UiTextEdit;
 use crate::widgets::range::{self, UiRange};
 use crate::*;
@@ -1319,15 +1318,11 @@ pub(crate) fn parts(registry: &mut Registry, e: Entity) -> [Entity; 3] {
         }
         registry.get_mut::<UiCanvas>(l).unwrap().clip_contents = true;
         registry.get_mut::<UiMouse>(l).unwrap().filter = MOUSE_IGNORE;
-        let label = UiLabel {
-            auto_translate: false,
-            ..*registry.get::<UiLabel>(l).unwrap()
-        };
         let place = UiPlace {
             anchors: [0.0, 0.0, 1.0, 1.0],
             ..*registry.get::<UiPlace>(l).unwrap()
         };
-        registry.insert(l, (label, place));
+        registry.insert(l, (place,));
         l
     });
     let mut bar = |name: &str, kind: &str| {

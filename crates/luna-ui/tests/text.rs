@@ -1,5 +1,4 @@
-//! Text in the UI: label measurement, the shaped-paragraph cache, font entities, translation
-//! and locale.
+//! Text in the UI: label measurement, the shaped-paragraph cache, font entities and the locale.
 
 use luna_ui::testing::UiTestApp;
 use luna_ui::text::*;
@@ -85,31 +84,6 @@ fn a_label_is_as_tall_as_its_lines_with_line_spacing_between_them() {
     let h = ui.size(one)[1];
     assert!(h > 16.0 && h < 30.0, "{h}");
     assert_eq!(ui.size(three)[1], 3.0 * h + 2.0 * DEFAULT_LINE_SPACING);
-}
-
-#[test]
-fn a_label_shows_the_translation_for_the_locale_or_its_language() {
-    let mut ui = UiTestApp::new();
-    spawn_translation(ui.registry(), "fr", &[("Hi", "Bonjour tout le monde")]);
-    let shown = label(&mut ui, "Hi");
-    let kept = label(&mut ui, "Hi");
-    ui.get_mut::<UiLabel>(kept).auto_translate = false;
-    ui.step();
-    let narrow = ui.size(shown)[0];
-    assert_eq!(ui.size(kept)[0], narrow, "no catalog for en");
-
-    set_locale(ui.registry(), "fr_CA");
-    ui.step();
-    assert!(ui.size(shown)[0] > 2.0 * narrow, "fr_CA falls back to fr");
-    assert_eq!(ui.size(kept)[0], narrow, "auto-translate off");
-
-    spawn_translation(ui.registry(), "fr_CA", &[("Hi", "Allo")]);
-    ui.step();
-    let allo = ui.size(shown)[0];
-    assert!(
-        allo > narrow && allo < 2.0 * narrow,
-        "the exact locale wins: {allo}"
-    );
 }
 
 #[test]

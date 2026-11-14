@@ -294,7 +294,7 @@ pub(crate) struct Draw {
     label_logs: Vec<ChangeCursor>,
     /// … its width or direction (a label that only moved keeps its primitives), …
     geometry_logs: Vec<ChangeCursor>,
-    /// … and every label (fonts, translations, locale, root scale).
+    /// … and every label (fonts, locale, root scale).
     text_logs: Vec<ChangeCursor>,
     root_log: ChangeCursor,
     /// The scale each root's text was drawn at: resizing a root keeps its text.
@@ -513,7 +513,6 @@ impl Draw {
                 let mut logs = vec![
                     changed::<text::UiLabelSettings>(registry),
                     changed::<text::UiFont>(registry),
-                    changed::<text::UiTranslation>(registry),
                     changed::<UiSettings>(registry),
                 ];
                 for name in [
@@ -522,7 +521,6 @@ impl Draw {
                     text::SCRIPTS_BLOB,
                     text::VARIATIONS_BLOB,
                     text::FEATURES_BLOB,
-                    text::TRANSLATIONS_BLOB,
                     text::STACKED_OUTLINES_BLOB,
                     text::STACKED_SHADOWS_BLOB,
                     text::FONT_PAGES_BLOB,

@@ -1,5 +1,5 @@
-//! Text in the UI: font entities, labels measured through a shaped-paragraph cache, the
-//! translation catalog and the locale.
+//! Text in the UI: font entities, labels measured through a shaped-paragraph cache, and the
+//! locale.
 //!
 //! - **Fonts** are entities with [`UiFont`] and the font file in the `font_data` blob (or a
 //!   `base` font they vary); `fallbacks` lists font entities tried after it, `scripts` makes it a
@@ -9,9 +9,6 @@
 //! - **Labels** keep their text in the `text` blob, split into paragraphs at `\n`. Each
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
-//! - **Translations** are entities with [`UiTranslation`] and a `translations` blob of
-//!   `message\0translation\0` pairs. A label with `auto_translate` shows the translation of its
-//!   text for `UiSettings::locale` (exact locale first, then its language), else the text.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -40,8 +37,6 @@ pub const SCRIPTS_BLOB: &str = "luna-ui::scripts";
 pub const VARIATIONS_BLOB: &str = "luna-ui::variations";
 /// OpenType features: (tag, `u32` value little endian) records of 8 bytes.
 pub const FEATURES_BLOB: &str = "luna-ui::features";
-/// A translation entity's catalog: `message\0translation\0` pairs, UTF-8.
-pub const TRANSLATIONS_BLOB: &str = "luna-ui::translations";
 /// A bitmap (BMFont) font entity's page textures, in page order: texture entity bits, `u64`
 /// little endian.
 pub const FONT_PAGES_BLOB: &str = "luna-ui::font_pages";
@@ -178,8 +173,6 @@ component! {
         // `TEXT_DIR_*`.
         pub text_direction: u8,
         pub clip_text: bool,
-        // Shows the translation of the text for the locale.
-        pub auto_translate: bool,
         // `VALIGN_*`.
         pub v_align: u8,
         pub uppercase: bool,
@@ -211,7 +204,6 @@ impl Default for UiLabel {
             overrun: OVERRUN_NO_TRIMMING,
             text_direction: TEXT_DIR_AUTO,
             clip_text: false,
-            auto_translate: true,
             v_align: VALIGN_TOP,
             uppercase: false,
             justification: DEFAULT_JUSTIFICATION,
@@ -261,12 +253,6 @@ impl Default for UiLabelSettings {
     }
 }
 
-component! {
-    /// A translation catalog for one locale (an interned name); its pairs are the
-    /// `translations` blob.
-    pub struct UiTranslation { pub locale: u32 }
-}
-
 /// Label settings' defaults (Godot's LabelSettings).
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 pub const DEFAULT_LINE_SPACING: f32 = 3.0;
@@ -277,13 +263,12 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiFont>();
     registry.register::<UiLabel>();
     registry.register::<UiLabelSettings>();
-    registry.register::<UiTranslation>();
     for name in BLOBS {
         registry.register_blob(name);
     }
 }
 
-const BLOBS: [&str; 11] = [
+const BLOBS: [&str; 10] = [
     FONT_PAGES_BLOB,
     TEXT_BLOB,
     FONT_DATA_BLOB,
@@ -291,7 +276,6 @@ const BLOBS: [&str; 11] = [
     SCRIPTS_BLOB,
     VARIATIONS_BLOB,
     FEATURES_BLOB,
-    TRANSLATIONS_BLOB,
     TAB_STOPS_BLOB,
     STACKED_OUTLINES_BLOB,
     STACKED_SHADOWS_BLOB,
@@ -425,22 +409,6 @@ pub fn set_stacked_shadows(registry: &mut Registry, e: Entity, shadows: &[Stacke
     registry.set_blob(e, id, floats(values))
 }
 
-/// Spawns a translation catalog for `locale` from (message, translation) pairs.
-pub fn spawn_translation(registry: &mut Registry, locale: &str, pairs: &[(&str, &str)]) -> Entity {
-    let id = registry.register_blob(TRANSLATIONS_BLOB);
-    let locale = registry.intern(locale).0;
-    let e = registry.spawn((UiTranslation { locale },));
-    let mut bytes = Vec::new();
-    for (k, v) in pairs {
-        bytes.extend_from_slice(k.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(v.as_bytes());
-        bytes.push(0);
-    }
-    registry.set_blob(e, id, bytes);
-    e
-}
-
 /// Sets `UiSettings::locale` (e.g. `ar`, `pt_BR`).
 pub fn set_locale(registry: &mut Registry, locale: &str) {
     let id = registry.intern(locale).0;
@@ -470,8 +438,8 @@ struct NodeText {
     paras: Vec<Para>,
 }
 
-/// The text module cache ([`TEXT`]): the font database, font and translation tables
-/// built from the Registry, and each node's shaped paragraphs.
+/// The text module cache ([`TEXT`]): the font database and font tables built from the
+/// Registry, and each node's shaped paragraphs.
 pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
 
 thread_local! {
@@ -556,10 +524,7 @@ pub struct UiText {
     bases: HashMap<Entity, Option<Entity>>,
     /// The script fallbacks set from font packs.
     scripts: BTreeMap<[u8; 4], Vec<FontId>>,
-    /// Locale → message → translation.
-    catalogs: HashMap<u32, HashMap<String, String>>,
-    /// `UiSettings` as of the last sync.
-    locale: u32,
+    /// `UiSettings::locale` as of the last sync.
     language: String,
     default_entity: Option<Entity>,
     ready: bool,
@@ -572,7 +537,6 @@ pub struct UiText {
     shaped: AtomicU32,
     font_logs: Vec<ChangeCursor>,
     data_log: ChangeCursor,
-    translation_logs: Vec<ChangeCursor>,
     label_log: ChangeCursor,
     blobs: Blobs,
 }
@@ -585,7 +549,6 @@ struct Blobs {
     scripts: BlobId,
     variations: BlobId,
     features: BlobId,
-    translations: BlobId,
     tab_stops: BlobId,
     stacked_outlines: BlobId,
     stacked_shadows: BlobId,
@@ -600,7 +563,6 @@ impl Blobs {
             scripts: registry.register_blob(SCRIPTS_BLOB),
             variations: registry.register_blob(VARIATIONS_BLOB),
             features: registry.register_blob(FEATURES_BLOB),
-            translations: registry.register_blob(TRANSLATIONS_BLOB),
             tab_stops: registry.register_blob(TAB_STOPS_BLOB),
             stacked_outlines: registry.register_blob(STACKED_OUTLINES_BLOB),
             stacked_shadows: registry.register_blob(STACKED_SHADOWS_BLOB),
@@ -625,8 +587,6 @@ impl UiText {
             fonts: HashMap::new(),
             bases: HashMap::new(),
             scripts: BTreeMap::new(),
-            catalogs: HashMap::new(),
-            locale: 0,
             language: String::new(),
             default_entity: None,
             ready: false,
@@ -641,10 +601,6 @@ impl UiText {
                 registry.track_blob_changes(b.features),
             ],
             data_log: registry.track_blob_changes(b.data),
-            translation_logs: vec![
-                track::<UiTranslation>(registry),
-                registry.track_blob_changes(b.translations),
-            ],
             label_log: track::<UiLabel>(registry),
             blobs: b,
         }
@@ -706,8 +662,7 @@ pub fn font_data_bytes(registry: &Registry) -> Option<usize> {
     read(registry).map(|t| t.db.data_bytes())
 }
 
-/// Brings the text cache up to date with the Registry's font and translation entities. Layout
-/// calls it first.
+/// Brings the text cache up to date with the Registry's font entities. Layout calls it first.
 pub fn sync(registry: &mut Registry) {
     let mut t = match TEXT.take(registry) {
         Some(t) => t,
@@ -725,10 +680,6 @@ pub fn sync(registry: &mut Registry) {
         read(registry, c, &mut fonts);
     }
     read(registry, &mut t.data_log, &mut data);
-    let mut catalogs = Vec::new();
-    for c in &mut t.translation_logs {
-        read(registry, c, &mut catalogs);
-    }
     let mut labels = Vec::new();
     read(registry, &mut t.label_log, &mut labels);
     {
@@ -748,13 +699,9 @@ pub fn sync(registry: &mut Registry) {
     if full || !fonts.is_empty() || !data.is_empty() {
         sync_fonts(registry, &mut t, &data, full);
     }
-    if full || !catalogs.is_empty() {
-        t.catalogs = read_catalogs(registry, t.blobs.translations);
-    }
     t.ready = true;
     let s = crate::all::<UiSettings>(registry).first().map(|(_, s)| *s);
     let s = s.unwrap_or(UiSettings::new(0));
-    t.locale = s.locale;
     t.language = registry
         .symbol_name(Symbol(s.locale))
         .unwrap_or("")
@@ -936,22 +883,6 @@ fn apply(s: &mut FontSettings, f: &UiFont, registry: &Registry, e: Entity, b: Bl
     }
 }
 
-fn read_catalogs(registry: &mut Registry, blob: BlobId) -> HashMap<u32, HashMap<String, String>> {
-    let mut out: HashMap<u32, HashMap<String, String>> = HashMap::new();
-    for (e, t) in crate::all::<UiTranslation>(registry) {
-        let bytes = registry.blob(e, blob).unwrap_or(&[]);
-        let text = String::from_utf8_lossy(bytes);
-        let mut parts = text.split('\0');
-        let catalog = out.entry(t.locale).or_default();
-        while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-            if !k.is_empty() {
-                catalog.insert(k.to_string(), v.to_string());
-            }
-        }
-    }
-    out
-}
-
 /// What a label draws with.
 #[derive(Clone, Debug)]
 pub(crate) struct LabelStyle {
@@ -1127,23 +1058,9 @@ pub(crate) fn theme_font(registry: &Registry, e: Entity) -> Option<(TextRef, Fon
     Some((t, font, size))
 }
 
-/// The text a label shows: its translation when it auto-translates.
-fn shown_text(registry: &Registry, t: &UiText, e: Entity, label: &UiLabel) -> String {
-    let raw = String::from_utf8_lossy(registry.blob(e, t.blobs.text).unwrap_or(&[])).into_owned();
-    if !label.auto_translate || t.catalogs.is_empty() {
-        return raw;
-    }
-    let (locale, name) = (t.locale, t.language.as_str());
-    let lang = name.split(['_', '-']).next().unwrap_or("");
-    let by_lang = || {
-        t.catalogs.iter().find_map(|(&l, c)| {
-            let other = registry.symbol_name(Symbol(l)).unwrap_or("");
-            (other != name && other.split(['_', '-']).next() == Some(lang)).then_some(c)
-        })
-    };
-    let found = (t.catalogs.get(&locale).and_then(|c| c.get(&raw)))
-        .or_else(|| by_lang().and_then(|c| c.get(&raw)));
-    found.cloned().unwrap_or(raw)
+/// The text a label shows: its `text` blob.
+fn shown_text(registry: &Registry, t: &UiText, e: Entity) -> String {
+    String::from_utf8_lossy(registry.blob(e, t.blobs.text).unwrap_or(&[])).into_owned()
 }
 
 /// A label's shaped paragraphs and what it draws them with.
@@ -1166,7 +1083,7 @@ pub(crate) fn shape(registry: &Registry, e: Entity) -> Option<Shaped> {
     let t = read(registry)?;
     let label = registry.get::<UiLabel>(e).copied()?;
     let style = label_style(registry, &t, e, &label);
-    let shown = shown_text(registry, &t, e, &label);
+    let shown = shown_text(registry, &t, e);
     let chars = shown.chars().count() as u32;
     // Characters win over the ratio; a ratio below 1 picks whole characters.
     let (visible, ratio) = if label.visible_characters >= 0 {

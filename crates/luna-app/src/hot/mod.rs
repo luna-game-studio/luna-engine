@@ -123,6 +123,23 @@ impl Module for HotModule {
             Source::File(_) => Vec::new(),
         }
     }
+
+    /// The `*.strings.toml` files in `strings/` beside the library and its manifest.
+    fn strings(&self) -> Vec<crate::StringsFile> {
+        let Source::File(path) = &self.source else {
+            return Vec::new();
+        };
+        let dir = path.with_file_name("strings");
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = read
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.to_string_lossy().ends_with(".strings.toml"))
+            .collect();
+        files.sort();
+        files.into_iter().map(crate::StringsFile::File).collect()
+    }
 }
 
 /// What a successful load leaves for the module's calls.

@@ -460,7 +460,6 @@ fields = [
     {name = overrun, type = u8},
     {name = text_direction, type = u8},
     {name = clip_text, type = bool},
-    {name = auto_translate, type = bool},
     {name = v_align, type = u8},
     {name = uppercase, type = bool},
     {name = justification, type = u16},
@@ -487,10 +486,6 @@ fields = [
     {name = shadow_color, type = "f32[4]"},
     {name = shadow_offset, type = "f32[2]"},
 ]
-
-[entry luna-ui::UiTranslation kind=component]
-summary = "A translation catalog for one locale (an interned name); its pairs are the `translations` blob."
-fields = [{name = locale, type = u32}]
 
 [entry luna-ui::UiKindDef kind=component]
 summary = "A widget kind named `name` (a symbol)."
