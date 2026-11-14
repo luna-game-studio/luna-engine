@@ -809,3 +809,71 @@ export function load(): void {
     assert_eq!(r["a"], json!(9007199254740992u64));
     assert_eq!(r["b"], json!(1152921504606847000u64));
 }
+
+#[test]
+fn a_stored_nan_is_the_nan_literal_in_both_forms() {
+    // 0 / 0 at run time, a NaN `Math.max` passes on from `luna.math`'s `log1p`, and NaNs with a
+    // sign and a payload read from the row, stored through the view, in a record and in an
+    // event.
+    let code = r#"import { channel, component, f32, f64, system } from "luna";
+import type { Chunk } from "luna";
+
+export const A = component("t.nan::A", { x: f64, y: f32, z: f64, w: f32 });
+export const B = component("t.nan::B", { x: f64, y: f32 });
+export const Seen = channel("t.nan::Seen", { x: f64, y: f32 });
+
+export function load(): void {
+  system({ name: "t.nan.store", stage: "fixed", query: { write: [A] }, writes: [B], sends: [Seen],
+    run(chunk: Chunk) {
+      const a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        const x = a.x(i), y = a.y(i), z = a.z(i);
+        a.setX(i, x / x);
+        a.setY(i, y);
+        a.setZ(i, Math.max(1, Math.log1p(-2 - x)));
+        a.setW(i, z);
+        chunk.commands.insert(chunk.entity(i), B, { x: z, y });
+        chunk.send(Seen, { x: z, y });
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.nan",
+        code,
+        &["main.ts#load/system[t.nan.store].run"],
+        |app| {
+            let mut bytes = Vec::new();
+            bytes.extend(0.0f64.to_ne_bytes());
+            bytes.extend(0x7f80_0001u32.to_ne_bytes());
+            bytes.extend([0; 4]);
+            bytes.extend(0xfff8_0000_dead_beefu64.to_ne_bytes());
+            bytes.extend(0xffc0_0000u32.to_ne_bytes());
+            bytes.extend([0; 4]);
+            let e = spawn(app, &[("t.nan::A", &bytes)]);
+            app.run_fixed(1);
+            let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+            // The event's bytes are in the snapshot, without the host's blobs that name the form.
+            let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+            for name in [luna_script::SCRIPTS, luna_script::LIBRARIES] {
+                let b = app.registry.blob_id(name).unwrap();
+                app.registry.set_blob(host, b, Vec::new());
+            }
+            let snapshot = app.registry.snapshot(true);
+            let event = [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0xc0, 0x7f,
+            ];
+            let has = snapshot.windows(event.len()).any(|w| w == event);
+            let a = hex(read(app, e, "t.nan::A").unwrap());
+            json!([a, hex(read(app, e, "t.nan::B").unwrap()), has])
+        },
+    );
+    // x: 7ff8…, y: 7fc0…, z: 7ff8…, w: 7fc0…, little-endian.
+    assert_eq!(
+        r[0],
+        "000000000000f87f0000c07f00000000000000000000f87f0000c07f00000000"
+    );
+    assert_eq!(r[1], "000000000000f87f0000c07f00000000");
+    assert_eq!(r[2], true);
+}

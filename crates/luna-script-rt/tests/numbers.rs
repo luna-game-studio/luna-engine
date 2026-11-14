@@ -2,8 +2,8 @@
 //! for bit, on a table of edge values.
 
 use luna_script_rt::{
-    is_integer, js_round, max, min, num_to_string, pow, sign, to_int8, to_int16, to_int32,
-    to_uint8, to_uint16, to_uint32, truthy,
+    is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
+    to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
 };
 use rquickjs::{Context, Function, Runtime};
 
@@ -195,4 +195,44 @@ fn pow_follows_ecma_262_where_c_differs() {
             }
         }
     });
+}
+
+#[test]
+fn a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal() {
+    // A script's float store writes `v === v ? v : NaN`: NaN's sign and payload are whatever
+    // the last operation left, which differs between engines and compilers.
+    quickjs(
+        &[
+            "(x) => new Uint32Array(new Float64Array([x === x ? x : NaN]).buffer)[1]",
+            "(x) => new Uint32Array(new Float64Array([x === x ? x : NaN]).buffer)[0]",
+            "(x) => new Uint32Array(new Float32Array([x === x ? x : NaN]).buffer)[0]",
+        ],
+        |js| {
+            let nans = [
+                0xfff8_0000_0000_0000_u64,
+                0x7ff0_0000_0000_0001,
+                0x7ff8_dead_beef_0000,
+            ];
+            let xs = edges().into_iter().chain(nans.map(f64::from_bits));
+            for x in xs {
+                let call = |k: usize| -> u32 { js[k].call((x,)).unwrap() };
+                let bits = u64::from(call(0)) << 32 | u64::from(call(1));
+                assert_eq!(
+                    store_f64(x).to_bits(),
+                    bits,
+                    "Float64Array of {:#x}",
+                    x.to_bits()
+                );
+                assert_eq!(
+                    store_f32(x as f32).to_bits(),
+                    call(2),
+                    "Float32Array of {x:e}"
+                );
+            }
+            // An f32 NaN of any payload too.
+            for b in [0x7f80_0001_u32, 0xffc0_0000, 0x7fc0_1234] {
+                assert_eq!(store_f32(f32::from_bits(b)).to_bits(), 0x7fc0_0000);
+            }
+        },
+    );
 }

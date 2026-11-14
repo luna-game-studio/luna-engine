@@ -40,6 +40,18 @@ pub fn to_int16(x: f64) -> i16 {
     to_uint16(x).cast_signed()
 }
 
+/// `x` as a script's store into an `f64` field writes it: every NaN as the NaN literal's bits
+/// (a NaN's sign and payload are whatever the last operation left, which differs between
+/// engines and compilers).
+pub fn store_f64(x: f64) -> f64 {
+    if x.is_nan() { f64::NAN } else { x }
+}
+
+/// `x` as a script's store into an `f32` field writes it, NaN as `store_f64`'s.
+pub fn store_f32(x: f32) -> f32 {
+    if x.is_nan() { f32::NAN } else { x }
+}
+
 /// Whether `x` is truthy: neither ±0 nor NaN.
 pub fn truthy(x: f64) -> bool {
     x != 0.0 && !x.is_nan()

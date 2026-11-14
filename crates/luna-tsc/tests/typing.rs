@@ -139,7 +139,8 @@ fn fround_of_f32_operands_is_f32_arithmetic() {
         rust.contains("let l_d: f32 = ((f64::from(t0[l_i].x) * 2.0_f64) as f32);"),
         "{rust}"
     );
-    assert!(rust.contains("t0[l_i].x = l_s;"), "{rust}");
+    // A float store makes a NaN the NaN literal.
+    assert!(rust.contains("t0[l_i].x = rt::store_f32(l_s);"), "{rust}");
 }
 
 #[test]
@@ -312,7 +313,7 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
     compiled(&out, "main.ts#twice");
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("t0[l_i].x = f1_twice(cx, &Cap1 {  }, t0[l_i].y)?;"),
+        rust.contains("t0[l_i].x = rt::store_f64(f1_twice(cx, &Cap1 {  }, t0[l_i].y)?);"),
         "{rust}"
     );
 }

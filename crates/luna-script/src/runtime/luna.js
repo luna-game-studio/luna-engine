@@ -177,6 +177,20 @@ function makeView(desc, mode, what) {
         a[i * s + o + k] = v ? 1 : 0;
         if (marks) marks[i] = 1;
       };
+    } else if (K >= 6 && K <= 7) {
+      // A float stores a NaN as the literal: its sign and payload are whatever the last
+      // operation left, which differs between engines and compilers.
+      if (f.count === 1) {
+        get = (i) => a[i * s + o];
+        set = mode === MARKED
+          ? (i, v) => { a[i * s + o] = v === v ? v : NaN; marks[i] = 1; }
+          : (i, v) => { a[i * s + o] = v === v ? v : NaN; };
+      } else {
+        get = (i, k) => a[i * s + o + k];
+        set = mode === MARKED
+          ? (i, k, v) => { a[i * s + o + k] = v === v ? v : NaN; marks[i] = 1; }
+          : (i, k, v) => { a[i * s + o + k] = v === v ? v : NaN; };
+      }
     } else if (f.count === 1) {
       get = (i) => a[i * s + o];
       set = mode === MARKED ? (i, v) => { a[i * s + o] = v; marks[i] = 1; } : (i, v) => { a[i * s + o] = v; };
