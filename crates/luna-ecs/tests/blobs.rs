@@ -1,4 +1,4 @@
-use luna_ecs::{ChangeCursor, Entity, Registry, component};
+use luna_ecs::{ChangeCursor, ChangeKind, Entity, Registry, component};
 
 component! { pub struct Pos { pub x: f32 } }
 
@@ -124,4 +124,29 @@ fn removing_a_blob_drops_its_bytes_and_logs_the_removal() {
     assert_eq!(read(&registry, &mut cursor), vec![e]);
     assert!(!registry.remove_blob(e, text), "nothing left to remove");
     assert_eq!(read(&registry, &mut cursor), vec![]);
+}
+
+#[test]
+fn taking_a_blob_hands_back_its_allocation_and_logs_a_removal() {
+    let mut registry = Registry::new();
+    let text = registry.register_blob("ui::text");
+    let tip = registry.register_blob("ui::tooltip");
+    let e = registry.spawn((Pos { x: 1.0 },));
+    registry.set_blob(e, text, b"hello".to_vec());
+    registry.set_blob(e, tip, b"tip".to_vec());
+    let held = registry.blob(e, text).unwrap().as_ptr();
+    let mut cursor = registry.track_blob_changes(text);
+
+    let taken = registry.take_blob(e, text).unwrap();
+    assert_eq!(&taken[..], b"hello");
+    assert_eq!(taken.as_ptr(), held, "the same bytes, not a copy");
+    assert_eq!(registry.blob(e, text), None);
+    assert_eq!(registry.blob(e, tip), Some(&b"tip"[..]));
+    let logged: Vec<_> = registry.read_change_kinds(&mut cursor).unwrap().collect();
+    assert_eq!(logged, vec![(e, ChangeKind::Removed)]);
+    assert_eq!(registry.take_blob(e, text), None, "nothing left to take");
+    assert_eq!(read(&registry, &mut cursor), vec![]);
+
+    registry.set_blob(e, text, taken);
+    assert_eq!(registry.blob(e, text).unwrap().as_ptr(), held, "set back as it is");
 }

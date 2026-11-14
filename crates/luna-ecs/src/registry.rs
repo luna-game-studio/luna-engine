@@ -964,19 +964,21 @@ impl Registry {
 
     /// Drops blob `id` of `e` and logs the removal. Returns false if `e` held no such blob.
     pub fn remove_blob(&mut self, e: Entity, id: BlobId) -> bool {
+        self.take_blob(e, id).is_some()
+    }
+
+    /// Removes blob `id` of `e` as [`Registry::remove_blob`] does and hands back its bytes, the
+    /// same allocation, so they can move to another entity without a copy.
+    pub fn take_blob(&mut self, e: Entity, id: BlobId) -> Option<Box<[u8]>> {
         self.check(Need::WriteBlob(id));
-        let Some(held) = self.blobs.get_mut(&e) else {
-            return false;
-        };
-        let Some(i) = held.iter().position(|(b, _)| *b == id) else {
-            return false;
-        };
-        held.swap_remove(i);
+        let held = self.blobs.get_mut(&e)?;
+        let i = held.iter().position(|(b, _)| *b == id)?;
+        let (_, bytes) = held.swap_remove(i);
         if held.is_empty() {
             self.blobs.remove(&e);
         }
         self.log_blob_change(id, e, ChangeKind::Removed);
-        true
+        Some(bytes)
     }
 
     /// Total bytes held in blobs.
