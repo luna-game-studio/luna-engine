@@ -32,7 +32,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | Self-rendered UI (Godot 4.7 feature set), text | [design/ui.md](design/ui.md) | `luna-ui`, `luna-text` |
 | Scripting: `luna.script`, TypeScript script modules, `script.eval` | [design/scripting.md](design/scripting.md) | `luna-script` |
 | Assets: the `.luna` text format, asset ids, import pipeline, packaging | [design/assets.md](design/assets.md) | `luna-format`, `luna-scene` |
-| Resources: references, RAM and VRAM caches, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer` |
+| Resources: references, the VRAM cache every consumer shares, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer`, `luna-ui` |
 
 ## Decisions (ADRs)
 

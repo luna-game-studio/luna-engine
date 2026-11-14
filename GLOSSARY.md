@@ -468,19 +468,27 @@ _Avoid_: Settings stack (in prose), post FX block
 ## Resources
 
 **Runtime Resource**:
-A runtime form the engine derives from authored data or code — a mip chain in RAM, a GPU texture, parsed geometry — as opposed to the Asset it came from.
+A runtime form the engine derives from authored data or code — a GPU texture, parsed geometry, a decoded video frame — as opposed to the Asset it came from.
 _Avoid_: Asset (for a runtime form), loaded asset
 
 **Resource Cache**:
 A bounded map from a key to a Runtime Resource, with references, least-recently-used order, a byte budget and idle eviction; its entries are not Registry data.
 _Avoid_: Asset cache, pool, allocator
 
+**VRAM Cache**:
+The one Resource Cache per Registry that accounts what every Consumer holds on the GPU under one budget and one least-recently-used order; it holds keys and bytes, and each Consumer keeps and frees its own GPU objects.
+_Avoid_: Texture cache, the renderer's cache
+
+**Consumer**:
+A module's use of the VRAM Cache, named in every key it holds (`luna-renderer.textures`, `luna-ui.textures`, a script's name); a sweep hands each Consumer back its own evicted entries to free.
+_Avoid_: Owner, client
+
 **Resource Reference**:
 `luna_resource::ResourceRef`, a slot index and generation naming a Resource Cache entry; a stale reference fails instead of reaching reused data.
 _Avoid_: Handle, pointer, id (for a resource)
 
 **Pin**:
-A reference a consumer holds while it uses a Runtime Resource; a pinned entry is never evicted. The renderer pins a material texture in the frames that draw it, not while a material names it.
+A reference a consumer holds while it uses a Runtime Resource; a pinned entry is never evicted. The renderer pins a material texture in the frames that draw it, not while a material names it, and a UI texture in the frames whose UI batches sample it.
 _Avoid_: Lock, retain, lease
 
 **Idle Eviction**:

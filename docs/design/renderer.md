@@ -293,8 +293,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   table of 32 slices is off by at most one level in eight bits, which is the table's own
   rounding. The table is a texture of its own (one level, `Rgba8Unorm`), never a layer of the
   portable material array, which scales every image into a 1024 x 1024 layer and filters across
-  slices. It lives in the same VRAM cache as the material textures, keyed by its entity and its
-  use, so one image can be both a material's and a table: pinned while a view applies it, then
+  slices. It lives in the engine's VRAM cache as the material textures do, keyed by its own consumer name
+  (`luna-renderer.grading_luts`) and its entity, so one image can be both a material's and a table: pinned while a view applies it, then
   idle and budget eviction like any texture, and freed when its texels change. A view whose weight
   is 0, that has no table or that draws a debug view applies none and binds a 1 x 1 placeholder,
   which the shader reads as none.
