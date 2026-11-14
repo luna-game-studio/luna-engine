@@ -165,7 +165,7 @@ impl DynamicMoves {
             }
             let bytes = registry.blob(e, vb).unwrap_or_default();
             let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            for v in bytes.chunks_exact(size_of::<DynamicVertex>()) {
+            for v in bytes.as_chunks::<{ size_of::<DynamicVertex>() }>().0 {
                 let v: DynamicVertex = bytemuck::pod_read_unaligned(v);
                 let p = Vec3::from(v.position);
                 (min, max) = (min.min(p), max.max(p));
