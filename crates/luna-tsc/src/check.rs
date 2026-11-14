@@ -7,7 +7,7 @@
 //! agree, `polymorphic` when they do not. Helpers' results and parameters depend on each other,
 //! so every function is typed again until nothing changes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::*;
@@ -393,6 +393,8 @@ pub(crate) struct Ctx<'a> {
     tables: Vec<Table>,
     /// Record shapes: only ever added to, so an index means the same in every round.
     pub(crate) shapes: Vec<Shape>,
+    /// Helpers that call themselves through other functions, which run interpreted.
+    recursive: HashSet<usize>,
 }
 
 /// The typed module.
@@ -452,11 +454,28 @@ impl<'a> Ctx<'a> {
             contracts,
             tables,
             shapes: Vec::new(),
+            recursive: HashSet::new(),
         }
     }
 
     /// Types every function, round after round until nothing changes.
     pub(crate) fn check(&mut self) -> Typed {
+        loop {
+            let (results, round) = self.settle();
+            // Recursion in compiled code would use the native stack, which no check bounds: a
+            // deep one would abort the process where QuickJS-NG faults the module. Every helper
+            // on a cycle of calls runs interpreted, and the module is typed again without them.
+            let cyclic = on_cycles(round.calls.iter().map(|&(f, g, ..)| (f, g)));
+            if cyclic.is_subset(&self.recursive) {
+                return self.typed(results, round);
+            }
+            self.recursive.extend(cyclic);
+        }
+    }
+
+    /// Types every function, round after round until nothing changes: each one's result and
+    /// the last round.
+    fn settle(&mut self) -> (Vec<R<(Function, Vec<Cap>)>>, Round) {
         let mut state = State::default();
         let mut last = None;
         for _ in 0..self.funs.len() + 4 {
@@ -485,7 +504,10 @@ impl<'a> Ctx<'a> {
                 break;
             }
         }
-        let (results, round) = last.expect("one round");
+        last.expect("one round")
+    }
+
+    fn typed(&self, results: Vec<R<(Function, Vec<Cap>)>>, round: Round) -> Typed {
         let mut functions = Vec::new();
         let mut why = HashMap::new();
         for (f, r) in results.into_iter().enumerate() {
@@ -511,6 +533,9 @@ impl<'a> Ctx<'a> {
         let file = &self.files[fun.file];
         if fun.kind == FunKind::Load {
             return construct("registers the module, which runs interpreted");
+        }
+        if self.recursive.contains(&f) {
+            return calls_itself();
         }
         let node = fun.node;
         let generator = matches!(node, Node::Fn(x) if x.generator);
@@ -2817,6 +2842,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             let fun = self.fun();
             let declared = self.file.scoping().symbol_span(sym).start;
+            if self.file.bound.get(&sym) == Some(&fun.start) {
+                return calls_itself();
+            }
             if fun.start <= declared && declared < fun.end {
                 return construct(format!("uses `{}` before it is declared", id.name));
             }
@@ -3686,6 +3714,38 @@ const STATUSES: &[&str] = &[
     "FAILED",
     "PANIC",
 ];
+
+fn calls_itself<T>() -> R<T> {
+    construct(
+        "calls itself, directly or through other functions (recursion compiles later: native \
+         code would overflow the stack where the interpreter faults)",
+    )
+}
+
+/// The functions on a cycle of the calls `edges` (caller, callee).
+fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
+    let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (f, g) in edges {
+        next.entry(f).or_default().push(g);
+    }
+    let reaches_itself = |f: usize| {
+        let mut seen = HashSet::new();
+        let mut todo = next.get(&f).cloned().unwrap_or_default();
+        while let Some(g) = todo.pop() {
+            if g == f {
+                return true;
+            }
+            if seen.insert(g) {
+                todo.extend(next.get(&g).into_iter().flatten());
+            }
+        }
+        false
+    };
+    next.keys()
+        .copied()
+        .filter(|&f| reaches_itself(f))
+        .collect()
+}
 
 /// The type a field of `kind` reads as; `None` for 64-bit integers, which read as BigInts.
 fn read_type(kind: FieldKind) -> Option<Ty> {

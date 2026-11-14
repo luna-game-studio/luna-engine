@@ -539,3 +539,79 @@ export function load(): void {
         "{text}"
     );
 }
+
+#[test]
+fn a_function_that_calls_itself_runs_interpreted_and_overflows_as_the_interpreter_does() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+function depth(n: number): number {
+  return n <= 0 ? 0 : 1 + depth(n - 1);
+}
+
+function ping(n: number): void {
+  if (n > 0) pong(n - 1);
+}
+
+function pong(n: number): void {
+  if (n > 0) ping(n - 1);
+}
+
+export function load(): void {
+  capability({ id: "t.rec.depth", effects: "read_only", summary: "How deep `n` recurses.",
+    args: { n: "integer" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    return { depth: depth(n) };
+  });
+  capability({ id: "t.rec.ping", effects: "read_only", summary: "Recurses `n` deep.",
+    args: { n: "integer" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    ping(n);
+    return { n };
+  });
+}
+"#;
+    let built = build_ts("t.recurse", code);
+    // An overflow faults the module, so each deep call runs in an App of its own. Its error
+    // is the same but for the frame it names first: QuickJS-NG's limit counts the native frames
+    // of the compiled caller too, so the recursion stops a call sooner or later.
+    let calls = |calls: &'static [(&'static str, u32)]| {
+        move |app: &mut App| {
+            let ask = |&(id, n): &(&str, u32)| {
+                let r = format!("{:?}", app.invoke(id, json!({ "n": n })));
+                r.split("\\n").next().unwrap_or_default().to_string()
+            };
+            json!(calls.iter().map(ask).collect::<Vec<_>>())
+        }
+    };
+    let first =
+        |(r, state, e): Outcome| (r, state, e.lines().next().unwrap_or_default().to_string());
+    let mut overflows = 0;
+    for run in [
+        calls(&[
+            ("t.rec.ping", 10),
+            ("t.rec.depth", 10),
+            ("t.rec.ping", 1_000_000),
+        ]),
+        calls(&[("t.rec.ping", 10), ("t.rec.depth", 1_000_000)]),
+    ] {
+        let interpreted = first(outcome("t.recurse", code, None, &run));
+        let before = compiled_calls();
+        let compiled = first(outcome("t.recurse", code, Some(&built.library), &run));
+        assert!(
+            compiled_calls() > before,
+            "nothing ran compiled: {compiled:?}"
+        );
+        assert_eq!(compiled, interpreted);
+        overflows += usize::from(interpreted.2.contains("Maximum call stack size exceeded"));
+    }
+    assert_eq!(overflows, 2);
+    for f in ["depth", "ping", "pong"] {
+        let e = built.output.entry(&format!("main.ts#{f}")).unwrap();
+        assert_eq!(
+            (e.form, e.reason),
+            (Form::Interpreted, Some(Reason::Construct)),
+            "{f}: {}",
+            e.detail
+        );
+        assert!(e.detail.contains("calls itself"), "{f}: {}", e.detail);
+    }
+}
