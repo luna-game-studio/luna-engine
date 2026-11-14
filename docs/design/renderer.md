@@ -988,7 +988,9 @@ capture view, `ProbeFaces` and the `probe_face` and `probe_prefilter` passes in 
 - **Not here.** The seam where two faces meet (a texel's four taps stop at the face's edge, as
   the sky's do); the overlay, strands and dynamic meshes in a capture; a probe per cluster of the
   light grid (every pixel walks the frame's list until it has four); probes past eight holding a
-  capture; relighting a capture without drawing it again. The capture's cost is a 128 × 128 view
+  capture; relighting a capture without drawing it again. A very rough surface in a box probe
+  shows soft creases where its reflected rays leave the box through different faces: the lobe is
+  read along one parallax-corrected direction. The capture's cost is a 128 × 128 view
   a frame while one runs, not timed.
 
 ## Cubemaps
