@@ -186,7 +186,12 @@ fn the_rich_text_keeps_its_imported_font_across_the_idle_time() {
     // Only the rich text's `[font=…]` path names the font.
     let font = luna::luna_scene::find_path(&app.registry, luna_demo::FONT).unwrap();
     let rich = widget(&mut app, "rich_text");
-    let shown = |app: &App| app.registry.get::<luna_ui::UiRichTextState>(rich).unwrap().content;
+    let shown = |app: &App| {
+        app.registry
+            .get::<luna_ui::UiRichTextState>(rich)
+            .unwrap()
+            .content
+    };
     let before = shown(&app);
     for _ in 0..2 {
         luna::luna_resource::advance_clock(&app.registry, 11_000);
@@ -195,7 +200,10 @@ fn the_rich_text_keeps_its_imported_font_across_the_idle_time() {
     frame(&mut app);
     assert_eq!(app.registry.get::<Asset>(font).unwrap().state, Asset::READY);
     let data = app.registry.blob_id(text::FONT_DATA_BLOB).unwrap();
-    assert!(app.registry.blob(font, data).is_some(), "the font's file stays");
+    assert!(
+        app.registry.blob(font, data).is_some(),
+        "the font's file stays"
+    );
     assert_eq!(shown(&app), before, "laid out in the same font");
 }
 
