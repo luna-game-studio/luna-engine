@@ -1,0 +1,16 @@
+# A variant of the crate: four times the mass and an iron lid. Loading it loads
+# crate.scene.toml, copies it and applies these keys, so the Registry holds a plain tree.
+[scene]
+id = "8fmkxebgn4"
+from = "@prefabs/crate.scene.toml#q5p7tre7gk"
+RigidBody = { mass = 80 }
+
+[[entity]]
+name = "root/lid"
+MeshInstance = { material = "&iron" }
+
+[[entity]]
+name = "iron"
+Material.base_color = [0.10224173, 0.114435375, 0.13286832, 1]
+Material.metallic = 0.9
+Material.roughness = 0.4

@@ -15,31 +15,26 @@ use luna_mcp::server::Bridge;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-const ZONE: &str = include_str!("../damage_zone.luna");
+const ZONE: &str = include_str!("../damage_zone.scene.toml");
+
+/// An entity file's TOML as the JSON `scene.load` takes.
+fn json_of(text: &str) -> Value {
+    luna_data::toml::parse(text).unwrap().to_json()
+}
 
 /// A body floating at `x` on the ground plane with 100 health, tagged with `tags`.
-fn creature(x: f32, tags: &[u32]) -> String {
+fn creature(x: f32, tags: &[u32]) -> Value {
     let mut ids = [0u32; 15];
     ids[..tags.len()].copy_from_slice(tags);
-    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
-    format!(
-        "\
-[scene]
-Health.current = 100
-Health.max = 100
-Tags.count = {}
-Tags.ids = ({})
-RigidBody.shape = &body_shape
-RigidBody.gravity_factor = 0
-RigidBody.allow_sleeping = false
-Transform.translation = ({x}, 0, 0)
-
-[entity body_shape]
-shape = {{kind = sphere, radius = 0.5}}
-",
-        tags.len(),
-        ids.join(", ")
-    )
+    json!({
+        "scene": {
+            "Health": { "current": 100, "max": 100 },
+            "Tags": { "count": tags.len(), "ids": ids },
+            "RigidBody": { "shape": "&body_shape", "gravity_factor": 0, "allow_sleeping": false },
+            "Transform": { "translation": [x, 0, 0] },
+        },
+        "entity": [{ "name": "body_shape", "shape": { "kind": "sphere", "radius": 0.5 } }],
+    })
 }
 
 /// Runs TypeScript through `script.eval` and returns its value.
@@ -62,11 +57,11 @@ fn damage_zone_behaviour(invoke: &mut dyn FnMut(&str, Value) -> Value) {
     );
     let damageable = damageable.as_u64().expect("a symbol id") as u32;
 
-    let mut load = |scene: &str| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
-    let zone = load(ZONE);
-    let victim = load(&creature(0.0, &[damageable]));
-    let untagged = load(&creature(1.0, &[]));
-    let outside = load(&creature(10.0, &[damageable]));
+    let mut load = |scene: Value| invoke("scene.load", json!({ "scene": scene }))["root"].clone();
+    let zone = load(json_of(ZONE));
+    let victim = load(creature(0.0, &[damageable]));
+    let untagged = load(creature(1.0, &[]));
+    let outside = load(creature(10.0, &[damageable]));
 
     // One second at 60 Hz plus the step whose physics reports the creatures inside.
     invoke("physics.step", json!({ "steps": 61 }));
@@ -122,24 +117,30 @@ fn the_static_module_passes_the_damage_zone_behaviour() {
     through_app(app);
 }
 
+/// `v` with every number as a float: a float field written `1` reads back as `1.0`.
+fn numbers(v: Value) -> Value {
+    match v {
+        Value::Number(n) => json!(n.as_f64().unwrap()),
+        Value::Array(xs) => Value::Array(xs.into_iter().map(numbers).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, numbers(v))).collect()),
+        v => v,
+    }
+}
+
 #[test]
 fn text_to_binary_to_text_gives_the_same_text() {
-    let example = "docs/design/assets-examples/modules/combat/damage_zone.luna";
+    let example = "docs/design/assets-examples/modules/combat/damage_zone.scene.toml";
     let example = std::fs::read_to_string(workspace().join(example)).unwrap();
     assert_eq!(ZONE, example, "the zone is the design's example");
     let mut app = engine();
     app.add_module(luna_example_gameplay::CombatModule).unwrap();
-    let root = app.invoke("scene.load", json!({ "scene": ZONE })).unwrap();
+    let root = app
+        .invoke("scene.load", json!({ "scene": json_of(ZONE) }))
+        .unwrap();
     let saved = app
         .invoke("scene.save", json!({ "root": root["root"] }))
         .unwrap();
-    // A save from the Registry has no comments to keep.
-    let uncommented: String = ZONE
-        .lines()
-        .filter(|l| !l.starts_with("//"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    assert_eq!(saved.as_str().unwrap(), uncommented);
+    assert_eq!(numbers(saved), numbers(json_of(ZONE)));
 }
 
 /// The TypeScript script module's manifest.
@@ -376,7 +377,7 @@ fn every_code_block_of_the_gameplay_guide_is_an_excerpt_of_the_examples() {
     let sources = [
         "examples/gameplay/src/lib.rs",
         "examples/gameplay/tests/behaviour.rs",
-        "examples/gameplay/damage_zone.luna",
+        "examples/gameplay/damage_zone.scene.toml",
         "examples/hot-gameplay/src/lib.rs",
         "examples/hot-gameplay/combat.luna",
         "examples/gameplay/scripts/combat/combat.luna",

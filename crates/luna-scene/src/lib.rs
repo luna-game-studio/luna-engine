@@ -22,6 +22,7 @@ mod cook;
 mod database;
 mod import;
 mod index;
+mod luna_text;
 mod pack;
 mod residency;
 mod scene;

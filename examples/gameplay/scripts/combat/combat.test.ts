@@ -7,20 +7,15 @@ import { Health, HitEvent } from "game.combat";
 
 /** Loads a 4 x 2 x 4 zone at the origin dealing `damage` every half second; returns its root. */
 function zone(t: Test, damage: number): Entity {
-  const scene = `[scene]
-DamageZone.damage = ${damage}
-Timer.remaining = 0.5
-Timer.period = 0.5
-Timer.flags = [repeat]
-RigidBody.shape = &zone_shape
-RigidBody.motion_type = static
-RigidBody.layer = 0
-RigidBody.sensor = true
-Transform
-
-[entity zone_shape]
-shape = {kind = box, half_extents = (2, 1, 2)}
-`;
+  const scene = {
+    scene: {
+      DamageZone: { damage },
+      Timer: { remaining: 0.5, period: 0.5, flags: ["repeat"] },
+      RigidBody: { shape: "&zone_shape", motion_type: "static", layer: 0, sensor: true },
+      Transform: {},
+    },
+    entity: [{ name: "zone_shape", shape: { kind: "box", half_extents: [2, 1, 2] } }],
+  };
   return t.invoke("scene.load", { scene }).root;
 }
 
@@ -28,19 +23,15 @@ shape = {kind = box, half_extents = (2, 1, 2)}
 function creature(t: Test, x: number, tagged: boolean): Entity {
   const ids = new Array(15).fill(0);
   if (tagged) ids[0] = t.registry.symbol("combat.damageable");
-  const scene = `[scene]
-Health.current = 100
-Health.max = 100
-Tags.count = ${tagged ? 1 : 0}
-Tags.ids = (${ids.join(", ")})
-RigidBody.shape = &body_shape
-RigidBody.gravity_factor = 0
-RigidBody.allow_sleeping = false
-Transform.translation = (${x}, 0, 0)
-
-[entity body_shape]
-shape = {kind = sphere, radius = 0.5}
-`;
+  const scene = {
+    scene: {
+      Health: { current: 100, max: 100 },
+      Tags: { count: tagged ? 1 : 0, ids },
+      RigidBody: { shape: "&body_shape", gravity_factor: 0, allow_sleeping: false },
+      Transform: { translation: [x, 0, 0] },
+    },
+    entity: [{ name: "body_shape", shape: { kind: "sphere", radius: 0.5 } }],
+  };
   return t.invoke("scene.load", { scene }).root;
 }
 

@@ -1,8 +1,11 @@
-//! Scene files as text: `scene.load` reads them against the Registry's descriptors and
-//! `scene.save` writes them back in canonical form.
+//! Entity files: `scene.load` reads them as JSON objects against the Registry's descriptors,
+//! the reader reads their TOML with every error at its line and column, and `scene.save` writes
+//! the tree back in the canonical order.
 
 use luna_abi::status;
 use luna_app::{ApiCall, App, CapError, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_data::toml::{self as luna_toml, Width};
+use luna_data::{Item, json};
 use luna_ecs::{
     ComponentDesc, Entity, FieldDesc, FieldHint, Prefab, Registry, ScalarKind, Symbol, component,
 };
@@ -10,7 +13,7 @@ use luna_scene::{
     Asset, AssetId, AssetsModule, BlobRef, CodecName, KindName, Name, SceneModule, Transform,
     VALUE_BLOB, assets_api, codec_api,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 component! {
     pub struct Body {
@@ -53,14 +56,16 @@ component! {
 
 const ROCK: &str = "7n6g68cgg2";
 
-/// A project holding `rock.luna`, the asset `ROCK` with its part `lid`.
+/// A project holding `rock.scene.toml`, the asset `ROCK` with its part `lid`, and `field.scene.toml`.
 fn project() -> String {
     static WRITTEN: std::sync::Once = std::sync::Once::new();
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("text-project");
     WRITTEN.call_once(|| {
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let rock = format!("[scene id={ROCK}]\n\n[entity lid]\n");
-        std::fs::write(root.join("rock.luna"), rock).unwrap();
+        let rock = format!("[scene]\nid = \"{ROCK}\"\n\n[[entity]]\nname = \"lid\"\n");
+        std::fs::write(root.join("rock.scene.toml"), rock).unwrap();
+        std::fs::write(root.join("field.scene.toml"), FIELD).unwrap();
     });
     root.to_str().unwrap().to_string()
 }
@@ -77,23 +82,47 @@ fn app() -> App {
     app
 }
 
-fn load(app: &mut App, text: &str) -> Result<Entity, CapError> {
-    let root = app.invoke("scene.load", json!({ "scene": text }))?;
+/// TOML text as the JSON `scene.load` takes.
+fn as_json(text: &str) -> Value {
+    luna_toml::parse(text).unwrap().to_json()
+}
+
+fn load_json(app: &mut App, scene: Value) -> Result<Entity, CapError> {
+    let root = app.invoke("scene.load", json!({ "scene": scene }))?;
     Ok(Entity::from_bits(root["root"].as_u64().unwrap()).unwrap())
 }
 
+fn load(app: &mut App, text: &str) -> Result<Entity, CapError> {
+    load_json(app, as_json(text))
+}
+
+/// The tree of `root` as new TOML text, from the model `scene.save` sends.
 fn save(app: &mut App, root: Entity) -> String {
     let saved = app
         .invoke("scene.save", json!({ "root": root.to_bits() }))
         .unwrap();
-    saved.as_str().unwrap().to_string()
+    let w = &app.registry;
+    let model = luna_scene::write_scene(w, root, &luna_scene::codecs(w)).unwrap();
+    assert_eq!(
+        json::from_value(&saved).unwrap(),
+        Item::new(luna_data::Value::Table(model.clone())),
+        "scene.save sends the model"
+    );
+    luna_toml::write(&model, Width::F32)
 }
 
+/// The errors of reading TOML `text` as an entity file, each as `line:col: message`, one per
+/// line; nothing is spawned.
 fn error(app: &mut App, text: &str) -> String {
     let before = app.registry.entity_count();
-    let err = load(app, text).unwrap_err().to_string();
+    let file = luna_toml::parse(text).unwrap();
+    let w = &app.registry;
+    let codecs = luna_scene::codecs(w);
+    let read = luna_scene::read_scene(w, &file, &codecs, &|id| luna_scene::find(w, id));
+    let errors = read.expect_err("the file has errors");
     assert_eq!(app.registry.entity_count(), before, "nothing is spawned");
-    err
+    let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    lines.join("\n")
 }
 
 fn name(w: &Registry, e: Entity) -> Option<&str> {
@@ -103,14 +132,15 @@ fn name(w: &Registry, e: Entity) -> Option<&str> {
 #[test]
 fn fields_at_their_default_are_left_out_and_read_back_as_the_default() {
     let mut app = app();
-    let text = "\
-[scene id=4nqfxpn5nv]
-Body.mass = 2kg
+    let text = r#"[scene]
+id = "4nqfxpn5nv"
+Body = { mass = 2 }
 
-[entity part]
-Body
-Transform
-";
+[[entity]]
+name = "part"
+Body = {}
+Transform = {}
+"#;
     let root = load(&mut app, text).unwrap();
     let part = app.registry.children(root).next().unwrap();
     let w = &app.registry;
@@ -130,18 +160,15 @@ Transform
 #[test]
 fn enum_flag_unit_and_colour_fields_round_trip() {
     let mut app = app();
-    let text = "\
-[scene]
-Body.motion_type = static
-Body.mass = 5000kg
-Paint.tint = #33ff66
-Paint.ui = #33ff66
-Paint.raw = (0.1, 0.2, 0.3)
-Timer.flags = [repeat]
+    let text = r#"[scene]
+Body = { motion_type = "static", mass = 5000 }
+Paint = { tint = [0.25, 1, 0.5, 1], ui = [0.2, 1, 0.4], raw = [0.1, 0.2, 0.3] }
+Timer = { flags = ["repeat"] }
 
-[entity other]
-Paint.tint = (0.3, 0.2, 0.1, 0.5)
-";
+[[entity]]
+name = "other"
+Paint = { tint = [0.3, 0.2, 0.1, 0.5] }
+"#;
     let root = load(&mut app, text).unwrap();
     let other = app.registry.children(root).next().unwrap();
     let w = &app.registry;
@@ -149,20 +176,96 @@ Paint.tint = (0.3, 0.2, 0.1, 0.5)
     assert_eq!((body.motion_type, body.mass), (0, 5000.0));
     assert_eq!(w.get::<Timer>(root).unwrap().flags, 1);
     let paint = w.get::<Paint>(root).unwrap();
-    // 0x33 and 0x66 are sRGB 0.2 and 0.4, linear 0.0331048 and 0.1328683.
-    for (got, want) in paint.tint.iter().zip([0.033_104_8, 1.0, 0.132_868_3, 1.0]) {
-        assert!((got - want).abs() < 1e-6, "{:?}", paint.tint);
-    }
+    assert_eq!(
+        paint.tint,
+        [0.25, 1.0, 0.5, 1.0],
+        "a colour in the field's own space"
+    );
     assert_eq!(paint.ui, [0.2, 1.0, 0.4]);
     assert_eq!(paint.raw, [0.1, 0.2, 0.3]);
     assert_eq!(w.get::<Paint>(other).unwrap().tint, [0.3, 0.2, 0.1, 0.5]);
     assert_eq!(save(&mut app, root), text);
+}
 
-    let grams = load(&mut app, "[scene]\nBody.mass = 500g\n").unwrap();
-    assert_eq!(app.registry.get::<Body>(grams).unwrap().mass, 0.5);
-    assert_eq!(save(&mut app, grams), "[scene]\nBody.mass = 0.5kg\n");
-    let err = error(&mut app, "[scene]\nBody.mass = 2m\n");
-    assert!(err.contains("2:1:") && err.contains("mass"), "{err}");
+/// The demo-like scene of the project, `field.scene.toml`.
+const FIELD: &str = r#"# Two balls on a slab.
+[scene]
+id = "4nqfxpn5nv"
+Draw = { mesh = "&slab" }
+
+[[entity]]
+name = "slab"
+Body = { motion_type = "static", mass = 0.5 }
+Transform = { translation = [0, -0.5, 0], scale = [40, 0.5, 40] }
+
+[[entity]]
+name = "ball"
+parent = "slab"
+Body = { shape = "&slab" }
+Paint.tint = [0.85, 0.2, 0.15, 1]
+Paint.raw = [1, 2, 3]
+Timer = { flags = ["repeat", "paused"], period = 0.25 }
+"#;
+
+#[test]
+fn a_scene_file_reads_into_the_same_tree_as_its_json_form() {
+    let mut app = app();
+    project();
+    let from_file = app
+        .invoke("scene.load", json!({ "path": "field.scene.toml" }))
+        .unwrap();
+    let from_file = Entity::from_bits(from_file["root"].as_u64().unwrap()).unwrap();
+    let sent = json!({
+        "scene": { "id": "4nqfxpn5nv", "Draw": { "mesh": "&slab" } },
+        "entity": [
+            { "name": "slab", "Body": { "motion_type": "static", "mass": 0.5 },
+              "Transform": { "translation": [0, -0.5, 0], "scale": [40, 0.5, 40] } },
+            { "name": "ball", "parent": "slab", "Body": { "shape": "&slab" },
+              "Paint": { "tint": [0.85, 0.2, 0.15, 1], "raw": [1, 2, 3] },
+              "Timer": { "flags": ["repeat", "paused"], "period": 0.25 } },
+        ],
+    });
+    let from_json = load_json(&mut app, sent.clone()).unwrap();
+    for root in [from_file, from_json] {
+        let w = &app.registry;
+        let slab = w.children(root).next().unwrap();
+        let ball = w.children(slab).next().unwrap();
+        assert_eq!(w.get::<Draw>(root).unwrap().mesh, Some(slab));
+        assert_eq!(w.get::<Body>(ball).unwrap().shape, Some(slab));
+        assert_eq!(w.get::<Timer>(ball).unwrap().flags, 3);
+        assert_eq!(name(w, ball), Some("ball"));
+    }
+    let canonical = r#"[scene]
+id = "4nqfxpn5nv"
+Draw = { mesh = "&slab" }
+
+[[entity]]
+name = "slab"
+Body = { motion_type = "static", mass = 0.5 }
+Transform = { translation = [0, -0.5, 0], scale = [40, 0.5, 40] }
+
+[[entity]]
+name = "ball"
+parent = "slab"
+Body = { shape = "&slab" }
+Paint = { tint = [0.85, 0.2, 0.15, 1], raw = [1, 2, 3] }
+Timer = { flags = ["repeat", "paused"], period = 0.25 }
+"#;
+    assert_eq!(save(&mut app, from_file), canonical);
+    assert_eq!(save(&mut app, from_json), canonical);
+}
+
+#[test]
+fn a_component_as_an_inline_table_and_as_dotted_lines_reads_the_same() {
+    let app = app();
+    let inline =
+        "[scene]\nBody = { motion_type = \"static\", mass = 2 }\nPaint = { raw = [1, 2, 3] }\n";
+    let dotted = "[scene]\nBody.motion_type = \"static\"\nBody.mass = 2\nPaint.raw = [1, 2, 3]\n";
+    let read = |text: &str| {
+        let file = luna_toml::parse(text).unwrap();
+        luna_scene::read_scene(&app.registry, &file, &Default::default(), &|_| None).unwrap()
+    };
+    assert_eq!(read(inline), read(dotted));
 }
 
 /// A component `name` with one f32 field `size`.
@@ -183,7 +286,7 @@ fn sized(name: &str) -> ComponentDesc {
 }
 
 #[test]
-fn short_component_names_resolve_and_an_ambiguous_one_is_an_error_naming_both() {
+fn a_short_component_name_resolves_and_an_ambiguous_one_names_every_candidate() {
     let mut app = app();
     app.registry
         .register_dynamic(sized("game.a::Shape"))
@@ -192,14 +295,10 @@ fn short_component_names_resolve_and_an_ambiguous_one_is_an_error_naming_both() 
         .register_dynamic(sized("game.b::Shape"))
         .unwrap();
 
-    let text = "\
-[scene]
-game.a::Shape.size = 2
-Body.mass = 3kg
-";
+    let text = "[scene]\n\"game.a::Shape\" = { size = 2 }\nBody = { mass = 3 }\n";
     let root = load(&mut app, text).unwrap();
     assert_eq!(app.registry.get::<Body>(root).unwrap().mass, 3.0);
-    let full = load(&mut app, "[scene]\nluna-scene::Body.mass = 3kg\n").unwrap();
+    let full = load(&mut app, "[scene]\n\"luna-scene::Body\" = { mass = 3 }\n").unwrap();
     assert_eq!(app.registry.get::<Body>(full).unwrap().mass, 3.0);
     assert_eq!(
         save(&mut app, root),
@@ -207,7 +306,7 @@ Body.mass = 3kg
         "full names where short ones are not unique"
     );
 
-    let err = error(&mut app, "[scene]\nShape.size = 2\n");
+    let err = error(&mut app, "[scene]\nShape = { size = 2 }\n");
     assert!(
         err.contains("2:1:") && err.contains("game.a::Shape") && err.contains("game.b::Shape"),
         "{err}"
@@ -217,23 +316,147 @@ Body.mass = 3kg
 #[test]
 fn an_unknown_field_is_an_error_with_its_line_and_the_nearest_name() {
     let mut app = app();
-    let err = error(&mut app, "[scene]\nBody.mass = 1kg\nBody.mas = 2\n");
+    let err = error(&mut app, "[scene]\nBody = { mass = 1, mas = 2 }\n");
     assert!(
-        err.contains("3:6:") && err.contains(r#"did you mean "mass"?"#),
+        err.contains("2:20:") && err.contains(r#"did you mean "mass"?"#),
         "{err}"
     );
-    let err = error(&mut app, "[scene]\n\n[entity a]\nBdy.mass = 2\n");
+    let err = error(
+        &mut app,
+        "[scene]\n\n[[entity]]\nname = \"a\"\nBdy = { mass = 2 }\n",
+    );
     assert!(
-        err.contains("4:1:") && err.contains(r#"did you mean "Body"?"#),
+        err.contains("5:1:") && err.contains(r#"did you mean "Body"?"#),
         "{err}"
     );
-    let err = error(&mut app, "[scene]\nBody.motion_type = statik\n");
-    assert!(err.contains(r#"did you mean "static"?"#), "{err}");
 }
 
-/// The asset `ROCK`, loaded from `rock.luna`, with its part `lid`.
+#[test]
+fn an_enum_or_flag_name_that_is_not_declared_names_the_declared_ones() {
+    let mut app = app();
+    let err = error(&mut app, "[scene]\nBody = { motion_type = \"statik\" }\n");
+    assert!(
+        err.contains("2:24:") && err.contains("static, kinematic, dynamic"),
+        "{err}"
+    );
+    let err = error(&mut app, "[scene]\nTimer.flags = [\"repeat\", \"pausd\"]\n");
+    assert!(
+        err.contains("2:26:") && err.contains("\"pausd\"") && err.contains("repeat, paused"),
+        "the element's own position: {err}"
+    );
+}
+
+#[test]
+fn a_unit_suffix_is_refused_with_the_number_to_write() {
+    let mut app = app();
+    let err = error(&mut app, "[scene]\nBody = { mass = \"20kg\" }\n");
+    assert!(
+        err.contains("2:17:") && err.contains("Body.mass is a number in kg: write mass = 20"),
+        "{err}"
+    );
+    let err = error(&mut app, "[scene]\nBody = { mass = \"500g\" }\n");
+    assert!(
+        err.contains("write mass = 0.5"),
+        "converted to the field's unit: {err}"
+    );
+    let err = error(&mut app, "[scene]\nBody = { mass = \"2m\" }\n");
+    assert!(err.contains("in kg") && err.contains("length"), "{err}");
+}
+
+#[test]
+fn a_hex_colour_is_refused_with_its_array_in_the_field_s_space() {
+    let mut app = app();
+    let err = error(&mut app, "[scene]\nPaint = { tint = \"#d93326\" }\n");
+    assert!(
+        err.contains("2:18:")
+            && err.contains("Paint.tint is a linear colour [r, g, b, a]")
+            && err.contains("#d93326 is [0.69387174, 0.033104766, 0.019382361, 1]"),
+        "{err}"
+    );
+    let err = error(&mut app, "[scene]\nPaint = { ui = \"#336699\" }\n");
+    assert!(
+        err.contains("an sRGB colour [r, g, b]") && err.contains("[0.2, 0.4, 0.6]"),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_f32_field_reads_the_nearest_f32_of_its_text() {
+    let mut app = app();
+    // Just above the midpoint between 1 and the next f32: rounded once it is the next f32,
+    // through an f64 it is the midpoint and then 1.
+    let text = "1.00000005960464477539062500001";
+    assert_eq!(text.parse::<f32>().unwrap(), 1.000_000_1);
+    assert_eq!(text.parse::<f64>().unwrap() as f32, 1.0);
+    let file = luna_toml::parse(&format!("[scene]\nBody = {{ mass = {text} }}\n")).unwrap();
+    let w = &app.registry;
+    let scene = luna_scene::read_scene(w, &file, &Default::default(), &|_| None).unwrap();
+    let root = luna_scene::load(&mut app.registry, &scene, None).unwrap();
+    assert_eq!(app.registry.get::<Body>(root).unwrap().mass, 1.000_000_1);
+}
+
+#[test]
+fn every_error_of_a_file_is_reported_with_its_line_and_column() {
+    let mut app = app();
+    let text = r#"[scene]
+Body = { mass = "heavy", motion_type = "statik" }
+Paint = { raw = [1, "two", 3] }
+
+[[entity]]
+name = "a"
+Bdy = {}
+Draw = { mesh = "&nobody" }
+"#;
+    let err = error(&mut app, text);
+    let lines: Vec<&str> = err.lines().collect();
+    for at in ["2:17:", "2:40:", "3:21:", "7:1:", "8:17:"] {
+        assert!(lines.iter().any(|l| l.starts_with(at)), "{at} in:\n{err}");
+    }
+    assert_eq!(lines.len(), 5, "{err}");
+}
+
+#[test]
+fn entity_names_with_spaces_are_read_and_names_with_slash_colon_or_hash_are_refused() {
+    let mut app = app();
+    let text = r#"[scene]
+Draw = { mesh = "&Left Door" }
+
+[[entity]]
+name = "Left Door"
+Body = {}
+"#;
+    let root = load(&mut app, text).unwrap();
+    let door = app.registry.children(root).next().unwrap();
+    assert_eq!(name(&app.registry, door), Some("Left Door"));
+    assert_eq!(app.registry.get::<Draw>(root).unwrap().mesh, Some(door));
+    assert_eq!(save(&mut app, root), text, "the name is kept");
+    for bad in ["a:b", "a#b", "&a", "@a"] {
+        let text = format!("[scene]\n\n[[entity]]\nname = \"{bad}\"\n");
+        let err = error(&mut app, &text);
+        assert!(
+            err.contains("4:8:") && err.contains("no name"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_parent_written_after_its_child_is_an_error_saying_to_write_it_first() {
+    let mut app = app();
+    let text =
+        "[scene]\n\n[[entity]]\nname = \"knob\"\nparent = \"lid\"\n\n[[entity]]\nname = \"lid\"\n";
+    let err = error(&mut app, text);
+    assert!(
+        err.contains("5:1:")
+            && err
+                .contains("parent = \"lid\" names an entity written later; write the parent first"),
+        "{err}"
+    );
+}
+
+/// The asset `ROCK`, loaded from `rock.scene.toml`, with its part `lid`.
 fn rock(app: &mut App) -> (Entity, Entity) {
-    let id = luna_format::AssetId::parse(ROCK).unwrap().bits();
+    let id = luna_data::AssetId::parse(ROCK).unwrap().bits();
     let rock = luna_scene::load_asset(&mut app.registry, id, "").unwrap();
     assert!(app.registry.get::<Asset>(rock).is_some());
     let lid = app.registry.children(rock).next().unwrap();
@@ -245,14 +468,14 @@ fn local_references_and_asset_references_resolve() {
     let mut app = app();
     let (rock, lid) = rock(&mut app);
     let text = format!(
-        "\
-[scene]
-Draw.mesh = @rock.luna#{ROCK}
-Draw.parts = [&part, @rock.luna#{ROCK}:lid]
+        r#"[scene]
+Draw.mesh = "@rock.scene.toml#{ROCK}"
+Draw.parts = ["&part", "@rock.scene.toml#{ROCK}:lid"]
 
-[entity part]
-Body.shape = &root
-"
+[[entity]]
+name = "part"
+Body = {{ shape = "&root" }}
+"#
     );
     let root = load(&mut app, &text).unwrap();
     let part = app.registry.children(root).next().unwrap();
@@ -267,25 +490,57 @@ Body.shape = &root
     );
     assert_eq!(save(&mut app, root), text);
 
-    let err = error(&mut app, "[scene]\nDraw.mesh = &nobody\n");
-    assert!(err.contains("2:1:") && err.contains("nobody"), "{err}");
+    let err = error(&mut app, "[scene]\nDraw = { mesh = \"&nobody\" }\n");
+    assert!(err.contains("2:17:") && err.contains("nobody"), "{err}");
 }
 
 #[test]
 fn an_asset_reference_whose_id_is_unknown_fails_the_load_and_spawns_nothing() {
     let mut app = app();
     rock(&mut app);
-    for text in [
-        "[scene]\nDraw.mesh = @rock.lvgm#zzzzzzzzzz\n",
-        "[scene]\n\n[entity a]\nDraw.mesh = @rock.lvgm#7n6g68cgg2:nope\n",
+    for scene in [
+        json!({ "scene": { "Draw": { "mesh": "@rock.lvgm#zzzzzzzzzz" } } }),
+        json!({ "scene": {}, "entity": [{ "name": "a", "Draw": { "mesh": "@rock.lvgm#7n6g68cgg2:nope" } }] }),
     ] {
-        let err = error(&mut app, text);
+        let before = app.registry.entity_count();
+        let err = load_json(&mut app, scene).unwrap_err().to_string();
         assert!(err.contains("zzzzzzzzzz") || err.contains("nope"), "{err}");
+        assert_eq!(app.registry.entity_count(), before, "nothing is spawned");
     }
 }
 
-/// A module whose blob `game::shape` holds a box's three f32 half extents, written in scene
-/// files as `{half_extents = (x, y, z)}`.
+#[test]
+fn scene_load_takes_an_entity_file_as_a_json_object_and_reports_json_pointers() {
+    let mut app = app();
+    let scene = json!({
+        "scene": { "Body": { "mass": 2 } },
+        "entity": [
+            { "name": "a", "Body": { "motion_type": "statik" } },
+            { "name": "b", "Draw": { "parts": ["&a", "&nobody"] } },
+        ],
+    });
+    let err = load_json(&mut app, scene).unwrap_err().to_string();
+    assert!(err.contains("/entity/0/Body/motion_type: "), "{err}");
+    assert!(err.contains("/entity/1/Draw/parts/1: "), "{err}");
+    let err = app
+        .invoke(
+            "scene.load",
+            json!({ "scene": { "scene": { "Body": null } } }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("/scene/Body: there is no null"), "{err}");
+    let err = app
+        .invoke("scene.load", json!({ "scene": "[scene]\n" }))
+        .unwrap_err();
+    assert!(
+        matches!(err, CapError::InvalidArgs(_)),
+        "text is not taken: {err}"
+    );
+}
+
+/// A module whose blob `game::shape` holds a box's three f32 half extents, written in entity
+/// files as `{ half_extents = [x, y, z] }`.
 struct Shapes;
 
 const SHAPE: &str = "game::shape";
@@ -318,32 +573,23 @@ fn shape_codec(call: &mut ApiCall) -> i32 {
         w.register_blob(VALUE_BLOB),
     );
     if entry == luna_scene::DECODE {
-        let text = std::str::from_utf8(w.blob(e, value).unwrap()).unwrap();
-        let Ok(luna_format::Value::Map(fields)) = luna_format::Value::parse_one(text) else {
-            return status::INVALID;
-        };
-        let Some((_, luna_format::Value::Tuple(half))) =
-            fields.iter().find(|(k, _)| k == "half_extents")
-        else {
+        let v: Value = serde_json::from_slice(w.blob(e, value).unwrap()).unwrap();
+        let Some(half) = v["half_extents"].as_array() else {
             return status::INVALID;
         };
         let bytes: Vec<u8> = half
             .iter()
-            .flat_map(|x| (x.number_in("m").unwrap() as f32).to_le_bytes())
+            .flat_map(|x| (x.as_f64().unwrap() as f32).to_le_bytes())
             .collect();
         w.set_blob(e, blob, bytes);
     } else {
-        let half: Vec<luna_format::Value> = w
+        let half: Vec<f32> = w
             .blob(e, blob)
             .unwrap()
             .chunks(4)
-            .map(|c| luna_format::Value::float(f32::from_le_bytes(c.try_into().unwrap())))
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
             .collect();
-        let text = luna_format::Value::Map(vec![(
-            "half_extents".into(),
-            luna_format::Value::Tuple(half),
-        )])
-        .to_text();
+        let text = json!({ "half_extents": half }).to_string();
         w.set_blob(e, value, text.into_bytes());
     }
     status::OK
@@ -374,19 +620,19 @@ impl Module for Shapes {
 }
 
 #[test]
-fn blobs_go_through_their_codec_as_value_text() {
+fn blobs_go_through_their_codec_as_json() {
     let mut app = app();
     app.add_module(Shapes).unwrap();
-    let text = "\
-[scene]
-Prefab
+    let text = r#"[scene]
+Prefab = {}
 
-[entity part]
-Body.shape = &root
-note = \"hello\"
-shape = {half_extents = (2, 1, 2)}
-sound = base64\"AQID\"
-";
+[[entity]]
+name = "part"
+Body = { shape = "&root" }
+note = "hello"
+shape = { half_extents = [2, 1, 2] }
+sound = { base64 = "AQID" }
+"#;
     let root = load(&mut app, text).unwrap();
     let part = app.registry.children(root).next().unwrap();
     let w = &app.registry;
@@ -407,8 +653,23 @@ sound = base64\"AQID\"
     );
     assert_eq!(save(&mut app, root), text);
 
-    let err = error(&mut app, "[scene]\nshape = {radius = 1}\n");
+    let err = error(&mut app, "[scene]\nshape = { radius = 1 }\n");
     assert!(err.contains("2:1:") && err.contains("game::shape"), "{err}");
+}
+
+#[test]
+fn a_blob_named_like_a_structural_key_is_refused_when_registered() {
+    for key in ["name", "from", "without", "removed", "use", "when"] {
+        let name = format!("game::{key}");
+        let refused = std::panic::catch_unwind(|| Registry::new().register_blob(&name));
+        let message = refused.expect_err("refused");
+        let message = message.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains(&format!("`{name}`")) && message.contains("key of entity files"),
+            "{message}"
+        );
+    }
+    Registry::new().register_blob("game::names");
 }
 
 #[test]
@@ -421,12 +682,12 @@ fn a_data_kind_file_whose_root_lacks_the_kind_component_is_refused() {
     };
     assets_api::register_kind(&api, &mut app.registry, &kind).unwrap();
 
-    let err = error(&mut app, "[paint]\nBody.mass = 2kg\n");
+    let err = error(&mut app, "[paint]\nBody = { mass = 2 }\n");
     assert!(
-        err.contains("1:1:") && err.contains("luna-scene::Paint"),
+        err.contains("1:2:") && err.contains("luna-scene::Paint"),
         "{err}"
     );
-    let text = "[paint]\nPaint.raw = (1, 2, 3)\n";
+    let text = "[paint]\nPaint = { raw = [1, 2, 3] }\n";
     let root = load(&mut app, text).unwrap();
     assert_eq!(save(&mut app, root), text);
 
@@ -437,15 +698,17 @@ fn a_data_kind_file_whose_root_lacks_the_kind_component_is_refused() {
 #[test]
 fn names_are_kept_and_generated_names_are_unique() {
     let mut app = app();
-    let text = "\
-[scene]
+    let text = r#"[scene]
 
-[entity lid]
-Body
+[[entity]]
+name = "lid"
+Body = {}
 
-[entity knob parent=lid]
-Body
-";
+[[entity]]
+name = "knob"
+parent = "lid"
+Body = {}
+"#;
     let root = load(&mut app, text).unwrap();
     let lid = app.registry.children(root).next().unwrap();
     let knob = app.registry.children(lid).next().unwrap();
@@ -465,10 +728,16 @@ Body
     assert_eq!(
         saved,
         format!(
-            "{text}\n[entity transform_1]\nTransform\n\n[entity entity_1]\n\n[entity lid_1]\nBody\n"
+            "{text}\n[[entity]]\nname = \"transform_1\"\nTransform = {{}}\n\n[[entity]]\nname = \"entity_1\"\n\n[[entity]]\nname = \"lid_1\"\nBody = {{}}\n"
         )
     );
 
-    let err = error(&mut app, "[scene]\n\n[entity a]\n\n[entity a]\n");
-    assert!(err.contains("5:1:") && err.contains("`a`"), "{err}");
+    let err = error(
+        &mut app,
+        "[scene]\n\n[[entity]]\nname = \"a\"\n\n[[entity]]\nname = \"a\"\n",
+    );
+    assert!(
+        err.contains("7:8:") && err.contains("`a` is written twice: at 4:8 and 7:8"),
+        "{err}"
+    );
 }

@@ -8,7 +8,7 @@
 //!
 //! The game is data: `assets/project.luna` lists its modules, its module directory (the example
 //! counter script module in `assets/modules/counter`), its settings and its first scene,
-//! `assets/scene.luna`, whose meshes and texture are imported assets. Behaviour is the `demo`
+//! `assets/demo.scene.toml`, whose meshes and texture are imported assets. Behaviour is the `demo`
 //! plugin: `demo.camera` flies the camera on the gameplay actions, `demo.bodies` draws physics
 //! objects that come without a mesh.
 

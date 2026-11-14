@@ -340,7 +340,7 @@ fn a_source_without_a_description_gets_one() {
         "7n6g68cgg2"
     );
     assert!(read(&root, "b.txt.luna").starts_with("[import id=7n6g68cgg2 "));
-    let id = luna_format::AssetId::parse("7n6g68cgg2").unwrap().bits();
+    let id = luna_data::AssetId::parse("7n6g68cgg2").unwrap().bits();
     assert_eq!(
         luna_scene::asset_path(&app.registry, id),
         Some("b.txt".into())
@@ -687,7 +687,7 @@ fn part_sections_apply_after_every_import_and_after_a_cache_hit() {
 
 #[test]
 fn use_replaces_an_imported_part_and_a_reimport_keeps_the_extracted_file() {
-    let extracted = "// Tuned by hand.\n[line id=shjzn0f7en]\nLine.number = 42\n";
+    let extracted = "# Tuned by hand.\n[line]\nid = \"shjzn0f7en\"\nLine = { number = 42 }\n";
     let root = project(
         "use",
         &[
@@ -695,21 +695,22 @@ fn use_replaces_an_imported_part_and_a_reimport_keeps_the_extracted_file() {
             (
                 "a.txt.luna",
                 "[import id=w84e430t70 importer=game.text]\n\n\
-                 [entity root/hello use=@lines/hello.luna#shjzn0f7en]\n",
+                 [entity root/hello use=@lines/hello.line.toml#shjzn0f7en]\n",
             ),
-            ("lines/hello.luna", extracted),
+            ("lines/hello.line.toml", extracted),
         ],
     );
     let mut app = app(&root);
     let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
     assert_eq!(parts(&app, asset), [("bye".into(), 1)]);
-    let scene = "[scene]\n\n[entity p]\nPointer.at = @a.txt#w84e430t70:hello\n";
+    let scene = json!({ "scene": {},
+                        "entity": [{ "name": "p", "Pointer": { "at": "@a.txt#w84e430t70:hello" } }] });
     let out = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let p = app.registry.children(entity(&out["root"])).next().unwrap();
     let at = app.registry.get::<Pointer>(p).unwrap().at.unwrap();
     assert_eq!(app.registry.get::<Line>(at).unwrap().number, 42);
     assert_eq!(
-        luna_scene::find_path(&app.registry, "lines/hello.luna"),
+        luna_scene::find_path(&app.registry, "lines/hello.line.toml"),
         Some(at)
     );
 
@@ -717,7 +718,7 @@ fn use_replaces_an_imported_part_and_a_reimport_keeps_the_extracted_file() {
     assert_eq!(app.invoke("asset.import", forced).unwrap()["cached"], false);
     assert_eq!(runs(&app), 2);
     assert_eq!(parts(&app, asset), [("bye".into(), 1)]);
-    assert_eq!(read(&root, "lines/hello.luna"), extracted);
+    assert_eq!(read(&root, "lines/hello.line.toml"), extracted);
 }
 
 #[test]
@@ -781,7 +782,10 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
         "watch",
         &[
             ("a.txt", "one"),
-            ("lines/l.luna", "[line id=e4k62kd2pa]\nLine.number = 1\n"),
+            (
+                "lines/l.line.toml",
+                "[line]\nid = \"e4k62kd2pa\"\nLine = { number = 1 }\n",
+            ),
         ],
     );
     let mut app = app(&root);
@@ -793,14 +797,17 @@ fn a_changed_source_is_reimported_by_the_watch_system() {
     );
     app.registry.get_mut::<AssetSettings>(s).unwrap().watch_ms = 1;
     let asset = entity(&import(&mut app, "a.txt").unwrap()["asset"]);
-    let line = luna_scene::load_path(&mut app.registry, "lines/l.luna").unwrap();
+    let line = luna_scene::load_path(&mut app.registry, "lines/l.line.toml").unwrap();
     app.update();
 
     write(
         &root,
         &[
             ("a.txt", "three"),
-            ("lines/l.luna", "[line id=e4k62kd2pa]\nLine.number = 22\n"),
+            (
+                "lines/l.line.toml",
+                "[line]\nid = \"e4k62kd2pa\"\nLine = { number = 22 }\n",
+            ),
         ],
     );
     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -917,9 +924,10 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
         test,
         &[
             (
-                "scenes/main.luna",
-                "[scene id=4nqfxpn5nv]\n\n[entity holder]\nPointer.at = @a.txt#2jcsb9g1a3\n\n\
-                 [entity other]\nPointer.at = @lines/one.luna#5k6m7n8p9q\n",
+                "scenes/main.scene.toml",
+                "[scene]\nid = \"4nqfxpn5nv\"\n\n[[entity]]\nname = \"holder\"\n\
+                 Pointer = { at = \"@a.txt#2jcsb9g1a3\" }\n\n[[entity]]\nname = \"other\"\n\
+                 Pointer = { at = \"@lines/one.line.toml#5k6m7n8p9q\" }\n",
             ),
             ("a.txt", "hello\nword"),
             (
@@ -933,11 +941,17 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
             ),
             ("b.txt", "unused"),
             ("b.txt.luna", "[import id=3k4m5n6p7q importer=game.text]\n"),
-            ("lines/one.luna", "[line id=5k6m7n8p9q]\nLine.number = 1\n"),
-            ("lines/two.luna", "[line id=8r9s0t1v2w]\nLine.number = 2\n"),
             (
-                "lines/hidden.luna",
-                "[line id=9x0y1z2a3b]\nLine.number = 3\n",
+                "lines/one.line.toml",
+                "[line]\nid = \"5k6m7n8p9q\"\nLine = { number = 1 }\n",
+            ),
+            (
+                "lines/two.line.toml",
+                "[line]\nid = \"8r9s0t1v2w\"\nLine = { number = 2 }\n",
+            ),
+            (
+                "lines/hidden.line.toml",
+                "[line]\nid = \"9x0y1z2a3b\"\nLine = { number = 3 }\n",
             ),
             ("docs/readme.md", "read me"),
             ("docs/hidden.md", "hidden"),
@@ -949,7 +963,7 @@ fn cooking_project(test: &str, package: &str) -> PathBuf {
     )
 }
 
-const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = @scenes/main.luna#4nqfxpn5nv\n\
+const COOKING: &str = "[project]\nname = \"cook\"\nmain_scene = @scenes/main.scene.toml#4nqfxpn5nv\n\
                        module_dirs = [\"modules\"]\n\n\
                        [importer game.text]\nTextImport.repeat = 2\n\n\
                        [when web]\nTextImport.repeat = 3\n";
@@ -970,7 +984,7 @@ fn cook(app: &mut App, root: &Path) -> (luna_scene::Pack, Vec<String>) {
 }
 
 fn id(text: &str) -> u64 {
-    luna_format::AssetId::parse(text).unwrap().bits()
+    luna_data::AssetId::parse(text).unwrap().bits()
 }
 
 #[test]
@@ -986,8 +1000,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
             ("modules/m/m.ts", "raw"),
             ("project.luna", "project"),
             ("a.txt", "import"),
-            ("scenes/main.luna", "scene"),
-            ("lines/one.luna", "line"),
+            ("scenes/main.scene.toml", "scene"),
+            ("lines/one.line.toml", "line"),
         ],
         "the main scene, what it references, the project and its module; no docs"
     );
@@ -1010,8 +1024,8 @@ fn cooking_collects_the_main_scene_and_everything_it_references() {
 #[test]
 fn include_paths_add_raw_files_and_exclude_paths_win() {
     let package = format!(
-        "{WEB}include = [@lines/two.luna#8r9s0t1v2w]\n\
-         include_paths = [\"docs/**\", \"lines/*.luna\"]\n\
+        "{WEB}include = [@lines/two.line.toml#8r9s0t1v2w]\n\
+         include_paths = [\"docs/**\", \"lines/*.toml\"]\n\
          exclude_paths = [\"**/hidden*\", \"a.txt\"]\ndocs = true\n"
     );
     let root = cooking_project("cook-paths", &package);
@@ -1019,9 +1033,12 @@ fn include_paths_add_raw_files_and_exclude_paths_win() {
     let (pack, imported) = cook(&mut app, &root);
     let readme = pack.get_path("docs/readme.md").unwrap();
     assert_eq!((readme.kind, readme.data), ("raw", &b"read me"[..]));
-    assert_eq!(pack.get(id("8r9s0t1v2w")).unwrap().path, "lines/two.luna");
+    assert_eq!(
+        pack.get(id("8r9s0t1v2w")).unwrap().path,
+        "lines/two.line.toml"
+    );
     assert_eq!(pack.get_path("modules/m/docs/m.luna").unwrap().kind, "docs");
-    for gone in ["docs/hidden.md", "lines/hidden.luna", "a.txt"] {
+    for gone in ["docs/hidden.md", "lines/hidden.line.toml", "a.txt"] {
         assert!(pack.get_path(gone).is_none(), "{gone} is excluded");
     }
     assert!(imported.is_empty(), "{imported:?}");
@@ -1096,7 +1113,7 @@ fn a_packaged_scene_loads_into_the_same_registry_as_its_text() {
     let mut app = app_with_project(&root, COOKING, &["web", "release"]);
     let (pack, _) = cook(&mut app, &root);
     let saved = |app: &mut App| {
-        let out = app.invoke("scene.load", json!({ "path": "scenes/main.luna" }));
+        let out = app.invoke("scene.load", json!({ "path": "scenes/main.scene.toml" }));
         let root = out.unwrap()["root"].clone();
         app.invoke("scene.save", json!({ "root": root })).unwrap()
     };

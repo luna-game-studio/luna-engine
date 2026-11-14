@@ -58,13 +58,13 @@ fn scene(name: &str, blob: Option<&[u8]>) -> Vec<u8> {
 }
 
 fn id(text: &str) -> u64 {
-    luna_format::AssetId::parse(text).unwrap().bits()
+    luna_data::AssetId::parse(text).unwrap().bits()
 }
 
 #[test]
 fn a_packaged_project_runs_from_a_mapped_pack() {
     let texels: Vec<u8> = (0..8u32 << 20).map(|i| i as u8).collect();
-    let project = "[project]\nname = \"Packed\"\nmain_scene = @scene.luna#4nqfxpn5nv\n\
+    let project = "[project]\nname = \"Packed\"\nmain_scene = @demo.scene.toml#4nqfxpn5nv\n\
                    modules = [luna.scene, luna.assets]\n";
     let entry = |id, kind: &str, path: &str, data| PackEntry {
         id,
@@ -77,7 +77,7 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
         entry(
             id("4nqfxpn5nv"),
             "scene",
-            "scene.luna",
+            "demo.scene.toml",
             scene("marker", None),
         ),
         entry(

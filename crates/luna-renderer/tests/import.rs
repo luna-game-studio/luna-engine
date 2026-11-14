@@ -301,7 +301,8 @@ fn a_scene_references_an_imported_mesh_by_id() {
     let imported = import(&mut app, "quad.obj");
     let mesh = entity(&imported["asset"]);
     let id = imported["id"].as_str().unwrap();
-    let scene = format!("[scene]\nMeshInstance.mesh = @quad.obj#{id}\nTransform\n");
+    let scene = json!({ "scene": { "MeshInstance": { "mesh": format!("@quad.obj#{id}") },
+                                   "Transform": {} } });
 
     let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let instance = entity(&root["root"]);
@@ -323,11 +324,7 @@ fn a_scene_references_an_imported_mesh_by_id() {
     let saved = app
         .invoke("scene.save", json!({ "root": instance.to_bits() }))
         .unwrap();
-    assert_eq!(
-        saved,
-        json!(scene),
-        "the reference keeps the mesh's path and id"
-    );
+    assert_eq!(saved, scene, "the reference keeps the mesh's path and id");
 }
 
 #[test]
@@ -338,7 +335,9 @@ fn the_import_module_documents_everything_it_registers() {
 #[test]
 fn a_spot_light_survives_a_scene_round_trip() {
     let (mut app, _root) = app("spot");
-    let scene = "[scene]\nSpotLight.color = [0.25, 1.0, 0.5]\nSpotLight.intensity = 30.0\nSpotLight.range = 7.0\nSpotLight.inner_angle = 0.2\nSpotLight.outer_angle = 0.6\nSpotLight.shadow_strength = 0.5\nTransform\n";
+    let scene = json!({ "scene": { "Transform": {}, "SpotLight": {
+        "color": [0.25, 1.0, 0.5], "intensity": 30.0, "range": 7.0, "inner_angle": 0.2,
+        "outer_angle": 0.6, "shadow_strength": 0.5 } } });
     let root = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let e = entity(&root["root"]);
     let loaded = app
@@ -351,7 +350,7 @@ fn a_spot_light_survives_a_scene_round_trip() {
         range: 7.0,
         inner_angle: 0.2,
         outer_angle: 0.6,
-        // A field the text leaves out is the light's default: it casts a shadow, with no bias.
+        // A field the file leaves out is the light's default: it casts a shadow, with no bias.
         cast_shadows: true,
         shadow_strength: 0.5,
         shadow_bias: 0.0,
@@ -360,13 +359,12 @@ fn a_spot_light_survives_a_scene_round_trip() {
     let saved = app
         .invoke("scene.save", json!({ "root": e.to_bits() }))
         .unwrap();
-    let text = saved.as_str().unwrap_or_default();
-    // Every field comes back out of the saved text, not only the component's name.
-    let again = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    // Every field comes back out of the saved file, not only the component's name.
+    let again = app.invoke("scene.load", json!({ "scene": saved })).unwrap();
     let again = app.registry.get::<SpotLight>(entity(&again["root"]));
     assert_eq!(
         again,
         Some(&written),
-        "the saved scene changed the light: {text}"
+        "the saved scene changed the light: {saved}"
     );
 }

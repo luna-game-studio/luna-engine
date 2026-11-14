@@ -26,23 +26,23 @@ modules = [luna.scene, luna.assets, luna.resource, luna.renderer, luna.render_im
 const PACKAGE: &str = r#"[package linux]
 platform = linux
 profile = release
-include = [@a.luna#q5p7tre7gk, @b.luna#6x7v05xdyj]
+include = [@a.scene.toml#q5p7tre7gk, @b.scene.toml#6x7v05xdyj]
 output = "switch.lpk"
 "#;
 
 /// Scene `id` with one sphere painted with material file `material`.
 fn scene_file(id: &str, material: &str) -> String {
     format!(
-        "[scene id={id}]\n\n[entity ball]\nMeshInstance.mesh = @sphere.lvgm#kna1gt9a62\n\
-         MeshInstance.material = {material}\n"
+        "[scene]\nid = \"{id}\"\n\n[[entity]]\nname = \"ball\"\n\
+         MeshInstance = {{ mesh = \"@sphere.lvgm#kna1gt9a62\", material = \"{material}\" }}\n"
     )
 }
 
-/// Material file `id` of colour `color` over the shared texture.
+/// Material file `id` of linear colour `color` over the shared texture.
 fn material_file(id: &str, color: &str) -> String {
     format!(
-        "[material id={id}]\nMaterial.base_color = {color}\n\
-         Material.base_color_tex = @texture.png#w84e430t70\n"
+        "[material]\nid = \"{id}\"\n\
+         Material = {{ base_color = {color}, base_color_tex = \"@texture.png#w84e430t70\" }}\n"
     )
 }
 
@@ -91,15 +91,21 @@ fn pack() -> &'static Path {
                 "sphere.lvgm.luna",
                 include_str!("../assets/sphere.lvgm.luna").into(),
             ),
-            ("mat_a.luna", material_file("e4k62kd2pa", "#d93326").into()),
-            ("mat_b.luna", material_file("34ymbsdj8c", "#2673d9").into()),
             (
-                "a.luna",
-                scene_file("q5p7tre7gk", "@mat_a.luna#e4k62kd2pa").into(),
+                "mat_a.material.toml",
+                material_file("e4k62kd2pa", "[0.69, 0.03, 0.02, 1]").into(),
             ),
             (
-                "b.luna",
-                scene_file("6x7v05xdyj", "@mat_b.luna#34ymbsdj8c").into(),
+                "mat_b.material.toml",
+                material_file("34ymbsdj8c", "[0.02, 0.17, 0.69, 1]").into(),
+            ),
+            (
+                "a.scene.toml",
+                scene_file("q5p7tre7gk", "@mat_a.material.toml#e4k62kd2pa").into(),
+            ),
+            (
+                "b.scene.toml",
+                scene_file("6x7v05xdyj", "@mat_b.material.toml#34ymbsdj8c").into(),
             ),
         ];
         for (path, bytes) in files {
@@ -153,19 +159,19 @@ fn shared_resident(app: &App) -> bool {
 #[test]
 fn returning_to_a_scene_within_the_idle_time_reads_nothing() {
     let mut app = packaged();
-    let a = load_scene(&mut app, "a.luna");
+    let a = load_scene(&mut app, "a.scene.toml");
     after(&mut app, 1_000);
     let first = stats(&mut app);
     // Each switch leaves a frame between the scenes, so a sweep sees the shared assets warm.
     app.registry.despawn(a);
     after(&mut app, 1_000);
-    let b = load_scene(&mut app, "b.luna");
+    let b = load_scene(&mut app, "b.scene.toml");
     after(&mut app, 1_000);
     app.registry.despawn(b);
     after(&mut app, 1_000);
 
     let before = stats(&mut app);
-    load_scene(&mut app, "a.luna");
+    load_scene(&mut app, "a.scene.toml");
     after(&mut app, 1_000);
     let back = stats(&mut app);
     println!("asset.stats in A: {first:#}");
@@ -191,13 +197,13 @@ fn returning_to_a_scene_within_the_idle_time_reads_nothing() {
 #[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
     let mut app = packaged();
-    let mut at = load_scene(&mut app, "a.luna");
+    let mut at = load_scene(&mut app, "a.scene.toml");
     after(&mut app, 1_000);
     let s = stats(&mut app);
     let shared_bytes = s["resident_bytes"].as_u64().unwrap();
     let mut times = vec![];
     for _ in 0..7 {
-        for next in ["b.luna", "a.luna"] {
+        for next in ["b.scene.toml", "a.scene.toml"] {
             app.registry.despawn(at);
             after(&mut app, 11_000);
             assert!(!shared_resident(&app), "unloaded after the idle time");
@@ -216,7 +222,7 @@ fn returning_after_the_idle_time_reads_the_pack_within_the_gate() {
             assert!(shared_resident(&app));
             assert_eq!(grew(&before, &loaded, "reloads"), 2, "both shared assets");
             assert_eq!(grew(&before, &loaded, "reload_bytes"), shared_bytes);
-            if next == "a.luna" {
+            if next == "a.scene.toml" {
                 times.push(ms);
             }
             after(&mut app, 1_000);

@@ -1,0 +1,9 @@
+# Extracted from ship.gltf's material `hull_paint` and tuned by hand since. ship.gltf.luna
+# points that part here, so importing the ship again keeps these values.
+[material]
+id = "shjzn0f7en"
+Material.base_color = [0.024157632, 0.07227185, 0.20863687, 1]
+Material.metallic = 0.1
+Material.roughness = 0.35
+Material.base_color_tex = "@models/ship.gltf#w84e430t70:textures/hull_albedo"
+Material.normal_tex = "@models/ship.gltf#w84e430t70:textures/hull_normal"

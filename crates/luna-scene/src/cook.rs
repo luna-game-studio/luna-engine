@@ -191,7 +191,7 @@ fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Co
     let mut entries = Vec::new();
     let mut roots = Vec::new();
     let reference = |v: &Value, key| {
-        let r = crate::text::asset_ref(v, key)?;
+        let r = crate::luna_text::asset_ref(v, key)?;
         Ok::<_, String>((r.id, r.path))
     };
     if let Some(v) = header_value(&resolved, "main_scene") {
@@ -243,10 +243,8 @@ fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Co
             ("import".to_string(), scene)
         } else {
             let bytes = read(&root, &path).map_err(|e| e.to_string())?;
-            let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
-                .map_err(|e| format!("{path}:{e}"))?;
-            let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
-            let scene = read_doc(registry, &doc).map_err(|errors| {
+            let (kind, file) = database::read_entity_file(&path, &String::from_utf8_lossy(&bytes))?;
+            let scene = read_doc(registry, &file).map_err(|errors| {
                 let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
                 lines.join("\n")
             })?;

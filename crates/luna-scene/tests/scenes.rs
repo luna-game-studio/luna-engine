@@ -14,7 +14,9 @@ fn app() -> App {
     app
 }
 
-const CRATE: &str = "[scene]\nPrefab\n\n[entity part]\nJoint.a = &root\n";
+fn prefab() -> Value {
+    json!({ "scene": { "Prefab": {} }, "entity": [{ "name": "part", "Joint": { "a": "&root" } }] })
+}
 
 fn entity(v: &Value) -> Entity {
     Entity::from_bits(v.as_u64().unwrap()).unwrap()
@@ -23,7 +25,9 @@ fn entity(v: &Value) -> Entity {
 #[test]
 fn instantiating_through_the_api_table_remaps_the_copy_under_its_parent() {
     let mut app = app();
-    let prefab = app.invoke("scene.load", json!({ "scene": CRATE })).unwrap();
+    let prefab = app
+        .invoke("scene.load", json!({ "scene": prefab() }))
+        .unwrap();
     let prefab = entity(&prefab["root"]);
     let level = app.registry.spawn_empty();
 

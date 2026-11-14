@@ -17,7 +17,7 @@ use luna_scene::{Asset, AssetsModule, Pack, PackEntry, SceneModule, Transform};
 /// An App with physics over a mounted pack holding one import, a ball shape; returns the App
 /// and the ball's asset id.
 fn app() -> (App, u64) {
-    let id = luna_format::AssetId::parse("w84e430t70").unwrap().bits();
+    let id = luna_data::AssetId::parse("w84e430t70").unwrap().bits();
     let mut w = Registry::new();
     let blob = w.register_blob(SHAPE_BLOB);
     let ball = w.spawn_empty();

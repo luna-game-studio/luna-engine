@@ -53,21 +53,25 @@ fn app(root: &Path) -> App {
 }
 
 fn bits(id: &str) -> u64 {
-    luna_format::AssetId::parse(id).unwrap().bits()
+    luna_data::AssetId::parse(id).unwrap().bits()
 }
 
 fn entity(v: &Value) -> Entity {
     Entity::from_bits(v.as_u64().unwrap()).unwrap()
 }
 
+/// Loads TOML `text` through `scene.load`, as the JSON it sends.
 fn load(app: &mut App, text: &str) -> Result<Entity, CapError> {
-    let out = app.invoke("scene.load", json!({ "scene": text }))?;
+    let scene = luna_data::toml::parse(text).unwrap().to_json();
+    let out = app.invoke("scene.load", json!({ "scene": scene }))?;
     Ok(entity(&out["root"]))
 }
 
+/// The tree of `root` as new TOML text.
 fn save(app: &mut App, root: Entity) -> String {
-    let out = app.invoke("scene.save", json!({ "root": root.to_bits() }));
-    out.unwrap().as_str().unwrap().to_string()
+    let w = &app.registry;
+    let model = luna_scene::write_scene(w, root, &luna_scene::codecs(w)).unwrap();
+    luna_data::toml::write(&model, luna_data::toml::Width::F32)
 }
 
 fn read(root: &Path, path: &str) -> String {
@@ -88,63 +92,120 @@ fn kind(app: &App, e: Entity) -> &str {
     app.registry.symbol_name(Symbol(a.kind)).unwrap()
 }
 
-const RED_FILE: &str = "[paint id=e4k62kd2pa]\nPaint.tint = (1, 0, 0)\n";
+const RED_FILE: &str = "[paint]\nid = \"e4k62kd2pa\"\nPaint = { tint = [1, 0, 0] }\n";
 
 #[test]
-fn a_scan_indexes_every_luna_file_by_id_and_path() {
+fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
     let root = project(
         "scan",
         &[
-            ("level.luna", "// The level.\n[scene id=q5p7tre7gk]\n"),
-            ("paint/red.luna", RED_FILE),
+            (
+                "level.scene.toml",
+                "# The level.\n[scene]\nid = \"q5p7tre7gk\"\n",
+            ),
+            ("paint/red.paint.toml", RED_FILE),
             ("notes.txt", "hello"),
             (
                 "notes.txt.luna",
                 "[import id=w84e430t70 importer=game.text]\n",
             ),
             ("project.luna", "[project]\n"),
-            ("target/skipped.luna", "[scene id=6x7v05xdyj]\n"),
-            (".hidden/skipped.luna", "[scene id=34ymbsdj8c]\n"),
+            ("Cargo.toml", "[package]\nname = \"game\"\n"),
+            ("tools/rustfmt.toml", "edition = \"2024\"\n"),
+            (
+                "target/skipped.scene.toml",
+                "[scene]\nid = \"6x7v05xdyj\"\n",
+            ),
+            (
+                ".hidden/skipped.scene.toml",
+                "[scene]\nid = \"34ymbsdj8c\"\n",
+            ),
         ],
     );
     let mut app = app(&root);
     assert_eq!(
         list(&mut app),
         [
-            ("level.luna".into(), "scene".into(), "q5p7tre7gk".into()),
+            (
+                "level.scene.toml".into(),
+                "scene".into(),
+                "q5p7tre7gk".into()
+            ),
             ("notes.txt".into(), "import".into(), "w84e430t70".into()),
-            ("paint/red.luna".into(), "paint".into(), RED.into()),
+            ("paint/red.paint.toml".into(), "paint".into(), RED.into()),
         ]
     );
-    let index = read(&root, ".luna-cache/index.luna");
-    let doc = luna_format::parse(&index).unwrap();
-    assert_eq!(doc.sections[0].kind, "index");
-    let paths: Vec<String> = doc.sections[1..]
-        .iter()
-        .map(|s| s.attrs[0].1.to_text())
-        .collect();
+    let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
+    let paths: Vec<&String> = index["files"].as_object().unwrap().keys().collect();
     assert_eq!(
         paths,
         [
-            r#""level.luna""#,
-            r#""notes.txt""#,
-            r#""notes.txt.luna""#,
-            r#""paint/red.luna""#,
-            r#""project.luna""#,
-        ]
+            "level.scene.toml",
+            "notes.txt",
+            "notes.txt.luna",
+            "paint/red.paint.toml",
+            "project.luna",
+        ],
+        "neither Cargo.toml nor rustfmt.toml is a file of the project"
     );
-    let got = app.invoke("asset.get", json!({ "id": RED })).unwrap();
-    assert_eq!(got["path"], "paint/red.luna");
-    assert_eq!(got["text"], RED_FILE);
+    let err = app
+        .invoke("asset.import", json!({ "path": "Cargo.toml" }))
+        .unwrap_err();
+    assert_ne!(err.status(), status::OK);
 }
 
 #[test]
-fn a_warm_scan_rehashes_only_changed_files() {
+fn a_kind_table_that_disagrees_with_the_file_name_is_an_error_at_its_first_line() {
     let root = project(
-        "warm",
-        &[("a.luna", "[scene id=q5p7tre7gk]\n"), ("b.txt", "one")],
+        "kind",
+        &[
+            (
+                "paint/red.paint.toml",
+                "\n# Red.\n[scene]\nid = \"e4k62kd2pa\"\n",
+            ),
+            (
+                "level.scene.toml",
+                "[scene]\nid = \"q5p7tre7gk\"\nDraw = { mesh = \"@paint/red.paint.toml#e4k62kd2pa\" }\n",
+            ),
+        ],
     );
     let mut app = app(&root);
+    let out = app
+        .invoke("asset.check", json!({ "path": "paint/red.paint.toml" }))
+        .unwrap();
+    assert_eq!(
+        out["errors"],
+        json!([{ "path": "paint/red.paint.toml", "line": 1, "col": 1,
+                 "message": "a paint file starts with [paint]; this one has [scene]" }])
+    );
+    let err = app
+        .invoke("scene.load", json!({ "path": "level.scene.toml" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("paint/red.paint.toml:1:1: a paint file starts with [paint]"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_index_is_json_and_a_rescan_hashes_only_changed_files() {
+    let root = project(
+        "warm",
+        &[
+            ("a.scene.toml", "[scene]\nid = \"q5p7tre7gk\"\n"),
+            ("b.txt", "one"),
+        ],
+    );
+    let mut app = app(&root);
+    let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
+    let a = &index["files"]["a.scene.toml"];
+    assert_eq!(
+        (&a["id"], &a["kind"]),
+        (&json!("q5p7tre7gk"), &json!("scene"))
+    );
+    assert_eq!(a["hash"].as_str().unwrap().len(), 32);
+    assert!(a["size"].is_u64() && a["mtime"].is_u64());
     let check = |app: &mut App| app.invoke("asset.check", json!({})).unwrap()["hashed"].clone();
     assert_eq!(check(&mut app), 0, "the load's scan read everything");
 
@@ -152,9 +213,9 @@ fn a_warm_scan_rehashes_only_changed_files() {
     assert_eq!(check(&mut app), 1);
 
     // Same size and time: the scan trusts the index and reads nothing.
-    let file = root.join("a.luna");
+    let file = root.join("a.scene.toml");
     let time = std::fs::metadata(&file).unwrap().modified().unwrap();
-    std::fs::write(&file, "[scene id=6x7v05xdyj]\n").unwrap();
+    std::fs::write(&file, "[scene]\nid = \"6x7v05xdyj\"\n").unwrap();
     let f = std::fs::File::options().write(true).open(&file).unwrap();
     f.set_modified(time).unwrap();
     assert_eq!(check(&mut app), 0);
@@ -167,9 +228,9 @@ fn a_warm_scan_rehashes_only_changed_files() {
 
 #[test]
 fn a_referenced_data_asset_loads_once_and_is_shared() {
-    let root = project("shared", &[("paint/red.luna", RED_FILE)]);
+    let root = project("shared", &[("paint/red.paint.toml", RED_FILE)]);
     let mut app = app(&root);
-    let text = format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n");
+    let text = format!("[scene]\nDraw = {{ mesh = \"@paint/red.paint.toml#{RED}\" }}\n");
     let a = load(&mut app, &text).unwrap();
     let b = load(&mut app, &text).unwrap();
     let red = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
@@ -185,7 +246,7 @@ fn a_referenced_data_asset_loads_once_and_is_shared() {
     assert_eq!(kind(&app, red), "paint");
     assert_eq!(luna_scene::find(&app.registry, bits(RED)), Some(red));
     assert_eq!(
-        luna_scene::find_path(&app.registry, "./paint/red.luna"),
+        luna_scene::find_path(&app.registry, "./paint/red.paint.toml"),
         Some(red)
     );
     assert_eq!(save(&mut app, a), text);
@@ -193,9 +254,9 @@ fn a_referenced_data_asset_loads_once_and_is_shared() {
 
 #[test]
 fn an_asset_entity_that_was_despawned_is_no_longer_found_by_its_id() {
-    let root = project("despawned", &[("paint/red.luna", RED_FILE)]);
+    let root = project("despawned", &[("paint/red.paint.toml", RED_FILE)]);
     let mut app = app(&root);
-    let text = format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n");
+    let text = format!("[scene]\nDraw = {{ mesh = \"@paint/red.paint.toml#{RED}\" }}\n");
     let a = load(&mut app, &text).expect("the scene loads");
     let red = app.registry.get::<Draw>(a).unwrap().mesh.unwrap();
     assert_eq!(luna_scene::find(&app.registry, bits(RED)), Some(red));
@@ -203,15 +264,18 @@ fn an_asset_entity_that_was_despawned_is_no_longer_found_by_its_id() {
     // The database keeps what it loaded by id; an entity that is gone must not be handed back.
     app.registry.despawn(red);
     assert_eq!(luna_scene::find(&app.registry, bits(RED)), None);
-    assert_eq!(luna_scene::find_path(&app.registry, "paint/red.luna"), None);
+    assert_eq!(
+        luna_scene::find_path(&app.registry, "paint/red.paint.toml"),
+        None
+    );
 }
 
 #[test]
 fn a_referenced_scene_loads_as_a_prefab() {
-    let crate_file = "[scene id=q5p7tre7gk]\n\n[entity lid]\nDraw\n";
-    let root = project("prefab", &[("prefabs/crate.luna", crate_file)]);
+    let crate_file = "[scene]\nid = \"q5p7tre7gk\"\n\n[[entity]]\nname = \"lid\"\nDraw = {}\n";
+    let root = project("prefab", &[("prefabs/crate.scene.toml", crate_file)]);
     let mut app = app(&root);
-    let text = "[scene]\nDraw.parts = [@prefabs/crate.luna#q5p7tre7gk, @prefabs/crate.luna#q5p7tre7gk:lid]\n";
+    let text = "[scene]\nDraw.parts = [\"@prefabs/crate.scene.toml#q5p7tre7gk\", \"@prefabs/crate.scene.toml#q5p7tre7gk:lid\"]\n";
     let level = load(&mut app, text).unwrap();
     let [crate_, lid] = app
         .registry
@@ -233,8 +297,51 @@ fn a_referenced_scene_loads_as_a_prefab() {
 }
 
 #[test]
+fn a_path_only_reference_resolves_through_the_index_and_the_next_save_writes_its_id() {
+    let crate_file = "[scene]\nid = \"q5p7tre7gk\"\n\n[[entity]]\nname = \"lid\"\nDraw = {}\n";
+    let level = r#"[scene]
+id = "6x7v05xdyj"
+# By path alone.
+Draw = { mesh = "@paint/red.paint.toml", parts = ["@prefabs/crate.scene.toml", "@prefabs/crate.scene.toml:lid"] } # red
+"#;
+    let root = project(
+        "path-only",
+        &[
+            ("paint/red.paint.toml", RED_FILE),
+            ("prefabs/crate.scene.toml", crate_file),
+            ("level.scene.toml", level),
+        ],
+    );
+    let mut app = app(&root);
+    let out = app
+        .invoke("scene.load", json!({ "path": "level.scene.toml" }))
+        .unwrap();
+    let tree = entity(&out["root"]);
+    let draw = *app.registry.get::<Draw>(tree).unwrap();
+    let red = draw.mesh.unwrap();
+    assert_eq!(
+        app.registry.get::<Paint>(red).unwrap().tint,
+        [1.0, 0.0, 0.0]
+    );
+    let [crate_, lid] = draw.parts.map(Option::unwrap);
+    assert_eq!(app.registry.children(crate_).collect::<Vec<_>>(), [lid]);
+
+    save_to(&mut app, tree, "level.scene.toml");
+    assert_eq!(
+        read(&root, "level.scene.toml"),
+        level
+            .replace("red.paint.toml\"", "red.paint.toml#e4k62kd2pa\"")
+            .replace("crate.scene.toml", "crate.scene.toml#q5p7tre7gk"),
+        "the ids are written in, nothing else changes"
+    );
+}
+
+#[test]
 fn loading_a_broken_file_fails_and_loading_a_missing_one_is_not_found() {
-    let root = project("status", &[("paint/broken.luna", "[scene\nnot a file")]);
+    let root = project(
+        "status",
+        &[("paint/broken.paint.toml", "[paint\nnot a file")],
+    );
     let mut app = app(&root);
     let api = app.api(assets_api::NAME).unwrap();
     let mut load = |path: &str| {
@@ -245,28 +352,33 @@ fn loading_a_broken_file_fails_and_loading_a_missing_one_is_not_found() {
     };
     // A file the project holds that cannot be read is a failure, with or without an id in it
     // and however the path is spelled.
-    assert_eq!(load("paint/broken.luna"), Err(status::FAILED));
-    assert_eq!(load("./paint/broken.luna"), Err(status::FAILED));
-    assert_eq!(load("paint/missing.luna"), Err(status::NOT_FOUND));
+    assert_eq!(load("paint/broken.paint.toml"), Err(status::FAILED));
+    assert_eq!(load("./paint/broken.paint.toml"), Err(status::FAILED));
+    assert_eq!(load("paint/missing.paint.toml"), Err(status::NOT_FOUND));
 }
 
 #[test]
 fn references_survive_moving_and_renaming_the_target_file() {
-    let level = format!("[scene id=q5p7tre7gk]\nDraw.mesh = @paint/red.luna#{RED}\n");
+    let level = format!(
+        "[scene]\nid = \"q5p7tre7gk\"\nDraw = {{ mesh = \"@paint/red.paint.toml#{RED}\" }}\n"
+    );
     let root = project(
         "moved",
-        &[("paint/red.luna", RED_FILE), ("level.luna", &level)],
+        &[
+            ("paint/red.paint.toml", RED_FILE),
+            ("level.scene.toml", &level),
+        ],
     );
     std::fs::create_dir_all(root.join("colors")).unwrap();
     std::fs::rename(
-        root.join("paint/red.luna"),
-        root.join("colors/crimson.luna"),
+        root.join("paint/red.paint.toml"),
+        root.join("colors/crimson.paint.toml"),
     )
     .unwrap();
 
     let mut app = app(&root);
     let out = app
-        .invoke("scene.load", json!({ "path": "level.luna" }))
+        .invoke("scene.load", json!({ "path": "level.scene.toml" }))
         .unwrap();
     let level = entity(&out["root"]);
     let red = app.registry.get::<Draw>(level).unwrap().mesh.unwrap();
@@ -275,44 +387,77 @@ fn references_survive_moving_and_renaming_the_target_file() {
         [1.0, 0.0, 0.0]
     );
     assert!(
-        save(&mut app, level).contains(&format!("@colors/crimson.luna#{RED}")),
+        save(&mut app, level).contains(&format!("@colors/crimson.paint.toml#{RED}")),
         "the writer writes where the asset is now"
     );
 }
 
 #[test]
-fn a_stale_path_hint_is_rewritten_by_check_with_fix() {
-    let level =
-        format!("// The level.\n[scene id=q5p7tre7gk]\nDraw.mesh = @paint/red.luna#{RED} // red\n");
+fn asset_check_reports_toml_text_by_line_and_column_and_data_by_pointer() {
+    let level = format!(
+        "# The level.\n[scene]\nid = \"q5p7tre7gk\"\nDraw.mesh = \"@paint/red.paint.toml#{RED}\" # red\n"
+    );
     let root = project(
         "stale",
-        &[("paint/red.luna", RED_FILE), ("level.luna", &level)],
+        &[
+            ("paint/red.paint.toml", RED_FILE),
+            ("level.scene.toml", &level),
+        ],
     );
-    std::fs::rename(root.join("paint/red.luna"), root.join("crimson.luna")).unwrap();
+    std::fs::rename(
+        root.join("paint/red.paint.toml"),
+        root.join("crimson.paint.toml"),
+    )
+    .unwrap();
     let mut app = app(&root);
 
     let out = app
-        .invoke("asset.check", json!({ "path": "level.luna" }))
+        .invoke("asset.check", json!({ "path": "level.scene.toml" }))
         .unwrap();
     let errors = out["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{out}");
     assert_eq!(
         (errors[0]["line"].as_u64(), errors[0]["col"].as_u64()),
-        (Some(3), Some(1))
+        (Some(4), Some(13))
     );
     assert!(
         errors[0]["message"]
             .as_str()
             .unwrap()
-            .contains("crimson.luna"),
+            .contains("crimson.paint.toml"),
         "{out}"
     );
 
+    let text = "[scene]\nDraw = { mesj = \"\" }\n\n[[entity]]\nname = \"a\"\nPant = { tint = [1, 0, 0] }\n";
+    let out = app
+        .invoke(
+            "asset.check",
+            json!({ "path": "bad.scene.toml", "text": text }),
+        )
+        .unwrap();
+    let at: Vec<(u64, u64)> = (out["errors"].as_array().unwrap().iter())
+        .map(|e| (e["line"].as_u64().unwrap(), e["col"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(at, [(2, 10), (6, 1)], "{out}");
+    let out = app
+        .invoke(
+            "asset.check",
+            json!({ "data": { "scene": { "Draw": { "mesj": "" } },
+                              "entity": [{ "name": "a", "Pant": {} }] } }),
+        )
+        .unwrap();
+    let pointers: Vec<&str> = (out["errors"].as_array().unwrap().iter())
+        .map(|e| e["pointer"].as_str().unwrap())
+        .collect();
+    assert_eq!(pointers, ["/scene/Draw/mesj", "/entity/0/Pant"], "{out}");
+
     let out = app.invoke("asset.check", json!({ "fix": true })).unwrap();
-    assert_eq!(out["fixed"], json!(["level.luna"]));
+    assert_eq!(out["fixed"], json!(["level.scene.toml"]));
     assert_eq!(
-        read(&root, "level.luna"),
-        format!("// The level.\n[scene id=q5p7tre7gk]\nDraw.mesh = @crimson.luna#{RED} // red\n")
+        read(&root, "level.scene.toml"),
+        format!(
+            "# The level.\n[scene]\nid = \"q5p7tre7gk\"\nDraw.mesh = \"@crimson.paint.toml#{RED}\" # red\n"
+        )
     );
     let out = app.invoke("asset.check", json!({})).unwrap();
     assert_eq!(out["errors"], json!([]));
@@ -320,23 +465,23 @@ fn a_stale_path_hint_is_rewritten_by_check_with_fix() {
 
 #[test]
 fn an_unknown_id_falls_back_to_the_path_hint() {
-    let root = project("hint", &[("paint/red.luna", RED_FILE)]);
+    let root = project("hint", &[("paint/red.paint.toml", RED_FILE)]);
     let mut app = app(&root);
     let level = load(
         &mut app,
-        "[scene]\nDraw.mesh = @paint/red.luna#zzzzzzzzzz\n",
+        "[scene]\nDraw = { mesh = \"@paint/red.paint.toml#zzzzzzzzzz\" }\n",
     )
     .unwrap();
     let red = app.registry.get::<Draw>(level).unwrap().mesh.unwrap();
     assert_eq!(app.registry.get::<AssetId>(red).unwrap().to_string(), RED);
     assert_eq!(
         save(&mut app, level),
-        format!("[scene]\nDraw.mesh = @paint/red.luna#{RED}\n")
+        format!("[scene]\nDraw = {{ mesh = \"@paint/red.paint.toml#{RED}\" }}\n")
     );
 
     let err = load(
         &mut app,
-        "[scene]\nDraw.mesh = @paint/blue.luna#zzzzzzzzzz\n",
+        "[scene]\nDraw = { mesh = \"@paint/blue.paint.toml#zzzzzzzzzz\" }\n",
     )
     .unwrap_err();
     assert!(err.to_string().contains("zzzzzzzzzz"), "{err}");
@@ -376,29 +521,37 @@ fn a_source_that_lost_its_description_gets_it_back_by_content_hash() {
 }
 
 #[test]
-fn duplicate_ids_keep_the_first_path_and_rewrite_references_to_the_other() {
-    let user = format!("[scene id=q5p7tre7gk]\nDraw.parts = [@a.luna#{RED}, @b.luna#{RED}]\n");
+fn an_id_repair_changes_only_the_id_value() {
+    let user = format!(
+        "[scene]\nid = \"q5p7tre7gk\"\n# Both reds.\nDraw.parts = [\"@a.paint.toml#{RED}\", \"@b.paint.toml#{RED}\"]\n"
+    );
+    let b = format!(
+        "# The second red.\n[paint]\nid = \"{RED}\" # copied\nPaint = {{ tint = [1, 0, 0] }}\n"
+    );
     let root = project(
         "duplicate",
         &[
-            ("a.luna", RED_FILE),
-            ("b.luna", RED_FILE),
-            ("user.luna", &user),
+            ("a.paint.toml", RED_FILE),
+            ("b.paint.toml", &b),
+            ("user.scene.toml", &user),
         ],
     );
     let mut app = app(&root);
     let ids: Vec<(String, String)> = list(&mut app).into_iter().map(|a| (a.0, a.2)).collect();
-    assert_eq!(ids[0], ("a.luna".into(), RED.into()));
+    assert_eq!(ids[0], ("a.paint.toml".into(), RED.into()));
     let new = &ids[1].1;
-    assert_eq!(ids[1].0, "b.luna");
+    assert_eq!(ids[1].0, "b.paint.toml");
     assert_ne!(new, RED);
     assert_eq!(
-        read(&root, "b.luna"),
-        format!("[paint id={new}]\nPaint.tint = (1, 0, 0)\n")
+        read(&root, "b.paint.toml"),
+        b.replace(&format!("\"{RED}\""), &format!("\"{new}\""))
     );
     assert_eq!(
-        read(&root, "user.luna"),
-        format!("[scene id=q5p7tre7gk]\nDraw.parts = [@a.luna#{RED}, @b.luna#{new}]\n")
+        read(&root, "user.scene.toml"),
+        user.replace(
+            &format!("b.paint.toml#{RED}"),
+            &format!("b.paint.toml#{new}")
+        )
     );
 }
 
@@ -408,12 +561,12 @@ fn reference_cycles_between_files_load() {
         "cycle",
         &[
             (
-                "a.luna",
-                "[paint id=e4k62kd2pa]\nDraw.mesh = @b.luna#34ymbsdj8c\nPaint\n",
+                "a.paint.toml",
+                "[paint]\nid = \"e4k62kd2pa\"\nDraw.mesh = \"@b.paint.toml#34ymbsdj8c\"\nPaint = {}\n",
             ),
             (
-                "b.luna",
-                "[paint id=34ymbsdj8c]\nDraw.mesh = @a.luna#e4k62kd2pa\nPaint\n",
+                "b.paint.toml",
+                "[paint]\nid = \"34ymbsdj8c\"\nDraw.mesh = \"@a.paint.toml#e4k62kd2pa\"\nPaint = {}\n",
             ),
         ],
     );
@@ -424,77 +577,106 @@ fn reference_cycles_between_files_load() {
 }
 
 #[test]
-fn asset_save_writes_canonical_text_and_gives_a_new_file_an_id() {
+fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
     let root = project("save", &[]);
     let mut app = app(&root);
-    let text = "// Up.\n[scene]\nTransform.translation=(0,1,0) // one metre\n";
+    let text = "# Up.\n[scene]\nTransform.translation=[0,1,0] # one metre\n";
     let out = app
         .invoke(
             "asset.save",
-            json!({ "path": "scenes/up.luna", "text": text }),
+            json!({ "path": "scenes/up.scene.toml", "text": text }),
         )
         .unwrap();
     let id = out["id"].as_str().unwrap().to_string();
-    assert_eq!(out["path"], "scenes/up.luna");
+    assert_eq!(out["path"], "scenes/up.scene.toml");
     assert_eq!(
-        read(&root, "scenes/up.luna"),
-        format!("// Up.\n[scene id={id}]\nTransform.translation = (0, 1, 0) // one metre\n")
+        read(&root, "scenes/up.scene.toml"),
+        format!("# Up.\n[scene]\nid = \"{id}\"\nTransform.translation=[0,1,0] # one metre\n"),
+        "as given, with the id it got"
     );
+
+    let data =
+        json!({ "scene": { "id": "zzzzzzzzzz", "Transform": { "translation": [0, 2, 0] } } });
     let again = app
         .invoke(
             "asset.save",
-            json!({ "path": "scenes/up.luna", "text": "[scene]\n" }),
+            json!({ "path": "scenes/up.scene.toml", "data": data }),
         )
         .unwrap();
     assert_eq!(again["id"], id.as_str(), "a file keeps its id");
-    assert!(list(&mut app).contains(&("scenes/up.luna".into(), "scene".into(), id)));
-}
+    assert_eq!(
+        read(&root, "scenes/up.scene.toml"),
+        format!("# Up.\n[scene]\nid = \"{id}\"\nTransform.translation=[0, 2, 0] # one metre\n"),
+        "an edit: the changed value is written again, the rest of the line kept"
+    );
 
-#[test]
-fn asset_save_refuses_text_with_errors_and_lists_them() {
-    let root = project("refused", &[]);
-    let mut app = app(&root);
-    let text = "[scene]\nDraw.mesj = none\n\n[entity a]\nPant.tint = (1, 0, 0)\n";
+    let data =
+        json!({ "entity": [{ "name": "lid", "Transform": {} }], "scene": { "Transform": {} } });
+    let new = app
+        .invoke(
+            "asset.save",
+            json!({ "path": "scenes/new.scene.toml", "data": data }),
+        )
+        .unwrap();
+    let new_id = new["id"].as_str().unwrap();
+    assert_eq!(
+        read(&root, "scenes/new.scene.toml"),
+        format!(
+            "[scene]\nid = \"{new_id}\"\nTransform = {{}}\n\n[[entity]]\nname = \"lid\"\nTransform = {{}}\n"
+        ),
+        "a new file in the canonical layout, whatever the order the JSON came in"
+    );
+    assert!(list(&mut app).contains(&("scenes/up.scene.toml".into(), "scene".into(), id)));
+
+    let text = "[scene]\nDraw = { mesj = \"\" }\n\n[[entity]]\nname = \"a\"\nPant = { tint = [1, 0, 0] }\n";
     let err = app
-        .invoke("asset.save", json!({ "path": "bad.luna", "text": text }))
+        .invoke(
+            "asset.save",
+            json!({ "path": "bad.scene.toml", "text": text }),
+        )
         .unwrap_err();
     assert_eq!(err.status(), status::INVALID);
     let lines: Vec<String> = err.to_string().lines().map(str::to_string).collect();
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("bad.luna:2:6:") && l.contains("mesh")),
+            .any(|l| l.contains("bad.scene.toml:2:10:") && l.contains("mesh")),
         "{err}"
     );
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("bad.luna:5:1:") && l.contains("Paint")),
+            .any(|l| l.contains("bad.scene.toml:6:1:") && l.contains("Paint")),
         "{err}"
     );
-    assert!(!root.join("bad.luna").exists());
+    assert!(!root.join("bad.scene.toml").exists());
+    let err = app
+        .invoke("asset.save", json!({ "path": "bad.luna", "data": {} }))
+        .unwrap_err();
+    assert_eq!(err.status(), status::INVALID);
 }
 
 #[test]
 fn asset_create_extracts_an_entity_and_rewrites_references_to_it() {
     let root = project("create", &[]);
     let mut app = app(&root);
-    let text = "\
-[scene]
-Draw.mesh = &red
+    let text = r#"[scene]
+Draw = { mesh = "&red" }
 
-[entity red]
-Paint.tint = (1, 0, 0)
+[[entity]]
+name = "red"
+Paint = { tint = [1, 0, 0] }
 
-[entity user]
-Draw.parts = [&red, none]
-";
+[[entity]]
+name = "user"
+Draw = { parts = ["&red", ""] }
+"#;
     let level = load(&mut app, text).unwrap();
     let red = app.registry.children(level).next().unwrap();
     let out = app
         .invoke(
             "asset.create",
-            json!({ "entity": red.to_bits(), "path": "paint/red.luna" }),
+            json!({ "entity": red.to_bits(), "path": "paint/red.paint.toml" }),
         )
         .unwrap();
     let id = out["id"].as_str().unwrap();
@@ -502,20 +684,20 @@ Draw.parts = [&red, none]
     assert!(!app.registry.contains(red));
     assert_eq!(app.registry.get::<Draw>(level).unwrap().mesh, Some(asset));
     assert_eq!(
-        read(&root, "paint/red.luna"),
-        format!("[paint id={id}]\nPaint.tint = (1, 0, 0)\n")
+        read(&root, "paint/red.paint.toml"),
+        format!("[paint]\nid = \"{id}\"\nPaint = {{ tint = [1, 0, 0] }}\n")
     );
     assert_eq!(
         save(&mut app, level),
         format!(
-            "[scene]\nDraw.mesh = @paint/red.luna#{id}\n\n[entity user]\nDraw.parts = [@paint/red.luna#{id}, none]\n"
+            "[scene]\nDraw = {{ mesh = \"@paint/red.paint.toml#{id}\" }}\n\n[[entity]]\nname = \"user\"\nDraw = {{ parts = [\"@paint/red.paint.toml#{id}\", \"\"] }}\n"
         )
     );
 }
 
 #[test]
-fn asset_move_moves_a_source_with_its_description() {
-    let user = "[scene id=q5p7tre7gk]\nDraw.mesh = @notes.txt#w84e430t70\n";
+fn a_moved_file_s_referrers_get_their_path_hints_refreshed_and_nothing_else_changes() {
+    let user = "# The user.\n[scene]\nid = \"q5p7tre7gk\"\nDraw = { mesh = \"@notes.txt#w84e430t70\", parts = [\"&root\", \"@notes.txt#w84e430t70\"] } # both\n";
     let root = project(
         "move",
         &[
@@ -524,7 +706,7 @@ fn asset_move_moves_a_source_with_its_description() {
                 "notes.txt.luna",
                 "[import id=w84e430t70 importer=game.text]\n",
             ),
-            ("user.luna", user),
+            ("user.scene.toml", user),
         ],
     );
     let mut app = app(&root);
@@ -541,17 +723,17 @@ fn asset_move_moves_a_source_with_its_description() {
             ["notes.txt.luna", "text/notes.txt.luna"]
         ])
     );
-    assert_eq!(out["rewritten"], json!(["user.luna"]));
+    assert_eq!(out["rewritten"], json!(["user.scene.toml"]));
     assert_eq!(read(&root, "text/notes.txt"), "hello");
     assert!(root.join("text/notes.txt.luna").exists() && !root.join("notes.txt").exists());
     assert_eq!(
-        read(&root, "user.luna"),
-        "[scene id=q5p7tre7gk]\nDraw.mesh = @text/notes.txt#w84e430t70\n"
+        read(&root, "user.scene.toml"),
+        user.replace("@notes.txt#", "@text/notes.txt#")
     );
     let err = app
         .invoke(
             "asset.move",
-            json!({ "from": "user.luna", "to": "text/notes.txt" }),
+            json!({ "from": "user.scene.toml", "to": "text/notes.txt" }),
         )
         .unwrap_err();
     assert_eq!(err.status(), status::CONFLICT);
@@ -559,33 +741,94 @@ fn asset_move_moves_a_source_with_its_description() {
     let out = app
         .invoke("asset.remove", json!({ "path": "text/notes.txt" }))
         .unwrap();
-    assert_eq!(out["dangling"], json!(["user.luna"]));
+    assert_eq!(out["dangling"], json!(["user.scene.toml"]));
     assert!(!root.join("text/notes.txt.luna").exists());
 }
 
-#[test]
-fn scene_save_to_a_path_keeps_the_file_id_and_its_comments() {
-    let file = "// A crate.\n[scene id=q5p7tre7gk]\nTransform.translation = (1, 0, 0) // here\n\n// Its lid.\n[entity lid]\nDraw\n// The end.\n";
-    let root = project("scene-path", &[("crate.luna", file)]);
-    let mut app = app(&root);
+/// A crate with comments on its kind table, on its entities and on their lines.
+const COMMENTED: &str = r#"# A crate.
+[scene]
+id = "q5p7tre7gk"
+Transform = { translation = [1, 0, 0] } # here
+
+# Its lid.
+[[entity]]
+name = "lid"
+Draw = {}
+
+# A label on the lid.
+[[entity]]
+name = "label"
+parent = "lid"
+Transform.scale = [0.3, 0.05, 0.3] # flat
+# The end.
+"#;
+
+/// Loads `crate.scene.toml` of the project at `root` as a new tree.
+fn crate_tree(app: &mut App) -> Entity {
     let out = app
-        .invoke("scene.load", json!({ "path": "crate.luna" }))
+        .invoke("scene.load", json!({ "path": "crate.scene.toml" }))
         .unwrap();
-    let crate_ = entity(&out["root"]);
-    app.registry
-        .get_mut::<luna_scene::Transform>(crate_)
+    entity(&out["root"])
+}
+
+fn save_to(app: &mut App, root: Entity, path: &str) -> Value {
+    let args = json!({ "root": root.to_bits(), "path": path });
+    app.invoke("scene.save", args).unwrap()
+}
+
+#[test]
+fn a_save_of_an_unchanged_tree_gives_back_the_file_byte_for_byte() {
+    let root = project("unchanged", &[("crate.scene.toml", COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let out = save_to(&mut app, tree, "crate.scene.toml");
+    assert_eq!(
+        out,
+        json!({ "path": "crate.scene.toml", "id": "q5p7tre7gk" })
+    );
+    assert_eq!(read(&root, "crate.scene.toml"), COMMENTED);
+}
+
+#[test]
+fn a_registry_save_keeps_every_comment_on_its_entity_and_line() {
+    let root = project("comments", &[("crate.scene.toml", COMMENTED)]);
+    let mut app = app(&root);
+    let tree = crate_tree(&mut app);
+    let w = &mut app.registry;
+    w.get_mut::<luna_scene::Transform>(tree)
         .unwrap()
         .translation = [0.0, 0.0, 1.0];
-    let out = app
-        .invoke(
-            "scene.save",
-            json!({ "root": crate_.to_bits(), "path": "crate.luna" }),
-        )
-        .unwrap();
-    assert_eq!(out, json!({ "path": "crate.luna", "id": "q5p7tre7gk" }));
+    let lid = w.children(tree).next().unwrap();
+    let label = w.children(lid).next().unwrap();
+    w.get_mut::<luna_scene::Transform>(label).unwrap().scale = [0.5, 0.05, 0.3];
+    // A new entity before the lid moves the lid and its comment down.
+    let knob = w.spawn((luna_scene::Transform::IDENTITY,));
+    w.attach(knob, tree, Some(lid)).unwrap();
+    save_to(&mut app, tree, "crate.scene.toml");
     assert_eq!(
-        read(&root, "crate.luna"),
-        "// A crate.\n[scene id=q5p7tre7gk]\nTransform.translation = (0, 0, 1) // here\n\n// Its lid.\n[entity lid]\nDraw\n// The end.\n"
+        read(&root, "crate.scene.toml"),
+        r#"# A crate.
+[scene]
+id = "q5p7tre7gk"
+Transform = { translation = [0, 0, 1] } # here
+
+[[entity]]
+name = "transform_1"
+Transform = {}
+
+# Its lid.
+[[entity]]
+name = "lid"
+Draw = {}
+
+# A label on the lid.
+[[entity]]
+name = "label"
+parent = "lid"
+Transform.scale = [0.5, 0.05, 0.3] # flat
+# The end.
+"#
     );
 }
 
@@ -642,7 +885,11 @@ fn examples() -> App {
     copy(&examples, &root);
     let mut app = app(&root);
     app.add_module(Texts).unwrap();
-    let scene = load(&mut app, "[scene]\n\n[entity lid]\nTransform\n").unwrap();
+    let scene = load(
+        &mut app,
+        "[scene]\n\n[[entity]]\nname = \"lid\"\nTransform = {}\n",
+    )
+    .unwrap();
     let lid = app.registry.children(scene).next().unwrap();
     assert_eq!(
         lid.to_bits(),
@@ -663,25 +910,70 @@ fn asset_capabilities_pass_check_capabilities_and_check_docs() {
 fn agents_list_read_and_write_the_examples_project() {
     let mut app = examples();
     let assets = list(&mut app);
-    assert!(assets.contains(&("materials/red.luna".into(), "material".into(), RED.into())));
+    let red = "materials/red.material.toml";
+    assert!(assets.contains(&(red.into(), "material".into(), RED.into())));
     assert!(assets.contains(&("checker.png".into(), "import".into(), "7n6g68cgg2".into())));
     let got = app.invoke("asset.get", json!({ "id": RED })).unwrap();
     let users = json!([
-        "materials/red_glossy.luna",
+        "materials/red_glossy.material.toml",
         "models/ship.gltf.luna",
-        "scenes/warehouse.luna"
+        "scenes/warehouse.scene.toml"
     ]);
     assert_eq!(got["referenced_by"], users);
     let out = app
         .invoke(
             "asset.move",
-            json!({ "from": "materials/red.luna", "to": "paint/red.luna" }),
+            json!({ "from": red, "to": "paint/red.material.toml" }),
         )
         .unwrap();
     assert_eq!(out["rewritten"], users);
     let warehouse = app
-        .invoke("asset.get", json!({ "path": "scenes/warehouse.luna" }))
+        .invoke(
+            "asset.get",
+            json!({ "path": "scenes/warehouse.scene.toml" }),
+        )
         .unwrap();
     let text = warehouse["text"].as_str().unwrap();
-    assert!(text.contains("@paint/red.luna#e4k62kd2pa"), "{text}");
+    assert!(
+        text.contains("@paint/red.material.toml#e4k62kd2pa"),
+        "{text}"
+    );
+}
+
+#[test]
+fn asset_get_returns_the_model_and_the_file_text_with_its_comments() {
+    let mut app = examples();
+    let got = app
+        .invoke(
+            "asset.get",
+            json!({ "path": "materials/red_glossy.material.toml" }),
+        )
+        .unwrap();
+    let text = got["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("# red.material.toml with a clear coat."),
+        "{text}"
+    );
+    assert_eq!(
+        (&got["id"], &got["kind"]),
+        (&json!("34ymbsdj8c"), &json!("material"))
+    );
+    assert_eq!(
+        got["data"],
+        json!({ "material": { "id": "34ymbsdj8c",
+                              "from": "@materials/red.material.toml#e4k62kd2pa",
+                              "Material": { "metallic": 0.25, "roughness": 0.15 } } })
+    );
+    assert_eq!(
+        got["references"],
+        json!([{ "id": RED, "path": "materials/red.material.toml" }])
+    );
+    let got = app
+        .invoke("asset.get", json!({ "path": "checker.png" }))
+        .unwrap();
+    assert!(
+        got["data"].is_null(),
+        "an import description has no model yet"
+    );
+    assert_eq!(got["kind"], "import");
 }

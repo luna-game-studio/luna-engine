@@ -1,14 +1,18 @@
 //! The project index: every file below the project root with its size, modification time and
-//! content hash, and for `.luna` files the header's kind and id. A scan builds it, written to
-//! `.luna-cache/index.luna` (kind `index`), and repairs what moves outside the tools broke.
+//! content hash, and for luna's files their kind and id. A `.toml` file is luna's by its name
+//! (`luna.toml`, `module.toml`, `<name>.<kind>.toml`), which gives its kind; its id is its kind
+//! table's. A `.luna` file's kind and id are its header's. A scan builds the index, written to
+//! `.luna-cache/index.json`, and repairs what moves outside the tools broke.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use luna_format::{Document, Section, Span, Value};
+use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value as Model};
+use luna_format::{Document, Span, Value};
+use serde_json::json;
 
 /// Where the index is written, below the project root.
-pub(crate) const INDEX_FILE: &str = ".luna-cache/index.luna";
+pub(crate) const INDEX_FILE: &str = ".luna-cache/index.json";
 
 /// One file of the project.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,9 +35,176 @@ pub(crate) struct Index {
     by_id: HashMap<u64, String>,
 }
 
-/// Whether `path` is a source rather than a `.luna` file.
+/// Whether `path` is a source rather than one of luna's files. No `.toml` file is a source:
+/// one whose name is not luna's (`Cargo.toml`) is no file of the project at all.
 pub(crate) fn is_source(path: &str) -> bool {
-    !path.ends_with(".luna")
+    !path.ends_with(".luna") && !path.ends_with(".toml")
+}
+
+/// The kind a `.toml` file's name gives: `luna.toml` a project, `module.toml` a module, and
+/// `<name>.<kind>.toml`, `<kind>` a lower-case word, that kind; none for any other name.
+pub(crate) fn kind_of_name(path: &str) -> Option<&str> {
+    let name = path.rsplit('/').next()?.strip_suffix(".toml")?;
+    match name {
+        "luna" => Some("project"),
+        "module" => Some("module"),
+        _ => {
+            let (stem, kind) = name.rsplit_once('.')?;
+            let word = kind.starts_with(|c: char| c.is_ascii_lowercase())
+                && kind
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            (word && !stem.is_empty()).then_some(kind)
+        }
+    }
+}
+
+/// Checks that entity file `file` starts with the kind table its name gives, `[<kind>]`; the
+/// error is at its first line.
+pub(crate) fn check_kind(kind: &str, file: &Item) -> Result<(), Diagnostic> {
+    let first = Pos { line: 1, col: 1 };
+    let found = file
+        .as_table()
+        .and_then(|t| t.iter().find(|(k, _)| k.name != "entity"));
+    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+    match found {
+        Some((k, _)) if k.name == kind => Ok(()),
+        Some((k, _)) => Err(Diagnostic::new(
+            first,
+            format!(
+                "{article} {kind} file starts with [{kind}]; this one has [{}]",
+                k.name
+            ),
+        )),
+        None => Err(Diagnostic::new(
+            first,
+            format!("{article} {kind} file starts with [{kind}]; this one has no kind table"),
+        )),
+    }
+}
+
+/// The text of entity file `file`: `old`, the file's text now, edited into it (what did not
+/// change stays byte for byte, comments included), or new text in the canonical layout.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_toml(old: Option<&str>, file: &Table) -> Result<String, String> {
+    use luna_data::toml::Width;
+    let Some(old) = old else {
+        return Ok(luna_data::toml::write(file, Width::F32));
+    };
+    let mut edit = luna_data::Edit::open(old, Width::F32).map_err(|e| e[0].to_string())?;
+    edit.apply(file);
+    Ok(edit.text())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn write_toml(_: Option<&str>, _: &Table) -> Result<String, String> {
+    Err("no project files in the browser".into())
+}
+
+/// Sets the values at the key paths of `edits` in TOML text `text`, each an edit that keeps the
+/// rest of the file byte for byte.
+#[cfg(not(target_arch = "wasm32"))]
+fn set_values(text: &str, edits: &[(Vec<String>, Item)]) -> Option<String> {
+    let mut edit = luna_data::Edit::open(text, luna_data::toml::Width::F32).ok()?;
+    for (path, item) in edits {
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        edit.set(&path, item).ok()?;
+    }
+    Some(edit.text())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_values(_: &str, _: &[(Vec<String>, Item)]) -> Option<String> {
+    None
+}
+
+/// TOML text `text` with the kind table `kind`'s `id` set to `id`, as an edit.
+pub(crate) fn set_id(text: &str, kind: &str, id: &str) -> Option<String> {
+    let id = Item::new(Model::String(id.to_string()));
+    set_values(text, &[(vec![kind.to_string(), "id".into()], id)])
+}
+
+/// Rewrites the asset references (`@path#id`) of TOML text `text` that `f` changes (it gets
+/// each one's path and id text), as edits of those strings: a string, or the array holding it.
+/// None when nothing changed or the text does not parse.
+pub(crate) fn edit_toml_refs(
+    text: &str,
+    f: &mut dyn FnMut(&mut String, &mut String) -> bool,
+) -> Option<String> {
+    fn walk(
+        item: &Item,
+        path: &mut Vec<String>,
+        f: &mut dyn FnMut(&mut String, &mut String) -> bool,
+        out: &mut Vec<(Vec<String>, Item)>,
+    ) {
+        match &item.value {
+            Model::Table(t) => {
+                for (k, v) in t.iter() {
+                    path.push(k.name.clone());
+                    walk(v, path, f, out);
+                    path.pop();
+                }
+            }
+            Model::Array(a) if a.iter().all(|e| e.as_table().is_some()) && !a.is_empty() => {
+                for (i, e) in a.iter().enumerate() {
+                    path.push(i.to_string());
+                    walk(e, path, f, out);
+                    path.pop();
+                }
+            }
+            _ => {
+                let mut new = item.clone();
+                if rewrite(&mut new, f) {
+                    out.push((path.clone(), new));
+                }
+            }
+        }
+    }
+    /// Rewrites the references in a value; true when one changed.
+    fn rewrite(item: &mut Item, f: &mut dyn FnMut(&mut String, &mut String) -> bool) -> bool {
+        match &mut item.value {
+            Model::String(s) => {
+                let Ok(Reference::Asset {
+                    mut path,
+                    id: Some(id),
+                    part,
+                }) = Reference::parse(s)
+                else {
+                    return false;
+                };
+                let mut id_text = id.to_string();
+                if !f(&mut path, &mut id_text) {
+                    return false;
+                }
+                let id = luna_data::AssetId::parse(&id_text).ok();
+                match Reference::asset(&path, id, part.as_deref()) {
+                    Ok(r) => {
+                        *s = r.to_string();
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+            Model::Array(a) => a.iter_mut().fold(false, |any, x| rewrite(x, f) | any),
+            Model::Table(t) => {
+                let keys: Vec<String> = t.iter().map(|(k, _)| k.name.clone()).collect();
+                keys.iter()
+                    .fold(false, |any, k| rewrite(t.get_mut(k).unwrap(), f) | any)
+            }
+            _ => false,
+        }
+    }
+    let file = crate::database::parse_toml(text).ok()?;
+    let mut edits = Vec::new();
+    walk(&file, &mut Vec::new(), f, &mut edits);
+    if edits.is_empty() {
+        return None;
+    }
+    set_values(text, &edits)
 }
 
 /// The path references name the asset of file `path` by: a description's source, else itself.
@@ -85,64 +256,54 @@ impl Index {
         }
     }
 
-    /// The index as a file of kind `index`: one `[file]` section per file.
+    /// The index as JSON: `{"files": {path: {id, kind, size, mtime, hash}}}`, `id` and `kind`
+    /// left out where a file has none.
     pub(crate) fn text(&self) -> String {
-        let mut sections = vec![Section {
-            kind: "index".into(),
-            comments: vec![" Generated by luna.assets; rebuilt by any scan.".into()],
-            ..Section::default()
-        }];
-        for (path, e) in &self.files {
-            let mut attrs = vec![("path".to_string(), Value::Str(path.clone()))];
-            if let Some(id) = luna_format::AssetId::from_bits(e.id).filter(|_| e.id != 0) {
-                attrs.push(("id".into(), Value::Word(id.to_string())));
-            }
-            if !e.kind.is_empty() {
-                attrs.push(("kind".into(), Value::Word(e.kind.clone())));
-            }
-            attrs.push(("size".into(), Value::Int(e.size as i64)));
-            attrs.push(("mtime".into(), Value::Int(e.mtime as i64)));
-            attrs.push(("hash".into(), Value::Str(format!("{:032x}", e.hash))));
-            sections.push(Section {
-                kind: "file".into(),
-                attrs,
-                ..Section::default()
-            });
-        }
-        luna_format::write(&Document { sections })
+        let files: serde_json::Map<String, serde_json::Value> = self
+            .files
+            .iter()
+            .map(|(path, e)| {
+                let mut v =
+                    json!({ "size": e.size, "mtime": e.mtime, "hash": format!("{:032x}", e.hash) });
+                if let Some(id) = luna_data::AssetId::from_bits(e.id).filter(|_| e.id != 0) {
+                    v["id"] = json!(id.to_string());
+                }
+                if !e.kind.is_empty() {
+                    v["kind"] = json!(e.kind);
+                }
+                (path.clone(), v)
+            })
+            .collect();
+        let mut text = serde_json::to_string_pretty(&json!({ "files": files })).unwrap();
+        text.push('\n');
+        text
     }
 
     /// Reads an index file; entries it cannot read are left out (the next scan rebuilds them).
     pub(crate) fn parse(text: &str) -> Index {
         let mut index = Index::default();
-        let Ok(doc) = luna_format::parse(text) else {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
             return index;
         };
-        for s in doc.sections.iter().filter(|s| s.kind == "file") {
-            let attr = |k: &str| s.attrs.iter().find(|a| a.0 == k).map(|a| &a.1);
-            let int = |k: &str| match attr(k) {
-                Some(Value::Int(i)) => Some(*i as u64),
-                _ => None,
-            };
-            let (Some(Value::Str(path)), Some(size), Some(mtime), Some(Value::Str(hash))) =
-                (attr("path"), int("size"), int("mtime"), attr("hash"))
-            else {
+        let Some(files) = v["files"].as_object() else {
+            return index;
+        };
+        for (path, f) in files {
+            let (Some(size), Some(mtime), Some(hash)) = (
+                f["size"].as_u64(),
+                f["mtime"].as_u64(),
+                f["hash"]
+                    .as_str()
+                    .and_then(|h| u128::from_str_radix(h, 16).ok()),
+            ) else {
                 continue;
             };
-            let id = match attr("id") {
-                Some(Value::Word(w)) => luna_format::AssetId::parse(w).map_or(0, |i| i.bits()),
-                _ => 0,
-            };
-            let kind = match attr("kind") {
-                Some(Value::Word(w)) => w.clone(),
-                _ => String::new(),
-            };
-            let Ok(hash) = u128::from_str_radix(hash, 16) else {
-                continue;
-            };
+            let id = f["id"]
+                .as_str()
+                .and_then(|i| luna_data::AssetId::parse(i).ok());
             let e = Entry {
-                id,
-                kind,
+                id: id.map_or(0, |i| i.bits()),
+                kind: f["kind"].as_str().unwrap_or_default().to_string(),
                 hash,
                 size,
                 mtime,
@@ -186,12 +347,28 @@ pub(crate) fn header(text: &str) -> (String, u64) {
     (s.kind, id.map_or(0, |i| i.bits()))
 }
 
+/// The kind and id of a `.toml` file of luna's: the kind its name gives, the id its kind
+/// table's `id` (0 when it has none or does not parse).
+fn toml_header(path: &str, text: &str) -> (String, u64) {
+    let kind = kind_of_name(path).unwrap_or_default().to_string();
+    let file = crate::database::parse_toml(text).ok();
+    let id = file
+        .as_ref()
+        .and_then(Item::as_table)
+        .and_then(|t| t.get(&kind)?.as_table()?.get("id")?.as_str())
+        .and_then(|id| luna_data::AssetId::parse(id).ok());
+    (kind, id.map_or(0, |i| i.bits()))
+}
+
 /// The entry of a file from its bytes and metadata.
 pub(crate) fn entry(path: &str, bytes: &[u8], size: u64, mtime: u64) -> Entry {
+    let text = || String::from_utf8_lossy(bytes);
     let (kind, id) = if is_source(path) {
         (String::new(), 0)
+    } else if path.ends_with(".toml") {
+        toml_header(path, &text())
     } else {
-        header(&String::from_utf8_lossy(bytes))
+        header(&text())
     };
     Entry {
         id,
@@ -239,6 +416,9 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                 if !name.starts_with('.') && name != "target" {
                     dirs.push(path);
                 }
+                continue;
+            }
+            if path.ends_with(".toml") && kind_of_name(&path).is_none() {
                 continue;
             }
             let Some((size, mtime)) = stat(&item.path()) else {
@@ -311,16 +491,22 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
         }
     }
     for (id, paths) in by_id.into_iter().filter(|(_, p)| p.len() > 1) {
-        let old_id = luna_format::AssetId::from_bits(id).unwrap().to_string();
+        let old_id = luna_data::AssetId::from_bits(id).unwrap().to_string();
         let keeper = &paths[0];
         for other in &paths[1..] {
             let taken = |bits: u64| index.files.values().any(|e| e.id == bits);
-            let new = luna_format::AssetId::new_random(taken);
+            let new = luna_data::AssetId::new_random(taken);
             let file = root.join(other);
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
-            let text = text.replacen(&format!("id={old_id}"), &format!("id={new}"), 1);
+            let text = match kind_of_name(other) {
+                Some(kind) => match set_id(&text, kind, &new.to_string()) {
+                    Some(t) => t,
+                    None => continue,
+                },
+                None => text.replacen(&format!("id={old_id}"), &format!("id={new}"), 1),
+            };
             if std::fs::write(&file, &text).is_err() {
                 continue;
             }
@@ -400,8 +586,9 @@ where
     any
 }
 
-/// Rewrites the references of `.luna` file `path` below `root` with [`edit_refs`]; writes the
-/// file only when one changed. Returns whether it did.
+/// Rewrites the references of file `path` below `root` that `f` changes (it gets each one's
+/// path and id): a `.toml` file as edits of those strings ([`edit_toml_refs`]), a `.luna` file
+/// with [`edit_refs`]; writes the file only when one changed. Returns whether it did.
 pub(crate) fn edit_file(
     root: &Path,
     path: &str,
@@ -410,11 +597,13 @@ pub(crate) fn edit_file(
     let Ok(text) = std::fs::read_to_string(root.join(path)) else {
         return false;
     };
-    let Ok(mut doc) = luna_format::parse(&text) else {
-        return false;
+    let new = match path.ends_with(".toml") {
+        true => edit_toml_refs(&text, &mut f),
+        false => luna_format::parse(&text).ok().and_then(|mut doc| {
+            edit_refs(&mut doc, &mut |_, p, id| f(p, id)).then(|| luna_format::write(&doc))
+        }),
     };
-    edit_refs(&mut doc, &mut |_, p, id| f(p, id))
-        && std::fs::write(root.join(path), luna_format::write(&doc)).is_ok()
+    new.is_some_and(|new| std::fs::write(root.join(path), new).is_ok())
 }
 
 #[cfg(test)]
@@ -423,6 +612,24 @@ mod tests {
     fn fnv1a_128_matches_the_reference_values() {
         assert_eq!(super::fnv1a_128(b""), 0x6c62272e07bb014262b821756295c58d);
         assert_eq!(super::fnv1a_128(b"a"), 0xd228cb696f1a8caf78912b704e4a8964);
+    }
+
+    #[test]
+    fn toml_files_are_luna_s_by_their_names() {
+        use super::kind_of_name;
+        assert_eq!(kind_of_name("a/crate.scene.toml"), Some("scene"));
+        assert_eq!(kind_of_name("red.material.toml"), Some("material"));
+        assert_eq!(kind_of_name("luna.toml"), Some("project"));
+        assert_eq!(kind_of_name("mods/x/module.toml"), Some("module"));
+        for other in [
+            "Cargo.toml",
+            "rustfmt.toml",
+            ".taplo.toml",
+            "a.Scene.toml",
+            "a.scene.luna",
+        ] {
+            assert_eq!(kind_of_name(other), None, "{other}");
+        }
     }
 
     #[test]

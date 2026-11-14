@@ -739,7 +739,7 @@ def check_pack(bridge):
         raise RuntimeError(f"asset.list: {body}")
     assets = {a["path"]: a for a in (json.loads(body) if isinstance(body, str) else body)}
     expected = {
-        "scene.luna": "scene",
+        "demo.scene.toml": "scene",
         "sphere.lvgm": "import",
         "cube.lvgm": "import",
         "checker.png": "import",

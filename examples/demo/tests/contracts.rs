@@ -9,15 +9,15 @@ use luna::luna_scene::{AssetsModule, Codecs, SceneModule, read_scene};
 
 /// The examples that are entity files without composition; the rest are prefab instances,
 /// variants, import descriptions and project files, which are checked by other means.
-const EXAMPLES: [&str; 2] = ["scene.luna", "modules/combat/damage_zone.luna"];
+const EXAMPLES: [&str; 2] = ["demo.scene.toml", "modules/combat/damage_zone.scene.toml"];
 
 fn check(app: &App, file: &str) -> Result<(), String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/design/assets-examples")
         .join(file);
     let text = std::fs::read_to_string(path).unwrap();
-    let doc = luna_format::parse(&text).unwrap();
-    read_scene(&app.registry, &doc, &Codecs::new(), &|_| None)
+    let model = luna_data::toml::parse(&text).unwrap();
+    read_scene(&app.registry, &model, &Codecs::new(), &|_| None)
         .map(|_| ())
         .map_err(|errors| {
             let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();

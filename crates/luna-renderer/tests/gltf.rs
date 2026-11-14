@@ -356,11 +356,12 @@ fn the_gltf_scene_part_is_a_prefab_that_scenes_instance() {
         entity(&out["asset"]),
         out["id"].as_str().unwrap().to_string(),
     );
-    let text = format!(
-        "[scene]\n\n[entity ship from=@models/ship.gltf#{id}:scene]\n\
-         Transform.translation = (0, 0, -20)\n"
-    );
-    let loaded = app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    let scene = json!({ "scene": {}, "entity": [{
+        "name": "ship",
+        "from": format!("@models/ship.gltf#{id}:scene"),
+        "Transform": { "translation": [0, 0, -20] },
+    }] });
+    let loaded = app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     let instance = part(&app, entity(&loaded["root"]), "ship");
     assert!(app.registry.get::<Prefab>(instance).is_none());
     let hull = part(&app, instance, "hull");
@@ -390,24 +391,20 @@ fn extracting_a_gltf_material_keeps_it_across_reimports() {
     let (mut app, root) = app("extract");
     let ship = entity(&import(&mut app, "models/ship.gltf")["asset"]);
     let flag = part(&app, ship, "materials/flag");
-    let args = json!({ "entity": flag.to_bits(), "path": "models/ship_flag.luna" });
+    let args = json!({ "entity": flag.to_bits(), "path": "models/ship_flag.material.toml" });
     let made = app.invoke("asset.create", args).unwrap();
     let (extracted, id) = (entity(&made["asset"]), made["id"].as_str().unwrap());
     let description = std::fs::read_to_string(root.join("models/ship.gltf.luna")).unwrap();
-    let section = format!("[entity root/materials/flag use=@models/ship_flag.luna#{id}]");
+    let section = format!("[entity root/materials/flag use=@models/ship_flag.material.toml#{id}]");
     assert!(description.contains(&section), "{description}");
     let hull = part(&app, ship, "meshes/hull");
     let slot = |app: &App| app.registry.get::<MaterialSlots>(hull).unwrap().materials[1];
     assert_eq!(slot(&app), Some(extracted));
 
     // Tuned by hand, then imported again here and in a new session.
-    let file = root.join("models/ship_flag.luna");
+    let file = root.join("models/ship_flag.material.toml");
     let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(
-        &file,
-        text.replace("Material.roughness = 0.8", "Material.roughness = 0.2"),
-    )
-    .unwrap();
+    std::fs::write(&file, text.replace("roughness = 0.8", "roughness = 0.2")).unwrap();
     let tuned = std::fs::read_to_string(&file).unwrap();
     let forced = json!({ "path": "models/ship.gltf", "force": true });
     app.invoke("asset.import", forced).unwrap();
@@ -439,11 +436,11 @@ fn a_gltf_part_named_with_a_space_is_imported_as_a_word_and_extracts() {
         ["Left_Door"]
     );
     let door = part(&app, asset, "materials/Left_Door");
-    let args = json!({ "entity": door.to_bits(), "path": "models/door.luna" });
+    let args = json!({ "entity": door.to_bits(), "path": "models/door.material.toml" });
     let made = app.invoke("asset.create", args).unwrap();
     let id = made["id"].as_str().unwrap();
     let description = std::fs::read_to_string(root.join("models/door.gltf.luna")).unwrap();
-    let section = format!("[entity root/materials/Left_Door use=@models/door.luna#{id}]");
+    let section = format!("[entity root/materials/Left_Door use=@models/door.material.toml#{id}]");
     assert!(description.contains(&section), "{description}");
     // The description still reads: a new session imports the file again.
     import(&mut open(&root), "models/door.gltf");
@@ -460,7 +457,7 @@ fn extracting_a_part_whose_name_is_not_a_word_is_refused_before_anything_is_writ
     let description = root.join("models/ship.gltf.luna");
     let before = std::fs::read(&description).unwrap();
 
-    let args = json!({ "entity": flag.to_bits(), "path": "models/door.luna" });
+    let args = json!({ "entity": flag.to_bits(), "path": "models/door.material.toml" });
     let err = app.invoke("asset.create", args).unwrap_err();
     assert!(matches!(err, luna_app::CapError::InvalidArgs(_)), "{err}");
     assert!(err.to_string().contains("Left Door"), "{err}");
@@ -469,7 +466,10 @@ fn extracting_a_part_whose_name_is_not_a_word_is_refused_before_anything_is_writ
         before,
         "the description"
     );
-    assert!(!root.join("models/door.luna").exists(), "no file is made");
+    assert!(
+        !root.join("models/door.material.toml").exists(),
+        "no file is made"
+    );
     assert!(app.registry.contains(flag), "the part stays");
     // The project still imports in a new session.
     import(&mut open(&root), "models/ship.gltf");
@@ -559,8 +559,9 @@ fn the_imported_ship_and_svg_render_on_the_gpu() {
         entity(&out["asset"]),
         out["id"].as_str().unwrap().to_string(),
     );
-    let text = format!("[scene]\n\n[entity ship from=@models/ship.gltf#{id}:scene]\n");
-    app.invoke("scene.load", json!({ "scene": text })).unwrap();
+    let from = format!("@models/ship.gltf#{id}:scene");
+    let scene = json!({ "scene": {}, "entity": [{ "name": "ship", "from": from }] });
+    app.invoke("scene.load", json!({ "scene": scene })).unwrap();
     // Lit from the front, where the model's quads face.
     app.registry.spawn((
         Transform::looking_along([0.3, -0.3, -1.0]),

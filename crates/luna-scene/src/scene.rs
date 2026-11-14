@@ -1,5 +1,5 @@
 //! Scenes and prefabs. A scene is a tree of entities saved by [`Registry::snapshot_tree`] (its
-//! binary form) or written as text (`crate::text`); a prefab is a scene whose entities carry the core tag
+//! binary form) or as an entity file (`crate::text`); a prefab is a scene whose entities carry the core tag
 //! [`Prefab`], so queries skip them, and [`instantiate`] copies it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -13,15 +13,16 @@ use luna_ecs::{
 use crate::asset_ref::{self, ASSET_REFS_BLOB, AssetRef};
 
 /// The blob codec of each blob name that has one: an API table whose entry 0 decodes the value
-/// text in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way,
-/// both taking a [`BlobRef`].
+/// in an entity's [`VALUE_BLOB`] into the named blob and entry 1 encodes the other way, both
+/// taking a [`BlobRef`].
 pub type Codecs = BTreeMap<String, Api>;
 
-/// The blob through which codecs exchange one value in the text form (`{kind = box}`).
+/// The blob through which codecs exchange one value of the data model as JSON
+/// (`{"kind": "box"}`).
 pub const VALUE_BLOB: &str = "luna-scene::value";
-/// Codec entry that turns value text into blob bytes.
+/// Codec entry that turns the value into blob bytes.
 pub const DECODE: u32 = 0;
-/// Codec entry that turns blob bytes into value text.
+/// Codec entry that turns blob bytes into the value.
 pub const ENCODE: u32 = 1;
 
 component! {
@@ -31,14 +32,14 @@ component! {
 
 component! {
     /// The id of an asset entity, the same across files and sessions: 50 bits, which files
-    /// write as 10 characters (`luna_format::AssetId`).
+    /// write as 10 characters (`luna_data::AssetId`).
     pub struct AssetId { pub id: u64 }
 }
 
 /// The 10 characters; an id of 2^50 or above, which no tool makes, as its number.
 impl std::fmt::Display for AssetId {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match luna_format::AssetId::from_bits(self.id) {
+        match luna_data::AssetId::from_bits(self.id) {
             Some(id) => id.fmt(f),
             None => self.id.fmt(f),
         }
