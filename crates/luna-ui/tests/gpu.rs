@@ -646,6 +646,57 @@ fn an_image_that_is_a_material_texture_is_drawn_from_the_renderers_texels() {
 }
 
 #[test]
+fn a_rich_text_image_is_drawn_from_the_imported_textures_texels() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = app(backend) else {
+            continue;
+        };
+        let what = format!("{backend:?}");
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpu-rich-{what}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A 16 x 16 opaque green PNG.
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 16, 16);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 255, 0].repeat(256)).unwrap();
+        writer.finish().unwrap();
+        std::fs::write(root.join("green.png"), file).unwrap();
+        app.add_module(luna_scene::SceneModule).unwrap();
+        let assets = luna_scene::AssetsModule::new(root.to_str().unwrap());
+        app.add_module(assets).unwrap();
+        app.add_module(luna_renderer::RenderImportModule).unwrap();
+        let path = serde_json::json!({ "path": "green.png" });
+        app.invoke("asset.import", path).unwrap();
+
+        let screen = screen_root(&mut app.registry).unwrap();
+        let label = spawn(&mut app.registry, "rich_text_label", Some(screen)).unwrap();
+        app.registry.get_mut::<UiRichText>(label).unwrap().bbcode = true;
+        set_size(&mut app.registry, label, [SIZE as f32; 2], false).unwrap();
+        text::set_text(&mut app.registry, label, "[img]green.png[/img]");
+        app.update();
+        let image = frame(&mut app);
+        let d = luna_renderer::UiDrawData::read(&app.registry, screen);
+        let image_kind = luna_renderer::PrimKind::Image as u32;
+        let drawn: Vec<_> = (d.prims.iter())
+            .filter(|p| p.kind_flags & 0xff == image_kind)
+            .collect();
+        assert_eq!(drawn.len(), 1, "{what}");
+        let [x, y, w, h] = drawn[0].rect;
+        assert_eq!([w, h], [16.0, 16.0], "{what}");
+        let centre = ((x + w / 2.0) as u32, (y + h / 2.0) as u32);
+        near(image.pixel(centre.0, centre.1), [0, 255, 0], 0, &what);
+        // The bindless paths sample the renderer's copy; the portable path uploads the UI's own
+        // from the texture's texels.
+        let stats = app.invoke("render.stats", serde_json::json!({})).unwrap();
+        let shared = backend != Backend::WebGpu;
+        assert_eq!(stats["texture_uploads"], shared as u64, "{what}: {stats}");
+    }
+}
+
+#[test]
 fn nine_patches_keep_their_margins_and_can_leave_the_centre_out() {
     for (b, image) in scene("nine_patch", |app| {
         // 6 x 6: 2-texel red margins around a green centre.
