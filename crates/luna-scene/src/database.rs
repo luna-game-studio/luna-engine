@@ -638,7 +638,10 @@ fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<En
 /// Mounts the pack `bytes`: from now on its entries win over the project's files and earlier
 /// mounts for the same id or path. An error says why the pack was refused; nothing is loaded
 /// then.
-pub fn mount(registry: &Registry, bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<(), String> {
+pub fn mount(
+    registry: &Registry,
+    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+) -> Result<(), String> {
     let db = get(registry).ok_or("luna.assets is not loaded")?;
     let pack = Pack::read(bytes)?;
     lock(&db).mounts.push(pack);

@@ -179,7 +179,7 @@ impl Project {
 
     /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
     /// feature tags, with the pack mounted and no root to read files from.
-    pub fn from_pack(bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<Project, String> {
+    pub fn from_pack(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Project, String> {
         let pack = luna_scene::Pack::read(bytes)?;
         let text = pack
             .get_path("project.luna")

@@ -2909,6 +2909,7 @@ dependencies = [
  "luna-format",
  "luna-platform",
  "luna-resource",
+ "memmap2",
  "serde",
  "serde_json",
 ]
