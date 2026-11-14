@@ -617,6 +617,56 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
 }
 
 #[test]
+fn a_spawned_tree_reloads_the_stubs_named_by_the_entity_files_it_names() {
+    let files = [
+        ("t.txt", "t"),
+        ("t.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "red.luna",
+            "[paint id=e4k62kd2pa]\nPaint.texture = @t.txt#w84e430t70\n",
+        ),
+        (
+            "level.luna",
+            "[scene id=q5p7tre7gk]\nPointer.at = @red.luna#e4k62kd2pa\n",
+        ),
+        (
+            "crate.luna",
+            "[scene id=6x7v05xdyj]\n\n[entity lid]\nPointer.at = @red.luna#e4k62kd2pa\n",
+        ),
+    ];
+    let root = project("spawned-through", &files);
+    let mut app = app(&root);
+    let red = load(&mut app, "red.luna");
+    let prefab = load(&mut app, "crate.luna");
+    let t = luna_scene::find_path(&app.registry, "t.txt").unwrap();
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::UNLOADED);
+    assert_eq!(
+        state(&app, red),
+        Asset::READY,
+        "an entity file stays loaded"
+    );
+
+    let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
+    let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
+    assert_eq!(
+        state(&app, t),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
+
+    app.registry.despawn(level);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, t), Asset::UNLOADED);
+    luna_scene::instantiate(&mut app.registry, prefab, None).unwrap();
+    assert_eq!(
+        state(&app, t),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
+}
+
+#[test]
 fn a_field_pointed_at_a_stub_reloads_it_at_the_next_sweep() {
     let root = project("pointed", &[("a.txt", "hello")]);
     let mut app = app(&root);

@@ -598,45 +598,55 @@ fn sweep(
     c.loaded_bytes = 0;
 }
 
-/// The stub `e` is part of: the nearest entity holding `Asset` at or above it, when that is
-/// unloaded.
-fn stub_of(registry: &Registry, mut e: Entity) -> Option<Entity> {
+/// The asset `e` is part of: the nearest entity holding `Asset` at or above it.
+fn asset_of(registry: &Registry, mut e: Entity) -> Option<Entity> {
     loop {
-        if let Some(a) = registry.get::<Asset>(e) {
-            return (a.state == Asset::UNLOADED).then_some(e);
+        if registry.get::<Asset>(e).is_some() {
+            return Some(e);
         }
         e = registry.parent(e)?;
     }
 }
 
-/// Reloads the stubs the entity fields and declared entity blobs of `entities` name, so a tree
-/// copied from a prefab is whole when its call returns.
+/// Reloads the stubs the entity fields and declared entity blobs of `entities` name, and the
+/// stubs the assets they name reach along their own (a material file a scene names keeps its
+/// texture), so a tree spawned or copied is whole when its call returns.
 pub(crate) fn reload_named(registry: &mut Registry, entities: &[Entity]) {
     if registry.component_id::<Asset>().is_none() {
         return;
     }
-    let mut stubs = BTreeSet::new();
-    for (id, _, _) in holders(registry) {
-        for &e in entities {
-            let slots = asset_ref::slots_of(registry, e, id);
-            stubs.extend(slots.iter().filter_map(|s| stub_of(registry, s.target?)));
-        }
-    }
+    let fields: BTreeSet<ComponentId> = holders(registry).into_iter().map(|h| h.0).collect();
     let declared = DECLARED.get(registry).map(|d| d.get()).unwrap_or_default();
-    for (name, stride, offset) in &declared.lists {
-        let Some(blob) = registry.blob_id(name) else {
-            continue;
-        };
-        for &e in entities {
-            let bytes = registry.blob(e, blob).unwrap_or_default();
-            let named = records(bytes, *stride, *offset).filter_map(Entity::from_bits);
-            stubs.extend(named.filter_map(|t| stub_of(registry, t)));
+    let lists: Vec<(BlobId, usize, usize)> = (declared.lists.iter())
+        .filter_map(|(name, stride, offset)| Some((registry.blob_id(name)?, *stride, *offset)))
+        .collect();
+    let (mut seen, mut walk) = (BTreeSet::new(), entities.to_vec());
+    while !walk.is_empty() {
+        let mut named = BTreeSet::new();
+        for e in walk.drain(..) {
+            for &id in registry.component_ids(e) {
+                if fields.contains(&id) {
+                    let slots = asset_ref::slots_of(registry, e, id);
+                    named.extend(slots.iter().filter_map(|s| asset_of(registry, s.target?)));
+                }
+            }
+            for &(blob, stride, offset) in &lists {
+                let bytes = registry.blob(e, blob).unwrap_or_default();
+                let to = records(bytes, stride, offset).filter_map(Entity::from_bits);
+                named.extend(to.filter_map(|t| asset_of(registry, t)));
+            }
         }
-    }
-    for root in stubs {
-        let id = registry.get::<AssetId>(root).map(|a| a.id);
-        if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
-            log::error!("luna.assets: {m}");
+        for root in named {
+            if !seen.insert(root) {
+                continue;
+            }
+            if registry.get::<Asset>(root).map(|a| a.state) == Some(Asset::UNLOADED) {
+                let id = registry.get::<AssetId>(root).map(|a| a.id);
+                if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
+                    log::error!("luna.assets: {m}");
+                }
+            }
+            walk.extend(asset_tree(registry, root));
         }
     }
 }
