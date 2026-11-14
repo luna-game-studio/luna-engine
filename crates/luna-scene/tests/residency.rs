@@ -484,6 +484,9 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
         id: bits("w84e430t70"),
         path: u32::MAX,
     };
+    let found = assets_api::find(&api, &app.registry, &key).unwrap();
+    assert_eq!(found.asset, Some(a), "find gives the stub");
+    assert_eq!(state(&app, a), Asset::UNLOADED, "and loads nothing");
     let found = assets_api::load(&api, &mut app.registry, &key).unwrap();
     assert_eq!(found.asset, Some(a), "the same entity");
     assert_eq!(state(&app, a), Asset::READY);
@@ -498,9 +501,6 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
     assert_eq!(text(&app, b).as_deref(), Some("b"));
     let s = stats(&mut app);
     assert_eq!((s["reloads"].as_u64(), s["reload_bytes"].as_u64()), (Some(2), Some(12)));
-
-    let find = assets_api::find(&api, &app.registry, &key).unwrap();
-    assert_eq!(find.asset, Some(a), "find gives the asset, loaded or not");
 }
 
 #[test]
