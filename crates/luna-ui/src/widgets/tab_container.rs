@@ -31,7 +31,7 @@ pub const TAB_BAR_PART: &str = "tab_bar";
 /// Part name of a tab container's menu button, shown while it has a popup.
 pub const MENU_BUTTON_PART: &str = "menu_button";
 /// Blob holding a node's name (Godot's `Node.name`): a tab container titles a page's tab with it.
-pub const NAME_BLOB: &str = "luna-ui::name";
+pub const NAME_BLOB: &str = "luna-ui::node_name";
 /// Drag payload kind of a tab container's tab (the payload is the tab's entity bits).
 pub const PAGE_DRAG: &str = "tab_page";
 

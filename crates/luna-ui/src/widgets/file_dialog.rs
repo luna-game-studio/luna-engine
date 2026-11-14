@@ -72,7 +72,7 @@ pub const HISTORY_BLOB: &str = "luna-ui::history";
 pub const FAVORITES_BLOB: &str = "luna-ui::file_favorites";
 pub const RECENTS_BLOB: &str = "luna-ui::file_recents";
 /// The name of an option control (a check box or option button in the dialog's options).
-pub const NAME_BLOB: &str = "luna-ui::name";
+pub const NAME_BLOB: &str = "luna-ui::node_name";
 
 const MAX_RECENTS: usize = 20;
 
@@ -540,7 +540,7 @@ pub fn deselect_all(registry: &mut Registry, d: Entity) {
 
 /// Adds an option to dialog `d` (Godot's `add_option`): a check box named `name`, on when
 /// `default` is 1, without `values`; else a label and an option button holding `values` with
-/// item `default` selected. Returns the control; its `luna-ui::name` blob is the option's name.
+/// item `default` selected. Returns the control; its `luna-ui::node_name` blob is the option's name.
 pub fn add_file_option(
     registry: &mut Registry,
     d: Entity,

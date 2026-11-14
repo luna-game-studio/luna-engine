@@ -28,7 +28,7 @@ pub use hierarchy::{Disabled, Hierarchy, Prefab};
 #[doc(hidden)]
 pub use query::TermPtr;
 pub use query::{Access, Mut, QueryData, QueryDesc, QueryState, RawChunk};
-pub use registry::{BlobId, Bundle, ChangeCursor, ChangeKind, Registry};
+pub use registry::{BlobId, Bundle, ChangeCursor, ChangeKind, Registry, STRUCTURAL_KEYS};
 pub use schedule::{
     CORE, DeclaredAccess, FIXED_ANCHOR, FixedTime, Schedule, Stage, SystemDesc, SystemId, Time,
     Touched,

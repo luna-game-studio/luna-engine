@@ -14,6 +14,11 @@ use crate::{
     EcsError, Entity, Event, EventCursor, Missed,
 };
 
+/// The keys entity files give meaning to besides components: no blob's name may end in one.
+pub const STRUCTURAL_KEYS: [&str; 10] = [
+    "id", "name", "parent", "from", "use", "without", "removed", "when", "importer", "preset",
+];
+
 static NEXT_REGISTRY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub struct Registry {
@@ -881,10 +886,20 @@ impl Registry {
     // ---- blobs ----
 
     /// Registers a blob name; the same name returns the existing id.
+    ///
+    /// # Panics
+    /// When the part of `name` after its last `::` is one of [`STRUCTURAL_KEYS`]: entity files
+    /// write a blob under that part, where the key means something else.
     pub fn register_blob(&mut self, name: &str) -> BlobId {
         if let Some(&id) = self.blob_by_name.get(name) {
             return id;
         }
+        let short = name.rsplit("::").next().unwrap_or(name);
+        assert!(
+            !STRUCTURAL_KEYS.contains(&short),
+            "a blob may not be named `{name}`: `{short}` is a key of entity files ({})",
+            STRUCTURAL_KEYS.join(", ")
+        );
         let id = BlobId(self.blob_names.len() as u32);
         self.blob_names.push(name.to_string());
         self.blob_by_name.insert(name.to_string(), id);
