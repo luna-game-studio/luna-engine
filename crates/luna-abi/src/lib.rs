@@ -35,7 +35,8 @@ pub mod export {
 
 /// Systems a library compiled from a script module's TypeScript registers through
 /// `luna.script`, and the functions of its description, have ids from this one up; the
-/// `luna_module!` dispatch sends them to the compiled table and the rest to the [`HotModule`].
+/// `luna_module!` dispatch of a crate with a compiled table sends them to it and the rest to
+/// the [`HotModule`], which gets every id in a crate without one.
 pub const COMPILED_IDS: u32 = 0x8000_0000;
 
 /// The status table shared by host functions, the C API, capability errors and the agent link:
@@ -803,9 +804,8 @@ pub mod rt {
                 columns,
             };
             match compiled {
-                _ if system < COMPILED_IDS => M::run_chunk(system, chunk),
-                Some(c) => (c.run_chunk)(system, chunk),
-                None => Err(status::NOT_FOUND),
+                Some(c) if system >= COMPILED_IDS => (c.run_chunk)(system, chunk),
+                _ => M::run_chunk(system, chunk),
             }
         })
     }
