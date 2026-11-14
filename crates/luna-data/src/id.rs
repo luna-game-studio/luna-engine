@@ -5,7 +5,7 @@ use std::collections::hash_map::RandomState;
 use std::fmt;
 use std::hash::BuildHasher;
 
-use crate::{Error, Span};
+use crate::{Diagnostic, Pos};
 
 const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const BITS: u32 = 50;
@@ -25,10 +25,10 @@ impl AssetId {
     }
 
     /// Reads the 10-character form.
-    pub fn parse(text: &str) -> Result<AssetId, Error> {
+    pub fn parse(text: &str) -> Result<AssetId, Diagnostic> {
         let bad = || {
-            Error::new(
-                Span::default(),
+            Diagnostic::new(
+                Pos::NONE,
                 format!(
                     "`{text}` is not an asset id: 10 characters of 0-9 and a-z without i, l, o, u"
                 ),

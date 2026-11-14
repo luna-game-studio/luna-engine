@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use luna_format::AssetId;
+use luna_data::AssetId;
 
 #[test]
 fn ids_print_as_ten_crockford_characters_and_parse_back() {
