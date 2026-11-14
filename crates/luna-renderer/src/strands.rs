@@ -28,8 +28,8 @@ component! {
     /// casts one and are darkened by the shadows of the sun and of every spot and point light that
     /// holds atlas tiles.
     ///
-    /// Strands write their own motion: how far their transform and their positions moved since
-    /// the frame before. The positions buffer is two buffers that take turns: in a frame a render
+    /// With motion vectors on they write their own motion: how far their transform and their
+    /// positions moved since the frame before. The positions buffer is two buffers that take turns: in a frame a render
     /// pass writes it (binds it writable and dispatches work), the pass writes into the one that
     /// holds the positions of the frame before last, so it writes every position and reads none,
     /// and the other keeps the frame before's. Positions only written from the CPU move with

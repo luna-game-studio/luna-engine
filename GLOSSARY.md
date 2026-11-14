@@ -381,7 +381,7 @@ A smear along each pixel's motion vector, nine weighted taps in the HDR image af
 _Avoid_: Camera blur, trail
 
 **Motion Vector**:
-Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms; a sky pixel is a point infinitely far, which moves when the camera turns.
+Where a pixel's surface was in the previous frame, as `current_ndc - previous_ndc`: the texture a temporal effect reprojects its history with. Written by one compute pass from the visibility buffer, the depth buffer and the instances' previous transforms, then over their own pixels by the dynamic meshes from their vertices of the frame before and by the strands from their positions and transform of the frame before; a sky pixel is a point infinitely far, which moves when the camera turns.
 _Avoid_: Velocity buffer (in prose), optical flow
 
 **Ambient Occlusion**:
