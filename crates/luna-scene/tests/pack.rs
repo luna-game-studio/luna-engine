@@ -77,6 +77,32 @@ fn a_truncated_or_malformed_pack_is_refused() {
     }
 }
 
+#[test]
+fn a_mapped_pack_reads_the_same_entries_as_one_in_memory() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let bytes = write_pack(entries());
+    let file = dir.join("mapped.lpk");
+    std::fs::write(&file, &bytes).unwrap();
+    let mapped = Pack::map(&file).unwrap();
+    let read = Pack::read(bytes).unwrap();
+    let all = |p: &Pack| -> Vec<(u64, String, String, Vec<u8>)> {
+        let e = p.entries();
+        e.map(|e| (e.id, e.kind.into(), e.path.into(), e.data.into()))
+            .collect()
+    };
+    assert_eq!(all(&mapped), all(&read));
+    assert_eq!(mapped.get(3).unwrap().data, b"pixels");
+    assert_eq!(
+        mapped.get_path("project.luna").unwrap().data,
+        b"[project]\n"
+    );
+
+    let bad = dir.join("mapped-bad.lpk");
+    std::fs::write(&bad, b"LUNAPACK and nothing a pack holds").unwrap();
+    assert!(Pack::map(&bad).is_err(), "checked as a read pack is");
+    assert!(Pack::map(dir.join("no-such.lpk")).is_err());
+}
+
 mod mounts {
     use luna_abi::status;
     use luna_app::App;

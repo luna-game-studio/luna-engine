@@ -44,10 +44,11 @@ struct Indexed {
     data: std::ops::Range<usize>,
 }
 
-/// A pack read and checked: its index in memory over the shared bytes.
+/// A pack read and checked: its index in memory over the shared bytes, a mapped file natively
+/// or bytes held in memory. Clones share them.
 #[derive(Clone)]
 pub struct Pack {
-    bytes: Arc<[u8]>,
+    bytes: Arc<dyn AsRef<[u8]> + Send + Sync>,
     index: Arc<[Indexed]>,
     by_path: Arc<[u32]>,
 }
@@ -114,16 +115,17 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 impl std::fmt::Debug for Pack {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let n = self.index.len();
-        write!(f, "Pack {{ {n} entries, {} bytes }}", self.bytes.len())
+        write!(f, "Pack {{ {n} entries, {} bytes }}", self.bytes().len())
     }
 }
 
 impl Pack {
     /// Reads a pack's index, checking that every offset, size and string lies inside it and
-    /// that the index is sorted; an error says what is wrong.
-    pub fn read(bytes: impl Into<Arc<[u8]>>) -> Result<Pack, String> {
-        let bytes: Arc<[u8]> = bytes.into();
-        let b = &bytes[..];
+    /// that the index is sorted; an error says what is wrong. The pack keeps `bytes` as they
+    /// are, without a copy.
+    pub fn read(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Pack, String> {
+        let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes);
+        let b = (*bytes).as_ref();
         if b.len() < 24 || &b[..8] != MAGIC {
             return Err("not a pack: no `LUNAPACK` header".into());
         }
@@ -196,12 +198,28 @@ impl Pack {
         })
     }
 
+    /// Maps the pack file at `path` and reads it ([`Pack::read`]): entries are read where the
+    /// OS page cache holds them, and nothing copies the file into memory. The file must not
+    /// change while the pack is in use.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn map(path: impl AsRef<std::path::Path>) -> Result<Pack, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        // SAFETY: a pack is not written while it is in use (a cook writes a new file and renames
+        // it over the old one, which leaves this mapping's file as it was).
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())?;
+        Pack::read(map)
+    }
+
+    fn bytes(&self) -> &[u8] {
+        (*self.bytes).as_ref()
+    }
+
     fn entry<'a>(&'a self, e: &'a Indexed) -> Packed<'a> {
         Packed {
             id: e.id,
             kind: &e.kind,
             path: &e.path,
-            data: &self.bytes[e.data.clone()],
+            data: &self.bytes()[e.data.clone()],
         }
     }
 

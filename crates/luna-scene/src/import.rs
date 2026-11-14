@@ -521,6 +521,43 @@ pub(crate) fn import(
     Ok((target, from_cache))
 }
 
+/// Writes the payload of stub `target`, the import `id` of source `path`, back into its
+/// entities. While the files it loaded from all have the size and time they had then, that is
+/// the import cache's entry under the key it loaded under with its part sections applied, and
+/// no source is read or hashed; otherwise it is imported again ([`import`]).
+pub(crate) fn reload(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    path: &str,
+    target: Entity,
+) -> Result<(), CapError> {
+    let (root, unchanged) = {
+        let d = lock(db);
+        let w = d.watched.get(&id);
+        let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
+        (
+            d.root.clone(),
+            w.and_then(|w| w.cached.clone()).filter(|_| same),
+        )
+    };
+    let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
+    let Some((output, sections)) = cached else {
+        return import(registry, db, path, None, None, false).map(drop);
+    };
+    let scene = match sections.is_empty() {
+        true => output,
+        false => apply_parts(registry, id, &output, &sections, &format!("{path}.luna"))?,
+    };
+    let (_, brought) = load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
+        .map_err(|e| CapError::Failed(format!("{path}: {e}")))?;
+    if let Some(a) = registry.get_mut::<Asset>(target) {
+        a.state = Asset::READY;
+    }
+    crate::residency::loaded(registry, db, target, &brought);
+    Ok(())
+}
+
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
 /// import cache's entry when it holds the key), its part sections applied, without touching
 /// its asset entity; and whether an importer ran.
@@ -654,16 +691,16 @@ fn plan(
         dependencies(registry, db, &api, path, &mut scratch, &mut dep, &mut files).map(|()| {
             let row = settings.as_ref().map(|s| s.1.as_slice());
             let key = cache_key(&bytes, &importer, row, &dep);
-            lock(db).watched.insert(
-                id,
-                Watched {
+            // A cook leaves the record alone: the asset stays loaded under its own key.
+            if wanted == Wanted::Asset {
+                let files = files.iter().map(|f| (f.clone(), stat_of(&root, f)));
+                let watched = Watched {
                     path: path.to_string(),
-                    files: files
-                        .iter()
-                        .map(|f| (f.clone(), stat_of(&root, f)))
-                        .collect(),
-                },
-            );
+                    files: files.collect(),
+                    cached: Some((key, sections.clone())),
+                };
+                lock(db).watched.insert(id, watched);
+            }
             let asset = Asset {
                 kind: registry.intern("import").0,
                 importer: registry.intern(&importer.table).0,

@@ -349,10 +349,12 @@ pub(crate) fn load_into(
                 registry.insert_raw(o, &[(id, &row)])?;
             }
         }
-        let blobs: Vec<(BlobId, Vec<u8>)> =
-            registry.blobs_of(n).map(|(b, v)| (b, v.to_vec())).collect();
-        for (b, bytes) in blobs {
-            registry.set_blob(o, b, bytes);
+        // Moved, not copied: the scene's entities go when this returns.
+        let blobs: Vec<BlobId> = registry.blobs_of(n).map(|(b, _)| b).collect();
+        for b in blobs {
+            if let Some(bytes) = registry.take_blob(n, b) {
+                registry.set_blob(o, b, bytes);
+            }
         }
     }
     let all = tree(registry, target);

@@ -28,6 +28,12 @@ component! {
 }
 
 component! {
+    /// The text importer's settings: whether it upper-cases the text.
+    #[derive(Default)]
+    pub struct Shout { pub upper: bool }
+}
+
+component! {
     /// How often the text importer ran, on its module's singleton.
     #[derive(Default)]
     pub struct Runs { pub n: u32 }
@@ -49,8 +55,9 @@ fn blob<'w>(w: &'w Registry, e: Entity, name: &str) -> Option<&'w [u8]> {
     w.blob(e, w.blob_id(name)?)
 }
 
-/// Imports text: the source's bytes as blob `TEXT` on the asset, and each one-word line as a
-/// part named by the word, with `Line` and the word as blob `WORD`. Refuses an empty source.
+/// Imports text: the source's bytes as blob `TEXT` on the asset (upper-cased with
+/// `Shout.upper`), and each one-word line as a part named by the word, with `Line` and the word
+/// as blob `WORD`. Refuses an empty source.
 fn import_text(call: &mut ApiCall) -> i32 {
     let Ok(input) = call.input::<Import>() else {
         return status::INVALID;
@@ -69,6 +76,11 @@ fn import_text(call: &mut ApiCall) -> i32 {
     let asset = input.asset.unwrap();
     let (text, word) = (w.register_blob(TEXT), w.register_blob(WORD));
     let lines = String::from_utf8(bytes.clone()).unwrap();
+    let shout = input.settings.and_then(|s| w.get::<Shout>(s));
+    let mut bytes = bytes;
+    if shout.is_some_and(|s| s.upper) {
+        bytes.make_ascii_uppercase();
+    }
     w.set_blob(asset, text, bytes);
     for (i, l) in lines.lines().enumerate() {
         if l.is_empty() || l.contains(' ') {
@@ -108,6 +120,7 @@ impl Module for TextImporter {
         w.register_blob(TEXT);
         w.register_blob(WORD);
         w.register::<Line>();
+        w.register::<Shout>();
         w.register::<Runs>();
         w.register::<Pointer>();
         w.register::<Paint>();
@@ -126,7 +139,7 @@ impl Module for TextImporter {
             extension: w.intern("txt").0,
             importer: w.intern(TABLE).0,
             version: 1,
-            settings: u32::MAX,
+            settings: w.intern(Shout::NAME).0,
         };
         importer_api::register(&importers, w, &name)
             .map(drop)
@@ -688,6 +701,91 @@ fn the_watch_system_does_not_reload_a_changed_stub_and_its_reload_reads_the_chan
         "the reload reads the change"
     );
     assert_eq!(runs(&app), 2);
+}
+
+/// Writes `text` over `file` and gives it the modification time `time`.
+fn rewrite(file: &Path, text: &str, time: std::time::SystemTime) {
+    std::fs::write(file, text).unwrap();
+    let f = std::fs::File::options().write(true).open(file).unwrap();
+    f.set_modified(time).unwrap();
+}
+
+fn modified(file: &Path) -> std::time::SystemTime {
+    std::fs::metadata(file).unwrap().modified().unwrap()
+}
+
+#[test]
+fn a_development_reload_of_unchanged_files_does_not_read_the_source() {
+    let files = [
+        ("a.txt", "hello"),
+        (
+            "a.txt.luna",
+            "[import id=w84e430t70 importer=game.text]\n\n[entity root/hello]\nLine.number = 9\n",
+        ),
+    ];
+    let root = project("unchanged", &files);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // Other bytes of the same size at the same time: only reading the source would tell.
+    let source = root.join("a.txt");
+    rewrite(&source, "world", modified(&source));
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"), "the cached output");
+    let hello = part(&app, a, "hello");
+    assert_eq!(
+        app.registry.get::<Line>(hello),
+        Some(&Line { number: 9 }),
+        "with its part sections"
+    );
+    assert_eq!(runs(&app), 1, "imported once");
+    assert_eq!(stats(&mut app)["reloads"], 1);
+}
+
+#[test]
+fn a_development_reload_after_a_source_changed_imports_it_again() {
+    let root = project("changed", &[("a.txt", "hello")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // The same size a second later: the time alone says it changed.
+    let source = root.join("a.txt");
+    let later = modified(&source) + std::time::Duration::from_secs(1);
+    rewrite(&source, "world", later);
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(text(&app, a).as_deref(), Some("world"));
+    assert_eq!(
+        part(&app, a, "world"),
+        app.registry.children(a).next().unwrap()
+    );
+    assert_eq!(runs(&app), 2, "imported again");
+}
+
+#[test]
+fn a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path() {
+    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\
+                   include = [@a.txt#w84e430t70]\n\n[importer game.text]\nShout.upper = true\n";
+    let files = [
+        ("a.txt", "hello"),
+        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        ("packages/web.luna", package),
+    ];
+    let root = project("cooked", &files);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // The cook imports `a.txt` with the web settings, and their entry replaces the one `a`
+    // loaded from; no file of `a` changed.
+    app.invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap();
+    assert_eq!(runs(&app), 2);
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"), "this App's output");
+    assert_eq!(runs(&app), 3, "imported again");
 }
 
 #[test]

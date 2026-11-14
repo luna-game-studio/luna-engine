@@ -1,0 +1,116 @@
+//! A packaged build: its project, scenes and assets come from its pack, which it maps rather
+//! than reads into memory. A counting allocator counts the bytes each thread allocates.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::path::Path;
+
+use luna::Project;
+use luna::luna_ecs::{Registry, Symbol};
+use luna::luna_scene::{Name, PackEntry, write_pack};
+
+struct Counting;
+
+thread_local! {
+    static ALLOCATED: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count(bytes: usize) {
+    // A thread whose locals are gone allocates uncounted.
+    let _ = ALLOCATED.try_with(|a| a.set(a.get() + bytes as u64));
+}
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count(size);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The binary scene of one entity named `name`, holding blob `blob` with `bytes` if any.
+fn scene(name: &str, blob: Option<&[u8]>) -> Vec<u8> {
+    let mut w = Registry::new();
+    let name = w.intern(name).0;
+    let root = w.spawn((Name { name },));
+    if let Some(bytes) = blob {
+        let id = w.register_blob("game::texels");
+        w.set_blob(root, id, bytes.to_vec());
+    }
+    w.snapshot_tree(root).unwrap()
+}
+
+fn id(text: &str) -> u64 {
+    luna_format::AssetId::parse(text).unwrap().bits()
+}
+
+#[test]
+fn a_packaged_project_runs_from_a_mapped_pack() {
+    let texels: Vec<u8> = (0..8u32 << 20).map(|i| i as u8).collect();
+    let project = "[project]\nname = \"Packed\"\nmain_scene = @scene.luna#4nqfxpn5nv\n\
+                   modules = [luna.scene, luna.assets]\n";
+    let entry = |id, kind: &str, path: &str, data| PackEntry {
+        id,
+        kind: kind.into(),
+        path: path.into(),
+        data,
+    };
+    let pack = write_pack(vec![
+        entry(0, "project", "project.luna", project.into()),
+        entry(
+            id("4nqfxpn5nv"),
+            "scene",
+            "scene.luna",
+            scene("marker", None),
+        ),
+        entry(
+            id("7n6g68cgg2"),
+            "import",
+            "big.png",
+            scene("big", Some(&texels)),
+        ),
+    ]);
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packaged.lpk");
+    std::fs::write(&file, &pack).unwrap();
+
+    let before = ALLOCATED.with(Cell::get);
+    let project = Project::open(&file).unwrap();
+    let allocated = ALLOCATED.with(Cell::get) - before;
+    assert!(
+        allocated < pack.len() as u64 / 10,
+        "{allocated} bytes allocated to open a pack of {}",
+        pack.len()
+    );
+
+    let mut app = project.app(&[]).unwrap();
+    let mut names = vec![];
+    let w = &mut app.registry;
+    w.query::<&Name>().for_each(w, |n| names.push(n.name));
+    let marker = names
+        .iter()
+        .filter(|&&n| app.registry.symbol_name(Symbol(n)) == Some("marker"));
+    assert_eq!(marker.count(), 1, "the main scene, from the pack");
+    let big = luna::luna_scene::load_path(&mut app.registry, "big.png").unwrap();
+    let blob = app.registry.blob_id("game::texels").unwrap();
+    assert!(
+        app.registry.blob(big, blob) == Some(&texels[..]),
+        "an asset from the pack"
+    );
+}
