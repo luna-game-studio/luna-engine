@@ -439,6 +439,8 @@ export function capability(desc, handler) {
 
 const used = new Map();
 const provided = [];
+/** The handle of each wrapper `api.use` made, which a compiled callback captures. */
+const wrapperHandles = new WeakMap();
 
 function tableName(table, what) {
   const name = typeof table === "string" ? table : table && table.name;
@@ -459,7 +461,9 @@ function wrap(name) {
       return output.take(out);
     };
   });
-  return Object.freeze(wrapper);
+  Object.freeze(wrapper);
+  wrapperHandles.set(wrapper, h);
+  return wrapper;
 }
 
 /** API tables: `use` the tables the manifest's `uses.apis` lists, `provide` those its
@@ -483,7 +487,13 @@ export const api = Object.freeze({
     name = tableName(name, "api.provide()");
     if (!impl || typeof impl !== "object") throw new Status("INVALID", `api.provide(\`${name}\`) needs an object of entry functions`);
     const index = provided.length;
-    const description = JSON.parse(check(raw.provide_api(name, index)));
+    // The entries the module's library compiled, with what they capture.
+    const linked = {};
+    for (const k of Object.keys(impl)) {
+      const tag = typeof impl[k] === "function" ? tags.get(impl[k]) : undefined;
+      if (tag) linked[k] = { compiled: tag.key, captures: captureValues(tag.caps) };
+    }
+    const description = JSON.parse(check(raw.provide_api(name, index, JSON.stringify(linked))));
     provided.push(description.functions.map((f) => {
       const fn = impl[f.name];
       if (typeof fn !== "function") throw new Status("INVALID", `api.provide(\`${name}\`) has no function for entry \`${f.name}\``);
@@ -687,6 +697,7 @@ const BITS = new DataView(new ArrayBuffer(8));
 function captureValues(caps) {
   return (caps ? caps() : []).map((v) => {
     if (v !== null && typeof v === "object" && typeof v.id === "number") return v.id;
+    if (wrapperHandles.has(v)) return wrapperHandles.get(v);
     if (typeof v !== "number") return v;
     BITS.setFloat64(0, v);
     const word = (at) => BITS.getUint32(at).toString(16).padStart(8, "0");

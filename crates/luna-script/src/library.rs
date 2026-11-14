@@ -201,7 +201,7 @@ pub(crate) struct Function {
     pub(crate) key: String,
     /// `None` for an interpreted function the library calls through the trampoline.
     fingerprint: Option<u64>,
-    /// `system`, `handler`, `helper` or `script`.
+    /// `system`, `handler`, `api_entry`, `helper` or `script`.
     kind: String,
     pub(crate) id: u32,
     captures: Vec<(String, Type)>,
@@ -309,6 +309,23 @@ fn unlinked(library: Value, why: String) -> (Option<Linked>, HashMap<String, Vec
     (None, HashMap::new(), report)
 }
 
+/// What the `LIBRARIES` blob names as module `module`'s library, or the check in progress
+/// gives it.
+fn named(registry: &Registry, module: &str) -> Option<Value> {
+    let named = (registry.find_singleton(crate::MODULE))
+        .zip(registry.blob_id(LIBRARIES))
+        .and_then(|(e, b)| registry.blob(e, b))
+        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+        .and_then(|all| all.get(module).cloned());
+    named.or_else(|| crate::testing::library(module))
+}
+
+/// Whether script module `module` ships compiled: a library is named for it. Its interpreted
+/// runs then use `luna.math` and `**` is `Math.pow`, so both forms compute the same bits.
+pub(crate) fn ships(registry: &Registry, module: &str) -> bool {
+    named(registry, module).is_some() || crate::testing::ships(module)
+}
+
 /// The name QuickJS-NG gives the function of `key` in a stack: its binding or property name,
 /// `<anonymous>` for a callback passed by argument.
 fn frame_name(key: &str) -> &str {
@@ -329,12 +346,7 @@ pub(crate) fn link(
     sandboxed: bool,
     program: &Program,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
-    let named = (registry.find_singleton(crate::MODULE))
-        .zip(registry.blob_id(LIBRARIES))
-        .and_then(|(e, b)| registry.blob(e, b))
-        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-        .and_then(|all| all.get(module).cloned());
-    let Some(entry) = named else {
+    let Some(entry) = named(registry, module) else {
         return (
             None,
             HashMap::new(),
@@ -446,7 +458,7 @@ pub(crate) fn link(
         // Declared inside another function: its key's path past the file is not a bare name.
         let nested = f.key[f.file.len() + 1..].contains('/');
         let rewrite = match (d.kind.as_str(), d.sig()) {
-            ("system" | "handler", _) => Some(Rewrite::Tag {
+            ("system" | "handler" | "api_entry", _) => Some(Rewrite::Tag {
                 start: f.start,
                 key: f.key.clone(),
                 captures: names(),
@@ -793,6 +805,32 @@ impl HostScope for Call<'_> {
             unsafe { *self.marks.add(row) = 1 };
         }
         status::OK
+    }
+
+    fn attach(&mut self, child: u64, parent: u64, before: u64) -> i32 {
+        self.done(|sc| {
+            let (c, p) = (sc.target(child as f64)?, crate::raw::entity(parent as f64)?);
+            let before = match before {
+                0 => None,
+                b => Some(crate::raw::entity(b as f64)?),
+            };
+            sc.cmds("attach")?.attach(c, p, before);
+            Ok(())
+        })
+    }
+
+    fn detach(&mut self, entity: u64) -> i32 {
+        self.done(|sc| {
+            let e = sc.target(entity as f64)?;
+            sc.cmds("detach")?.detach(e);
+            Ok(())
+        })
+    }
+
+    fn api_call(&mut self, api: u32, entry: u32, input: &[u8], output: &mut [u8]) -> i32 {
+        let host = self.host;
+        let apis = host.shared.apis.get().map_or(&[][..], Vec::as_slice);
+        self.done(|sc| sc.api_call(apis, api, entry, input, output))
     }
 
     fn chunk_time(&mut self) -> Result<(f64, u64), i32> {

@@ -2966,6 +2966,7 @@ dependencies = [
 name = "luna-script-rt"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "luna-abi",
  "rquickjs",
 ]
@@ -3018,6 +3019,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_syntax",
+ "serde_json",
 ]
 
 [[package]]

@@ -2,6 +2,32 @@
 
 use luna_abi::{Host, status};
 
+/// A record a layout describes, as compiled code holds it: a `repr(C)` struct of numbers,
+/// entities and byte arrays whose padding is fields of its own, so that every byte is a value's
+/// and every bit pattern is a value.
+///
+/// # Safety
+/// The type must be such a struct.
+pub unsafe trait Plain: Copy {}
+
+/// The bytes of record `v`.
+pub fn bytes<T: Plain>(v: &T) -> &[u8] {
+    // SAFETY: `Plain` records have every byte initialised.
+    unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), size_of::<T>()) }
+}
+
+/// A record of zeros.
+pub fn zeroed<T: Plain>() -> T {
+    // SAFETY: every bit pattern of a `Plain` record is a value.
+    unsafe { std::mem::zeroed() }
+}
+
+/// The bytes of record `v`, to write.
+fn bytes_mut<T: Plain>(v: &mut T) -> &mut [u8] {
+    // SAFETY: as `bytes`; any bytes written are a value.
+    unsafe { std::slice::from_raw_parts_mut((v as *mut T).cast::<u8>(), size_of::<T>()) }
+}
+
 /// What a `throw` that is not a `Status` throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Throw {
@@ -119,7 +145,10 @@ impl Call {
         // SAFETY: the host writes exactly `size_of::<T>()` bytes or none.
         let dst =
             unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, size_of::<T>()) };
-        match self.host.get(Entity::from_number(entity).0, component, dst) {
+        match self
+            .host
+            .get(Entity::checked(site, entity)?, component, dst)
+        {
             // SAFETY: the host wrote the component's bytes; `T` is its layout.
             Ok(()) => Ok(Some(unsafe { v.assume_init() })),
             Err(status::NOT_FOUND) => Ok(None),
@@ -141,10 +170,55 @@ impl Call {
         component: u32,
         bytes: &[u8],
     ) -> Result<(), Fault> {
-        let e = Entity::from_number(entity).0;
+        let e = Entity::checked(site, entity)?;
         self.host
             .insert(e, component, bytes)
             .map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.remove(entity, C)`.
+    pub fn remove(&mut self, site: u32, entity: f64, component: u32) -> Result<(), Fault> {
+        let e = Entity::checked(site, entity)?;
+        (self.host.remove(e, component)).map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.despawn(entity)`.
+    pub fn despawn(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
+        let e = Entity::checked(site, entity)?;
+        self.host.despawn(e).map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.attach(child, parent)`.
+    pub fn attach(&mut self, site: u32, child: f64, parent: f64) -> Result<(), Fault> {
+        let (c, p) = (
+            Entity::checked(site, child)?,
+            Entity::checked(site, parent)?,
+        );
+        self.host
+            .attach(c, p, None)
+            .map_err(|s| Fault::host(site, s))
+    }
+
+    /// `commands.detach(entity)`.
+    pub fn detach(&mut self, site: u32, entity: f64) -> Result<(), Fault> {
+        let e = Entity::checked(site, entity)?;
+        self.host.detach(e).map_err(|s| Fault::host(site, s))
+    }
+
+    /// Entry `entry` of the table behind wrapper `api` with `input`: its output record, which
+    /// the host fills from zeros.
+    pub fn api_call<I: Plain, O: Plain>(
+        &mut self,
+        site: u32,
+        api: u32,
+        entry: u32,
+        input: &I,
+    ) -> Result<O, Fault> {
+        let mut out: O = zeroed();
+        let r = self
+            .host
+            .api_call(api, entry, bytes(input), bytes_mut(&mut out));
+        r.map(|()| out).map_err(|s| Fault::host(site, s))
     }
 
     /// `chunk.send(channel, record)`.
@@ -222,6 +296,21 @@ impl<'a> Chunk<'a> {
 pub struct Entity(pub u64);
 
 impl Entity {
+    /// The entity number `x` names as an argument of a host call, checked as the interpreted
+    /// call checks it: a whole number above 0 and below 2^53 (0 is never an entity). Anything
+    /// else fails the call with the interpreted call's status and message.
+    pub fn checked(site: u32, x: f64) -> Result<u64, Fault> {
+        if x > 0.0 && x.fract() == 0.0 && x < 9_007_199_254_740_992.0 {
+            return Ok(x as u64);
+        }
+        Err(Fault::status(
+            site,
+            status::INVALID,
+            format!("{x} is not an entity"),
+        ))
+    }
+
+    /// The entity number `x` stored in an entity field, wrapped as a typed array wraps it.
     pub fn from_number(x: f64) -> Entity {
         let low = crate::to_uint32(x);
         let high = crate::to_uint32((x / 4294967296.0).floor());
@@ -263,6 +352,19 @@ impl<'a> Reader<'a> {
         self.take::<1>().map(|b| b[0] != 0)
     }
 
+    /// A record of its layout's bytes.
+    pub fn record<T: Plain>(&mut self) -> Result<T, i32> {
+        let mut v: T = zeroed();
+        let n = size_of::<T>();
+        let b = self
+            .bytes
+            .get(self.at..self.at + n)
+            .ok_or(status::INVALID)?;
+        bytes_mut(&mut v).copy_from_slice(b);
+        self.at += n;
+        Ok(v)
+    }
+
     /// A handle's id, or a context's or chunk's slot.
     pub fn id(&mut self) -> Result<u32, i32> {
         self.take().map(u32::from_le_bytes)
@@ -300,6 +402,11 @@ impl<'a> Writer<'a> {
 
     pub fn id(&mut self, id: u32) -> Result<(), i32> {
         self.put(&id.to_le_bytes())
+    }
+
+    /// A record as its layout's bytes.
+    pub fn record<T: Plain>(&mut self, v: &T) -> Result<(), i32> {
+        self.put(bytes(v))
     }
 
     /// How many bytes were written.

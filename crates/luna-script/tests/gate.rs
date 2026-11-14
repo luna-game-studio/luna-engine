@@ -20,6 +20,11 @@
 //! The eval gate times `script.eval` of `return 1` through `App::invoke`: a fresh context with
 //! the runtime, the code transformed, run and its result parsed.
 //!
+//! The compiled gates build the system gate's module and the counter's `scale` system with
+//! `luna_tsc::testing::build` (in release, as the test binary is) and time them from their
+//! libraries: the system against the same system in Rust in the same run, `scale` against
+//! itself on QuickJS-NG.
+//!
 //! The parallel gates run the system gate's system with `parallel` on over 1M rows on pools
 //! of 1, 8 and 12 threads (one replica per thread), and the large-scale study's frame of eight
 //! systems over 1M entities on 12 threads; run them one at a time (`--test-threads=1`).
@@ -862,4 +867,121 @@ fn the_large_scale_frame_of_eight_systems_at_1m_entities_on_12_threads() {
              (the study's v8-par 9.34 ms, rust-par 3.58 ms)"
         );
     }
+}
+
+/// Module `name`'s library, `main.js` its only file, built in this build's profile.
+fn compiled_library(name: &str, js: &str) -> std::path::PathBuf {
+    let module = luna_tsc::Module {
+        name: name.into(),
+        files: vec![("main.js".into(), js.into())],
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let built = luna_tsc::testing::build(&module, &manifest).unwrap();
+    for e in &built.output.report.functions {
+        let load = e.key.ends_with("#load");
+        assert_eq!(e.form == luna_tsc::Form::Compiled, !load, "{e:?}");
+    }
+    built.library
+}
+
+/// An App with script module `name` (`main.js` is `js`), from `library` when given.
+fn script_app(name: &str, js: &str, library: Option<&std::path::Path>) -> App {
+    let mut app = app();
+    if let Some(l) = library {
+        luna_script::add_library(&mut app, name, luna_script::Library::File(l.to_path_buf()));
+    }
+    with_backend(Backend::QuickJs, || script(&mut app, name, "", js).unwrap());
+    app
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms() {
+    let library = compiled_library("t.gate", INTEGRATE);
+    let mut app = script_app("t.gate", INTEGRATE, Some(&library));
+    integrate_registry(&mut app, 100_000, 1);
+    let calls = luna_script::testing::compiled_calls();
+    let compiled = frame_ms(&mut app, 50);
+    assert!(
+        luna_script::testing::compiled_calls() > calls,
+        "the system ran interpreted"
+    );
+    assert_eq!(state(&app, "t.gate"), Some(ModuleState::Enabled));
+    let rust = integrate_in_rust(100_000, 1);
+    println!(
+        "100k rows, two columns: compiled {compiled:.3} ms per frame, Rust {rust:.3} ms ({:.2}x)",
+        compiled / rust
+    );
+    assert!(
+        compiled <= 2.0 * rust,
+        "{compiled:.3} ms, Rust {rust:.3} ms"
+    );
+    assert!(compiled <= 0.3, "{compiled:.3} ms per frame");
+}
+
+/// The counter's `scale` system (`examples/demo/assets/modules/counter/counter.ts`) in the update
+/// stage, alone.
+const SCALE: &str = r#"
+import { component, singleton, system, u32 } from "luna";
+const Counter = component("example.counter_js::Counter", { value: u32 });
+const Scaled = component("example.counter_js::Scaled", { value: u32 });
+const Gain = component("example.counter_js::Gain", { value: u32 }, { default: { value: 1 } });
+export function load() {
+  const input = singleton("example.counter_js");
+  system({
+    name: "example.counter_js.scale",
+    query: { read: [Counter], writeMarked: [Scaled] },
+    reads: [Gain],
+    run(chunk) {
+      const gain = chunk.get(input, Gain)?.value ?? 1;
+      const c = chunk.read(Counter), s = chunk.write(Scaled);
+      for (let i = 0; i < chunk.len; i++) {
+        const v = c.value(i) * gain;
+        if (v > 0xffffffff) throw new RangeError(`counter ${chunk.entity(i)} times ${gain} overflows u32`);
+        if (s.value(i) !== v) s.setValue(i, v);
+      }
+    },
+  });
+}
+"#;
+
+/// The frame time of `scale` over 100k counters, from `library` when given: every row read,
+/// multiplied and compared each frame (scaled and marked in the first).
+fn scale_ms(library: Option<&std::path::Path>) -> f64 {
+    let mut app = script_app("example.counter_js", SCALE, library);
+    for k in 0..100_000u32 {
+        let v = k.to_ne_bytes();
+        spawn(
+            &mut app,
+            &[
+                ("example.counter_js::Counter", &v),
+                ("example.counter_js::Scaled", &[0; 4]),
+            ],
+        );
+    }
+    let ms = frame_ms(&mut app, 20);
+    assert_eq!(
+        state(&app, "example.counter_js"),
+        Some(ModuleState::Enabled)
+    );
+    ms
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs() {
+    let library = compiled_library("example.counter_js", SCALE);
+    let compiled = scale_ms(Some(&library));
+    let interpreted = scale_ms(None);
+    println!(
+        "counter's scale over 100k counters: compiled {compiled:.3} ms per frame, QuickJS-NG \
+         {interpreted:.2} ms ({:.0}x)",
+        interpreted / compiled
+    );
+    assert!(
+        interpreted >= 20.0 * compiled,
+        "compiled {compiled:.3} ms, QuickJS-NG {interpreted:.2} ms"
+    );
 }

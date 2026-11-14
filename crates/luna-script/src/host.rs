@@ -296,8 +296,14 @@ impl Host {
     /// `index`. A `chunk` call reads the shared Registry, only components the module created; an
     /// exclusive call's commands apply when the entry returns. A thrown `luna.Status` is the
     /// call's status; any other exception faults the module, and its entries then return
-    /// `FAILED` until the App unloads it.
-    pub(crate) fn serve(&self, index: u32, call: &mut ApiCall) -> i32 {
+    /// `FAILED` until the App unloads it. An entry `linked` names (its id and capture record)
+    /// runs from the module's library.
+    pub(crate) fn serve(
+        &self,
+        index: u32,
+        linked: &[Option<(u32, Vec<u8>)>],
+        call: &mut ApiCall,
+    ) -> i32 {
         let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
             return status::FAILED;
         };
@@ -317,9 +323,20 @@ impl Host {
             },
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);
-        let r = self.enter(Some(&mut scope), |e| {
-            e.serve(index, entry, input, output, exclusive)
-        });
+        let compiled = linked.get(entry as usize).and_then(Option::as_ref);
+        let r = match (compiled, self.library.get()) {
+            (Some((id, captures)), Some(library)) => {
+                // The context's slot, then the input record.
+                let args = [&0u32.to_le_bytes()[..], input].concat();
+                let scope: *mut Scope = &mut scope;
+                library
+                    .call(self, scope, *id, captures, &args, output)
+                    .map(drop)
+            }
+            _ => self.enter(Some(&mut scope), |e| {
+                e.serve(index, entry, input, output, exclusive)
+            }),
+        };
         drop(scope);
         match r {
             Ok(()) => {

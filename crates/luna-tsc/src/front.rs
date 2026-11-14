@@ -72,6 +72,61 @@ struct Top {
     imports: Vec<String>,
 }
 
+/// Finds `eval(…)`, `Function(…)` and `new Function(…)` of the globals.
+struct FromString<'s> {
+    scoping: &'s oxc_semantic::Scoping,
+    found: Option<(u32, &'static str)>,
+}
+
+impl FromString<'_> {
+    fn global(&self, e: &Expression, name: &str) -> bool {
+        let unbound = |id: &IdentifierReference| {
+            (id.reference_id.get())
+                .is_none_or(|r| self.scoping.get_reference(r).symbol_id().is_none())
+        };
+        matches!(e, Expression::Identifier(id) if id.name == name && unbound(id))
+    }
+}
+
+impl<'a> Visit<'a> for FromString<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if self.found.is_none() {
+            if self.global(&it.callee, "eval") {
+                self.found = Some((it.span.start, EVAL));
+            } else if self.global(&it.callee, "Function") {
+                self.found = Some((it.span.start, FUNCTION));
+            }
+        }
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if self.found.is_none() && self.global(&it.callee, "Function") {
+            self.found = Some((it.span.start, FUNCTION));
+        }
+        walk::walk_new_expression(self, it);
+    }
+}
+
+const EVAL: &str = "`eval` of a string is not allowed in a script module";
+const FUNCTION: &str =
+    "`Function`, which builds code from a string, is not allowed in a script module";
+
+/// The first `eval(…)`, `Function(…)` or `new Function(…)` of the globals in `program`: where
+/// it starts and why a script module may not run it. Neither form of a module can run code
+/// built from a string as the other does.
+pub fn code_from_string(
+    program: &Program,
+    scoping: &oxc_semantic::Scoping,
+) -> Option<(u32, &'static str)> {
+    let mut v = FromString {
+        scoping,
+        found: None,
+    };
+    v.visit_program(program);
+    v.found
+}
+
 /// The keyed functions of a module's files (path and text, in the order the module's program
 /// reads them), file by file in source order. `resolve(file, specifier)` gives the file a
 /// relative import names. A file that does not parse is an error naming it.

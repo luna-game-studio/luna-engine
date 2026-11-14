@@ -236,7 +236,8 @@ fn declarations_of_a_contract_module_list_its_components_channels_and_apis() {
         "export interface HealthView {\n  hp(i: number): number;\n  setHp(i: number, v: number): void;\n  pos(i: number, k: number): number;\n  setPos(i: number, k: number, v: number): void;\n}",
         "export declare const Health: ComponentHandle<Health, HealthView>;",
         "export interface Hurt {\n  amount: number;\n}\nexport interface HurtView {\n  amount(i: number): number;\n  setAmount(i: number, v: number): void;\n}\nexport declare const Hurt: ChannelHandle<Hurt, HurtView>;",
-        "export declare const stats: ApiTable<{",
+        "export interface StatsEntries {",
+        "export declare const stats: ApiTable<StatsEntries>;",
         "  /** Heals `who` by `amount`. (exclusive) */\n  heal(input: { who: Entity; amount: number }): { hp: number };",
     ] {
         assert!(dts.contains(line), "missing\n{line}\nin\n{dts}");
