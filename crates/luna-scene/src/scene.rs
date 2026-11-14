@@ -57,7 +57,8 @@ component! {
 }
 
 /// Spawns the entities of a binary scene as new ones and attaches its root under `parent`.
-/// When the root is a prefab, every loaded entity is tagged [`Prefab`]. Returns the root.
+/// When the root is a prefab, every loaded entity is tagged [`Prefab`]. Assets the tree reaches
+/// that are stubs are loaded again before it returns. Returns the root.
 pub fn load(
     registry: &mut Registry,
     scene: &[u8],
@@ -74,13 +75,14 @@ pub fn load(
     if let Some(p) = parent {
         registry.attach(root, p, None)?;
     }
+    crate::residency::reload_named(registry, &loaded);
     Ok(root)
 }
 
 /// Copies the tree of `prefab` with its blobs, entity fields that point inside the tree pointing
 /// at the copies and the others at the same entities, drops the [`Prefab`] tag from the copies
 /// and the asset's [`AssetId`], `Asset` and payload record from the copy's root, records
-/// [`PrefabInstance`] on the copy's root and attaches it under `parent`. Assets the copies name
+/// [`PrefabInstance`] on the copy's root and attaches it under `parent`. Assets the copies reach
 /// that are stubs are loaded again before it returns. Returns the copy's root.
 pub fn instantiate(
     registry: &mut Registry,
