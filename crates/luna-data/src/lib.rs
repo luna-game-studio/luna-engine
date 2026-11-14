@@ -4,6 +4,8 @@
 //! read and written everywhere. The TOML parts are native only, so no TOML code reaches the web
 //! module.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod build;
 mod de;
 #[cfg(not(target_arch = "wasm32"))]
 mod edit;

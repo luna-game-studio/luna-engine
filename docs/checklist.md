@@ -394,7 +394,7 @@
 - [x] 调研：知名格式在 luna 自己的文件上的对比与测量 — #408
 - [x] 决策：每种文件的格式、写法、扩展名、注释与写回、schema、转换顺序 — #409
 - [x] 设计：luna 的文件、ADR 0045–0046、切片 F1–F13 — #410
-- [ ] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
+- [x] F1 新 crate `luna-data`：数据模型、带位置的 TOML 读取、JSON、保留注释的编辑、规范写出、`when`、哈希、引用、诊断 — #420
 - [ ] F2 实体文件（场景、预制体、数据资产）改 TOML，扫描与 `index.json`，契约文件改 JSON，`scene.load` 与 `asset.*` 收数据模型 — #421
 - [ ] F3 导入描述与预设改 TOML，`Asset.key` 由数据模型算 — #422
 - [ ] F4 项目 `luna.toml` 与 `*.package.toml`，包内条目改 JSON（在 #396 T6 之后） — #423

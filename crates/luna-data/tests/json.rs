@@ -88,6 +88,12 @@ fn a_json_error_names_its_pointer() {
         ],
         "every error, `/` in a key escaped"
     );
+    let twice = json::parse(r#"{"scene": {"Transform": {}, "Transform": {"scale": [2, 2, 2]}}}"#);
+    assert_eq!(
+        twice.unwrap_err()[0].to_string(),
+        "/scene/Transform: `Transform` is written twice",
+        "keys are unique"
+    );
     let syntax = json::parse("{\n  \"a\": [1, 2\n}").unwrap_err();
     assert_eq!(
         syntax[0].at,

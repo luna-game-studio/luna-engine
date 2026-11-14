@@ -2,6 +2,7 @@
 
 use ::toml::Spanned;
 use ::toml::de::{DeTable, DeValue};
+use std::cell::Cell;
 
 use crate::model::no_null;
 pub use crate::write::{Width, write};
@@ -64,7 +65,7 @@ impl Reader<'_> {
             .find('\n')
             .map_or(text.len(), |i| span.start + i);
         let line = &text[line_start..line_end];
-        let after = &text[span.end..line_end];
+        let after = text.get(span.end..line_end).unwrap_or("");
         let message = e.message();
         let word = |t: &str| {
             t.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -171,7 +172,8 @@ impl Reader<'_> {
             }
             let end = keys.iter().position(|k| *k == "when").unwrap_or(keys.len());
             let rest: String = keys[end..].iter().map(|k| format!(".{k}")).collect();
-            let col = line.find(keys[1]).unwrap_or(0);
+            let dot = line.find('.').map_or(0, |i| i + 1);
+            let col = dot + line[dot..].len() - line[dot..].trim_start().len();
             self.errors.push(Diagnostic::new(
                 Pos {
                     line: i as u32 + 1,
@@ -190,7 +192,7 @@ impl Reader<'_> {
         let mut entries: Vec<_> = table.into_iter().collect();
         // The parser's map sorts keys by name; the model keeps them in reading order.
         entries.sort_by_key(|(k, _)| k.span().start);
-        let mut out = Table::new();
+        let mut out = Table::with_capacity(entries.len());
         for (k, v) in entries {
             let key = Key {
                 at: self.lines.pos(k.span().start),
@@ -216,7 +218,15 @@ impl Reader<'_> {
                         "-0 is the integer 0; write -0.0 for negative zero",
                     ));
                 }
-                Value::Int(i64::from_str_radix(i.as_str(), i.radix()).unwrap_or(0))
+                let value = i64::from_str_radix(i.as_str(), i.radix());
+                if value.is_err() {
+                    let message = match i.as_str().starts_with('-') {
+                        true => format!("an integer is at least {}", i64::MIN),
+                        false => format!("an integer is at most {}", i64::MAX),
+                    };
+                    self.errors.push(Diagnostic::new(at, message));
+                }
+                Value::Int(value.unwrap_or(0))
             }
             DeValue::Float(f) => Value::Float(Float {
                 value: f.as_str().parse().unwrap_or(f64::NAN),
@@ -239,6 +249,9 @@ impl Reader<'_> {
 
 /// Where `key`, written again at `before`, was first written: the nearest earlier occurrence as a key.
 fn first_of(text: &str, key: &str, before: usize) -> Option<usize> {
+    if key.is_empty() {
+        return None;
+    }
     let mut end = before;
     while let Some(i) = text[..end].rfind(key) {
         let pre = text[..i].chars().next_back();
@@ -261,6 +274,9 @@ fn show(p: Pos) -> String {
 pub(crate) struct Lines<'t> {
     text: &'t str,
     starts: Vec<usize>,
+    /// The last position asked for, as its line's index, its offset and its column from 0: a
+    /// reader asks in reading order, so the next one counts on from there.
+    last: Cell<(usize, usize, usize)>,
 }
 
 impl<'t> Lines<'t> {
@@ -268,15 +284,24 @@ impl<'t> Lines<'t> {
         let starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
-        Lines { text, starts }
+        Lines {
+            text,
+            starts,
+            last: Cell::new((0, 0, 0)),
+        }
     }
 
     pub(crate) fn pos(&self, offset: usize) -> Pos {
-        let line = self.starts.partition_point(|&s| s <= offset) - 1;
-        let start = self.starts[line];
-        let col = self.text[start..offset.min(self.text.len())]
-            .chars()
-            .count();
+        let offset = offset.min(self.text.len());
+        let (mut line, mut from, mut col) = self.last.get();
+        let next = self.starts.get(line + 1).copied().unwrap_or(usize::MAX);
+        if offset < from || offset >= next {
+            line = self.starts.partition_point(|&s| s <= offset) - 1;
+            from = self.starts[line];
+            col = 0;
+        }
+        col += self.text[from..offset].chars().count();
+        self.last.set((line, offset, col));
         Pos {
             line: line as u32 + 1,
             col: col as u32 + 1,

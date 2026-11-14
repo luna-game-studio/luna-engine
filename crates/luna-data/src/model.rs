@@ -87,6 +87,10 @@ impl Table {
         Table::default()
     }
 
+    pub fn with_capacity(capacity: usize) -> Table {
+        Table(Vec::with_capacity(capacity))
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }

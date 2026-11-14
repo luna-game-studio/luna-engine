@@ -3,7 +3,7 @@
 use luna_data::toml::{self, Width};
 use luna_data::{Edit, Table, json};
 
-/// The warehouse scene of the design examples, converted.
+/// A warehouse: prefab instances, overrides on their parts, removed parts and an added entity.
 const WAREHOUSE: &str = r#"# A warehouse floor with crates and the ship: prefab instances, overrides on their parts,
 # removed parts and components, and an entity added inside an instance.
 [scene]

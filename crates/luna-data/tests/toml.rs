@@ -122,6 +122,7 @@ a = 2
 motion_type = static
 luna-scene::Transform = {}
 mass = 20kg
+big = 9223372036854775808
 b = [1, 2
 ";
     assert_eq!(
@@ -131,7 +132,8 @@ b = [1, 2
             "4:15: a name is a string: write \"static\"",
             "5:1: a full component name is quoted: \"luna-scene::Transform\" = {}",
             "6:8: a number carries no unit: write 20, in the field's unit",
-            "7:10: unclosed array, expected `]`",
+            "7:7: an integer is at most 9223372036854775807",
+            "8:10: unclosed array, expected `]`",
         ]
     );
 }

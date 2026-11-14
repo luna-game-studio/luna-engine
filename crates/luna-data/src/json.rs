@@ -256,6 +256,10 @@ impl<'de> Visitor<'de> for Seed<'_> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Item, A::Error> {
         let mut t = Table::new();
         while let Some(name) = map.next_key::<String>()? {
+            if t.get(&name).is_some() {
+                let twice = format!("`{name}` is written twice");
+                return self.fail(twice).map_err(self.at(|| name.clone()));
+            }
             let item = map
                 .next_value_seed(self)
                 .map_err(self.at(|| name.clone()))?;
