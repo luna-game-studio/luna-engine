@@ -725,3 +725,59 @@ export function load(): void {
     // One call of three rows, which ends at the first.
     assert_eq!(r, json!([23.0, 0.0, 1.0]));
 }
+
+#[test]
+fn a_thrown_error_names_the_position_of_what_is_thrown_in_both_forms() {
+    // Whatever the message's last operand is: a literal, an operator, a call or an accessor.
+    let messages = [
+        "`k ${1}`",
+        "`k ${x + 1}`",
+        "`k ${Math.abs(1)}`",
+        "`k ${a.x(i)}`",
+        "`k ${x ** 2}`",
+        "\"plain\"",
+        "`k ${x}`",
+    ];
+    let throws: String = (messages.iter().enumerate())
+        .map(|(k, m)| format!("        if (x === {k}) throw new RangeError({m});\n"))
+        .collect();
+    let code = format!(
+        r#"import {{ component, f64, system }} from "luna";
+import type {{ Chunk }} from "luna";
+
+export const A = component("t.throw::A", {{ x: f64 }});
+
+export function load(): void {{
+  system({{ name: "t.throw.each", stage: "fixed", query: {{ read: [A] }},
+    run(chunk: Chunk) {{
+      const a = chunk.read(A);
+      for (let i = 0; i < chunk.len; i++) {{
+        const x = a.x(i);
+{throws}      }}
+    }},
+  }});
+}}
+"#
+    );
+    let built = build_ts("t.throw", &code);
+    let key = "main.ts#load/system[t.throw.each].run";
+    assert_eq!(built.output.form(key), Some(Form::Compiled));
+    for (k, _) in messages.iter().enumerate() {
+        let run = |app: &mut App| {
+            spawn(app, &[("t.throw::A", &(k as f64).to_ne_bytes())]);
+            app.run_fixed(1);
+            Value::Null
+        };
+        let interpreted = outcome("t.throw", &code, None, &run);
+        let compiled = outcome("t.throw", &code, Some(&built.library), &run);
+        assert_eq!(compiled, interpreted, "{}", messages[k]);
+        // The `new` of line 12 + k, after `if (x === k) throw `.
+        let at = format!("main.ts:{}:28", 12 + k);
+        assert!(
+            interpreted.2.contains(&at),
+            "{}: {}",
+            messages[k],
+            interpreted.2
+        );
+    }
+}

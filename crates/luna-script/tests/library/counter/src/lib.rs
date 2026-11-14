@@ -110,7 +110,7 @@ const DESCRIPTION: &str = r#"{
     ["counter.ts#load/capability[counter_js.gain.set]", 183],
     ["counter.ts#load/capability[counter_js.gain.get]", 0],
     ["counter.ts#load/capability[counter_js.gain.get]", 36],
-    ["counter.ts#scaled", 157],
+    ["counter.ts#scaled", 120],
     ["counter.ts#spawnCounter", 0],
     ["counter.ts#spawnCounter", 64],
     ["counter.ts#relayed", 51],
@@ -144,9 +144,8 @@ const DESCRIPTION: &str = r#"{
   }
 }"#;
 
-/// The fallible sites, as `DESCRIPTION` lists them. A throw's site is where QuickJS-NG puts the
-/// error it constructs: the last operand evaluated before the construction (`gain` in
-/// `scaled`'s message).
+/// The fallible sites, as `DESCRIPTION` lists them. A throw's site is the start of the value it
+/// throws (`new` in `scaled`), which the error names in both forms.
 mod site {
     pub const INCREMENT: u32 = 0;
     pub const INCREMENT_SEND: u32 = 1;
