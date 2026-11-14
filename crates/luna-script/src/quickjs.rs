@@ -2,6 +2,7 @@
 //! evaluated first, columns as external `ArrayBuffer`s detached after each call, and fuel,
 //! memory and stack limits for sandboxed modules.
 
+use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -189,6 +190,12 @@ unsafe fn external<'js>(
     }
 }
 
+thread_local! {
+    /// The context whose raw function runs on this thread: a trampoline from compiled code
+    /// that function called runs in it, since its runtime's lock is held already.
+    static NESTED: Cell<*mut qjs::JSContext> = const { Cell::new(std::ptr::null_mut()) };
+}
+
 /// Calls raw function `f` with the runtime's arguments.
 fn call_raw<'js>(
     ctx: &Ctx<'js>,
@@ -220,7 +227,9 @@ fn call_raw<'js>(
             }
         });
     }
+    let outer = NESTED.replace(ctx.as_raw().as_ptr());
     let r = shared.raw(f.raw, &mut args);
+    NESTED.set(outer);
     drop(args);
     let buffer = |b: Vec<u8>| ArrayBuffer::new(ctx.clone(), b).map(|b| b.into_value());
     Ok(match r {
@@ -500,6 +509,30 @@ impl Engine for QuickJs {
             },
             |_, v| v.as_string().and_then(|s| s.to_string().ok()),
         )
+    }
+
+    fn call_script(&self, function: u32, args: &[u8]) -> Result<Vec<u8>, Fail> {
+        let run = |ctx: &Ctx| -> Result<Vec<u8>, Fail> {
+            let r = (|| {
+                let raw = self.kept.lock().unwrap().raw.clone().restore(ctx)?;
+                let args = ArrayBuffer::new_copy(ctx.clone(), args)?;
+                let id = f64::from(function);
+                let v: Value = raw.get::<_, Function>("call_script")?.call((id, args))?;
+                let out = ArrayBuffer::from_value(v);
+                // SAFETY: copied before any more JavaScript runs.
+                let out = out.and_then(|b| unsafe { b.as_bytes() }.map(<[u8]>::to_vec));
+                Ok(out.unwrap_or_default())
+            })();
+            r.map_err(|e| self.limit(caught(ctx, e)))
+        };
+        let me = self.ctx.as_raw().as_ptr();
+        if NESTED.get() == me {
+            // SAFETY: a raw function of this context is running on this thread, so its
+            // runtime's lock is held for as long as this call.
+            let ctx = unsafe { Ctx::from_raw(self.ctx.as_raw()) };
+            return run(&ctx);
+        }
+        self.ctx.with(|ctx| run(&ctx))
     }
 
     fn refuel(&self) {

@@ -2925,6 +2925,8 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-scene",
+ "luna-test-counter-library",
+ "luna-tsc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -2948,6 +2950,14 @@ version = "0.1.0"
 dependencies = [
  "luna-abi",
  "rquickjs",
+]
+
+[[package]]
+name = "luna-test-counter-library"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-script-rt",
 ]
 
 [[package]]

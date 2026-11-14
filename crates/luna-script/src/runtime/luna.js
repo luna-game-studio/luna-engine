@@ -403,6 +403,7 @@ export function system(d) {
     blob_reads: (d.blobReads || []).map((b) => b.name), blob_writes: (d.blobWrites || []).map((b) => b.name),
     sends: names(d.sends, "sends"), reads_events: names(d.readsEvents, "readsEvents"), parallel: !!d.parallel,
   };
+  tagged(json, d.run);
   const index = systems.length;
   check(raw.register_system(JSON.stringify(json), index));
   const sends = new Set((d.sends || []).map((h) => h.id));
@@ -429,6 +430,7 @@ export function capability(desc, handler) {
   if (typeof handler !== "function") throw new Status("INVALID", `capability \`${desc.id}\` needs a handler`);
   const json = { ...desc, input_schema: desc.input_schema || argsSchema(desc.args) };
   delete json.args;
+  tagged(json, handler);
   check(raw.register_capability(JSON.stringify(json), capabilities.length));
   capabilities.push(handler);
 }
@@ -664,7 +666,135 @@ function makeChunk(sys) {
 
 const marksOf = cached((b) => over(Uint8Array, b));
 
-// Entry points the host calls. `handle` makes the handles of contract modules.
+// ---- module libraries ----
+
+/** What a checked entry returns when the compiled body did not run: the interpreted body runs. */
+const MISS = Object.freeze({});
+/** The callbacks the module's library compiled: their keys and capture thunks. */
+const tags = new WeakMap();
+/** The interpreted functions the library calls, by id: their signatures and functions. */
+const scripts = new Map();
+/** The compiled helpers whose captures the host has. */
+const captured = new Set();
+const ARGS = new DataView(new ArrayBuffer(4096)), OUT = new DataView(new ArrayBuffer(4096));
+
+/** The values a capture thunk lists, handles by their ids. */
+function captureValues(caps) {
+  return (caps ? caps() : []).map((v) => (v !== null && typeof v === "object" && typeof v.id === "number" ? v.id : v));
+}
+
+/** Tags `fn`, the callback the library compiled as `key`, whose compiled body reads what `caps`
+ *  returns. */
+function compiled(key, fn, caps) {
+  tags.set(fn, { key, caps });
+  return fn;
+}
+
+/** Names the compiled body of `fn` in a registration's JSON, with the values it captures. */
+function tagged(json, fn) {
+  const tag = typeof fn === "function" ? tags.get(fn) : undefined;
+  if (tag) {
+    json.compiled = tag.key;
+    json.captures = captureValues(tag.caps);
+  }
+}
+
+/** Writes `v` as type `code` at `at`; the next offset, or -1 if `v` is not of the type. */
+function put(view, at, code, v) {
+  switch (code) {
+    case "n": case "e":
+      if (typeof v !== "number") return -1;
+      view.setFloat64(at, v, true);
+      return at + 8;
+    case "b":
+      if (typeof v !== "boolean") return -1;
+      view.setUint8(at, v ? 1 : 0);
+      return at + 1;
+    case "h":
+      if (!v || typeof v.id !== "number" || !v.desc) return -1;
+      view.setUint32(at, v.id, true);
+      return at + 4;
+    case "c":
+      if (v !== cx) return -1;
+      view.setUint32(at, 0, true);
+      return at + 4;
+    default: return -1;
+  }
+}
+
+const SIZE = { n: 8, e: 8, b: 1, c: 4, v: 0 };
+
+/** The value of type `code` at `at`. */
+function take(view, at, code) {
+  switch (code) {
+    case "n": case "e": return view.getFloat64(at, true);
+    case "b": return view.getUint8(at) !== 0;
+    case "c": return cx;
+    case "v": return undefined;
+    default: throw new Status("INVALID", `the library passes a value of type ${code}`);
+  }
+}
+
+/** The error a compiled call failed with: a status, or a throw with its TypeScript position. */
+function failure(code, text) {
+  if (code !== CODES.PANIC) return new Status(code, text || NAMES[code]);
+  const nl = text.indexOf("\n"), head = nl < 0 ? text : text.slice(0, nl);
+  const m = /^(Error|RangeError|TypeError): /.exec(head);
+  const Kind = m ? { Error, RangeError, TypeError }[m[1]] : Error;
+  const e = new Kind(m ? head.slice(m[0].length) : head);
+  e.stack = nl < 0 ? "" : text.slice(nl + 1) + "\n";
+  return e;
+}
+
+/** A checked entry: runs compiled function `id`, whose parameters and result `sig` gives
+ *  (`"enn:n"`), with `args`; MISS when an argument is not of its type or it is not linked. */
+function enter(id, sig, caps, ...args) {
+  if (sig.length !== args.length + 2) return MISS;
+  let at = 0;
+  for (let k = 0; k < args.length; k++) {
+    at = put(ARGS, at, sig[k], args[k]);
+    if (at < 0) return MISS;
+  }
+  if (caps && !captured.has(id)) {
+    const r = raw.capture(id, JSON.stringify(captureValues(caps)));
+    if (r === undefined) return MISS;
+    check(r);
+    captured.add(id);
+  }
+  const r = raw.call_compiled(id, at, ARGS.buffer, OUT.buffer);
+  if (r === undefined) return MISS;
+  if (r < 0) throw failure(r, raw.error());
+  return take(OUT, 0, sig[sig.length - 1]);
+}
+
+/** Registers `fn`, which the library calls as `id` through the trampoline. */
+function script(id, sig, fn) {
+  scripts.set(id, { sig, fn });
+}
+
+// The trampoline: the library calls interpreted function `id` with `args` encoded by its
+// parameters; its result comes back encoded.
+raw.call_script = function (id, args) {
+  const s = scripts.get(id);
+  if (!s) throw new Status("NOT_FOUND", `the library calls interpreted function ${id}, which the module does not have`);
+  const view = new DataView(args), a = [];
+  let at = 0;
+  for (let k = 0; s.sig[k] !== ":"; k++) {
+    a.push(take(view, at, s.sig[k]));
+    at += SIZE[s.sig[k]];
+  }
+  const r = s.fn(...a);
+  const code = s.sig[s.sig.length - 1];
+  if (code === "v") return EMPTY;
+  const out = new DataView(new ArrayBuffer(8));
+  const n = put(out, 0, code, r);
+  if (n < 0) throw new TypeError(`interpreted function ${id} returned a value not of type ${code}`);
+  return out.buffer.slice(0, n);
+};
+
+// Entry points the host calls. `handle` makes the handles of contract modules, and hands the
+// files a library links the glue.
+handle.glue = Object.freeze({ compiled, enter, miss: MISS, script });
 raw.handle = handle;
 raw.load = function (ns) {
   loading = true;

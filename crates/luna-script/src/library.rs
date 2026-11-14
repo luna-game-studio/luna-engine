@@ -1,0 +1,811 @@
+//! Module libraries: a script module's TypeScript compiled to Rust function by function, opened
+//! when the module loads and linked by function key and fingerprint. Linked systems and
+//! capability handlers run from the library; interpreted code enters linked helpers through
+//! checked entries, and the library calls interpreted functions through the trampoline. Compiled
+//! code reaches the host through `luna-app`'s host table, whose handle names a [`Call`]: it acts
+//! on the scope of the call in progress with the checks interpreted calls get.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use luna_abi::{LinkedModule, status};
+use luna_app::{App, HostScope, NativeLibrary, with_handle};
+use luna_ecs::{RawChunk, Registry};
+use serde_json::{Value, json};
+
+use crate::host::Host;
+use crate::raw::{Fail, Scope};
+use crate::source::Program;
+use crate::transform::Rewrite;
+
+/// The blob on the `luna.script` singleton that names each script module's library, as a JSON
+/// object by module name: `{"file": path}` or `{"linked": n}`.
+pub const LIBRARIES: &str = "luna-script::libraries";
+
+/// Marks a position compiled code reported, already in the TypeScript: source maps leave it.
+pub(crate) const KEEP: &str = "\u{0}";
+
+/// The `luna-tsc` major whose libraries this host links.
+const LUNA_TSC: u64 = 0;
+
+/// Where a script module's library comes from.
+pub enum Library {
+    /// A shared library, opened from a fresh shadow copy at every load of the module.
+    File(PathBuf),
+    /// A library linked into this binary (`linked()` of its `luna_module!`), as on the web.
+    Linked(LinkedModule),
+}
+
+/// The linked libraries `add_library` was given, by the number the blob names.
+static LINKED: Mutex<Vec<LinkedModule>> = Mutex::new(Vec::new());
+
+/// Names `library` as script module `module`'s library: its next load links it. `luna.script`
+/// must be added.
+pub fn add_library(app: &mut App, module: &str, library: Library) {
+    let entry = match library {
+        Library::File(path) => json!({ "file": path.display().to_string() }),
+        Library::Linked(m) => {
+            let mut all = LINKED.lock().unwrap();
+            all.push(m);
+            json!({ "linked": all.len() - 1 })
+        }
+    };
+    let registry = &mut app.registry;
+    let (host, blob) = (
+        registry.singleton(crate::MODULE),
+        registry.register_blob(LIBRARIES),
+    );
+    let old = registry
+        .blob(host, blob)
+        .and_then(|b| serde_json::from_slice(b).ok());
+    let mut all: serde_json::Map<String, Value> = old.unwrap_or_default();
+    all.insert(module.into(), entry);
+    registry.set_blob(
+        host,
+        blob,
+        serde_json::to_vec(&all).expect("JSON serializes"),
+    );
+}
+
+/// A luna type as the boundary encodes it, little-endian.
+#[derive(Clone, Debug, PartialEq)]
+enum Type {
+    /// A number, an entity or a symbol: `f64`.
+    Num,
+    Entity,
+    /// `u8` 0 or 1.
+    Bool,
+    /// A component or channel handle: its `u32` id.
+    Handle,
+    /// The current call's context: its `u32` slot, 0.
+    Cx,
+    Void,
+    /// Its fields in order.
+    Record(Vec<(String, Type)>),
+}
+
+impl Type {
+    fn parse(v: &Value) -> Result<Type, String> {
+        Ok(match v {
+            Value::String(s) => match s.as_str() {
+                "num" => Type::Num,
+                "entity" => Type::Entity,
+                "bool" => Type::Bool,
+                "handle" => Type::Handle,
+                "cx" => Type::Cx,
+                "void" => Type::Void,
+                other => return Err(format!("unknown type `{other}`")),
+            },
+            Value::Object(o) => {
+                let fields = o.get("record").and_then(Value::as_array);
+                let fields = fields.ok_or_else(|| format!("unknown type {v}"))?;
+                let field = |f: &Value| -> Result<(String, Type), String> {
+                    let name = f[0].as_str().ok_or_else(|| format!("bad field {f}"))?;
+                    Ok((name.to_string(), Type::parse(&f[1])?))
+                };
+                Type::Record(fields.iter().map(field).collect::<Result<_, _>>()?)
+            }
+            _ => return Err(format!("unknown type {v}")),
+        })
+    }
+
+    /// Its letter in the runtime's checked entries and trampolines; records do not cross there.
+    fn code(&self) -> Option<char> {
+        Some(match self {
+            Type::Num => 'n',
+            Type::Entity => 'e',
+            Type::Bool => 'b',
+            Type::Handle => 'h',
+            Type::Cx => 'c',
+            Type::Void => 'v',
+            Type::Record(_) => return None,
+        })
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Type::Num | Type::Entity => 8,
+            Type::Bool => 1,
+            Type::Handle | Type::Cx => 4,
+            Type::Void => 0,
+            Type::Record(fields) => fields.iter().map(|(_, t)| t.size()).sum(),
+        }
+    }
+
+    /// Appends JSON `v` encoded as this type (a handle by its id); false when `v` is not of it.
+    fn encode(&self, v: &Value, out: &mut Vec<u8>) -> bool {
+        match (self, v) {
+            (Type::Num | Type::Entity, Value::Number(n)) => {
+                out.extend(n.as_f64().unwrap_or(f64::NAN).to_le_bytes());
+                true
+            }
+            (Type::Bool, Value::Bool(b)) => {
+                out.push(u8::from(*b));
+                true
+            }
+            (Type::Handle, Value::Number(n)) => match n.as_u64().map(u32::try_from) {
+                Some(Ok(id)) => {
+                    out.extend(id.to_le_bytes());
+                    true
+                }
+                _ => false,
+            },
+            (Type::Cx, _) => {
+                out.extend(0u32.to_le_bytes());
+                true
+            }
+            (Type::Record(fields), Value::Object(o)) => fields
+                .iter()
+                .all(|(name, t)| o.get(name).is_some_and(|v| t.encode(v, out))),
+            _ => false,
+        }
+    }
+
+    /// Decodes a value of this type from the front of `bytes` into the JSON that
+    /// `JSON.stringify` of the interpreted value parses to.
+    fn decode(&self, bytes: &mut &[u8]) -> Option<Value> {
+        fn take<'b>(bytes: &mut &'b [u8], n: usize) -> Option<&'b [u8]> {
+            let (a, b) = bytes.split_at_checked(n)?;
+            *bytes = b;
+            Some(a)
+        }
+        Some(match self {
+            Type::Num | Type::Entity => {
+                let x = f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?);
+                if !x.is_finite() {
+                    Value::Null
+                } else if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
+                    json!(x as i64)
+                } else {
+                    json!(x)
+                }
+            }
+            Type::Bool => Value::Bool(take(bytes, 1)?[0] != 0),
+            Type::Void => Value::Null,
+            Type::Record(fields) => {
+                let mut o = serde_json::Map::new();
+                for (name, t) in fields {
+                    o.insert(name.clone(), t.decode(bytes)?);
+                }
+                Value::Object(o)
+            }
+            Type::Handle | Type::Cx => return None,
+        })
+    }
+}
+
+/// A function of the library's description.
+#[derive(Clone, Debug)]
+pub(crate) struct Function {
+    pub(crate) key: String,
+    /// `None` for an interpreted function the library calls through the trampoline.
+    fingerprint: Option<u64>,
+    /// `system`, `handler`, `helper` or `script`.
+    kind: String,
+    pub(crate) id: u32,
+    captures: Vec<(String, Type)>,
+    params: Vec<Type>,
+    result: Type,
+}
+
+impl Function {
+    fn parse(v: &Value) -> Result<Function, String> {
+        let text = |k: &str| v[k].as_str().map(str::to_string);
+        let key = text("key").ok_or("a function without a key")?;
+        let fingerprint = match v.get("fingerprint") {
+            Some(f) => Some(f.as_str().and_then(|f| u64::from_str_radix(f, 16).ok()))
+                .flatten()
+                .map(Some)
+                .ok_or_else(|| format!("`{key}`: a fingerprint is 16 hex digits"))?,
+            None => None,
+        };
+        let id = v["id"].as_u64().and_then(|id| u32::try_from(id).ok());
+        let types = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let captures = types("captures");
+        let captures = captures.iter().map(|c| {
+            let name = c[0]
+                .as_str()
+                .ok_or_else(|| format!("`{key}`: bad capture {c}"))?;
+            Ok((name.to_string(), Type::parse(&c[1])?))
+        });
+        Ok(Function {
+            fingerprint,
+            kind: text("kind").unwrap_or_default(),
+            id: id.ok_or_else(|| format!("`{key}`: no id"))?,
+            captures: captures.collect::<Result<_, String>>()?,
+            params: types("params")
+                .iter()
+                .map(Type::parse)
+                .collect::<Result<_, _>>()?,
+            result: Type::parse(v.get("result").unwrap_or(&json!("void")))?,
+            key,
+        })
+    }
+
+    /// Its parameters' and result's letters, `"enn:n"`; `None` if one does not cross.
+    fn sig(&self) -> Option<String> {
+        let params: Option<String> = self.params.iter().map(Type::code).collect();
+        Some(format!("{}:{}", params?, self.result.code()?))
+    }
+
+    /// Its capture record from the values of its captures (JSON: numbers, booleans, handles
+    /// by id), in order.
+    pub(crate) fn captures(&self, values: &Value) -> Result<Vec<u8>, String> {
+        let values = values.as_array().map_or(&[][..], Vec::as_slice);
+        let mut out = Vec::new();
+        let fits = values.len() == self.captures.len()
+            && (self.captures.iter().zip(values)).all(|((_, t), v)| t.encode(v, &mut out));
+        if !fits {
+            let names: Vec<&str> = self.captures.iter().map(|(n, _)| n.as_str()).collect();
+            return Err(format!(
+                "`{}` captures {names:?}, given {}",
+                self.key,
+                Value::from(values)
+            ));
+        }
+        crate::testing::CAPTURES.set(crate::testing::CAPTURES.get() + 1);
+        Ok(out)
+    }
+}
+
+/// A module's library, opened and linked against its source.
+pub(crate) struct Linked {
+    lib: NativeLibrary,
+    module: String,
+    /// The linked functions, by id.
+    functions: HashMap<u32, Function>,
+    /// The linked functions' ids, by key.
+    keys: HashMap<String, u32>,
+    /// Each fault site's frame, `    at <name> (<file>:<line>:<column>)`, if its function is
+    /// in the source.
+    sites: Vec<Option<String>>,
+    /// The component and channel layouts the library was typed against.
+    layouts: Value,
+    /// Why the layouts differ from the Registry's, once compared.
+    differs: OnceLock<Option<String>>,
+}
+
+/// A library that links nothing: the module runs interpreted and `script.list` says why.
+fn unlinked(library: Value, why: String) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
+    let report = json!({ "form": "interpreted", "library": library, "library_error": why });
+    (None, HashMap::new(), report)
+}
+
+/// The name QuickJS-NG gives the function of `key` in a stack: its binding or property name,
+/// `<anonymous>` for a callback passed by argument.
+fn frame_name(key: &str) -> &str {
+    let last = key.rsplit(['#', '/']).next().unwrap_or(key);
+    if last.ends_with(']') {
+        "<anonymous>"
+    } else {
+        last.rsplit('.').next().unwrap_or(last)
+    }
+}
+
+/// Opens and links module `module`'s library when the App names one: the library (none for a
+/// sandboxed module, whose code stays interpreted), the rewrites of the files whose functions
+/// it links, and what `script.list` and `script.describe` show of it.
+pub(crate) fn link(
+    registry: &Registry,
+    module: &str,
+    sandboxed: bool,
+    program: &Program,
+) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
+    let named = (registry.find_singleton(crate::MODULE))
+        .zip(registry.blob_id(LIBRARIES))
+        .and_then(|(e, b)| registry.blob(e, b))
+        .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+        .and_then(|all| all.get(module).cloned());
+    let Some(entry) = named else {
+        return (
+            None,
+            HashMap::new(),
+            json!({ "form": "interpreted", "library": null }),
+        );
+    };
+    let linked = entry["linked"].as_u64();
+    let linked = linked.and_then(|n| LINKED.lock().unwrap().get(n as usize).copied());
+    let (library, opened) = match (entry["file"].as_str(), linked) {
+        (Some(path), _) => (json!(path), NativeLibrary::open(path.as_ref())),
+        (None, Some(m)) => (json!(module), Ok(NativeLibrary::linked(&m.entries))),
+        (None, None) => return unlinked(entry, "the library is not linked into this build".into()),
+    };
+    if sandboxed {
+        let why = "compiled code is trusted native code, and the App sandboxes script modules \
+                   (ScriptSettings.trust is 1): the module runs interpreted";
+        return unlinked(library, why.into());
+    }
+    let lib = match opened {
+        Ok(lib) => lib,
+        Err(why) => return unlinked(library, why),
+    };
+    let described = lib
+        .compiled()
+        .ok_or("the library has no compiled functions".to_string());
+    let described = described.and_then(|d| {
+        let d: Value = serde_json::from_slice(d).map_err(|e| format!("its description: {e}"))?;
+        let functions = d["functions"].as_array().cloned().unwrap_or_default();
+        let functions = functions
+            .iter()
+            .map(Function::parse)
+            .collect::<Result<Vec<_>, _>>();
+        Ok((d, functions?))
+    });
+    let (description, functions) = match described {
+        Ok(d) => d,
+        Err(why) => return unlinked(library, why),
+    };
+    let build = description["build"].clone();
+    let (major, built_for) = (description["luna_tsc"].as_u64(), &description["module"]);
+    if major != Some(LUNA_TSC) {
+        let why = format!(
+            "the library was built by luna-tsc {}, and this host links luna-tsc {LUNA_TSC}",
+            major.map_or("?".into(), |m| m.to_string())
+        );
+        return unlinked(library, why);
+    }
+    if built_for != module {
+        let why = format!("the library was built for module {built_for}, not `{module}`");
+        return unlinked(library, why);
+    }
+    let files: Vec<(&str, &str)> = (program.sources.iter())
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let relative = |name: &str| name.starts_with("./") || name.starts_with("../");
+    let resolve = |base: &str, name: &str| {
+        let file = relative(name).then(|| program.link(base, name)).flatten();
+        file.map(str::to_string)
+    };
+    let source = match luna_tsc::front::functions(&files, resolve) {
+        Ok(f) => f,
+        Err(why) => return unlinked(library, format!("reading the source: {why}")),
+    };
+    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
+    struct Refuse;
+    impl HostScope for Refuse {}
+    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
+    if loaded < 0 {
+        return unlinked(library, format!("the library's load returned {loaded}"));
+    }
+
+    let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
+    let text = |file: &str| {
+        program
+            .sources
+            .iter()
+            .find(|(p, _)| p == file)
+            .map(|(_, t)| t)
+    };
+    let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
+    let mut linked = HashMap::new();
+    let mut listed = Vec::new();
+    let (mut compiled, mut stale) = (0, 0);
+    for f in &source {
+        let ours = by_key.get(f.key.as_str());
+        let form = match ours {
+            Some(d) if d.kind == "script" => "interpreted",
+            Some(d) if d.fingerprint == Some(f.fingerprint) => "compiled",
+            Some(_) => "stale",
+            None => "interpreted",
+        };
+        let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
+        let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
+        listed.push(json!({ "key": f.key, "at": at, "form": form, "reason": null }));
+        compiled += usize::from(form == "compiled");
+        stale += usize::from(form == "stale");
+        let Some(d) = ours.filter(|d| form == "compiled" || d.kind == "script") else {
+            continue;
+        };
+        let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
+        let rewrite = match (d.kind.as_str(), d.sig()) {
+            ("system" | "handler", _) => Some(Rewrite::Tag {
+                start: f.start,
+                key: f.key.clone(),
+                captures: names(),
+            }),
+            ("helper", Some(sig)) => Some(Rewrite::Entry {
+                start: f.start,
+                id: d.id,
+                sig,
+                captures: names(),
+            }),
+            // Only a top-level function is in scope where the registration goes.
+            ("script", Some(sig)) if !f.key.contains('/') => Some(Rewrite::Script {
+                id: d.id,
+                sig,
+                name: frame_name(&f.key).to_string(),
+            }),
+            _ => None,
+        };
+        plans.entry(f.file.clone()).or_default().extend(rewrite);
+        linked.insert(d.id, (*d).clone());
+    }
+    let starts: HashMap<&str, (&str, u32)> = source
+        .iter()
+        .map(|f| (f.key.as_str(), (f.file.as_str(), f.start)))
+        .collect();
+    let sites = description["sites"].as_array().cloned().unwrap_or_default();
+    let sites = sites.iter().map(|s| {
+        let (key, offset) = (s[0].as_str()?, s[1].as_u64()? as u32);
+        let (file, start) = *starts.get(key)?;
+        let (line, col) = crate::transform::line_col(text(file)?, start + offset);
+        Some(format!(
+            "    at {} ({file}{KEEP}:{line}:{col})",
+            frame_name(key)
+        ))
+    });
+    let report = json!({
+        "form": if compiled > 0 { "compiled" } else { "interpreted" },
+        "library": library,
+        "build": build,
+        "compiled": compiled,
+        "stale": stale,
+        "interpreted": source.len() - compiled - stale,
+        "functions": listed,
+    });
+    let linked = Linked {
+        lib,
+        module: module.to_string(),
+        keys: linked.values().map(|f| (f.key.clone(), f.id)).collect(),
+        functions: linked,
+        sites: sites.collect(),
+        layouts: description["layouts"].clone(),
+        differs: OnceLock::new(),
+    };
+    (Some(linked), plans, report)
+}
+
+/// A layout as the description gives it: the descriptor without hints and defaults.
+fn layout(d: &Value) -> Value {
+    let fields = d["fields"].as_array().into_iter().flatten();
+    let fields: Vec<Value> = fields
+        .map(|f| json!({ "name": f["name"], "offset": f["offset"], "kind": f["kind"], "count": f["count"] }))
+        .collect();
+    json!({ "name": d["name"], "size": d["size"], "align": d["align"], "fields": fields })
+}
+
+impl Linked {
+    /// Linked function `id` if the Registry's layouts are the ones the library was typed
+    /// against (compared at the first use).
+    pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
+        self.layout_error(registry)
+            .is_none()
+            .then(|| self.functions.get(&id))?
+    }
+
+    /// Linked function `key`, as [`Linked::function`].
+    pub(crate) fn by_key(&self, key: &str, registry: &Registry) -> Option<&Function> {
+        self.function(*self.keys.get(key)?, registry)
+    }
+
+    /// Why a layout the library was typed against differs from the Registry's.
+    pub(crate) fn layout_error(&self, registry: &Registry) -> Option<&String> {
+        let differs = self.differs.get_or_init(|| {
+            let all = ["components", "channels"].into_iter().flat_map(|k| {
+                let list = self.layouts[k].as_array().cloned().unwrap_or_default();
+                list.into_iter().map(move |l| (k, l))
+            });
+            for (kind, want) in all {
+                let name = want["name"].as_str().unwrap_or_default();
+                let have = if kind == "components" {
+                    let id = registry.component_id_by_name(name);
+                    id.and_then(|id| registry.component_desc(id))
+                        .map(luna_app::reflect::describe)
+                } else {
+                    let id = registry.channel_id(name);
+                    let d = id.and_then(|id| registry.channel_desc(id));
+                    d.map(|d| luna_app::reflect::describe(&d.record))
+                };
+                if have.as_ref().map(layout) != Some(layout(&want)) {
+                    return Some(format!(
+                        "the library was typed against another layout of `{name}`: the module \
+                         runs interpreted"
+                    ));
+                }
+            }
+            None
+        });
+        differs.as_ref()
+    }
+
+    /// Runs compiled system `system` over `chunk` in the call's scope, or in `part`'s for a
+    /// parallel part, whose trampolines take the module's call lock.
+    pub(crate) fn run_chunk(
+        &self,
+        host: &Host,
+        system: u32,
+        captures: &[u8],
+        clock: (f64, u64),
+        chunk: &RawChunk,
+        part: Option<*mut Scope>,
+    ) -> Result<(), Fail> {
+        let scope = match part {
+            Some(p) => p as *mut Scope<'static, 'static>,
+            None => host.shared.current(),
+        };
+        let mut call = Call::new(scope, host, captures);
+        call.part = part.is_some();
+        call.clock = Some(clock);
+        (call.marks, call.rows) = (chunk.marks, chunk.len);
+        let s = with_handle(&mut call, |h| self.lib.run_chunk(system, h, chunk));
+        if s < 0 {
+            return Err(call.failure(self, system, s));
+        }
+        Ok(())
+    }
+
+    /// Runs compiled function `function` with `args` encoded by its parameters in `scope`, the
+    /// call's; returns the length of its encoded result in `out`.
+    pub(crate) fn call(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        function: u32,
+        captures: &[u8],
+        args: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, Fail> {
+        let mut call = Call::new(scope, host, captures);
+        let s = with_handle(&mut call, |h| self.lib.call(function, h, args, out));
+        if s < 0 {
+            return Err(call.failure(self, function, s));
+        }
+        Ok(s as usize)
+    }
+
+    /// Runs compiled capability handler `f` with the invoke's `args` in `scope`; `None` when
+    /// the arguments are not of its parameters' types, and the interpreted handler runs.
+    pub(crate) fn handle(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        f: &Function,
+        captures: &[u8],
+        args: &Value,
+    ) -> Option<Result<Value, Fail>> {
+        let mut bytes = Vec::new();
+        let values = [Value::Null, args.clone()];
+        if !(f.params.iter().zip(&values)).all(|(t, v)| t.encode(v, &mut bytes)) {
+            return None;
+        }
+        let mut out = vec![0; f.result.size()];
+        let r = self.call(host, scope, f.id, captures, &bytes, &mut out);
+        Some(r.map(|n| f.result.decode(&mut &out[..n]).unwrap_or(Value::Null)))
+    }
+}
+
+impl Drop for Linked {
+    fn drop(&mut self) {
+        self.lib.unload();
+    }
+}
+
+/// One call into a library. Compiled code's host calls act on the call's scope with the checks
+/// interpreted code's raw calls get, and fail with the same statuses and reasons.
+pub(crate) struct Call<'h> {
+    /// The scope of the call in progress. Nothing else uses it while compiled code runs; a
+    /// trampoline's interpreted code uses it only within the trampoline.
+    scope: *mut Scope<'static, 'static>,
+    host: &'h Host,
+    /// A parallel part's call holds no call lock; its trampolines take it.
+    part: bool,
+    captures: &'h [u8],
+    /// `(dt, step)` of a system's chunk.
+    clock: Option<(f64, u64)>,
+    marks: *mut u8,
+    rows: usize,
+    /// The bytes the last read returned.
+    read: Vec<u8>,
+    /// Why the last host call failed.
+    error: String,
+    /// The status, site and message compiled code reported before it returned.
+    failed: Option<(i32, u32, String)>,
+}
+
+impl<'h> Call<'h> {
+    fn new(scope: *mut Scope, host: &'h Host, captures: &'h [u8]) -> Call<'h> {
+        crate::testing::CALLS.set(crate::testing::CALLS.get() + 1);
+        Call {
+            scope: scope as *mut Scope<'static, 'static>,
+            host,
+            part: false,
+            captures,
+            clock: None,
+            marks: std::ptr::null_mut(),
+            rows: 0,
+            read: Vec::new(),
+            error: String::new(),
+            failed: None,
+        }
+    }
+
+    /// `f` on the call's scope; a failure's reason is kept for `fail` and the fault.
+    fn on<T>(&mut self, f: impl FnOnce(&mut Scope) -> Result<T, Fail>) -> Result<T, i32> {
+        // SAFETY: see `scope`.
+        let r = match unsafe { self.scope.as_mut() } {
+            Some(scope) => f(scope),
+            None => Err((status::WRONG_PHASE, "a host call outside a call".into())),
+        };
+        r.map_err(|(s, why)| {
+            self.error = why;
+            s
+        })
+    }
+
+    fn done<T>(&mut self, f: impl FnOnce(&mut Scope) -> Result<T, Fail>) -> i32 {
+        self.on(f).map_or_else(|s| s, |_| status::OK)
+    }
+
+    /// The failure a call of `function` that returned `code` ends with: a throw's message and
+    /// the TypeScript position of its site, a thrown status, or a host call's status and reason.
+    fn failure(&mut self, linked: &Linked, function: u32, code: i32) -> Fail {
+        match self.failed.take() {
+            Some((s, site, msg)) => {
+                let msg = if msg.is_empty() {
+                    std::mem::take(&mut self.error)
+                } else {
+                    msg
+                };
+                match linked.sites.get(site as usize) {
+                    Some(Some(at)) if s == status::PANIC => (s, format!("{msg}\n{at}")),
+                    _ => (s, msg),
+                }
+            }
+            None if code == status::PANIC => {
+                let key = linked
+                    .functions
+                    .get(&function)
+                    .map_or("?", |f| f.key.as_str());
+                let why = format!(
+                    "the library of script module `{}` panicked in `{key}`",
+                    linked.module
+                );
+                (code, why)
+            }
+            None => (code, std::mem::take(&mut self.error)),
+        }
+    }
+}
+
+impl HostScope for Call<'_> {
+    fn component_size(&mut self, id: u32) -> Result<usize, i32> {
+        self.on(|sc| sc.writable(id))
+    }
+
+    fn spawn_entity(&mut self, ids: &[u32], data: &[u8]) -> Result<u64, i32> {
+        self.on(|sc| sc.spawn(ids, data)).map(|e| e as u64)
+    }
+
+    fn despawn(&mut self, entity: u64) -> i32 {
+        self.done(|sc| {
+            let e = sc.target(entity as f64)?;
+            sc.cmds("despawn")?.despawn(e);
+            Ok(())
+        })
+    }
+
+    fn insert(&mut self, entity: u64, component: u32, bytes: &[u8]) -> i32 {
+        self.done(|sc| sc.insert(entity as f64, component, bytes))
+    }
+
+    fn remove(&mut self, entity: u64, component: u32) -> i32 {
+        self.done(|sc| sc.remove(entity as f64, component))
+    }
+
+    fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> i32 {
+        self.done(|sc| sc.events_send(channel, record, payload))
+    }
+
+    fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+        let mut buf = std::mem::take(&mut self.read);
+        let r = self.on(|sc| {
+            let d = sc.reader().component_desc(luna_ecs::ComponentId(component));
+            buf.resize(d.map_or(0, |d| d.size as usize), 0);
+            sc.read_component(entity as f64, component, &mut buf)
+        });
+        self.read = buf;
+        r.map(|_| &self.read[..])
+    }
+
+    fn get(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
+        self.read_component(entity, component)
+    }
+
+    fn read_blob(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+        self.read = self.on(|sc| sc.read_blob(entity as f64, blob))?;
+        Ok(&self.read)
+    }
+
+    fn blob_get(&mut self, entity: u64, blob: u32) -> Result<&[u8], i32> {
+        self.read_blob(entity, blob)
+    }
+
+    fn blob_set(&mut self, entity: u64, blob: u32, bytes: &[u8]) -> i32 {
+        self.done(|sc| sc.set_blob(entity as f64, blob, bytes))
+    }
+
+    fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = String::from_utf8_lossy(name);
+        let e = self.on(|sc| Ok(sc.reader().find_singleton(&name)))?;
+        e.map(|e| e.to_bits()).ok_or(status::NOT_FOUND)
+    }
+
+    fn mark_changed(&mut self, row: u32) -> i32 {
+        if self.clock.is_none() {
+            return status::WRONG_PHASE;
+        }
+        let row = row as usize;
+        if row >= self.rows {
+            return status::INVALID;
+        }
+        if !self.marks.is_null() {
+            // SAFETY: `marks` holds one byte per row of the chunk.
+            unsafe { *self.marks.add(row) = 1 };
+        }
+        status::OK
+    }
+
+    fn chunk_time(&mut self) -> Result<(f64, u64), i32> {
+        self.clock.ok_or(status::WRONG_PHASE)
+    }
+
+    fn closure(&mut self) -> Result<&[u8], i32> {
+        Ok(self.captures)
+    }
+
+    fn call_script(&mut self, function: u32, args: &[u8], out: &mut [u8]) -> i32 {
+        crate::testing::TRAMPOLINES.set(crate::testing::TRAMPOLINES.get() + 1);
+        let host = self.host;
+        let r = if self.part {
+            // SAFETY: see `scope`; the part's scope is the call's while the trampoline runs.
+            let scope = unsafe { &mut *self.scope };
+            host.enter(Some(scope), |e| e.call_script(function, args))
+        } else {
+            host.engine.call_script(function, args)
+        };
+        match r {
+            Ok(bytes) => {
+                if let Some(to) = out.get_mut(..bytes.len()) {
+                    to.copy_from_slice(&bytes);
+                }
+                bytes.len() as i32
+            }
+            Err((s, why)) => {
+                self.error = why;
+                s
+            }
+        }
+    }
+
+    fn fail(&mut self, status: i32, site: u32, msg: &[u8]) -> i32 {
+        let msg = String::from_utf8_lossy(msg).into_owned();
+        self.failed = Some((status, site, msg));
+        status::OK
+    }
+}

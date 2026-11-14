@@ -21,6 +21,7 @@ mod esm;
 mod eval;
 mod host;
 mod inline;
+mod library;
 mod module;
 mod quickjs;
 mod raw;
@@ -47,6 +48,7 @@ use serde_json::json;
 
 pub use backend::Backend;
 pub use dts::{LUNA_D_TS, contract_declarations, declarations};
+pub use library::{LIBRARIES, Library, add_library};
 pub use module::ScriptModule;
 use source::Source;
 pub use transform::{Transformed, transform};
@@ -104,7 +106,7 @@ impl Module for ScriptHost {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(MODULE, env!("CARGO_PKG_VERSION"))
             .contract_components(&["ScriptSettings"])
-            .contract_blobs(&[SCRIPTS, EVAL_GRANTS])
+            .contract_blobs(&[SCRIPTS, EVAL_GRANTS, LIBRARIES])
             .docs_dir("crates/luna-script/docs")
     }
 
@@ -121,6 +123,7 @@ impl Module for ScriptHost {
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
         registry.register_blob(EVAL_GRANTS);
+        registry.register_blob(LIBRARIES);
         if registry.get::<ScriptSettings>(e).is_none() {
             registry.insert(e, (ScriptSettings::default(),));
         }
@@ -385,6 +388,10 @@ fn list(app: &App) -> Vec<Value> {
     scripts
         .map(|m| {
             let mut v = all.get(&m.manifest.name).cloned().unwrap_or(json!({}));
+            // `script.describe` of the module gives them.
+            if let Some(o) = v.as_object_mut() {
+                o.remove("functions");
+            }
             v["name"] = json!(m.manifest.name);
             v["state"] = json!(format!("{:?}", m.state).to_lowercase());
             v

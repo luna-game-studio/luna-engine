@@ -2,8 +2,9 @@
 //! names and statuses. They act on the scope of the call in progress (a load, a chunk, an
 //! API entry, an invoke) and refuse everything outside one. Only the `luna` runtime calls them.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
 use luna_app::{
@@ -17,6 +18,7 @@ use luna_ecs::{
 use serde_json::{Value as Json, json};
 
 use crate::host::Host;
+use crate::library::Linked;
 use crate::replica::Logged;
 use crate::source::Source;
 
@@ -103,6 +105,27 @@ pub(crate) enum Scope<'a, 'c> {
     },
 }
 
+/// The compiled body a registration's JSON names (`compiled`, the callback's key, and
+/// `captures`, the values it captures), taken out of the JSON: its id and capture record, if
+/// the module's library links it.
+fn compiled(
+    host: &Host,
+    registry: &Registry,
+    v: &mut Json,
+) -> Result<Option<(u32, Vec<u8>)>, Fail> {
+    let Some(o) = v.as_object_mut() else {
+        return Ok(None);
+    };
+    let (key, captures) = (o.remove("compiled"), o.remove("captures"));
+    let library = host.library.get();
+    let found = key.as_ref().and_then(Json::as_str);
+    let Some(f) = found.and_then(|k| library?.by_key(k, registry)) else {
+        return Ok(None);
+    };
+    let captures = f.captures(&captures.unwrap_or_default()).map_err(invalid)?;
+    Ok(Some((f.id, captures)))
+}
+
 /// What sets `script.eval`'s code apart from a capability: its commands apply at once, since
 /// nothing else runs at the invoke boundary; it takes any table the App has; what it may
 /// invoke is checked against its own grants; and it never changes the script host's
@@ -131,6 +154,10 @@ pub(crate) struct Shared {
     pub(crate) apis: OnceLock<Vec<Api>>,
     /// The registrations its load made, in order, which its replicas replay.
     pub(crate) log: Mutex<Vec<Logged>>,
+    /// The module's host, for the library's checked entries and trampolines.
+    pub(crate) host: OnceLock<Weak<Host>>,
+    /// The capture records of the compiled helpers entered so far, by id.
+    captures: Mutex<HashMap<u32, Vec<u8>>>,
 }
 
 impl Shared {
@@ -150,6 +177,18 @@ impl Shared {
             let _ = s.apis.set(apis.clone());
         }
         s
+    }
+
+    /// The scope of the call in progress; null outside one.
+    pub(crate) fn current(&self) -> *mut Scope<'static, 'static> {
+        self.scope.load(Ordering::Acquire) as *mut Scope
+    }
+
+    /// The module's host and its library, while both are there.
+    fn library(&self) -> Option<(Arc<Host>, Arc<Linked>)> {
+        let host = self.host.get()?.upgrade()?;
+        let library = host.library.get()?.clone();
+        Some((host, library))
     }
 
     /// Runs `f` with `scope` as the call's scope.
@@ -189,7 +228,7 @@ impl Shared {
 
 impl Scope<'_, '_> {
     /// The Registry a call may read.
-    fn reader(&mut self) -> &Registry {
+    pub(crate) fn reader(&mut self) -> &Registry {
         match self {
             Scope::Load { ctx, .. } => ctx.registry(),
             // SAFETY: see `Scope::Chunk::registry`; an API entry's Registry is shared the same way,
@@ -211,7 +250,7 @@ impl Scope<'_, '_> {
         }
     }
 
-    fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
+    pub(crate) fn cmds(&mut self, what: &str) -> Result<&mut Commands, Fail> {
         match self {
             Scope::Chunk { cmds, .. } | Scope::Invoke { cmds, .. } => Ok(cmds),
             Scope::Load { .. } | Scope::Read { .. } | Scope::Replay { .. } => Err(phase(what)),
@@ -219,7 +258,7 @@ impl Scope<'_, '_> {
     }
 
     /// The size of component `id` if the call may write it.
-    fn writable(&mut self, id: u32) -> Result<usize, Fail> {
+    pub(crate) fn writable(&mut self, id: u32) -> Result<usize, Fail> {
         let name = |registry: &Registry| {
             let d = registry.component_desc(ComponentId(id));
             d.map_or(format!("component {id}"), |d| format!("`{}`", d.name))
@@ -271,7 +310,7 @@ impl Scope<'_, '_> {
     }
 
     /// The entity a command changes; an eval's change to the script host's singleton is refused.
-    fn target(&self, bits: f64) -> Result<Entity, Fail> {
+    pub(crate) fn target(&self, bits: f64) -> Result<Entity, Fail> {
         let e = entity(bits)?;
         match self {
             Scope::Invoke {
@@ -363,7 +402,8 @@ impl Scope<'_, '_> {
         else {
             return Err(phase("system()"));
         };
-        let v = parse(json)?;
+        let mut v = parse(json)?;
+        let compiled = compiled(host, ctx.registry(), &mut v)?;
         let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
@@ -375,6 +415,7 @@ impl Scope<'_, '_> {
         ];
         desc.reads.extend(clocks.into_iter().flatten());
         let mut system = crate::host::ScriptSystem::new(host.clone(), index, registry, &desc);
+        system.compiled = compiled;
         ctx.system(desc, move |w, q: &mut luna_ecs::QueryState| {
             system.run(w, q)
         })
@@ -386,10 +427,14 @@ impl Scope<'_, '_> {
         let Scope::Load { ctx, host, .. } = self else {
             return Err(phase("capability()"));
         };
-        let desc = CapabilityDesc::from_json(&parse(json)?).map_err(invalid)?;
+        let mut v = parse(json)?;
+        let compiled = compiled(host, ctx.registry(), &mut v)?;
+        let desc = CapabilityDesc::from_json(&v).map_err(invalid)?;
         let host = host.clone();
-        ctx.capability(desc, move |app, args| host.invoke(index, app, args))
-            .map_err(|e| cap(e.into()))?;
+        ctx.capability(desc, move |app, args| {
+            host.invoke(index, compiled.as_ref(), app, args)
+        })
+        .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 
@@ -557,7 +602,7 @@ impl Scope<'_, '_> {
     }
 
     /// Copies entity `e`'s component `id` into `out`, the runtime's record of its layout.
-    fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
+    pub(crate) fn read_component(&mut self, e: f64, id: u32, out: &mut [u8]) -> Result<f64, Fail> {
         let e = entity(e)?;
         match self {
             Scope::Chunk { access, .. } => {
@@ -659,7 +704,7 @@ impl Scope<'_, '_> {
     }
 
     /// A copy of entity `e`'s blob, if the call may read it.
-    fn read_blob(&mut self, e: f64, blob: u32) -> Result<Vec<u8>, Fail> {
+    pub(crate) fn read_blob(&mut self, e: f64, blob: u32) -> Result<Vec<u8>, Fail> {
         let e = entity(e)?;
         if let Scope::Chunk { access, .. } = self {
             let r = access.blob(blob, READ).map_err(|s| {
@@ -683,7 +728,7 @@ impl Scope<'_, '_> {
         r.map_err(|f| self.deny(f))
     }
 
-    fn spawn(&mut self, ids: &[u32], bytes: &[u8]) -> Result<f64, Fail> {
+    pub(crate) fn spawn(&mut self, ids: &[u32], bytes: &[u8]) -> Result<f64, Fail> {
         let mut parts = Vec::with_capacity(ids.len());
         let mut at = 0;
         for &id in ids {
@@ -717,7 +762,7 @@ impl Scope<'_, '_> {
         Ok(out)
     }
 
-    fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
+    pub(crate) fn insert(&mut self, e: f64, id: u32, bytes: &[u8]) -> Result<f64, Fail> {
         let e = self.target(e)?;
         let size = self.writable(id);
         if self.checked(size)? != bytes.len() {
@@ -728,7 +773,7 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn remove(&mut self, e: f64, id: u32) -> Result<f64, Fail> {
+    pub(crate) fn remove(&mut self, e: f64, id: u32) -> Result<f64, Fail> {
         let e = self.target(e)?;
         let size = self.writable(id);
         self.checked(size)?;
@@ -736,7 +781,7 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn set_blob(&mut self, e: f64, blob: u32, bytes: &[u8]) -> Result<f64, Fail> {
+    pub(crate) fn set_blob(&mut self, e: f64, blob: u32, bytes: &[u8]) -> Result<f64, Fail> {
         let e = self.target(e)?;
         let known = match self {
             Scope::Chunk { access, .. } => access.blob(blob, WRITE).map_err(|s| {
@@ -755,7 +800,12 @@ impl Scope<'_, '_> {
         Ok(0.0)
     }
 
-    fn events_send(&mut self, channel: u32, record: &[u8], payload: &[u8]) -> Result<f64, Fail> {
+    pub(crate) fn events_send(
+        &mut self,
+        channel: u32,
+        record: &[u8],
+        payload: &[u8],
+    ) -> Result<f64, Fail> {
         let ch = ChannelId(channel);
         let bounds = match self {
             Scope::Chunk { access, .. } => access.channel(channel, WRITE).map_err(|s| {
@@ -922,6 +972,8 @@ pub(crate) enum Raw {
     SetBlob,
     EventsSend,
     SendEvents,
+    CallCompiled,
+    Capture,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -990,6 +1042,12 @@ pub(crate) const RAW: &[RawFn] = &[
     f("set_blob", Raw::SetBlob, &[Num, Num, Bytes]),
     f("events_send", Raw::EventsSend, &[Num, Bytes, Bytes]),
     f("send_events", Raw::SendEvents, &[Num, Bytes, Num]),
+    f(
+        "call_compiled",
+        Raw::CallCompiled,
+        &[Num, Num, Bytes, Bytes],
+    ),
+    f("capture", Raw::Capture, &[Num, Text]),
 ];
 
 impl Shared {
@@ -1145,6 +1203,61 @@ impl Shared {
             Raw::SetBlob => num(&|sc| sc.set_blob(a[0].num(), a[1].u32(), a[2].bytes())),
             Raw::EventsSend => num(&|sc| sc.events_send(a[0].u32(), a[1].bytes(), a[2].bytes())),
             Raw::SendEvents => num(&|sc| sc.send_events(a[0].u32(), a[1].bytes(), a[2].num())),
+            Raw::CallCompiled => {
+                let [id, len, Arg::Bytes(args), Arg::Bytes(out)] = a else {
+                    return Ret::Num(f64::from(status::INVALID));
+                };
+                let args = &args[..(len.num() as usize).min(args.len())];
+                self.call_compiled(id.u32(), args, out)
+            }
+            Raw::Capture => self.capture(a[0].u32(), a[1].text()),
+        }
+    }
+
+    /// A checked entry's call of compiled function `id` in the call in progress: its result's
+    /// length in `out`, a negative status, or undefined when it is not linked and the
+    /// interpreted body runs.
+    fn call_compiled(&self, id: u32, args: &[u8], out: &mut [u8]) -> Ret {
+        let p = self.current();
+        // SAFETY: as in `call`.
+        let (Some((host, library)), Some(scope)) = (self.library(), unsafe { p.as_mut() }) else {
+            return Ret::Undefined;
+        };
+        if library.function(id, scope.reader()).is_none() {
+            return Ret::Undefined;
+        }
+        let captures = self.captures.lock().unwrap().get(&id).cloned();
+        let captures = captures.unwrap_or_default();
+        match library.call(&host, p, id, &captures, args, out) {
+            Ok(n) => Ret::Num(n as f64),
+            Err((s, why)) => {
+                *self.error.lock().unwrap() = why;
+                Ret::Num(f64::from(s))
+            }
+        }
+    }
+
+    /// Keeps compiled helper `id`'s capture record, from the values `json` lists; undefined
+    /// when it is not linked.
+    fn capture(&self, id: u32, json: &str) -> Ret {
+        let p = self.current();
+        // SAFETY: as in `call`.
+        let (Some((_, library)), Some(scope)) = (self.library(), unsafe { p.as_mut() }) else {
+            return Ret::Undefined;
+        };
+        let Some(f) = library.function(id, scope.reader()) else {
+            return Ret::Undefined;
+        };
+        let record = parse(json).and_then(|v| f.captures(&v).map_err(invalid));
+        match record {
+            Ok(r) => {
+                self.captures.lock().unwrap().insert(id, r);
+                Ret::Num(0.0)
+            }
+            Err((s, why)) => {
+                *self.error.lock().unwrap() = why;
+                Ret::Num(f64::from(s))
+            }
         }
     }
 }

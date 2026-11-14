@@ -3,15 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
-use oxc_allocator::Allocator;
-use oxc_ast::ast::{AssignmentExpression, AssignmentOperator, BinaryExpression, BinaryOperator};
-use oxc_ast_visit::{Visit, walk};
+use oxc_allocator::{Allocator, TakeIn};
+use oxc_ast::ast::{
+    Argument, AssignmentExpression, AssignmentOperator, BinaryExpression, BinaryOperator,
+    BindingIdentifier, Expression, Function, ObjectProperty, Program, PropertyKey, Statement,
+};
+use oxc_ast::builder::AstBuilder;
+use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{ScopeFlags, SemanticBuilder};
 use oxc_sourcemap::SourceMap;
-use oxc_span::SourceType;
+use oxc_span::{SPAN, SourceType, Span};
 use oxc_transformer::{TransformOptions, Transformer};
 
 /// A file of a script module as the JS engine runs it.
@@ -49,7 +53,7 @@ impl<'a> Visit<'a> for Power {
 }
 
 /// Line and column (both from 1) of byte `offset` in `text`.
-fn line_col(text: &str, offset: u32) -> (usize, usize) {
+pub(crate) fn line_col(text: &str, offset: u32) -> (usize, usize) {
     let before = &text[..(offset as usize).min(text.len())];
     let line = before.matches('\n').count() + 1;
     let start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -78,6 +82,179 @@ fn first_error<'a>(
 /// whose layout the file declares become typed-array indexing (a `.js` file then gets a source
 /// map too). A syntax error is `Err` with its position in the file.
 pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
+    transform_with(path, text, &[])
+}
+
+/// What linking a module library changes in a file, by where the TypeScript's functions start.
+#[derive(Clone, Debug)]
+pub(crate) enum Rewrite {
+    /// The callback starting at `start` becomes `__luna_compiled(key, fn, () => [captures])`,
+    /// which registers the library's body for it.
+    Tag {
+        start: u32,
+        key: String,
+        captures: Vec<String>,
+    },
+    /// The function starting at `start` begins with a checked entry into compiled function
+    /// `id`, whose parameters and result `sig` gives.
+    Entry {
+        start: u32,
+        id: u32,
+        sig: String,
+        captures: Vec<String>,
+    },
+    /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
+    Script { id: u32, sig: String, name: String },
+}
+
+/// The runtime's glue a rewritten file imports.
+const GLUE: &str = "import { compiled as __luna_compiled, enter as __luna_enter, miss as \
+                    __luna_miss, script as __luna_script } from \"luna:contract\";";
+
+/// Gives every node of parsed glue an empty span: it maps to nothing in the source.
+struct NoSpans;
+
+impl<'a> VisitMut<'a> for NoSpans {
+    fn visit_span(&mut self, it: &mut Span) {
+        *it = SPAN;
+    }
+}
+
+/// The statements of `text`, a function body.
+fn statements<'a>(allocator: &'a Allocator, text: &str) -> oxc_allocator::Vec<'a, Statement<'a>> {
+    let text = allocator.alloc_str(&format!("function f() {{ {text} }}"));
+    let mut program = Parser::new(allocator, text, SourceType::mjs())
+        .parse()
+        .program;
+    NoSpans.visit_program(&mut program);
+    match program.body.pop() {
+        Some(Statement::FunctionDeclaration(mut f)) => {
+            f.body.take().expect("a body").unbox().statements
+        }
+        _ => unreachable!("the glue parses"),
+    }
+}
+
+/// Applies a library's rewrites to a file's program.
+struct Link<'a, 'p> {
+    allocator: &'a Allocator,
+    ast: AstBuilder<'a>,
+    plan: &'p [Rewrite],
+}
+
+impl Link<'_, '_> {
+    fn at(&self, start: u32) -> Option<&Rewrite> {
+        self.plan.iter().find(|r| match r {
+            Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
+            Rewrite::Script { .. } => false,
+        })
+    }
+}
+
+/// `() => [a, b]`, or `null` for no captures.
+fn thunk(captures: &[String]) -> String {
+    match captures {
+        [] => "null".into(),
+        c => format!("() => [{}]", c.join(", ")),
+    }
+}
+
+impl<'a> VisitMut<'a> for Link<'a, '_> {
+    fn visit_program(&mut self, it: &mut Program<'a>) {
+        walk_mut::walk_program(self, it);
+        let scripts = self.plan.iter().filter_map(|r| match r {
+            Rewrite::Script { id, sig, name } => {
+                Some(format!("__luna_script({id}, {sig:?}, {name});"))
+            }
+            _ => None,
+        });
+        let text = format!("{GLUE}\n{}", scripts.collect::<Vec<_>>().join("\n"));
+        let text = self.allocator.alloc_str(&text);
+        let mut glue = Parser::new(self.allocator, text, SourceType::mjs())
+            .parse()
+            .program;
+        NoSpans.visit_program(&mut glue);
+        let mut body = glue.body.into_iter();
+        it.body.insert(0, body.next().expect("the import"));
+        it.body.extend(body);
+    }
+
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        walk_mut::walk_expression(self, it);
+        let start = match it {
+            Expression::FunctionExpression(f) => f.span.start,
+            Expression::ArrowFunctionExpression(f) => f.span.start,
+            _ => return,
+        };
+        let Some(Rewrite::Tag { key, captures, .. }) = self.at(start) else {
+            return;
+        };
+        let key = serde_json::to_string(key).expect("a string");
+        let text = format!("__luna_compiled({key}, 0, {})", thunk(captures));
+        let text = self.allocator.alloc_str(&text);
+        let parsed = Parser::new(self.allocator, text, SourceType::mjs()).parse_expression();
+        let Ok(mut call) = parsed else {
+            unreachable!("the glue parses")
+        };
+        NoSpans.visit_expression(&mut call);
+        if let Expression::CallExpression(c) = &mut call {
+            c.arguments[1] = Argument::from(it.take_in(&self.ast));
+        }
+        *it = call;
+    }
+
+    fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
+        walk_mut::walk_object_property(self, it);
+        // A tagged method is a property whose value is the tag; its function keeps its name.
+        let Expression::CallExpression(c) = &mut it.value else {
+            return;
+        };
+        if !it.method {
+            return;
+        }
+        it.method = false;
+        if let (PropertyKey::StaticIdentifier(name), Some(Argument::FunctionExpression(f))) =
+            (&it.key, c.arguments.get_mut(1))
+        {
+            f.id = Some(BindingIdentifier::new(SPAN, name.name, &self.ast));
+        }
+    }
+
+    fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
+        walk_mut::walk_function(self, it, flags);
+        let Some(Rewrite::Entry {
+            id, sig, captures, ..
+        }) = self.at(it.span.start)
+        else {
+            return;
+        };
+        let names = it
+            .params
+            .items
+            .iter()
+            .map(|p| p.pattern.get_binding_identifier());
+        let names: Option<Vec<String>> = names.map(|b| b.map(|b| b.name.to_string())).collect();
+        let (Some(names), None, Some(body)) = (names, &it.params.rest, &mut it.body) else {
+            // Only plain parameters cross: the interpreted body runs.
+            return;
+        };
+        let args: String = names.iter().map(|n| format!(", {n}")).collect();
+        let text = format!(
+            "const __luna_r = __luna_enter({id}, {sig:?}, {}{args}); \
+             if (__luna_r !== __luna_miss) return __luna_r;",
+            thunk(captures)
+        );
+        let entry = statements(self.allocator, &text);
+        body.statements.splice(0..0, entry);
+    }
+}
+
+/// [`transform`], with a module library's rewrites applied after the views were inlined.
+pub(crate) fn transform_with(
+    path: &str,
+    text: &str,
+    plan: &[Rewrite],
+) -> Result<Transformed, String> {
     let ts = path.ends_with(".ts");
     let source_type = if ts {
         SourceType::ts()
@@ -124,9 +301,17 @@ pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
         // The engine reports the error where the file has it.
         return Ok(as_written(imports));
     };
-    // JavaScript runs as written unless accessor calls were inlined.
-    if !crate::inline::views(&allocator, &mut program, &scoping, text) && !ts {
+    // JavaScript runs as written unless accessor calls were inlined or a library linked.
+    if !crate::inline::views(&allocator, &mut program, &scoping, text) && !ts && plan.is_empty() {
         return Ok(as_written(imports));
+    }
+    if !plan.is_empty() {
+        Link {
+            allocator: &allocator,
+            ast: AstBuilder::new(&allocator),
+            plan,
+        }
+        .visit_program(&mut program);
     }
     let out = Codegen::new()
         .with_options(CodegenOptions {

@@ -907,7 +907,7 @@ macro_rules! luna_module {
     ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?]
         $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
-            let c = None;
+            let c: Option<&$crate::Compiled> = None;
             $(let c = Some(&$compiled);)?
             c
         };

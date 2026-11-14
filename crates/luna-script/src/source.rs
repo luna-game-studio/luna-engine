@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use oxc_sourcemap::SourceMap;
 
-use crate::transform::{remap, transform};
+use crate::transform::{Rewrite, remap, transform, transform_with};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -79,6 +79,8 @@ pub(crate) struct Program {
     links: HashMap<(String, String), String>,
     /// The TypeScript files' source maps, by path.
     maps: Vec<(String, SourceMap<'static>)>,
+    /// The module's files as written, by path, in the order they were read.
+    pub(crate) sources: Vec<(String, String)>,
     /// Its module's manifest says `determinism = "platform"`: `Math`'s transcendental
     /// functions are `luna.math`'s.
     pub(crate) platform: bool,
@@ -103,6 +105,7 @@ impl Program {
             code: HashMap::new(),
             links: HashMap::new(),
             maps: Vec::new(),
+            sources: Vec::new(),
             platform,
         };
         let mut queue = vec![entry.to_string()];
@@ -110,7 +113,9 @@ impl Program {
             if program.code.contains_key(&path) {
                 continue;
             }
-            let t = transform(&path, &source.read(&path)?)?;
+            let text = source.read(&path)?;
+            let t = transform(&path, &text)?;
+            program.sources.push((path.clone(), text));
             if let (true, Some((line, col))) = (platform, t.power) {
                 return Err(format!(
                     "a `platform` module computes powers with `Math.pow`, which is luna.math's \
@@ -145,6 +150,25 @@ impl Program {
         Ok(program)
     }
 
+    /// Transforms the files `plans` names again with a module library's rewrites; they import
+    /// the runtime's glue.
+    pub(crate) fn relink(&mut self, plans: &HashMap<String, Vec<Rewrite>>) -> Result<(), String> {
+        for (path, plan) in plans {
+            let Some((_, text)) = self.sources.iter().find(|(p, _)| p == path) else {
+                continue;
+            };
+            let t = transform_with(path, text, plan)?;
+            self.maps.retain(|(p, _)| p != path);
+            if let Some(map) = t.map {
+                self.maps.push((path.clone(), map));
+            }
+            self.code.insert(path.clone(), t.code);
+            let glue = (path.clone(), CONTRACT_RUNTIME.to_string());
+            self.links.insert(glue, CONTRACT_RUNTIME.into());
+        }
+        Ok(())
+    }
+
     /// The JavaScript of module `name`.
     pub(crate) fn code(&self, name: &str) -> Option<&str> {
         self.code.get(name).map(String::as_str)
@@ -156,11 +180,12 @@ impl Program {
         self.links.get(&key).map(String::as_str)
     }
 
-    /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript.
+    /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript;
+    /// positions compiled code gave, already in the TypeScript, stay.
     pub(crate) fn remap(&self, mut text: String) -> String {
         for (path, map) in &self.maps {
             text = remap(&text, path, map);
         }
-        text
+        text.replace(crate::library::KEEP, "")
     }
 }
