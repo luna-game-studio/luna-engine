@@ -38,7 +38,7 @@ Object-safe, `Send + Sync` (the `Device` lives in the renderer's module cache, w
 | Update | `update_bind_group(group, &[BindGroupWrite])` (binding array slots) |
 | Destroy | `destroy(AnyHandle)` |
 | Host transfer | `write_buffer(buffer, offset, &[u8])`, `write_texture(TextureRegion, &[u8], bytes_per_row)`, `read_buffer(buffer, offset, size) -> Vec<u8>` (blocking), `read_buffer_async(buffer, offset, size) -> PendingRead` |
-| Work | `submit(&CommandList)`, `wait_idle()`, `poll()` (delivers finished async reads without waiting) |
+| Work | `begin_frame()` (starts a frame; bounds the frames in flight), `submit(&CommandList)`, `wait_idle()`, `poll()` (delivers finished async reads without waiting) |
 | Present | `create_surface(Box<dyn SurfaceWindow>)`, `configure_surface(surface, SurfaceConfig) -> TextureFormat`, `acquire_frame(surface) -> SurfaceFrame`, `present(surface)` |
 
 `Device` derefs to `dyn Backend` and adds an inherent `submit` that runs `CommandList::validate(&capabilities)` first, so structural rules hold on every backend.
@@ -49,6 +49,7 @@ Object-safe, `Send + Sync` (the `Device` lives in the renderer's module cache, w
 - `write_texture` leaves the written subresources in `CopyDst`; the caller transitions them from there.
 - `read_buffer` waits for all submitted work, then copies. It needs `COPY_SRC` usage. It blocks, so it is unavailable on wasm32 (`RhiError::Unsupported`).
 - `read_buffer_async` queues the copy after the work submitted so far and returns at once; the bytes land in the `PendingRead` (`take()` returns them once) during a later `poll` natively, or a browser task on wasm32, where it is the only readback. wgpu copies into a staging buffer and maps it; Vulkan copies into a host-visible staging buffer and `poll` delivers it once the timeline semaphore passed the copy's submission; the null backend (the trait default) reads at once.
+- Frames in flight: `begin_frame` starts a frame, and what is submitted until the next call belongs to it. It waits until the frame `FRAMES_IN_FLIGHT` (2) back has finished on the GPU, so after any frame at most two frames are submitted and not finished, with a window or without; an asynchronous read started in frame N has landed by the `poll` of frame N + 2. A window adds no rule of its own: `acquire_frame` waits only until its semaphore can be reused. Vulkan waits on the timeline value where that frame's submissions ended; wgpu marks each frame's end with an empty submission and polls until that submission finished (in a browser the wait does nothing and the page's frame callbacks pace the frames); the null backend finishes everything at once. The conformance check `the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu` gives every frame a dispatch far slower than recording it.
 - Offsets and sizes of buffer writes, reads, copies and clears are multiples of 4. `bytes_per_row` of buffer↔texture copies is a multiple of 256 (WebGPU rule, adopted for both backends).
 
 ## Resources
