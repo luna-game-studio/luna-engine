@@ -396,6 +396,12 @@ pub trait Module: Send + 'static {
     fn docs(&self) -> Vec<crate::DocFile> {
         Vec::new()
     }
+    /// The module's string tables, which `luna.i18n` reads when the module is enabled: a static
+    /// module's embedded as JSON (`luna_i18n::strings!`), a hot module's from `strings/` beside
+    /// its manifest.
+    fn strings(&self) -> Vec<StringsFile> {
+        Vec::new()
+    }
     /// Runs after the module's systems and capabilities are removed. Registry data stays.
     fn unload(&mut self, _registry: &mut Registry) {}
     /// True once the module's code failed while running (a panic or an error status). The App
@@ -727,6 +733,15 @@ pub enum ModuleState {
     Core,
 }
 
+/// One string table a module ships.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StringsFile {
+    /// Embedded: the table's path in its crate (`strings/zh-Hans.strings.toml`) and its JSON.
+    Embedded(&'static str, &'static str),
+    /// A file read when it is needed: TOML, or JSON when its name ends in `.json`.
+    File(std::path::PathBuf),
+}
+
 /// What a module offers the modules that depend on it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModuleExports {
@@ -735,6 +750,8 @@ pub struct ModuleExports {
     pub owned: Contract,
     /// The descriptions of the API tables it provides while enabled.
     pub apis: Vec<Value>,
+    /// Its string tables.
+    pub strings: Vec<StringsFile>,
 }
 
 /// A snapshot of one registered module.

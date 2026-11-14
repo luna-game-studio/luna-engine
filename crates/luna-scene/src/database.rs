@@ -895,3 +895,56 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
         ))),
     }
 }
+
+/// The files below directory `prefix` of the project (`strings/`), by path relative to the
+/// root, each path once: the mounted packs' entries, newest mount first, then natively the files
+/// below that directory of the root. Empty while `luna.assets` is not loaded.
+pub fn project_files(registry: &Registry, prefix: &str) -> Vec<(String, Vec<u8>)> {
+    let Some(db) = get(registry) else {
+        return Vec::new();
+    };
+    let (root, mounts) = {
+        let d = lock(&db);
+        (d.root.clone(), d.mounts.clone())
+    };
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let seen = |out: &[(String, Vec<u8>)], path: &str| out.iter().any(|(p, _)| p == path);
+    for pack in mounts.iter().rev() {
+        for e in pack.list(prefix) {
+            if !seen(&out, e.path) {
+                out.push((e.path.to_string(), e.data.to_vec()));
+            }
+        }
+    }
+    if cfg!(target_arch = "wasm32") {
+        return out;
+    }
+    let mut dirs = vec![prefix.trim_end_matches('/').to_string()];
+    let mut files = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        let Ok(read) = std::fs::read_dir(Path::new(&root).join(&dir)) else {
+            continue;
+        };
+        for item in read.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let path = match dir.is_empty() {
+                true => name,
+                false => format!("{dir}/{name}"),
+            };
+            match item.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(path),
+                Ok(_) => files.push(path),
+                Err(_) => {}
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        if !seen(&out, &path)
+            && let Ok(data) = std::fs::read(Path::new(&root).join(&path))
+        {
+            out.push((path, data));
+        }
+    }
+    out
+}

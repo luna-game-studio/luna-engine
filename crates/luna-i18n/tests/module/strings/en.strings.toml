@@ -1,0 +1,4 @@
+# The test module's text in English.
+[test.i18n.greeting]
+text = "Hello"
+description = "What the test module says first."

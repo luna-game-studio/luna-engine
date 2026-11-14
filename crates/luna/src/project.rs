@@ -65,6 +65,9 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
         ("luna.physics_hair", |app| {
             add_or_enable(app, PhysicsHairModule::default)
         }),
+        ("luna.i18n", |app| {
+            add_or_enable(app, luna_i18n::I18nModule::default)
+        }),
         ("luna.ui", |app| {
             add_or_enable(app, luna_ui::UiModule::default)
         }),

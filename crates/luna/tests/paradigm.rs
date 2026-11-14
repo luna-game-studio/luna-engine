@@ -127,6 +127,7 @@ fn module_crates_depend_on_each_other_only_through_their_contract() {
         "luna-docs-http",
         "luna-video",
         "luna-script",
+        "luna-i18n",
     ] {
         assert!(
             modules.contains(&name),

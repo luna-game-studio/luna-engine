@@ -42,6 +42,25 @@ fn a_hot_module_reads_its_luna_sidecar() {
     assert_eq!(m.provides.apis[0].name, "counter.v1");
 }
 
+#[test]
+fn a_hot_module_s_string_tables_are_the_strings_beside_its_manifest() {
+    let path = install("strings", "");
+    let strings = path.with_file_name("strings");
+    std::fs::create_dir_all(&strings).unwrap();
+    for name in ["zh-Hans.strings.toml", "en.strings.toml", "notes.txt"] {
+        std::fs::write(strings.join(name), "").unwrap();
+    }
+    let mut app = App::new();
+    let name = app.load_hot_module(&path).unwrap();
+    assert_eq!(
+        app.exports(&name).unwrap().strings,
+        [
+            luna_app::StringsFile::File(strings.join("en.strings.toml")),
+            luna_app::StringsFile::File(strings.join("zh-Hans.strings.toml")),
+        ]
+    );
+}
+
 /// The module `game.rules`, which the sidecar requires.
 struct Rules;
 
