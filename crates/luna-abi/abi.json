@@ -1,7 +1,7 @@
 {
   "abi": {
     "major": 2,
-    "minor": 5
+    "minor": 6
   },
   "status": [
     {
@@ -4597,6 +4597,174 @@
         }
       ],
       "result": "LunaStatus"
+    },
+    {
+      "name": "spawn_entity",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "ids",
+          "type": "const uint32_t*"
+        },
+        {
+          "name": "data",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "count",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out_entity",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it."
+    },
+    {
+      "name": "chunk_time",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "out_dt",
+          "type": "double*"
+        },
+        {
+          "name": "out_step",
+          "type": "uint64_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Inside `run_chunk`: the clock the chunk's system runs on, `FixedTime`'s `dt` and `step` in the `fixed` stage, else `Time`'s `delta` and frame count. `WRONG_PHASE` outside a chunk."
+    },
+    {
+      "name": "closure",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "out_ptr",
+          "type": "const uint8_t**"
+        },
+        {
+          "name": "out_len",
+          "type": "uint32_t*"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "The capture record of the compiled callback this call runs: its captured values encoded by type when the callback was registered, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script callback."
+    },
+    {
+      "name": "cells",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "out_ptr",
+          "type": "uint8_t**"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "The cell block of the script module whose compiled code this call runs, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script code."
+    },
+    {
+      "name": "call_script",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "function",
+          "type": "uint32_t"
+        },
+        {
+          "name": "args",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "args_len",
+          "type": "uint32_t"
+        },
+        {
+          "name": "out",
+          "type": "uint8_t*"
+        },
+        {
+          "name": "out_cap",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Calls the interpreted function `function` of the library's description with arguments encoded by its signature, nested in this call: it runs with this call's scope. Returns the length of its encoded result, copied to `out` if it fits in `out_cap`, or the status it failed with. `NOT_FOUND` for a call that runs no compiled script code."
+    },
+    {
+      "name": "fail",
+      "surfaces": [
+        "host"
+      ],
+      "since": 6,
+      "thread": "chunk",
+      "params": [
+        {
+          "name": "run",
+          "type": "uint64_t"
+        },
+        {
+          "name": "status",
+          "type": "int32_t"
+        },
+        {
+          "name": "site",
+          "type": "uint32_t"
+        },
+        {
+          "name": "msg",
+          "type": "const uint8_t*"
+        },
+        {
+          "name": "len",
+          "type": "uint32_t"
+        }
+      ],
+      "result": "int32_t",
+      "doc": "Says why the compiled script code of this call is about to return the negative `status`: the fallible site `site` of the library's description and the UTF-8 message, which the host turns into the fault or the caller's status the interpreted code would have made. An empty message keeps the reason of the last host call that failed. `NOT_FOUND` for a call that runs no compiled script code."
     }
   ]
 }

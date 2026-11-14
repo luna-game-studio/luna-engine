@@ -2,7 +2,7 @@
 // `LUNA_UPDATE_ABI=1 cargo test -p luna-abi --test generated`.
 
 /// The host ABI's minor version: the `since` of the newest host or C function.
-pub const ABI_MINOR: u32 = 5;
+pub const ABI_MINOR: u32 = 6;
 
 /// The host functions, passed to `luna_module_load`.
 #[repr(C)]
@@ -73,4 +73,16 @@ pub struct LunaHostV2 {
     pub use_api: unsafe extern "C" fn(ctx: u64, name: *const u8, len: u32, minor: u32, out_api: *mut u32) -> i32,
     /// Thread class `chunk`. Calls entry `entry` of the API table behind handle `api`: `input_len` must be the entry's input size and `output_cap` at least its output size, else `INVALID`; the output is written to the first bytes of `output`. Inside `run_chunk` only `chunk` and `any` entries (an `exclusive` entry is `WRONG_PHASE`); in `invoke` any entry. Returns the provider's status; `NOT_FOUND` for an unknown handle or entry.
     pub api_call: unsafe extern "C" fn(run: u64, api: u32, entry: u32, input: *const u8, input_len: u32, output: *mut u8, output_cap: u32) -> i32,
+    /// Thread class `chunk`. Deferred spawn like `spawn` that writes the entity the spawn will have to `out_entity` now, as a script's `commands.spawn` returns it.
+    pub spawn_entity: unsafe extern "C" fn(run: u64, ids: *const u32, data: *const u8, count: u32, out_entity: *mut u64) -> i32,
+    /// Thread class `chunk`. Inside `run_chunk`: the clock the chunk's system runs on, `FixedTime`'s `dt` and `step` in the `fixed` stage, else `Time`'s `delta` and frame count. `WRONG_PHASE` outside a chunk.
+    pub chunk_time: unsafe extern "C" fn(run: u64, out_dt: *mut f64, out_step: *mut u64) -> i32,
+    /// Thread class `chunk`. The capture record of the compiled callback this call runs: its captured values encoded by type when the callback was registered, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script callback.
+    pub closure: unsafe extern "C" fn(run: u64, out_ptr: *mut *const u8, out_len: *mut u32) -> i32,
+    /// Thread class `chunk`. The cell block of the script module whose compiled code this call runs, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script code.
+    pub cells: unsafe extern "C" fn(run: u64, out_ptr: *mut *mut u8) -> i32,
+    /// Thread class `chunk`. Calls the interpreted function `function` of the library's description with arguments encoded by its signature, nested in this call: it runs with this call's scope. Returns the length of its encoded result, copied to `out` if it fits in `out_cap`, or the status it failed with. `NOT_FOUND` for a call that runs no compiled script code.
+    pub call_script: unsafe extern "C" fn(run: u64, function: u32, args: *const u8, args_len: u32, out: *mut u8, out_cap: u32) -> i32,
+    /// Thread class `chunk`. Says why the compiled script code of this call is about to return the negative `status`: the fallible site `site` of the library's description and the UTF-8 message, which the host turns into the fault or the caller's status the interpreted code would have made. An empty message keeps the reason of the last host call that failed. `NOT_FOUND` for a call that runs no compiled script code.
+    pub fail: unsafe extern "C" fn(run: u64, status: i32, site: u32, msg: *const u8, len: u32) -> i32,
 }

@@ -16,6 +16,9 @@ fn rust_type(c: &str) -> &'static str {
         "const uint32_t*" => "*const u32",
         "uint32_t*" => "*mut u32",
         "uint64_t*" => "*mut u64",
+        "double*" => "*mut f64",
+        "const uint8_t**" => "*mut *const u8",
+        "uint8_t**" => "*mut *mut u8",
         other => panic!("abi.json: host functions cannot take or return `{other}`"),
     }
 }

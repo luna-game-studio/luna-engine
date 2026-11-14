@@ -371,3 +371,75 @@ params = [
 ]
 returns = "int32_t"
 since = "2.4"
+
+[entry spawn_entity kind=host_function]
+summary = "Deferred spawn like `spawn` that gives the entity the spawn will have now."
+details = "Deferred spawn like `spawn`: `data` holds the components' bytes back to back in `ids` order. The entity is reserved at once and written to `out_entity`, as a script's `commands.spawn` returns it; the components arrive when the call's commands apply."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = ids, type = "const uint32_t*", summary = "Component ids."},
+    {name = data, type = "const uint8_t*", summary = "The bytes."},
+    {name = count, type = uint32_t, summary = "How many items the arrays hold."},
+    {name = out_entity, type = "uint64_t*", summary = "Receives the reserved entity."},
+]
+returns = "int32_t"
+since = "2.6"
+
+[entry chunk_time kind=host_function]
+summary = "Inside `run_chunk`: the clock the chunk's system runs on."
+details = "Inside `run_chunk`: `FixedTime`'s `dt` and `step` in the `fixed` stage, else `Time`'s `delta` and the frame count; a script's `chunk.dt` and `chunk.step`. `WRONG_PHASE` outside a chunk."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = out_dt, type = "double*", summary = "Receives the time step in seconds."},
+    {name = out_step, type = "uint64_t*", summary = "Receives the fixed step or the frame count."},
+]
+returns = "int32_t"
+since = "2.6"
+
+[entry closure kind=host_function]
+summary = "The capture record of the compiled script callback this call runs."
+details = "The capture record of the compiled script callback this call runs: the values it captured, encoded by type once when the callback was registered, valid until the call returns. `NOT_FOUND` for a call that runs no compiled script callback, such as a native hot module's."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = out_ptr, type = "const uint8_t**", summary = "Receives the record's address."},
+    {name = out_len, type = "uint32_t*", summary = "Receives the record's length in bytes."},
+]
+returns = "int32_t"
+since = "2.6"
+
+[entry cells kind=host_function]
+summary = "The cell block of the script module whose compiled code this call runs."
+details = "The cell block of the script module whose compiled code this call runs, valid until the call returns; a reload makes a new one. `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = out_ptr, type = "uint8_t**", summary = "Receives the block's address."},
+]
+returns = "int32_t"
+since = "2.6"
+
+[entry call_script kind=host_function]
+summary = "Calls an interpreted function of the script module from its compiled code, nested in this call."
+details = "Calls the interpreted function `function` of the library's description with `args` encoded by its signature, nested in this call: it runs with this call's scope. Returns the length of its encoded result, copied to `out` if it fits in `out_cap`, or the status it failed with. `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = function, type = uint32_t, summary = "The function's id in the library's description."},
+    {name = args, type = "const uint8_t*", summary = "The arguments, encoded by the function's signature."},
+    {name = args_len, type = uint32_t, summary = "Length in bytes of the preceding pointer's data."},
+    {name = out, type = "uint8_t*", summary = "Where the encoded result is copied."},
+    {name = out_cap, type = uint32_t, summary = "Capacity of `out`."},
+]
+returns = "int32_t"
+since = "2.6"
+
+[entry fail kind=host_function]
+summary = "Says why the compiled script code of this call is about to return a negative status."
+details = "Says why the compiled script code of this call is about to return the negative `status`: the fallible site `site` of the library's description and the UTF-8 message. The host turns them into the fault or the caller's status the interpreted code makes, with the same message and the site's `file:line:column`; an empty message keeps the reason of the last host call that failed. `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's."
+params = [
+    {name = run, type = uint64_t, summary = "The handle of the call in progress (`run_chunk`, `invoke` or an API call)."},
+    {name = status, type = int32_t, summary = "The negative status the call returns."},
+    {name = site, type = uint32_t, summary = "The fallible site's index in the library's description."},
+    {name = msg, type = "const uint8_t*", summary = "UTF-8 message."},
+    {name = len, type = uint32_t, summary = "Length in bytes of the preceding pointer's data."},
+]
+returns = "int32_t"
+since = "2.6"

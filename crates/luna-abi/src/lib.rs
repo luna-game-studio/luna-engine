@@ -27,7 +27,16 @@ pub mod export {
     pub const INVOKE: &str = "luna_module_invoke";
     /// Optional: serves the entries of the API tables the module provides.
     pub const API_CALL: &str = "luna_module_api_call";
+    /// Optional: the description of the functions compiled from the module's TypeScript.
+    pub const COMPILED: &str = "luna_module_compiled";
+    /// Optional: runs a function compiled from the module's TypeScript.
+    pub const CALL: &str = "luna_module_call";
 }
+
+/// Systems a library compiled from a script module's TypeScript registers through
+/// `luna.script`, and the functions of its description, have ids from this one up; the
+/// `luna_module!` dispatch sends them to the compiled table and the rest to the [`HotModule`].
+pub const COMPILED_IDS: u32 = 0x8000_0000;
 
 /// The status table shared by host functions, the C API, capability errors and the agent link:
 /// `0` is ok, negative is an error. Functions that return a size return it as a non-negative
@@ -123,6 +132,16 @@ pub type ApiCallFn = unsafe extern "C" fn(
     output_cap: u32,
 ) -> i32;
 
+pub type CompiledFn = unsafe extern "C" fn(out_len: *mut u32) -> *const u8;
+pub type CallFn = unsafe extern "C" fn(
+    function: u32,
+    run: u64,
+    args: *const u8,
+    args_len: u32,
+    out: *mut u8,
+    out_cap: u32,
+) -> i32;
+
 /// A module's `luna_module_*` entry points as function pointers.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -133,6 +152,27 @@ pub struct ModuleEntries {
     pub run_chunk: RunChunkFn,
     pub invoke: InvokeFn,
     pub api_call: Option<ApiCallFn>,
+    /// Absent unless the module's TypeScript was compiled into it.
+    pub compiled: Option<CompiledFn>,
+    pub call: Option<CallFn>,
+}
+
+/// Runs a compiled function: its id, the call, its encoded arguments and where its encoded
+/// result goes; returns the result's length.
+pub type CompiledCall =
+    fn(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize, i32>;
+
+/// The functions compiled from a script module's TypeScript, as `luna_module!(…, compiled = …)`
+/// takes them: what `luna.script` links and calls.
+pub struct Compiled {
+    /// The library's description (JSON): the module, the build and each compiled function's
+    /// key, fingerprint, kind, id, signature, captures, and the fallible sites.
+    pub description: &'static str,
+    /// Runs compiled system `system` (an id from [`COMPILED_IDS`] up) over one chunk.
+    pub run_chunk: fn(system: u32, chunk: Chunk<'_>) -> Result<(), i32>,
+    /// Runs compiled function `function` with `args` encoded by its signature; writes its
+    /// encoded result to the first bytes of `out` and returns their length.
+    pub call: CompiledCall,
 }
 
 /// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
@@ -499,6 +539,74 @@ impl Host {
         }
     }
 
+    /// Spawns an entity with the given `(component id, bytes)` once the call's commands apply,
+    /// and returns the entity it will have.
+    pub fn spawn_entity(self, components: &[(u32, &[u8])]) -> Result<u64, i32> {
+        let ids: Vec<u32> = components.iter().map(|c| c.0).collect();
+        let data: Vec<u8> = components
+            .iter()
+            .flat_map(|c| c.1.iter().copied())
+            .collect();
+        let mut e = 0;
+        check(host!(spawn_entity(
+            self.0,
+            ids.as_ptr(),
+            data.as_ptr(),
+            ids.len() as u32,
+            &mut e
+        )))?;
+        Ok(e)
+    }
+
+    /// Inside `run_chunk`: `(dt, step)`, the fixed clock in the `fixed` stage, else the frame
+    /// clock.
+    pub fn chunk_time(self) -> Result<(f64, u64), i32> {
+        let (mut dt, mut step) = (0.0, 0);
+        check(host!(chunk_time(self.0, &mut dt, &mut step)))?;
+        Ok((dt, step))
+    }
+
+    /// The capture record of the compiled callback this call runs. Valid until the call
+    /// returns: never keep it.
+    pub fn closure(self) -> Result<&'static [u8], i32> {
+        let (mut p, mut len) = (std::ptr::null(), 0);
+        check(host!(closure(self.0, &mut p, &mut len)))?;
+        // SAFETY: the host keeps the record alive and unchanged for the call.
+        Ok(if len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(p, len as usize) }
+        })
+    }
+
+    /// The cell block of the script module this call runs. Valid until the call returns.
+    pub fn cells(self) -> Result<*mut u8, i32> {
+        let mut p = std::ptr::null_mut();
+        check(host!(cells(self.0, &mut p)))?;
+        Ok(p)
+    }
+
+    /// Calls the interpreted function `function` with `args` encoded by its signature, nested
+    /// in this call; returns the length of its encoded result, written to `out` if it fits.
+    pub fn call_script(self, function: u32, args: &[u8], out: &mut [u8]) -> Result<usize, i32> {
+        let n = host!(call_script(
+            self.0,
+            function,
+            args.as_ptr(),
+            args.len() as u32,
+            out.as_mut_ptr(),
+            out.len() as u32
+        ));
+        check(n)?;
+        Ok(n as usize)
+    }
+
+    /// Says why the call is about to return the negative `status`: fallible site `site` and
+    /// `msg` (empty keeps the reason of the last host call that failed).
+    pub fn fail(self, status: i32, site: u32, msg: &str) {
+        host!(fail(self.0, status, site, msg.as_ptr(), msg.len() as u32));
+    }
+
     /// Sets `entity`'s blob once the call's commands apply.
     pub fn set_blob(self, entity: u64, blob: u32, bytes: &[u8]) -> Result<(), i32> {
         check(host!(blob_set(
@@ -674,6 +782,7 @@ pub mod rt {
     /// # Safety
     /// The pointers must describe a valid chunk of `len` rows and `column_count` columns.
     pub unsafe fn run_chunk<M: HotModule>(
+        compiled: Option<&Compiled>,
         system: u32,
         run: u64,
         len: u32,
@@ -688,15 +797,49 @@ pub mod rt {
                     slice(columns, column_count as usize),
                 )
             };
-            M::run_chunk(
-                system,
-                Chunk {
-                    host: Host(run),
-                    entities,
-                    columns,
-                },
-            )
+            let chunk = Chunk {
+                host: Host(run),
+                entities,
+                columns,
+            };
+            match compiled {
+                _ if system < COMPILED_IDS => M::run_chunk(system, chunk),
+                Some(c) => (c.run_chunk)(system, chunk),
+                None => Err(status::NOT_FOUND),
+            }
         })
+    }
+
+    /// # Safety
+    /// `out_len` must point to a writable `u32`.
+    pub unsafe fn compiled(c: &Compiled, out_len: *mut u32) -> *const u8 {
+        unsafe { *out_len = c.description.len() as u32 };
+        c.description.as_ptr()
+    }
+
+    /// # Safety
+    /// `args` must point to `args_len` readable bytes and `out` to `out_cap` writable ones.
+    pub unsafe fn call(
+        c: &Compiled,
+        function: u32,
+        run: u64,
+        args: *const u8,
+        args_len: u32,
+        out: *mut u8,
+        out_cap: u32,
+    ) -> i32 {
+        let mut written = 0;
+        let s = guard(|| {
+            let args = unsafe { slice(args, args_len as usize) };
+            let out: &mut [u8] = if out_cap == 0 {
+                &mut []
+            } else {
+                unsafe { std::slice::from_raw_parts_mut(out, out_cap as usize) }
+            };
+            written = (c.call)(function, Host(run), args, out)?;
+            Ok(())
+        });
+        if s < 0 { s } else { written as i32 }
     }
 
     /// # Safety
@@ -753,11 +896,47 @@ pub mod rt {
 /// luna_abi::luna_module!(CounterModule, manifest = "counter.luna", docs = ["docs/counter.luna"]);
 /// ```
 ///
+/// A library compiled from a script module's TypeScript also passes its [`Compiled`] table,
+/// `compiled = TABLE`: the macro then exports `luna_module_compiled` and `luna_module_call`,
+/// and sends systems from [`COMPILED_IDS`] up to the table.
+///
 /// The entry points are exported unmangled, for the host to find in the shared library, except
 /// on wasm32 and with the crate's feature `linked`: modules linked into one binary would collide.
 #[macro_export]
 macro_rules! luna_module {
-    ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?] $(,)?) => {
+    ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?]
+        $(, compiled = $compiled:expr)? $(,)?) => {
+        const LUNA_COMPILED: Option<&$crate::Compiled> = {
+            let c = None;
+            $(let c = Some(&$compiled);)?
+            c
+        };
+
+        $(
+            /// # Safety
+            /// Called by the host only.
+            #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
+            pub unsafe extern "C" fn luna_module_compiled(out_len: *mut u32) -> *const u8 {
+                unsafe { $crate::rt::compiled(&$compiled, out_len) }
+            }
+
+            /// # Safety
+            /// Called by the host only.
+            #[cfg_attr(not(any(target_arch = "wasm32", feature = "linked")), unsafe(no_mangle))]
+            pub unsafe extern "C" fn luna_module_call(
+                function: u32,
+                run: u64,
+                args: *const u8,
+                args_len: u32,
+                out: *mut u8,
+                out_cap: u32,
+            ) -> i32 {
+                unsafe {
+                    $crate::rt::call(&$compiled, function, run, args, args_len, out, out_cap)
+                }
+            }
+        )?
+
         /// The module linked into this binary: its manifest, docs and entry points.
         pub fn linked() -> $crate::LinkedModule {
             $crate::LinkedModule {
@@ -773,6 +952,16 @@ macro_rules! luna_module {
                     run_chunk: luna_module_run_chunk,
                     invoke: luna_module_invoke,
                     api_call: Some(luna_module_api_call),
+                    compiled: {
+                        let f: Option<$crate::CompiledFn> = None;
+                        $(let _ = &$compiled; let f = Some(luna_module_compiled as $crate::CompiledFn);)?
+                        f
+                    },
+                    call: {
+                        let f: Option<$crate::CallFn> = None;
+                        $(let _ = &$compiled; let f = Some(luna_module_call as $crate::CallFn);)?
+                        f
+                    },
                 },
             }
         }
@@ -809,7 +998,9 @@ macro_rules! luna_module {
             column_count: u32,
         ) -> i32 {
             unsafe {
-                $crate::rt::run_chunk::<$m>(system, run, len, entities, columns, column_count)
+                $crate::rt::run_chunk::<$m>(
+                    LUNA_COMPILED, system, run, len, entities, columns, column_count,
+                )
             }
         }
 
