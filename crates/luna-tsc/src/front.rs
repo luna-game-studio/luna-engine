@@ -9,8 +9,11 @@
 //!
 //! A **fingerprint** is the 64-bit FNV-1a of the function's text, the declarations of the
 //! bindings outside it that it reads (a top-level constant, a `load` local, an import), and the
-//! same for every module function it calls or reads, transitively. So it changes when the
-//! function, a constant it reads or a callee changes, and not when the function moves.
+//! same for every module function it calls or reads, transitively. A callback's text includes
+//! the call that registers it (`system({…})`, `capability(…)`, `api.provide(…)`): its query,
+//! order and arguments are what its body was compiled against. So it changes when the
+//! function, its registration, a constant it reads or a callee changes, and not when the
+//! function moves.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -199,6 +202,8 @@ fn file(
         refs: Vec::new(),
         symbols: HashMap::new(),
         waiting: HashMap::new(),
+        declared: HashMap::new(),
+        decls: Vec::new(),
         top: Top::default(),
         text,
     };
@@ -207,12 +212,13 @@ fn file(
         found,
         refs,
         symbols,
+        decls,
         mut top,
         ..
     } = v;
     let scoping = semantic.scoping();
     let mut out = Vec::new();
-    for (mut f, refs) in found.into_iter().zip(refs) {
+    for ((mut f, refs), decl) in found.into_iter().zip(refs).zip(decls) {
         let (start, end) = (f.start, f.end);
         let mut free = Vec::new();
         let mut seen = BTreeSet::new();
@@ -241,7 +247,7 @@ fn file(
                 Free::Function(_) => None,
             })
             .collect();
-        let body = text[start as usize..end as usize].to_string();
+        let body = decl + &text[start as usize..end as usize];
         out.push(Found {
             function: f,
             text: body,
@@ -302,6 +308,10 @@ struct Walk<'s, 'a> {
     symbols: HashMap<SymbolId, String>,
     /// Symbols bound to functions not visited yet, by the function's start.
     waiting: HashMap<u32, Vec<SymbolId>>,
+    /// The text of the call that registers a callback, by the callback's start.
+    declared: HashMap<u32, String>,
+    /// Per found function, the text of the call that registers it, or empty.
+    decls: Vec<String>,
     top: Top,
     text: &'s str,
 }
@@ -334,6 +344,8 @@ impl Walk<'_, '_> {
         key.push_str(name);
         self.stack.push(self.found.len());
         self.refs.push(Vec::new());
+        self.decls
+            .push(self.declared.remove(&span.start).unwrap_or_default());
         self.found.push(Function {
             key,
             file: self.path.clone(),
@@ -345,8 +357,9 @@ impl Walk<'_, '_> {
         });
     }
 
-    /// Names the functions among the properties of object literal `o`: `<prefix>.<property>`.
-    fn properties(&mut self, o: &ObjectExpression, prefix: &str) {
+    /// Names the functions among the properties of object literal `o`, registered by `call`:
+    /// `<prefix>.<property>`.
+    fn properties(&mut self, o: &ObjectExpression, prefix: &str, call: oxc_span::Span) {
         for p in &o.properties {
             if let ObjectPropertyKind::ObjectProperty(p) = p
                 && let Some(name) = p.key.static_name()
@@ -354,8 +367,15 @@ impl Walk<'_, '_> {
             {
                 self.names
                     .insert(start, format!("{prefix}.{}", name.display()));
+                self.declare(start, call);
             }
         }
+    }
+
+    /// Keeps the text of `call`, which registers the callback starting at `start`.
+    fn declare(&mut self, start: u32, call: oxc_span::Span) {
+        let text = &self.text[call.start as usize..call.end as usize];
+        self.declared.insert(start, text.to_string());
     }
 }
 
@@ -376,7 +396,7 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                         _ => None,
                     });
                     if let Some(name) = name {
-                        self.properties(o, &format!("system[{name}]"));
+                        self.properties(o, &format!("system[{name}]"), it.span);
                     }
                 }
             }
@@ -398,6 +418,7 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                 };
                 if let (Some(id), Some(start)) = (id, arg(1).and_then(function_start)) {
                     self.names.insert(start, format!("capability[{id}]"));
+                    self.declare(start, it.span);
                 }
             }
             Expression::StaticMemberExpression(m)
@@ -407,7 +428,7 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                 if let (Some(table), Some(Expression::ObjectExpression(o))) =
                     (arg(0).and_then(literal), arg(1))
                 {
-                    self.properties(o, &format!("api[{table}]"));
+                    self.properties(o, &format!("api[{table}]"), it.span);
                 }
             }
             _ => {}

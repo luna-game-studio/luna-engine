@@ -120,3 +120,23 @@ fn a_fingerprint_changes_with_the_function_text_a_constant_it_reads_or_a_callee_
         "the moved function starts further down"
     );
 }
+
+#[test]
+fn a_callbacks_fingerprint_changes_with_the_call_that_registers_it() {
+    let base = front(MAIN);
+    let run = "main.ts#load/system[t.front.step].run";
+    let get = "main.ts#load/capability[t_front.get]";
+    let changed =
+        |edited: &str, key: &str| fingerprint(&front(edited), key) != fingerprint(&base, key);
+    let query = MAIN.replace(
+        "query: { write: [Counter] },",
+        "query: { read: [Counter] },",
+    );
+    assert!(changed(&query, run), "the system's query");
+    let desc = MAIN.replace("effects: \"read_only\" }", "effects: \"mutating\" }");
+    assert!(changed(&desc, get), "the capability's description");
+    assert!(
+        !changed(&query, "main.ts#next"),
+        "a helper the system calls"
+    );
+}

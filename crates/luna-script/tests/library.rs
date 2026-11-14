@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 const MODULE: &str = "example.counter_js";
 const INCREMENT: &str = "counter.ts#load/system[example.counter_js.increment].run";
 const SCALE: &str = "counter.ts#load/system[example.counter_js.scale].run";
+const CLOCK: &str = "counter.ts#load/system[example.counter_js.clock].run";
 const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
 const SCALED: &str = "counter.ts#scaled";
 const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
@@ -204,6 +205,35 @@ fn spawned(app: &mut App) -> luna_ecs::Entity {
     app.update();
     let bits = r["entities"][0].as_u64().unwrap();
     luna_ecs::Entity::from_bits(bits).unwrap()
+}
+
+#[test]
+fn a_system_whose_query_changed_but_whose_run_did_not_runs_interpreted() {
+    let (manifest, lib) = install("query");
+    let clock = "name: \"example.counter_js.clock\",\n    query: { write: [Clock] },";
+    let both = "name: \"example.counter_js.clock\",\n    query: { write: [Counter, Clock] },";
+    edit(&manifest, clock, both);
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    assert_eq!(function(&mut app, CLOCK)["form"], "stale");
+    let parts: [(&str, &[u8]); 2] = [
+        ("example.counter_js::Counter", &[0; 4]),
+        ("example.counter_js::Clock", &[0; 32]),
+    ];
+    let k = spawn(&mut app, &parts);
+    let core = app.registry.singleton(luna_ecs::CORE);
+    let time = luna_ecs::Time {
+        delta: 0.05,
+        elapsed: 1.0,
+        frame: 7,
+    };
+    app.registry.insert(core, (time,));
+    app.update();
+    let clock = read(&app, k, "example.counter_js::Clock").unwrap();
+    assert_eq!(
+        clock[..16],
+        [0.05f64.to_ne_bytes(), 7.0f64.to_ne_bytes()].concat()
+    );
+    assert_eq!(u32_of(&app, k, "example.counter_js::Counter"), Some(1));
 }
 
 #[test]
