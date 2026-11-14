@@ -1,0 +1,5 @@
+# The demo's sphere: virtual geometry the demo's build script cooks and hands to the import
+# pipeline as this file's source bytes. The description gives it its id.
+[import]
+id = "kna1gt9a62"
+importer = "luna.render_import.lvgm"

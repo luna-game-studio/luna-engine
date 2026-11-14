@@ -92,6 +92,9 @@ fn kind(app: &App, e: Entity) -> &str {
     app.registry.symbol_name(Symbol(a.kind)).unwrap()
 }
 
+/// The description of `notes.txt`.
+const NOTES: &str = "[import]\nid = \"w84e430t70\"\nimporter = \"game.text\"\n";
+
 const RED_FILE: &str = "[paint]\nid = \"e4k62kd2pa\"\nPaint = { tint = [1, 0, 0] }\n";
 
 #[test]
@@ -105,10 +108,7 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
             ),
             ("paint/red.paint.toml", RED_FILE),
             ("notes.txt", "hello"),
-            (
-                "notes.txt.luna",
-                "[import id=w84e430t70 importer=game.text]\n",
-            ),
+            ("notes.txt.import.toml", NOTES),
             ("project.luna", "[project]\n"),
             ("Cargo.toml", "[package]\nname = \"game\"\n"),
             ("tools/rustfmt.toml", "edition = \"2024\"\n"),
@@ -142,7 +142,7 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
         [
             "level.scene.toml",
             "notes.txt",
-            "notes.txt.luna",
+            "notes.txt.import.toml",
             "paint/red.paint.toml",
             "project.luna",
         ],
@@ -493,10 +493,7 @@ fn a_source_that_lost_its_description_gets_it_back_by_content_hash() {
         "orphan",
         &[
             ("notes.txt", "hello"),
-            (
-                "notes.txt.luna",
-                "[import id=w84e430t70 importer=game.text]\n",
-            ),
+            ("notes.txt.import.toml", NOTES),
             ("other.txt", "other"),
         ],
     );
@@ -505,11 +502,8 @@ fn a_source_that_lost_its_description_gets_it_back_by_content_hash() {
     std::fs::rename(root.join("notes.txt"), root.join("docs/readme.txt")).unwrap();
 
     let mut app = app(&root);
-    assert!(!root.join("notes.txt.luna").exists());
-    assert_eq!(
-        read(&root, "docs/readme.txt.luna"),
-        "[import id=w84e430t70 importer=game.text]\n"
-    );
+    assert!(!root.join("notes.txt.import.toml").exists());
+    assert_eq!(read(&root, "docs/readme.txt.import.toml"), NOTES);
     assert_eq!(
         list(&mut app),
         [(
@@ -657,6 +651,32 @@ fn asset_save_with_data_edits_the_file_and_with_text_writes_it_as_given() {
 }
 
 #[test]
+fn asset_save_writes_a_description_s_text_as_given_with_the_id_of_its_source() {
+    let root = project("save-description", &[]);
+    let mut app = app(&root);
+    let text = "[import]\nimporter = \"game.text\" # by hand\n";
+    let args = json!({ "path": "notes.txt.import.toml", "text": text });
+    let id = app.invoke("asset.save", args).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        read(&root, "notes.txt.import.toml"),
+        format!("[import]\nid = \"{id}\"\nimporter = \"game.text\" # by hand\n")
+    );
+    assert_eq!(list(&mut app), [("notes.txt".into(), "import".into(), id)]);
+
+    let data = json!({ "path": "notes.txt.import.toml", "data": { "import": {} } });
+    let err = app.invoke("asset.save", data).unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "a description takes text");
+    let old =
+        json!({ "path": "a.txt.luna", "text": "[import id=w84e430t70 importer=game.text]\n" });
+    let err = app.invoke("asset.save", old).unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err}");
+    assert!(err.to_string().contains(".import.toml"), "{err}");
+}
+
+#[test]
 fn asset_create_extracts_an_entity_and_rewrites_references_to_it() {
     let root = project("create", &[]);
     let mut app = app(&root);
@@ -702,10 +722,7 @@ fn a_moved_file_s_referrers_get_their_path_hints_refreshed_and_nothing_else_chan
         "move",
         &[
             ("notes.txt", "hello"),
-            (
-                "notes.txt.luna",
-                "[import id=w84e430t70 importer=game.text]\n",
-            ),
+            ("notes.txt.import.toml", NOTES),
             ("user.scene.toml", user),
         ],
     );
@@ -720,12 +737,12 @@ fn a_moved_file_s_referrers_get_their_path_hints_refreshed_and_nothing_else_chan
         out["moved"],
         json!([
             ["notes.txt", "text/notes.txt"],
-            ["notes.txt.luna", "text/notes.txt.luna"]
+            ["notes.txt.import.toml", "text/notes.txt.import.toml"]
         ])
     );
     assert_eq!(out["rewritten"], json!(["user.scene.toml"]));
     assert_eq!(read(&root, "text/notes.txt"), "hello");
-    assert!(root.join("text/notes.txt.luna").exists() && !root.join("notes.txt").exists());
+    assert!(root.join("text/notes.txt.import.toml").exists() && !root.join("notes.txt").exists());
     assert_eq!(
         read(&root, "user.scene.toml"),
         user.replace("@notes.txt#", "@text/notes.txt#")
@@ -742,7 +759,7 @@ fn a_moved_file_s_referrers_get_their_path_hints_refreshed_and_nothing_else_chan
         .invoke("asset.remove", json!({ "path": "text/notes.txt" }))
         .unwrap();
     assert_eq!(out["dangling"], json!(["user.scene.toml"]));
-    assert!(!root.join("text/notes.txt.luna").exists());
+    assert!(!root.join("text/notes.txt.import.toml").exists());
 }
 
 /// A crate with comments on its kind table, on its entities and on their lines.
@@ -916,7 +933,7 @@ fn agents_list_read_and_write_the_examples_project() {
     let got = app.invoke("asset.get", json!({ "id": RED })).unwrap();
     let users = json!([
         "materials/red_glossy.material.toml",
-        "models/ship.gltf.luna",
+        "models/ship.gltf.import.toml",
         "scenes/warehouse.scene.toml"
     ]);
     assert_eq!(got["referenced_by"], users);
@@ -971,9 +988,16 @@ fn asset_get_returns_the_model_and_the_file_text_with_its_comments() {
     let got = app
         .invoke("asset.get", json!({ "path": "checker.png" }))
         .unwrap();
+    assert_eq!(
+        got["data"],
+        json!({ "import": { "id": "7n6g68cgg2", "importer": "luna.render_import.image" } }),
+        "a source's description as the model"
+    );
     assert!(
-        got["data"].is_null(),
-        "an import description has no model yet"
+        got["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("# checker.png's import description.")
     );
     assert_eq!(got["kind"], "import");
 }

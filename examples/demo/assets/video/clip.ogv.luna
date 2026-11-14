@@ -1,2 +1,0 @@
-// The demo's video clip. Its importer, luna.video.ogv, makes a VideoStream and its Ogg blob.
-[import id=c3x8w2m5qa importer=luna.video.ogv]

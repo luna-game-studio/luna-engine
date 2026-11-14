@@ -1,37 +1,12 @@
-//! The `.luna` text import descriptions, presets, projects and packages are still written in:
-//! its component lines and part sections as the data model, so the entity reader reads them,
-//! and its asset values as references.
+//! The `.luna` text projects and packages are still written in: its component lines as the
+//! data model, so the entity reader reads them, and its asset values as references.
 
 use luna_data::{Float, Item, Pos, Table, Value};
 use luna_ecs::{FieldDesc, FieldHint, Registry, ScalarKind};
-use luna_format::{Line, Op, Section, Span};
+use luna_format::{Line, Op, Span};
 
 use crate::asset_ref::AssetRef;
-use crate::scene::AssetId;
 use crate::text::channel;
-
-/// The name prefix of the section that replaces a part of an import with another file:
-/// `[entity root/<part> use=@path#id]`.
-pub(crate) const PART_SECTION_ROOT: &str = "root/";
-
-/// The section that replaces part `part` of an import with the asset `to`, as the format writes
-/// it: `[entity root/<part> use=@path#id]`.
-pub(crate) fn part_use_section(part: &str, to: luna_format::Value) -> String {
-    let doc = luna_format::Document {
-        sections: vec![Section {
-            kind: "entity".into(),
-            name: Some(format!("{PART_SECTION_ROOT}{part}")),
-            attrs: vec![("use".into(), to)],
-            ..Default::default()
-        }],
-    };
-    luna_format::write(&doc)
-}
-
-/// Whether `s` is a word of the `.luna` format, as a section name must be.
-pub(crate) fn is_word(s: &str) -> bool {
-    matches!(luna_format::Value::parse_one(s), Ok(luna_format::Value::Word(w)) if w == s && !w.contains('/'))
-}
 
 /// The asset `v` references, for attribute `key`; component and field are left empty.
 pub(crate) fn asset_ref(v: &luna_format::Value, key: &str) -> Result<AssetRef, String> {
@@ -104,30 +79,6 @@ pub(crate) fn components_of(registry: &Registry, lines: &[Line]) -> Table {
     t
 }
 
-/// The part sections of an import description as entries: `[entity <name> parent=… use=…]` as
-/// a table with those keys and its lines' components, `[remove <path>]` as
-/// `{ name = "<path>", removed = true }`.
-pub(crate) fn entries_of(registry: &Registry, sections: &[Section]) -> Vec<Item> {
-    let mut out = Vec::new();
-    for s in sections {
-        let mut t = Table::new();
-        if let Some(name) = &s.name {
-            t.insert("name", at(Value::String(name.clone()), s.span));
-        }
-        if s.kind == "remove" {
-            t.insert("removed", at(Value::Bool(true), s.span));
-        }
-        for (k, v) in &s.attrs {
-            t.insert(k.clone(), value(v, None, s.span));
-        }
-        for (k, v) in components_of(registry, &s.lines).iter() {
-            t.insert(k.name.clone(), v.clone());
-        }
-        out.push(at(Value::Table(t), s.span));
-    }
-    out
-}
-
 /// The field a line names, when the Registry knows its component by its full or short name.
 fn field_desc(registry: &Registry, component: &str, field: &str) -> Option<FieldDesc> {
     let mut found = registry
@@ -195,39 +146,4 @@ fn value(v: &luna_format::Value, f: Option<&FieldDesc>, span: Span) -> Item {
         V::Bytes(b) => crate::text::base64_item(b).value,
     };
     at(v, span)
-}
-
-/// `@path#id`, the text of a reference to asset `id` at `path`.
-pub(crate) fn reference(path: &str, id: u64) -> luna_format::Value {
-    luna_format::Value::Asset {
-        path: path.to_string(),
-        id: Some(AssetId { id }.to_string()),
-        part: None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The section the extraction appends must read back as the record that replaces the part:
-    /// the writer and the reader agree on the name prefix, the attribute and the quoting.
-    #[test]
-    fn a_part_section_written_by_the_format_reads_back_as_a_use_record() {
-        let id = luna_data::AssetId::new_random(|_| false);
-        let to = reference("paint/red.material.toml", id.bits());
-        let text = part_use_section("lid", to.clone());
-        assert_eq!(
-            text,
-            format!("[entity {PART_SECTION_ROOT}lid use={}]\n", to.to_text()),
-            "one section, written the way the format writes one"
-        );
-
-        let doc = luna_format::parse(&text).expect("the text it wrote");
-        let used = crate::import::used(&doc.sections);
-        assert_eq!(used.len(), 1, "the reader takes it back: {text}");
-        assert_eq!(used[0].0, "lid");
-        assert!(matches!(used[0].1.part.as_str(), ""));
-        assert_eq!(used[0].1.path, "paint/red.material.toml");
-    }
 }

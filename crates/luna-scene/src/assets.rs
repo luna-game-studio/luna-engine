@@ -22,6 +22,7 @@ use crate::api::{Empty, codecs};
 use crate::asset_ref;
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
+use crate::import::description_path;
 use crate::index::{self, is_source};
 use crate::residency::{AssetResidency, PAYLOAD_BLOB, Preload, RESIDENCY};
 use crate::scene::{AssetId, Name, tree};
@@ -600,7 +601,7 @@ fn line_of(e: &Value) -> String {
 /// The file holding an asset at `path`: the file itself, or a source's description.
 fn file_of(path: &str) -> String {
     if is_source(path) {
-        format!("{path}.luna")
+        description_path(path)
     } else {
         path.to_string()
     }
@@ -733,9 +734,9 @@ fn refresh(db: &Database, p: &mut String, id: &str) -> bool {
     }
 }
 
-/// The diagnostics of `.luna` text as file `path` (an import description, a preset, a package,
-/// a project): syntax, a kind it may have, then each reference whose path hint is not where the
-/// project has the asset. With `fix`, the hints are rewritten and the fixed text returned.
+/// The diagnostics of `.luna` text as file `path` (a package, a project): syntax, a kind it may
+/// have, then each reference whose path hint is not where the project has the asset. With
+/// `fix`, the hints are rewritten and the fixed text returned.
 fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Option<String>) {
     let mut doc = match luna_format::parse(text) {
         Ok(doc) => doc,
@@ -743,10 +744,11 @@ fn check_luna(db: &Shared, path: &str, text: &str, fix: bool) -> (Vec<Value>, Op
     };
     let mut out = Vec::new();
     let kind = doc.sections.first().map_or("", |s| s.kind.as_str());
-    if !SCHEMA_KINDS.contains(&kind) {
+    if !LUNA_KINDS.contains(&kind) {
         let message = format!(
-            "a `.luna` file is one of {}; scenes and data assets are `<name>.<kind>.toml`",
-            SCHEMA_KINDS.join(", ")
+            "a `.luna` file is one of {}; scenes and data assets are `<name>.<kind>.toml`, \
+             import descriptions `<source>.import.toml` and presets `<name>.preset.toml`",
+            LUNA_KINDS.join(", ")
         );
         out.push(diagnostic(path, 1, 1, &message));
     }
@@ -795,6 +797,11 @@ fn check_text(
 /// Kinds whose schema the engine owns rather than component descriptors.
 const SCHEMA_KINDS: [&str; 9] = [
     "import", "preset", "project", "package", "module", "docs", "api", "contract", "index",
+];
+
+/// The kinds still written as `.luna` files.
+const LUNA_KINDS: [&str; 7] = [
+    "project", "package", "module", "docs", "api", "contract", "index",
 ];
 
 /// Every asset reference of a project file's text: id and path hint.
@@ -897,15 +904,16 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             title: "Import asset".into(),
             summary: "Imports a source file into an asset entity, unless it is up to date.".into(),
             description: "Imports the source file at `path` (relative to the project root) \
-                          through its description `<path>.luna`: the importer it names, its \
-                          settings (the importer's settings component: its default, then the \
-                          description's `preset=`, then the description's lines, each with the \
-                          `[when]` sections of the active tags) and its part sections, applied \
-                          after every import. The source is the file's bytes, `bytes` when \
+                          through its description `<path>.import.toml`: the importer it names, \
+                          its settings (the importer's settings component: its default, then \
+                          the project's `[importer]` defaults, then the description's `preset`, \
+                          then the description's own, each with the `when` tables of the active \
+                          tags) and its `[[entity]]` entries, applied after every import as a \
+                          variant's are. The source is the file's bytes, `bytes` when \
                           given, or blob `luna-scene::source` of entity `source` when given \
                           (large sources, without a JSON byte array). Returns `{asset, id, \
                           cached}`. The asset's `luna-scene::AssetId` is the description's \
-                          `id=`; a source without one gets a description natively, with `id` \
+                          `id`; a source without one gets a description natively, with `id` \
                           when given (10 characters such as `7n6g68cgg2`) or a new id, and the \
                           extension's importer. CONFLICT when `id` differs from the \
                           description's. When the asset already holds the import of this \
@@ -1023,13 +1031,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .files()
                 .iter()
                 .filter(|(p, e)| e.id != 0 && !is_source(p))
-                .map(|(p, e)| {
-                    let p = match e.kind.as_str() {
-                        "import" => p.strip_suffix(".luna").unwrap(),
-                        _ => p,
-                    };
-                    (p.to_string(), e.kind.clone(), e.id)
-                })
+                .map(|(p, e)| (index::asset_path(p, e).to_string(), e.kind.clone(), e.id))
                 .collect();
             let mut known: BTreeSet<u64> = BTreeSet::new();
             let mut mounted = Vec::new();
@@ -1138,8 +1140,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             description: "Finds the asset by `id` (10 characters) or `path` and returns `{path, \
                           id, kind, data, text, references, referenced_by}`: `data` is the file \
                           as the data model (JSON, the form `scene.load` and `asset.save` take), \
-                          `text` the file as written, comments included (a source's description \
-                          `<path>.luna`, which has no `data` yet); `references` the assets it \
+                          `text` the file as written, comments included (for a source, its \
+                          description `<path>.import.toml`); `references` the assets it \
                           names as `{id, path}` (the path hint as written); `referenced_by` the \
                           project's files that name it. NOT_FOUND for an unknown id or a path \
                           without a file."
@@ -1224,8 +1226,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           references pointed at where the project has their assets now. `text` \
                           is TOML, written as given. The file keeps the id of the file it \
                           replaces, else takes the one written unless another file has it, \
-                          else gets a new one. A `.luna` file (an import description, a preset, \
-                          a package) takes `.luna` `text`. Returns `{path, id}`. INVALID when \
+                          else gets a new one. An import description (`<source>.import.toml`) \
+                          or a preset (`<name>.preset.toml`) takes TOML `text`, a `.luna` file \
+                          (a package) `.luna` `text`. Returns `{path, id}`. INVALID when \
                           the file has errors, listed one per line as `path:line:col: message` \
                           (text) or `pointer: message` (data); FAILED in the browser, which has \
                           no project files."
@@ -1267,8 +1270,17 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 let (path, id) = database::save(&app.registry, &d, &path, doc)?;
                 return Ok(json!({ "path": path, "id": id.map(id_text) }));
             }
-            let kind = database::entity_kind(&path)?;
+            // Descriptions and presets take text: their entries and settings are read against
+            // an importer, which a check without one cannot do.
+            let settings = matches!(index::kind_of_name(&path), Some("import" | "preset"));
+            let kind = match settings {
+                true => index::kind_of_name(&path).unwrap_or_default().to_string(),
+                false => database::entity_kind(&path)?,
+            };
             match (&args["data"], string(&args, "text")?) {
+                (Value::Object(_), None) if settings => Err(CapError::InvalidArgs(format!(
+                    "`{path}` takes `text`, TOML, as an import description or a preset"
+                ))),
                 (Value::Object(_), None) => {
                     let mut file = luna_data::json::from_value(&args["data"])
                         .map_err(|e| refuse(&e.iter().map(|e| located(&path, e)).collect::<Vec<_>>()))?;
@@ -1292,7 +1304,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     let old = database::read(&root, &path)
                         .ok()
                         .and_then(|b| toml_id(&String::from_utf8_lossy(&b), &kind));
-                    let id = database::choose_id(&lock(&d), &path, old, toml_id(text, &kind));
+                    // A description's id is its source's.
+                    let asset = path.strip_suffix(crate::import::DESCRIPTION).unwrap_or(&path);
+                    let id = database::choose_id(&lock(&d), asset, old, toml_id(text, &kind));
                     let text = match toml_id(text, &kind) == Some(id) {
                         true => text.to_string(),
                         false => with_id(text, &kind, id),
@@ -1417,7 +1431,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "Moves or renames a project file with its description and rewrites path hints."
                     .into(),
             description: "Moves the file at `from` to `to` (paths relative to the project root), \
-                          and a source's description (`<from>.luna`) with it, keeping their ids; \
+                          and a source's description (`<from>.import.toml`) with it, keeping their ids; \
                           then rewrites the path hints of every project file that references the \
                           asset. Returns `{moved, rewritten}`: the `[from, to]` pairs and the \
                           files whose hints changed. CONFLICT when `to` exists, NOT_FOUND when \
@@ -1449,8 +1463,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 return Err(CapError::NotFound(format!("no file is at `{from}`")));
             }
             let mut pairs = vec![(from.clone(), to.clone())];
-            if is_source(&from) && root.join(format!("{from}.luna")).is_file() {
-                pairs.push((format!("{from}.luna"), format!("{to}.luna")));
+            if is_source(&from) && root.join(description_path(&from)).is_file() {
+                pairs.push((description_path(&from), description_path(&to)));
             }
             if let Some((_, t)) = pairs.iter().find(|(_, t)| root.join(t).exists()) {
                 return Err(CapError::Conflict(format!("`{t}` exists")));
@@ -1484,7 +1498,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "Deletes a project file with its description and reports references left dangling."
                     .into(),
             description: "Deletes the file at `path` and a source's description \
-                          (`<path>.luna`). Returns `{removed, dangling}`: the deleted files and \
+                          (`<path>.import.toml`). Returns `{removed, dangling}`: the deleted files and \
                           the project files that still reference the asset, which fail to load \
                           until they are fixed. The asset's entity, if loaded, stays in the \
                           Registry. NOT_FOUND when no file is at `path`; FAILED in the browser."
@@ -1498,7 +1512,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "required": ["path"],
             }),
             examples: vec![Example::new(
-                json!({ "path": "presets/props.luna" }),
+                json!({ "path": "presets/props.preset.toml" }),
                 "delete a preset",
             )],
             ..CapabilityDesc::new("asset.remove", Effects::Destructive)
@@ -1515,8 +1529,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }
             let id = d.id_of(&path);
             let mut removed = vec![path.clone()];
-            if is_source(&path) && root.join(format!("{path}.luna")).is_file() {
-                removed.push(format!("{path}.luna"));
+            if is_source(&path) && root.join(description_path(&path)).is_file() {
+                removed.push(description_path(&path));
             }
             for p in &removed {
                 std::fs::remove_file(root.join(p))
@@ -1626,12 +1640,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           points every entity field of the tree `entity` belongs to that named \
                           `entity` or an entity below it at the asset or its part, and despawns \
                           the extracted entities. A save of that tree then writes `@path#id`. \
-                          For a part of an import, it also adds `[entity root/<part> \
-                          use=@path#id]` to the import's description and imports it again, so \
-                          the file replaces the part at every import. \
+                          For a part of an import, it also appends the entry `[[entity]]` \
+                          `name = \"root/<part>\"`, `use = \"@path#id\"` to the import's \
+                          description, an edit that keeps the rest of the file, and imports it \
+                          again, so the file replaces the part at every import. \
                           Returns `{path, id, asset}`. CONFLICT when `path` exists; NOT_FOUND \
                           for a missing entity; INVALID for a part of an import whose name \
-                          path holds a name that is not a word, before anything is written; \
+                          path holds a name with `/`, `:` or `#`, before anything is written; \
                           FAILED in the browser."
                 .into(),
             keywords: ["asset", "create", "extract", "material", "prefab", "file", "share"]
@@ -1662,17 +1677,17 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             if Path::new(&root_dir).join(&path).exists() {
                 return Err(CapError::Conflict(format!("`{path}` exists")));
             }
-            // Checked before anything is written: the part's path becomes a section name in the
-            // import's description, and a name the format cannot read would break every import
+            // Checked before anything is written: the part's path becomes an entry's name in the
+            // import's description, and a name the reader cannot take would break every import
             // of it from then on.
             let part = import_part(&app.registry, entity);
             if let Some((source, part)) = &part
-                && !part.split('/').all(crate::luna_text::is_word)
+                && !part.split('/').all(crate::text::is_name)
             {
                 return Err(CapError::InvalidArgs(format!(
-                    "`{part}` of `{source}` cannot be named in the import's description: each \
-                     name on the path must be a word (a letter or `_`, then letters, digits, \
-                     `_`, `-` and `.`); rename the part first"
+                    "`{part}` of `{source}` cannot be named in the import's description: {}; \
+                     rename the part first",
+                    crate::text::NAME_RULE
                 )));
             }
             let mut file = write_scene(&app.registry, entity, &codecs(&app.registry)).map_err(CapError::Failed)?;
@@ -1695,14 +1710,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             app.registry.despawn(entity);
             // An import's part stays replaced by the file at every import after this one.
             if let Some((source, part)) = part {
-                let file = format!("{source}.luna");
+                let file = description_path(&source);
                 let text = String::from_utf8_lossy(&database::read(&root_dir, &file)?).into_owned();
-                let to = crate::luna_text::reference(&path, id);
-                // The section's text comes from the format's writer, so the value is quoted the
-                // way the reader expects; the file before it is kept byte for byte, comments
-                // and all.
-                let section = crate::luna_text::part_use_section(&part, to);
-                let text = format!("{}\n\n{}\n", text.trim_end(), section.trim_end());
+                let to = Reference::asset(&path, luna_data::AssetId::from_bits(id), None)
+                    .map_err(CapError::InvalidArgs)?
+                    .to_string();
+                let text = crate::text::part_use_section(&text, &part, &to)
+                    .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
                 database::write(&root_dir, &file, text.as_bytes())?;
                 crate::import::import(&mut app.registry, &d, &source, None, None, false)?;
             }

@@ -1,15 +1,16 @@
-//! The import pipeline of `luna.assets`. A source and its description `<source>.luna` (id,
-//! importer, preset, settings lines and part sections) become an asset entity: the settings
-//! resolve in a fixed order, the importer's `scan` names the dependencies, the importer's output
-//! is cached below `.luna-cache/imports/` under a key of everything it depends on, the part
-//! sections apply after every import or cache hit, and the watch system imports again what
-//! changed.
+//! The import pipeline of `luna.assets`. A source and its description `<source>.import.toml`
+//! (its kind table `[import]` with `id`, `importer`, `preset` and the importer's settings
+//! component, `when` tables for builds, then `[[entity]]` entries over the importer's output)
+//! become an asset entity: the settings resolve in a fixed order, the importer's `scan` names the
+//! dependencies, the importer's output is cached below `.luna-cache/imports/` under a key of
+//! everything it depends on, the entries apply after every import or cache hit, and the watch
+//! system imports again what changed.
 
 use std::time::{Duration, Instant};
 
 use luna_app::{ApiRegistry, CapError};
+use luna_data::{Diagnostic, Item, Pos, Table, Value as Model};
 use luna_ecs::{Entity, Registry, SNAPSHOT_FORMAT};
-use luna_format::{Document, Line, Op, Section, Value};
 
 use crate::asset_ref::AssetRef;
 use crate::assets::{ASSETS, Asset, AssetSettings, DEPS_BLOB, Import, SOURCE_BLOB};
@@ -17,114 +18,187 @@ use crate::database::{
     self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
     read, stat_of,
 };
-use crate::index::{fnv1a_128, is_source};
+use crate::index::{self, fnv1a_128, is_source};
 use crate::scene::{AssetId, Name, load_into, resolve_refs, root_of, save, spawn_tree};
 use crate::{Empty, cache};
 
-/// What an import description says, its `[when]` sections applied.
+/// The end of an import description's name: `<source>.import.toml`.
+pub(crate) const DESCRIPTION: &str = ".import.toml";
+
+/// The description of source `path`.
+pub(crate) fn description_path(path: &str) -> String {
+    format!("{path}{DESCRIPTION}")
+}
+
+/// What an import description says, its kind table's `when` tables resolved.
 struct Description {
     id: Option<u64>,
     /// The importer's name: its table's without the `.v<n>` suffix.
     importer: Option<String>,
-    /// The preset's id and path hint.
+    /// The preset's id and path.
     preset: Option<(u64, String)>,
-    /// The header (its lines are settings) and the part sections.
-    doc: Document,
+    /// The kind table's other keys: the importer's settings component.
+    settings: Table,
+    /// The entries over the importer's output.
+    entries: Vec<Item>,
+}
+
+/// INVALID listing `errors` of `file`, one per line as `file:line:col: message`.
+fn errors_in(file: &str, errors: &[Diagnostic]) -> CapError {
+    let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
+    CapError::InvalidArgs(lines.join("\n"))
 }
 
 /// INVALID naming `file` and the position of what is wrong in it.
-fn invalid(file: &str, line: u32, col: u32, message: impl Into<String>) -> CapError {
-    let e = luna_format::Error {
-        line,
-        col,
-        message: message.into(),
-    };
-    CapError::InvalidArgs(format!("{file}:{e}"))
+fn invalid(file: &str, at: Pos, message: impl Into<String>) -> CapError {
+    errors_in(file, &[Diagnostic::new(at, message)])
 }
 
-fn description(file: &str, text: &str, tags: &[String]) -> Result<Description, CapError> {
-    let doc = luna_format::parse(text).map_err(|e| invalid(file, e.line, e.col, e.message))?;
-    let doc = doc.resolve(tags);
-    let Some(header) = doc.sections.first().filter(|h| h.kind == "import") else {
-        return Err(invalid(
-            file,
-            1,
-            1,
-            "an import description starts with `[import id=… importer=…]`",
-        ));
-    };
-    let mut d = Description {
-        id: database::attr_id(header).map(|i| i.bits()),
-        importer: None,
-        preset: None,
-        doc: Document::default(),
-    };
-    for (key, v) in &header.attrs {
-        match (key.as_str(), v) {
-            ("id", _) => {}
-            ("importer", Value::Word(w)) => d.importer = Some(w.clone()),
-            ("preset", v) => {
-                let r = crate::luna_text::asset_ref(v, "preset")
-                    .map_err(|m| invalid(file, header.span.line, header.span.col, m))?;
-                d.preset = Some((r.id, r.path));
+/// TOML `text` of `file`, a file of kind `kind` (`import` or `preset`): its kind table with its
+/// `when` tables resolved for `tags`, and its entries. An import description holds its kind
+/// table and `[[entity]]` tables, a preset its kind table only.
+fn kind_file(
+    file: &str,
+    text: &str,
+    kind: &str,
+    tags: &[String],
+) -> Result<(Table, Vec<Item>), CapError> {
+    let item = database::parse_toml(text).map_err(|e| errors_in(file, &e))?;
+    index::check_kind(kind, &item).map_err(|e| errors_in(file, &[e]))?;
+    let top = item.as_table().expect("a TOML file is a table");
+    let mut entries = Vec::new();
+    for (k, v) in top.iter() {
+        match (k.name.as_str(), &v.value) {
+            (name, _) if name == kind => {}
+            ("entity", Model::Array(a)) if kind == "import" => entries = a.clone(),
+            ("entity", _) if kind == "import" => {
+                let m = "`entity` is an array of tables: write [[entity]]";
+                return Err(invalid(file, k.at, m));
             }
-            _ => {
-                let (line, col) = (header.span.line, header.span.col);
-                let m = format!("`{key}=` is not an attribute of an import description");
-                return Err(invalid(file, line, col, m));
+            (other, _) => {
+                let holds = match kind {
+                    "import" => "[import] and [[entity]] tables",
+                    _ => "[preset] only",
+                };
+                let m = format!("{file} holds {holds}; `{other}` is neither");
+                return Err(invalid(file, k.at, m));
             }
         }
     }
-    d.doc = doc;
-    Ok(d)
-}
-
-/// The component a line's key names: `luna-scene::Transform.scale` names `luna-scene::Transform`.
-fn component_of(key: &str) -> &str {
-    let after = key.find("::").map_or(0, |i| i + 2);
-    match key[after..].find('.') {
-        Some(i) => &key[..after + i],
-        None => key,
+    let table = top.get(kind).expect("checked to be there");
+    let resolved = luna_data::when::resolve(table, tags).map_err(|e| errors_in(file, &e))?;
+    match resolved.value {
+        Model::Table(t) => Ok((t, entries)),
+        _ => Err(invalid(file, table.at, format!("[{kind}] is a table"))),
     }
 }
 
-/// A scratch entity holding the importer's settings component with `lines` written over its
-/// default, and the component's bytes. Every line must set a field of that component.
+/// Import description `file`, its `when` tables resolved for `tags`; `ids` gives the id of a
+/// path-only `preset` reference.
+fn description(
+    file: &str,
+    text: &str,
+    tags: &[String],
+    ids: &dyn Fn(&str) -> Option<u64>,
+) -> Result<Description, CapError> {
+    let (mut t, entries) = kind_file(file, text, "import", tags)?;
+    let id = match t.remove("id") {
+        None => None,
+        Some(v) => match v.as_str().map(luna_data::AssetId::parse) {
+            Some(Ok(id)) => Some(id.bits()),
+            Some(Err(e)) => return Err(invalid(file, v.at, e.message)),
+            None => return Err(invalid(file, v.at, "`id` is a string of 10 characters")),
+        },
+    };
+    let importer = match t.remove("importer") {
+        None => None,
+        Some(v) => match v.as_str() {
+            Some(name) => Some(name.to_string()),
+            None => {
+                return Err(invalid(
+                    file,
+                    v.at,
+                    "`importer` is the importer's name, a string",
+                ));
+            }
+        },
+    };
+    let preset = match t.remove("preset") {
+        None => None,
+        Some(v) => {
+            let r =
+                crate::text::asset_ref(&v, "preset", ids).map_err(|m| invalid(file, v.at, m))?;
+            Some((r.id, r.path))
+        }
+    };
+    Ok(Description {
+        id,
+        importer,
+        preset,
+        settings: t,
+        entries,
+    })
+}
+
+/// `fields` with `more` written over it; the first table is taken whole, so its keys keep their
+/// positions for messages.
+fn merge(fields: &mut Option<Table>, more: &Table) {
+    match fields {
+        None => *fields = Some(more.clone()),
+        Some(f) => {
+            for (k, v) in more.iter() {
+                f.insert(k.name.clone(), v.clone());
+            }
+        }
+    }
+}
+
+/// The fields `table` (a kind table's settings) sets: the fields of `component`, by its full or
+/// short name. Any other key is an error naming the component.
+fn fields_of(component: &str, table: &Table, file: &str) -> Result<Table, CapError> {
+    let short = component.rsplit("::").next().unwrap_or(component);
+    let mut fields = None;
+    for (k, v) in table.iter() {
+        if k.name != component && k.name != short {
+            let m = format!(
+                "an import's settings are the fields of `{component}`; `{}` is none",
+                k.name
+            );
+            return Err(invalid(file, k.at, m));
+        }
+        let Some(t) = v.as_table() else {
+            let m = format!(
+                "`{}` is a component: write it as a table, `{short} = {{ … }}`",
+                k.name
+            );
+            return Err(invalid(file, v.at, m));
+        };
+        merge(&mut fields, t);
+    }
+    Ok(fields.unwrap_or_default())
+}
+
+/// A scratch entity holding the importer's settings component with `fields` written over its
+/// default, and the component's bytes.
 fn read_settings(
     registry: &mut Registry,
     component: &str,
-    lines: &[Line],
+    fields: &Table,
     file: &str,
 ) -> Result<(Entity, Vec<u8>), CapError> {
-    let short = component.rsplit("::").next().unwrap_or(component);
-    for l in lines {
-        let name = component_of(&l.key);
-        if !matches!(l.op, Op::Set(_)) || (name != component && name != short) {
-            let m = format!(
-                "an import's settings lines set fields of `{component}`; `{}` is none",
-                l.key
-            );
-            return Err(invalid(file, l.span.line, l.span.col, m));
-        }
-    }
     let Some(id) = registry.component_id_by_name(component) else {
         return Err(CapError::NotFound(format!(
             "the settings component `{component}` is not registered"
         )));
     };
-    let mut model = luna_data::Table::new();
-    let settings = crate::luna_text::components_of(registry, lines);
-    model.insert(
-        "scene",
-        luna_data::Item::new(luna_data::Value::Table(settings)),
-    );
-    let model = luna_data::Item::new(luna_data::Value::Table(model));
+    let mut root = Table::new();
+    root.insert(component, Item::new(Model::Table(fields.clone())));
+    let mut model = Table::new();
+    model.insert("scene", Item::new(Model::Table(root)));
+    let model = Item::new(Model::Table(model));
     let codecs = crate::api::codecs(registry);
-    let scene =
-        crate::text::read_scene(registry, &model, &codecs, &|_| None).map_err(|errors| {
-            let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
-            CapError::InvalidArgs(lines.join("\n"))
-        })?;
+    let scene = crate::text::read_scene(registry, &model, &codecs, &|_| None)
+        .map_err(|errors| errors_in(file, &errors))?;
     let loaded = spawn_tree(registry, &scene).map_err(|e| CapError::Failed(e.to_string()))?;
     let e = loaded[0];
     let desc = registry.component_desc(id).unwrap().clone();
@@ -142,56 +216,65 @@ fn read_settings(
 /// A scratch entity holding resolved settings, and the settings component's bytes.
 type Settings = Option<(Entity, Vec<u8>)>;
 
-/// The lines of the preset with id `id` (found by `hint` when the index lacks it) for
-/// `importer`, read alone first so its errors name its file, and its path. `file` names the
-/// file whose `preset=` names it.
-fn preset_lines(
+/// The settings of the preset with id `id` (found by `hint` when the index lacks it) for
+/// `importer`, its `when` tables resolved, read alone first so its errors name its file; and its
+/// path. `file` names the file whose `preset` names it.
+fn preset_settings(
     registry: &mut Registry,
     db: &Shared,
     importer: &Importer,
     (id, hint): (u64, String),
     file: &str,
-) -> Result<(Vec<Line>, String), CapError> {
+) -> Result<(Table, String), CapError> {
     let path = lock(db).path_of(id).map_or(hint, str::to_string);
     let root = lock(db).root.clone();
-    let bytes = read(&root, &path)?;
-    let doc = luna_format::parse(&String::from_utf8_lossy(&bytes))
-        .map_err(|e| invalid(&path, e.line, e.col, e.message))?
-        .resolve(&luna_app::tags(registry));
-    let Some(head) = doc.sections.first().filter(|h| h.kind == "preset") else {
+    if index::kind_of_name(&path) != Some("preset") {
         return Err(CapError::InvalidArgs(format!(
-            "{file}: `preset=` names `{path}`, which is no preset"
+            "{file}: `preset` names `{path}`, which is no preset (`<name>.preset.toml`)"
         )));
-    };
-    let of = head.attrs.iter().find(|a| a.0 == "importer").map(|a| &a.1);
-    if of != Some(&Value::Word(importer.name().into())) {
+    }
+    let bytes = read(&root, &path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (mut t, _) = kind_file(&path, &text, "preset", &luna_app::tags(registry))?;
+    t.remove("id");
+    if t.remove("importer").as_ref().and_then(Item::as_str) != Some(importer.name()) {
         return Err(CapError::InvalidArgs(format!(
             "{file}: `{path}` is no preset of the importer `{}`",
             importer.name()
         )));
     }
-    check_alone(registry, importer, &head.lines, &path)?;
-    Ok((head.lines.clone(), path))
+    check_alone(registry, importer, &t, &path)?;
+    Ok((t, path))
 }
 
-/// Reads `lines` of `file` as the importer's settings alone, so their errors name `file`.
+/// Reads `settings`, a kind table's settings in `file`, as the importer's alone, so their
+/// errors name `file`.
 fn check_alone(
     registry: &mut Registry,
     importer: &Importer,
-    lines: &[Line],
+    settings: &Table,
     file: &str,
 ) -> Result<(), CapError> {
-    if let Some(component) = &importer.settings {
-        let (e, _) = read_settings(registry, component, lines, file)?;
-        registry.despawn(e);
-    }
+    let Some(component) = &importer.settings else {
+        return match settings.iter().next() {
+            Some((k, _)) => {
+                let m = format!("the importer `{}` takes no settings", importer.name());
+                Err(invalid(file, k.at, m))
+            }
+            None => Ok(()),
+        };
+    };
+    let fields = fields_of(component, settings, file)?;
+    let (e, _) = read_settings(registry, component, &fields, file)?;
+    registry.despawn(e);
     Ok(())
 }
 
 /// The resolved settings of an import: the settings component's default, then the project's
-/// `[importer]` section for the importer (its preset's lines, then its own), then the
-/// description's preset's lines, then the description's (`[when]` sections applied to each), on
-/// a scratch entity, with their bytes; none for an importer without settings. Also the
+/// `[importer]` section for the importer (its preset's settings, then its own), then the
+/// description's preset's, then the description's, each with the `when` tables of the active
+/// tags resolved in its own file and each merging the component's fields over the ones before;
+/// on a scratch entity, with their bytes; none for an importer without settings. Also the
 /// description's preset's path.
 fn settings(
     registry: &mut Registry,
@@ -200,55 +283,77 @@ fn settings(
     desc: Option<&Description>,
     file: &str,
 ) -> Result<(Settings, Option<String>), CapError> {
-    let (sections, from) = importer_defaults(registry, db, importer.name());
-    let mut lines = Vec::new();
-    for s in sections {
-        for (key, v) in &s.attrs {
-            let (line, col) = (s.span.line, s.span.col);
-            if key != "preset" {
-                let m = format!("`{key}=` is not an attribute of an `[importer]` section");
-                return Err(invalid(from, line, col, m));
-            }
-            let r = crate::luna_text::asset_ref(v, "preset")
-                .map_err(|m| invalid(from, line, col, m))?;
-            lines.extend(preset_lines(registry, db, importer, (r.id, r.path), from)?.0);
+    let mut layers = Vec::new();
+    let (defaults, from) = importer_defaults(registry, db, importer.name())?;
+    for (preset, own) in defaults {
+        if let Some(p) = preset {
+            layers.push(preset_settings(registry, db, importer, p, from)?.0);
         }
-        check_alone(registry, importer, &s.lines, from)?;
-        lines.extend(s.lines);
+        check_alone(registry, importer, &own, from)?;
+        layers.push(own);
     }
     let mut preset = None;
     if let Some(p) = desc.and_then(|d| d.preset.clone()) {
-        let (found, path) = preset_lines(registry, db, importer, p, file)?;
-        lines.extend(found);
+        let (found, path) = preset_settings(registry, db, importer, p, file)?;
+        layers.push(found);
         preset = Some(path);
     }
     if let Some(d) = desc {
-        lines.extend(d.doc.sections[0].lines.iter().cloned());
+        check_alone(registry, importer, &d.settings, file)?;
+        layers.push(d.settings.clone());
     }
     let Some(component) = &importer.settings else {
-        if let Some(l) = lines.first() {
-            let m = format!("the importer `{}` takes no settings", importer.name());
-            return Err(invalid(file, l.span.line, l.span.col, m));
-        }
         return Ok((None, preset));
     };
-    Ok((
-        Some(read_settings(registry, component, &lines, file)?),
-        preset,
-    ))
+    let mut fields = None;
+    for layer in &layers {
+        merge(&mut fields, &fields_of(component, layer, file)?);
+    }
+    let read = read_settings(registry, component, &fields.unwrap_or_default(), file)?;
+    Ok((Some(read), preset))
 }
 
-/// The `[importer <name>]` sections that give an importer's defaults, `[when]` sections applied
-/// for the App's tags, and the file they are in: the package being cooked, else the project.
-fn importer_defaults(registry: &Registry, db: &Shared, name: &str) -> (Vec<Section>, &'static str) {
-    let Some(text) = lock(db).package.clone() else {
-        let found = crate::assets::project_sections(registry, "importer", name);
-        return (found, "project.luna");
+/// The settings of the `[importer <name>]` sections that give an importer's defaults, each
+/// with the preset its `preset=` names, `[when]` sections applied for the App's tags; and the
+/// file they are in: the package being cooked, else the project.
+#[allow(clippy::type_complexity)]
+fn importer_defaults(
+    registry: &Registry,
+    db: &Shared,
+    name: &str,
+) -> Result<(Vec<(Option<(u64, String)>, Table)>, &'static str), CapError> {
+    let package = lock(db).package.clone();
+    let (sections, from) = match package {
+        None => (
+            crate::assets::project_sections(registry, "importer", name),
+            "project.luna",
+        ),
+        Some(text) => {
+            let doc = luna_format::parse(&text).unwrap_or_default();
+            let doc = doc.resolve(&luna_app::tags(registry));
+            let named =
+                |s: &luna_format::Section| s.kind == "importer" && s.name.as_deref() == Some(name);
+            (doc.sections.into_iter().filter(named).collect(), "package")
+        }
     };
-    let doc = luna_format::parse(&text).unwrap_or_default();
-    let doc = doc.resolve(&luna_app::tags(registry));
-    let named = |s: &Section| s.kind == "importer" && s.name.as_deref() == Some(name);
-    (doc.sections.into_iter().filter(named).collect(), "package")
+    let mut out = Vec::new();
+    for s in sections {
+        let at = Pos {
+            line: s.span.line,
+            col: s.span.col,
+        };
+        let mut preset = None;
+        for (key, v) in &s.attrs {
+            if key != "preset" {
+                let m = format!("`{key}=` is not an attribute of an `[importer]` section");
+                return Err(invalid(from, at, m));
+            }
+            let r = crate::luna_text::asset_ref(v, "preset").map_err(|m| invalid(from, at, m))?;
+            preset = Some((r.id, r.path));
+        }
+        out.push((preset, crate::luna_text::components_of(registry, &s.lines)));
+    }
+    Ok((out, from))
 }
 
 /// What one import holds while it runs: the source entity with its dependencies, the settings
@@ -355,28 +460,25 @@ fn dependencies(
     Ok(())
 }
 
-/// Applies the part sections of a description to an importer's output, as a variant whose
-/// root is `root`, and returns the binary scene of the result. The assets `use=` names are
+/// Applies the entries of a description to an importer's output, as a variant whose root is
+/// `root`, and returns the binary scene of the result. The assets `from` and `use` name are
 /// loaded first.
 fn apply_parts(
     registry: &mut Registry,
     id: u64,
     output: &[u8],
-    sections: &[Section],
+    entries: &[Item],
     file: &str,
 ) -> Result<Vec<u8>, CapError> {
-    let entries = crate::luna_text::entries_of(registry, sections);
-    database::load_named(registry, &entries);
+    database::load_named(registry, entries);
     let loaded = spawn_tree(registry, output).map_err(|e| CapError::Failed(e.to_string()))?;
     let tmp = root_of(registry, &loaded).map_err(|e| CapError::Failed(e.to_string()))?;
     let resolved = resolve_refs(registry, &loaded, &mut |w, i, h| load_asset(w, i, h));
     let result = match resolved {
         Ok(()) => {
             let codecs = crate::api::codecs(registry);
-            crate::text::read_parts(registry, &entries, id, tmp, &codecs).map_err(|errors| {
-                let lines: Vec<String> = errors.iter().map(|e| format!("{file}:{e}")).collect();
-                CapError::InvalidArgs(lines.join("\n"))
-            })
+            crate::text::read_parts(registry, entries, id, tmp, &codecs)
+                .map_err(|errors| errors_in(file, &errors))
         }
         Err(e) => Err(CapError::Failed(e.to_string())),
     };
@@ -384,18 +486,14 @@ fn apply_parts(
     result
 }
 
-/// The parts the sections replace with `use=`: part path below the root and the asset.
-pub(crate) fn used(sections: &[Section]) -> Vec<(String, AssetRef)> {
-    let used = sections.iter().filter_map(|s| {
-        let part = s
-            .name
-            .as_deref()?
-            .strip_prefix(crate::luna_text::PART_SECTION_ROOT)?;
-        let (_, v) = s.attrs.iter().find(|a| a.0 == "use")?;
-        Some((
-            part.to_string(),
-            crate::luna_text::asset_ref(v, "use").ok()?,
-        ))
+/// The parts the entries replace with `use`: part path below the root and the asset.
+pub(crate) fn used(registry: &Registry, entries: &[Item]) -> Vec<(String, AssetRef)> {
+    let ids = |p: &str| database::id_by_path(registry, p);
+    let used = entries.iter().filter_map(|e| {
+        let t = e.as_table()?;
+        let part = t.get("name")?.as_str()?.strip_prefix("root/")?;
+        let to = crate::text::asset_ref(t.get("use")?, "use", &ids).ok()?;
+        Some((part.to_string(), to))
     });
     used.collect()
 }
@@ -422,7 +520,7 @@ enum Wanted {
 struct Planned {
     id: u64,
     file: String,
-    sections: Vec<Section>,
+    entries: Vec<Item>,
     existing: Option<Entity>,
     asset: Asset,
     output: Result<Vec<u8>, CapError>,
@@ -459,13 +557,14 @@ fn cache_key(
 }
 
 /// The key of the asset an import makes, most significant word first: its cache key hashed
-/// again with the part sections as written, so the asset is up to date when its parts are too.
-fn asset_key(key: u128, sections: &[Section]) -> [u32; 4] {
+/// again with the model's hash of the entries, so the asset is up to date when its parts are
+/// too, and a comment or a layout change in the description changes nothing.
+fn asset_key(key: u128, entries: &[Item]) -> [u32; 4] {
     let mut whole = key.to_le_bytes().to_vec();
-    let parts = Document {
-        sections: sections.to_vec(),
-    };
-    whole.extend_from_slice(luna_format::write(&parts).as_bytes());
+    if !entries.is_empty() {
+        let entries = Item::new(Model::Array(entries.to_vec()));
+        whole.extend_from_slice(&entries.hash().to_le_bytes());
+    }
     let whole = fnv1a_128(&whole);
     [96, 64, 32, 0].map(|s| (whole >> s) as u32)
 }
@@ -480,7 +579,7 @@ fn is_current(held: Option<&Asset>, planned: &Asset, force: bool, wanted: Wanted
 /// Imports source `path` (relative to the project root) through its description: `bytes`, else
 /// the file, are imported by the importer the description names, with its resolved settings and
 /// the dependencies its scan names, unless the asset or the import cache already holds that
-/// import (or `force`); then the description's part sections apply, and the result goes into
+/// import (or `force`); then the description's entries apply, and the result goes into
 /// the asset's entities in place. A source without a description gets one natively (with `id`,
 /// else a new id, and the extension's importer). Returns the asset and whether no importer ran.
 pub(crate) fn import(
@@ -495,7 +594,7 @@ pub(crate) fn import(
     let Planned {
         id,
         file,
-        sections,
+        entries,
         existing,
         asset,
         output,
@@ -507,11 +606,12 @@ pub(crate) fn import(
     }
     let target = existing.unwrap_or_else(|| registry.spawn((AssetId { id },)));
     lock(db).record_loaded(id, target);
-    lock(db).used.insert(id, used(&sections));
+    let replaced = used(registry, &entries);
+    lock(db).used.insert(id, replaced);
     let loaded = output
-        .and_then(|output| match sections.is_empty() {
+        .and_then(|output| match entries.is_empty() {
             true => Ok(output),
-            false => apply_parts(registry, id, &output, &sections, &file),
+            false => apply_parts(registry, id, &output, &entries, &file),
         })
         .and_then(|scene| {
             load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
@@ -529,7 +629,7 @@ pub(crate) fn import(
 
 /// Writes the payload of stub `target`, the import `id` of source `path`, back into its
 /// entities. While the files it loaded from all have the size and time they had then, that is
-/// the import cache's entry under the key it loaded under with its part sections applied, and
+/// the import cache's entry under the key it loaded under with its entries applied, and
 /// no source is read or hashed; otherwise it is imported again ([`import`]).
 pub(crate) fn reload(
     registry: &mut Registry,
@@ -548,12 +648,12 @@ pub(crate) fn reload(
         )
     };
     let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
-    let Some((output, sections)) = cached else {
+    let Some((output, entries)) = cached else {
         return import(registry, db, path, None, None, false).map(drop);
     };
-    let scene = match sections.is_empty() {
+    let scene = match entries.is_empty() {
         true => output,
-        false => apply_parts(registry, id, &output, &sections, &format!("{path}.luna"))?,
+        false => apply_parts(registry, id, &output, &entries, &description_path(path))?,
     };
     let (_, brought) = load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
         .map_err(|e| CapError::Failed(format!("{path}: {e}")))?;
@@ -565,7 +665,7 @@ pub(crate) fn reload(
 }
 
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
-/// import cache's entry when it holds the key), its part sections applied, without touching
+/// import cache's entry when it holds the key), its entries applied, without touching
 /// its asset entity; and whether an importer ran.
 pub(crate) fn cook(
     registry: &mut Registry,
@@ -576,15 +676,16 @@ pub(crate) fn cook(
     let Planned {
         id,
         file,
-        sections,
+        entries,
         output,
         from_cache,
         ..
     } = planned;
-    lock(db).used.insert(id, used(&sections));
-    let scene = output.and_then(|output| match sections.is_empty() {
+    let replaced = used(registry, &entries);
+    lock(db).used.insert(id, replaced);
+    let scene = output.and_then(|output| match entries.is_empty() {
         true => Ok(output),
-        false => apply_parts(registry, id, &output, &sections, &file),
+        false => apply_parts(registry, id, &output, &entries, &file),
     })?;
     Ok((scene, !from_cache))
 }
@@ -601,17 +702,23 @@ fn plan(
     wanted: Wanted,
 ) -> Result<Planned, CapError> {
     let _importing = database::enter_import(db, path)?;
-    let file = format!("{path}.luna");
+    let file = description_path(path);
     let (root, has_files) = {
         let d = lock(db);
         (d.root.clone(), d.has_files())
     };
     let desc = match read(&root, &file) {
-        Ok(b) => Some(description(
-            &file,
-            &String::from_utf8_lossy(&b),
-            &luna_app::tags(registry),
-        )?),
+        Ok(b) => {
+            let registry: &Registry = registry;
+            let ids = |p: &str| database::id_by_path(registry, p);
+            let tags = luna_app::tags(registry);
+            Some(description(
+                &file,
+                &String::from_utf8_lossy(&b),
+                &tags,
+                &ids,
+            )?)
+        }
         Err(_) => None,
     };
     let importer = {
@@ -659,13 +766,15 @@ fn plan(
         let mut d = lock(db);
         let id = described
             .or(id)
-            .unwrap_or_else(|| luna_format::AssetId::new_random(|b| d.path_of(b).is_some()).bits());
+            .unwrap_or_else(|| luna_data::AssetId::new_random(|b| d.path_of(b).is_some()).bits());
         if desc.is_none() && has_files && wanted == Wanted::Asset {
-            let text = format!(
-                "[import id={} importer={}]\n",
-                AssetId { id },
-                importer.name()
-            );
+            let string = |s: String| Item::new(Model::String(s));
+            let mut kind = Table::new();
+            kind.insert("id", string(AssetId { id }.to_string()));
+            kind.insert("importer", string(importer.name().to_string()));
+            let mut new = Table::new();
+            new.insert("import", Item::new(Model::Table(kind)));
+            let text = index::write_toml(None, &new).map_err(CapError::Failed)?;
             database::write(&root, &file, text.as_bytes())?;
         }
         if has_files && d.index.id(path) != Some(id) {
@@ -692,7 +801,7 @@ fn plan(
     let mut dep = Vec::new();
     let mut files = vec![path.to_string(), file.clone()];
     files.extend(preset);
-    let sections = desc.map_or(Vec::new(), |d| d.doc.sections[1..].to_vec());
+    let entries = desc.map_or(Vec::new(), |d| d.entries);
     let result =
         dependencies(registry, db, &api, path, &mut scratch, &mut dep, &mut files).map(|()| {
             let row = settings.as_ref().map(|s| s.1.as_slice());
@@ -703,7 +812,7 @@ fn plan(
                 let watched = Watched {
                     path: path.to_string(),
                     files: files.collect(),
-                    cached: Some((key, sections.clone())),
+                    cached: Some((key, entries.clone())),
                 };
                 lock(db).watched.insert(id, watched);
             }
@@ -711,7 +820,7 @@ fn plan(
                 kind: registry.intern("import").0,
                 importer: registry.intern(&importer.table).0,
                 version: importer.version,
-                key: asset_key(key, &sections),
+                key: asset_key(key, &entries),
                 state: Asset::READY,
             };
             let existing = find(registry, id).or_else(|| held(registry, id));
@@ -752,7 +861,7 @@ fn plan(
             Planned {
                 id,
                 file: file.clone(),
-                sections: sections.clone(),
+                entries: entries.clone(),
                 existing,
                 asset,
                 output,
@@ -866,16 +975,16 @@ mod tests {
     }
 
     #[test]
-    fn the_asset_key_changes_with_the_part_sections_and_with_the_cache_key() {
-        let part = |name: &str| Section {
-            kind: "entity".into(),
-            name: Some(name.into()),
-            ..Section::default()
+    fn the_asset_key_changes_with_the_entries_and_with_the_cache_key() {
+        let part = |name: &str| {
+            let mut t = Table::new();
+            t.insert("name", Item::new(Model::String(name.into())));
+            Item::new(Model::Table(t))
         };
         let key = asset_key(1, &[part("root/lid")]);
         assert_eq!(key, asset_key(1, &[part("root/lid")]), "nothing changed");
-        assert_ne!(key, asset_key(1, &[part("root/base")]), "a part section");
-        assert_ne!(key, asset_key(1, &[]), "no part sections");
+        assert_ne!(key, asset_key(1, &[part("root/base")]), "an entry");
+        assert_ne!(key, asset_key(1, &[]), "no entries");
         assert_ne!(key, asset_key(2, &[part("root/lid")]), "the import");
 
         let whole = fnv1a_128(&7u128.to_le_bytes());

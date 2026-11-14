@@ -83,13 +83,13 @@ fn pack() -> &'static Path {
             ("packages/linux.luna", PACKAGE.into()),
             ("texture.png", png(2048)),
             (
-                "texture.png.luna",
-                "[import id=w84e430t70 importer=luna.render_import.image]\n".into(),
+                "texture.png.import.toml",
+                "[import]\nid = \"w84e430t70\"\nimporter = \"luna.render_import.image\"\n".into(),
             ),
             ("sphere.lvgm", sphere.to_vec()),
             (
-                "sphere.lvgm.luna",
-                include_str!("../assets/sphere.lvgm.luna").into(),
+                "sphere.lvgm.import.toml",
+                include_str!("../assets/sphere.lvgm.import.toml").into(),
             ),
             (
                 "mat_a.material.toml",

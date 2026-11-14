@@ -205,6 +205,29 @@ pub fn read_scene(
     r.finish(root)
 }
 
+/// TOML text `text` of an import description with an entry appended that replaces part
+/// `part` of the import by the asset `to` refers to (`@path#id`), as an edit: the rest of the
+/// file stays byte for byte.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn part_use_section(text: &str, part: &str, to: &str) -> Result<String, String> {
+    let mut entry = Table::new();
+    entry.insert("name", string(format!("root/{part}")));
+    entry.insert("use", string(to));
+    let mut edit = luna_data::Edit::open(text, luna_data::toml::Width::F32).map_err(|e| {
+        e.iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    edit.push_entry("entity", &entry)?;
+    Ok(edit.text())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn part_use_section(_: &str, _: &str, _: &str) -> Result<String, String> {
+    Err("no project files in the browser".into())
+}
+
 /// Applies the entries of an import description to the output an importer made for asset `id`,
 /// the tree of `output` in `registry`, as a variant of it whose root is `root`. Returns the
 /// binary scene of the result, which is the asset's tree: its root is no instance.
@@ -841,11 +864,11 @@ impl<'a> Reader<'a> {
                     }
                 }
                 "when" => {
-                    let m = "an entity file takes no `when`: a save from the Registry could not write it back";
+                    let m = "an entity takes no `when`: a save from the Registry could not write it back";
                     self.errors.push(diag(at, &ptr(), m));
                 }
                 "importer" | "preset" => {
-                    let m = format!("`{}` is a key of import descriptions", k.name);
+                    let m = format!("`{}` is a key of an import description's [import]", k.name);
                     self.errors.push(diag(at, &ptr(), m));
                 }
                 k if STRUCTURAL_KEYS.contains(&k) => {}
@@ -1025,7 +1048,7 @@ fn at_key(key: Pos, value: Pos) -> Pos {
 }
 
 /// What a name may be, for messages.
-const NAME_RULE: &str =
+pub(crate) const NAME_RULE: &str =
     "a name is any text without `/`, `:` or `#` that does not start with `&` or `@`";
 
 /// The asset reference `v` holds for key `key`: `@path#id`, `@path#id:part`, or a path-only

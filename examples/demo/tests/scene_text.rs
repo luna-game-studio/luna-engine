@@ -77,9 +77,9 @@ fn the_demo_scene_and_its_descriptions_are_the_examples() {
     let examples = "../../docs/design/assets-examples";
     for file in [
         "demo.scene.toml",
-        "sphere.lvgm.luna",
-        "cube.lvgm.luna",
-        "checker.png.luna",
+        "sphere.lvgm.import.toml",
+        "cube.lvgm.import.toml",
+        "checker.png.import.toml",
     ] {
         let read = |dir: &str| std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
         assert_eq!(read("assets"), read(examples), "{file}");

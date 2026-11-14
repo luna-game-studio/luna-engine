@@ -1,7 +1,8 @@
 //! The project index: every file below the project root with its size, modification time and
 //! content hash, and for luna's files their kind and id. A `.toml` file is luna's by its name
 //! (`luna.toml`, `module.toml`, `<name>.<kind>.toml`), which gives its kind; its id is its kind
-//! table's. A `.luna` file's kind and id are its header's. A scan builds the index, written to
+//! table's, and an import description's (`<source>.import.toml`) is its source's. A `.luna`
+//! file's kind and id are its header's. A scan builds the index, written to
 //! `.luna-cache/index.json`, and repairs what moves outside the tools broke.
 
 use std::collections::{BTreeMap, HashMap};
@@ -10,6 +11,8 @@ use std::path::Path;
 use luna_data::{Diagnostic, Item, Pos, Reference, Table, Value as Model};
 use luna_format::{Document, Span, Value};
 use serde_json::json;
+
+use crate::import::{DESCRIPTION, description_path};
 
 /// Where the index is written, below the project root.
 pub(crate) const INDEX_FILE: &str = ".luna-cache/index.json";
@@ -208,9 +211,9 @@ pub(crate) fn edit_toml_refs(
 }
 
 /// The path references name the asset of file `path` by: a description's source, else itself.
-fn asset_path<'a>(path: &'a str, e: &Entry) -> &'a str {
+pub(crate) fn asset_path<'a>(path: &'a str, e: &Entry) -> &'a str {
     match e.kind.as_str() {
-        "import" => path.strip_suffix(".luna").unwrap_or(path),
+        "import" => path.strip_suffix(DESCRIPTION).unwrap_or(path),
         _ => path,
     }
 }
@@ -234,7 +237,7 @@ impl Index {
         let own = self.files.get(path).filter(|e| e.kind != "import");
         let own = own.map(|e| e.id).filter(|&id| id != 0);
         own.or_else(|| {
-            let d = self.files.get(&format!("{path}.luna"))?;
+            let d = self.files.get(&description_path(path))?;
             (d.kind == "import" && d.id != 0).then_some(d.id)
         })
     }
@@ -469,12 +472,12 @@ fn repair(root: &Path, old: &Index, index: &mut Index) -> Vec<String> {
         };
         let files = &index.files;
         let found = files.iter().find(|(p, e)| {
-            is_source(p) && e.hash == hash && !files.contains_key(&format!("{p}.luna"))
+            is_source(p) && e.hash == hash && !files.contains_key(&description_path(p))
         });
         let Some(source) = found.map(|f| f.0.clone()) else {
             continue;
         };
-        let to = format!("{source}.luna");
+        let to = description_path(&source);
         if std::fs::rename(root.join(&d), root.join(&to)).is_ok() {
             let e = index.files.remove(&d).unwrap();
             index.files.insert(to.clone(), e);
@@ -642,9 +645,9 @@ mod tests {
             size: 3,
             mtime: 1_700_000_000_000_000_000,
         };
-        index.set("my dir/a.png.luna", e.clone());
+        index.set("my dir/a.png.import.toml", e.clone());
         let back = super::Index::parse(&index.text());
-        assert_eq!(back.get("my dir/a.png.luna"), Some(&e));
+        assert_eq!(back.get("my dir/a.png.import.toml"), Some(&e));
         assert_eq!(back.path(42), Some("my dir/a.png"));
         assert_eq!(back.id("my dir/a.png"), Some(42));
     }
