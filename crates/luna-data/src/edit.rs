@@ -94,10 +94,11 @@ impl Edit {
             return false;
         };
         if let (Some(a), Ok(i)) = (parent.as_array_of_tables_mut(), last.parse::<usize>()) {
-            return i < a.len() && {
+            let there = i < a.len();
+            if there {
                 a.remove(i);
-                true
-            };
+            }
+            return there;
         }
         if let Some(t) = parent.as_inline_table_mut() {
             let close = closing(t);
