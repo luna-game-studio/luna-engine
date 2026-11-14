@@ -6675,18 +6675,22 @@ fn global_space<'a>(d: &Decl<'a>) -> &'a str {
 
 /// The global arrays: one per distinct (address space, type) that portable shaders bind, except
 /// the view, in order of first use. naga allows one variable per binding in an entry point, so
-/// resources of one type share an array and differ by slot.
-fn global_arrays() -> Vec<(&'static str, &'static str)> {
-    let mut arrays = vec![];
-    for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
-        for d in part.lines().filter_map(parse_decl) {
-            let space = global_space(&d);
-            if space != "uniform" && !arrays.contains(&(space, d.ty)) {
-                arrays.push((space, d.ty));
+/// resources of one type share an array and differ by slot. Read from every shader part once,
+/// because passes ask for it while they record.
+fn global_arrays() -> &'static [(&'static str, &'static str)] {
+    static ARRAYS: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
+        let mut arrays = vec![];
+        for part in ALL_PARTS.iter().flat_map(|parts| parts.iter()) {
+            for d in part.lines().filter_map(parse_decl) {
+                let space = global_space(&d);
+                if space != "uniform" && !arrays.contains(&(space, d.ty)) {
+                    arrays.push((space, d.ty));
+                }
             }
         }
-    }
-    arrays
+        arrays
+    });
+    &ARRAYS
 }
 
 /// The binding of the material texture array; the sampler array follows it.
@@ -6707,8 +6711,8 @@ pub(crate) fn bindless_layout() -> Vec<BindGroupLayoutEntry> {
         dynamic_offset: false,
     };
     let mut entries: Vec<_> = global_arrays()
-        .into_iter()
-        .map(|(space, ty)| match (space, ty) {
+        .iter()
+        .map(|&(space, ty)| match (space, ty) {
             ("storage, read", _) => (storage_buffer(true), all, BUFFER_SLOTS),
             ("storage, read_write", _) => {
                 (storage_buffer(false), ShaderStages::COMPUTE, BUFFER_SLOTS)
