@@ -986,11 +986,16 @@ impl Index {
         // A term is as rare as the entries it is in, in any of their languages, so the English
         // and code a translation repeats changes no English score.
         let mut df: HashMap<String, usize> = HashMap::new();
+        for term in entries.iter().flat_map(|e| e.tf.keys()) {
+            *df.entry(term.clone()).or_insert(0) += 1;
+        }
         let mut counted = std::collections::HashSet::new();
-        let terms = (entries.iter().enumerate()).chain(translated.iter().map(|(i, t)| (*i, t)));
-        for (i, e) in terms {
-            for term in e.tf.keys().filter(|t| counted.insert((i, t.as_str()))) {
-                *df.entry(term.clone()).or_insert(0) += 1;
+        for (i, t) in &translated {
+            let new = |term: &&String| !entries[*i].tf.contains_key(*term);
+            for term in t.tf.keys().filter(new) {
+                if counted.insert((*i, term.as_str())) {
+                    *df.entry(term.clone()).or_insert(0) += 1;
+                }
             }
         }
         let mut lengths: HashMap<String, (f64, usize)> = HashMap::new();
