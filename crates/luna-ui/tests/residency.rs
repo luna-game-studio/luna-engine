@@ -254,3 +254,38 @@ fn an_image_whose_texture_is_unloaded_draws_the_transparent_placeholder() {
         assert_eq!(held_by(&mut ui), shown, "{what}: drawn from its texels");
     }
 }
+
+#[test]
+fn an_unloaded_font_leaves_the_font_db_and_its_labels_draw_the_built_in_face_until_it_returns() {
+    let (mut ui, root) = app("font-unload", Backend::Null);
+    let width = |ui: &UiTestApp, e| ui.get::<UiRichTextState>(e).content[0];
+    let label = rich(&mut ui, "Hamburgefonstiv");
+    let plain = width(&ui, label);
+    let font = import(&mut ui, &root, "f.woff2", INTER);
+    let label = rich(&mut ui, "[font=f.woff2]Hamburgefonstiv[/font]");
+    let inter = width(&ui, label);
+    assert_ne!(inter, plain);
+    let loaded = font_data_bytes(ui.registry()).unwrap();
+    ui.registry().despawn(label);
+
+    after(&mut ui, 11_000);
+    after(&mut ui, 11_000);
+    assert_eq!(state(&ui, font), Asset::UNLOADED);
+    // The FontDb holds the decompressed file.
+    let mut db = luna_text::FontDb::new();
+    db.load(INTER.to_vec()).unwrap();
+    let unloaded = font_data_bytes(ui.registry()).unwrap();
+    assert_eq!(loaded - unloaded, db.data_bytes(), "Inter left the FontDb");
+
+    let label = rich(&mut ui, "[font=f.woff2]Hamburgefonstiv[/font]");
+    assert_eq!(
+        width(&ui, label),
+        plain,
+        "the built-in face while it is a stub"
+    );
+    after(&mut ui, 1_000);
+    assert_eq!(state(&ui, font), Asset::READY, "the label holds it");
+    ui.step();
+    assert_eq!(width(&ui, label), inter, "its own face again");
+    assert_eq!(font_data_bytes(ui.registry()).unwrap(), loaded);
+}
