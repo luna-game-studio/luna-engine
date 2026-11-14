@@ -346,6 +346,27 @@ impl FontDb {
         FontId(self.faces.len() as u32 - 1)
     }
 
+    /// Drops face `id`'s font data: it keeps its id (no other face gets it), names, settings
+    /// and fallbacks, and has no glyphs and no metrics. Text shaped with it is shaped again.
+    pub fn unload(&mut self, id: FontId) {
+        let face = &mut self.faces[id.0 as usize];
+        let blob = Blob::new(Arc::new(Vec::<u8>::new()));
+        face.source = Source::Sfnt { blob, index: 0 };
+        face.charmap = OnceLock::new();
+        face.revision += 1;
+    }
+
+    /// Bytes of the font files the faces hold, each file once: a WOFF or WOFF2 file
+    /// decompressed. Bitmap fonts' tables are not counted.
+    pub fn data_bytes(&self) -> usize {
+        let mut seen = std::collections::BTreeSet::new();
+        let files = self.faces.iter().filter_map(|f| match &f.source {
+            Source::Sfnt { blob, .. } if seen.insert(blob.id()) => Some(blob.len()),
+            _ => None,
+        });
+        files.sum()
+    }
+
     /// A new face sharing `base`'s data, starting with a copy of its settings and no fallbacks.
     pub fn derive(&mut self, base: FontId) -> FontId {
         let base = self.face(base);

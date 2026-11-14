@@ -181,6 +181,25 @@ fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
 }
 
 #[test]
+fn the_rich_text_keeps_its_imported_font_across_the_idle_time() {
+    let mut app = demo();
+    // Only the rich text's `[font=…]` path names the font.
+    let font = luna::luna_scene::find_path(&app.registry, luna_demo::FONT).unwrap();
+    let rich = widget(&mut app, "rich_text");
+    let shown = |app: &App| app.registry.get::<luna_ui::UiRichTextState>(rich).unwrap().content;
+    let before = shown(&app);
+    for _ in 0..2 {
+        luna::luna_resource::advance_clock(&app.registry, 11_000);
+        frame(&mut app);
+    }
+    frame(&mut app);
+    assert_eq!(app.registry.get::<Asset>(font).unwrap().state, Asset::READY);
+    let data = app.registry.blob_id(text::FONT_DATA_BLOB).unwrap();
+    assert!(app.registry.blob(font, data).is_some(), "the font's file stays");
+    assert_eq!(shown(&app), before, "laid out in the same font");
+}
+
+#[test]
 fn the_video_player_plays_the_imported_clip() {
     let mut app = demo();
     let video = widget(&mut app, "video");
