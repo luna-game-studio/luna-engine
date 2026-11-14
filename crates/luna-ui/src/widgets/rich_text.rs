@@ -55,6 +55,9 @@ pub const RICH_V_SCROLL_PART: &str = "v_scroll";
 pub const RICH_APPEND_BLOB: &str = "luna-ui::rich_append";
 /// Text `luna.ui.rich_text.v1` `selected_text` writes (UTF-8).
 pub const RICH_SELECTED_BLOB: &str = "luna-ui::rich_selected";
+/// The image and font assets a rich text label's last parse found by path, as entity bits
+/// (`u64` little endian): they stay loaded while the label shows them.
+pub const RICH_ASSETS_BLOB: &str = "luna-ui::rich_assets";
 
 component! {
     /// A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with
@@ -242,6 +245,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiTextEffect>();
     registry.register_blob(RICH_APPEND_BLOB);
     registry.register_blob(RICH_SELECTED_BLOB);
+    registry.register_blob(RICH_ASSETS_BLOB);
     registry.register_blob(RICH_FX_BLOB);
     registry.register_blob(RICH_FX_ENV_BLOB);
 }
@@ -582,7 +586,7 @@ fn wrap_width(registry: &Registry, e: Entity, r: &UiRichText, text_w: f32, inset
 }
 
 /// The node's document, parsed from its text unless it is up to date (Godot's `set_text`).
-/// Returns whether it was parsed, and the images its paths found.
+/// Returns whether it was parsed, and the assets its paths found.
 fn sync_node(
     registry: &Registry,
     e: Entity,
@@ -671,8 +675,8 @@ pub(crate) fn sync(registry: &mut Registry) {
             // shortcut: every rich text's blob is compared with its parsed text each frame;
             // follow the text blob's change log when texts get long.
             let (reparsed, found) = sync_node(registry, e, &r, &mut nodes, &effects);
-            for t in found {
-                assets::mirror(registry, t);
+            if reparsed {
+                assets::hold(registry, e, &found, false);
             }
             let node = nodes.get_mut(&e).unwrap();
             node.budget = BACKGROUND_BUDGET;
@@ -921,7 +925,7 @@ pub fn rich_text_edit<R>(
     edit(registry, e, |_, d| f(d))
 }
 
-/// [`rich_text_edit`] with path lookups; the images they find get their `UiTexture`.
+/// [`rich_text_edit`] with path lookups; the label holds the assets they find.
 fn edit<R>(
     registry: &mut Registry,
     e: Entity,
@@ -934,16 +938,15 @@ fn edit<R>(
         let mut assets = docs.assets.lock().unwrap();
         assets.refresh(registry);
         let mut nodes = docs.nodes.lock().unwrap();
-        let (_, mut found) = sync_node(registry, e, &r, &mut nodes, &effects);
+        let (reparsed, mut found) = sync_node(registry, e, &r, &mut nodes, &effects);
         let lookup = assets::Lookup::new(registry);
         let out = f(&lookup, &mut nodes.get_mut(&e).unwrap().doc);
         found.extend(lookup.found.take());
-        (out, found)
+        (out, (reparsed, found))
     };
     drop(docs);
-    for t in found {
-        assets::mirror(registry, t);
-    }
+    let (reparsed, found) = found;
+    assets::hold(registry, e, &found, !reparsed);
     // Measured and laid out again.
     registry.get_mut::<UiRichText>(e);
     Ok(out)

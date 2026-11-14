@@ -12,6 +12,7 @@ use luna_renderer::Texture;
 use luna_scene::{Asset, AssetId};
 use luna_text::rich::RichDoc;
 
+use super::RICH_ASSETS_BLOB;
 use crate::draw::{PIXELS_BLOB, UiTexture};
 use crate::text::UiFont;
 
@@ -110,7 +111,33 @@ impl<'a> Lookup<'a> {
 
     /// The font of `path`.
     pub(super) fn font(&self, path: &str) -> Option<u64> {
-        self.asset::<UiFont>(path, "font").map(|(e, _)| e.to_bits())
+        let (e, _) = self.asset::<UiFont>(path, "font")?;
+        self.found.borrow_mut().push(e);
+        Some(e.to_bits())
+    }
+}
+
+/// Records on label `e` the assets its paths `found` (added to those it held when `keep`), so
+/// they stay loaded while it shows them, and gives the images among them their `UiTexture`.
+pub(super) fn hold(registry: &mut Registry, e: Entity, found: &[Entity], keep: bool) {
+    for &t in found {
+        mirror(registry, t);
+    }
+    let id = registry.register_blob(RICH_ASSETS_BLOB);
+    let held = registry.blob(e, id).unwrap_or_default();
+    let mut all: Vec<u64> = (held.as_chunks::<8>().0.iter())
+        .map(|b| u64::from_le_bytes(*b))
+        .filter(|_| keep)
+        .chain(found.iter().map(|t| t.to_bits()))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    let bytes: Vec<u8> = all.iter().flat_map(|b| b.to_le_bytes()).collect();
+    if held != bytes {
+        match bytes.is_empty() {
+            true => registry.remove_blob(e, id),
+            false => registry.set_blob(e, id, bytes),
+        };
     }
 }
 

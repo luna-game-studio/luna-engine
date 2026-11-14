@@ -150,13 +150,13 @@ pub use widgets::panner::{
     ZOOM_HORIZONTAL, ZOOM_VERTICAL,
 };
 pub use widgets::rich_text::{
-    RICH_APPEND_BLOB, RICH_FX_BLOB, RICH_FX_ENV_BLOB, RICH_MENU_COPY, RICH_MENU_SELECT_ALL,
-    RICH_SELECTED_BLOB, RICH_V_SCROLL_PART, RichFxGlyph, RichTextDone, RichTextMenu, RichTextNode,
-    RichTextPop, RichTextScrollTo, UiRichDocs, UiRichText, UiRichTextState, UiTextEffect,
-    rich_text_api, rich_text_append, rich_text_deselect, rich_text_edit, rich_text_is_menu_visible,
-    rich_text_menu_option, rich_text_parsed_text, rich_text_read, rich_text_scroll_bar,
-    rich_text_scroll_to_line, rich_text_scroll_to_paragraph, rich_text_select_all,
-    rich_text_selected_text,
+    RICH_APPEND_BLOB, RICH_ASSETS_BLOB, RICH_FX_BLOB, RICH_FX_ENV_BLOB, RICH_MENU_COPY,
+    RICH_MENU_SELECT_ALL, RICH_SELECTED_BLOB, RICH_V_SCROLL_PART, RichFxGlyph, RichTextDone,
+    RichTextMenu, RichTextNode, RichTextPop, RichTextScrollTo, UiRichDocs, UiRichText,
+    UiRichTextState, UiTextEffect, rich_text_api, rich_text_append, rich_text_deselect,
+    rich_text_edit, rich_text_is_menu_visible, rich_text_menu_option, rich_text_parsed_text,
+    rich_text_read, rich_text_scroll_bar, rich_text_scroll_to_line, rich_text_scroll_to_paragraph,
+    rich_text_select_all, rich_text_selected_text,
 };
 pub use widgets::scroll::{
     FOCUS_PART, H_SCROLL_PART, HINT_BOTTOM_RIGHT_PART, HINT_TOP_LEFT_PART, SCROLL_HINT_MODE_ALL,
@@ -344,6 +344,21 @@ impl Module for UiModule {
         init(ctx.registry());
         self.caches.push(input::own_hits(ctx.registry()));
         let w = ctx.registry();
+        // The assets these blobs name stay loaded while their holders live.
+        // A script fallback serves any text of its scripts, and nothing names it.
+        let declared = luna_scene::holding_blob(w, text::SCRIPTS_BLOB);
+        let lists = [
+            (text::FALLBACKS_BLOB, 8, 0),
+            (text::FONT_PAGES_BLOB, 8, 0),
+            (FRAMES_BLOB, 8, 0),
+            (style::ITEMS_BLOB, 28, 12),
+            (style::OVERRIDES_BLOB, 28, 12),
+            (RICH_ASSETS_BLOB, 8, 0),
+        ];
+        for (name, stride, offset) in lists {
+            luna_scene::entity_blob(w, name, stride, offset);
+        }
+        self.caches.push(declared);
         luna_scene::register_kind(w, "theme", style::UiTheme::NAME)
             .map_err(|_| ModuleError::Failed("registering the `theme` kind".into()))?;
         let measures = self
