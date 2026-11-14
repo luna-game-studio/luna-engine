@@ -468,15 +468,10 @@ impl<'a> Ctx<'a> {
                 sigs: state.sigs.clone(),
                 done: HashMap::new(),
             };
-            // Only callers that compile, or would once their callees do, type a helper.
-            for (caller, g, params, at) in &round.calls {
-                let typed = match &results[*caller] {
-                    Ok(_) => true,
-                    Err(w) => w.reason == Reason::UntypedResult,
-                };
-                if typed {
-                    merge(&mut next.sigs, *g, params, at);
-                }
+            // Every call luna typed types its helper: a caller that runs interpreted still
+            // passes the arguments luna gave types.
+            for (_, g, params, at) in &round.calls {
+                merge(&mut next.sigs, *g, params, at);
             }
             for (f, r) in results.iter().enumerate() {
                 if let Ok((func, caps)) = r {
@@ -1346,8 +1341,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     fn block(&mut self, stmts: &'a [Statement<'a>]) -> R<Vec<S>> {
         let mark = self.narrowed.len();
         let mut out = Vec::new();
-        let mut rest = stmts.iter().peekable();
-        while let Some(s) = rest.next() {
+        for s in stmts {
             if let Some(l) = self.line(s.span()) {
                 out.push(l);
             }

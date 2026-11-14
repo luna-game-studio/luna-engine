@@ -1061,9 +1061,6 @@ impl Em<'_, '_> {
                     }
                 }
             }
-            if f.kind == Kind::ApiEntry && !f.params.iter().any(|p| *p == Param::Cx) {
-                decode.insert(0, "let _ = args.id()?;".into());
-            }
             let call_args: String = args.iter().map(|a| format!(", {a}")).collect();
             let encode = self.encode(&f.result, f.kind);
             let _ = write!(
@@ -1226,7 +1223,18 @@ fn store_const(kind: FieldKind, x: f64) -> String {
         FieldKind::U32 => format!("rt::to_uint32({e})"),
         FieldKind::I32 => format!("rt::to_int32({e})"),
         FieldKind::F32 => format!("({e} as f32)"),
-        FieldKind::F64 | FieldKind::U64 | FieldKind::I64 => e,
+        FieldKind::F64 => e,
+        // `BigInt(x)`: an integer (the runtime refuses any other default when it registers).
+        FieldKind::U64 if x.fract() == 0.0 && (0.0..18446744073709551616.0).contains(&x) => {
+            format!("{x:.0}_u64")
+        }
+        FieldKind::I64
+            if x.fract() == 0.0 && (-9223372036854775808.0..9223372036854775808.0).contains(&x) =>
+        {
+            format!("({x:.0}_i64)")
+        }
+        FieldKind::U64 => "0_u64".into(),
+        FieldKind::I64 => "0_i64".into(),
         FieldKind::Entity => format!("rt::Entity::from_number({e})"),
         FieldKind::Bool => format!("u8::from(rt::truthy({e}))"),
     }

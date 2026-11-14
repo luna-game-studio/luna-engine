@@ -191,3 +191,139 @@ fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String
         None => Ok(()),
     }
 }
+
+/// Compiles, in a crate's `build.rs`, the TypeScript of the script module whose manifest is
+/// `manifest` (a path from the crate's directory; its entry is the `.ts` or `.js` file of the
+/// same stem): writes `luna_compiled.rs` to `OUT_DIR` (`include!` it and pass its `COMPILED`
+/// to `luna_module!`) and `report.json` beside it, prints a `cargo:warning=` per fallback and
+/// `cargo:rerun-if-changed=` for every file it read. The module's own declarations type it.
+pub fn build(manifest: &str) -> Result<(), String> {
+    use std::path::PathBuf;
+    let var =
+        |k: &str| std::env::var(k).map_err(|_| format!("`{k}` is not set: run from build.rs"));
+    let root = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
+    let out = PathBuf::from(var("OUT_DIR")?);
+    for line in build_at(&root.join(manifest), &out)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// [`build`] of the manifest at `path` into `out`: the lines for cargo.
+fn build_at(path: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>, String> {
+    use std::path::Path;
+    let manifest = path.display().to_string();
+    let root = Path::new("");
+    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+    let text = read(path)?;
+    let name = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("[module ")?.split([' ', ']']).next())
+        .ok_or_else(|| format!("{manifest}: no `[module <name>]` section"))?
+        .to_string();
+    let dir = path.parent().unwrap_or(root).to_path_buf();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let entry = [".ts", ".js"]
+        .map(|e| format!("{stem}{e}"))
+        .into_iter()
+        .find(|e| dir.join(e).is_file())
+        .ok_or_else(|| format!("{manifest}: no `{stem}.ts` or `{stem}.js` beside it"))?;
+    // The entry and every file it reaches by relative imports, in the order they are read.
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut queue = vec![entry];
+    while let Some(file) = queue.pop() {
+        if files.iter().any(|(p, _)| *p == file) {
+            continue;
+        }
+        let text = read(&dir.join(&file))?;
+        let allocator = Allocator::default();
+        let ty = if file.ends_with(".ts") {
+            SourceType::ts()
+        } else {
+            SourceType::mjs()
+        };
+        let parsed = Parser::new(&allocator, &text, ty.with_module(true)).parse();
+        for spec in parsed.module_record.requested_modules.keys() {
+            if !(spec.starts_with("./") || spec.starts_with("../")) {
+                continue;
+            }
+            let base = Path::new(&file)
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(spec.as_str());
+            let base = base.to_string_lossy().replace('\\', "/");
+            let ts = base.strip_suffix(".js").map(|b| format!("{b}.ts"));
+            let found = [
+                Some(base.clone()),
+                Some(format!("{base}.ts")),
+                Some(format!("{base}.js")),
+                ts,
+            ]
+            .into_iter()
+            .flatten()
+            .find(|c| dir.join(c).is_file());
+            queue.extend(found);
+        }
+        files.push((file, text));
+    }
+    let mut lines = vec![format!("cargo:rerun-if-changed={}", path.display())];
+    for (file, _) in &files {
+        lines.push(format!(
+            "cargo:rerun-if-changed={}",
+            dir.join(file).display()
+        ));
+    }
+    let output = compile(&Module {
+        name,
+        files,
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    })?;
+    lines.extend(output.warnings.iter().map(|w| format!("cargo:warning={w}")));
+    std::fs::write(out.join("luna_compiled.rs"), &output.rust).map_err(|e| e.to_string())?;
+    let report = serde_json::to_string_pretty(&output.report.json()).expect("JSON serializes");
+    std::fs::write(out.join("report.json"), report).map_err(|e| e.to_string())?;
+    Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn build_writes_the_library_and_report_and_names_every_file_it_read() {
+        let dir = std::env::temp_dir().join(format!("luna-tsc-build-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        write("m.luna", "[module t.build]\nversion = \"0.1.0\"\n");
+        write(
+            "m.ts",
+            "import { twice } from \"./lib/math\";\nexport function load(): void { twice(1); }\n",
+        );
+        write(
+            "lib/math.ts",
+            "export function twice(x: number): number { return [x].length; }\n",
+        );
+        let lines = super::build_at(&dir.join("m.luna"), &dir).unwrap();
+        let read: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with("cargo:rerun-if-changed="))
+            .collect();
+        assert_eq!(read.len(), 3, "{lines:?}");
+        let warned: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with("cargo:warning="))
+            .collect();
+        assert_eq!(warned.len(), 1, "{lines:?}");
+        assert!(
+            warned[0].contains("lib/math.ts:1:8 'twice' runs interpreted"),
+            "{}",
+            warned[0]
+        );
+        let rust = std::fs::read_to_string(dir.join("luna_compiled.rs")).unwrap();
+        assert!(rust.contains("pub const COMPILED: luna_abi::Compiled"));
+        assert!(dir.join("report.json").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

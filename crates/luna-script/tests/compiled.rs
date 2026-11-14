@@ -14,9 +14,11 @@ use serde_json::{Value, json};
 
 const COUNTER: &str = "../../examples/demo/assets/modules/counter";
 
+type MakeApp = fn() -> App;
+
 fn counter_app() -> App {
     let mut app = app();
-    luna_script::load(&mut app, &format!("{COUNTER}/counter.luna")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
     app
 }
 
@@ -60,13 +62,13 @@ fn counter(compiled: bool) -> App {
             Library::File(counter_library()),
         );
     }
-    luna_script::load(&mut app, &format!("{COUNTER}/counter.luna")).unwrap();
+    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
     app
 }
 
 #[test]
 fn counter_orbit_spin_and_turret_pass_their_tests_in_both_forms_with_equal_hashes() {
-    let modules: [(fn() -> App, &str); 4] = [
+    let modules: [(MakeApp, &str); 4] = [
         (counter_app, COUNTER),
         (orbit_app, "examples/orbit"),
         (spin_app, "examples/guide"),

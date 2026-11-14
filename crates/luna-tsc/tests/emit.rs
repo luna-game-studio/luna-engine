@@ -6,12 +6,12 @@ use luna_tsc::{Form, Module, Output};
 /// A module that uses every construct T2 compiles: views of every field type, loops with
 /// labels, `continue` and `break`, `Math`, helpers, the trampoline, gets, sends, commands, a
 /// capability with arguments and a record result, throws, and an API entry.
-const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, system, u8, u32, Status } from "luna";
+const MAIN: &str = r#"import { api, array, bool, capability, channel, component, entity, f32, f64, i16, i64, system, u8, u32, Status } from "luna";
 import type { ApiContext, CapabilityContext, Chunk, Entity } from "luna";
 
 const Body = component("t.emit::Body", {
-  pos: array(f32, 3), speed: f64, hits: u32, small: u8, tilt: i16, live: bool, owner: entity,
-}, { default: { speed: 1, pos: [0, 0, 1] } });
+  pos: array(f32, 3), speed: f64, hits: u32, small: u8, tilt: i16, live: bool, owner: entity, big: i64,
+}, { default: { speed: 1, pos: [0, 0, 1], big: -5 } });
 const Hit = channel("t.emit::Hit", { who: entity, at: f64 });
 const LIMIT = 100;
 
