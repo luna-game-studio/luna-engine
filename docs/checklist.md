@@ -365,7 +365,7 @@
 没人用的导入资产在空闲时间后、或超出内存预算时变成占位（stub）：实体、行和代码写上的 blob 留下，导入带来的载荷 blob 丢掉，`Asset.state` 为 `UNLOADED`；所有指向它的实体字段、脚本 ID 和显存条目仍然有效，重新加载用 `load_into` 写回同一批实体。“正在使用”是可达性：按清扫间隔从资产树以外的存活实体出发，沿实体字段和声明过的实体列表 blob 标记。热层就是延迟卸载；热层以下，重新加载读内存映射的包（浏览器读取回来的包）或 `.luna-cache`，只复制一次（ADR 0041）。设计见 `docs/design/residency.md`，切片草稿见 `docs/design/residency-slices/`。
 
 - [x] 设计：资产驻留、ADR 0041、切片 R1–R4 — #394
-- [ ] R1 `luna.assets` 中的状态、载荷记录、`AssetResidency`、`AssetSettings`（`ram_budget_mb`、`idle_ms`、`sweep_ms`、`reload_mb`）、`Preload`、按实体字段的标记、按空闲时间与预算的卸载、加载和新生成的树同步重新加载占位、清扫时重新加载被用到的占位、热重载跳过占位、`asset.stats`、`asset.list` 的状态；标记按 chunk 并行 — #402
+- [x] R1 `luna.assets` 中的状态、载荷记录、`AssetResidency`、`AssetSettings`（`ram_budget_mb`、`idle_ms`、`sweep_ms`、`reload_mb`）、`Preload`、按实体字段的标记、按空闲时间与预算的卸载、加载和新生成的树同步重新加载占位、清扫时重新加载被用到的占位、热重载跳过占位、`asset.stats`、`asset.list` 的状态；标记按 chunk 并行 — #402
 - [ ] R2 消费者：声明的实体列表 blob 与“持有” blob，UI 的声明，富文本持有它引用的资产并接受占位，去掉 UI 的纹素副本，`FontDb::unload`，物理刚体等形状的 blob 到了再建，渲染器与视频的测试 — #403
 - [ ] R3 内存映射的包、每次重新加载只复制一次（`Registry::take_blob`、`load_into` 移动 blob、包条目原地读取）、开发时源文件没变就不重读不重算哈希 — #404
 - [ ] R4 字段写入引起的重新加载每帧不超过 `reload_mb`，场景切换 A→B→A 的测量与门槛（i5-14490F 上标定），文档、术语表、演示与 Agent 文档 — #405
