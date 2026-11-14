@@ -1428,9 +1428,9 @@ The six decisions of #439 (translations, §8.7) hold as decided; where the code 
 9. **The first search's cost with every translation** is unmeasured (TRANSLATIONS §8.5): with every entry translated the index holds about 2.5 times today's terms (§5's simulation: twice the documents, at a mean of 143 terms against 114). F14 measures it against the 10 ms gate after each module group; if it goes over, building the Chinese documents only on the first query that asks for or matches Chinese is the first remedy to weigh.
 10. **MCP's `_meta` language (SEP-2792)**, if it lands and clients send it, would be a default between `lang` and `LUNA_DOCS_LANG`; not built while it is a proposal.
 11. **Modules that are not loaded are English only**, because contract files stay English (#439 decision 4). If readers miss their Chinese, a contract file could name the module's docs directory so the store reads its tables.
-12. **A capability's `title` and an entry's `deprecated` text** have no translation key (#439 decision 1 lists none); search hits show the English title beside a Chinese summary. A key is one line each when a reader asks.
-13. **Whether the demo's web package lists `zh-Hans`**: its pack would grow by the Chinese of every module the demo enables (about 280 KB of UTF-8 for the whole set, TRANSLATIONS §1.3). F14 measures the size of `docs/*.zh-Hans.json` in that pack; the list stays `["en"]` until the human chooses.
-14. **F14 waits for F9**, which waits for #396 T6 (§20). Only the first group of F14 holds script modules, so if T6 is late the other groups could start after F8; that changes #439 decision 6's order, which only the human can do.
+12. **A capability's `title` and an entry's `deprecated` text** — decided by the lead: both are translation keys (`title`, `deprecated`), added by F8, so a Chinese hit shows a Chinese title.
+13. **The demo's web package** — decided by the lead: the last F14 group measures the `docs/*.zh-Hans.json` entries of a demo pack and lists `zh-Hans` in the web package when they are under 500 KB (the human asked for Chinese to be provided).
+14. **F14's order** — decided by the lead (decisions are delegated on this map): the script modules F9 generates are their own group, F14g, after F9; F14a–F14f need only F8, so #396 T6 delays only F14g.
 
 ## 20. Slices
 
@@ -1443,7 +1443,7 @@ In decision 13's order. Each converts the repository's files of its kinds once, 
 | [F3](luna-files-slices/F3.md) | Import descriptions and presets: settings with `when`, entries, `Asset.key` from the model | 10 import descriptions, 1 preset | F2 |
 | [F4](luna-files-slices/F4.md) | The project and packages: `luna.toml`, `*.package.toml`, `[module."…"]`, JSON pack entries | 2 projects, 2 packages | F3, #396 T6 |
 | [F5](luna-files-slices/F5.md) | Module manifests: `module.toml`, the fields of §7.1, `build.rs` JSON for linked modules, the C manifest JSON | 13 manifests and manifest texts in tests | F4 |
-| [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter; translations: operation files, `lang`, `stale`, the source hash, the index by entry and language, checks and report, `luna.docs_http` and MCP languages, packs | 28 operations; Chinese keywords of 22 operation entries into front-matter translations | F1 |
+| [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter; translations: operation files, `lang`, `stale`, the source hash, the index by entry and language, checks and report | 28 operations; Chinese keywords of 22 operation entries into front-matter translations | F1 |
 | [F7](luna-files-slices/F7.md) | Component and channel entries from `///`; the translation table `docs/<lang>.docs.toml` | 290 entries into `///` comments; four UI components' Chinese keywords into a table | F6 |
 | [F8](luna-files-slices/F8.md) | Capability, API, singleton, host and C function entries from their declarations; their translation keys | 400 entries; every remaining `docs/*.luna` deleted; four capabilities' Chinese keywords into tables | F7 |
 | [F9](luna-files-slices/F9.md) | JSDoc on script declarations; docs of modules not enabled or not loaded; script modules' tables | script modules' entries into JSDoc | F8, F2, #396 T6 |
@@ -1451,4 +1451,5 @@ In decision 13's order. Each converts the repository's files of its kinds once, 
 | [F11](luna-files-slices/F11.md) | API tables declared in TypeScript; `report.json` and the update file | script modules' `api/*.luna`; #396's reports and updates | F10, #396 T6 |
 | [F12](luna-files-slices/F12.md) | Schemas per kind, `.taplo.toml`, MCP input schemas, `luna-asset schemas` | — | F5 |
 | [F13](luna-files-slices/F13.md) | `luna-format` deleted; every `.luna` mention gone; glossary and guides swept | 216 mentions in 34 Markdown files, 329 header lines in 46 sources | F1–F12 |
-| [F14](luna-files-slices/F14.md) | Every entry in Chinese, module by module, in six groups (F14a–F14f) | nothing; about 300,000 characters of English prose translated | F8, F9 |
+| [F14](luna-files-slices/F14.md) | Every entry in Chinese, module by module, in seven groups (F14a–F14g) | nothing; about 300,000 characters of English prose translated | F8 (F14g also F9) |
+| [F15](luna-files-slices/F15.md) | Docs in two languages over `luna.docs_http` (pages under `/<lang>/`), MCP (`lang`, `LUNA_DOCS_LANG`) and packs (doc languages per package) | the demo's web package lists `[en]` | F6 |
