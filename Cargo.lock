@@ -3013,6 +3013,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-resource",
  "luna-scene",
  "luna-ui",
  "serde_json",

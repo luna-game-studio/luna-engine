@@ -25,6 +25,7 @@ lewton = { version = "0.10", default-features = false }
 [dev-dependencies]
 # Tests run the modules this crate only knows the contract of.
 luna-ui = { path = "../luna-ui" }
+luna-resource = { path = "../luna-resource" }
 luna-scene = { path = "../luna-scene" }
 serde_json = "1"
 wasm-bindgen-test = "0.3"
