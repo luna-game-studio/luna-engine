@@ -1589,9 +1589,10 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn if_stmt(&mut self, i: &'a IfStatement<'a>) -> R<Vec<S>> {
-        // `if (!x) <leaves>`: `x` is defined after it.
+        // `if (x === undefined) <leaves>`: `x` is defined after it; after `if (!x) <leaves>` it
+        // is also truthy, which a defined number or boolean need not be.
         if i.alternate.is_none()
-            && let Some(id) = undefined_test(&i.test)
+            && let Some((id, not)) = undefined_test(&i.test)
             && let Some(sym) = self.symbol(id)
             && let Some(Bind::Val {
                 rust,
@@ -1601,6 +1602,10 @@ impl<'c, 'a> Fx<'c, 'a> {
         {
             let els = self.nested(&i.consequent)?;
             if always_exits(&els) {
+                let truthy = match not && !matches!(*inner, Ty::Rec(_)) {
+                    true => Some(self.truthy(Expr::new(*inner.clone(), E::Local(rust.clone())))?),
+                    false => None,
+                };
                 self.narrowed.push((sym, self.env[&sym].clone()));
                 self.env.insert(
                     sym,
@@ -1610,7 +1615,11 @@ impl<'c, 'a> Fx<'c, 'a> {
                         mutable: false,
                     },
                 );
-                return Ok(vec![S::Narrow { name: rust, els }]);
+                return Ok(vec![S::Narrow {
+                    name: rust,
+                    truthy,
+                    els,
+                }]);
             }
         }
         let cond = self.expr(&i.test)?;
@@ -3706,12 +3715,13 @@ fn strip<'b, 'a>(e: &'b Expression<'a>) -> &'b Expression<'a> {
     }
 }
 
-/// `!x`, `x === undefined` or `x == null`: the `x` an `if` tests for undefined.
-fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<&'b IdentifierReference<'a>> {
+/// `!x`, `x === undefined` or `x == null`: the `x` an `if` tests for undefined, and whether the
+/// test is `!x`, which also holds for a falsy `x`.
+fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierReference<'a>, bool)> {
     match strip(e) {
         Expression::UnaryExpression(u) if u.operator == UnaryOperator::LogicalNot => {
             match strip(&u.argument) {
-                Expression::Identifier(id) => Some(id),
+                Expression::Identifier(id) => Some((id, true)),
                 _ => None,
             }
         }
@@ -3727,8 +3737,8 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<&'b IdentifierReferen
                         && matches!(strip(e), Expression::NullLiteral(_)))
             };
             match (strip(&b.left), strip(&b.right)) {
-                (Expression::Identifier(id), r) if undef(r) => Some(id),
-                (l, Expression::Identifier(id)) if undef(l) => Some(id),
+                (Expression::Identifier(id), r) if undef(r) => Some((id, false)),
+                (l, Expression::Identifier(id)) if undef(l) => Some((id, false)),
                 _ => None,
             }
         }

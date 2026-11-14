@@ -603,10 +603,16 @@ impl Em<'_, '_> {
                     parts.join(", ")
                 )
             }
-            S::Narrow { name, els } => format!(
-                "{i}let Some({name}) = {name} else {{\n{}{i}}};\n",
-                self.block(els, d + 1)
-            ),
+            S::Narrow { name, truthy, els } => {
+                let filter = match truthy {
+                    Some(t) => format!(".filter(|&{name}| {})", self.expr(t)),
+                    None => String::new(),
+                };
+                format!(
+                    "{i}let Some({name}) = {name}{filter} else {{\n{}{i}}};\n",
+                    self.block(els, d + 1)
+                )
+            }
             S::Command { site, cmd } => {
                 let call = match cmd {
                     Cmd::Insert {

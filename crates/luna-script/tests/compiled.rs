@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::*;
 use luna_app::{App, ModuleState};
@@ -282,5 +282,121 @@ fn the_build_warns_once_per_fallback() {
         ),
         "{}",
         warnings[0]
+    );
+}
+
+/// Builds the one-file TypeScript module `name` of `code`.
+fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
+    let module = luna_tsc::Module {
+        name: name.into(),
+        files: vec![("main.ts".into(), code.into())],
+        contracts: vec![],
+        provides: vec![],
+    };
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// What `run` returns on module `name` of `code`, linked to `library` when there is one, with
+/// the module's state and the first two lines of its error after.
+type Outcome = (Value, Option<ModuleState>, String);
+
+fn outcome(
+    name: &str,
+    code: &str,
+    library: Option<&Path>,
+    run: &dyn Fn(&mut App) -> Value,
+) -> Outcome {
+    let mut app = app();
+    if let Some(lib) = library {
+        luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
+    }
+    ts(&mut app, name, "", code).unwrap();
+    let r = run(&mut app);
+    let e = error(&mut app, name);
+    (
+        r,
+        state(&app, name),
+        e.lines().take(2).collect::<Vec<_>>().join("\n"),
+    )
+}
+
+/// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
+/// on it interpreted and compiled; the two outcomes must be equal. Returns the outcome.
+fn same_in_both_forms(
+    name: &str,
+    code: &str,
+    keys: &[&str],
+    run: impl Fn(&mut App) -> Value,
+) -> Outcome {
+    let built = build_ts(name, code);
+    for key in keys {
+        let entry = built.output.entry(key);
+        let form = entry.map(|e| (e.form, e.reason, e.detail.clone()));
+        assert_eq!(form, Some((Form::Compiled, None, String::new())), "{key}");
+    }
+    let interpreted = outcome(name, code, None, &run);
+    let before = compiled_calls();
+    let compiled = outcome(name, code, Some(&built.library), &run);
+    assert!(compiled_calls() > before, "nothing ran compiled");
+    assert_eq!(compiled, interpreted);
+    interpreted
+}
+
+#[test]
+fn not_on_an_optional_zero_or_false_is_true_in_both_forms() {
+    let code = r#"import { bool, capability, component, u32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Health = component("t.falsy::Health", { hp: u32 });
+export const Flag = component("t.falsy::Flag", { on: bool });
+
+export function load(): void {
+  capability({ id: "t.falsy.hp", effects: "read_only", summary: "The hit points of `e`, or -1.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    const hp = cx.registry.get(e, Health)?.hp;
+    if (!hp) return { hp: -1 };
+    return { hp };
+  });
+  capability({ id: "t.falsy.on", effects: "read_only", summary: "Whether `e`'s flag is on.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    const on = cx.registry.get(e, Flag)?.on;
+    if (!on) return { on: 0 };
+    return { on: 1 };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#load/capability[t.falsy.hp]",
+        "main.ts#load/capability[t.falsy.on]",
+    ];
+    let (r, ..) = same_in_both_forms("t.falsy", code, &keys, |app| {
+        let zero = spawn(
+            app,
+            &[
+                ("t.falsy::Health", &0u32.to_ne_bytes()),
+                ("t.falsy::Flag", &[0]),
+            ],
+        );
+        let five = spawn(
+            app,
+            &[
+                ("t.falsy::Health", &5u32.to_ne_bytes()),
+                ("t.falsy::Flag", &[1]),
+            ],
+        );
+        let ask = |app: &mut App, id: &str, e: luna_ecs::Entity| {
+            app.invoke(id, json!({ "e": e.to_bits() })).unwrap()
+        };
+        json!([
+            ask(app, "t.falsy.hp", zero),
+            ask(app, "t.falsy.hp", five),
+            ask(app, "t.falsy.on", zero),
+            ask(app, "t.falsy.on", five),
+        ])
+    });
+    assert_eq!(
+        r,
+        json!([{ "hp": -1 }, { "hp": 5 }, { "on": 0 }, { "on": 1 }])
     );
 }

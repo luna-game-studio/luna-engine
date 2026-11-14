@@ -309,9 +309,11 @@ pub(crate) enum S {
         thrown: Thrown,
         message: Vec<Part>,
     },
-    /// `if (!name) <els>` where `els` leaves: `name` is defined after it.
+    /// `if (!name) <els>` where `els` leaves: `name` is defined after it, and `truthy` of it
+    /// holds when there is one.
     Narrow {
         name: String,
+        truthy: Option<Expr>,
         els: Vec<S>,
     },
     Command {
