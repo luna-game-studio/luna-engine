@@ -596,3 +596,186 @@ fn a_stub_from_a_mounted_pack_reloads_from_the_pack() {
     assert_eq!(blob(&app.registry, hello, WORD), Some(&b"hello"[..]));
     assert_eq!(stats(&mut app)["reloads"], 1);
 }
+
+#[test]
+fn the_watch_system_does_not_reload_a_changed_stub_and_its_reload_reads_the_change() {
+    let root = project("watched", &[("a.txt", "one")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // Another size, so the watch sees the change whatever the file system's time resolution.
+    std::fs::write(root.join("a.txt"), "three").unwrap();
+    settings(&mut app).watch_ms = 1;
+    app.update();
+    assert_eq!(state(&app, a), Asset::UNLOADED, "the watch makes nothing resident");
+    assert_eq!(runs(&app), 1);
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(text(&app, a).as_deref(), Some("three"), "the reload reads the change");
+    assert_eq!(runs(&app), 2);
+}
+
+#[test]
+fn entity_files_and_failed_imports_are_never_unloaded() {
+    let files = [("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"), ("empty.txt", "")];
+    let root = project("kept", &files);
+    let mut app = app(&root);
+    let red = load(&mut app, "red.luna");
+    assert!(luna_scene::load_path(&mut app.registry, "empty.txt").is_err());
+    let failed = luna_scene::find_path(&app.registry, "empty.txt").unwrap();
+    assert_eq!(state(&app, failed), Asset::FAILED);
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, red), Asset::READY);
+    assert!(app.registry.get::<Paint>(red).is_some());
+    assert_eq!(state(&app, failed), Asset::FAILED);
+    assert_eq!(stats(&mut app)["unloads"], 0);
+}
+
+#[test]
+fn an_import_whose_source_is_no_file_is_never_unloaded() {
+    let root = project("bytes", &[]);
+    let mut app = app(&root);
+    let out = json!({ "path": "a.txt", "bytes": [104, 105] });
+    let out = app.invoke("asset.import", out).unwrap();
+    let a = Entity::from_bits(out["asset"].as_u64().unwrap()).unwrap();
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::READY, "nothing could read it back");
+    assert_eq!(text(&app, a).as_deref(), Some("hi"));
+}
+
+#[test]
+fn sweep_ms_0_unloads_nothing() {
+    let root = project("off", &[("a.txt", "a")]);
+    let mut app = app(&root);
+    settings(&mut app).sweep_ms = 0;
+    let a = load(&mut app, "a.txt");
+
+    after(&mut app, 11_000);
+    after(&mut app, 11_000);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("a"));
+    assert_eq!(stats(&mut app)["mark_rows"], 0, "no mark ran");
+}
+
+#[test]
+fn a_snapshot_restores_stubs_as_stubs_and_resident_assets_with_their_payload() {
+    let root = project("snapshot", &[("a.txt", "a"), ("b.txt", "b")]);
+    let mut app = app(&root);
+    let [a, b] = ["a.txt", "b.txt"].map(|p| load(&mut app, p));
+    point(&mut app, b);
+    unload(&mut app, a);
+    let saved = app.registry.snapshot(false);
+
+    load(&mut app, "a.txt");
+    assert_eq!(state(&app, a), Asset::READY);
+    app.registry.restore(&saved).unwrap();
+    assert_eq!(state(&app, a), Asset::UNLOADED, "a stub restores as a stub");
+    assert_eq!(text(&app, a), None);
+    assert_eq!(state(&app, b), Asset::READY);
+    assert_eq!(text(&app, b).as_deref(), Some("b"), "a resident asset with its payload");
+
+    assert_eq!(load(&mut app, "a.txt"), a, "it loads again");
+    assert_eq!(text(&app, a).as_deref(), Some("a"));
+    after(&mut app, 1_000);
+    assert!(in_use(&app, b), "the next sweep finds what is in use");
+}
+
+#[test]
+fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
+    let files = [
+        ("a.txt", "hello"),
+        ("b.txt", "hi there"),
+        ("c.txt", "c"),
+        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+    ];
+    let root = project("stats", &files);
+    let mut app = app(&root);
+    let c = load(&mut app, "c.txt");
+    unload(&mut app, c);
+    // `a` holds its text and a part's word, `b` its text alone.
+    let [_, b] = ["a.txt", "b.txt"].map(|p| load(&mut app, p));
+    load(&mut app, "red.luna");
+    point(&mut app, b);
+    after(&mut app, 1_000);
+
+    let s = stats(&mut app);
+    let policy = ["ram_budget_mb", "idle_ms", "sweep_ms", "reload_mb"].map(|k| s[k].clone());
+    assert_eq!(policy, [json!(1024), json!(10_000), json!(1000), json!(16)]);
+    let counts = ["resident", "resident_bytes", "in_use", "warm", "warm_bytes", "unloaded"];
+    let counts = counts.map(|k| s[k].as_u64().unwrap());
+    assert_eq!(counts, [2, 18, 1, 1, 10, 1]);
+    assert_eq!(s["by_blob"], json!({ TEXT: 13, WORD: 5 }));
+    assert_eq!(s["over_budget"], false);
+    let counters = ["unloads", "unloads_idle", "unloads_budget", "reloads", "reload_bytes"];
+    let counters = counters.map(|k| s[k].as_u64().unwrap());
+    assert_eq!(counters, [1, 1, 0, 0, 0]);
+    assert_eq!(s["warm_hits"], 0);
+    assert!(s["mark_rows"].as_u64().unwrap() >= 1);
+    assert!(s["mark_ms"].as_f64().unwrap() >= 0.0);
+}
+
+#[test]
+fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
+    let files = [
+        ("ready.txt", "r"),
+        ("warm.txt", "w"),
+        ("gone.txt", "g"),
+        ("bad.txt", ""),
+        ("never.txt", "n"),
+        ("never.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+    ];
+    let root = project("list", &files);
+    let mut app = app(&root);
+    let gone = load(&mut app, "gone.txt");
+    unload(&mut app, gone);
+    let ready = load(&mut app, "ready.txt");
+    point(&mut app, ready);
+    load(&mut app, "warm.txt");
+    load(&mut app, "red.luna");
+    assert!(luna_scene::load_path(&mut app.registry, "bad.txt").is_err());
+    after(&mut app, 1_000);
+
+    let list = app.invoke("asset.list", json!({})).unwrap();
+    let got: Vec<(&str, &str, Option<u64>)> = (list.as_array().unwrap().iter())
+        .map(|a| {
+            let s = |k: &str| a[k].as_str().unwrap();
+            (s("path"), s("state"), a["bytes"].as_u64())
+        })
+        .collect();
+    // Each import's text and the part of its one-word line hold a byte each.
+    let want = [
+        ("bad.txt", "failed", Some(0)),
+        ("gone.txt", "unloaded", Some(2)),
+        ("never.txt", "not_loaded", None),
+        ("ready.txt", "ready", Some(2)),
+        ("red.luna", "ready", None),
+        ("warm.txt", "warm", Some(2)),
+    ];
+    assert_eq!(got, want);
+}
+
+#[test]
+fn the_writer_leaves_out_residency_and_the_payload_record() {
+    let root = project("writer", &[("a.txt", "hello")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let record = blob(&app.registry, a, luna_scene::PAYLOAD_BLOB);
+    assert_eq!(record, Some(&b"game::text\ngame::word"[..]));
+    assert!(app.registry.get::<luna_scene::AssetResidency>(a).is_some());
+
+    let out = app.invoke("scene.save", json!({ "root": a.to_bits() })).unwrap();
+    let written = out.as_str().unwrap();
+    assert!(written.contains("hello"), "{written}");
+    assert!(!written.contains("AssetResidency"), "{written}");
+    assert!(!written.contains("payload"), "{written}");
+
+    let copy = luna_scene::instantiate(&mut app.registry, a, None).unwrap();
+    assert!(app.registry.get::<luna_scene::AssetResidency>(copy).is_none());
+    assert_eq!(blob(&app.registry, copy, luna_scene::PAYLOAD_BLOB), None);
+    assert_eq!(text(&app, copy).as_deref(), Some("hello"), "the copy's own text");
+}

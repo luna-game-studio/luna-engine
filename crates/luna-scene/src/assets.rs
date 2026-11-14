@@ -797,9 +797,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           (`import`), from the index of the last scan (when `luna.assets` loaded, \
                           or `asset.check` without `path` and `text`), the assets of mounted \
                           packs (which win for the same id), and sources imported without one. \
-                          `state` is `ready` or `failed` for an asset in the Registry, \
-                          else `unloaded`. `kind` keeps only that kind; `under` only paths below \
-                          that directory. Sorted by path."
+                          `state` is `ready` (loaded; an import the last sweep found in use), \
+                          `warm` (an import loaded and unused, kept for the idle time), \
+                          `unloaded` (a stub: its entities stay, its payload went; loading it \
+                          brings it back), `failed` or `not_loaded` (no entity yet); an import \
+                          with an entity also gets `bytes`, its payload's size. `kind` keeps \
+                          only that kind; `under` only paths below that directory. Sorted by \
+                          path."
                 .into(),
             keywords: ["asset", "list", "file", "project", "id", "path"]
                 .map(String::from)
@@ -846,13 +850,22 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     .map(|(id, p)| (p.clone(), "import".into(), *id)),
             );
             assets.sort();
-            let state = |id: u64| {
-                let e = d.loaded_entity(&app.registry, id);
-                match e.and_then(|e| app.registry.get::<Asset>(e)).map(|a| a.state) {
+            let w = &app.registry;
+            let entry = |id: u64, path: String, kind: String| {
+                let e = d.loaded_entity(w, id);
+                let held = e.and_then(|e| w.get::<AssetResidency>(e));
+                let state = match e.and_then(|e| w.get::<Asset>(e)).map(|a| a.state) {
+                    None => "not_loaded",
                     Some(Asset::FAILED) => "failed",
+                    Some(Asset::UNLOADED) => "unloaded",
+                    Some(_) if held.is_some_and(|r| !r.in_use) => "warm",
                     Some(_) => "ready",
-                    None => "unloaded",
+                };
+                let mut v = json!({ "id": id_text(id), "path": path, "kind": kind, "state": state });
+                if e.is_some() && kind == "import" {
+                    v["bytes"] = json!(held.map_or(0, |r| r.bytes));
                 }
+                v
             };
             let list: Vec<Value> = assets
                 .into_iter()
@@ -862,9 +875,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                         .as_ref()
                         .is_none_or(|u| a.0.strip_prefix(u.as_str()).is_some_and(|r| r.starts_with('/')))
                 })
-                .map(|(path, kind, id)| {
-                    json!({ "id": id_text(id), "path": path, "kind": kind, "state": state(id) })
-                })
+                .map(|(path, kind, id)| entry(id, path, kind))
                 .collect();
             Ok(json!(list))
         },
