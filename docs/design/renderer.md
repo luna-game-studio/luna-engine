@@ -29,7 +29,7 @@ Resolves the map ticket "GPU-driven deferred pipeline". Evidence: `docs/research
 | `PointLight` | `color: [f32;3]`, `intensity: f32`, `range: f32` (position from the entity's pose) |
 | `SpotLight` | `color: [f32;3]`, `intensity: f32`, `range: f32`, `inner_angle: f32`, `outer_angle: f32` (the cone's half-angles, radians), and its shadow: `cast_shadows: bool`, `shadow_strength: f32`, `shadow_bias: f32`; position from the entity's pose, and the cone points down its own −Z ("Lights") |
 | `Decal` | `material: Option<Entity>` (a `Material` entity), `channels: u32` (flags: albedo 1, normal 2, roughness and metalness 4, emission 8), `order: i32`, `fade: f32`, `normal_threshold: f32`; a box placed by the entity's pose ("Decals") |
-| `Probe` | `color: [f32;4]`, `blend: f32`; a sphere placed by the entity's pose ("Probes") |
+| `Probe` | `color: [f32;4]`, `blend: f32`, `intensity: f32`, `shape: u32` (0 sphere, 1 box), `update: u32` (0 when moved, 1 once, 2 every frame); a volume placed by the entity's pose, captured from its centre ("Probes") |
 | `Fog` | `density: f32`, `color: [f32;3]`, `height: f32` (world meters), `height_falloff: f32`, `start_distance: f32`, `max_opacity: f32`, `cutoff_distance: f32` (0 for no end); one per scene, the lowest entity id of several ("Sky, atmosphere and fog") |
 | `LineSet` | `depth_test`, `cast_shadow: bool`; debug geometry in blobs `lines`, `triangles`, `text`, `batch_draws` ("Debug draw overlay") |
 | `DebugBatch` | tag; triangles in local space for line sets to draw: blobs `batch_vertices`, `batch_indices` |
@@ -127,7 +127,7 @@ The cascade, depth, fog and light complexity views are written by the *lighting*
 | `render.stats` dynamic mesh fields | read_only | `dynamic_meshes` and `dynamic_triangles` the last frame's dynamic mesh pass drew |
 | `render.stats` decal field | read_only | `decals` the last frame's decal pass drew |
 | `render.stats` extraction fields | read_only | `uploaded_bytes` the last frame wrote to GPU buffers and textures, `graph_build_us` it spent building and compiling its render graph, `views` it rendered |
-| `render.stats` effect fields | read_only | the main view's `post_fx` settings, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; each is described in the section of its family |
+| `render.stats` effect fields | read_only | the main view's `post_fx` settings, `post_fx_volumes`, `bloom_passes`, `motion_vector_passes`; `shadow_passes`, `shadow_maps`, `history_images`; `shadow_tiles`, `shadow_tile_passes`, `shadow_casters_left_out`; `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters`, `shadow_dropped_triangles`; `light_entries`, `light_entries_flat`, `light_entries_tiles`, `light_occupied`, `light_overflow`, `light_grid_writes`; `dropped_transparent_triangles`; `probes`, `probes_captured`, `probes_left_out`, `probe_overflow`, `probe_faces_drawn`; each is described in the section of its family |
 | `render.stats` texture fields | read_only | `textures`, `texture_bytes`, `texture_budget_bytes`, `texture_pinned`, `texture_uploads`, `texture_reloads`, `texture_uploads_deferred`, `texture_evicted`, `texture_evicted_idle`, `texture_evicted_budget`, `texture_over_budget` (`docs/design/resources.md`) |
 | `render.debug_view.set` | mutating | `lit`, `albedo`, `normal`, `clusters`, `lod` |
 | `render.lod_threshold.set` | mutating | screen-space error threshold in pixels |
@@ -560,10 +560,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   two slots of each pass's slot table. The grid is built and written only when the lights or the
   projection changed.
 - **Where the grid's buffers sit.** The lighting layouts end with them. The forward pass has them
-  at bindings 17 and 18, then the prefiltered sky at 19, the material images, the shadow atlas and
-  the probes last: its vertex stage binds eight storage buffers of the eight a stage may and its
-  fragment stage four (the lights, the grid's two and the probes), and on the bindless path its
-  slot table holds bindings 0 to 21 of its 24. The strands have them at 5 and 6 and the sky at 7, six storage
+  at bindings 17 and 18, then the prefiltered sky at 19, the material images, the shadow atlas,
+  the probes and the probe array last: its vertex stage binds eight storage buffers of the eight a
+  stage may and its fragment stage four (the lights, the grid's two and the probes), and on the
+  bindless path its slot table holds bindings 0 to 21 of its 24. The strands have them at 5 and 6 and the sky at 7, six storage
   buffers in each stage.
 - **A crowded cluster lists all its lights.** Twenty lights overlapping in one cluster are twenty
   entries of its run, walked once each. The runs are laid end to end in cluster order, nearest
@@ -706,9 +706,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   adds is blue, so the wall is bluer than it was. The sky above it reads [148, 183, 211] where it read
   [177, 206, 227]: a sky that lights as bright as it looks has to look darker for a sunlit wall to
   keep its brightness.
-- **Probes.** A surface inside a probe takes the probe's radiance in place of that term, by the
-  probe's coverage there ("Probes"). The lighting pass and the forward pass read the probes; the
-  strands take the sky.
+- **Probes.** A surface inside a probe takes the probe's irradiance around its normal in place of
+  that term, by the probe's coverage there ("Probes"). The lighting pass and the forward pass read
+  the probes; the strands take the sky.
 - **The environment specular.** `environment(position, mirror, roughness)` is the light that
   arrives along the mirror direction: a mirror reads `sky_colour` itself, a rougher surface the
   prefiltered sky at the place along its mips the roughness stands for (the rule "Reflections"
@@ -727,8 +727,9 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   0.8 and roughness 0.5 lit by point lights gains 2 of 765 (the three channels' sum) at a pixel a
   third of the way to its rim, nothing at its middle. The environment specular is always on: `reflections` at 0 turns off only the
   screen-space part that replaces it ("Reflections"). One function, `environment`, computes it
-  for the lighting pass, the forward pass and the reflection pass; `probe_radiance` is the one
-  probe rule all three read, for the diffuse term too.
+  for the lighting pass, the forward pass and the reflection pass; `probes_around` is the one
+  probe rule all three read, which gives the diffuse term too, so `environment_light` walks the
+  probes once for both.
 - **Occlusion.** `ambient_occlusion` (0 off) multiplies both terms, in the lighting pass, by the
   open share it reads from the occlusion target: one channel (`R32Float`) at the frame's size,
   bound after the light grid's two, which two compute passes write before the lighting, only while
@@ -773,8 +774,8 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
   sunlit wall above reads within 6 of its tuned brightness.
 - **The seam.** `indirect` and `environment` are the functions ambient occlusion multiplies; a
   screen-space bounce or a probe grid would replace their bodies. No call site changes.
-- **Not here.** Indirect light that answers to the scene's own geometry (DDGI, a screen-space
-  bounce); a probe carries one colour ("Probes").
+- **Not here.** Indirect light that answers to the scene's own geometry everywhere (DDGI, a
+  screen-space bounce); a probe answers to it where one is placed ("Probes").
 
 ## Sky, atmosphere and fog
 
@@ -820,7 +821,10 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 - **The prefiltered sky.** The `sky_prefilter` compute pass writes `sky_faces`, an
   `Rgba16Float` texture the renderer keeps, of six 16 × 16 layers, one per cube face, with five
   mips: one dispatch per mip, each mip declared as its own subresource, the face taken from the
-  invocation's z. The prefilter reads nothing of a camera, so the views of a frame share the
+  invocation's z. A face's axes are `face_basis`'s, the turn of a camera looking down the face's
+  axis, which the probes' captures draw with: the sky and the probes lay their faces out alike and
+  share the lookup from a direction to a face and a place on it (`cube_texel`) and the lobe the
+  prefilter averages (`lobe`). The prefilter reads nothing of a camera, so the views of a frame share the
   texture, and the pass runs only in a view that finds another sky in it than the texture holds:
   what the sky is made of is the sun's direction and colour and the sky's lanes of the view block
   (`SkyKey`). None of that belongs to a view, so the views of a frame agree and the sky is made
@@ -909,26 +913,83 @@ per view, folded from volumes the way Unreal's post process volumes and Flax's P
 
 ## Probes
 
-`Probe` in `src/lib.rs`, `ProbeGpu` and `probe_environment` in `src/views.rs`, and
-`probe_radiance` in `src/shaders.rs`.
+`Probe` in `src/lib.rs`; `ProbeGpu`, `crowded` and the CPU mirror of the weight in `src/views.rs`;
+which probe holds which slot and which face is drawn next in `src/probes.rs` (`Captures`); the
+capture view, `ProbeFaces` and the `probe_face` and `probe_prefilter` passes in `src/gpu.rs`;
+`probes_around` and the `PROBE_FACES` lookups in `src/shaders.rs`.
 
-- **A probe is a sphere carrying one radiance.** A `Probe` entity's pose places it: the
-  translation is the centre and the largest scale component the radius. `color` is the radiance,
-  the same in every direction, and `blend` the share of the radius over which it fades.
-- **The rule.** At a point inside the radius a probe's weight is `clamp((1 − d) / blend, 0, 1)²`,
-  with `d` the distance from the centre over the radius: full in the middle, zero at the radius,
-  and with `blend` at 0 full up to the edge. Where probes overlap their radiances are averaged
-  by weight, and the *coverage* is the largest weight.
-- **Where it is read.** The lighting pass and the forward pass mix both indirect terms towards
-  the probes' radiance by the coverage at the surface: `indirect` and the sky the environment
-  specular reads along the mirror direction ("Indirect light"). Outside every probe both keep the
-  sky.
-- **Cost.** The frame's probes are written to one buffer and counted in the view block, so a
-  despawned probe stops lighting, and the lighting, forward and reflection passes walk every
-  probe of the frame. `probe_environment` is the same rule on the CPU, which the unit tests measure; the
-  shaders share one copy of it, `probe_radiance`.
-- **Not here.** The capture. Nothing renders the scene into a probe, so a probe has no cube and
-  holds what its `color` says.
+- **A probe is a volume that captures its surroundings.** A `Probe` entity's pose places it: a
+  sphere (`shape` 0) whose centre is the translation and whose radius the largest scale
+  component, or a box (`shape` 1) whose half extents are the scale, turned with the entity. Its
+  light is what the scene looks like from its centre, multiplied by `intensity`; `blend` is the
+  share of the volume over which it fades.
+- **The capture.** One face of one probe a frame: a view keyed to the probe, drawn first in the
+  frame through the ordinary view passes (cull, raster, material resolve, shadows, lighting,
+  see-through surfaces) at 128 × 128 with a quarter turn's field of view, near plane 5 cm, from
+  the centre down the face's axis, turned by `face_turn`, the shaders' `face_basis`. It is taken
+  lit before the tone map, with `PostFx::NEUTRAL` (no post-process volume, ambient occlusion,
+  screen-space reflection or eye adaptation) and the lit debug view whatever the settings say;
+  like a camera with a target it draws no overlay, strands or dynamic meshes. Its HDR image is
+  copied into mip 0 of the face's layer, and after the sixth face `probe_prefilter` writes mips 1
+  to 7 of the probe's six layers from mip 0, one dispatch a mip, 64 taps a texel on the sky's
+  golden-angle spiral: mip `m` is the capture averaged over the cone of spread `m / 7`, so mip 0
+  is a mirror's reflection and the last, one texel a face, the irradiance. The next frame's list
+  points the probe at its layers. One view state serves every capture; a capture's next face
+  looks another way, so no capture keeps a depth pyramid for occlusion culling. A capture sees the
+  probes as every view does, its own included: a probe captured over and over gathers light that
+  has bounced more than once.
+- **When.** `update` 0 (the default) captures a probe when it appears and again whenever its
+  centre moves; 1 once, when it appears; 2 over and over. One capture runs at a time, from the
+  centre it started at; the next is the first probe due after the slot that finished last, so
+  probes that capture every frame take turns. A change shows in a probe that captures every frame
+  within twelve frames, one more for each other probe capturing every frame.
+- **Storage.** One `Rgba16Float` array, `probe_faces`: 128 × 128 faces with 8 mips, six layers
+  for each of 8 slots (layer = slot × 6 + face), 1 048 560 bytes a slot and 8 388 480 for the
+  eight, made when the first probe appears and kept. The capture view adds its view state (a
+  light grid and the cull lists) and, while the sun casts, four 256 × 256 cascade maps, plus the
+  frame images of a 128 × 128 view. Slots go to probes in entity order and a probe keeps its slot
+  while it exists; a probe without one, and one whose first capture has not landed, shows its
+  `color`, its alpha how much of it covers the sky (0 by default, which leaves the sky).
+  `render.stats` counts `probes`, `probes_captured`, `probes_left_out` (no slot) and
+  `probe_faces_drawn` (0 or 1), and the capture view in `views`.
+- **The rule.** At a point in the probe's own space, where it is the unit sphere or cube, `d` is
+  the distance from the centre (a box's largest component), and the weight is
+  `clamp((1 − d) / blend, 0, 1)²`: full in the middle, zero at the edge, and with `blend` at 0 full
+  up to the edge. Where probes overlap both terms are averaged by weight, and the *coverage* is
+  the largest weight; a stand-in's weight is multiplied by its alpha. A pixel takes at most four
+  probes, the first in the list, which puts the smallest volumes first; `render.stats` counts in
+  `probe_overflow` the probes four before them reach into, by the spheres around the volumes, so
+  it errs high. `ProbeGpu::weight` and `probe_environment` are the rule on the CPU, which the unit
+  tests measure; the shaders' one copy is `probes_around`.
+- **What a surface takes.** The diffuse term is the probe's last mip around the normal, mixed
+  over three faces as the sky's irradiance is; the specular is the probe along the reflected ray,
+  at `roughness · 7` along its mips. The reflected ray starts at the surface and is followed to
+  where it leaves the volume, and the probe is read in the direction from its centre to there
+  (parallax): a box that fits a room shows each wall where it is, and a sphere is right at its
+  centre and close to it. The lighting pass and the forward pass mix both terms towards the
+  probes' by the coverage, through `environment_light`, and the reflection pass's `environment`
+  takes the specular the same way; outside every probe both keep the sky. Strands take the sky.
+- **Bindings.** The probe array is bound after everything else a pass binds: 13 in the unshadowed
+  lighting variant and 18 in the shadowed one, 23 in the portable forward pass (21 of the
+  bindless slot table), 10 in the reflection pass. On the portable variant the lighting pass
+  then samples 12 textures of 16.
+- **Tests.** GPU, three backends: in a room of glowing walls (red, green, blue in front, grey) a
+  mirror ball 2 m from the centre of a box probe that fits the room shows, on all 448 of its
+  pixels where the wall seen from the ball and the wall in the reflection's own direction from
+  the centre differ, the wall seen from the ball, and on none without the parallax; a rough white
+  ball in the middle of the room, lit by nothing else, is red on the side facing the red wall and
+  green on the side facing the green one, and black without the capture; a red probe and a green
+  one, each captured from inside a glowing shell, light a floor red over the one, green over the
+  other, a mix between them and the sky past both, the largest step between neighbouring pixels
+  15 of 255 (151 without the blend band); after a shell around a probe moves away, a probe
+  capturing every frame turns from red to green and one captured once stays red; nine probes
+  over one place count one left out and five in `probe_overflow`. Unit tests: the schedule's
+  three policies, the slots and the turns; the weight's sphere, box, stand-in, bound and fade.
+- **Not here.** The seam where two faces meet (a texel's four taps stop at the face's edge, as
+  the sky's do); the overlay, strands and dynamic meshes in a capture; a probe per cluster of the
+  light grid (every pixel walks the frame's list until it has four); probes past eight holding a
+  capture; relighting a capture without drawing it again. The capture's cost is a 128 × 128 view
+  a frame while one runs, not timed.
 
 ## Cubemaps
 
@@ -939,17 +1000,17 @@ texture type, which is what both wgpu and Vulkan do underneath. Checked on wgpu 
 layers can be created, written face by face, viewed as a cube, and sampled by direction in a compute
 shader (`texture_cube<f32>` with `textureSampleLevel`), and each direction reads its own face.
 
-The renderer binds no cube view. Its one cube, the prefiltered sky, is the same six-layer texture
-read as an array ("Sky, atmosphere and fog"); a captured probe would be the first user of the
-cube view.
+The renderer binds no cube view. Its cubes, the prefiltered sky and the probes' captured faces,
+are layers of 2D arrays read with `textureLoad` ("Sky, atmosphere and fog", "Probes"), which the
+bindless variant's unfilterable arrays can hold.
 
 ## Reflections
 
 `crates/luna-renderer/src/gpu.rs` and the `ssr` pass in `src/shaders.rs` (ticket "screen-space
 reflections in one march, resolve and combine pass"), the screen-space half of Flax's reflection
 family. The other half, `ReflectionsPass` (cubemap probes), is the environment specular every
-surface takes in the lighting pass ("Indirect light"), as far as "Probes" goes: nothing captures a
-probe from the scene.
+surface takes in the lighting pass ("Indirect light"), from the sky or the probes it stands in
+("Probes").
 
 - **Over the environment, not on top of it.** The lighting pass has already reflected the
   environment at every surface. Where a ray finds something on screen, the hit replaces that
@@ -1040,7 +1101,8 @@ probe from the scene.
   reads `sky_colour` itself, which is exact where the prefiltered copy is 16 texels a face, a
   surface up to 0.2 mixes that with the first mip, and a rougher one reads the two mips around its
   place, so the blur grows with the roughness and never steps, and a satin finish keeps only the
-  broad shape of the sky. A probe the surface stands in replaces that by its coverage ("Probes").
+  broad shape of the sky. A probe the surface stands in replaces that by its coverage, read where
+  the reflected ray leaves the probe's volume ("Probes").
   That is what Flax and Unreal take from a captured environment. Off-screen *geometry* does not
   appear in a reflection, and a reflection of the reflector itself is limited by the depth
   buffer's one layer.
@@ -1803,8 +1865,8 @@ buffer from the previous frame's transforms"), the first half of the temporal fa
   pipeline serves both.
   Its light from the surroundings is the lighting pass's own `environment_light` ("Indirect
   light"): `indirect` from the prefiltered sky bound after the scene behind, the environment
-  specular, and the probes, bound last (22 on the portable variant, after the atlas at 21; 20 of
-  the bindless slot table, after the atlas at 19). Two screen-space terms read the opaque scene
+  specular, and the probes and their captured faces, bound last (22 and 23 on the portable variant,
+  after the atlas at 21; 20 and 21 of the bindless slot table, after the atlas at 19). Two screen-space terms read the opaque scene
   and stay that scene's, so a see-through surface takes neither: ambient occlusion, which is
   found in the opaque depth the surface is not in, so the value behind a pane is the occlusion of
   what lies behind it and would darken the pane by that; and the screen-space reflection, which

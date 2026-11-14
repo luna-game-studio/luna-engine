@@ -424,8 +424,7 @@ A box in the world that paints a Material onto the opaque surfaces inside it, dr
 _Avoid_: Stamp, projector (the term is Decal; it does project, along its box's own axis, and is tested per pixel), deferred texture
 
 **Probe**:
-A sphere carrying an environment, so the reflection and the indirect light of a surface inside it can be taken from it rather than from the sky.
-The radiance it holds and the band over which it fades into a neighbour are its own; the capture that would fill it from the scene is not built.
+A sphere or a box that captures the scene around it from its centre, one face a frame, so the reflection and the indirect light of a surface inside it are taken from it rather than from the sky. A reflection is read where the reflected ray leaves its volume, so a box that fits a room shows each wall where it is; the band over which it fades into a neighbour, its intensity and when it is captured again are its own. Until its capture lands, and while every capture slot is taken, it shows its colour stand-in.
 _Avoid_: Reflection capture, envmap, IBL probe
 
 **Fog**:
