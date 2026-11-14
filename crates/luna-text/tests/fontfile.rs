@@ -80,6 +80,39 @@ fn invalid_data_loads_no_font() {
 }
 
 #[wasm_bindgen_test(unsupported = test)]
+fn unloading_a_face_drops_its_data_and_keeps_the_other_ids() {
+    const TTF: &[u8] = include_bytes!("fonts/inter_subset.ttf");
+    let mut db = FontDb::new();
+    let hebrew = db.load(HEBREW.to_vec()).unwrap()[0];
+    let inter = db.load(TTF.to_vec()).unwrap()[0];
+    let held = db.data_bytes();
+    assert!(held > TTF.len(), "the decompressed WOFF2 and the TTF");
+    assert_ne!(db.glyph_index(hebrew, '\u{05d0}'), 0);
+
+    db.unload(hebrew);
+    assert_eq!(db.data_bytes(), TTF.len(), "only the other face's file");
+    assert_eq!(db.glyph_index(hebrew, '\u{05d0}'), 0, "no glyphs");
+    assert_eq!(db.metrics(hebrew, 16.0).height, 0.0, "no metrics");
+    assert_eq!(
+        db.info(hebrew).family,
+        "Noto Sans Hebrew",
+        "it keeps its names"
+    );
+    assert_eq!(db.len(), 2, "its id stays allocated");
+    let mut zwj = luna_text::Paragraph::new();
+    zwj.add_text("\u{200d}", luna_text::TextStyle::new(hebrew, 16.0));
+    assert_eq!(zwj.shape(&db).width, 0.0, "text in it shapes to nothing");
+    assert_ne!(
+        db.glyph_index(inter, 'a'),
+        0,
+        "the other face keeps its data"
+    );
+    let again = db.load(HEBREW.to_vec()).unwrap()[0];
+    assert!(again != hebrew && again != inter, "a new id");
+    assert_eq!(db.data_bytes(), held);
+}
+
+#[wasm_bindgen_test(unsupported = test)]
 fn created_font_file_has_names_and_glyphs() {
     let mut db = FontDb::new();
     let font = db.load(INTER.to_vec()).unwrap()[0];

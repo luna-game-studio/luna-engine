@@ -12,7 +12,7 @@ use luna_app::{
     ApiCall, CapError, CapabilityDesc, Effects, Example, Module, ModuleContext, ModuleError,
     ModuleManifest, api_facade, set_state_blob,
 };
-use luna_ecs::{Component, Entity, Registry, Stage, Symbol, component};
+use luna_ecs::{Component, Entity, QueryState, Registry, Stage, Symbol, SystemDesc, component};
 use luna_format::{Document, Span};
 use serde_json::{Value, json};
 
@@ -22,6 +22,7 @@ use crate::asset_ref;
 use crate::contract::{self, CONTRACTS_BLOB};
 use crate::database::{self, Database, Shared, lock, normalize};
 use crate::index::{self, is_source};
+use crate::residency::{AssetResidency, PAYLOAD_BLOB, Preload, RESIDENCY};
 use crate::scene::{AssetId, Name, tree};
 use crate::text::{KINDS_BLOB, kinds, write_scene};
 
@@ -45,8 +46,8 @@ component! {
     /// the imported form (`u32::MAX` and 0 for an entity file); `key` (most significant word
     /// first) the FNV-1a 128 hash of an entity file's bytes, or an import's key: the hash of
     /// the source, the importer and its version, the resolved settings and the dependencies;
-    /// `state` [`Asset::READY`] or [`Asset::FAILED`]. Its id is its [`AssetId`]; where its file
-    /// is, the project's index knows (`luna.assets.v1`).
+    /// `state` [`Asset::READY`], [`Asset::FAILED`] or [`Asset::UNLOADED`]. Its id is its
+    /// [`AssetId`]; where its file is, the project's index knows (`luna.assets.v1`).
     #[derive(Default)]
     pub struct Asset {
         #[symbol] pub kind: u32,
@@ -62,6 +63,9 @@ impl Asset {
     pub const READY: u32 = 1;
     /// The importer failed; the entity holds whatever it wrote before failing.
     pub const FAILED: u32 = 2;
+    /// A stub: nothing used the import, so its payload went; its entities, their rows and the
+    /// blobs code wrote on them stay, and loading it, or a field naming it, brings it back.
+    pub const UNLOADED: u32 = 3;
 }
 
 component! {
@@ -91,20 +95,42 @@ component! {
 }
 
 component! {
-    /// On the `luna.assets` singleton: every `watch_ms` milliseconds, natively, the system
+    /// On the `luna.assets` singleton. Every `watch_ms` milliseconds, natively, the system
     /// `luna.assets.watch` looks at the files behind loaded assets and imports or reads again
-    /// those that changed; 0 turns it off. 500 in debug builds, 0 in release builds.
+    /// those that changed; 0 turns it off; 500 in debug builds, 0 in release builds. Every
+    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use, loads again the
+    /// stubs among them, and unloads the imports it can read back that nothing used for
+    /// `idle_ms` (0: never by idle time), then, while the resident imports hold more than
+    /// `ram_budget_mb` MiB (0: no budget), the one unused longest; `sweep_ms` 0 turns residency
+    /// off. Nothing reads `reload_mb` yet: a sweep loads again every stub in use, whatever its
+    /// size.
     pub struct AssetSettings {
         #[unit(ms)]
         pub watch_ms: u32,
+        pub ram_budget_mb: u32,
+        #[unit(ms)]
+        pub idle_ms: u32,
+        #[unit(ms)]
+        pub sweep_ms: u32,
+        pub reload_mb: u32,
     }
 }
 
 impl Default for AssetSettings {
     fn default() -> Self {
         let on = cfg!(debug_assertions) && !cfg!(target_arch = "wasm32");
+        // shortcut: the residency defaults are placeholders no measurement stands behind; set
+        // them from a scene switch measured with them.
         AssetSettings {
             watch_ms: if on { 500 } else { 0 },
+            ram_budget_mb: if cfg!(target_arch = "wasm32") {
+                256
+            } else {
+                1024
+            },
+            idle_ms: 10_000,
+            sweep_ms: 1000,
+            reload_mb: 16,
         }
     }
 }
@@ -269,15 +295,22 @@ impl Module for AssetsModule {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
             .docs_dir("crates/luna-scene/docs")
             .requires(SCENE, "*")
-            .contract_components(&[Asset::NAME, AssetSettings::NAME])
+            .contract_components(&[
+                Asset::NAME,
+                AssetSettings::NAME,
+                AssetResidency::NAME,
+                Preload::NAME,
+            ])
             .contract_blobs(&[
                 SOURCE_BLOB,
                 DEPS_BLOB,
                 KINDS_BLOB,
                 CONTRACTS_BLOB,
                 PROJECT_BLOB,
+                PAYLOAD_BLOB,
             ])
             .provides_label(WATCH)
+            .provides_label(RESIDENCY)
             .provides_api(assets_api::NAME, 2)
             .provides_api(importer_api::NAME, 0)
     }
@@ -293,6 +326,9 @@ impl Module for AssetsModule {
         let registry = ctx.registry();
         registry.register::<Asset>();
         registry.register::<AssetSettings>();
+        registry.register::<AssetResidency>();
+        registry.register::<Preload>();
+        registry.register_blob(PAYLOAD_BLOB);
         registry.register_blob(SOURCE_BLOB);
         registry.register_blob(DEPS_BLOB);
         registry.register_blob(KINDS_BLOB);
@@ -334,6 +370,16 @@ impl Module for AssetsModule {
         ctx.add_system(Stage::Last, WATCH, move |registry| {
             crate::import::watch(registry, &d)
         });
+        let mut sweep = SystemDesc::new(RESIDENCY, Stage::Last);
+        sweep.labels = vec![RESIDENCY.into()];
+        sweep.after = vec![WATCH.into()];
+        sweep.exclusive = true;
+        let d = db.clone();
+        // What other modules declared to the mark, whether they loaded before or after this.
+        let declared = crate::residency::declarations(ctx.registry());
+        ctx.system(sweep, move |registry, _: &mut QueryState<()>| {
+            crate::residency::run(registry, &d, &declared)
+        })?;
         capabilities(ctx, db)
     }
 }
@@ -752,15 +798,20 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     ctx.capability(
         CapabilityDesc {
             title: "List assets".into(),
-            summary: "Lists the project's assets: ids, paths, kinds and whether they are loaded.".into(),
+            summary: "Lists the project's assets: ids, paths, kinds and whether they are loaded."
+                .into(),
             description: "Every asset of the project as `{id, path, kind, state}`: entity files \
                           (`scene` and data kinds), presets and sources with a description \
                           (`import`), from the index of the last scan (when `luna.assets` loaded, \
                           or `asset.check` without `path` and `text`), the assets of mounted \
                           packs (which win for the same id), and sources imported without one. \
-                          `state` is `ready` or `failed` for an asset in the Registry, \
-                          else `unloaded`. `kind` keeps only that kind; `under` only paths below \
-                          that directory. Sorted by path."
+                          `state` is `ready` (loaded; an import the last sweep found in use), \
+                          `warm` (an import loaded and unused, kept for the idle time), \
+                          `unloaded` (a stub: its entities stay, its payload went; loading it \
+                          brings it back), `failed` or `not_loaded` (no entity yet); an import \
+                          with an entity also gets `bytes`, its payload's size. `kind` keeps \
+                          only that kind; `under` only paths below that directory. Sorted by \
+                          path."
                 .into(),
             keywords: ["asset", "list", "file", "project", "id", "path"]
                 .map(String::from)
@@ -770,7 +821,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "properties": { "kind": { "type": "string" }, "under": { "type": "string" } },
             }),
             idempotent: true,
-            examples: vec![Example::new(json!({ "kind": "scene" }), "the project's scenes")],
+            examples: vec![Example::new(
+                json!({ "kind": "scene" }),
+                "the project's scenes",
+            )],
             ..CapabilityDesc::new("asset.list", Effects::ReadOnly)
         },
         move |app, args| {
@@ -807,28 +861,83 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     .map(|(id, p)| (p.clone(), "import".into(), *id)),
             );
             assets.sort();
-            let state = |id: u64| {
-                let e = d.loaded_entity(&app.registry, id);
-                match e.and_then(|e| app.registry.get::<Asset>(e)).map(|a| a.state) {
+            let w = &app.registry;
+            let entry = |id: u64, path: String, kind: String| {
+                let e = d.loaded_entity(w, id);
+                let held = e.and_then(|e| w.get::<AssetResidency>(e));
+                let state = match e.and_then(|e| w.get::<Asset>(e)).map(|a| a.state) {
+                    None => "not_loaded",
                     Some(Asset::FAILED) => "failed",
+                    Some(Asset::UNLOADED) => "unloaded",
+                    Some(_) if held.is_some_and(|r| !r.in_use) => "warm",
                     Some(_) => "ready",
-                    None => "unloaded",
+                };
+                let mut v =
+                    json!({ "id": id_text(id), "path": path, "kind": kind, "state": state });
+                if e.is_some() && kind == "import" {
+                    v["bytes"] = json!(held.map_or(0, |r| r.bytes));
                 }
+                v
             };
             let list: Vec<Value> = assets
                 .into_iter()
                 .filter(|a| kind.is_none_or(|k| a.1 == k))
                 .filter(|a| {
-                    under
-                        .as_ref()
-                        .is_none_or(|u| a.0.strip_prefix(u.as_str()).is_some_and(|r| r.starts_with('/')))
+                    under.as_ref().is_none_or(|u| {
+                        a.0.strip_prefix(u.as_str())
+                            .is_some_and(|r| r.starts_with('/'))
+                    })
                 })
-                .map(|(path, kind, id)| {
-                    json!({ "id": id_text(id), "path": path, "kind": kind, "state": state(id) })
-                })
+                .map(|(path, kind, id)| entry(id, path, kind))
                 .collect();
             Ok(json!(list))
         },
+    )?;
+
+    let d = db.clone();
+    ctx.capability(
+        CapabilityDesc {
+            title: "Asset residency statistics".into(),
+            summary: "The residency policy, the imports in use, warm and unloaded with their \
+                      bytes, per payload blob, and the unload and reload counters."
+                .into(),
+            description: "An import nothing uses stays resident (warm) for `idle_ms`, then \
+                          becomes a stub: its entities stay, the blobs its import put on them \
+                          (its payload) go; while the resident imports hold more than \
+                          `ram_budget_mb` MiB, the warm one unused longest goes first. Returns \
+                          the policy (`ram_budget_mb`, `idle_ms`, `sweep_ms`, `reload_mb` of \
+                          `luna-scene::AssetSettings`); `resident` and `resident_bytes`, the \
+                          imports holding their payload, of them `in_use` and `warm` (with \
+                          `warm_bytes`); `unloaded`, the stubs; `over_budget`, whether the last \
+                          sweep left the resident imports above the budget, with only imports \
+                          in use or that cannot be read back (from bytes with no file) left to \
+                          unload; `by_blob`, the \
+                          resident bytes per payload blob name, which is what each kind of \
+                          asset holds; the counters since the module loaded: `unloads` \
+                          (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes` and \
+                          `warm_hits` (a warm import found in use again); and the last mark's \
+                          `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
+                          not counted. Change the policy with `luna.registry.set` in \
+                          `script.eval`."
+                .into(),
+            keywords: [
+                "asset",
+                "memory",
+                "ram",
+                "budget",
+                "unload",
+                "residency",
+                "资源",
+                "内存",
+            ]
+            .map(String::from)
+            .to_vec(),
+            input_schema: json!({ "type": "object", "properties": {} }),
+            idempotent: true,
+            examples: vec![Example::new(json!({}), "what the loaded imports hold")],
+            ..CapabilityDesc::new("asset.stats", Effects::ReadOnly)
+        },
+        move |app, _| Ok(crate::residency::stats(&mut app.registry, &d)),
     )?;
 
     let d = db.clone();

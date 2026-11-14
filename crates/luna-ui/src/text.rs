@@ -700,6 +700,12 @@ impl UiText {
     }
 }
 
+/// Bytes of font data the font database holds, each file once and a WOFF or WOFF2 file
+/// decompressed, once text has been laid out.
+pub fn font_data_bytes(registry: &Registry) -> Option<usize> {
+    read(registry).map(|t| t.db.data_bytes())
+}
+
 /// Brings the text cache up to date with the Registry's font and translation entities. Layout
 /// calls it first.
 pub fn sync(registry: &mut Registry) {
@@ -760,8 +766,17 @@ pub fn sync(registry: &mut Registry) {
 fn sync_fonts(registry: &mut Registry, t: &mut UiText, data: &[Entity], all: bool) {
     let b = t.blobs;
     let entities: BTreeMap<Entity, UiFont> = crate::all::<UiFont>(registry).into_iter().collect();
-    t.fonts.retain(|e, _| entities.contains_key(e));
     let db = &mut t.db;
+    // A face no font has any more keeps no data; fonts without a file share the built-in one.
+    let default = t.default_font;
+    let drop_face = |db: &mut FontDb, id: FontId| {
+        if id != default {
+            db.unload(id);
+        }
+    };
+    for (_, gone) in t.fonts.extract_if(|e, _| !entities.contains_key(e)) {
+        drop_face(db, gone);
+    }
     // Faces: a variation after its base, so a reloaded base reloads its variations.
     let depth = |mut e: Entity| {
         let mut d = 0;
@@ -794,13 +809,20 @@ fn sync_fonts(registry: &mut Registry, t: &mut UiText, data: &[Entity], all: boo
                 // A font without a file is the built-in face.
                 None => t.default_font,
                 Some(data) => match db.load(data.to_vec()) {
-                    Ok(faces) => match faces.get(f.face as usize) {
-                        Some(&id) => id,
-                        None => {
-                            log::warn!("font {} has no face {}", e.to_bits(), f.face);
-                            continue;
+                    Ok(faces) => {
+                        let face = faces.get(f.face as usize).copied();
+                        // The file's other faces (a collection's) are no font's.
+                        for &other in faces.iter().filter(|&&o| Some(o) != face) {
+                            drop_face(db, other);
                         }
-                    },
+                        match face {
+                            Some(id) => id,
+                            None => {
+                                log::warn!("font {} has no face {}", e.to_bits(), f.face);
+                                continue;
+                            }
+                        }
+                    }
                     Err(err) => {
                         log::warn!("font {} does not load: {err:?}", e.to_bits());
                         continue;
@@ -808,9 +830,9 @@ fn sync_fonts(registry: &mut Registry, t: &mut UiText, data: &[Entity], all: boo
                 },
             },
         };
-        // shortcut: replaced faces stay in the FontDb (it cannot unload them); add unloading
-        // when apps stream fonts in and out.
-        t.fonts.insert(e, id);
+        if let Some(old) = t.fonts.insert(e, id).filter(|&old| old != id) {
+            drop_face(db, old);
+        }
         t.bases.insert(e, f.base);
         reloaded.push(e);
     }

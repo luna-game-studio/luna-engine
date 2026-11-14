@@ -1,9 +1,11 @@
 //! Images and fonts rich text names by asset path: the `luna.assets` entity of that path
-//! (`luna_scene::find_path`), once imported. An image is the asset's `luna-renderer::Texture`,
-//! copied into a `UiTexture` on the same entity (UI drawing reads only those); a font is the
-//! asset's `UiFont`. Labels follow their assets: images whose texture is imported again take
-//! its new size, and a label whose text named a missing asset parses it again once that is
-//! imported.
+//! (`luna_scene::find_path`), once imported, resident or a stub. An image is the asset's
+//! `luna-renderer::Texture`, given a `UiTexture` of its size on the same entity, which UI
+//! drawing reads and samples from the `Texture`'s own texels; a font is the asset's `UiFont`.
+//! The label records the assets it found in `luna-ui::rich_assets`, so they stay loaded while
+//! it shows them and a stub among them loads again. Labels follow their assets: images whose
+//! texture is imported again take its new size, and a label whose text named a missing asset
+//! parses it again once that is imported.
 
 use std::cell::RefCell;
 
@@ -12,7 +14,8 @@ use luna_renderer::Texture;
 use luna_scene::{Asset, AssetId};
 use luna_text::rich::RichDoc;
 
-use crate::draw::{PIXELS_BLOB, UiTexture};
+use super::RICH_ASSETS_BLOB;
+use crate::draw::UiTexture;
 use crate::text::UiFont;
 
 /// The assets imported since the labels last followed them.
@@ -89,9 +92,12 @@ impl<'a> Lookup<'a> {
         self.registry
     }
 
+    /// The asset of `path` with its `T`, resident or a stub (which the label then holds, so it
+    /// loads again).
     fn asset<T: luna_ecs::Component>(&self, path: &str, what: &str) -> Option<(Entity, &'a T)> {
+        let usable = |a: &Asset| matches!(a.state, Asset::READY | Asset::UNLOADED);
         let found = luna_scene::find_path(self.registry, path)
-            .filter(|&e| (self.registry.get::<Asset>(e)).is_some_and(|a| a.state == Asset::READY))
+            .filter(|&e| (self.registry.get::<Asset>(e)).is_some_and(usable))
             .and_then(|e| Some((e, self.registry.get::<T>(e)?)));
         if found.is_some() {
             return found;
@@ -110,22 +116,47 @@ impl<'a> Lookup<'a> {
 
     /// The font of `path`.
     pub(super) fn font(&self, path: &str) -> Option<u64> {
-        self.asset::<UiFont>(path, "font").map(|(e, _)| e.to_bits())
+        let (e, _) = self.asset::<UiFont>(path, "font")?;
+        self.found.borrow_mut().push(e);
+        Some(e.to_bits())
     }
 }
 
-/// Copies asset `e`'s renderer texture into its `UiTexture`, once found and when imported again.
-// shortcut: the pixels are held twice (renderer and UI); share them when UI textures may be
-// renderer textures.
+/// Records on label `e` the assets its paths `found` (added to those it held when `keep`), so
+/// they stay loaded while it shows them, and gives the images among them their `UiTexture`.
+pub(super) fn hold(registry: &mut Registry, e: Entity, found: &[Entity], keep: bool) {
+    for &t in found {
+        mirror(registry, t);
+    }
+    let id = registry.register_blob(RICH_ASSETS_BLOB);
+    let held = registry.blob(e, id).unwrap_or_default();
+    let mut all: Vec<u64> = (held.as_chunks::<8>().0.iter())
+        .map(|b| u64::from_le_bytes(*b))
+        .filter(|_| keep)
+        .chain(found.iter().map(|t| t.to_bits()))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    let bytes: Vec<u8> = all.iter().flat_map(|b| b.to_le_bytes()).collect();
+    if held != bytes {
+        match bytes.is_empty() {
+            true => registry.remove_blob(e, id),
+            false => registry.set_blob(e, id, bytes),
+        };
+    }
+}
+
+/// Gives asset `e`'s renderer texture a `UiTexture` of its size, once found and when imported
+/// again. With no pixels of its own the UI draws the `Texture`'s texels, and while the asset is
+/// a stub, which has none, its transparent placeholder.
 pub(super) fn mirror(registry: &mut Registry, e: Entity) {
     let Some(&Texture { width, height }) = registry.get::<Texture>(e) else {
         return;
     };
-    let from = registry.blob_id(luna_renderer::PIXELS_BLOB);
-    let pixels = from.and_then(|b| registry.blob(e, b)).map(<[u8]>::to_vec);
-    let to = registry.register_blob(PIXELS_BLOB);
-    registry.insert(e, (UiTexture { width, height },));
-    registry.set_blob(e, to, pixels.unwrap_or_default());
+    let t = UiTexture { width, height };
+    if registry.get::<UiTexture>(e) != Some(&t) {
+        registry.insert(e, (t,));
+    }
 }
 
 /// Follows the assets imported since the last frame in `doc`: its images take their

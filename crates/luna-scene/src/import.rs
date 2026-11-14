@@ -516,7 +516,46 @@ pub(crate) fn import(
         asset.state = Asset::FAILED;
     }
     registry.insert(target, (AssetId { id }, asset));
-    loaded.map(|_| (target, from_cache))
+    let (_, brought) = loaded?;
+    crate::residency::loaded(registry, db, target, &brought);
+    Ok((target, from_cache))
+}
+
+/// Writes the payload of stub `target`, the import `id` of source `path`, back into its
+/// entities. While the files it loaded from all have the size and time they had then, that is
+/// the import cache's entry under the key it loaded under with its part sections applied, and
+/// no source is read or hashed; otherwise it is imported again ([`import`]).
+pub(crate) fn reload(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    path: &str,
+    target: Entity,
+) -> Result<(), CapError> {
+    let (root, unchanged) = {
+        let d = lock(db);
+        let w = d.watched.get(&id);
+        let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
+        (
+            d.root.clone(),
+            w.and_then(|w| w.cached.clone()).filter(|_| same),
+        )
+    };
+    let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
+    let Some((output, sections)) = cached else {
+        return import(registry, db, path, None, None, false).map(drop);
+    };
+    let scene = match sections.is_empty() {
+        true => output,
+        false => apply_parts(registry, id, &output, &sections, &format!("{path}.luna"))?,
+    };
+    let (_, brought) = load_into(registry, target, &scene, &mut |w, i, h| load_asset(w, i, h))
+        .map_err(|e| CapError::Failed(format!("{path}: {e}")))?;
+    if let Some(a) = registry.get_mut::<Asset>(target) {
+        a.state = Asset::READY;
+    }
+    crate::residency::loaded(registry, db, target, &brought);
+    Ok(())
 }
 
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
@@ -652,16 +691,16 @@ fn plan(
         dependencies(registry, db, &api, path, &mut scratch, &mut dep, &mut files).map(|()| {
             let row = settings.as_ref().map(|s| s.1.as_slice());
             let key = cache_key(&bytes, &importer, row, &dep);
-            lock(db).watched.insert(
-                id,
-                Watched {
+            // A cook leaves the record alone: the asset stays loaded under its own key.
+            if wanted == Wanted::Asset {
+                let files = files.iter().map(|f| (f.clone(), stat_of(&root, f)));
+                let watched = Watched {
                     path: path.to_string(),
-                    files: files
-                        .iter()
-                        .map(|f| (f.clone(), stat_of(&root, f)))
-                        .collect(),
-                },
-            );
+                    files: files.collect(),
+                    cached: Some((key, sections.clone())),
+                };
+                lock(db).watched.insert(id, watched);
+            }
             let asset = Asset {
                 kind: registry.intern("import").0,
                 importer: registry.intern(&importer.table).0,
@@ -721,7 +760,8 @@ fn plan(
 
 /// The system `luna.assets.watch`: every `AssetSettings.watch_ms` milliseconds (natively; 0
 /// turns it off), it looks at the size and time of the files behind the loaded assets and
-/// imports again, or reads again in place, each asset whose files changed.
+/// imports again, or reads again in place, each asset whose files changed; a stub waits until
+/// it loads again.
 pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
     let settings = registry.find_singleton(ASSETS);
     let ms = settings
@@ -747,7 +787,15 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         (root, changed)
     };
     for (id, path) in changed {
-        let done = match (is_source(&path), find(registry, id)) {
+        // A stub's files are read when it loads again.
+        let found = find(registry, id);
+        let stub = found
+            .and_then(|e| registry.get::<Asset>(e))
+            .map(|a| a.state);
+        if stub == Some(Asset::UNLOADED) {
+            continue;
+        }
+        let done = match (is_source(&path), found) {
             (true, _) => import(registry, db, &path, None, None, false)
                 .map(|_| ())
                 .map_err(|e| e.to_string()),

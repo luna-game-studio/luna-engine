@@ -658,7 +658,10 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind, upright: b
         return choice;
     };
     let face = db.face(font);
-    if let Source::Sfnt { blob, index } = &face.source {
+    // An unloaded face has no data to shape with; the placeholder's glyphs draw nothing.
+    if let Source::Sfnt { blob, index } = &face.source
+        && !blob.is_empty()
+    {
         choice.instance = instance(blob.clone(), *index);
     }
     choice.language = style.language.as_deref().and_then(|l| l.parse().ok());

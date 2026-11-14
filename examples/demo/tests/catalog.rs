@@ -38,6 +38,7 @@ const KEEP: &[&str] = &[
     "ui.layout.explain",
     "ui.stats",
     "resource.stats",
+    "asset.stats",
     "physics.stats",
     // The whole Registry or a module's whole state, and running fixed steps.
     "ecs.snapshot.save",

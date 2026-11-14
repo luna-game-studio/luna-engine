@@ -151,9 +151,12 @@ fn an_image_imported_again_draws_at_its_new_size() {
     assert_eq!(size(&drawn[0]), [10.0, 40.0]);
     let after = ui.get::<UiRichTextState>(e).content;
     assert!(after[1] > before[1], "laid out again: {before:?} {after:?}");
-    let blob = ui.app.registry.blob_id(draw::PIXELS_BLOB).unwrap();
-    let pixels = ui.app.registry.blob(asset, blob).unwrap();
-    assert_eq!(&pixels[..4], [0, 255, 0, 255], "the new pixels");
+    let texture = ui.app.registry.get::<draw::UiTexture>(asset).copied();
+    let size = draw::UiTexture {
+        width: 10,
+        height: 40,
+    };
+    assert_eq!(texture, Some(size), "drawn from the new texels");
 }
 
 #[test]

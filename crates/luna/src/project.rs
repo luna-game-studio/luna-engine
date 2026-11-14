@@ -161,13 +161,15 @@ impl Project {
     }
 
     /// Reads the project file at `path` for the build's built-in feature tags; its directory is
-    /// the root. A pack (`.lpk`) is a packaged build's project instead ([`Project::from_pack`]).
+    /// the root. A pack (`.lpk`) is a packaged build's project instead ([`Project::from_pack`]),
+    /// mapped natively rather than read into memory.
     pub fn open(path: impl AsRef<Path>) -> Result<Project, String> {
         let path = path.as_ref();
+        #[cfg(not(target_arch = "wasm32"))]
         if path.extension().is_some_and(|e| e == "lpk") {
-            let bytes =
-                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            return Project::from_pack(bytes).map_err(|e| format!("{}: {e}", path.display()));
+            let pack = luna_scene::Pack::map(path);
+            let project = pack.and_then(Project::packaged);
+            return project.map_err(|e| format!("{}: {e}", path.display()));
         }
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -179,8 +181,12 @@ impl Project {
 
     /// A packaged build's project: the pack's `project.luna`, read for the build's built-in
     /// feature tags, with the pack mounted and no root to read files from.
-    pub fn from_pack(bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<Project, String> {
-        let pack = luna_scene::Pack::read(bytes)?;
+    pub fn from_pack(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Project, String> {
+        Project::packaged(luna_scene::Pack::read(bytes)?)
+    }
+
+    /// The project of `pack`, mounted, as [`Project::from_pack`] reads it.
+    fn packaged(pack: luna_scene::Pack) -> Result<Project, String> {
         let text = pack
             .get_path("project.luna")
             .map(|e| String::from_utf8_lossy(e.data).into_owned())

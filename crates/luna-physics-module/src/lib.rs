@@ -513,6 +513,12 @@ pub struct Physics {
     /// Shapes `spawn_body` made since the last sync-in with the bytes it wrote to their blobs;
     /// sync-in caches those whose blob still holds them, so it does not read them back.
     primed: BTreeMap<Entity, (ShapeRef, Box<[u8]>)>,
+    /// Bodies not made because their shape entity had no shape blob, by shape entity; sync-in
+    /// makes them when the blob arrives.
+    // shortcut: a body restored with `PhysicsBody` 0 from a snapshot taken while it waited does
+    // not wait again (a rebuilt cache starts empty); find such bodies in `sync_all` if snapshots
+    // taken mid-wait turn up.
+    waiting: BTreeMap<Entity, Vec<Entity>>,
     /// Bodies awake after the last sync-out.
     awake: Vec<BodyId>,
     /// Poses that moved kinematic bodies reach in the next fixed step.
@@ -630,6 +636,7 @@ impl Physics {
             shapes: BTreeMap::new(),
             shape_feed: ChangeFeed::default(),
             primed: BTreeMap::new(),
+            waiting: BTreeMap::new(),
             awake: Vec::new(),
             kinematic_targets: Vec::new(),
             steps: 0,
@@ -1504,24 +1511,35 @@ pub fn sync_in(registry: &mut Registry) {
 
 /// The shape entities bodies were made from whose shape blob was set or that were despawned
 /// since the last sync-in (every one after the log dropped entries), sorted; their shapes are
-/// read again when next asked for.
+/// read again when next asked for. Bodies waiting for a shape whose blob arrived lose their
+/// `PhysicsBody` of id 0, so this sync-in makes them.
 fn edited_shapes(registry: &mut Registry, physics: &mut Physics) -> Vec<Entity> {
     let blob = registry.register_blob(SHAPE_BLOB);
-    let mut edited: Vec<Entity> = match physics
+    let (mut edited, arrived): (Vec<Entity>, Vec<Entity>) = match physics
         .shape_feed
         .poll(registry, |_| vec![ChangeLogKey::Blob(blob)])
     {
-        Poll::Changed(log) => log
-            .into_iter()
-            .filter(|e| physics.shapes.contains_key(e))
-            .collect(),
-        Poll::Nothing => Vec::new(),
-        Poll::Missed => physics.shapes.keys().copied().collect(),
+        Poll::Changed(log) => (log.into_iter()).partition(|e| physics.shapes.contains_key(e)),
+        Poll::Nothing => (Vec::new(), Vec::new()),
+        Poll::Missed => (
+            physics.shapes.keys().copied().collect(),
+            physics.waiting.keys().copied().collect(),
+        ),
     };
     edited.sort_unstable_by_key(|e| e.to_bits());
     edited.dedup();
     for e in &edited {
         physics.shapes.remove(e);
+    }
+    for s in arrived {
+        if registry.blob(s, blob).is_none() {
+            continue;
+        }
+        for e in physics.waiting.remove(&s).unwrap_or_default() {
+            if registry.get::<PhysicsBody>(e).is_some_and(|p| p.id == 0) {
+                registry.remove::<PhysicsBody>(e);
+            }
+        }
     }
     for (e, (shape, bytes)) in std::mem::take(&mut physics.primed) {
         if registry.blob(e, blob) == Some(&bytes[..]) {
@@ -1709,6 +1727,7 @@ fn create_bodies(registry: &mut Registry, physics: &mut Physics, mut new: Vec<En
         return;
     }
     new.sort_unstable_by_key(|e| e.to_bits());
+    let shape_blob = registry.register_blob(SHAPE_BLOB);
     let mut created = Vec::with_capacity(new.len());
     for e in new {
         let rb = *registry.get::<RigidBody>(e).unwrap();
@@ -1742,6 +1761,14 @@ fn create_bodies(registry: &mut Registry, physics: &mut Physics, mut new: Vec<En
                     }),
                 );
                 created.push(id);
+            }
+            None if rb
+                .shape
+                .is_some_and(|s| registry.blob(s, shape_blob).is_none()) =>
+            {
+                let s = rb.shape.unwrap();
+                log::info!("luna.physics: entity {e:?} waits for a shape on entity {s:?}");
+                physics.waiting.entry(s).or_default().push(e);
             }
             None => log::warn!(
                 "luna.physics: no body for entity {e:?}: check its shape entity {:?}, motion type {}, motion quality {}, layer {}, allowed DOFs {}, group filter {} and step overrides",
