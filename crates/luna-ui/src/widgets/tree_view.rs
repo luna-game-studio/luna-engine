@@ -1075,7 +1075,6 @@ struct Shown {
     color: [f32; 4],
     overrun: u8,
     direction: u8,
-    translate: bool,
 }
 
 /// Places label `e` as `s` says; returns whether anything a layout reads changed.
@@ -1093,7 +1092,6 @@ fn show_label(registry: &mut Registry, e: Entity, s: &Shown) -> bool {
         autowrap: text::AUTOWRAP_OFF,
         overrun: s.overrun,
         text_direction: s.direction,
-        auto_translate: s.translate,
         ..l
     };
     changed |= put(registry, e, label);
@@ -1308,7 +1306,6 @@ fn place_labels(
                     color,
                     overrun: cell.overrun,
                     direction: cell.text_direction,
-                    translate: !(cell.editable && cell.mode == CELL_MODE_STRING),
                 });
             }
         }
@@ -1338,7 +1335,6 @@ fn place_labels(
                 color: tc,
                 overrun: text::OVERRUN_TRIM_ELLIPSIS,
                 direction: col.title_direction,
-                translate: true,
             });
         }
     }
