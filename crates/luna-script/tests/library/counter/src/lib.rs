@@ -8,6 +8,9 @@
 //! it, where the TypeScript wraps to 0, so a test can fault the module with a panic in the
 //! library.
 
+// Statement by statement as the emitter writes TypeScript's index loops and comparisons.
+#![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
+
 use luna_abi::{COMPILED_IDS, Compiled, Host, HotModule, status};
 use luna_script_rt::{self as rt, Call, Fault, Reader, Throw, Writer};
 

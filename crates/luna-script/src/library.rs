@@ -547,7 +547,7 @@ impl Linked {
         part: Option<*mut Scope>,
     ) -> Result<(), Fail> {
         let scope = match part {
-            Some(p) => p as *mut Scope<'static, 'static>,
+            Some(p) => p.cast(),
             None => host.shared.current(),
         };
         let mut call = Call::new(scope, host, captures);
@@ -633,7 +633,7 @@ impl<'h> Call<'h> {
     fn new(scope: *mut Scope, host: &'h Host, captures: &'h [u8]) -> Call<'h> {
         crate::testing::CALLS.set(crate::testing::CALLS.get() + 1);
         Call {
-            scope: scope as *mut Scope<'static, 'static>,
+            scope: scope.cast(),
             host,
             part: false,
             captures,
