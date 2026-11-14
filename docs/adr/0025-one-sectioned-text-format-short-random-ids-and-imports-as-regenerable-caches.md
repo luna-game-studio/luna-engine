@@ -32,3 +32,7 @@ We chose this because:
 - A field removed from a component breaks the files that set it until they are fixed: unknown names are errors.
 - The browser loads packs. Text and imports run natively, and in the browser only when text is handed over directly.
 - `check` and `pack` join the capability verbs.
+
+## Status
+
+ADR 0045 supersedes the text format: files are TOML on disk and JSON on the wire over one data model, with the kind in the file name, `[[entity]]` tables, references as strings, values without unit suffixes or `#hex`, `when` sub-tables, and edits that keep comments. ADR 0046 supersedes hand-written module docs and API descriptions. What stands: asset ids and path hints, the source plus its import description as the asset with imports as regenerable caches, descriptors with field hints typing values, composition expanded at load, binary scenes in packs, and no templates or constants.
