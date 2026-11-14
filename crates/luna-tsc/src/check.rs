@@ -1834,6 +1834,19 @@ impl<'c, 'a> Fx<'c, 'a> {
                         Ty::Void | Ty::Opt(_) => {
                             return construct("returns a value that may be undefined");
                         }
+                        // A handler's result crosses as numbers and booleans, field by field.
+                        Ty::Rec(s)
+                            if kind == FunKind::Handler
+                                && let Shape::Layout { layout, .. } = self.shape(*s)
+                                && (layout.fields.iter()).any(|f| {
+                                    f.count != 1
+                                        || matches!(f.kind, FieldKind::U64 | FieldKind::I64)
+                                }) =>
+                        {
+                            return construct(
+                                "returns a record with an array or a 64-bit integer field",
+                            );
+                        }
                         _ => e,
                     }
                 }

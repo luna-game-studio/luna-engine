@@ -400,3 +400,62 @@ export function load(): void {
         json!([{ "hp": -1 }, { "hp": 5 }, { "on": 0 }, { "on": 1 }])
     );
 }
+
+#[test]
+fn a_handler_returning_a_component_gives_the_same_json_in_both_forms() {
+    let code = r#"import { array, bool, capability, component, entity, f32, i16, Status } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Pose = component("t.rec::Pose", { x: f32, n: i16, on: bool, who: entity });
+export const Path = component("t.rec::Path", { at: array(f32, 2) });
+
+export function load(): void {
+  capability({ id: "t.rec.put", effects: "mutating", summary: "Gives `e` a pose and a path.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    cx.commands.insert(e, Pose, { x: 0.1, n: -3, on: true, who: e });
+    cx.commands.insert(e, Path, { at: [0.5, 2] });
+    return { done: true };
+  });
+  capability({ id: "t.rec.pose", effects: "read_only", summary: "The pose of `e`.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    const p = cx.registry.get(e, Pose);
+    if (!p) throw new Status("NOT_FOUND", "no pose");
+    return p;
+  });
+  capability({ id: "t.rec.path", effects: "read_only", summary: "The path of `e`.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    const p = cx.registry.get(e, Path);
+    if (!p) throw new Status("NOT_FOUND", "no path");
+    return p;
+  });
+}
+"#;
+    let built = build_ts("t.rec", code);
+    let path = built
+        .output
+        .entry("main.ts#load/capability[t.rec.path]")
+        .unwrap();
+    assert_eq!(
+        (path.form, path.reason),
+        (Form::Interpreted, Some(Reason::Construct))
+    );
+    let (r, ..) = same_in_both_forms(
+        "t.rec",
+        code,
+        &["main.ts#load/capability[t.rec.pose]"],
+        |app| {
+            let e = spawn(app, &[]);
+            let bits = e.to_bits();
+            app.invoke("t.rec.put", json!({ "e": bits })).unwrap();
+            app.update();
+            let pose = app.invoke("t.rec.pose", json!({ "e": bits })).unwrap();
+            let path = app.invoke("t.rec.path", json!({ "e": bits })).unwrap();
+            json!([pose, path, bits])
+        },
+    );
+    let bits = r[2].clone();
+    assert_eq!(
+        r,
+        json!([{ "x": 0.1f32 as f64, "n": -3, "on": true, "who": bits }, { "at": [0.5, 2] }, bits])
+    );
+}

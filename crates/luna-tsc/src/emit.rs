@@ -1130,6 +1130,18 @@ impl Em<'_, '_> {
             Ty::Num(_) => format!("out.number({})?;", cv("v".into(), t, &Ty::NUM)),
             Ty::Rec(s) => match self.shape(*s) {
                 Shape::Layout { .. } if kind == Kind::ApiEntry => "out.record(&v)?;".into(),
+                // As `desc_type` describes it: each field read as the interpreter reads it.
+                Shape::Layout { layout, .. } => (layout.fields.iter())
+                    .map(|f| {
+                        let v = read(format!("v.{}", crate::check::ident(&f.name)), f.kind);
+                        match f.kind {
+                            FieldKind::Bool => format!("out.boolean({v})?;"),
+                            FieldKind::F32 => format!("out.number(f64::from({v}))?;"),
+                            _ => format!("out.number({v})?;"),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 Shape::Value { fields, .. } => fields
                     .iter()
                     .map(|(n, t)| {
@@ -1141,7 +1153,6 @@ impl Em<'_, '_> {
                     })
                     .collect::<Vec<_>>()
                     .join(" "),
-                Shape::Layout { .. } => "unreachable!()".into(),
             },
             Ty::Opt(_) => "let _ = v;".into(),
         }
