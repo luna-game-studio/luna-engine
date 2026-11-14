@@ -165,6 +165,8 @@ pub(crate) struct Counters {
     pub unloads_budget: u64,
     pub reloads: u64,
     pub reload_bytes: u64,
+    /// Stubs found in use that waited for a later frame under `reload_mb`, each counted once.
+    pub reloads_deferred: u64,
     pub warm_hits: u64,
     pub mark_ms: f64,
     pub mark_rows: u64,
@@ -178,6 +180,9 @@ pub(crate) struct Counters {
     pub loaded_bytes: u64,
     /// The entities holding the declared blobs as of the last mark.
     pub holders: Holders,
+    /// The stubs the last sweep found in use and no frame reloaded yet, lowest entity first,
+    /// and whether `reloads_deferred` counted them.
+    pub waiting: BTreeMap<Entity, bool>,
 }
 
 fn settings(registry: &Registry) -> AssetSettings {
@@ -431,7 +436,8 @@ fn mark(registry: &mut Registry, declared: &DeclaredBlobs, kept: &mut Holders) -
 }
 
 /// The system `luna.assets.residency`: every `sweep_ms` (0 turns residency off), and at once
-/// after a load pushed the resident imports over the budget, it sweeps.
+/// after a load pushed the resident imports over the budget, it sweeps; every frame it reloads
+/// stubs the sweep found in use, up to `reload_mb`.
 pub(crate) fn run(registry: &mut Registry, db: &Shared, declared: &DeclaredBlobs) {
     let s = settings(registry);
     if s.sweep_ms == 0 {
@@ -439,21 +445,51 @@ pub(crate) fn run(registry: &mut Registry, db: &Shared, declared: &DeclaredBlobs
     }
     let now = luna_resource::now_ms(registry);
     let budget = u64::from(s.ram_budget_mb) << 20;
-    {
+    let (sweeps, waits) = {
         let d = lock(db);
         let c = &d.residency;
         let due = (c.last_sweep).is_none_or(|t| now.saturating_sub(t) >= u64::from(s.sweep_ms));
         let total = c.resident_bytes + c.loaded_bytes;
         let crossed = budget > 0 && c.loaded_bytes > 0 && total > budget;
-        if !due && !crossed {
-            return;
+        (due || crossed, !c.waiting.is_empty())
+    };
+    if sweeps {
+        sweep(registry, db, declared, &s, now);
+    } else if waits {
+        reload_waiting(registry, db, &s);
+    }
+}
+
+/// Reloads the waiting stubs, lowest entity first, while their `AssetResidency.bytes` stay
+/// within `reload_mb` MiB this frame; the first always goes, so one larger than the bound
+/// still returns. A stub loaded meanwhile, or despawned, leaves the list.
+fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
+    let waiting = std::mem::take(&mut lock(db).residency.waiting);
+    let bound = u64::from(s.reload_mb) << 20;
+    let (mut first, mut spent, mut left, mut deferred) = (true, 0, BTreeMap::new(), 0);
+    for (root, counted) in waiting {
+        if registry.get::<Asset>(root).map(|a| a.state) != Some(Asset::UNLOADED) {
+            continue;
+        }
+        let bytes = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        if !left.is_empty() || !first && spent + bytes > bound {
+            deferred += u64::from(!counted);
+            left.insert(root, true);
+            continue;
+        }
+        (first, spent) = (false, spent + bytes);
+        let id = registry.get::<AssetId>(root).map(|a| a.id);
+        if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
+            log::error!("luna.assets: an asset in use did not load again: {m}");
         }
     }
-    sweep(registry, db, declared, &s, now);
+    let mut d = lock(db);
+    d.residency.waiting = left;
+    d.residency.reloads_deferred += deferred;
 }
 
 /// Marks, stamps each import (one reached is in use now; one not keeps its stamp), reloads the
-/// stubs in use, unloads the warm imports unused for `idle_ms`, then, while the resident ones
+/// stubs in use within `reload_mb` and keeps the others waiting, unloads the warm imports unused for `idle_ms`, then, while the resident ones
 /// exceed the budget, the warm one unused longest (ties to the lower entity).
 fn sweep(
     registry: &mut Registry,
@@ -503,14 +539,14 @@ fn sweep(
             stubs.push(root);
         }
     }
-    // shortcut: every stub in use loads again in this sweep, whatever its size; bound it by
-    // `reload_mb` a frame once a scene switch measures what a frame can take.
-    for root in stubs {
-        let id = registry.get::<AssetId>(root).map(|a| a.id);
-        if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
-            log::error!("luna.assets: an asset in use did not load again: {m}");
-        }
+    // The stubs in use wait for `reload_waiting`; one this sweep no longer finds leaves.
+    {
+        let mut d = lock(db);
+        let before = std::mem::take(&mut d.residency.waiting);
+        let counted = |r: &Entity| before.get(r).copied().unwrap_or(false);
+        d.residency.waiting = stubs.into_iter().map(|r| (r, counted(&r))).collect();
     }
+    reload_waiting(registry, db, s);
 
     let mut total = 0;
     let mut warm = Vec::new();
@@ -662,6 +698,7 @@ pub(crate) fn stats(registry: &mut Registry, db: &Shared) -> Value {
         "unloads_budget": c.unloads_budget,
         "reloads": c.reloads,
         "reload_bytes": c.reload_bytes,
+        "reloads_deferred": c.reloads_deferred,
         "warm_hits": c.warm_hits,
         "mark_ms": c.mark_ms,
         "mark_rows": c.mark_rows,
