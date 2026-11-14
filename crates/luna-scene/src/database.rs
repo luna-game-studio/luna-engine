@@ -75,6 +75,9 @@ pub(crate) struct Watched {
     pub path: String,
     /// Each file with its size and modification time then; none for a file that was missing.
     pub files: Vec<(String, Option<(u64, u64)>)>,
+    /// For an import, the key of the cache entry it loaded under and its part sections, which a
+    /// reload takes while the files are as they were.
+    pub cached: Option<(u128, Vec<luna_format::Section>)>,
 }
 
 pub(crate) type Shared = Arc<Mutex<Database>>;
@@ -552,6 +555,7 @@ pub(crate) fn load_file(
         Watched {
             path: path.to_string(),
             files: vec![file],
+            cached: None,
         },
     );
     if into.is_some() {
@@ -602,8 +606,7 @@ fn resident(registry: &mut Registry, id: u64, e: Entity) -> Result<Entity, Strin
 }
 
 /// Writes the payload of stub `e`, asset `id`, back into its entities: from the newest mount
-/// holding it, else through its import (the import cache, or the importer when the source
-/// changed).
+/// holding it, else from the import cache ([`crate::import::reload`]).
 fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<Entity, String> {
     let pack = lock(db).mounted(id);
     match pack.as_ref().and_then(|p| p.get(id)) {
@@ -619,8 +622,7 @@ fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<En
         None => {
             let path = lock(db).path_of(id).map(str::to_string);
             let path = path.ok_or_else(|| format!("no file has the id {}", id_text(id)))?;
-            crate::import::import(registry, db, &path, None, None, false)
-                .map_err(|err| err.to_string())?;
+            crate::import::reload(registry, db, id, &path, e).map_err(|err| err.to_string())?;
         }
     }
     let bytes = registry.get::<AssetResidency>(e).map_or(0, |r| r.bytes);

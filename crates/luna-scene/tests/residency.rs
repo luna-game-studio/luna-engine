@@ -686,6 +686,64 @@ fn the_watch_system_does_not_reload_a_changed_stub_and_its_reload_reads_the_chan
     assert_eq!(runs(&app), 2);
 }
 
+/// Writes `text` over `file` and gives it the modification time `time`.
+fn rewrite(file: &Path, text: &str, time: std::time::SystemTime) {
+    std::fs::write(file, text).unwrap();
+    let f = std::fs::File::options().write(true).open(file).unwrap();
+    f.set_modified(time).unwrap();
+}
+
+fn modified(file: &Path) -> std::time::SystemTime {
+    std::fs::metadata(file).unwrap().modified().unwrap()
+}
+
+#[test]
+fn a_development_reload_of_unchanged_files_does_not_read_the_source() {
+    let files = [
+        ("a.txt", "hello"),
+        (
+            "a.txt.luna",
+            "[import id=w84e430t70 importer=game.text]\n\n[entity root/hello]\nLine.number = 9\n",
+        ),
+    ];
+    let root = project("unchanged", &files);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // Other bytes of the same size at the same time: only reading the source would tell.
+    let source = root.join("a.txt");
+    rewrite(&source, "world", modified(&source));
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"), "the cached output");
+    let hello = part(&app, a, "hello");
+    assert_eq!(
+        app.registry.get::<Line>(hello),
+        Some(&Line { number: 9 }),
+        "with its part sections"
+    );
+    assert_eq!(runs(&app), 1, "imported once");
+    assert_eq!(stats(&mut app)["reloads"], 1);
+}
+
+#[test]
+fn a_development_reload_after_a_source_changed_imports_it_again() {
+    let root = project("changed", &[("a.txt", "hello")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    unload(&mut app, a);
+    // The same size a second later: the time alone says it changed.
+    let source = root.join("a.txt");
+    let later = modified(&source) + std::time::Duration::from_secs(1);
+    rewrite(&source, "world", later);
+
+    assert_eq!(load(&mut app, "a.txt"), a);
+    assert_eq!(text(&app, a).as_deref(), Some("world"));
+    assert_eq!(part(&app, a, "world"), app.registry.children(a).next().unwrap());
+    assert_eq!(runs(&app), 2, "imported again");
+}
+
 #[test]
 fn entity_files_and_failed_imports_are_never_unloaded() {
     let files = [
