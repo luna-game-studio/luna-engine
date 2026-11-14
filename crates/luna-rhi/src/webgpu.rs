@@ -6,6 +6,7 @@
 //! rebuilt on `update_bind_group`; recorded work keeps the old group alive.
 
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use crate::pool::Pool;
@@ -95,6 +96,11 @@ pub struct WgpuBackend {
     surfaces: Pool<Surface>,
     /// Where the frames still in flight ended, oldest first.
     frame_ends: std::collections::VecDeque<wgpu::SubmissionIndex>,
+    /// Whether calls run in error scopes and return their errors; on the web scope results arrive
+    /// asynchronously, so errors only reach `device_error`.
+    scopes: bool,
+    /// The first error the device's uncaptured-error handler received.
+    device_error: Arc<Mutex<Option<String>>>,
 }
 
 /// The output of a future that is already complete (wgpu-core error scopes resolve immediately).
@@ -156,6 +162,12 @@ impl WgpuBackend {
             })
             .await
             .map_err(|e| RhiError::Backend(e.to_string()))?;
+        let device_error = Arc::new(Mutex::new(None));
+        let first = device_error.clone();
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            let mut first = first.lock().unwrap();
+            first.get_or_insert_with(|| e.to_string());
+        }));
 
         let l = device.limits();
         let caps = Capabilities {
@@ -204,13 +216,24 @@ impl WgpuBackend {
             query_sets: Pool::new("query set"),
             surfaces: Pool::new("surface"),
             frame_ends: Default::default(),
+            scopes: !cfg!(target_arch = "wasm32"),
+            device_error,
         })
     }
 
-    /// Runs `f` inside a validation error scope and returns its error. On the web the scope result
-    /// arrives asynchronously, so errors go to the device's uncaptured-error handler instead.
+    /// For tests: runs no error scopes, so errors reach only `device_error`, as on the web.
+    #[doc(hidden)]
+    pub fn without_error_scopes(self) -> Self {
+        WgpuBackend {
+            scopes: false,
+            ..self
+        }
+    }
+
+    /// Runs `f` inside a validation error scope and returns its error. Without scopes errors go to
+    /// the device's uncaptured-error handler instead.
     fn scoped<T>(&self, f: impl FnOnce(&Self) -> T) -> Result<T> {
-        if cfg!(target_arch = "wasm32") {
+        if !self.scopes {
             return Ok(f(self));
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1277,6 +1300,14 @@ impl Backend for WgpuBackend {
             })
             .map(drop)
             .map_err(|e| RhiError::Backend(e.to_string()))
+    }
+
+    fn device_error(&self) -> Option<RhiError> {
+        self.device_error
+            .lock()
+            .unwrap()
+            .clone()
+            .map(RhiError::Backend)
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {

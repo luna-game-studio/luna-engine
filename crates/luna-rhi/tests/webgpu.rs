@@ -219,3 +219,27 @@ fn cube_texture_honours_a_cube_view() {
 fn cube_view_is_sampled_by_direction() {
     on_gpu(conformance::cube_view_is_sampled_by_direction);
 }
+
+#[test]
+fn an_error_raised_outside_any_call_stays_the_device_error() {
+    // Without error scopes every error goes to the device's uncaptured-error handler, as on the web.
+    let unscoped = || pollster::block_on(WgpuBackend::new()).map(|b| b.without_error_scopes());
+    on(
+        || unscoped().map(|b| Device::new(Box::new(b))),
+        |device| {
+            assert_eq!(device.device_error(), None);
+            device
+                .create_shader("fn broken( {")
+                .expect("the error arrives through the handler, not the call");
+            let first = device
+                .device_error()
+                .expect("the invalid shader is the device's error");
+            assert!(
+                first.to_string().contains("create_shader_module"),
+                "{first}"
+            );
+            device.create_shader("fn other( {").unwrap();
+            assert_eq!(device.device_error(), Some(first), "the first error stays");
+        },
+    );
+}

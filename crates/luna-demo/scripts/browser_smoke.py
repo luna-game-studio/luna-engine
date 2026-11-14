@@ -7,7 +7,8 @@ Vulkan, not SwiftShader; in a window when there is a display, since headless Chr
 hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter, then speaks MCP
 over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box and follows it down with raycasts (`script.eval` spawning a
-`RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`,
+`RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`
+(failing on its `error`, where the browser's WebGPU validation errors land),
 checks the page runs from its web pack (`asset.list`: the main scene and its assets are the
 pack's and loaded),
 searches the page's own docs
@@ -26,7 +27,8 @@ page again with a WebGPU adapter request that never finishes and waits for `rend
 that the renderer gave up on the device while physics keeps stepping. Fails unless all of that
 worked and the screenshot shows more than sky. In between it builds the advanced physics scene
 (`advanced_scene.ts`: chain, character, cloth, car, ragdoll, GPU hair), checks each object
-moves and screenshots it and the hair.
+moves and screenshots it and the hair, then reads `render.stats` again for an error the advanced
+scene's pipelines raised.
 
     python3 crates/luna-demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
 
@@ -858,7 +860,7 @@ def main():
         err, stats = bridge.invoke("render.stats")
         report["render"] = {k: stats.get(k) for k in ("backend", "adapter", "bindless", "frames", "frame_ms", "width", "height", "instances", "error")}
         if err or stats.get("error") or stats.get("backend") != "WebGpu":
-            raise RuntimeError(f"render.stats: {stats}")
+            raise RuntimeError(f"render.stats: {stats.get('error') or stats}")
 
         err, body = bridge.invoke("platform.title.set", {"title": TITLE})
         title = browser.run("get", "title")
@@ -907,6 +909,9 @@ def main():
             browser.screenshot,
             HAIR_DEBUG,
         )
+        err, stats = bridge.invoke("render.stats")
+        if err or stats.get("error"):
+            raise RuntimeError(f"render.stats after the advanced scene: {err or stats['error']}")
         browser.close()
 
         # Without a GPU the renderer gives up waiting with an error; the rest keeps running.

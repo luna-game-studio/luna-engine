@@ -976,6 +976,7 @@ impl Renderer {
         let Some(gpu) = &mut self.gpu else { return };
         let result = gpu
             .render(registry, &self.config)
+            .and_then(|()| gpu.device.device_error().map_or(Ok(()), Err))
             .map_err(|e| e.to_string());
         self.report(result);
     }
@@ -1357,5 +1358,47 @@ mod tests {
         *pending.slot.lock().unwrap() = Some(Ok(Device::null()));
         let late = pending.poll(start + Duration::from_secs(30));
         assert!(matches!(late, Some(Ok(_))));
+    }
+
+    /// The renderer on wgpu without error scopes, as on the web: errors reach it only through
+    /// the device's uncaptured-error handler.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_error_the_device_reports_on_its_own_is_the_render_stats_error_and_stays() {
+        let Ok(backend) = pollster::block_on(luna_rhi::WgpuBackend::new()) else {
+            println!("skipping: no GPU adapter");
+            return;
+        };
+        let device = Device::new(Box::new(backend.without_error_scopes()));
+        let mut app = luna_app::App::new();
+        let config = RendererConfig {
+            target: Target::Offscreen {
+                width: 16,
+                height: 16,
+            },
+            backend: Backend::Null,
+            ..RendererConfig::default()
+        };
+        app.add_module(RendererModule::new(config)).unwrap();
+        let handle = renderer_handle(&app.registry).unwrap();
+        handle.with(|r| r.gpu = Some(gpu::Gpu::new(device, &config).unwrap()));
+        let error = |app: &mut luna_app::App| {
+            app.update();
+            app.invoke("render.stats", json!({})).unwrap()["error"].clone()
+        };
+        assert_eq!(
+            error(&mut app),
+            Value::Null,
+            "the renderer's own frames raise none"
+        );
+
+        handle.with(|r| r.device().unwrap().create_shader("fn broken( {").unwrap());
+        let first = error(&mut app);
+        assert!(
+            first.as_str().unwrap().contains("create_shader_module"),
+            "{first}"
+        );
+        handle.with(|r| r.device().unwrap().create_shader("fn other( {").unwrap());
+        assert_eq!(error(&mut app), first, "the first error stays");
     }
 }

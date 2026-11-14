@@ -110,6 +110,12 @@ pub trait Backend: Send + Sync {
     }
     /// Delivers the results of finished asynchronous work without waiting.
     fn poll(&mut self) {}
+    /// The first error the device reported on its own rather than through the call that caused
+    /// it: on the web every validation error, which the browser reports asynchronously. It stays
+    /// once reported.
+    fn device_error(&self) -> Option<RhiError> {
+        None
+    }
 
     /// Starts a frame: what is submitted from here to the next call belongs to it. Waits until
     /// the frame [`FRAMES_IN_FLIGHT`] back has finished on the GPU, so the CPU never runs further
