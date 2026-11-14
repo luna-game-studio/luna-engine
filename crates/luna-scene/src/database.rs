@@ -610,7 +610,8 @@ fn resident(registry: &mut Registry, id: u64, e: Entity) -> Result<Entity, Strin
 }
 
 /// Writes the payload of stub `e`, asset `id`, back into its entities: from the newest mount
-/// holding it, else from the import cache ([`crate::import::reload`]).
+/// holding it, else through its import ([`crate::import::reload`]: the import cache's entry
+/// while its files are unchanged).
 fn reload(registry: &mut Registry, db: &Shared, id: u64, e: Entity) -> Result<Entity, String> {
     let pack = lock(db).mounted(id);
     match pack.as_ref().and_then(|p| p.get(id)) {

@@ -24,7 +24,9 @@ pub(crate) fn read(root: &str, id: u64, key: u128) -> Option<Vec<u8>> {
     let mut head = [0; 24];
     f.read_exact(&mut head).ok()?;
     let held = head.strip_prefix(MAGIC)?.try_into().ok()?;
-    (u128::from_le_bytes(held) == key).then_some(())?;
+    if u128::from_le_bytes(held) != key {
+        return None;
+    }
     let mut scene = Vec::new();
     f.read_to_end(&mut scene).ok()?;
     Some(scene)

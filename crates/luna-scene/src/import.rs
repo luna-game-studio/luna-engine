@@ -532,7 +532,7 @@ pub(crate) fn reload(
     path: &str,
     target: Entity,
 ) -> Result<(), CapError> {
-    let (root, held) = {
+    let (root, unchanged) = {
         let d = lock(db);
         let w = d.watched.get(&id);
         let same = w.is_some_and(|w| w.files.iter().all(|(f, s)| stat_of(&d.root, f) == *s));
@@ -541,7 +541,7 @@ pub(crate) fn reload(
             w.and_then(|w| w.cached.clone()).filter(|_| same),
         )
     };
-    let cached = held.and_then(|(key, sections)| Some((cache::read(&root, id, key)?, sections)));
+    let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
     let Some((output, sections)) = cached else {
         return import(registry, db, path, None, None, false).map(drop);
     };
