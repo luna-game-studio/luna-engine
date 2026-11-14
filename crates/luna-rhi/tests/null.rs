@@ -6,6 +6,11 @@ fn buffer_bytes_round_trip_through_write_copy_and_read() {
 }
 
 #[test]
+fn the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu() {
+    conformance::the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu(&mut Device::null());
+}
+
+#[test]
 fn host_writes_land_intact_while_earlier_submits_run() {
     conformance::host_writes_land_intact_while_earlier_submits_run(&mut Device::null());
 }

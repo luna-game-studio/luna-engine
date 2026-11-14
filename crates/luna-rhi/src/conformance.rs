@@ -555,6 +555,75 @@ pub fn compute_writes_storage_buffer(device: &mut Device) {
     assert_eq!(got[63], 3970);
 }
 
+/// Frames whose GPU work takes far longer than recording it: after any frame, the asynchronous
+/// reads of every frame at least `FRAMES_IN_FLIGHT` back have arrived, because `begin_frame`
+/// waited for them. Without that wait the CPU runs ahead and the reads trail without bound.
+pub fn the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu(device: &mut Device) {
+    let usage = BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST;
+    let data = buffer(device, 8, usage);
+    // The loop's length comes from the buffer, so the compiler cannot shorten it.
+    device.write_buffer(data, 0, &bytes(&[1 << 20, 0])).unwrap();
+    let (layout, group) =
+        bind_buffers(device, &[storage(0, ShaderStages::COMPUTE, false)], &[data]);
+    let shader = device
+        .create_shader(
+            "@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+             @compute @workgroup_size(1) fn main() {
+                 var x = data[1];
+                 for (var i = 0u; i < data[0]; i++) { x = x * 1664525u + 1013904223u; }
+                 data[1] = x;
+             }",
+        )
+        .unwrap();
+    let pipeline = device
+        .create_compute_pipeline(&ComputePipelineDesc {
+            layout,
+            compute: ShaderEntry::new(shader, "main"),
+        })
+        .unwrap();
+    let mut list = CommandList::new();
+    list.push(Command::BeginComputePass(ComputePassDesc::default()))
+        .push(Command::SetComputePipeline(pipeline))
+        .push(Command::SetBindGroup {
+            index: 0,
+            group,
+            dynamic_offsets: vec![],
+        })
+        .push(Command::Dispatch { x: 1, y: 1, z: 1 })
+        .push(Command::EndComputePass)
+        .push(Command::Barrier {
+            buffers: vec![BufferBarrier {
+                buffer: data,
+                before: ResourceState::ShaderReadWrite(ShaderStages::COMPUTE),
+                after: ResourceState::CopySrc,
+            }],
+            textures: vec![],
+        });
+
+    let mut reads = Vec::new();
+    let mut arrived = Vec::new();
+    for frame in 0..12 {
+        device.begin_frame().unwrap();
+        device.submit(&list).unwrap();
+        reads.push(device.read_buffer_async(data, 4, 4).unwrap());
+        arrived.push(false);
+        device.poll();
+        for (read, arrived) in reads.iter().zip(&mut arrived) {
+            if let Some(result) = read.take() {
+                result.unwrap();
+                *arrived = true;
+            }
+        }
+        for (earlier, arrived) in arrived.iter().enumerate() {
+            assert!(
+                *arrived || frame - earlier < FRAMES_IN_FLIGHT,
+                "after frame {frame}, frame {earlier} has not finished"
+            );
+        }
+    }
+    device.wait_idle().unwrap();
+}
+
 /// One dispatch writes indirect arguments; a following `DispatchIndirect` runs that many workgroups.
 pub fn dispatch_indirect_uses_gpu_written_arguments(device: &mut Device) {
     let args = buffer(device, 12, BufferUsage::STORAGE | BufferUsage::INDIRECT);

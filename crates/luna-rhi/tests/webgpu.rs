@@ -191,6 +191,11 @@ fn invalid_wgsl_is_an_error_not_a_panic() {
 }
 
 #[test]
+fn the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu() {
+    on_gpu(conformance::the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu);
+}
+
+#[test]
 fn async_readback() {
     on_gpu(conformance::async_readback_after_submitted_work);
 }

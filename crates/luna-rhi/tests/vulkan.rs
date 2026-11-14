@@ -382,6 +382,11 @@ fn a_handle_from_a_dropped_device_is_rejected_by_a_new_one() {
 }
 
 #[test]
+fn the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu() {
+    on_gpu(conformance::the_cpu_runs_at_most_frames_in_flight_ahead_of_the_gpu);
+}
+
+#[test]
 fn async_readback() {
     on_gpu(conformance::async_readback_after_submitted_work);
 }

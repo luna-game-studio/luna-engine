@@ -48,6 +48,10 @@ impl std::error::Error for RhiError {}
 
 pub type Result<T, E = RhiError> = std::result::Result<T, E>;
 
+/// How many frames may be submitted and not yet finished: [`Backend::begin_frame`] of frame N
+/// waits until frame N - 2 has finished.
+pub const FRAMES_IN_FLIGHT: usize = 2;
+
 /// One graphics API implementation. Object-safe so `Device` can hold any backend.
 pub trait Backend: Send + Sync {
     fn capabilities(&self) -> &Capabilities;
@@ -106,6 +110,13 @@ pub trait Backend: Send + Sync {
     }
     /// Delivers the results of finished asynchronous work without waiting.
     fn poll(&mut self) {}
+
+    /// Starts a frame: what is submitted from here to the next call belongs to it. Waits until
+    /// the frame [`FRAMES_IN_FLIGHT`] back has finished on the GPU, so the CPU never runs further
+    /// ahead than that, with a window or without.
+    fn begin_frame(&mut self) -> Result<()> {
+        Ok(())
+    }
 
     /// Translates and runs a list that already passed `CommandList::validate`.
     fn submit(&mut self, list: &CommandList) -> Result<()>;

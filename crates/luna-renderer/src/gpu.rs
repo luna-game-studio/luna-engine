@@ -5533,7 +5533,6 @@ impl Gpu {
         registry: &mut luna_ecs::Registry,
         config: &RendererConfig,
     ) -> Result<()> {
-        let start = luna_platform::Instant::now();
         let window = match config.target {
             crate::Target::Offscreen { width, height } => Some((width.max(1), height.max(1), None)),
             crate::Target::Window => luna_platform_module::main_window(registry).and_then(|w| {
@@ -5544,6 +5543,9 @@ impl Gpu {
         let Some((width, height, window)) = window else {
             return Ok(());
         };
+        self.device.begin_frame()?;
+        // The frame's CPU time, without the wait for the GPU above.
+        let start = luna_platform::Instant::now();
         if let Some(window) = &window {
             self.ensure_surface(window, (width, height))?;
         }

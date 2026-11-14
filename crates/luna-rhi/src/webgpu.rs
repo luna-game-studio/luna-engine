@@ -93,6 +93,8 @@ pub struct WgpuBackend {
     render_pipelines: Pool<wgpu::RenderPipeline>,
     query_sets: Pool<wgpu::QuerySet>,
     surfaces: Pool<Surface>,
+    /// Where the frames still in flight ended, oldest first.
+    frame_ends: std::collections::VecDeque<wgpu::SubmissionIndex>,
 }
 
 /// The output of a future that is already complete (wgpu-core error scopes resolve immediately).
@@ -201,6 +203,7 @@ impl WgpuBackend {
             render_pipelines: Pool::new("render pipeline"),
             query_sets: Pool::new("query set"),
             surfaces: Pool::new("surface"),
+            frame_ends: Default::default(),
         })
     }
 
@@ -1257,6 +1260,23 @@ impl Backend for WgpuBackend {
 
     fn poll(&mut self) {
         let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    fn begin_frame(&mut self) -> Result<()> {
+        // An empty submission marks the end of everything the frame before this one submitted.
+        // In the browser the wait does nothing: the page's frame callbacks pace the frames.
+        self.frame_ends.push_back(self.queue.submit([]));
+        if self.frame_ends.len() < FRAMES_IN_FLIGHT {
+            return Ok(());
+        }
+        let oldest = self.frame_ends.pop_front().unwrap();
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(oldest),
+                timeout: None,
+            })
+            .map(drop)
+            .map_err(|e| RhiError::Backend(e.to_string()))
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {

@@ -272,6 +272,8 @@ pub struct VulkanBackend {
     /// Signalled with the value of each submission when it completes.
     timeline: vk::Semaphore,
     submitted: u64,
+    /// The timeline values where the frames still in flight ended, oldest first.
+    frame_ends: std::collections::VecDeque<u64>,
     /// Host writes recorded since the last submission; they run first in the next one.
     upload: Option<vk::CommandBuffer>,
     /// Buffer ranges the upload commands copied into since their last barrier.
@@ -658,6 +660,7 @@ impl VulkanBackend {
             descriptor_pools: Vec::new(),
             timeline: vk::Semaphore::null(),
             submitted: 0,
+            frame_ends: Default::default(),
             upload: None,
             upload_writes: Vec::new(),
             staging: None,
@@ -2087,6 +2090,16 @@ impl Backend for VulkanBackend {
             read.finish(Ok(alloc.mapped_slice().unwrap()[..size].to_vec()));
             self.destroy_now(Garbage::Buffer(staging, alloc));
         }
+    }
+
+    fn begin_frame(&mut self) -> Result<()> {
+        // Everything submitted so far belongs to the frame before this one.
+        self.frame_ends.push_back(self.submitted);
+        if self.frame_ends.len() < FRAMES_IN_FLIGHT {
+            return Ok(());
+        }
+        let oldest = self.frame_ends.pop_front().unwrap();
+        self.wait(oldest)
     }
 
     fn submit(&mut self, list: &CommandList) -> Result<()> {

@@ -2939,6 +2939,74 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 
 #[test]
+fn a_readback_trails_its_frame_by_at_most_the_frames_in_flight_however_slow_the_gpu() {
+    // Adds 1 to every word but the last two each frame, after a loop long enough that the GPU
+    // takes far longer than the CPU does to record the frame. The loop's length comes from the
+    // second-to-last word and its result goes to the last, so the compiler cannot drop it.
+    const SLOW_ADD_ONE: &str = "
+@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    let n = arrayLength(&data) - 2u;
+    var x = id.x;
+    for (var i = 0u; i < data[n]; i++) { x = x * 1664525u + 1013904223u; }
+    if id.x < n { data[id.x] += 1u; }
+    if id.x == 0u { data[n + 1u] = x; }
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        let Some(mut app) = new_app(backend, 16) else {
+            continue;
+        };
+        let registry = &mut app.registry;
+        let data = registry.spawn((GpuBuffer {
+            size: 256,
+            usage: GpuBuffer::STORAGE,
+        },));
+        let blob = registry.register_blob(DATA_BLOB);
+        let mut words = [7u32; 64];
+        words[62] = 1 << 20;
+        registry.set_blob(
+            data,
+            blob,
+            words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<_>>(),
+        );
+        let readback = registry.spawn((GpuReadback {
+            source: Some(data),
+            offset: 0,
+            size: 4,
+        },));
+        let bindings = [Binding::Resource(data)];
+        slot_pass(
+            &mut app,
+            Slot::Simulate,
+            RenderPass::COMPUTE,
+            SLOW_ADD_ONE,
+            &bindings,
+        );
+        let blob = app.registry.register_blob(READBACK_BLOB);
+        for frame in 1..=12u32 {
+            app.update();
+            let word = app
+                .registry
+                .blob(readback, blob)
+                .map(|b| u32::from_le_bytes(b[..4].try_into().unwrap()));
+            // The copy started after frame m holds 7 + m; frame n waited for frame n - 2.
+            if frame > 2 {
+                let oldest = 7 + frame - luna_rhi::FRAMES_IN_FLIGHT as u32;
+                assert!(
+                    word.is_some_and(|w| w >= oldest),
+                    "{backend:?}: after frame {frame} the readback holds {word:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_camera_with_a_target_texture_renders_the_scene_into_it() {
     // Shows a texture over the output, texel for pixel.
     const SHOW: &str = "
