@@ -6,6 +6,8 @@ Today a script module is TypeScript that luna transforms with oxc and runs on Qu
 
 Files are shown in today's Luna File syntax (the project's `[module]` sections, the build report, the hot update). Map #406 replaces that syntax with a well-known format; these files take whatever it settles, with the same fields.
 
+*Superseded by ADR 0045 and ADR 0046* ([`luna-files.md`](luna-files.md)): the project's `[module <name>]` sections are `[module."<name>"]` tables of `luna.toml` whose `path` names the module's directory (§6 there); a manifest is `module.toml`, with `script = "<entry>.ts"` for a script or mixed module, read by `luna_tsc::build("module.toml")` (§7); provided tables are declared with `api()` in TypeScript and `luna_abi::api!` in Rust instead of `api/<table>.luna` (§9); the build report is `report.json`, the hot update and contract files JSON (§10); module docs are Markdown operations and declaration docs (§8). The fields are those shown here.
+
 ## 0. The design in ten points
 
 1. **One module, two forms.** A script module (`build = "script"`, hosted by `luna.script`) runs **interpreted** (its source on QuickJS-NG or the browser's engine, as today) or **compiled** (the same source plus a **module library**: one Rust crate built from it). Manifest, contract, tests, faults and reload are the same; the project says which form each build uses (§7).
@@ -70,7 +72,7 @@ With T4, every callback and helper of luna's example modules (`counter`, `orbit`
 | `luna.d.ts` (the runtime's API) | `Chunk`, views, `Events`, `Commands`, contexts, `Math`, `Status` |
 | the module's literals (`component(…)`, `channel(…)`, system descriptors) | layouts, access lists, which views a `run` gets |
 | contract files of the modules it requires (§7.3) | their components, channels and API descriptions |
-| `api/<table>.luna` beside the manifest | the provided entries' input and output records, `chunk` or `exclusive` |
+| `api/<table>.luna` beside the manifest (after ADR 0046, the module's `api()` declarations, [`luna-files.md`](luna-files.md) §9.3) | the provided entries' input and output records, `chunk` or `exclusive` |
 | a capability's `args` | the handler's argument record (the host has checked it against the schema before the call) |
 | proofs | refinements below |
 
