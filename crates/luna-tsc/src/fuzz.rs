@@ -1324,7 +1324,8 @@ fn layout_const(l: &Layout) -> String {
 }
 
 /// A module of `functions` generated functions (systems and capabilities, with the helpers
-/// they call) from `seed`, named `module`.
+/// they call) from `seed`, named `module`, and a last system that gives the operators that
+/// took few edge values more.
 pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     let mut rng = Rng::new(seed);
     let mut reached = BTreeSet::new();

@@ -322,8 +322,9 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
         .filter_map(|(t, c)| c.as_deref().ok().map(|b| (t, b)))
         .collect();
     assert!(admitted.len() >= 100, "{} admitted", admitted.len());
-    // Last, a test that must fail, so a harness that passes everything fails this.
-    let wrong = "sameValue(0, -0);";
+    // Last, a test that calls every helper and must fail, so a harness that passes everything
+    // fails this.
+    let wrong = "ok(true); sameBool(false, false); notSameValue(1, 2); sameValue(0, -0);";
     let names = admitted
         .iter()
         .map(|(t, _)| t.path.as_str())
@@ -335,6 +336,16 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
     for key in &keys {
         let e = built.output.entry(key).expect("every capability");
         assert_eq!(e.form, Form::Compiled, "{key}: {}", e.detail);
+    }
+    // The harness compiles too, so the comparisons are compiled code's.
+    for helper in ["sameValue", "notSameValue", "sameBool", "ok"] {
+        let e = built.output.entry(&format!("main.ts#{helper}"));
+        let form = e.map(|e| (e.form, e.detail.as_str()));
+        assert_eq!(
+            form.map(|f| f.0),
+            Some(Form::Compiled),
+            "{helper}: {form:?}"
+        );
     }
     let run = |library: Option<&Path>| {
         let mut app = app(MODULE, &source, library);
