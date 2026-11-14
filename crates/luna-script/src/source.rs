@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use oxc_sourcemap::SourceMap;
 
-use crate::transform::{Rewrite, remap, transform, transform_with};
+use crate::transform::{Rewrite, remap, transform_with};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -81,9 +81,11 @@ pub(crate) struct Program {
     maps: Vec<(String, SourceMap<'static>)>,
     /// The module's files as written, by path, in the order they were read.
     pub(crate) sources: Vec<(String, String)>,
-    /// Its module's manifest says `determinism = "platform"`: `Math`'s transcendental
-    /// functions are `luna.math`'s.
+    /// `Math`'s transcendental functions are `luna.math`'s: its module's manifest says
+    /// `determinism = "platform"`, or the module ships compiled.
     pub(crate) platform: bool,
+    /// The module ships compiled: `**` is `Math.pow`.
+    compiled: bool,
 }
 
 /// A failing import's text: the file, the specifier and why.
@@ -94,11 +96,14 @@ fn refused(path: &str, name: &str, why: &str) -> String {
 impl Program {
     /// Reads and transforms `entry` and every file it reaches. An import is `luna`, a relative
     /// path inside the module's directory, or a module name, whose contract module `contract`
-    /// generates or refuses. In a `platform` module a file with `**` is an error.
+    /// generates or refuses. In a `platform` module a file with `**` is an error; in one that
+    /// ships `compiled`, `**` is `Math.pow` and both use `luna.math`. Code built from a string
+    /// (`eval`, `Function`) is an error with its position.
     pub(crate) fn build(
         source: &Source,
         entry: &str,
         platform: bool,
+        compiled: bool,
         mut contract: impl FnMut(&str) -> Result<String, String>,
     ) -> Result<Program, String> {
         let mut program = Program {
@@ -106,7 +111,8 @@ impl Program {
             links: HashMap::new(),
             maps: Vec::new(),
             sources: Vec::new(),
-            platform,
+            platform: platform || compiled,
+            compiled: compiled && !platform,
         };
         let mut queue = vec![entry.to_string()];
         while let Some(path) = queue.pop() {
@@ -114,7 +120,10 @@ impl Program {
                 continue;
             }
             let text = source.read(&path)?;
-            let t = transform(&path, &text)?;
+            let t = transform_with(&path, &text, &[], program.compiled)?;
+            if let Some(why) = &t.from_string {
+                return Err(why.clone());
+            }
             program.sources.push((path.clone(), text));
             if let (true, Some((line, col))) = (platform, t.power) {
                 return Err(format!(
@@ -157,7 +166,7 @@ impl Program {
             let Some((_, text)) = self.sources.iter().find(|(p, _)| p == path) else {
                 continue;
             };
-            let t = transform_with(path, text, plan)?;
+            let t = transform_with(path, text, plan, self.compiled)?;
             self.maps.retain(|(p, _)| p != path);
             if let Some(map) = t.map {
                 self.maps.push((path.clone(), map));

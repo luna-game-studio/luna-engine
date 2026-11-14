@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
-    Argument, AssignmentExpression, AssignmentOperator, BinaryExpression, BinaryOperator,
-    Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind, Program, Statement,
+    Argument, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
+    BinaryOperator, Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind,
+    Program, Statement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -30,6 +31,72 @@ pub struct Transformed {
     /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
     /// not use: engines round it differently and it is no `Math` function to replace.
     pub(crate) power: Option<(usize, usize)>,
+    /// Code built from a string (`eval`, `Function`) at `path:line:column`, which no script
+    /// module may run.
+    pub(crate) from_string: Option<String>,
+}
+
+/// Rewrites `a ** b` to `Math.pow(a, b)` and `x **= b` to `x = Math.pow(x, b)` for a variable
+/// or a property of one; `refused` is where another `**=` target is.
+struct Pow<'a> {
+    allocator: &'a Allocator,
+    ast: AstBuilder<'a>,
+    refused: Option<u32>,
+}
+
+impl<'a> Pow<'a> {
+    /// `Math.pow(<read>, 0)` parsed, its arguments to be replaced.
+    fn call(&self, read: &str) -> Expression<'a> {
+        let text = self.allocator.alloc_str(&format!("Math.pow({read}, 0)"));
+        let parsed = Parser::new(self.allocator, text, SourceType::mjs()).parse_expression();
+        let Ok(mut call) = parsed else {
+            unreachable!("the call parses")
+        };
+        NoSpans.visit_expression(&mut call);
+        call
+    }
+}
+
+impl<'a> VisitMut<'a> for Pow<'a> {
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        walk_mut::walk_expression(self, it);
+        match it {
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::Exponential => {
+                let (left, right) = (b.left.take_in(&self.ast), b.right.take_in(&self.ast));
+                let mut call = self.call("0");
+                if let Expression::CallExpression(c) = &mut call {
+                    c.arguments[0] = Argument::from(left);
+                    c.arguments[1] = Argument::from(right);
+                }
+                *it = call;
+            }
+            Expression::AssignmentExpression(a)
+                if a.operator == AssignmentOperator::Exponential =>
+            {
+                let read = match &a.left {
+                    AssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.to_string()),
+                    AssignmentTarget::StaticMemberExpression(m) => match &m.object {
+                        Expression::Identifier(o) => {
+                            Some(format!("{}.{}", o.name, m.property.name))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(read) = read else {
+                    self.refused.get_or_insert(a.span.start);
+                    return;
+                };
+                let mut call = self.call(&read);
+                if let Expression::CallExpression(c) = &mut call {
+                    c.arguments[1] = Argument::from(a.right.take_in(&self.ast));
+                }
+                a.operator = AssignmentOperator::Assign;
+                a.right = call;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Finds the first `**` or `**=`.
@@ -82,7 +149,7 @@ fn first_error<'a>(
 /// whose layout the file declares become typed-array indexing (a `.js` file then gets a source
 /// map too). A syntax error is `Err` with its position in the file.
 pub fn transform(path: &str, text: &str) -> Result<Transformed, String> {
-    transform_with(path, text, &[])
+    transform_with(path, text, &[], false)
 }
 
 /// What linking a module library changes in a file, by where the TypeScript's functions start.
@@ -358,11 +425,14 @@ fn entry(
     ))
 }
 
-/// [`transform`], with a module library's rewrites applied after the views were inlined.
+/// [`transform`], with a module library's rewrites applied after the views were inlined, and
+/// with `**` as `Math.pow` when `pow` (a module that ships compiled, whose `Math.pow` is
+/// luna.math's).
 pub(crate) fn transform_with(
     path: &str,
     text: &str,
     plan: &[Rewrite],
+    pow: bool,
 ) -> Result<Transformed, String> {
     let ts = path.ends_with(".ts");
     let source_type = if ts {
@@ -385,18 +455,25 @@ pub(crate) fn transform_with(
     let imports = imports.into_iter().map(|(_, n)| n).collect();
     let mut power = Power::default();
     power.visit_program(&parsed.program);
+    let rewrite_pow = pow && power.0.is_some();
     let power = power.0.map(|at| line_col(text, at));
-    let as_written = |imports| Transformed {
-        code: text.to_string(),
-        imports,
-        map: None,
-        power,
-    };
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new()
         .with_check_syntax_error(ts)
         .with_enum_eval(ts)
         .build(&program);
+    let from_string = luna_tsc::front::code_from_string(&program, semantic.semantic.scoping());
+    let from_string = from_string.map(|(at, why)| {
+        let (line, col) = line_col(text, at);
+        format!("{why}\n    at {path}:{line}:{col}")
+    });
+    let as_written = |imports| Transformed {
+        code: text.to_string(),
+        imports,
+        map: None,
+        power,
+        from_string: from_string.clone(),
+    };
     let scoping = if ts {
         first_error(path, text, semantic.diagnostics.errors())?;
         let options = TransformOptions::from_target("es2022").expect("es2022 is a target");
@@ -411,8 +488,24 @@ pub(crate) fn transform_with(
         return Ok(as_written(imports));
     };
     // JavaScript runs as written unless accessor calls were inlined or a library linked.
-    if !crate::inline::views(&allocator, &mut program, &scoping, text) && !ts && plan.is_empty() {
+    let inlined = crate::inline::views(&allocator, &mut program, &scoping, text);
+    if !inlined && !ts && plan.is_empty() && !rewrite_pow {
         return Ok(as_written(imports));
+    }
+    if rewrite_pow {
+        let mut p = Pow {
+            allocator: &allocator,
+            ast: AstBuilder::new(&allocator),
+            refused: None,
+        };
+        p.visit_program(&mut program);
+        if let Some(at) = p.refused {
+            let (line, col) = line_col(text, at);
+            return Err(format!(
+                "`**=` of this target does not become `Math.pow` (luna.math's) in a module that \
+                 ships compiled: assign to a variable or a property of one\n    at {path}:{line}:{col}"
+            ));
+        }
     }
     if !plan.is_empty() {
         Link {
@@ -433,6 +526,7 @@ pub(crate) fn transform_with(
         imports,
         map: out.map.map(SourceMap::into_owned),
         power,
+        from_string,
     })
 }
 

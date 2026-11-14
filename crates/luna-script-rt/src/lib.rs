@@ -6,5 +6,10 @@
 mod call;
 mod num;
 
-pub use call::{Call, Chunk, Entity, Fault, Reader, Throw, Writer, finish};
-pub use num::{js_round, max, min, num_to_string, to_int32, to_uint32};
+pub use call::{Call, Chunk, Entity, Fault, Plain, Reader, Throw, Writer, bytes, finish, zeroed};
+/// The transcendental functions compiled code calls, the ones `luna.math` ports.
+pub use libm;
+pub use num::{
+    is_integer, js_round, max, min, num_to_string, pow, sign, to_int8, to_int16, to_int32,
+    to_uint8, to_uint16, to_uint32, truthy,
+};

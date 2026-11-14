@@ -6,6 +6,7 @@ license.workspace = true
 description = "What Rust compiled from a script module's TypeScript needs to mean what the TypeScript means: JavaScript's number conversions, faults at their TypeScript positions, and the calls, chunks and values that cross to the host"
 
 [dependencies]
+libm = "0.2"
 luna-abi = { path = "../luna-abi" }
 
 [dev-dependencies]

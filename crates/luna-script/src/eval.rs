@@ -208,7 +208,8 @@ fn call(
 }
 
 /// Runs test `test` of script module test file `file` of `source` against `app`, as eval code
-/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`.
+/// with every grant, on QuickJS-NG without limits, with `luna.math` for `Math` when `platform`
+/// or the module ships `compiled`.
 /// The test gets `t`: `luna.registry`, `api`, `invoke`, `update(n)`, `fixed(n)` and asserts. With
 /// `test` "" it returns the JSON list of the file's tests.
 pub(crate) fn test(
@@ -217,6 +218,7 @@ pub(crate) fn test(
     file: &str,
     test: &str,
     platform: bool,
+    compiled: bool,
 ) -> Result<String, String> {
     let all = vec!["*".to_string()];
     let everything = Grants {
@@ -233,7 +235,7 @@ pub(crate) fn test(
     named.sort();
     named.dedup();
     let boundary = app.boundary(&grants);
-    let program = Program::build(source, file, platform, |name| contract(app, name))?;
+    let program = Program::build(source, file, platform, compiled, |name| contract(app, name))?;
     let program = Arc::new(program);
     let host = Host::new(ID, program, Backend::QuickJs, None, named.clone())?;
     let eval = Eval {
@@ -297,8 +299,8 @@ pub(crate) fn run(app: &mut App, args: Value) -> Result<Value, CapError> {
     let entry = format!("eval.{lang}");
     let files = BTreeMap::from([(entry.clone(), wrap(&entry, code))]);
     let source = Source::Files(Arc::new(files));
-    let program =
-        Program::build(&source, &entry, false, |name| contract(app, name)).map_err(invalid)?;
+    let program = Program::build(&source, &entry, false, false, |name| contract(app, name))
+        .map_err(invalid)?;
     // The sandbox, whatever backend trusted modules run on.
     let host = Host::new(
         ID,

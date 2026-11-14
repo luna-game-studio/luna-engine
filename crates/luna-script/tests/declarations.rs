@@ -66,7 +66,7 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
     let text = d["declarations"].as_str().unwrap();
     assert!(
         text.contains("import { query } from \"luna.physics\"")
-            && text.contains("export declare const query: ApiTable<{")
+            && text.contains("export declare const query: ApiTable<QueryEntries>;")
             && text.contains("  raycast(input: { origin: [number, number, number];"),
         "{text}"
     );
@@ -102,4 +102,47 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
     }
     let none = app.invoke("script.describe", json!({ "channel": "t.none::X" }));
     assert_eq!(none.unwrap_err().status(), luna_abi::status::NOT_FOUND);
+}
+
+#[test]
+fn cx_api_and_api_use_of_a_table_name_are_typed_by_the_table() {
+    let d = luna_script::LUNA_D_TS;
+    assert!(d.contains("export interface ApiTables {}"), "{d}");
+    // A table's name gives its entries through `ApiTables`, in load and in a capability.
+    assert!(
+        d.contains("  use<N extends keyof ApiTables>(table: N): ApiTables[N];"),
+        "{d}"
+    );
+    assert!(
+        d.contains("  api<N extends keyof ApiTables>(table: N): ApiTables[N];"),
+        "{d}"
+    );
+
+    let mut app = common::app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
+    let text = luna_script::contract_declarations(&mut app, "luna.physics").unwrap();
+    // The contract module's declarations extend `ApiTables` with each of its tables.
+    let augment = "declare module \"luna\" {\n  interface ApiTables {\n    \"luna.physics.query.v1\": QueryEntries;\n  }\n}\n";
+    assert!(text.contains(augment), "{text}");
+    assert!(
+        text.contains("export declare const query: ApiTable<QueryEntries>;"),
+        "{text}"
+    );
+    assert!(text.contains("export interface QueryEntries {\n"), "{text}");
+    value_exports("luna.physics.d.ts", &text);
+}
+
+#[test]
+fn channel_options_take_a_default() {
+    let d = luna_script::LUNA_D_TS;
+    let start = d.find("export declare function channel<").unwrap();
+    let channel = &d[start..start + d[start..].find(";\n").unwrap()];
+    assert!(
+        channel.contains(
+            "opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> }"
+        ),
+        "{channel}"
+    );
 }
