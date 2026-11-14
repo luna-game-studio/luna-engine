@@ -271,7 +271,7 @@ impl Host {
             if let Some((l, f, captures)) = linked
                 && let Some(r) = l.handle(self, p, f, captures, &args)
             {
-                return r.map(|v| v.to_string());
+                return r;
             }
             e.invoke(index, &args.to_string())
         });

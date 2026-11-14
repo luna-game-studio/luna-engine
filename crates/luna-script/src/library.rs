@@ -162,36 +162,44 @@ impl Type {
         }
     }
 
-    /// Decodes a value of this type from the front of `bytes` into the JSON that
-    /// `JSON.stringify` of the interpreted value parses to.
-    fn decode(&self, bytes: &mut &[u8]) -> Option<Value> {
+    /// Decodes a value of this type from the front of `bytes` and writes it to `out` as
+    /// `JSON.stringify` writes the interpreted value: the host parses both texts alike.
+    fn json(&self, bytes: &mut &[u8], out: &mut String) -> Option<()> {
         fn take<'b>(bytes: &mut &'b [u8], n: usize) -> Option<&'b [u8]> {
             let (a, b) = bytes.split_at_checked(n)?;
             *bytes = b;
             Some(a)
         }
-        Some(match self {
+        match self {
             Type::Num | Type::Entity => {
                 let x = f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?);
                 if x.is_finite() {
-                    // Parsed from the text `JSON.stringify` writes, Number::toString: integers
-                    // below 1e21 as digits, which parse as integers while they fit 64 bits.
-                    serde_json::from_str(&luna_script_rt::num_to_string(x)).ok()?
+                    out.push_str(&luna_script_rt::num_to_string(x));
                 } else {
-                    Value::Null
+                    out.push_str("null");
                 }
             }
-            Type::Bool => Value::Bool(take(bytes, 1)?[0] != 0),
-            Type::Void => Value::Null,
+            Type::Bool => out.push_str(if take(bytes, 1)?[0] != 0 {
+                "true"
+            } else {
+                "false"
+            }),
+            Type::Void => out.push_str("null"),
             Type::Record(fields) => {
-                let mut o = serde_json::Map::new();
-                for (name, t) in fields {
-                    o.insert(name.clone(), t.decode(bytes)?);
+                out.push('{');
+                for (k, (name, t)) in fields.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::from(name.as_str()).to_string());
+                    out.push(':');
+                    t.json(bytes, out)?;
                 }
-                Value::Object(o)
+                out.push('}');
             }
             Type::Handle | Type::Cx => return None,
-        })
+        }
+        Some(())
     }
 }
 
@@ -615,8 +623,9 @@ impl Linked {
         Ok(s as usize)
     }
 
-    /// Runs compiled capability handler `f` with the invoke's `args` in `scope`; `None` when
-    /// the arguments are not of its parameters' types, and the interpreted handler runs.
+    /// Runs compiled capability handler `f` with the invoke's `args` in `scope`: its result's
+    /// JSON text; `None` when the arguments are not of its parameters' types, and the
+    /// interpreted handler runs.
     pub(crate) fn handle(
         &self,
         host: &Host,
@@ -624,7 +633,7 @@ impl Linked {
         f: &Function,
         captures: &[u8],
         args: &Value,
-    ) -> Option<Result<Value, Fail>> {
+    ) -> Option<Result<String, Fail>> {
         let mut bytes = Vec::new();
         let values = [Value::Null, args.clone()];
         if !(f.params.iter().zip(&values)).all(|(t, v)| t.encode(v, &mut bytes)) {
@@ -632,7 +641,13 @@ impl Linked {
         }
         let mut out = vec![0; f.result.size()];
         let r = self.call(host, scope, f.id, captures, &bytes, &mut out);
-        Some(r.map(|n| f.result.decode(&mut &out[..n]).unwrap_or(Value::Null)))
+        Some(r.map(|n| {
+            let mut text = String::new();
+            match f.result.json(&mut &out[..n], &mut text) {
+                Some(()) => text,
+                None => "null".into(),
+            }
+        }))
     }
 }
 
