@@ -128,11 +128,11 @@ The VRAM cache keeps its role: it bounds what consumers derived on the GPU. An u
 
 ### 5.1 What a reload reads
 
-| Build | Reads | Measured for a 2048 × 2048 texture / 196,608-triangle mesh (research §9) |
+| Build | Reads | Measured for a 2048 × 2048 texture / 196,608-triangle mesh: research §9, then R3 (§13) |
 |---|---|---|
-| Packaged native | the memory-mapped pack, entry copied once into the Registry | 6.2 ms / 0.7–1.1 ms with two copies (resident pack); R3 measures the mapped, one-copy path |
-| Browser | the fetched pack in memory, copied once | as above |
-| Development | `.luna-cache/imports/<id>.scene`, without reading or hashing the source when its files did not change | 30–34 ms / 8.5–9.9 ms including the source's read and hash |
+| Packaged native | the memory-mapped pack, entry copied once into the Registry | research: a load 6.2 ms / 0.7–1.1 ms with two copies (resident pack). R3: a reload 1.0–1.2 ms / 0.50–0.69 ms, a first load 0.52 / 0.25 ms (before R3 4.9–7.6 / 2.1–2.2 ms and 10.1–10.4 / 1.7 ms) |
+| Browser | the fetched pack in memory, copied once | as above, not measured in the browser |
+| Development | `.luna-cache/imports/<id>.scene`, without reading or hashing the source when its files did not change | research: a load 30–34 ms / 8.5–9.9 ms including the source's read and hash. R3: a reload 2.4 ms / 1.0–1.1 ms (before R3 22–26 / 10–13 ms) |
 | Development, files changed | the importer, as a reimport | 92 ms / 12 ms |
 
 - **The pack is mapped.** `Project::open` of a `.lpk` maps it with `memmap2` (in `Cargo.lock` already) instead of `fs::read` and `Arc::from`, which held it whole and copied it once more. `Pack` keeps its bytes behind one shared handle (an `Arc` of a map or of fetched bytes), so the OS page cache is the warm tier below the Registry and is bounded by the OS. The pack must not be rewritten while the game runs. The browser keeps the fetched bytes: there is no page cache to fall back on.
@@ -241,3 +241,20 @@ Drafts in [`residency-slices/`](residency-slices/).
 - **Reloads.** `load_asset` and `load_path` reload a stub they find, so every spawn path that resolves references by id (`scene.load`, entity files, mounted entries, `load_into`) reloads through them; `instantiate`, whose copies' fields are not resolved by id, walks their slots. A stub reloads from the newest mount holding it, else through `import` (cache or importer).
 - **The mark** builds one dynamic query per component with entity fields and per tag set (none, `Prefab`, `Disabled`, both) at each sweep; each chunk call of `par_for_each_chunk_raw` fills its own bit set and edge list and merges them under a lock once.
 - **Reloads are not bounded yet**: a sweep reloads every stub it finds in use, whatever its size; nothing reads `reload_mb`, and `asset.stats` has no `reloads_deferred`, until R4 bounds reloads per frame (§5.2).
+
+**R3** (`luna-ecs` `Registry::take_blob`; `crates/luna-scene/src/pack.rs`, `database.rs`, `scene.rs`, `import.rs`, `cache.rs`; `crates/luna/src/project.rs`; tests `crates/luna-ecs/tests/blobs.rs`, `crates/luna-scene/tests/pack.rs`, `residency_copies.rs`, `residency.rs`, `crates/luna/tests/packaged.rs`). Where the build differs from §5.1:
+
+- **The shared handle** is an `Arc<dyn AsRef<[u8]> + Send + Sync>`: `Pack::read`, `Project::from_pack` and `luna_scene::mount` take any bytes and keep them where they are, so the browser's fetched pack is no longer copied into an `Arc<[u8]>` either; `Pack::map(path)` maps a file and exists natively only (`memmap2` is a dependency of `luna-scene` off wasm32). `Project::open` of a `.lpk` maps it: opening an 8 MiB pack allocates under a tenth of it (`a_packaged_project_runs_from_a_mapped_pack`).
+- **One copy, counted.** `Database::mounted` hands out a clone of the newest mount holding the id; `load_asset`, `load_path` and the reload read the entry from it after the lock is released. With a counting allocator, a first load and a reload of a 5 MiB payload from a pack each allocate the payload and about 7 KB more; at R1 a first load allocated twice the payload and a reload three times (`residency_copies.rs`). `scene.load { path }` of a mounted entry still copies the entry: it spawns a new live tree, not an asset.
+- **Development reloads keep the part sections too.** `Watched.cached` holds the plain cache key and the part sections as the load resolved them, so a reload whose files kept their size and time reads neither the source nor the description. Only an import into the asset writes the record: a cook used to overwrite it with the stats it saw, and with the key it would point a later reload at the cook's entry, which is another platform's output when the package's settings differ (`a_cache_entry_cooked_for_another_platform_is_not_taken_by_the_fast_path`). A failed fast path (a damaged entry) returns the error like a failed pack reload; an entry under another key, a missing one or a changed file takes the full import.
+- **The import cache reads an entry once.** `cache::read` reads the 24-byte header and the rest only when the key matches, into one buffer; it read the whole file and copied the scene out of it. This serves every cache hit, not only reloads.
+
+Measured with a throwaway test in `examples/demo/tests/` (not kept), release, Intel Core i5-14490F, null renderer, page cache warm, medians of 7 in three runs: a copy of the demo project with a 2048 × 2048 RGB PNG of noise (12,585,988 bytes, deflate's stored blocks) and the demo's 196,608-triangle sphere as an LVGM file (5,604,536 bytes) under `bench/`. The development App imported both and timed seven reloads of each (a sweep past `idle_ms` makes the stub, `load_path` brings it back); then it cooked a `linux` package of them (28,305,755 bytes), which `Project::open` opened for a packaged App that timed seven first loads (each loaded by path, then despawned) and seven reloads. The same test ran at R1 (`07eb8459`) for the first column.
+
+| Load | Texture, 16,777,216 texel bytes: R1 → R3 | Mesh, 5,604,536 bytes: R1 → R3 |
+|---|---|---|
+| Development reload, files unchanged | 22.4–25.7 → 2.4 ms | 10.4–12.8 → 1.0–1.1 ms |
+| Packaged, first load | 10.1–10.4 → 0.52–0.53 ms | 1.66 → 0.24–0.27 ms |
+| Packaged, reload of a stub | 4.9–7.6 → 1.0–1.2 ms | 2.1–2.2 → 0.50–0.69 ms |
+
+At R1 the pack was read whole, a first load copied the entry twice and a reload three times, and a development reload read and hashed the source and copied the cache entry out of the file it read. A reload costs about 0.5 ms more than a first load in the demo's App, the work of `load_into`: matching the trees by name, looking up every registered component on each matched entity to copy its rows, and remapping fields.
