@@ -478,11 +478,11 @@ fn script_list_gives_form_library_build_and_counts() {
     assert_eq!(listed["form"], "compiled");
     assert_eq!(listed["library"], lib.display().to_string());
     assert_eq!(listed["build"], "5c1a2b3c4d5e6f70");
-    // Compiled: four systems, two handlers and two helpers; interpreted: `load`, three
+    // Compiled: four systems, two handlers and two helpers; interpreted: `load`, four
     // capabilities and `remember`.
     assert_eq!(
         (listed["compiled"].clone(), listed["interpreted"].clone()),
-        (json!(8), json!(5))
+        (json!(8), json!(6))
     );
     assert_eq!(listed["stale"], 0);
     assert!(listed.get("functions").is_none(), "{listed}");
@@ -492,4 +492,41 @@ fn script_list_gives_form_library_build_and_counts() {
         (listed["form"].clone(), listed["library"].clone()),
         (json!("interpreted"), Value::Null)
     );
+}
+
+/// Microseconds per call of `scaled` from the interpreter, over a million calls.
+fn us_per_call(app: &mut App) -> f64 {
+    let n = 1_000_000;
+    let mut times: Vec<f64> = (0..5)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            let r = app
+                .invoke("counter_js.scaled_sum", json!({ "n": n }))
+                .unwrap();
+            let s = r["s"].as_f64().unwrap();
+            let elapsed = t.elapsed().as_secs_f64();
+            assert_eq!(s, 2.0 * n as f64);
+            elapsed * 1e6 / n as f64
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+/// Release, pinned:
+/// `taskset -c 0-11 cargo test --release -p luna-script --test library -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing gate: release build, pinned"]
+fn a_checked_entry_with_scalar_arguments_costs_at_most_1_us() {
+    let (manifest, _) = install("gate");
+    let linked = Library::Linked(luna_test_counter_library::linked());
+    let mut compiled = counter(&manifest, Some(linked));
+    let before = compiled_calls();
+    let entry = us_per_call(&mut compiled);
+    let interpreted = us_per_call(&mut counter(&manifest, None));
+    println!(
+        "scaled from QuickJS-NG: {entry:.3} us through its checked entry, {interpreted:.3} us interpreted"
+    );
+    assert!(compiled_calls() >= before + 5_000_000);
+    assert!(entry <= 1.0, "a checked entry costs {entry:.3} us");
 }

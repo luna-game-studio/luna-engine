@@ -668,15 +668,17 @@ const marksOf = cached((b) => over(Uint8Array, b));
 
 // ---- module libraries ----
 
-/** What a checked entry returns when the compiled body did not run: the interpreted body runs. */
-const MISS = Object.freeze({});
 /** The callbacks the module's library compiled: their keys and capture thunks. */
 const tags = new WeakMap();
 /** The interpreted functions the library calls, by id: their signatures and functions. */
 const scripts = new Map();
 /** The compiled helpers whose captures the host has. */
 const captured = new Set();
-const ARGS = new DataView(new ArrayBuffer(4096)), OUT = new DataView(new ArrayBuffer(4096));
+// The arguments and result of a checked entry, by the boundary encoding (little-endian): the
+// transform writes them in place.
+const ARGS = new ArrayBuffer(4096), OUT = new ArrayBuffer(4096);
+const argsView = new DataView(ARGS), outView = new DataView(OUT);
+const argsF64 = new Float64Array(ARGS), outF64 = new Float64Array(OUT);
 
 /** The values a capture thunk lists, handles by their ids. */
 function captureValues(caps) {
@@ -710,14 +712,6 @@ function put(view, at, code, v) {
       if (typeof v !== "boolean") return -1;
       view.setUint8(at, v ? 1 : 0);
       return at + 1;
-    case "h":
-      if (!v || typeof v.id !== "number" || !v.desc) return -1;
-      view.setUint32(at, v.id, true);
-      return at + 4;
-    case "c":
-      if (v !== cx) return -1;
-      view.setUint32(at, 0, true);
-      return at + 4;
     default: return -1;
   }
 }
@@ -746,25 +740,21 @@ function failure(code, text) {
   return e;
 }
 
-/** A checked entry: runs compiled function `id`, whose parameters and result `sig` gives
- *  (`"enn:n"`), with `args`; MISS when an argument is not of its type or it is not linked. */
-function enter(id, sig, caps, ...args) {
-  if (sig.length !== args.length + 2) return MISS;
-  let at = 0;
-  for (let k = 0; k < args.length; k++) {
-    at = put(ARGS, at, sig[k], args[k]);
-    if (at < 0) return MISS;
-  }
+/** A checked entry's call of compiled function `id` with the first `len` bytes of the argument
+ *  buffer, reading what `caps` returns: its result's length in the result buffer, or -1 when
+ *  it is not linked and the interpreted body runs. A failure throws as the interpreted body
+ *  would. */
+function enter(id, len, caps) {
   if (caps && !captured.has(id)) {
     const r = raw.capture(id, JSON.stringify(captureValues(caps)));
-    if (r === undefined) return MISS;
+    if (r === undefined) return -1;
     check(r);
     captured.add(id);
   }
-  const r = raw.call_compiled(id, at, ARGS.buffer, OUT.buffer);
-  if (r === undefined) return MISS;
+  const r = raw.call_compiled(id, len, ARGS, OUT);
+  if (r === undefined) return -1;
   if (r < 0) throw failure(r, raw.error());
-  return take(OUT, 0, sig[sig.length - 1]);
+  return r;
 }
 
 /** Registers `fn`, which the library calls as `id` through the trampoline. */
@@ -792,9 +782,7 @@ raw.call_script = function (id, args) {
   return out.buffer.slice(0, n);
 };
 
-// Entry points the host calls. `handle` makes the handles of contract modules, and hands the
-// files a library links the glue.
-handle.glue = Object.freeze({ compiled, enter, miss: MISS, script });
+// Entry points the host calls. `handle` makes the handles of contract modules.
 raw.handle = handle;
 raw.load = function (ns) {
   loading = true;
@@ -850,6 +838,10 @@ raw.rebind = function (entities, columns, marks) {
 
 const registry = Object.freeze({ get });
 const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
+// What the files a module library links import through `luna:contract`.
+handle.glue = Object.freeze({
+  compiled, enter, script, cx, f64: argsF64, view: argsView, out: outF64, outView,
+});
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));
 };

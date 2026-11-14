@@ -112,6 +112,16 @@ export function load(): void {
     input_schema: { type: "object" },
   }, (cx: CapabilityContext, { e, value, gain }: { e: Entity; value: number; gain: number }) =>
     ({ v: scaled(e, value, gain) }));
+
+  capability({
+    id: "counter_js.scaled_sum", effects: "read_only",
+    summary: "The sum of `scaled(i, 1, 2)` for `i` from 0 to `n - 1`: `n` calls of `scaled`.",
+    args: { n: "integer" },
+  }, (cx: CapabilityContext, { n }: { n: number }) => {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += scaled(i, 1, 2);
+    return { s };
+  });
 }
 
 /** Counter `e`'s value times `gain`; past u32 it faults the module. */

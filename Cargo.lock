@@ -2601,6 +2601,8 @@ dependencies = [
  "luna-ecs",
  "luna-example-hot-counter",
  "luna-format",
+ "luna-script",
+ "luna-test-counter-library",
  "parking_lot",
  "rayon",
  "semver",

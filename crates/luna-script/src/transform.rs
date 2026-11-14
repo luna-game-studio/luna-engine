@@ -108,8 +108,9 @@ pub(crate) enum Rewrite {
 }
 
 /// The runtime's glue a rewritten file imports.
-const GLUE: &str = "import { compiled as __luna_compiled, enter as __luna_enter, miss as \
-                    __luna_miss, script as __luna_script } from \"luna:contract\";";
+const GLUE: &str = "import { compiled as __luna_compiled, enter as __luna_enter, script as \
+                    __luna_script, cx as __luna_cx, f64 as __luna_f64, view as __luna_view, \
+                    out as __luna_out, outView as __luna_outv } from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -238,15 +239,75 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             // Only plain parameters cross: the interpreted body runs.
             return;
         };
-        let args: String = names.iter().map(|n| format!(", {n}")).collect();
-        let text = format!(
-            "const __luna_r = __luna_enter({id}, {sig:?}, {}{args}); \
-             if (__luna_r !== __luna_miss) return __luna_r;",
-            thunk(captures)
-        );
+        let Some(text) = entry(*id, sig, captures, &names) else {
+            return;
+        };
         let entry = statements(self.allocator, &text);
         body.statements.splice(0..0, entry);
     }
+}
+
+/// A checked entry into compiled function `id` whose parameters, `names`, and result `sig`
+/// gives (`"enn:n"`): when every argument is of its parameter's type it is written to the
+/// runtime's argument buffer by the boundary encoding (little-endian, packed) and the
+/// function returns the compiled result; otherwise, or when the function is not linked, the
+/// interpreted body runs. `None` for a signature that does not cross.
+fn entry(id: u32, sig: &str, captures: &[String], names: &[String]) -> Option<String> {
+    let (params, result) = sig.split_once(':')?;
+    if params.len() != names.len() {
+        return None;
+    }
+    let (mut checks, mut puts, mut at) = (Vec::new(), String::new(), 0);
+    for (code, n) in params.chars().zip(names) {
+        let (check, put, size) = match code {
+            'n' | 'e' if at % 8 == 0 => (
+                format!("typeof {n} === \"number\""),
+                format!("__luna_f64[{}] = {n};", at / 8),
+                8,
+            ),
+            'n' | 'e' => (
+                format!("typeof {n} === \"number\""),
+                format!("__luna_view.setFloat64({at}, {n}, true);"),
+                8,
+            ),
+            'b' => (
+                format!("typeof {n} === \"boolean\""),
+                format!("__luna_view.setUint8({at}, {n} ? 1 : 0);"),
+                1,
+            ),
+            'h' => (
+                format!(
+                    "{n} !== null && typeof {n} === \"object\" && typeof {n}.id === \"number\""
+                ),
+                format!("__luna_view.setUint32({at}, {n}.id, true);"),
+                4,
+            ),
+            'c' => (
+                format!("{n} === __luna_cx"),
+                format!("__luna_view.setUint32({at}, 0, true);"),
+                4,
+            ),
+            _ => return None,
+        };
+        checks.push(check);
+        puts += &put;
+        at += size;
+    }
+    let ret = match result {
+        "n" | "e" => "return __luna_out[0];",
+        "b" => "return __luna_outv.getUint8(0) !== 0;",
+        "v" => "return;",
+        _ => return None,
+    };
+    let checks = if checks.is_empty() {
+        "true".to_string()
+    } else {
+        checks.join(" && ")
+    };
+    Some(format!(
+        "if ({checks}) {{ {puts} if (__luna_enter({id}, {at}, {}) >= 0) {ret} }}",
+        thunk(captures)
+    ))
 }
 
 /// [`transform`], with a module library's rewrites applied after the views were inlined.
