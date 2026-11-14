@@ -13583,6 +13583,115 @@ fn a_decal_emission_adds_light_and_leaves_the_albedo_alone() {
     }
 }
 
+#[test]
+fn a_camera_s_target_view_shows_the_decals_the_main_view_shows() {
+    // Shows a texture over the output, texel for pixel.
+    const SHOW: &str = "
+@group(0) @binding(0) var image: texture_2d<f32>;
+@fragment
+fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureLoad(image, vec2i(p.xy), 0);
+}";
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // An image decal that writes the colour and roughness, under a normal-only one of a
+        // higher order: the second view has to paint both, in the same order.
+        let Some(mut app) = decal_wall(backend, WALL, [-1.0, -0.4, -1.0]) else {
+            continue;
+        };
+        let texels: Vec<u8> = (0..16 * 16)
+            .flat_map(|i| [20, 220, 20, if i % 16 < 8 { 255 } else { 0 }])
+            .collect();
+        let image = spawn_texture(&mut app.registry, 16, 16, texels);
+        let painted = Material {
+            base_color: [1.0; 4],
+            base_color_tex: Some(image),
+            roughness: 0.2,
+            ..Material::default()
+        };
+        let colour = Decal {
+            channels: Decal::ALBEDO | Decal::ROUGHNESS_METALNESS,
+            ..Decal::default()
+        };
+        decal_box(&mut app, [0.0; 3], [1.0, 1.0, 0.5], painted, colour);
+        let bumps = spawn_texture(&mut app.registry, 4, 4, [191, 128, 238, 255].repeat(16));
+        let bent = Material {
+            normal_tex: Some(bumps),
+            ..Material::default()
+        };
+        let normal = Decal {
+            channels: Decal::NORMAL,
+            order: 1,
+            ..Decal::default()
+        };
+        decal_box(&mut app, [0.5, 0.0, 0.0], [1.0, 0.5, 0.5], bent, normal);
+        app.update();
+        app.update();
+        let expected = frame(&mut app);
+        // The main camera turns its back on the wall; a second camera where it stood renders into
+        // a texture that an overlay pass shows.
+        let mut main = None;
+        app.registry
+            .query::<(luna_ecs::Entity, &Camera)>()
+            .for_each(&mut app.registry, |(e, _)| main = Some(e));
+        let turned = glam::Quat::from_rotation_y(std::f32::consts::PI).to_array();
+        app.registry
+            .get_mut::<Transform>(main.unwrap())
+            .unwrap()
+            .rotation = turned;
+        let target = app.registry.spawn((GpuTexture {
+            width: SIZE,
+            height: SIZE,
+            format: GpuTexture::RGBA8,
+            usage: GpuTexture::RENDER_TARGET | GpuTexture::SAMPLED,
+        },));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 3.0]),
+            Camera {
+                fov_y: FOV,
+                near: NEAR,
+                active: 1,
+                target: Some(target),
+            },
+        ));
+        let image = [Binding::Resource(target)];
+        slot_pass(
+            &mut app,
+            Slot::Overlay,
+            RenderPass::FULLSCREEN,
+            SHOW,
+            &image,
+        );
+        app.update();
+        app.update();
+        assert_eq!(stats(&mut app)["views"], 2, "{backend:?}");
+        let shown = frame(&mut app);
+        let differing = (0..SIZE * SIZE)
+            .filter(|i| {
+                let (a, b) = (
+                    shown.pixel(i % SIZE, i / SIZE),
+                    expected.pixel(i % SIZE, i / SIZE),
+                );
+                a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 2)
+            })
+            .count();
+        let (left, bare) = (wall_pixel(-0.5, 0.2), wall_pixel(-1.5, 0.2));
+        println!(
+            "{backend:?}: {differing} pixels differ; painted {:?} beside {:?}",
+            at(&shown, left),
+            at(&shown, bare)
+        );
+        assert!(
+            greener(at(&expected, left)) > greener(at(&expected, bare)) + 100,
+            "{backend:?}: the main view shows the decal"
+        );
+        assert_eq!(
+            differing, 0,
+            "{backend:?}: the target view shows what the main view showed"
+        );
+    }
+}
+
 /// A light grey ball four meters from the camera, lit from the front.
 fn decal_ball(backend: Backend) -> Option<App> {
     let material = Material {
