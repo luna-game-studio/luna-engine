@@ -144,7 +144,7 @@ Render paths derived from capabilities: see `docs/research/virtual-geometry.md` 
 
 ## Errors
 
-`RhiError`: `NoAdapter`, `InvalidHandle(&'static str)`, `Validation(String)`, `Unsupported(&'static str)`, `Backend(String)`. The WebGPU backend wraps wgpu calls in validation error scopes and returns their errors (natively; on the web errors reach the uncaptured-error handler).
+`RhiError`: `NoAdapter`, `InvalidHandle(&'static str)`, `Validation(String)`, `Unsupported(&'static str)`, `Backend(String)`. The WebGPU backend wraps wgpu calls in validation error scopes and returns their errors natively. On the web a scope's result arrives asynchronously, so calls run without scopes and every error reaches the uncaptured-error handler (`Device::on_uncaptured_error`), which the backend registers where it creates the device, natively too. The handler keeps the first error, and `Backend::device_error` returns it from then on (`None` on the other backends); a device loss is not an error there. `WgpuBackend::without_error_scopes` (hidden, for tests) runs natively the way the web does: `an_error_raised_outside_any_call_stays_the_device_error` creates an invalid shader, the call succeeds and the parse error is the device error, and stays after a second one.
 
 ## Testing
 
