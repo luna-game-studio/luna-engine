@@ -27,6 +27,7 @@ use crate::dynamic_meshes::{
 use crate::instances::Instances;
 use crate::lod::{LodProjection, frustum_planes, perspective};
 use crate::post_fx::PostFxVolumes;
+use crate::probes::{Captures, Face, PROBE_SLOTS};
 use crate::shaders::{self, Shader, Variant};
 use crate::slots::{FrameTarget, Imports, Slot, SlotFrame, Slots, Targets};
 use crate::strands::{StrandBuffer, StrandBuffers, StrandDraw, StrandFrame, StrandGpu, StrandSet};
@@ -34,7 +35,7 @@ use crate::textures::{
     mip_chain, mip_chain_len, mip_count, ready_for_sampling, resize, write_levels,
 };
 use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_lists};
-use crate::views::{LightGpu, ProbeGpu, SceneLights};
+use crate::views::{LightGpu, NO_LAYER, ProbeGpu, SceneLights, crowded};
 use crate::{
     Camera, DebugView, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh, MeshInstance,
     PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
@@ -1258,6 +1259,8 @@ enum ViewTarget {
     Output(Output),
     /// A `GpuTexture` entity's texture, in the state the frame finds it in.
     Texture(SlotTexture),
+    /// A face of a probe: the lit image before the tone map, copied into the probe array.
+    Probe(Face),
 }
 
 /// Which view state a view of a frame uses.
@@ -1266,6 +1269,8 @@ enum ViewOf {
     Main,
     /// A camera with a target texture.
     Camera(Entity),
+    /// A probe's capture: one view state for every probe, as one face is drawn a frame.
+    Probe,
 }
 
 /// The buffers one cull chain writes and the passes after it read: its view block, counters,
@@ -1360,6 +1365,7 @@ struct Pipelines {
     transparent_scatter: Compute,
     hzb_from_depth: Compute,
     sky_prefilter: Compute,
+    probe_prefilter: Compute,
     hzb_from_mip: Compute,
     bloom_bright: Compute,
     bloom_down: Compute,
@@ -1493,6 +1499,8 @@ pub(crate) fn lighting_kinds(maps: &[BindingKind], spot: bool) -> Vec<BindingKin
     // each tile and which ones, so the shader stops visiting every light in the frame.
     kinds.push(READ);
     kinds.push(READ);
+    // The probes' captured faces, after the grid.
+    kinds.push(SKY_KIND);
     kinds
 }
 pub(crate) const READ: BindingKind = BindingKind::StorageBuffer {
@@ -1732,7 +1740,7 @@ pub(crate) fn forward_pipeline(
             // scene behind, the light grid's two and the prefiltered sky. The vertex stage
             // binds eight storage buffers of the eight a stage may, the fragment stage
             // four: the lights, the light grid's two and the probes. Bindless, the pass's
-            // slot table holds bindings 0 to 20 of its 24; the material images are the
+            // slot table holds bindings 0 to 21 of its 24; the material images are the
             // global arrays' own.
             kinds: &[
                 UNIFORM,
@@ -1767,8 +1775,10 @@ pub(crate) fn forward_pipeline(
                 // The shadow atlas, so a local light's shadow darkens glass as it darkens
                 // a wall.
                 sampled(SampleType::Depth),
-                // The probes, so glass takes the light of the place it stands in.
+                // The probes and their captured faces, so glass takes the light of the place it
+                // stands in.
                 READ,
+                SKY_KIND,
             ],
             target: TextureFormat::Rgba16Float,
             depth: Some(DepthState {
@@ -1968,6 +1978,22 @@ impl Pipelines {
                     },
                 ],
             )?,
+            // The probe prefilter reads mip 0 of one probe's six layers and writes the six layers
+            // of one of its other mips.
+            probe_prefilter: compute(
+                device,
+                v,
+                shaders::probe_prefilter,
+                "probe_prefilter",
+                &[
+                    SKY_KIND,
+                    BindingKind::StorageTexture {
+                        format: TextureFormat::Rgba16Float,
+                        access: StorageAccess::WriteOnly,
+                        dimension: ViewDimension::D2Array,
+                    },
+                ],
+            )?,
             hzb_from_mip: compute(device, v, shaders::hzb_from_mip, "hzb", &[hzb, hzb_mip])?,
             bloom_bright: compute(
                 device,
@@ -2075,8 +2101,9 @@ impl Pipelines {
                         sample_type: SampleType::UnfilterableFloat,
                         dimension: ViewDimension::D2Array,
                     },
-                    // The probes a surface may stand in.
+                    // The probes a surface may stand in, and their captured faces.
                     READ,
+                    SKY_KIND,
                 ],
             )?,
             ssr_add: compute(
@@ -2569,6 +2596,51 @@ impl Sky {
         };
         graph.import_texture("sky_faces", self.texture, Self::DESC, initial, Self::REST)
     }
+}
+
+/// The probes' captured faces: one array, six layers a slot (layer = slot x 6 + face), each with
+/// its chain of prefiltered mips. Made when the first probe appears and kept: 128 x 128 faces of
+/// four half floats with 8 mips are 1 MiB a slot, 8 MiB for the eight.
+struct ProbeFaces {
+    texture: TextureHandle,
+    /// Whether no frame has run with it yet.
+    fresh: bool,
+}
+
+impl ProbeFaces {
+    const DESC: TextureDesc = TextureDesc {
+        format: TextureFormat::Rgba16Float,
+        dimension: TextureDimension::D2,
+        width: shaders::PROBE_FACE_SIZE,
+        height: shaders::PROBE_FACE_SIZE,
+        depth_or_layers: 6 * PROBE_SLOTS as u32,
+        mip_count: shaders::PROBE_MIPS,
+        usage: TextureUsage::STORAGE
+            .union(TextureUsage::SAMPLED)
+            .union(TextureUsage::COPY_DST),
+    };
+
+    fn import(&self, graph: &mut RenderGraph) -> TextureId {
+        let initial = match self.fresh {
+            true => ResourceState::Undefined,
+            false => Sky::REST,
+        };
+        graph.import_texture("probe_faces", self.texture, Self::DESC, initial, Sky::REST)
+    }
+}
+
+/// Where a capture view looks from: the turn of a camera drawing face `face` of a cube, whose
+/// axes the shaders' `face_basis` holds as columns (right, up, the way it looks).
+fn face_turn(face: u32) -> glam::Quat {
+    let (right, up, forward) = match face {
+        0 => (Vec3::Z, Vec3::Y, Vec3::X),
+        1 => (Vec3::NEG_Z, Vec3::Y, Vec3::NEG_X),
+        2 => (Vec3::X, Vec3::Z, Vec3::Y),
+        3 => (Vec3::X, Vec3::NEG_Z, Vec3::NEG_Y),
+        4 => (Vec3::NEG_X, Vec3::Y, Vec3::Z),
+        _ => (Vec3::X, Vec3::Y, Vec3::NEG_Z),
+    };
+    glam::Quat::from_mat3(&glam::Mat3::from_cols(right, up, -forward))
 }
 
 /// Everything the sky's colour in a direction is computed from, which is everything the
@@ -3238,11 +3310,13 @@ fn shadow_face_matrix(light: &LightGpu, forward: Vec3, tan_half: f32) -> Mat4 {
 }
 
 /// Every probe with the pose that places it.
-fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(GlobalTransform, Probe)> {
+fn probes_of(registry: &mut luna_ecs::Registry) -> Vec<(Entity, GlobalTransform, Probe)> {
     let mut found = vec![];
     registry
-        .query::<(&GlobalTransform, &Probe)>()
-        .for_each(registry, |(pose, probe)| found.push((*pose, *probe)));
+        .query::<(Entity, &GlobalTransform, &Probe)>()
+        .for_each(registry, |(e, pose, probe)| found.push((e, *pose, *probe)));
+    // In entity order, which is the order free capture slots are handed out in.
+    found.sort_by_key(|p| p.0.to_bits());
     found
 }
 
@@ -3795,7 +3869,7 @@ pub(crate) struct FrameStats {
     pub uploaded_bytes: u64,
     /// Microseconds spent building and compiling the frame's render graph.
     pub graph_build_us: f32,
-    /// Views rendered: the main one and one per camera with a target texture.
+    /// Views rendered: the main one, one per camera with a target texture, and a probe face.
     pub views: u32,
     /// Volumes that blended into the main view's post-process block.
     pub post_fx_volumes: u32,
@@ -3805,6 +3879,14 @@ pub(crate) struct FrameStats {
     pub bloom_passes: u32,
     /// Motion-vector passes the frame recorded: 0 when no view asked for one.
     pub motion_vector_passes: u32,
+    /// The frame's probes; those holding a capture; those with no capture slot, which show their
+    /// colour; those a pixel may leave out, past the probes it takes; and the probe faces the frame
+    /// drew, one at most.
+    pub probes: u32,
+    pub probes_captured: u32,
+    pub probes_left_out: u32,
+    pub probe_overflow: u32,
+    pub probe_faces_drawn: u32,
 }
 
 /// The queries `render` reads per-frame drawables with, kept from frame to frame.
@@ -4081,6 +4163,10 @@ pub(crate) struct Gpu {
     /// The views of the last frame, the main one last.
     last_views: Vec<ViewPlan>,
     sky: Sky,
+    /// The probes' captured faces, which slot each probe holds, and the view that draws them.
+    probe_faces: Option<ProbeFaces>,
+    captures: Captures,
+    capture: Option<ViewState>,
     instances: Instances,
     /// Cameras and lights, followed from change logs.
     extract: SceneLights,
@@ -4243,6 +4329,9 @@ impl Gpu {
             natives: HashMap::new(),
             last_views: vec![],
             sky,
+            probe_faces: None,
+            captures: Captures::default(),
+            capture: None,
             instances: Instances::default(),
             extract: SceneLights::default(),
             post_fx: PostFxVolumes::default(),
@@ -5520,11 +5609,35 @@ impl Gpu {
             // Tonemapping writes the output format.
             .filter(|(.., target)| target.1.format == OUTPUT_FORMAT)
             .collect();
+        // A probe's face this frame draws, from where and how: the textures it shows and the
+        // local lights it sees are wanted as a camera's are.
+        let found = probes_of(registry);
+        let centres: Vec<_> = (found.iter())
+            .map(|(e, pose, p)| (*e, Vec3::from(pose.translation), p.update))
+            .collect();
+        let capture_face = self.captures.plan(&centres);
+        let capture = capture_face.map(|face| {
+            let turn = face_turn(face.face);
+            let pose = glam::Affine3A::from_rotation_translation(turn, face.centre);
+            let camera = Camera {
+                fov_y: std::f32::consts::FRAC_PI_2,
+                near: 0.05,
+                active: 1,
+                target: None,
+            };
+            (face, GlobalTransform::from_affine(pose), camera)
+        });
+        let face_size = (shaders::PROBE_FACE_SIZE, shaders::PROBE_FACE_SIZE);
         // Material textures follow what those views and the main one draw.
         let frusta: Vec<[Vec4; 5]> = (wanted.iter())
             .map(|(_, t, c, target)| (t, c, (target.1.width, target.1.height)))
             .chain([(&cam_t, &cam, (width, height))])
             .map(|(t, c, (w, h))| drawn_planes(t, c, scaled(w, h, settings.render_scale)))
+            .chain(
+                capture
+                    .iter()
+                    .map(|(_, t, c)| drawn_planes(t, c, face_size)),
+            )
             .collect();
         // The UI samples the bindless path's copy of a material texture it shows; the portable
         // path's array layer is not one it can sample, so the UI uploads its own there.
@@ -5705,6 +5818,7 @@ impl Gpu {
         // record carries the first tile its light holds.
         let eyes: Vec<Vec3> = (wanted.iter().map(|(_, t, ..)| t))
             .chain([&cam_t])
+            .chain(capture.iter().map(|(_, t, _)| t))
             .map(|t| t.to_scale_rotation_translation().2)
             .collect();
         self.atlas.left_out = self
@@ -5753,10 +5867,19 @@ impl Gpu {
             }
         }
         self.decal_draws = decals.len() as u32;
-        // Probes are few too, and a reflection that finds one needs it this frame.
-        let mut probes = vec![];
-        for (pose, probe) in probes_of(registry) {
-            probes.push(ProbeGpu::of(&pose, &probe));
+        // Probes are few too, and a reflection that finds one needs it this frame. A probe takes
+        // its faces from the array once it holds a capture; the list puts small probes first,
+        // which are the ones a pixel reached by more than its bound keeps.
+        let mut probes: Vec<ProbeGpu> = (found.iter())
+            .map(|(e, pose, p)| ProbeGpu::of(pose, p, self.captures.layer(*e).unwrap_or(NO_LAYER)))
+            .collect();
+        probes.sort_by(|a, b| a.size().total_cmp(&b.size()));
+        let probe_overflow = crowded(&probes);
+        if !found.is_empty() && self.probe_faces.is_none() {
+            self.probe_faces = Some(ProbeFaces {
+                texture: self.device.create_texture(&ProbeFaces::DESC)?,
+                fresh: true,
+            });
         }
         if !probes.is_empty() {
             self.buffers
@@ -5864,6 +5987,61 @@ impl Gpu {
         // again, so the views of a frame that agree share one prefilter and a still frame has none.
         let mut sky = self.sky.key;
         self.sky.fresh = sky.is_none();
+        // A probe's face, first, so the views after it light with the capture it completes. It is
+        // drawn as a camera would draw it, lit and before the tone map, with no post-process
+        // volume, eye adaptation or debug view, and without the overlay, strands and dynamic
+        // meshes, which only the main view draws.
+        if let Some((face, pose, camera)) = capture {
+            let state = match &mut self.capture {
+                Some(state) => state,
+                None => self.capture.insert(ViewState::new(&mut self.device)?),
+            };
+            let lit = ViewCommon {
+                settings: RenderSettings {
+                    debug_view: DebugView::Lit as u32,
+                    ..settings
+                },
+                ..common
+            };
+            let size = face_size;
+            let fx_settings = PostFx::NEUTRAL;
+            let (hzb, clip, _) = state.update(
+                &mut self.device,
+                Some(face.probe),
+                (pose, camera),
+                size,
+                size,
+                &lit,
+                &fx_settings,
+                &moved,
+                lights,
+                texture_view_shadow_map_size(settings.shadow_map_size, size.0, size.1),
+            )?;
+            let view_sky = SkyKey::of(state.written.as_ref().expect("just written"));
+            views.push(ViewPlan {
+                prefilter_sky: sky.replace(view_sky) != Some(view_sky),
+                f: Frame {
+                    width: size.0,
+                    height: size.1,
+                    ..base
+                },
+                of: ViewOf::Probe,
+                hzb,
+                target: ViewTarget::Probe(face),
+                mips: 0,
+                fx_settings,
+                debug_view: DebugView::Lit as u32,
+                sharpens: false,
+                motion_vectors: 0,
+                shadows: state.shadows,
+                redraw_shadows: state.redraw_shadows,
+                shadows_drawn: state.shadows_drawn_before,
+                shadow_passes: state.shadow_passes,
+                draws_tiles: true,
+                grading_lut: None,
+            });
+            clips.push(clip);
+        }
         for (e, t, c, target) in wanted {
             let desc = target.1;
             let i = match self.targets.iter().position(|v| v.0 == e) {
@@ -6055,8 +6233,11 @@ impl Gpu {
                     let i = self.targets.iter().position(|v| v.0 == e).unwrap();
                     (&mut self.targets[i].1, Some(e))
                 }
+                ViewOf::Probe => (self.capture.as_mut().unwrap(), None),
             };
-            state.rendered(plan.hzb, settings.occlusion, camera, clip);
+            // A capture's next face looks another way, so its depth hides nothing there.
+            let occlusion = settings.occlusion && !matches!(plan.of, ViewOf::Probe);
+            state.rendered(plan.hzb, occlusion, camera, clip);
             // A frame that resolved a temporal image leaves one for the next to reproject.
             if plan.fx_settings.antialiasing.antialiasing == 2
                 && plan.lit()
@@ -6074,8 +6255,15 @@ impl Gpu {
             }
         }
         self.last_views = views;
-        // The frame ran, so the texture holds what its last view asked for.
+        // The frame ran, so the texture holds what its last view asked for, and the probe array the
+        // face it drew.
         self.sky.key = sky;
+        if let Some(faces) = &mut self.probe_faces {
+            faces.fresh = false;
+        }
+        if let Some(face) = capture_face {
+            self.captures.drawn(face);
+        }
         self.last_debug = debug;
         self.last_strands = strands;
         self.last_dynamic = dynamic;
@@ -6168,6 +6356,13 @@ impl Gpu {
                 })
                 .sum(),
             motion_vector_passes: self.last_views.iter().map(|v| v.motion_vectors).sum(),
+            probes: found.len() as u32,
+            probes_captured: (found.iter())
+                .filter(|p| self.captures.layer(p.0).is_some())
+                .count() as u32,
+            probes_left_out: found.iter().filter(|p| !self.captures.holds(p.0)).count() as u32,
+            probe_overflow,
+            probe_faces_drawn: capture_face.is_some() as u32,
         };
         Ok(())
     }
@@ -6375,6 +6570,13 @@ impl Gpu {
             probes: b.probes.import(&mut g, "probes"),
             materials: b.materials.import(&mut g, "materials"),
             sky_faces: self.sky.import(&mut g),
+            probe_faces: match &self.probe_faces {
+                Some(faces) => faces.import(&mut g),
+                None => g.create_texture(
+                    "no_probe_faces",
+                    TextureDesc::d2(TextureFormat::Rgba16Float, 1, 1, TextureUsage::SAMPLED),
+                ),
+            },
             atlas: self.atlas.import(&mut g),
         };
         let mut imports = Imports::default();
@@ -6505,6 +6707,7 @@ impl Gpu {
         let state = match plan.of {
             ViewOf::Main => &self.main,
             ViewOf::Camera(e) => &self.targets.iter().find(|v| v.0 == e).unwrap().1,
+            ViewOf::Probe => self.capture.as_ref().unwrap(),
         };
         let hzb_view = state.hzb_views[0];
         let mip_views = &state.hzb_views[1..];
@@ -6528,6 +6731,7 @@ impl Gpu {
             probes,
             materials,
             sky_faces,
+            probe_faces,
             atlas,
         } = *scene;
         let view = state.view.import(g, "view");
@@ -6641,6 +6845,11 @@ impl Gpu {
         let (out, out_desc, output_view) = match plan.target {
             ViewTarget::Output(o) => (o.import(g), o.desc, Some(o.view)),
             ViewTarget::Texture(t) => (imports.texture(g, t), t.1, None),
+            // A capture ends before the tone map, and no slot's passes run in it.
+            ViewTarget::Probe(_) => {
+                let (id, desc) = targets[FrameTarget::Hdr as usize].unwrap();
+                (id, desc, None)
+            }
         };
         targets[FrameTarget::Output as usize] = Some((out, out_desc));
         let hzb = hzb_state.import(g);
@@ -7527,6 +7736,7 @@ impl Gpu {
             .buffer(light_runs, Access::StorageRead(CS))
             .buffer(light_indices, Access::StorageRead(CS))
             .texture(occlusion, Access::Sampled(CS))
+            .texture(probe_faces, Access::Sampled(CS))
             .texture(hdr, Access::StorageWrite(CS));
         if let Some(maps) = &shadow_map {
             for map in maps {
@@ -7565,6 +7775,7 @@ impl Gpu {
                 // The cluster grid, after everything the variant already declared.
                 res.push(BindingResource::whole(ctx.buffer(light_runs)));
                 res.push(BindingResource::whole(ctx.buffer(light_indices)));
+                res.push(faces_view(ctx, probe_faces)?);
                 ctx.push(Command::SetComputePipeline(lighting.1));
                 binder.bind(ctx, lighting.0, &res)?;
                 ctx.push(Command::Dispatch { x: gx, y: gy, z: 1 });
@@ -7611,6 +7822,7 @@ impl Gpu {
                 .buffer(lights, Access::StorageRead(CS))
                 .texture(sky_faces, Access::Sampled(CS))
                 .buffer(probes, Access::StorageRead(CS))
+                .texture(probe_faces, Access::Sampled(CS))
                 .record(move |ctx| {
                     let mut res = buffers(ctx, &[view]);
                     res.push(BindingResource::whole(ctx.buffer(fx_buffer)));
@@ -7627,6 +7839,7 @@ impl Gpu {
                         TextureRange::ALL,
                     )?));
                     res.push(BindingResource::whole(ctx.buffer(probes)));
+                    res.push(faces_view(ctx, probe_faces)?);
                     ctx.push(Command::SetComputePipeline(p.ssr.1));
                     binder.bind(ctx, p.ssr.0, &res)?;
                     ctx.push(Command::Dispatch { x, y, z: 1 });
@@ -7911,6 +8124,7 @@ impl Gpu {
                 .texture(sky_faces, Access::Sampled(FS))
                 .texture(atlas, Access::Sampled(FS))
                 .buffer(probes, Access::StorageRead(FS))
+                .texture(probe_faces, Access::Sampled(FS))
                 .color_attachment(hdr, LoadOp::Load, StoreOp::Store)
                 .depth_attachment(depth, LoadOp::Load, StoreOp::Store, false)
                 .record({
@@ -7948,6 +8162,7 @@ impl Gpu {
                         // Last, after the material images the portable variant binds.
                         res.push(tex(ctx, atlas)?);
                         res.push(BindingResource::whole(ctx.buffer(probes)));
+                        res.push(faces_view(ctx, probe_faces)?);
                         if let Some((d, buffers, splits)) = &blended {
                             let clusters = (forward, &res[..]);
                             let own = (*buffers, materials);
@@ -7988,6 +8203,10 @@ impl Gpu {
         }
 
         let [.., hdr, _] = slot(g, Slot::PostProcess, &mut targets, imports);
+        if let ViewTarget::Probe(face) = plan.target {
+            capture_passes(g, binder, p.probe_prefilter, probe_faces, hdr, face);
+            return;
+        }
         let mut scene_hdr = hdr;
 
         // Eye adaptation, on the GPU and per view: the lit image as the post-process slot left it
@@ -8512,6 +8731,8 @@ struct Scene {
     materials: BufferId,
     /// The prefiltered sky every view's lighting reads.
     sky_faces: TextureId,
+    /// The probes' captured faces, or a placeholder while there is no probe.
+    probe_faces: TextureId,
     /// The shadow atlas, while a light holds a tile of it.
     atlas: Option<TextureId>,
 }
@@ -8619,6 +8840,76 @@ fn copy_layers(
     });
 }
 
+/// A capture view's last passes: its lit image copied into its face's layer of the probe array,
+/// and after the sixth face the rest of the probe's mips prefiltered from the six.
+fn capture_passes(
+    g: &mut RenderGraph<'static>,
+    binder: &Binder,
+    pipeline: Compute,
+    faces: TextureId,
+    hdr: TextureId,
+    face: Face,
+) {
+    let size = shaders::PROBE_FACE_SIZE;
+    let first = 6 * face.slot as u32;
+    let layer = first + face.face;
+    let range = |mip, base_layer, layer_count| TextureRange {
+        base_mip: mip,
+        mip_count: 1,
+        base_layer,
+        layer_count,
+    };
+    g.add_pass("probe_face", PassKind::Transfer)
+        .texture(hdr, Access::CopySrc)
+        .subresource(faces, range(0, layer, 1), Access::CopyDst)
+        .record(move |ctx| {
+            let src = TextureRegion {
+                texture: ctx.texture(hdr),
+                mip: 0,
+                origin: [0; 3],
+                size: [size, size, 1],
+            };
+            let dst = TextureRegion {
+                texture: ctx.texture(faces),
+                origin: [0, 0, layer],
+                ..src
+            };
+            ctx.push(Command::CopyTextureToTexture { src, dst });
+            Ok(())
+        });
+    if face.face < 5 {
+        return;
+    }
+    // Every mip but the first, each declared as its own subresource, read from the first: no
+    // barrier orders one mip against another.
+    let mut pass = g
+        .add_pass("probe_prefilter", PassKind::Compute)
+        .subresource(faces, range(0, first, 6), Access::Sampled(CS));
+    for mip in 1..shaders::PROBE_MIPS {
+        pass = pass.subresource(faces, range(mip, first, 6), Access::StorageWrite(CS));
+    }
+    let binder = binder.clone();
+    pass.record(move |ctx| {
+        ctx.push(Command::SetComputePipeline(pipeline.1));
+        let src = ctx.texture_view(faces, ViewDimension::D2Array, range(0, first, 6))?;
+        for mip in 1..shaders::PROBE_MIPS {
+            let dst = ctx.texture_view(faces, ViewDimension::D2Array, range(mip, first, 6))?;
+            let res = [
+                BindingResource::TextureView(src),
+                BindingResource::TextureView(dst),
+            ];
+            binder.bind(ctx, pipeline.0, &res)?;
+            let groups = (size >> mip).max(1).div_ceil(8);
+            ctx.push(Command::Dispatch {
+                x: groups,
+                y: groups,
+                z: 6,
+            });
+        }
+        Ok(())
+    });
+}
+
 fn fullscreen() -> Command {
     Command::Draw {
         vertex_count: 3,
@@ -8632,6 +8923,12 @@ fn buffers(ctx: &PassContext, ids: &[BufferId]) -> Vec<BindingResource> {
     ids.iter()
         .map(|&id| BindingResource::whole(ctx.buffer(id)))
         .collect()
+}
+
+/// Every face of every probe, every mip: the view the passes that light surfaces read.
+fn faces_view(ctx: &mut PassContext, id: TextureId) -> Result<BindingResource> {
+    let view = ctx.texture_view(id, ViewDimension::D2Array, TextureRange::ALL)?;
+    Ok(BindingResource::TextureView(view))
 }
 
 fn tex(ctx: &mut PassContext, id: luna_render_graph::TextureId) -> Result<BindingResource> {

@@ -2058,9 +2058,7 @@ pub(crate) const SKY_FACE_SIZE: u32 = 16;
 pub(crate) const SKY_MIPS: u32 = 5;
 pub(crate) const SKY_FACES: u32 = 6;
 
-const SKY_PREFILTER: &str = r#"// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
-const SKY_PREFILTER_TAPS: u32 = 16u;
-
+const SKY_PREFILTER: &str = r#"
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
 @group(0) @binding(2) var<uniform> post: PostFx;
@@ -2069,45 +2067,11 @@ const SKY_PREFILTER_TAPS: u32 = 16u;
 // a pass has no uniform of its own either.
 @group(0) @binding(3) var dst: texture_storage_2d_array<rgba16float, write>;
 
-// A cube face's own basis: `face` 0..5 are +X, -X, +Y, -Y, +Z, -Z, and `uv` is a normalised
-// texel coordinate in [-1, 1] on that face.
-fn face_direction(index: u32, uv: vec2f) -> vec3f {
-    switch index {
-        case 0u: { return normalize(vec3f(1.0, -uv.y, -uv.x)); }
-        case 1u: { return normalize(vec3f(-1.0, -uv.y, uv.x)); }
-        case 2u: { return normalize(vec3f(uv.x, 1.0, uv.y)); }
-        case 3u: { return normalize(vec3f(uv.x, -1.0, -uv.y)); }
-        case 4u: { return normalize(vec3f(uv.x, -uv.y, 1.0)); }
-        default: { return normalize(vec3f(-uv.x, -uv.y, -1.0)); }
-    }
-}
+// Taps per texel: the lobe widens with the mip, and this many spread over it is enough to blur.
+const SKY_PREFILTER_TAPS: u32 = 16u;
 
-// The sky over a cone: `spread` 0 is the direction alone, and 1 is the whole hemisphere around it
-// weighted by the cosine, which is the irradiance over pi the coarsest mip carries.
-fn sky_lobe(direction: vec3f, spread: f32) -> vec3f {
-    if spread <= 0.0 {
-        return sky_colour(direction);
-    }
-    // The basis must not be parallel to the direction: near the pole the axis of reference is X,
-    // and everywhere else Y. Swapping these makes the cross product zero at the pole, which is
-    // exactly where the coarsest mip samples -- its texel centre is the face axis itself.
-    let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(direction.y) > 0.9);
-    let t = normalize(cross(up, direction));
-    let b = cross(direction, t);
-    // The sine of the cone's half angle: 1 at the widest, where the cone is the hemisphere.
-    let cone = spread * spread;
-    var sum = vec3f(0.0);
-    for (var i = 0u; i < SKY_PREFILTER_TAPS; i++) {
-        // A golden-angle spiral spreads the taps evenly over a disc however few there are, and
-        // lifting the disc onto the sphere above it crowds them towards the normal as the cosine
-        // does. So the plain mean of the taps is the cosine-weighted mean of the sky, and the
-        // widest lobe is irradiance over pi.
-        let a = f32(i) * 2.3999632;
-        let r = sqrt((f32(i) + 0.5) / f32(SKY_PREFILTER_TAPS)) * cone;
-        let d = direction * sqrt(max(1.0 - r * r, 0.0)) + (t * cos(a) + b * sin(a)) * r;
-        sum += sky_colour(d);
-    }
-    return sum / f32(SKY_PREFILTER_TAPS);
+fn lobe_source(direction: vec3f) -> vec3f {
+    return sky_colour(direction);
 }
 
 @compute @workgroup_size(8, 8)
@@ -2123,8 +2087,121 @@ fn sky_prefilter(@builtin(global_invocation_id) gid: vec3u) {
     // The chain starts one step into the blur and ends at the whole hemisphere: the sky with no
     // blur at all is `sky_colour`, which whoever wants it calls, so no mip is spent on it.
     let spread = f32(mip + 1u) / f32(SKY_MIPS);
-    let colour = sky_lobe(face_direction(gid.z, uv), spread);
+    let colour = lobe(face_direction(gid.z, uv), spread, SKY_PREFILTER_TAPS);
     textureStore(dst, gid.xy, gid.z, vec4f(colour, 1.0));
+}
+"#;
+
+/// A probe's captured faces prefiltered into the rest of its mips: one texel of a face at the mip
+/// the destination view is, holding mip 0 averaged over the lobe that mip's roughness stands for.
+/// The face's size and the length of the chain, which the shader declares too and a guard test
+/// holds together.
+pub(crate) const PROBE_FACE_SIZE: u32 = 128;
+pub(crate) const PROBE_MIPS: u32 = 8;
+
+const PROBE_PREFILTER: &str = r#"
+// Mip 0 of the probe's six layers, the faces as they were drawn.
+@group(0) @binding(0) var probe_cube: texture_2d_array<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d_array<rgba16float, write>;
+
+// A captured scene has edges a sky has not, so more taps go into each texel; it runs once a
+// capture, not once a frame.
+const PROBE_PREFILTER_TAPS: u32 = 64u;
+
+fn lobe_source(direction: vec3f) -> vec3f {
+    let t = cube_texel(direction);
+    return probe_face(t.face, t.st, 0u);
+}
+
+@compute @workgroup_size(8, 8)
+fn probe_prefilter(@builtin(global_invocation_id) gid: vec3u) {
+    let size = textureDimensions(dst);
+    if any(gid.xy >= size) || gid.z >= 6u {
+        return;
+    }
+    let mip = u32(round(log2(PROBE_FACE_SIZE / f32(size.x))));
+    let uv = (vec2f(gid.xy) + 0.5) / f32(size.x) * 2.0 - 1.0;
+    // Mip 0 is the capture itself, a mirror's reflection; the last is the whole hemisphere, the
+    // irradiance the diffuse term reads.
+    let spread = f32(mip) / f32(PROBE_MIPS - 1u);
+    let colour = lobe(face_direction(gid.z, uv), spread, PROBE_PREFILTER_TAPS);
+    textureStore(dst, gid.xy, gid.z, vec4f(colour, 1.0));
+}
+"#;
+
+/// The lobe a prefilter averages its source over, `lobe_source`, which each prefilter defines.
+const LOBE: &str = r#"// `lobe_source` over a cone: `spread` 0 is the direction alone, and 1 is the whole hemisphere around
+// it weighted by the cosine, which is the irradiance over pi the coarsest mip carries.
+fn lobe(direction: vec3f, spread: f32, taps: u32) -> vec3f {
+    if spread <= 0.0 {
+        return lobe_source(direction);
+    }
+    // The basis must not be parallel to the direction: near the pole the axis of reference is X,
+    // and everywhere else Y. Swapping these makes the cross product zero at the pole, which is
+    // exactly where the coarsest mip samples -- its texel centre is the face axis itself.
+    let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(direction.y) > 0.9);
+    let t = normalize(cross(up, direction));
+    let b = cross(direction, t);
+    // The sine of the cone's half angle: 1 at the widest, where the cone is the hemisphere.
+    let cone = spread * spread;
+    var sum = vec3f(0.0);
+    for (var i = 0u; i < taps; i++) {
+        // A golden-angle spiral spreads the taps evenly over a disc however few there are, and
+        // lifting the disc onto the sphere above it crowds them towards the normal as the cosine
+        // does. So the plain mean of the taps is the cosine-weighted mean of the source, and the
+        // widest lobe is irradiance over pi.
+        let a = f32(i) * 2.3999632;
+        let r = sqrt((f32(i) + 0.5) / f32(taps)) * cone;
+        let d = direction * sqrt(max(1.0 - r * r, 0.0)) + (t * cos(a) + b * sin(a)) * r;
+        sum += lobe_source(d);
+    }
+    return sum / f32(taps);
+}
+"#;
+
+/// A cube's six faces as layers of an array: shared by the sky and the probes, so both lay their
+/// faces out the same way.
+const CUBE: &str = r#"// A cube face's own axes, as a camera drawing it from the cube's centre holds them: the columns
+// are its right, its up and the way it looks, a turn of a camera looking down -Z. Faces 0..5 look
+// down +X, -X, +Y, -Y, +Z and -Z.
+fn face_basis(face: u32) -> mat3x3f {
+    switch face {
+        case 0u: { return mat3x3f(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0)); }
+        case 1u: { return mat3x3f(vec3f(0.0, 0.0, -1.0), vec3f(0.0, 1.0, 0.0), vec3f(-1.0, 0.0, 0.0)); }
+        case 2u: { return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0)); }
+        case 3u: { return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), vec3f(0.0, -1.0, 0.0)); }
+        case 4u: { return mat3x3f(vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0)); }
+        default: { return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, -1.0)); }
+    }
+}
+
+// The direction through a place on a face: `uv` in [-1, 1], x to the right and y down, as the
+// rows of the image the camera drew run.
+fn face_direction(face: u32, uv: vec2f) -> vec3f {
+    let b = face_basis(face);
+    return normalize(b[2] + b[0] * uv.x - b[1] * uv.y);
+}
+
+// Where a direction lands on the cube: the face whose axis is its largest component, and the place
+// on it `face_direction` takes back.
+struct CubeTexel {
+    face: u32,
+    st: vec2f,
+}
+
+fn cube_texel(n: vec3f) -> CubeTexel {
+    let a = abs(n);
+    var face = 0u;
+    if a.x >= a.y && a.x >= a.z {
+        face = select(1u, 0u, n.x > 0.0);
+    } else if a.y >= a.z {
+        face = select(3u, 2u, n.y > 0.0);
+    } else {
+        face = select(5u, 4u, n.z > 0.0);
+    }
+    let b = face_basis(face);
+    let st = vec2f(dot(n, b[0]), -dot(n, b[1])) / max(dot(n, b[2]), 1e-6);
+    return CubeTexel(face, st);
 }
 "#;
 
@@ -2672,19 +2749,9 @@ fn sky_irradiance(n: vec3f) -> vec3f {
 // axis and the place on it comes from the other two, which is the cube lookup a `D2Array` needs,
 // and `level` mixes the two mips it lies between, so the blur grows with it and never steps.
 fn sky_radiance(n: vec3f, level: f32) -> vec3f {
-    let a = abs(n);
-    var face = 0u;
-    var st = vec2f(0.0);
-    if a.x >= a.y && a.x >= a.z {
-        if n.x > 0.0 { face = 0u; st = vec2f(-n.z, -n.y) / max(a.x, 1e-6); }
-        else { face = 1u; st = vec2f(n.z, -n.y) / max(a.x, 1e-6); }
-    } else if a.y >= a.z {
-        if n.y > 0.0 { face = 2u; st = vec2f(n.x, n.z) / max(a.y, 1e-6); }
-        else { face = 3u; st = vec2f(n.x, -n.z) / max(a.y, 1e-6); }
-    } else {
-        if n.z > 0.0 { face = 4u; st = vec2f(n.x, -n.y) / max(a.z, 1e-6); }
-        else { face = 5u; st = vec2f(-n.x, -n.y) / max(a.z, 1e-6); }
-    }
+    let texel = cube_texel(n);
+    let face = texel.face;
+    let st = texel.st;
     let last = SKY_MIPS - 1u;
     let at = clamp(level, 0.0, f32(last));
     let fine = min(u32(at), last - 1u);
@@ -2697,38 +2764,158 @@ fn sky_radiance(n: vec3f, level: f32) -> vec3f {
 }
 "#;
 
-const PROBE_LOOKUP: &str = r#"// A sphere that carries an environment: xyz its centre, w its radius, rgb the radiance it
-// carries and a how much of the radius fades into a neighbour.
-struct Probe {
-    centre: vec4f,
-    color: vec4f,
+/// A probe's captured faces in the probe array, read as the sky's are: each probe's six layers
+/// start at its first, and its chain has the same faces the prefilter writes.
+const PROBE_FACES: &str = r#"// A probe's face size in texels and how many mips its chain has.
+const PROBE_FACE_SIZE: f32 = 128.0;
+const PROBE_MIPS: u32 = 8u;
+
+// One mip of a probe's face at a place on it, mixed from the four texels around it.
+// shortcut: the four texels stop at the face's edge, as the sky's do; read the neighbouring face
+// there when a reflection shows the seam.
+fn probe_face(layer: u32, st: vec2f, mip: u32) -> vec3f {
+    let last = vec2i(textureDimensions(probe_cube, mip)) - vec2i(1);
+    let f = (st * 0.5 + 0.5) * vec2f(last + vec2i(1)) - vec2f(0.5);
+    let base = vec2i(floor(f));
+    let t = fract(f);
+    let a = textureLoad(probe_cube, clamp(base, vec2i(0), last), layer, mip).rgb;
+    let b = textureLoad(probe_cube, clamp(base + vec2i(1, 0), vec2i(0), last), layer, mip).rgb;
+    let c = textureLoad(probe_cube, clamp(base + vec2i(0, 1), vec2i(0), last), layer, mip).rgb;
+    let d = textureLoad(probe_cube, clamp(base + vec2i(1, 1), vec2i(0), last), layer, mip).rgb;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
-// The probes' radiance at `point`, averaged by weight, and in the alpha their coverage there, the
-// largest weight: 0 outside every probe. A probe weighs fully at its centre and nothing at its
-// radius, and `blend` narrows the part of that fall which does the mixing. The rule is the one
-// `probe_environment` in `views.rs` carries, which the unit tests measure.
-fn probe_radiance(point: vec3f) -> vec4f {
-    var sum = vec3f(0.0);
+// A probe's irradiance over pi around a unit normal, from its last mip, as `sky_irradiance` reads
+// the sky's.
+fn probe_irradiance(first: u32, n: vec3f) -> vec3f {
+    let last = PROBE_MIPS - 1u;
+    let x = textureLoad(probe_cube, vec2i(0), first + select(1u, 0u, n.x > 0.0), last).rgb;
+    let y = textureLoad(probe_cube, vec2i(0), first + select(3u, 2u, n.y > 0.0), last).rgb;
+    let z = textureLoad(probe_cube, vec2i(0), first + select(5u, 4u, n.z > 0.0), last).rgb;
+    let w = n * n;
+    return x * w.x + y * w.y + z * w.z;
+}
+
+// A probe's prefiltered light from its centre along `d`, at `level` along its mips, which mixes the
+// two mips it lies between as `sky_radiance` does.
+fn probe_radiance(first: u32, d: vec3f, level: f32) -> vec3f {
+    let texel = cube_texel(d);
+    let layer = first + texel.face;
+    let last = PROBE_MIPS - 1u;
+    let at = clamp(level, 0.0, f32(last));
+    let fine = min(u32(at), last - 1u);
+    var coarse = probe_irradiance(first, d);
+    if fine + 1u < last {
+        coarse = probe_face(layer, texel.st, fine + 1u);
+    }
+    return mix(probe_face(layer, texel.st, fine), coarse, at - f32(fine));
+}
+"#;
+
+/// Which probes reach a surface and what they send it: the one rule every pass that lights a
+/// surface reads probes by.
+const PROBE_LOOKUP: &str = r#"// How many probes reach a pixel at most: the first that many in the list, which puts small
+// probes first; `render.stats` counts the probes that may be left out.
+const PROBES_PER_PIXEL: u32 = 4u;
+// A probe's layer while it holds no capture.
+const NO_PROBE_LAYER: u32 = 0xffffffffu;
+
+// A sphere or a box that captured its surroundings from its centre.
+struct Probe {
+    // xyz the centre, w the share of the volume that blends into a neighbour
+    centre: vec4f,
+    // xyz the half extents (a sphere's radius in all three), w what its light is multiplied by
+    extent: vec4f,
+    // how the volume is turned, a quaternion
+    rotation: vec4f,
+    // rgb what it shows before its capture lands, a how much of that covers the sky
+    color: vec4f,
+    // x the first of its six layers in the probe array, NO_PROBE_LAYER without a capture; y its
+    // shape, 0 a sphere and 1 a box
+    faces: vec4u,
+}
+
+// `v` turned by the quaternion `q`.
+fn turned(q: vec4f, v: vec3f) -> vec3f {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// How much a probe weighs at a point `local` in its own space, where it is the unit sphere or the
+// unit cube: full at its centre, nothing at its edge, and `blend` narrows the outer part where it
+// falls. `ProbeGpu::weight` in the renderer is the same rule, which its unit tests measure.
+fn probe_weight(p: Probe, local: vec3f) -> f32 {
+    var d = length(local);
+    if p.faces.y == 1u {
+        d = max(max(abs(local.x), abs(local.y)), abs(local.z));
+    }
+    if d >= 1.0 {
+        return 0.0;
+    }
+    let edge = clamp((1.0 - d) / max(p.centre.w, 1e-4), 0.0, 1.0);
+    return edge * edge;
+}
+
+// Where a ray from `local` along `dir`, both in the probe's own space, leaves the volume: what a
+// reflection along `dir` sees of the walls the probe captured, which the capture holds in the
+// direction from its centre to there, not in `dir` itself.
+fn probe_exit(p: Probe, local: vec3f, dir: vec3f) -> vec3f {
+    var t = 0.0;
+    if p.faces.y == 1u {
+        let d = select(dir, vec3f(1e-6), abs(dir) < vec3f(1e-6));
+        let planes = (select(vec3f(-1.0), vec3f(1.0), d > vec3f(0.0)) - local) / d;
+        t = min(min(planes.x, planes.y), planes.z);
+    } else {
+        let a = max(dot(dir, dir), 1e-12);
+        let b = dot(local, dir);
+        let c = dot(local, local) - 1.0;
+        t = (-b + sqrt(max(b * b - a * c, 0.0))) / a;
+    }
+    return local + dir * max(t, 0.0);
+}
+
+// What the probes reaching a surface send it: the light it scatters, by its normal `n`, the light
+// along its mirror direction blurred by its roughness, both averaged over the probes by weight,
+// and how much of that there is against the sky, the largest weight (0 outside every probe). A
+// probe without a capture sends its colour both ways, weighed by its alpha.
+struct Around {
+    diffuse: vec3f,
+    specular: vec3f,
+    coverage: f32,
+}
+
+fn probes_around(position: vec3f, n: vec3f, mirror: vec3f, roughness: f32) -> Around {
+    var around = Around(vec3f(0.0), vec3f(0.0), 0.0);
     var total = 0.0;
-    var coverage = 0.0;
-    for (var i = 0u; i < view.probe_count; i++) {
+    var found = 0u;
+    for (var i = 0u; i < view.probe_count && found < PROBES_PER_PIXEL; i++) {
         let p = probes[i];
-        let d = length(point - p.centre.xyz) / max(p.centre.w, 1e-4);
-        if d >= 1.0 {
+        let back = vec4f(-p.rotation.xyz, p.rotation.w);
+        let local = turned(back, position - p.centre.xyz) / p.extent.xyz;
+        var weight = probe_weight(p, local);
+        if weight <= 0.0 {
             continue;
         }
-        let band = max(p.color.w, 1e-4);
-        let edge = clamp((1.0 - d) / band, 0.0, 1.0);
-        let weight = edge * edge;
-        sum += p.color.rgb * weight;
+        found += 1u;
+        var diffuse = p.color.rgb;
+        var specular = p.color.rgb;
+        if p.faces.x == NO_PROBE_LAYER {
+            weight *= p.color.a;
+        } else {
+            diffuse = probe_irradiance(p.faces.x, n);
+            let exit = probe_exit(p, local, turned(back, mirror) / p.extent.xyz);
+            let seen = turned(p.rotation, exit * p.extent.xyz);
+            specular = probe_radiance(p.faces.x, seen, roughness * f32(PROBE_MIPS - 1u));
+        }
+        around.diffuse += diffuse * (weight * p.extent.w);
+        around.specular += specular * (weight * p.extent.w);
         total += weight;
-        coverage = max(coverage, weight);
+        around.coverage = max(around.coverage, weight);
     }
-    if total <= 0.0 {
-        return vec4f(0.0);
+    if total > 0.0 {
+        around.diffuse /= total;
+        around.specular /= total;
     }
-    return vec4f(sum / total, coverage);
+    return around;
 }
 "#;
 
@@ -2745,31 +2932,36 @@ fn environment_brdf(f0: vec3f, roughness: f32, nv: f32) -> vec3f {
     return f0 * ab.x + ab.y;
 }
 
-// The light the environment sends a surface at `position` along its mirror direction, at the
-// radiance the sky is drawn with. What it sees there is the sky, which is a function
-// of direction, so it needs no capture. A mirror sees the sky itself, which is exact where the
-// prefiltered copy is a few texels a face, and a rough surface sees it blurred: the roughness is a
-// place along the mip chain, whose first mip stands for a roughness of one mip's share and whose
-// last for 1. Below the first mip the sky itself is mixed in, so the blur grows with the roughness
-// from a mirror on and never steps. That blur is the lobe already, so it is read along the mirror
-// direction. A probe the surface stands in has measured what is around it, which the sky cannot
-// know: it is taken, mixed by how much of it there is.
-fn environment(position: vec3f, mirror: vec3f, roughness: f32) -> vec3f {
+// The light the sky sends a surface along its mirror direction, at the radiance the sky is drawn
+// with. The sky is a function of direction, so it needs no capture. A mirror sees the sky itself,
+// which is exact where the prefiltered copy is a few texels a face, and a rough surface sees it
+// blurred: the roughness is a place along the mip chain, whose first mip stands for a roughness of
+// one mip's share and whose last for 1. Below the first mip the sky itself is mixed in, so the blur
+// grows with the roughness from a mirror on and never steps. That blur is the lobe already, so it
+// is read along the mirror direction.
+fn sky_environment(mirror: vec3f, roughness: f32) -> vec3f {
     let level = roughness * f32(SKY_MIPS);
     var sky = sky_radiance(mirror, level - 1.0);
     if level < 1.0 {
         sky = mix(sky_colour(mirror), sky, level);
     }
-    let probe = probe_radiance(position);
-    return mix(sky, probe.rgb, probe.a);
+    return sky;
+}
+
+// The light the environment sends a surface at `position` along its mirror direction: the sky's,
+// and where the surface stands in a probe, what the probe measured around it, which the sky cannot
+// know, mixed by how much of it there is.
+fn environment(position: vec3f, mirror: vec3f, roughness: f32) -> vec3f {
+    let around = probes_around(position, mirror, mirror, roughness);
+    return mix(sky_environment(mirror, roughness), around.specular, around.coverage);
 }
 "#;
 
 /// The light a surface takes from what is around it, by one rule for the lighting pass's opaque
 /// surfaces and the forward pass's see-through ones. It needs `indirect` and the environment.
 const ENVIRONMENT_LIGHT: &str = r#"// The light of everything around a surface at `position`, facing `n`, seen along `v`
-// towards the eye. A probe the surface stands in has measured what is around it, which the sky term
-// cannot know: its radiance replaces the sky's own, mixed by how much of it there is. That light
+// towards the eye. The probes the surface stands in have measured what is around it, which the
+// sky's terms cannot know: theirs replace the sky's, mixed by how much of them there is. That light
 // splits as direct light does: what the surface reflects along its mirror direction, and what it
 // does not reflect scattered, which a metal does not do.
 fn environment_light(
@@ -2780,11 +2972,13 @@ fn environment_light(
     metallic: f32,
     roughness: f32,
 ) -> vec3f {
-    let probe = probe_radiance(position);
-    let around = mix(indirect(n), probe.rgb, probe.a);
+    let mirror = reflect(-v, n);
+    let probe = probes_around(position, n, mirror, roughness);
+    let around = mix(indirect(n), probe.diffuse, probe.coverage);
     let f0 = mix(vec3f(0.04), albedo, metallic);
     let reflects = environment_brdf(f0, roughness, max(dot(n, v), 0.0));
-    let specular = reflects * environment(position, reflect(-v, n), roughness);
+    let sky = sky_environment(mirror, roughness);
+    let specular = reflects * mix(sky, probe.specular, probe.coverage);
     let diffuse = albedo * around * (1.0 - reflects) * (1.0 - metallic);
     return diffuse + specular;
 }
@@ -2795,6 +2989,15 @@ const PROBE_AT_10: &str = r#"@group(0) @binding(10) var<storage, read> probes: a
 
 const PROBE_AT_14: &str = r#"@group(0) @binding(14) var<storage, read> probes: array<Probe>;
 "#;
+
+// The probe array's binding in the reflection pass, after the probes'.
+const PROBE_CUBE_AT_10: &str = r#"@group(0) @binding(10) var probe_cube: texture_2d_array<f32>;
+"#;
+
+/// The probe array at `binding`.
+fn probe_cube(binding: usize) -> String {
+    format!("@group(0) @binding({binding}) var probe_cube: texture_2d_array<f32>;\n")
+}
 
 const SKY_AT_8: &str = r#"@group(0) @binding(8) var sky_cube: texture_2d_array<f32>;
 "#;
@@ -5557,7 +5760,8 @@ const EXPOSURE_ADAPT_PARTS: &[&str] = &[PRELUDE, EXPOSURE_ADAPT];
 const FXAA_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, FXAA];
 const UPSCALE_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, UPSCALE];
 const OVERLAY_DEPTH_PARTS: &[&str] = &[PRELUDE, FULLSCREEN, OVERLAY_DEPTH];
-const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, SKY_PREFILTER];
+const SKY_PREFILTER_PARTS: &[&str] = &[PRELUDE, SHADE, SKY, CUBE, LOBE, SKY_PREFILTER];
+const PROBE_PREFILTER_PARTS: &[&str] = &[PRELUDE, CUBE, LOBE, PROBE_FACES, PROBE_PREFILTER];
 const DOF_PARTS: &[&str] = &[PRELUDE, DOF];
 const MOTION_BLUR_PARTS: &[&str] = &[PRELUDE, MOTION, MOTION_BLUR];
 const TAA_PARTS: &[&str] = &[PRELUDE, MOTION, TAA];
@@ -5566,7 +5770,10 @@ const SSR_PARTS: &[&str] = &[
     SKY,
     SSR,
     SKY_AT_8,
+    CUBE,
     SKY_LOOKUP,
+    PROBE_CUBE_AT_10,
+    PROBE_FACES,
     PROBE_LOOKUP,
     ENVIRONMENT,
 ];
@@ -5587,8 +5794,10 @@ const FORWARD_PARTS: &[&str] = &[
     FOG,
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
+    CUBE,
     SKY_LOOKUP,
     SKY,
+    PROBE_FACES,
     PROBE_LOOKUP,
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
@@ -5603,8 +5812,10 @@ const FORWARD_DYNAMIC_PARTS: &[&str] = &[
     FOG,
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
+    CUBE,
     SKY_LOOKUP,
     SKY,
+    PROBE_FACES,
     PROBE_LOOKUP,
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
@@ -5623,8 +5834,10 @@ const LIGHTING_PARTS: &[&str] = &[
     FOG,
     UNSHADOWED,
     SKY_AT_9,
+    CUBE,
     SKY_LOOKUP,
     PROBE_AT_10,
+    PROBE_FACES,
     PROBE_LOOKUP,
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
@@ -5640,8 +5853,10 @@ const LIGHTING_SCENE_SHADOWED_PARTS: &[&str] = &[
     SCENE_SHADOW_MAPS,
     CASCADE_BODIES,
     SKY_AT_13,
+    CUBE,
     SKY_LOOKUP,
     PROBE_AT_14,
+    PROBE_FACES,
     PROBE_LOOKUP,
     ENVIRONMENT,
     ENVIRONMENT_LIGHT,
@@ -6080,7 +6295,7 @@ fn light_complexity(walked: u32, reaching: u32) -> vec3f {
         .replace("@COUNTS@", &(first + 1).to_string())
 }
 
-const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, SKY_LOOKUP];
+const TONEMAP_PARTS: &[&str] = &[PRELUDE, SRGB, FULLSCREEN, TONEMAP, CUBE, SKY_LOOKUP];
 const PRESENT_PARTS: &[&str] = &[SRGB, FULLSCREEN, PRESENT];
 const DEBUG_DRAW_PARTS: &[&str] = &[PRELUDE, SRGB, SHADOW_CLIP, DEBUG_DRAW];
 const STRANDS_PARTS: &[&str] = &[
@@ -6089,6 +6304,7 @@ const STRANDS_PARTS: &[&str] = &[
     SHADOW_CLIP,
     STRANDS,
     SHADING,
+    CUBE,
     SKY_LOOKUP,
     FOG,
     CASCADE_BODIES,
@@ -6098,7 +6314,7 @@ const DECALS_PARTS: &[&str] = &[PRELUDE, SRGB, DECALS];
 const UI_PARTS: &[&str] = &[PRELUDE, SRGB, UI];
 
 /// Every pass shader's portable parts, in the order that numbers the global arrays.
-const ALL_PARTS: [&[&str]; 39] = [
+const ALL_PARTS: [&[&str]; 40] = [
     INSTANCE_CULL,
     TRAVERSE_PARTS,
     CULL_PARTS,
@@ -6138,6 +6354,7 @@ const ALL_PARTS: [&[&str]; 39] = [
     SKY_PREFILTER_PARTS,
     OVERLAY_DEPTH_PARTS,
     DECALS_PARTS,
+    PROBE_PREFILTER_PARTS,
 ];
 
 pub(crate) fn instance_cull(v: Variant) -> Shader {
@@ -6165,8 +6382,8 @@ pub(crate) fn hzb_from_mip(v: Variant) -> Shader {
     variant(v, HZB_MIP_PARTS)
 }
 /// The forward pass: the light grid at 16 and 17, the prefiltered sky at 18, then the material
-/// images (19 and 20 on the portable variant), then the shadow atlas and the probes last, so on the
-/// bindless path the slot table ends at 20.
+/// images (19 and 20 on the portable variant), then the shadow atlas, the probes and the probe
+/// array last, so on the bindless path the slot table ends at 21.
 const FORWARD_GRID: usize = 16;
 pub(crate) fn forward(v: Variant) -> Shader {
     forward_of(v, FORWARD_PARTS)
@@ -6185,9 +6402,11 @@ fn forward_of(v: Variant, parts: &[&'static str]) -> Shader {
         "@group(0) @binding({}) var<storage, read> probes: array<Probe>;\n",
         atlas_at + 1
     );
+    let cube = probe_cube(atlas_at + 2);
     let mut parts = parts.to_vec();
     parts.push(&atlas);
     parts.push(&probes);
+    parts.push(&cube);
     let mut shader = lit(v, &parts, FORWARD_GRID);
     shader.source += &material_fetch(v, FORWARD_GRID + 3);
     shader
@@ -6243,15 +6462,23 @@ fn lit(v: Variant, parts: &[&str], grid: usize) -> Shader {
     parts.push(&grid);
     variant(v, &parts)
 }
+/// A lighting variant: its parts, the light grid at `grid` and the probe array after the grid's
+/// two, last so every binding before it keeps its number.
+fn lighting_variant(v: Variant, parts: &[&str], grid: usize) -> Shader {
+    let cube = probe_cube(grid + 2);
+    let mut parts = parts.to_vec();
+    parts.push(&cube);
+    lit(v, &parts, grid)
+}
 pub(crate) fn lighting(v: Variant) -> Shader {
-    lit(v, LIGHTING_PARTS, 11)
+    lighting_variant(v, LIGHTING_PARTS, 11)
 }
 pub(crate) fn lighting_scene_shadowed(v: Variant) -> Shader {
     // The atlas at the binding after the probes' own.
     let atlas = local_shadows(15);
     let mut parts = LIGHTING_SCENE_SHADOWED_PARTS.to_vec();
     parts.push(&atlas);
-    lit(v, &parts, 16)
+    lighting_variant(v, &parts, 16)
 }
 pub(crate) fn ao(v: Variant) -> Shader {
     variant(v, AO_PARTS)
@@ -6362,6 +6589,9 @@ pub(crate) fn ui(v: Variant) -> Shader {
 pub(crate) fn sky_prefilter(v: Variant) -> Shader {
     variant(v, SKY_PREFILTER_PARTS)
 }
+pub(crate) fn probe_prefilter(v: Variant) -> Shader {
+    variant(v, PROBE_PREFILTER_PARTS)
+}
 /// The UI shader whose material function `ui_material(f: UiFragment) -> vec4f` has `body`.
 /// The function comes first, so line `n` of `body` is line `n + 1` of the source.
 pub(crate) fn ui_material(v: Variant, body: &str) -> Shader {
@@ -6398,6 +6628,7 @@ pub(crate) fn all(v: Variant) -> Vec<(&'static str, Shader)> {
         ("forward_dynamic", forward_dynamic(v)),
         ("ui", ui(v)),
         ("sky_prefilter", sky_prefilter(v)),
+        ("probe_prefilter", probe_prefilter(v)),
         ("fxaa", fxaa(v)),
         ("overlay_depth", overlay_depth(v)),
         ("exposure_measure", exposure_measure(v)),
@@ -6852,6 +7083,24 @@ mod tests {
             "a face of {size} texels has {} mips, not {mips}",
             size.log2() + 1.0
         );
+    }
+
+    #[test]
+    fn the_probe_faces_the_renderer_makes_are_the_ones_the_shaders_read() {
+        // The shader turns a view's size into a mip with PROBE_FACE_SIZE and reads the irradiance
+        // at PROBE_MIPS - 1; the renderer makes the array with its own two numbers. A face of 128
+        // texels has 128 down to 1, which is 8 mips.
+        let declared = |name: &str| {
+            let line = (PROBE_FACES.lines())
+                .find(|l| l.starts_with(&format!("const {name}")))
+                .unwrap_or_else(|| panic!("no {name}"));
+            let value = line.split('=').nth(1).unwrap().trim();
+            let value = value.trim_end_matches(';').trim_end_matches('u');
+            value.trim_end_matches(".0").parse::<u32>().unwrap()
+        };
+        assert_eq!(declared("PROBE_FACE_SIZE"), PROBE_FACE_SIZE);
+        assert_eq!(declared("PROBE_MIPS"), PROBE_MIPS);
+        assert_eq!(PROBE_MIPS, PROBE_FACE_SIZE.ilog2() + 1);
     }
 
     #[test]

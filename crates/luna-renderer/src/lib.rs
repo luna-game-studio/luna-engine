@@ -13,7 +13,7 @@
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 // `render.stats` builds one large `json!` object.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod assets;
 mod bindless;
@@ -26,6 +26,7 @@ mod import;
 mod instances;
 mod lod;
 mod post_fx;
+mod probes;
 mod procedural;
 mod shaders;
 mod slots;
@@ -425,20 +426,53 @@ component! {
 }
 
 component! {
-    /// A sphere in the world that records what its surroundings look like, so a reflection can be
-    /// taken from it instead of from the sky. Its [`Transform`] places it: the translation is the
-    /// centre and the largest scale component its radius.
+    /// A volume in the world that captures what its surroundings look like from its centre, so
+    /// the surfaces inside it take their ambient light and reflections from it instead of from the
+    /// sky. Its [`Transform`] places it: with `shape` [`Probe::SPHERE`] the translation is the
+    /// centre and the largest scale component the radius; with [`Probe::BOX`] the scale is the
+    /// box's half extents, turned with the entity.
     ///
-    /// `color` is the radiance the probe carries; the capture that fills one from the scene is not
-    /// built yet, so a probe is what its `color` says it is. `blend` is how much of the radius
-    /// fades into a neighbour -- at 0 the probe holds its value up to its edge, and past 0 the last
-    /// `blend` of the radius mixes it with whatever else reaches the point, so a chain of probes has
-    /// no seam between them.
-    #[derive(Default)]
+    /// The renderer draws the scene into the probe's six faces from its centre, one face a frame,
+    /// when `update` asks: [`Probe::WHEN_MOVED`] when it is placed and whenever its centre moves,
+    /// [`Probe::ONCE`] when it is placed, [`Probe::EVERY_FRAME`] over and over. `intensity` scales
+    /// what it captured. Until its first capture lands, and while every capture slot is taken by
+    /// other probes, it shows `color` instead: rgb a radiance the same in every direction, a how
+    /// much of it covers the sky (0, the default, leaves the sky). `blend` is how much of the
+    /// volume fades into a neighbour -- at 0 the probe holds its value up to its edge, and past 0
+    /// the outer `blend` mixes it with whatever else reaches the point, so a chain of probes has no
+    /// seam between them.
     pub struct Probe {
         pub color: [f32; 4],
         pub blend: f32,
+        pub intensity: f32,
+        pub shape: u32,
+        pub update: u32,
     }
+}
+
+impl Default for Probe {
+    fn default() -> Self {
+        Probe {
+            color: [0.0; 4],
+            blend: 0.2,
+            intensity: 1.0,
+            shape: Probe::SPHERE,
+            update: Probe::WHEN_MOVED,
+        }
+    }
+}
+
+impl Probe {
+    /// `shape`: a sphere around the centre.
+    pub const SPHERE: u32 = 0;
+    /// `shape`: a box, its half extents the scale.
+    pub const BOX: u32 = 1;
+    /// `update`: captured when placed and again whenever its centre moves.
+    pub const WHEN_MOVED: u32 = 0;
+    /// `update`: captured once, when placed.
+    pub const ONCE: u32 = 1;
+    /// `update`: captured over and over, so it follows a scene that changes.
+    pub const EVERY_FRAME: u32 = 2;
 }
 
 component! {
@@ -1053,6 +1087,11 @@ impl Renderer {
             "light_occupied": s.light_occupied,
             "light_overflow": s.light_overflow,
             "light_grid_writes": s.light_grid_writes,
+            "probes": s.probes,
+            "probes_captured": s.probes_captured,
+            "probes_left_out": s.probes_left_out,
+            "probe_overflow": s.probe_overflow,
+            "probe_faces_drawn": s.probe_faces_drawn,
             "scanned_instances": s.scanned_instances,
             "commands": s.commands,
             "visible_instances": count(|c| c.visible_instances),

@@ -11966,7 +11966,14 @@ fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
                     // Wide enough to hold the whole scene, with blend 1 so the middle is all probe.
                     scale: [30.0, 30.0, 30.0],
                 },));
-                app.registry.insert(e, (Probe { color, blend: 1.0 },));
+                app.registry.insert(
+                    e,
+                    (Probe {
+                        color,
+                        blend: 1.0,
+                        ..Probe::default()
+                    },),
+                );
             }
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
@@ -12367,6 +12374,7 @@ fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
             (Probe {
                 color: [0.5, 0.5, 0.5, 1.0],
                 blend: 0.01,
+                ..Probe::default()
             },),
         );
         // No tone curve and no exposure shift, so a pixel encodes the light it stands for.
@@ -14814,7 +14822,14 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
                     rotation: [0.0, 0.0, 0.0, 1.0],
                     scale: [30.0, 30.0, 30.0],
                 },));
-                app.registry.insert(e, (Probe { color, blend: 1.0 },));
+                app.registry.insert(
+                    e,
+                    (Probe {
+                        color,
+                        blend: 1.0,
+                        ..Probe::default()
+                    },),
+                );
             }
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
@@ -14875,7 +14890,14 @@ fn spawn_probe(app: &mut App, color: [f32; 4]) -> luna_ecs::Entity {
         rotation: [0.0, 0.0, 0.0, 1.0],
         scale: [30.0, 30.0, 30.0],
     },));
-    app.registry.insert(e, (Probe { color, blend: 1.0 },));
+    app.registry.insert(
+        e,
+        (Probe {
+            color,
+            blend: 1.0,
+            ..Probe::default()
+        },),
+    );
     e
 }
 
@@ -14909,6 +14931,519 @@ fn a_despawned_probe_stops_lighting_the_surface() {
             none, bare,
             "{backend:?}: with the last probe gone the ball takes the sky's light again"
         );
+    }
+}
+
+/// No tone curve, no exposure shift, no bloom: a pixel encodes the radiance it stands for.
+fn plain_light(app: &mut App) {
+    set_fx(app, |fx| {
+        fx.tone_mapping.tonemap = 2;
+        fx.exposure.exposure = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
+    });
+}
+
+/// A surface lit by nothing, showing only `emissive`: black and a metal, so it reflects nothing.
+fn glowing(app: &mut App, emissive: [f32; 3]) -> Option<luna_ecs::Entity> {
+    Some(app.registry.spawn((Material {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        metallic: 1.0,
+        emissive,
+        ..Material::default()
+    },)))
+}
+
+/// The room the capture tests stand in, x from -3 to 3, y from -2 to 2, z from -6 to 2, under a
+/// black sky and lit by nothing but its walls' own glow: red at x = -3, green at x = 3, blue at
+/// z = 2, dim grey floor, ceiling and back. Returns the walls, in that order.
+fn probe_room(app: &mut App) -> Vec<luna_ecs::Entity> {
+    black_sky(app);
+    plain_light(app);
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let grey = [0.15; 3];
+    let walls = [
+        ([-3.1, 0.0, -2.0], [0.1, 2.2, 4.2], [0.6, 0.0, 0.0]),
+        ([3.1, 0.0, -2.0], [0.1, 2.2, 4.2], [0.0, 0.6, 0.0]),
+        ([0.0, 0.0, 2.1], [3.2, 2.2, 0.1], [0.0, 0.0, 0.6]),
+        ([0.0, -2.1, -2.0], [3.2, 0.1, 4.2], grey),
+        ([0.0, 2.1, -2.0], [3.2, 0.1, 4.2], grey),
+        ([0.0, 0.0, -6.1], [3.2, 2.2, 0.1], grey),
+    ];
+    let mut spawned = vec![];
+    for (translation, scale, emissive) in walls {
+        let material = glowing(app, emissive);
+        spawned.push(app.registry.spawn((
+            Transform {
+                translation,
+                scale,
+                ..Transform::IDENTITY
+            },
+            MeshInstance { mesh, material },
+        )));
+    }
+    spawned
+}
+
+/// A box probe filling `probe_room`, captured from the room's middle.
+fn room_probe(app: &mut App) -> luna_ecs::Entity {
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, 0.0, -2.0],
+            scale: [3.0, 2.0, 4.0],
+            ..Transform::IDENTITY
+        },
+        Probe {
+            shape: Probe::BOX,
+            blend: 0.01,
+            ..Probe::default()
+        },
+    ))
+}
+
+/// Which of `probe_room`'s walls a ray from `from` along `d` meets first, how far the place it
+/// meets is from that wall's edges, and that place.
+fn room_wall(from: Vec3, d: Vec3) -> (usize, f32, Vec3) {
+    let (min, max) = (Vec3::new(-3.0, -2.0, -6.0), Vec3::new(3.0, 2.0, 2.0));
+    let mut best = (f32::MAX, 0usize);
+    for axis in 0..3 {
+        if d[axis].abs() < 1e-6 {
+            continue;
+        }
+        let plane = if d[axis] > 0.0 { max[axis] } else { min[axis] };
+        let t = (plane - from[axis]) / d[axis];
+        if t > 0.0 && t < best.0 {
+            best = (t, axis * 2 + (d[axis] > 0.0) as usize);
+        }
+    }
+    let hit = from + d * best.0;
+    let margin = (0..3)
+        .filter(|&a| a != best.1 / 2)
+        .map(|a| (hit[a] - min[a]).min(max[a] - hit[a]))
+        .fold(f32::MAX, f32::min);
+    // Axis and sign to the wall's colour: red, green, blue, or grey for the other three.
+    let wall = match best.1 {
+        0 => 0,
+        1 => 1,
+        5 => 2,
+        _ => 3,
+    };
+    (wall, margin, hit)
+}
+
+/// The colour a pixel shows, as `room_wall` names walls: red, green, blue, or 3 for none of them.
+fn hue(p: [u8; 4]) -> usize {
+    let [r, g, b, _] = p.map(i32::from);
+    if r > g + 60 && r > b + 60 {
+        0
+    } else if g > r + 60 && g > b + 60 {
+        1
+    } else if b > r + 60 && b > g + 60 {
+        2
+    } else {
+        3
+    }
+}
+
+#[test]
+fn a_mirror_ball_away_from_a_probes_centre_shows_each_wall_where_it_is() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A mirror ball 2 m from the middle of the room, near the red wall, inside a probe that
+        // captured the room from its middle. A reflection seen from the ball meets the walls where
+        // they are; read in its own direction from the probe's centre, as if the walls were far
+        // away, the red wall a meter from the ball looks as small as it does from the middle. The
+        // pixels where the two disagree say which one the frame shows.
+        const SIZE: u32 = 160;
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        probe_room(&mut app);
+        room_probe(&mut app);
+        let ball = Vec3::new(-2.0, 0.0, -1.5);
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let material = Some(app.registry.spawn((Material {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 1.0,
+            roughness: 0.0,
+            ..Material::default()
+        },)));
+        app.registry.spawn((
+            Transform {
+                translation: ball.to_array(),
+                scale: [0.6; 3],
+                ..Transform::IDENTITY
+            },
+            MeshInstance { mesh, material },
+        ));
+        app.registry.spawn((
+            Transform::from_translation([-2.0, 0.0, 1.0]),
+            Camera {
+                fov_y: 1.0,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        // Six faces, one a frame, and a frame to light with them.
+        for _ in 0..8 {
+            app.update();
+        }
+        let image = frame(&mut app);
+        let centre = Vec3::new(0.0, 0.0, -2.0);
+        let (mut differing, mut as_seen, mut as_from_centre) = (0, 0, 0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let pixel = [x as f32 + 0.5, y as f32 + 0.5];
+                let (o, d) = camera_ray(&mut app.registry, pixel, [SIZE, SIZE]).unwrap();
+                let (o, d) = (Vec3::from(o), Vec3::from(d));
+                // Where the ray meets the ball, away from its rim.
+                let oc = o - ball;
+                let b = oc.dot(d);
+                let disc = b * b - (oc.length_squared() - 0.36);
+                if disc <= 0.0 {
+                    continue;
+                }
+                let hit = o + d * (-b - disc.sqrt());
+                let n = (hit - ball).normalize();
+                if n.dot(-d) < 0.3 {
+                    continue;
+                }
+                let mirror = d - 2.0 * d.dot(n) * n;
+                let (seen, seen_margin, wall_point) = room_wall(hit, mirror);
+                let (far, far_margin, _) = room_wall(centre, mirror);
+                if seen == far || seen_margin < 0.3 || far_margin < 0.3 {
+                    continue;
+                }
+                // The capture holds the ball itself where the way from its centre to the wall
+                // passes it.
+                let along = (wall_point - centre).normalize();
+                let closest = centre + along * (ball - centre).dot(along).max(0.0);
+                if closest.distance(ball) < 0.8 {
+                    continue;
+                }
+                differing += 1;
+                let shown = hue(image.pixel(x, y));
+                as_seen += (shown == seen) as u32;
+                as_from_centre += (shown == far) as u32;
+            }
+        }
+        println!(
+            "{backend:?}: of {differing} pixels where the two disagree, {as_seen} show the wall \
+             where it is and {as_from_centre} the wall in the reflection's own direction"
+        );
+        assert!(differing > 40, "{backend:?}: the ball shows the difference");
+        assert!(
+            as_seen * 10 >= differing * 8,
+            "{backend:?}: the reflection shows the walls where they are on {as_seen} of \
+             {differing} pixels"
+        );
+    }
+}
+
+/// A probe at `at` of radius `radius`, captured from inside a small ball that glows `colour`:
+/// whatever its update, it holds that colour in every direction.
+fn probe_in_a_shell(app: &mut App, at: [f32; 3], radius: f32, colour: [f32; 3], update: u32) {
+    let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+    let material = glowing(app, colour);
+    app.registry.spawn((
+        Transform {
+            translation: at,
+            scale: [0.25; 3],
+            ..Transform::IDENTITY
+        },
+        MeshInstance { mesh, material },
+    ));
+    app.registry.spawn((
+        Transform {
+            translation: at,
+            scale: [radius; 3],
+            ..Transform::IDENTITY
+        },
+        Probe {
+            blend: 0.5,
+            update,
+            ..Probe::default()
+        },
+    ));
+}
+
+/// A white floor 16 m long along x at y = -1 under the default sky, seen from 6 m above, with no
+/// light but the sky's, and backface culling off so a capture from inside a shell sees the shell.
+fn floor_under_probes(backend: Backend) -> Option<App> {
+    let mut app = new_app(backend, 160)?;
+    set(&mut app, |s| s.backface_culling = false);
+    plain_light(&mut app);
+    let mesh = Some(spawn_mesh(&mut app.registry, &box_mesh()));
+    let material = Some(app.registry.spawn((Material {
+        base_color: [0.8, 0.8, 0.8, 1.0],
+        roughness: 1.0,
+        ..Material::default()
+    },)));
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, -1.1, 0.0],
+            scale: [8.0, 0.1, 3.0],
+            ..Transform::IDENTITY
+        },
+        MeshInstance { mesh, material },
+    ));
+    app.registry.spawn((
+        Transform {
+            translation: [0.0, 6.0, 0.0],
+            ..Transform::looking_along([0.0, -1.0, 0.0])
+        },
+        Camera {
+            fov_y: 1.75,
+            near: NEAR,
+            active: 1,
+            target: None,
+        },
+    ));
+    Some(app)
+}
+
+/// The floor of `floor_under_probes` along z = 1, as (x, pixel) from one end to the other.
+fn floor_row(app: &mut App) -> Vec<(f32, [u8; 4])> {
+    let image = frame(app);
+    let mut row = vec![];
+    for x in 0..image.width {
+        for y in 0..image.height {
+            let pixel = [x as f32 + 0.5, y as f32 + 0.5];
+            let (o, d) = camera_ray(&mut app.registry, pixel, [image.width, image.height]).unwrap();
+            let t = (-1.0 - o[1]) / d[1];
+            let (wx, wz) = (o[0] + d[0] * t, o[2] + d[2] * t);
+            if (wz - 1.0).abs() < 0.05 && wx.abs() < 7.5 {
+                row.push((wx, image.pixel(x, y)));
+                break;
+            }
+        }
+    }
+    row
+}
+
+#[test]
+fn two_probes_blend_across_their_boundary_and_past_both_the_floor_takes_the_sky() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A red probe and a green one, 4 m in radius and 4 m apart, over a white floor that runs out
+        // past both under a blue sky. The floor is red over the one, green over the other, a mix
+        // between them and blue past both, with no step anywhere along the way.
+        let Some(mut app) = floor_under_probes(backend) else {
+            continue;
+        };
+        probe_in_a_shell(
+            &mut app,
+            [-2.0, 0.0, 0.0],
+            4.0,
+            [0.5, 0.0, 0.0],
+            Probe::ONCE,
+        );
+        probe_in_a_shell(&mut app, [2.0, 0.0, 0.0], 4.0, [0.0, 0.5, 0.0], Probe::ONCE);
+        // Two captures of six faces, and a frame to light with them.
+        for _ in 0..14 {
+            app.update();
+        }
+        let row = floor_row(&mut app);
+        let at = |x: f32| {
+            let p = row
+                .iter()
+                .min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()));
+            p.unwrap().1.map(i32::from)
+        };
+        let (red, middle, green, past) = (at(-2.0), at(0.0), at(2.0), at(7.0));
+        println!("{backend:?}: red {red:?}, between {middle:?}, green {green:?}, past {past:?}");
+        assert!(
+            red[0] > red[1] + 60,
+            "{backend:?}: over the red probe, {red:?}"
+        );
+        assert!(
+            green[1] > green[0] + 60,
+            "{backend:?}: over the green probe, {green:?}"
+        );
+        assert!(
+            (middle[0] - middle[1]).abs() < 50 && middle[0] > 50,
+            "{backend:?}: between them a mix, {middle:?}"
+        );
+        assert!(
+            past[2] > past[0] + 20 && past[2] > past[1],
+            "{backend:?}: past both the sky, {past:?}"
+        );
+        let step = (row.windows(2))
+            .map(|w| (0..3).map(|c| w[0].1[c].abs_diff(w[1].1[c])).max().unwrap())
+            .max()
+            .unwrap();
+        println!("{backend:?}: the largest step along the floor is {step}");
+        assert!(step <= 24, "{backend:?}: the floor steps by {step}");
+    }
+}
+
+#[test]
+fn a_rough_ball_in_the_room_takes_the_walls_colour_as_ambient_by_its_normal() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A rough white ball in the middle of the room, lit by nothing: the only light it gets is
+        // the probe's, which holds the walls, so its side facing the red wall is red and the side
+        // facing the green wall green. Without the capture the sky is black and so is the ball.
+        let Some(mut app) = new_app(backend, SIZE) else {
+            continue;
+        };
+        probe_room(&mut app);
+        room_probe(&mut app);
+        let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+        let material = Some(app.registry.spawn((Material {
+            base_color: [0.9, 0.9, 0.9, 1.0],
+            roughness: 1.0,
+            ..Material::default()
+        },)));
+        app.registry.spawn((
+            Transform {
+                translation: [0.0, 0.0, -2.0],
+                scale: [0.8; 3],
+                ..Transform::IDENTITY
+            },
+            MeshInstance { mesh, material },
+        ));
+        app.registry.spawn((
+            Transform::from_translation([0.0, 0.0, 1.0]),
+            Camera {
+                fov_y: 1.0,
+                near: NEAR,
+                active: 1,
+                target: None,
+            },
+        ));
+        for _ in 0..8 {
+            app.update();
+        }
+        let image = frame(&mut app);
+        // The ball spans about half the frame: its left and right flanks, near its rim, where the
+        // normal faces the walls more than the eye.
+        let left = image.pixel(SIZE / 2 - 20, SIZE / 2).map(i32::from);
+        let right = image.pixel(SIZE / 2 + 20, SIZE / 2).map(i32::from);
+        println!("{backend:?}: the ball's left {left:?}, its right {right:?}");
+        assert!(
+            left[0] > left[1] + 30,
+            "{backend:?}: red on the left, {left:?}"
+        );
+        assert!(
+            right[1] > right[0] + 30,
+            "{backend:?}: green on the right, {right:?}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_wall_shows_in_a_probe_set_to_follow_and_not_in_one_captured_once() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // A probe inside a red shell inside a green one. Once the red shell is moved away, a probe
+        // capturing every frame sees the green one, and a probe captured once keeps the red.
+        let floor = |update: u32| -> Option<([i32; 4], [i32; 4], u64)> {
+            let mut app = floor_under_probes(backend)?;
+            let mesh = Some(spawn_mesh(&mut app.registry, &sphere_mesh()));
+            let material = glowing(&mut app, [0.0, 0.5, 0.0]);
+            app.registry.spawn((
+                Transform {
+                    scale: [0.5; 3],
+                    ..Transform::IDENTITY
+                },
+                MeshInstance { mesh, material },
+            ));
+            probe_in_a_shell(&mut app, [0.0, 0.0, 0.0], 4.0, [0.5, 0.0, 0.0], update);
+            for _ in 0..8 {
+                app.update();
+            }
+            let at = |row: &[(f32, [u8; 4])]| {
+                let p = row
+                    .iter()
+                    .min_by(|a, b| (a.0 - 1.5).abs().total_cmp(&(b.0 - 1.5).abs()));
+                p.unwrap().1.map(i32::from)
+            };
+            let before = at(&floor_row(&mut app));
+            let mut red = None;
+            app.registry
+                .query::<(luna_ecs::Entity, &Transform, &MeshInstance)>()
+                .for_each(&mut app.registry, |(e, t, _)| {
+                    if t.scale == [0.25; 3] {
+                        red = Some(e);
+                    }
+                });
+            app.registry
+                .get_mut::<Transform>(red.unwrap())
+                .unwrap()
+                .translation = [0.0, -50.0, 0.0];
+            for _ in 0..14 {
+                app.update();
+            }
+            let after = at(&floor_row(&mut app));
+            Some((before, after, count(&stats(&mut app), "probe_faces_drawn")))
+        };
+        let (Some(follows), Some(once)) = (floor(Probe::EVERY_FRAME), floor(Probe::ONCE)) else {
+            continue;
+        };
+        println!("{backend:?}: following {follows:?}, captured once {once:?}");
+        for (before, ..) in [follows, once] {
+            assert!(
+                before[0] > before[1] + 60,
+                "{backend:?}: red at first, {before:?}"
+            );
+        }
+        let after = follows.1;
+        assert!(
+            after[1] > after[0] + 60,
+            "{backend:?}: the follower turns green, {after:?}"
+        );
+        assert_eq!(
+            follows.2, 1,
+            "{backend:?}: the follower draws a face every frame"
+        );
+        let after = once.1;
+        assert!(
+            after[0] > after[1] + 60,
+            "{backend:?}: the other stays red, {after:?}"
+        );
+        assert_eq!(
+            once.2, 0,
+            "{backend:?}: a probe captured once draws no more"
+        );
+    }
+}
+
+#[test]
+fn probes_past_the_capture_slots_and_past_a_pixels_bound_are_counted() {
+    let _gpu = one_at_a_time();
+    for backend in backends() {
+        // Nine probes over one place: eight hold a capture slot and the ninth shows its colour,
+        // and past the four a pixel takes, five may be left out.
+        let Some(mut app) = scene(backend, 4.0, [0.0, 0.0, -1.0]) else {
+            continue;
+        };
+        for i in 0..9 {
+            app.registry.spawn((
+                Transform {
+                    translation: [i as f32 * 0.01, 0.0, 0.0],
+                    scale: [5.0; 3],
+                    ..Transform::IDENTITY
+                },
+                Probe::default(),
+            ));
+        }
+        app.update();
+        let s = stats(&mut app);
+        for (key, n) in [
+            ("probes", 9),
+            ("probes_captured", 0),
+            ("probes_left_out", 1),
+            ("probe_overflow", 5),
+            ("probe_faces_drawn", 1),
+            ("views", 2),
+        ] {
+            assert_eq!(count(&s, key), n, "{backend:?}: {key}");
+        }
+        for _ in 0..6 {
+            app.update();
+        }
+        assert_eq!(count(&stats(&mut app), "probes_captured"), 1, "{backend:?}");
     }
 }
 

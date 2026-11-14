@@ -32,65 +32,110 @@ pub(crate) struct LightGpu {
     pub shadow: [f32; 4],
 }
 
-/// A sphere that carries an environment, as the reflection pass reads it.
+/// A probe as the passes that light surfaces read it.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct ProbeGpu {
-    /// xyz the centre, w the radius.
+    /// xyz the centre its faces are captured from, w the share of the volume that blends into a
+    /// neighbour.
     pub centre: [f32; 4],
-    /// rgb the radiance it carries, a how much of the radius fades into a neighbour.
+    /// xyz the half extents (a sphere's radius in all three), w what its light is multiplied by.
+    pub extent: [f32; 4],
+    /// How the volume is turned, a quaternion.
+    pub rotation: [f32; 4],
+    /// rgb what it shows before its capture lands, a how much of that covers the sky.
     pub color: [f32; 4],
+    /// x the first of its six layers in the probe array, `NO_LAYER` while it holds no capture;
+    /// y its shape.
+    pub faces: [u32; 4],
 }
 
+/// A probe's layer when it holds no capture.
+pub(crate) const NO_LAYER: u32 = u32::MAX;
+
+/// How many probes reach a pixel at most: the passes take the first that many in the list and
+/// leave the rest.
+pub(crate) const PROBES_PER_PIXEL: usize = 4;
+
 impl ProbeGpu {
-    pub fn of(pose: &GlobalTransform, probe: &Probe) -> Self {
-        let (scale, _, translation) = pose.to_scale_rotation_translation();
+    /// The volume a probe's pose places; `layer` is the first of its faces in the probe array, or
+    /// `NO_LAYER`.
+    pub fn of(pose: &GlobalTransform, probe: &Probe, layer: u32) -> Self {
+        let (scale, rotation, translation) = pose.to_scale_rotation_translation();
+        let scale = scale.abs().max(Vec3::splat(1e-4));
+        let (extent, rotation) = match probe.shape {
+            Probe::BOX => (scale, rotation),
+            _ => (Vec3::splat(scale.max_element()), glam::Quat::IDENTITY),
+        };
         ProbeGpu {
-            centre: [
-                translation.x,
-                translation.y,
-                translation.z,
-                scale.max_element().abs().max(1e-4),
-            ],
-            color: [
-                probe.color[0],
-                probe.color[1],
-                probe.color[2],
-                probe.blend.clamp(0.0, 1.0),
-            ],
+            centre: translation.extend(probe.blend.clamp(0.0, 1.0)).to_array(),
+            extent: extent.extend(probe.intensity.max(0.0)).to_array(),
+            rotation: rotation.to_array(),
+            color: probe.color,
+            faces: [layer, probe.shape.min(Probe::BOX), 0, 0],
         }
+    }
+
+    /// The radius of a sphere around the whole volume.
+    fn reach(&self) -> f32 {
+        Vec3::from_slice(&self.extent[..3]).length()
+    }
+
+    /// The share of the volume a probe takes up, for putting small probes first.
+    pub fn size(&self) -> f32 {
+        self.extent[0] * self.extent[1] * self.extent[2]
+    }
+
+    /// How much the probe weighs at `point`: full at its centre, nothing at its edge, and `blend`
+    /// narrows the outer part where it falls. The shaders' `probe_weight` is the same rule.
+    #[cfg(test)]
+    pub fn weight(&self, point: Vec3) -> f32 {
+        let centre = Vec3::from_slice(&self.centre[..3]);
+        let rotation = glam::Quat::from_array(self.rotation);
+        let local = rotation.inverse() * (point - centre) / Vec3::from_slice(&self.extent[..3]);
+        let d = match self.faces[1] {
+            Probe::BOX => local.abs().max_element(),
+            _ => local.length(),
+        };
+        if d >= 1.0 {
+            return 0.0;
+        }
+        let edge = ((1.0 - d) / self.centre[3].max(1e-4)).clamp(0.0, 1.0);
+        edge * edge
     }
 }
 
-/// The environment a point sees from the probes around it: the colour, and how much of it there is
-/// against the sky it fades into. `None` outside every probe, where a reflection has only the sky.
+/// How many probes in `probes` may be left out somewhere: those whose volume at least
+/// `PROBES_PER_PIXEL` probes before them in the list reach into, so a pixel there may find them
+/// past its bound. Counted by the spheres around the volumes, so it errs towards too many.
+pub(crate) fn crowded(probes: &[ProbeGpu]) -> u32 {
+    let centre = |p: &ProbeGpu| Vec3::from_slice(&p.centre[..3]);
+    let mut count = 0;
+    for (i, p) in probes.iter().enumerate() {
+        let reaching = (probes[..i].iter())
+            .filter(|q| centre(q).distance(centre(p)) < q.reach() + p.reach())
+            .count();
+        count += u32::from(reaching >= PROBES_PER_PIXEL);
+    }
+    count
+}
+
+/// The environment a point sees from the probes around it, as the shaders' `probes_around` mixes
+/// it for probes that hold no capture: their colours averaged by weight, and how much of that
+/// there is against the sky it fades into. `None` outside every probe, where a surface has only
+/// the sky. At most `PROBES_PER_PIXEL` probes count, the first in the list.
 ///
-/// A probe's weight is full at its centre and falls to zero at its radius, and `blend` narrows the
-/// part of that fall which does the mixing. The coverage is the largest weight, so a reflection that
-/// mixes the result with the sky sees a probe fade into it at the radius instead of stopping at it.
-///
-/// This is the reference the shaders' `probe_radiance` mirrors. The shader cannot call it, so its
-/// own copy is what a frame runs and nothing checks the two agree -- which is why this one is kept
-/// and measured: the properties below are stated once, precisely, against code that can be tested.
+/// This is the reference the shader's rule mirrors: the properties below are stated against code
+/// that can be tested, and the GPU tests hold the shader to the same ones.
 #[cfg(test)]
 pub(crate) fn probe_environment(probes: &[ProbeGpu], point: Vec3) -> Option<([f32; 3], f32)> {
     let mut sum = Vec3::ZERO;
     let mut total = 0.0f32;
     let mut coverage = 0.0f32;
-    for p in probes {
-        let centre = Vec3::new(p.centre[0], p.centre[1], p.centre[2]);
-        let radius = p.centre[3].max(1e-4);
-        let d = (point - centre).length() / radius;
-        if d >= 1.0 {
-            continue;
-        }
-        let band = p.color[3].max(1e-4);
-        let edge = ((1.0 - d) / band).clamp(0.0, 1.0);
-        let weight = edge * edge;
-        if weight <= 0.0 {
-            continue;
-        }
-        sum += Vec3::new(p.color[0], p.color[1], p.color[2]) * weight;
+    let reaching = probes.iter().map(|p| (p, p.weight(point)));
+    for (p, weight) in reaching.filter(|(_, w)| *w > 0.0).take(PROBES_PER_PIXEL) {
+        let weight = weight * p.color[3];
+        sum += Vec3::from_slice(&p.color[..3]) * p.extent[3] * weight;
         total += weight;
         coverage = coverage.max(weight);
     }
@@ -780,10 +825,17 @@ mod probe_tests {
     use super::*;
 
     fn probe(at: [f32; 3], radius: f32, colour: [f32; 3], blend: f32) -> ProbeGpu {
-        ProbeGpu {
-            centre: [at[0], at[1], at[2], radius],
-            color: [colour[0], colour[1], colour[2], blend],
-        }
+        let pose = GlobalTransform::from_affine(glam::Affine3A::from_scale_rotation_translation(
+            Vec3::splat(radius),
+            glam::Quat::IDENTITY,
+            Vec3::from(at),
+        ));
+        let probe = Probe {
+            color: [colour[0], colour[1], colour[2], 1.0],
+            blend,
+            ..Probe::default()
+        };
+        ProbeGpu::of(&pose, &probe, NO_LAYER)
     }
 
     /// What a reflection shows: the probe's colour where it is, faded towards the sky as the
@@ -812,6 +864,27 @@ mod probe_tests {
         let (colour, coverage) = probe_environment(&probes, Vec3::ZERO).unwrap();
         assert!((colour[2] - 0.6).abs() < 1e-5, "{colour:?}");
         assert!((coverage - 1.0).abs() < 1e-5, "{coverage}");
+    }
+
+    #[test]
+    fn a_stand_in_covers_the_sky_by_its_alpha_and_shows_by_its_intensity() {
+        let pose = GlobalTransform::default();
+        let half = Probe {
+            color: [1.0, 0.0, 0.0, 0.5],
+            intensity: 2.0,
+            blend: 0.0,
+            ..Probe::default()
+        };
+        let (colour, coverage) =
+            probe_environment(&[ProbeGpu::of(&pose, &half, NO_LAYER)], Vec3::ZERO).unwrap();
+        assert!((colour[0] - 2.0).abs() < 1e-5, "{colour:?}");
+        assert!((coverage - 0.5).abs() < 1e-5, "{coverage}");
+        let none = Probe {
+            color: [1.0, 0.0, 0.0, 0.0],
+            ..half
+        };
+        let probes = [ProbeGpu::of(&pose, &none, NO_LAYER)];
+        assert_eq!(probe_environment(&probes, Vec3::ZERO), None);
     }
 
     #[test]
@@ -850,5 +923,45 @@ mod probe_tests {
             biggest < 0.05,
             "the reflection steps by {biggest} at the radius"
         );
+    }
+
+    #[test]
+    fn a_box_probe_reaches_its_corners_and_turns_with_its_entity() {
+        // A box 4 x 1 x 1 turned a quarter around Y: it runs along Z, so a point 1.5 down Z is
+        // inside and the same point down X is not. A sphere of the box's largest half extent
+        // would hold both.
+        let turn = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let pose = GlobalTransform::from_affine(glam::Affine3A::from_scale_rotation_translation(
+            Vec3::new(2.0, 0.5, 0.5),
+            turn,
+            Vec3::ZERO,
+        ));
+        let probe = Probe {
+            shape: Probe::BOX,
+            blend: 0.0,
+            ..Probe::default()
+        };
+        let p = ProbeGpu::of(&pose, &probe, NO_LAYER);
+        assert_eq!(p.weight(Vec3::new(0.0, 0.0, 1.5)), 1.0);
+        assert_eq!(p.weight(Vec3::new(1.5, 0.0, 0.0)), 0.0);
+        // A corner of the box is inside it, which a sphere through its faces would leave out.
+        assert_eq!(p.weight(Vec3::new(0.45, 0.45, 1.9)), 1.0);
+    }
+
+    #[test]
+    fn a_pixel_takes_at_most_four_probes_and_the_ones_past_them_are_counted() {
+        // Five probes over one point, the fifth blue among four red ones: it is left out there, and
+        // counted as crowded; four alone crowd nothing.
+        let mut probes: Vec<ProbeGpu> = (0..4)
+            .map(|i| probe([i as f32 * 0.1, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0], 1.0))
+            .collect();
+        assert_eq!(crowded(&probes), 0);
+        probes.push(probe([0.0, 0.0, 0.0], 1.0, [0.0, 0.0, 1.0], 1.0));
+        let (colour, _) = probe_environment(&probes, Vec3::ZERO).unwrap();
+        assert_eq!(colour[2], 0.0, "{colour:?}");
+        assert_eq!(crowded(&probes), 1);
+        // Far from the others it is alone, and nothing is crowded.
+        probes[4] = probe([10.0, 0.0, 0.0], 1.0, [0.0, 0.0, 1.0], 1.0);
+        assert_eq!(crowded(&probes), 0);
     }
 }
