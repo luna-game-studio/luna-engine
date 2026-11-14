@@ -452,3 +452,147 @@ fn a_warm_asset_that_comes_back_is_not_read_again() {
     assert_eq!(runs(&app), 1, "imported once");
     assert_eq!(text(&app, a).as_deref(), Some("a"));
 }
+
+fn bits(id: &str) -> u64 {
+    luna_format::AssetId::parse(id).unwrap().bits()
+}
+
+#[test]
+fn loading_a_stub_reloads_it_into_the_same_entities() {
+    let files = [
+        ("a.txt", "hello"),
+        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        ("b.txt", "b"),
+        // A field that names a part of `a.txt`, from an asset nothing uses.
+        (
+            "red.luna",
+            "[paint id=e4k62kd2pa]\nPaint.texture = @a.txt#w84e430t70:hello\n",
+        ),
+    ];
+    let root = project("reload", &files);
+    let mut app = app(&root);
+    let red = load(&mut app, "red.luna");
+    let a = luna_scene::find_path(&app.registry, "a.txt").unwrap();
+    let hello = part(&app, a, "hello");
+    let b = load(&mut app, "b.txt");
+    after(&mut app, 11_000);
+    assert_eq!((state(&app, a), state(&app, b)), (Asset::UNLOADED, Asset::UNLOADED));
+    assert_eq!(app.registry.get::<Paint>(red).unwrap().texture, Some(hello));
+
+    let api = app.api(assets_api::NAME).unwrap();
+    let key = luna_scene::AssetKey {
+        id: bits("w84e430t70"),
+        path: u32::MAX,
+    };
+    let found = assets_api::load(&api, &mut app.registry, &key).unwrap();
+    assert_eq!(found.asset, Some(a), "the same entity");
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(app.registry.get::<Paint>(red).unwrap().texture, Some(hello));
+    assert_eq!(blob(&app.registry, hello, WORD), Some(&b"hello"[..]));
+
+    let path = luna_scene::AssetPath {
+        path: app.registry.intern("b.txt").0,
+    };
+    let found = assets_api::load_path(&api, &mut app.registry, &path).unwrap();
+    assert_eq!(found.asset, Some(b));
+    assert_eq!(text(&app, b).as_deref(), Some("b"));
+    let s = stats(&mut app);
+    assert_eq!((s["reloads"].as_u64(), s["reload_bytes"].as_u64()), (Some(2), Some(12)));
+
+    let find = assets_api::find(&api, &app.registry, &key).unwrap();
+    assert_eq!(find.asset, Some(a), "find gives the asset, loaded or not");
+}
+
+#[test]
+fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
+    let files = [
+        ("a.txt", "a"),
+        ("a.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        ("b.txt", "b"),
+        ("b.txt.luna", "[import id=2jcsb9g1a3 importer=game.text]\n"),
+        (
+            "level.luna",
+            "[scene id=q5p7tre7gk]\nPointer.at = @a.txt#w84e430t70\n",
+        ),
+        (
+            "crate.luna",
+            "[scene id=6x7v05xdyj]\n\n[entity lid]\nPointer.at = @b.txt#2jcsb9g1a3\n",
+        ),
+    ];
+    let root = project("spawned", &files);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let prefab = load(&mut app, "crate.luna");
+    let b = luna_scene::find_path(&app.registry, "b.txt").unwrap();
+    after(&mut app, 11_000);
+    assert_eq!((state(&app, a), state(&app, b)), (Asset::UNLOADED, Asset::UNLOADED));
+
+    let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
+    let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
+    assert_eq!(app.registry.get::<Pointer>(level).unwrap().at, Some(a));
+    assert_eq!(state(&app, a), Asset::READY, "loaded again before the call returned");
+    assert_eq!(text(&app, a).as_deref(), Some("a"));
+
+    let copy = luna_scene::instantiate(&mut app.registry, prefab, None).unwrap();
+    let lid = app.registry.children(copy).next().unwrap();
+    assert_eq!(app.registry.get::<Pointer>(lid).unwrap().at, Some(b));
+    assert_eq!(state(&app, b), Asset::READY, "loaded again before the call returned");
+    assert_eq!(text(&app, b).as_deref(), Some("b"));
+}
+
+#[test]
+fn a_field_pointed_at_a_stub_reloads_it_at_the_next_sweep() {
+    let root = project("pointed", &[("a.txt", "hello")]);
+    let mut app = app(&root);
+    let a = load(&mut app, "a.txt");
+    let hello = part(&app, a, "hello");
+    unload(&mut app, a);
+
+    point(&mut app, hello);
+    assert_eq!(state(&app, a), Asset::UNLOADED, "a field write loads nothing");
+    after(&mut app, 1_000);
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"));
+    assert!(in_use(&app, a));
+    assert_eq!(stats(&mut app)["reloads"], 1);
+}
+
+#[test]
+fn a_stub_from_a_mounted_pack_reloads_from_the_pack() {
+    // The pack's entry: an import's output, a root with its text and a part with its word.
+    let mut w = Registry::new();
+    let (text_blob, word_blob) = (w.register_blob(TEXT), w.register_blob(WORD));
+    let asset = w.spawn_empty();
+    w.set_blob(asset, text_blob, b"hello".to_vec());
+    let name = w.intern("hello").0;
+    let hello = w.spawn((Name { name },));
+    w.set_blob(hello, word_blob, b"hello".to_vec());
+    w.attach(hello, asset, None).unwrap();
+    let id = bits("w84e430t70");
+    let pack = luna_scene::write_pack(vec![luna_scene::PackEntry {
+        id,
+        kind: "import".into(),
+        path: "a.txt".into(),
+        data: w.snapshot_tree(asset).unwrap(),
+    }]);
+    let mut app = App::new();
+    app.add_module(ResourceModule::default()).unwrap();
+    app.add_module(SceneModule).unwrap();
+    let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/residency-no-project");
+    let packs = vec![luna_scene::Pack::read(pack).unwrap()];
+    app.add_module(AssetsModule::new(nowhere).with_packs(packs))
+        .unwrap();
+
+    let a = luna_scene::load_asset(&mut app.registry, id, "").unwrap();
+    assert_eq!(text(&app, a).as_deref(), Some("hello"));
+    unload(&mut app, a);
+    let hello = part(&app, a, "hello");
+    assert_eq!(blob(&app.registry, hello, WORD), None);
+
+    assert_eq!(luna_scene::load_asset(&mut app.registry, id, ""), Ok(a));
+    assert_eq!(state(&app, a), Asset::READY);
+    assert_eq!(text(&app, a).as_deref(), Some("hello"));
+    assert_eq!(part(&app, a, "hello"), hello, "into the same entities");
+    assert_eq!(blob(&app.registry, hello, WORD), Some(&b"hello"[..]));
+    assert_eq!(stats(&mut app)["reloads"], 1);
+}
