@@ -98,11 +98,12 @@ component! {
     /// On the `luna.assets` singleton. Every `watch_ms` milliseconds, natively, the system
     /// `luna.assets.watch` looks at the files behind loaded assets and imports or reads again
     /// those that changed; 0 turns it off; 500 in debug builds, 0 in release builds. Every
-    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use and unloads the
-    /// imports nothing used for `idle_ms` (0: never by idle time), then, while the resident
-    /// imports hold more than `ram_budget_mb` MiB (0: no budget), the one unused longest;
-    /// `sweep_ms` 0 turns residency off. `reload_mb` bounds the MiB of stubs a frame reloads
-    /// because fields named them.
+    /// `sweep_ms` the system `luna.assets.residency` finds the assets in use, loads again the
+    /// stubs among them, and unloads the imports it can read back that nothing used for
+    /// `idle_ms` (0: never by idle time), then, while the resident imports hold more than
+    /// `ram_budget_mb` MiB (0: no budget), the one unused longest; `sweep_ms` 0 turns residency
+    /// off. Nothing reads `reload_mb` yet: a sweep loads again every stub in use, whatever its
+    /// size.
     pub struct AssetSettings {
         #[unit(ms)]
         pub watch_ms: u32,
@@ -906,7 +907,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           `luna-scene::AssetSettings`); `resident` and `resident_bytes`, the \
                           imports holding their payload, of them `in_use` and `warm` (with \
                           `warm_bytes`); `unloaded`, the stubs; `over_budget`, whether the last \
-                          sweep left only imports in use above the budget; `by_blob`, the \
+                          sweep left the resident imports above the budget, with only imports \
+                          in use or that cannot be read back (from bytes with no file) left to \
+                          unload; `by_blob`, the \
                           resident bytes per payload blob name, which is what each kind of \
                           asset holds; the counters since the module loaded: `unloads` \
                           (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes` and \

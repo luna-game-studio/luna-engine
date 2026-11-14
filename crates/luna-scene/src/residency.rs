@@ -56,7 +56,8 @@ pub(crate) struct Counters {
     pub warm_hits: u64,
     pub mark_ms: f64,
     pub mark_rows: u64,
-    /// The last sweep left only imports in use over the budget.
+    /// The last sweep left the resident imports over the budget, all in use or not readable
+    /// again.
     pub over_budget: bool,
     /// When the last sweep ran, on the clock of `luna.resource`.
     pub last_sweep: Option<u64>,
@@ -340,6 +341,8 @@ fn sweep(registry: &mut Registry, db: &Shared, s: &AssetSettings, now: u64) {
             stubs.push(root);
         }
     }
+    // shortcut: every stub in use loads again in this sweep, whatever its size; bound it by
+    // `reload_mb` a frame once a scene switch measures what a frame can take.
     for root in stubs {
         let id = registry.get::<AssetId>(root).map(|a| a.id);
         if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
