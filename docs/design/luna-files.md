@@ -167,6 +167,7 @@ ImageImport = { max_size = 512 }
 | operation | `docs/<name>.md` in a module's docs directory | `+++` front matter | no |
 | translated operation | `docs/<name>.<lang>.md` beside `docs/<name>.md` (`damage_zone.zh-Hans.md`) | `+++` front matter | no |
 | docs translation table | `docs/<lang>.docs.toml` in a docs directory (`zh-Hans.docs.toml`) | none: its top-level tables are entry ids | no |
+| string table | `strings/<lang>.strings.toml` in the project root or a module's directory (`zh-Hans.strings.toml`); JSON in packs | none: its top-level tables are message ids, and `assets` remaps ([`localization.md`](localization.md) §2) | no |
 | API lock | `api/<table>.lock.json` in the providing crate or module | — | no |
 | generated (never committed) | `.luna-cache/index.json`, `.luna-cache/contracts/<module>.json`, `.luna-cache/modules/<module>/report.json`, `.luna-cache/schemas/<kind>.schema.json`, `.luna-cache/imports/<id>.scene` (binary, unchanged) | — | — |
 
@@ -1102,6 +1103,8 @@ Map #433 translates a game's text with string tables (#436); the two keep one wa
 | Staleness | `source` = `Item::hash64()` of the English view, served marked and reported | `source` = the same hash of the English message's text fields, shown and reported (#436 decision 9) |
 
 `luna_app::lang` and `Item::hash64` are written once, by F6, for both: `luna-i18n` is a module crate, so it depends on `luna-app`, and it reads its tables through `luna-data` (#436 decision 12), so the design of #437 can take them rather than write a second copy.
+
+*Designed by #437* ([`localization.md`](localization.md)): the game's side takes both. Its slice L1 depends on F1 only, so if it lands before F6 it writes `luna_app::lang` and `Item::hash64` to F6's text, and F6 takes them.
 
 ## 9. API tables declared in code
 

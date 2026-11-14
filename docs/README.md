@@ -36,6 +36,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 | luna's files: TOML on disk, JSON on the wire and in packs, Markdown operations, API tables and reference docs declared in code, schemas and diagnostics (replaces the assets design's syntax) | [design/luna-files.md](design/luna-files.md) | `luna-data`, `luna-scene`, `luna-app`, `luna` |
 | Resources: references, the VRAM cache every consumer shares, LRU and idle eviction | [design/resources.md](design/resources.md) | `luna-resource`, `luna-renderer`, `luna-ui` |
 | Asset residency: stubs, the mark, the warm tier, reloading from the pack or the import cache | [design/residency.md](design/residency.md) | `luna-scene`, `luna-ecs`, consumers |
+| Game localization: per-language string tables keyed by message id, languages and fallback, `luna.i18n`, UI text bindings, fonts per language cut by the cooker, per-language asset remaps, checks and `en-XA` | [design/localization.md](design/localization.md) | `luna-i18n`, `luna-ui`, `luna-text`, `luna-scene`, `luna` |
 
 ## Decisions (ADRs)
 
@@ -82,6 +83,7 @@ luna-engine is a Rust game engine for native (Vulkan) and the browser (WebGPU). 
 - [0044](adr/0044-v8-is-removed-and-development-compiles-on-save.md) V8 is removed, and development compiles on save; shipped compiled modules take signed hot updates of their source (supersedes 0023's V8 backend).
 - [0045](adr/0045-files-are-toml-on-disk-and-json-on-the-wire-over-one-data-model.md) Files are TOML on disk and JSON on the wire over one data model, with the kind in the file name, operations in Markdown with TOML front matter, and edits that keep comments (supersedes 0025's text format).
 - [0046](adr/0046-what-code-declares-is-not-written-again-in-files.md) What code declares is not written again in files: API tables declared in code with generated JSON descriptions and locks, reference docs from declarations, manifests without contract lists (supersedes 0025's hand-written docs and API descriptions).
+- [0047](adr/0047-player-text-comes-from-per-language-string-tables-keyed-by-message-id.md) Player text comes from per-language string tables keyed by message id, with CLDR plurals and ICU4X numbers, BCP 47 languages falling back to English, UI bindings re-resolved on a language switch, fonts cut to the packed text, and per-language asset remaps (supersedes luna-ui's translation catalogs).
 
 ## Research notes
 
