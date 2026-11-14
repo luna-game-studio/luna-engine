@@ -3,6 +3,7 @@
 //! API entry, an invoke) and refuse everything outside one. Only the `luna` runtime calls them.
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -896,8 +897,58 @@ pub(crate) enum Kind {
 pub(crate) enum Arg<'a> {
     Num(f64),
     Text(String),
-    Bytes(&'a mut [u8]),
+    Bytes(Buf<'a>),
     Ids(Vec<u32>),
+}
+
+/// An `ArrayBuffer`'s bytes during a raw call. A pointer, not a slice: a raw function that
+/// runs the module's JavaScript (a compiled call's trampoline) lets it pass the same buffer to
+/// a nested raw call, so a slice of it lives only while no JavaScript runs.
+pub(crate) struct Buf<'a> {
+    at: *mut u8,
+    len: usize,
+    buffer: PhantomData<&'a mut [u8]>,
+}
+
+impl Buf<'_> {
+    /// # Safety
+    ///
+    /// `at` addresses `len` bytes that stay allocated for the buffer's lifetime, and that
+    /// nothing else reads or writes while a slice from [`Buf::get`] or [`Buf::get_mut`] lives.
+    pub(crate) unsafe fn new(at: *mut u8, len: usize) -> Self {
+        Buf {
+            at,
+            len,
+            buffer: PhantomData,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    fn get(&self) -> &[u8] {
+        if self.len == 0 {
+            return &[];
+        }
+        // SAFETY: as `new` was promised.
+        unsafe { std::slice::from_raw_parts(self.at, self.len) }
+    }
+
+    fn get_mut(&mut self) -> &mut [u8] {
+        if self.len == 0 {
+            return &mut [];
+        }
+        // SAFETY: as `new` was promised.
+        unsafe { std::slice::from_raw_parts_mut(self.at, self.len) }
+    }
+}
+
+impl<'a> From<&'a mut [u8]> for Buf<'a> {
+    fn from(b: &'a mut [u8]) -> Self {
+        // SAFETY: the bytes are borrowed exclusively for the buffer's lifetime.
+        unsafe { Buf::new(b.as_mut_ptr(), b.len()) }
+    }
 }
 
 impl Arg<'_> {
@@ -921,7 +972,7 @@ impl Arg<'_> {
 
     fn bytes(&self) -> &[u8] {
         match self {
-            Arg::Bytes(b) => b,
+            Arg::Bytes(b) => b.get(),
             _ => &[],
         }
     }
@@ -1144,6 +1195,7 @@ impl Shared {
                     return Ret::Num(f64::from(status::INVALID));
                 };
                 let (api, entry) = (api.u32(), entry.u32());
+                let (i, o) = (i.get(), o.get_mut());
                 Ret::Num(self.num(|sc| sc.api_call(apis, api, entry, i, o)))
             }
             Raw::InvokeCapability => {
@@ -1160,7 +1212,7 @@ impl Shared {
                 let [e, id, Arg::Bytes(out)] = a else {
                     return Ret::Num(f64::from(status::INVALID));
                 };
-                let (e, id) = (e.num(), id.u32());
+                let (e, id, out) = (e.num(), id.u32(), out.get_mut());
                 Ret::Num(self.num(|sc| sc.read_component(e, id, out)))
             }
             Raw::ReadEvents => self.ret(|sc| sc.read_events(a[0].u32(), a[1].num()), Ret::Events),
@@ -1207,8 +1259,18 @@ impl Shared {
                 let [id, len, Arg::Bytes(args), Arg::Bytes(out)] = a else {
                     return Ret::Num(f64::from(status::INVALID));
                 };
-                let args = &args[..(len.num() as usize).min(args.len())];
-                self.call_compiled(id.u32(), args, out)
+                // Copied in and out: the call's trampolines may enter other compiled calls,
+                // which write the same buffers.
+                let args = args.get()[..(len.num() as usize).min(args.len())].to_vec();
+                let mut result = vec![0; out.len()];
+                let r = self.call_compiled(id.u32(), &args, &mut result);
+                if let Ret::Num(n) = r
+                    && n > 0.0
+                {
+                    let n = (n as usize).min(result.len());
+                    out.get_mut()[..n].copy_from_slice(&result[..n]);
+                }
+                r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
         }

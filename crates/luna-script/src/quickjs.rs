@@ -17,7 +17,7 @@ use rquickjs::{
 };
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, prelude, thrown};
-use crate::raw::{Arg, Fail, Kind, RAW, RawFn, Ret, Shared};
+use crate::raw::{Arg, Buf, Fail, Kind, RAW, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// How often QuickJS-NG calls the interrupt handler: every this many checkpoints.
@@ -214,12 +214,14 @@ fn call_raw<'js>(
             }
             Kind::Bytes => {
                 let b = v.and_then(|v| ArrayBuffer::from_value(v.clone()));
-                // SAFETY: a buffer of this context, which runs no JavaScript during the call
-                // (a call back into the module is refused); the runtime passes distinct ones.
-                Arg::Bytes(match b.as_ref().and_then(ArrayBuffer::as_raw) {
-                    Some(p) => unsafe { &mut *p.as_ptr() },
-                    None => &mut [],
-                })
+                let raw = b.as_ref().and_then(ArrayBuffer::as_raw);
+                let (at, len) =
+                    raw.map_or((std::ptr::null_mut(), 0), |p| (p.as_ptr().cast(), p.len()));
+                // SAFETY: a buffer of this context, which `values` keep alive through the call.
+                // The raw function holds a slice of it only while no JavaScript runs (a
+                // compiled call copies its buffers in and out around the trampolines), and the
+                // runtime passes distinct buffers to one call.
+                Arg::Bytes(unsafe { Buf::new(at, len) })
             }
             Kind::Ids => {
                 let ids = v.map(|v| Vec::<u32>::from_js(ctx, v.clone()));

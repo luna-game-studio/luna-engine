@@ -329,7 +329,7 @@ pub fn luna_script_raw(
         .map(|(k, kind)| match kind {
             Kind::Num => Arg::Num(a[k]),
             Kind::Text => Arg::Text(String::from_utf8_lossy(bytes(k)).into_owned()),
-            Kind::Bytes => Arg::Bytes(bytes(k)),
+            Kind::Bytes => Arg::Bytes(bytes(k).into()),
             Kind::Ids => {
                 let (ids, _) = bytes(k).as_chunks::<4>();
                 Arg::Ids(ids.iter().map(|b| u32::from_le_bytes(*b)).collect())

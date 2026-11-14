@@ -53,6 +53,8 @@ const GAIN_GET: u32 = COMPILED_IDS + 5;
 const SCALED: u32 = COMPILED_IDS + 6;
 const SPAWN_COUNTER: u32 = COMPILED_IDS + 7;
 const REMEMBER: u32 = COMPILED_IDS + 8;
+const RELAYED: u32 = COMPILED_IDS + 9;
+const RELAY: u32 = COMPILED_IDS + 10;
 
 const DESCRIPTION: &str = r#"{
   "luna_tsc": 0,
@@ -80,6 +82,11 @@ const DESCRIPTION: &str = r#"{
      "kind": "helper", "id": 2147483655, "captures": [["Counter", "handle"], ["Scaled", "handle"]],
      "params": ["cx"], "result": "entity"},
     {"key": "lib/memory.ts#remember", "kind": "script", "id": 2147483656,
+     "params": ["num"], "result": "void"},
+    {"key": "counter.ts#relayed", "fingerprint": "b1d1eb3386e0a8b6",
+     "kind": "helper", "id": 2147483657, "captures": [],
+     "params": ["num", "num"], "result": "num"},
+    {"key": "counter.ts#relay", "kind": "script", "id": 2147483658,
      "params": ["num"], "result": "void"}
   ],
   "sites": [
@@ -98,7 +105,8 @@ const DESCRIPTION: &str = r#"{
     ["counter.ts#load/capability[counter_js.gain.get]", 36],
     ["counter.ts#scaled", 157],
     ["counter.ts#spawnCounter", 0],
-    ["counter.ts#spawnCounter", 64]
+    ["counter.ts#spawnCounter", 64],
+    ["counter.ts#relayed", 51]
   ],
   "cells": [],
   "layouts": {
@@ -143,6 +151,7 @@ mod site {
     pub const SCALED_THROW: u32 = 13;
     pub const SPAWN_COUNTER: u32 = 14;
     pub const SPAWN_COUNTER_SPAWN: u32 = 15;
+    pub const RELAYED_RELAY: u32 = 16;
 }
 
 /// `example.counter_js::Stepped`.
@@ -214,6 +223,12 @@ fn call(function: u32, host: Host, args: &[u8], out: &mut [u8]) -> Result<usize,
         SPAWN_COUNTER => {
             let _slot = args.id()?;
             let r = spawn_counter(&mut cx);
+            out.number(rt::finish(&cx, r)?)?;
+        }
+        RELAYED => {
+            // Each argument is read where the function first uses it: `b` after `relay(a)`.
+            let a = args.number()?;
+            let r = relayed(&mut cx, a, &mut args);
             out.number(rt::finish(&cx, r)?)?;
         }
         _ => return Err(status::NOT_FOUND),
@@ -334,6 +349,17 @@ fn scaled(cx: &mut Call, e: f64, value: f64, gain: f64) -> Result<f64, Fault> {
     }
     // return v;
     Ok(v)
+}
+
+/// counter.ts `relayed`, reading `b` from `args` where it uses it.
+fn relayed(cx: &mut Call, a: f64, args: &mut Reader) -> Result<f64, Fault> {
+    // relay(a);
+    cx.call_script(site::RELAYED_RELAY, RELAY, &a.to_le_bytes())?;
+    // return a + b;
+    let b = args
+        .number()
+        .map_err(|s| Fault::host(site::RELAYED_RELAY, s))?;
+    Ok(a + b)
 }
 
 /// counter.ts `spawnCounter`

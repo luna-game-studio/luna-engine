@@ -295,6 +295,19 @@ fn a_compiled_function_calls_an_interpreted_one_in_a_subdirectory_through_the_tr
 }
 
 #[test]
+fn a_trampoline_that_enters_another_checked_entry_keeps_the_outer_arguments() {
+    let (manifest, lib) = install("relayed");
+    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let (calls, jumps) = (compiled_calls(), trampolines());
+    let r = app
+        .invoke("counter_js.relayed", json!({ "a": 1, "b": 2 }))
+        .unwrap();
+    assert_eq!(r, json!({ "v": 3 }));
+    // `relayed`, and the `scaled` that `relay` enters from the trampoline.
+    assert_eq!((compiled_calls(), trampolines()), (calls + 2, jumps + 1));
+}
+
+#[test]
 fn a_fault_in_compiled_code_names_the_typescript_file_line_and_column() {
     let (manifest, lib) = install("fault");
     let compiled = overflow(&manifest, Some(Library::File(lib)));
@@ -523,11 +536,11 @@ fn script_list_gives_form_library_build_and_counts() {
     assert_eq!(listed["form"], "compiled");
     assert_eq!(listed["library"], lib.display().to_string());
     assert_eq!(listed["build"], "5c1a2b3c4d5e6f70");
-    // Compiled: four systems, two handlers and two helpers; interpreted: `load`, four
-    // capabilities and `remember`.
+    // Compiled: four systems, two handlers and three helpers; interpreted: `load`, five
+    // capabilities, `remember` and `relay`.
     assert_eq!(
         (listed["compiled"].clone(), listed["interpreted"].clone()),
-        (json!(8), json!(6))
+        (json!(9), json!(8))
     );
     assert_eq!(listed["stale"], 0);
     assert!(listed.get("functions").is_none(), "{listed}");

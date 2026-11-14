@@ -19,7 +19,7 @@ use luna_abi::status;
 use v8::Local;
 
 use crate::backend::{CONTRACT, ChunkCall, Engine, Feed, RUNTIME, thrown};
-use crate::raw::{Arg, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
+use crate::raw::{Arg, Buf, Fail, Kind, RAW, Raw, RawFn, Ret, Shared};
 use crate::source::{CONTRACT_RUNTIME, Program};
 
 /// The heap of a trusted script module's isolate.
@@ -315,17 +315,18 @@ fn run_module(
 }
 
 /// The bytes of an `ArrayBuffer` argument.
-fn bytes<'a>(v: Local<v8::Value>) -> &'a mut [u8] {
+fn bytes<'a>(v: Local<v8::Value>) -> Buf<'a> {
     let Ok(b) = Local::<v8::ArrayBuffer>::try_from(v) else {
-        return &mut [];
+        return Buf::from(&mut [][..]);
     };
     let len = b.byte_length();
     match b.data() {
-        // SAFETY: a buffer of this isolate that the call's arguments keep alive; no JavaScript
-        // of the isolate runs during the raw call (a call back into the module is refused), and
-        // the runtime passes distinct buffers.
-        Some(p) if len > 0 => unsafe { std::slice::from_raw_parts_mut(p.as_ptr() as *mut u8, len) },
-        _ => &mut [],
+        // SAFETY: a buffer of this isolate that the call's arguments keep alive. The raw
+        // function holds a slice of it only while no JavaScript runs (a compiled call copies
+        // its buffers in and out around the trampolines), and the runtime passes distinct
+        // buffers to one call.
+        Some(p) if len > 0 => unsafe { Buf::new(p.as_ptr() as *mut u8, len) },
+        _ => Buf::from(&mut [][..]),
     }
 }
 

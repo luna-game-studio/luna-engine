@@ -122,6 +122,12 @@ export function load(): void {
     for (let i = 0; i < n; i++) s += scaled(i, 1, 2);
     return { s };
   });
+
+  capability({
+    id: "counter_js.relayed", effects: "read_only",
+    summary: "`relayed(a, b)`: a helper that calls back into the interpreter before it reads `b`.",
+    input_schema: { type: "object" },
+  }, (cx: CapabilityContext, { a, b }: { a: number; b: number }) => ({ v: relayed(a, b) }));
 }
 
 /** Counter `e`'s value times `gain`; past u32 it faults the module. */
@@ -134,4 +140,15 @@ export function scaled(e: Entity, value: number, gain: number): number {
 /** Spawns a counter at 0; returns its entity. */
 function spawnCounter(cx: CapabilityContext): Entity {
   return cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
+}
+
+/** `a + b`, read after `relay(a)` has entered `scaled` with arguments of its own. */
+export function relayed(a: number, b: number): number {
+  relay(a);
+  return a + b;
+}
+
+/** Enters `scaled`. The library calls it back through the trampoline. */
+function relay(a: number): void {
+  scaled(a, 100, 1);
 }
