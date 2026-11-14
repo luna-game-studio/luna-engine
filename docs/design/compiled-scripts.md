@@ -634,8 +634,8 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | What | Known now | Gate, owned by |
 |---|---|---|
 | per-row kernel, 100k rows, emitted Rust | 0.209 ms on the i5-14490F (QuickJS-NG 16.3 ms, V8's JIT 0.261 ms, Rust in `f32` 0.137 ms; backends §4.1) | — |
-| `gate.rs`'s 100k-row two-column system, compiled | not measured | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 |
-| `counter`'s `scale` over 100k counters, compiled against interpreted | not measured | compiled ≥ 20× faster than QuickJS-NG — T2 |
+| `gate.rs`'s 100k-row two-column system, compiled | 0.230 ms per frame against the same system in Rust 0.153 ms in the same run (1.50×); the frame's median of 50, the same in three runs; i5-14490F, release, pinned to cores 0–11, no other test running | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 (`a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms`) |
+| `counter`'s `scale` over 100k counters, compiled against interpreted | compiled 0.115 ms per frame, QuickJS-NG 8.62 ms (75×), the system alone in the update stage; the frame's median of 20, three runs; i5-14490F, release, pinned to cores 0–11, no other test running | compiled ≥ 20× faster than QuickJS-NG — T2 (`the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs`) |
 | `game.combat`'s two systems, 1,000 zones and 10,000 hits a step, compiled | not measured | ≥ 10× faster than QuickJS-NG; recorded — T4 |
 | a checked entry from QuickJS-NG, scalar arguments | 0.59 µs for `scaled(e, value, gain)` of the test library's `counter.ts`, three numbers in and one out, buffers copied in and out (median of 5 × 1M calls; the interpreted call 0.09 µs), i5-14490F | ≤ 1 µs — T1 (`a_checked_entry_with_scalar_arguments_costs_at_most_1_us`) |
 | a one-line edit, save to the compiled library running, luna's dev profile | rustc 0.27 s for 40 systems, 1.89 s for 400, i5-14490F (backends §2.3) | ≤ 1 s for `game.combat` — T7 |
