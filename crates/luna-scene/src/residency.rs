@@ -74,7 +74,10 @@ fn settings(registry: &Registry) -> AssetSettings {
 /// The tag sets that let queries see every row between them: a query skips `Prefab` and
 /// `Disabled` rows unless it names the tag.
 fn tag_sets(registry: &mut Registry) -> [Vec<ComponentId>; 4] {
-    let (p, d) = (registry.register::<Prefab>(), registry.register::<Disabled>());
+    let (p, d) = (
+        registry.register::<Prefab>(),
+        registry.register::<Disabled>(),
+    );
     [vec![], vec![p], vec![d], vec![p, d]]
 }
 
@@ -87,7 +90,9 @@ fn holding(registry: &mut Registry, id: ComponentId) -> Vec<Entity> {
             with,
             ..QueryDesc::default()
         };
-        let mut q = registry.query_dynamic(desc).expect("a registered component");
+        let mut q = registry
+            .query_dynamic(desc)
+            .expect("a registered component");
         q.for_each_chunk_raw(registry, |c| out.extend_from_slice(c.entities));
     }
     out.sort();
@@ -111,7 +116,9 @@ pub(crate) fn asset_tree(registry: &Registry, root: Entity) -> Vec<Entity> {
 /// The blobs the payload record of `root` names.
 fn payload(registry: &Registry, root: Entity) -> Vec<BlobId> {
     let record = registry.blob_id(PAYLOAD_BLOB);
-    let text = record.and_then(|b| registry.blob(root, b)).unwrap_or_default();
+    let text = record
+        .and_then(|b| registry.blob(root, b))
+        .unwrap_or_default();
     let names = std::str::from_utf8(text).unwrap_or_default().lines();
     names.filter_map(|n| registry.blob_id(n)).collect()
 }
@@ -170,24 +177,26 @@ fn unload(registry: &mut Registry, root: Entity) {
 /// size and the offsets of its entity slots, an array's elements each a slot.
 fn holders(registry: &Registry) -> Vec<(ComponentId, usize, Vec<usize>)> {
     let hierarchy = registry.component_id::<Hierarchy>();
-    let comps = registry.components().filter(|(id, _)| Some(*id) != hierarchy);
+    let comps = registry
+        .components()
+        .filter(|(id, _)| Some(*id) != hierarchy);
     comps
         .filter_map(|(id, d)| {
             let entity = d.fields.iter().filter(|f| f.kind == ScalarKind::Entity);
             let slots: Vec<usize> = entity
                 .flat_map(|f| (0..f.count).map(move |k| (f.offset + 8 * k) as usize))
                 .collect();
-            (!slots.is_empty()).then(|| (id, d.size as usize, slots))
+            (!slots.is_empty()).then_some((id, d.size as usize, slots))
         })
         .collect()
 }
 
 /// What a mark found: the asset roots (every entity holding `Asset`, sorted), whether each is in
 /// use, and the rows it read.
-pub(crate) struct Mark {
-    pub roots: Vec<Entity>,
-    pub in_use: Vec<bool>,
-    pub rows: u64,
+struct Mark {
+    roots: Vec<Entity>,
+    in_use: Vec<bool>,
+    rows: u64,
 }
 
 /// Finds the assets in use. Roots are the live entities outside every asset tree, prefab and
@@ -195,7 +204,7 @@ pub(crate) struct Mark {
 /// parallel over chunks, each worker setting bits in its own set of reached assets and keeping
 /// the slots that lead from one asset's tree into another's as edges; the sets are merged, and
 /// the edges of reached assets followed.
-pub(crate) fn mark(registry: &mut Registry) -> Mark {
+fn mark(registry: &mut Registry) -> Mark {
     let asset = registry.register::<Asset>();
     let roots = holding(registry, asset);
     let mut of: EntityMap<u32> = EntityMap::default();
@@ -213,7 +222,9 @@ pub(crate) fn mark(registry: &mut Registry) -> Mark {
                 with,
                 ..QueryDesc::default()
             };
-            let mut q = registry.query_dynamic(desc).expect("a registered component");
+            let mut q = registry
+                .query_dynamic(desc)
+                .expect("a registered component");
             q.par_for_each_chunk_raw(registry, |chunk| {
                 let (mut reached, mut edges) = (vec![0u64; words], Vec::new());
                 let rows = chunk.columns[0] as *const u8;
@@ -221,7 +232,8 @@ pub(crate) fn mark(registry: &mut Registry) -> Mark {
                     for &at in &slots {
                         // SAFETY: the column holds `chunk.len` rows of `size` bytes, with an
                         // entity at `at`.
-                        let bits = unsafe { rows.add(r * size + at).cast::<u64>().read_unaligned() };
+                        let bits =
+                            unsafe { rows.add(r * size + at).cast::<u64>().read_unaligned() };
                         let Some(&to) = Entity::from_bits(bits).and_then(|t| of.get(&t)) else {
                             continue;
                         };

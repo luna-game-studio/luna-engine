@@ -122,7 +122,11 @@ impl Default for AssetSettings {
         // them from a scene switch measured with them.
         AssetSettings {
             watch_ms: if on { 500 } else { 0 },
-            ram_budget_mb: if cfg!(target_arch = "wasm32") { 256 } else { 1024 },
+            ram_budget_mb: if cfg!(target_arch = "wasm32") {
+                256
+            } else {
+                1024
+            },
             idle_ms: 10_000,
             sweep_ms: 1000,
             reload_mb: 16,
@@ -791,7 +795,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
     ctx.capability(
         CapabilityDesc {
             title: "List assets".into(),
-            summary: "Lists the project's assets: ids, paths, kinds and whether they are loaded.".into(),
+            summary: "Lists the project's assets: ids, paths, kinds and whether they are loaded."
+                .into(),
             description: "Every asset of the project as `{id, path, kind, state}`: entity files \
                           (`scene` and data kinds), presets and sources with a description \
                           (`import`), from the index of the last scan (when `luna.assets` loaded, \
@@ -813,7 +818,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 "properties": { "kind": { "type": "string" }, "under": { "type": "string" } },
             }),
             idempotent: true,
-            examples: vec![Example::new(json!({ "kind": "scene" }), "the project's scenes")],
+            examples: vec![Example::new(
+                json!({ "kind": "scene" }),
+                "the project's scenes",
+            )],
             ..CapabilityDesc::new("asset.list", Effects::ReadOnly)
         },
         move |app, args| {
@@ -861,7 +869,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                     Some(_) if held.is_some_and(|r| !r.in_use) => "warm",
                     Some(_) => "ready",
                 };
-                let mut v = json!({ "id": id_text(id), "path": path, "kind": kind, "state": state });
+                let mut v =
+                    json!({ "id": id_text(id), "path": path, "kind": kind, "state": state });
                 if e.is_some() && kind == "import" {
                     v["bytes"] = json!(held.map_or(0, |r| r.bytes));
                 }
@@ -871,9 +880,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .into_iter()
                 .filter(|a| kind.is_none_or(|k| a.1 == k))
                 .filter(|a| {
-                    under
-                        .as_ref()
-                        .is_none_or(|u| a.0.strip_prefix(u.as_str()).is_some_and(|r| r.starts_with('/')))
+                    under.as_ref().is_none_or(|u| {
+                        a.0.strip_prefix(u.as_str())
+                            .is_some_and(|r| r.starts_with('/'))
+                    })
                 })
                 .map(|(path, kind, id)| entry(id, path, kind))
                 .collect();
@@ -905,9 +915,18 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           not counted. Change the policy with `luna.registry.set` in \
                           `script.eval`."
                 .into(),
-            keywords: ["asset", "memory", "ram", "budget", "unload", "residency", "资源", "内存"]
-                .map(String::from)
-                .to_vec(),
+            keywords: [
+                "asset",
+                "memory",
+                "ram",
+                "budget",
+                "unload",
+                "residency",
+                "资源",
+                "内存",
+            ]
+            .map(String::from)
+            .to_vec(),
             input_schema: json!({ "type": "object", "properties": {} }),
             idempotent: true,
             examples: vec![Example::new(json!({}), "what the loaded imports hold")],

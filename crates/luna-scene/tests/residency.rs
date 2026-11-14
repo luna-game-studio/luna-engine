@@ -58,7 +58,9 @@ fn import_text(call: &mut ApiCall) -> i32 {
     let Some(w) = call.registry.write() else {
         return status::WRONG_PHASE;
     };
-    let bytes = blob(w, input.source.unwrap(), SOURCE_BLOB).unwrap().to_vec();
+    let bytes = blob(w, input.source.unwrap(), SOURCE_BLOB)
+        .unwrap()
+        .to_vec();
     if bytes.is_empty() {
         return status::INVALID;
     }
@@ -274,22 +276,37 @@ fn an_asset_a_field_names_is_never_unloaded_even_over_the_budget() {
 
     app.registry.despawn(pointer);
     after(&mut app, 1_000);
-    assert_eq!(state(&app, a), Asset::UNLOADED, "warm, it goes for the budget");
+    assert_eq!(
+        state(&app, a),
+        Asset::UNLOADED,
+        "warm, it goes for the budget"
+    );
     let s = stats(&mut app);
     assert_eq!(s["over_budget"], false);
-    assert_eq!((s["unloads_budget"].as_u64(), s["unloads_idle"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(
+        (s["unloads_budget"].as_u64(), s["unloads_idle"].as_u64()),
+        (Some(1), Some(0))
+    );
 }
 
 #[test]
 fn fields_of_prefab_and_disabled_entities_hold_assets() {
-    let files = [("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c"), ("d.txt", "d")];
+    let files = [
+        ("a.txt", "a"),
+        ("b.txt", "b"),
+        ("c.txt", "c"),
+        ("d.txt", "d"),
+    ];
     let root = project("tagged", &files);
     let mut app = app(&root);
     let [a, b, c, d] = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|p| load(&mut app, p));
-    app.registry.spawn((Pointer { at: Some(a) }, luna_ecs::Prefab {}));
-    app.registry.spawn((Pointer { at: Some(b) }, luna_ecs::Disabled {}));
+    app.registry
+        .spawn((Pointer { at: Some(a) }, luna_ecs::Prefab {}));
+    app.registry
+        .spawn((Pointer { at: Some(b) }, luna_ecs::Disabled {}));
     let both = (luna_ecs::Prefab {}, luna_ecs::Disabled {});
-    app.registry.spawn((Pointer { at: Some(c) }, both.0, both.1));
+    app.registry
+        .spawn((Pointer { at: Some(c) }, both.0, both.1));
 
     after(&mut app, 11_000);
     after(&mut app, 11_000);
@@ -350,7 +367,9 @@ fn the_mark_over_many_chunks_reaches_every_named_asset() {
         };
         (AssetId { id }, a)
     };
-    let assets: Vec<Entity> = (0..64).map(|i| app.registry.spawn(asset(1000 + i))).collect();
+    let assets: Vec<Entity> = (0..64)
+        .map(|i| app.registry.spawn(asset(1000 + i)))
+        .collect();
     // Four tables of 10,000 rows, two of them tagged, naming 48 of the assets; the other 16
     // are named by no row. The walk over what is spawned here is the serial one.
     let mut named = std::collections::BTreeSet::new();
@@ -362,9 +381,21 @@ fn the_mark_over_many_chunks_reaches_every_named_asset() {
         let w = &mut app.registry;
         match i % 4 {
             0 => w.spawn((Pointer { at },)),
-            1 => w.spawn((Draw { mesh: None, parts: [None, at] }, prefab)),
+            1 => w.spawn((
+                Draw {
+                    mesh: None,
+                    parts: [None, at],
+                },
+                prefab,
+            )),
             2 => w.spawn((Pointer { at }, Line { number: 0 })),
-            _ => w.spawn((Draw { mesh: at, parts: [None, None] }, disabled)),
+            _ => w.spawn((
+                Draw {
+                    mesh: at,
+                    parts: [None, None],
+                },
+                disabled,
+            )),
         };
     }
     let plain = app.registry.spawn_empty();
@@ -400,12 +431,20 @@ fn an_asset_named_only_by_an_unused_asset_is_unloaded_and_by_a_used_one_is_kept(
 
     after(&mut app, 11_000);
     after(&mut app, 11_000);
-    assert_eq!(state(&app, t), Asset::READY, "a material in use holds its texture");
+    assert_eq!(
+        state(&app, t),
+        Asset::READY,
+        "a material in use holds its texture"
+    );
 
     app.registry.despawn(instance);
     after(&mut app, 11_000);
     assert_eq!(state(&app, t), Asset::UNLOADED, "an unused one does not");
-    assert_eq!(state(&app, red), Asset::READY, "an entity file stays loaded");
+    assert_eq!(
+        state(&app, red),
+        Asset::READY,
+        "an entity file stays loaded"
+    );
 }
 
 #[test]
@@ -448,7 +487,10 @@ fn a_warm_asset_that_comes_back_is_not_read_again() {
     after(&mut app, 1_000);
     assert!(in_use(&app, a));
     let s = stats(&mut app);
-    assert_eq!((s["warm_hits"].as_u64(), s["reloads"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(
+        (s["warm_hits"].as_u64(), s["reloads"].as_u64()),
+        (Some(1), Some(0))
+    );
     assert_eq!(runs(&app), 1, "imported once");
     assert_eq!(text(&app, a).as_deref(), Some("a"));
 }
@@ -476,7 +518,10 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
     let hello = part(&app, a, "hello");
     let b = load(&mut app, "b.txt");
     after(&mut app, 11_000);
-    assert_eq!((state(&app, a), state(&app, b)), (Asset::UNLOADED, Asset::UNLOADED));
+    assert_eq!(
+        (state(&app, a), state(&app, b)),
+        (Asset::UNLOADED, Asset::UNLOADED)
+    );
     assert_eq!(app.registry.get::<Paint>(red).unwrap().texture, Some(hello));
 
     let api = app.api(assets_api::NAME).unwrap();
@@ -500,7 +545,10 @@ fn loading_a_stub_reloads_it_into_the_same_entities() {
     assert_eq!(found.asset, Some(b));
     assert_eq!(text(&app, b).as_deref(), Some("b"));
     let s = stats(&mut app);
-    assert_eq!((s["reloads"].as_u64(), s["reload_bytes"].as_u64()), (Some(2), Some(12)));
+    assert_eq!(
+        (s["reloads"].as_u64(), s["reload_bytes"].as_u64()),
+        (Some(2), Some(12))
+    );
 }
 
 #[test]
@@ -525,18 +573,29 @@ fn a_scene_or_instance_that_names_stubs_reloads_them_before_it_returns() {
     let prefab = load(&mut app, "crate.luna");
     let b = luna_scene::find_path(&app.registry, "b.txt").unwrap();
     after(&mut app, 11_000);
-    assert_eq!((state(&app, a), state(&app, b)), (Asset::UNLOADED, Asset::UNLOADED));
+    assert_eq!(
+        (state(&app, a), state(&app, b)),
+        (Asset::UNLOADED, Asset::UNLOADED)
+    );
 
     let out = app.invoke("scene.load", json!({ "path": "level.luna" }));
     let level = Entity::from_bits(out.unwrap()["root"].as_u64().unwrap()).unwrap();
     assert_eq!(app.registry.get::<Pointer>(level).unwrap().at, Some(a));
-    assert_eq!(state(&app, a), Asset::READY, "loaded again before the call returned");
+    assert_eq!(
+        state(&app, a),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
     assert_eq!(text(&app, a).as_deref(), Some("a"));
 
     let copy = luna_scene::instantiate(&mut app.registry, prefab, None).unwrap();
     let lid = app.registry.children(copy).next().unwrap();
     assert_eq!(app.registry.get::<Pointer>(lid).unwrap().at, Some(b));
-    assert_eq!(state(&app, b), Asset::READY, "loaded again before the call returned");
+    assert_eq!(
+        state(&app, b),
+        Asset::READY,
+        "loaded again before the call returned"
+    );
     assert_eq!(text(&app, b).as_deref(), Some("b"));
 }
 
@@ -549,7 +608,11 @@ fn a_field_pointed_at_a_stub_reloads_it_at_the_next_sweep() {
     unload(&mut app, a);
 
     point(&mut app, hello);
-    assert_eq!(state(&app, a), Asset::UNLOADED, "a field write loads nothing");
+    assert_eq!(
+        state(&app, a),
+        Asset::UNLOADED,
+        "a field write loads nothing"
+    );
     after(&mut app, 1_000);
     assert_eq!(state(&app, a), Asset::READY);
     assert_eq!(text(&app, a).as_deref(), Some("hello"));
@@ -607,17 +670,28 @@ fn the_watch_system_does_not_reload_a_changed_stub_and_its_reload_reads_the_chan
     std::fs::write(root.join("a.txt"), "three").unwrap();
     settings(&mut app).watch_ms = 1;
     app.update();
-    assert_eq!(state(&app, a), Asset::UNLOADED, "the watch makes nothing resident");
+    assert_eq!(
+        state(&app, a),
+        Asset::UNLOADED,
+        "the watch makes nothing resident"
+    );
     assert_eq!(runs(&app), 1);
 
     assert_eq!(load(&mut app, "a.txt"), a);
-    assert_eq!(text(&app, a).as_deref(), Some("three"), "the reload reads the change");
+    assert_eq!(
+        text(&app, a).as_deref(),
+        Some("three"),
+        "the reload reads the change"
+    );
     assert_eq!(runs(&app), 2);
 }
 
 #[test]
 fn entity_files_and_failed_imports_are_never_unloaded() {
-    let files = [("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"), ("empty.txt", "")];
+    let files = [
+        ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
+        ("empty.txt", ""),
+    ];
     let root = project("kept", &files);
     let mut app = app(&root);
     let red = load(&mut app, "red.luna");
@@ -676,7 +750,11 @@ fn a_snapshot_restores_stubs_as_stubs_and_resident_assets_with_their_payload() {
     assert_eq!(state(&app, a), Asset::UNLOADED, "a stub restores as a stub");
     assert_eq!(text(&app, a), None);
     assert_eq!(state(&app, b), Asset::READY);
-    assert_eq!(text(&app, b).as_deref(), Some("b"), "a resident asset with its payload");
+    assert_eq!(
+        text(&app, b).as_deref(),
+        Some("b"),
+        "a resident asset with its payload"
+    );
 
     assert_eq!(load(&mut app, "a.txt"), a, "it loads again");
     assert_eq!(text(&app, a).as_deref(), Some("a"));
@@ -705,12 +783,25 @@ fn asset_stats_reports_bytes_per_payload_blob_states_and_counters() {
     let s = stats(&mut app);
     let policy = ["ram_budget_mb", "idle_ms", "sweep_ms", "reload_mb"].map(|k| s[k].clone());
     assert_eq!(policy, [json!(1024), json!(10_000), json!(1000), json!(16)]);
-    let counts = ["resident", "resident_bytes", "in_use", "warm", "warm_bytes", "unloaded"];
+    let counts = [
+        "resident",
+        "resident_bytes",
+        "in_use",
+        "warm",
+        "warm_bytes",
+        "unloaded",
+    ];
     let counts = counts.map(|k| s[k].as_u64().unwrap());
     assert_eq!(counts, [2, 18, 1, 1, 10, 1]);
     assert_eq!(s["by_blob"], json!({ TEXT: 13, WORD: 5 }));
     assert_eq!(s["over_budget"], false);
-    let counters = ["unloads", "unloads_idle", "unloads_budget", "reloads", "reload_bytes"];
+    let counters = [
+        "unloads",
+        "unloads_idle",
+        "unloads_budget",
+        "reloads",
+        "reload_bytes",
+    ];
     let counters = counters.map(|k| s[k].as_u64().unwrap());
     assert_eq!(counters, [1, 1, 0, 0, 0]);
     assert_eq!(s["warm_hits"], 0);
@@ -726,7 +817,10 @@ fn asset_list_reports_ready_warm_unloaded_failed_and_not_loaded() {
         ("gone.txt", "g"),
         ("bad.txt", ""),
         ("never.txt", "n"),
-        ("never.txt.luna", "[import id=w84e430t70 importer=game.text]\n"),
+        (
+            "never.txt.luna",
+            "[import id=w84e430t70 importer=game.text]\n",
+        ),
         ("red.luna", "[paint id=e4k62kd2pa]\nPaint\n"),
     ];
     let root = project("list", &files);
@@ -768,14 +862,24 @@ fn the_writer_leaves_out_residency_and_the_payload_record() {
     assert_eq!(record, Some(&b"game::text\ngame::word"[..]));
     assert!(app.registry.get::<luna_scene::AssetResidency>(a).is_some());
 
-    let out = app.invoke("scene.save", json!({ "root": a.to_bits() })).unwrap();
+    let out = app
+        .invoke("scene.save", json!({ "root": a.to_bits() }))
+        .unwrap();
     let written = out.as_str().unwrap();
     assert!(written.contains("hello"), "{written}");
     assert!(!written.contains("AssetResidency"), "{written}");
     assert!(!written.contains("payload"), "{written}");
 
     let copy = luna_scene::instantiate(&mut app.registry, a, None).unwrap();
-    assert!(app.registry.get::<luna_scene::AssetResidency>(copy).is_none());
+    assert!(
+        app.registry
+            .get::<luna_scene::AssetResidency>(copy)
+            .is_none()
+    );
     assert_eq!(blob(&app.registry, copy, luna_scene::PAYLOAD_BLOB), None);
-    assert_eq!(text(&app, copy).as_deref(), Some("hello"), "the copy's own text");
+    assert_eq!(
+        text(&app, copy).as_deref(),
+        Some("hello"),
+        "the copy's own text"
+    );
 }

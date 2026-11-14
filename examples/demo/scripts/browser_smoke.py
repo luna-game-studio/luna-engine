@@ -731,7 +731,9 @@ def check_eval(bridge):
 def check_pack(bridge):
     """The page runs from its web pack (`web/pkg/demo.lpk`): the browser reads no project files
     and imports nothing, so the main scene and the assets it shows are the pack's, and the
-    meshes, the texture, the font and the clip are loaded. Returns the pack's assets by path."""
+    meshes, the texture, the font and the clip were loaded from it: each has an entity, `ready`
+    or, once nothing used it for the idle time, `warm` or `unloaded`. Returns the pack's assets'
+    states by path."""
     err, body = bridge.invoke("asset.list")
     if err:
         raise RuntimeError(f"asset.list: {body}")
@@ -748,7 +750,7 @@ def check_pack(bridge):
         if assets.get(path, {}).get("kind") != kind:
             raise RuntimeError(f"the pack has no {kind} `{path}`: {assets}")
     for path in ("sphere.lvgm", "cube.lvgm", "checker.png", "fonts/Inter_Regular.woff2", "video/clip.ogv"):
-        if assets[path]["state"] != "ready":
+        if assets[path]["state"] not in ("ready", "warm", "unloaded"):
             raise RuntimeError(f"`{path}` did not load from the pack: {assets[path]}")
     return {p: assets[p]["state"] for p in expected}
 

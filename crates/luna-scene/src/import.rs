@@ -752,7 +752,9 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
     for (id, path) in changed {
         // A stub's files are read when it loads again.
         let found = find(registry, id);
-        let stub = found.and_then(|e| registry.get::<Asset>(e)).map(|a| a.state);
+        let stub = found
+            .and_then(|e| registry.get::<Asset>(e))
+            .map(|a| a.state);
         if stub == Some(Asset::UNLOADED) {
             continue;
         }
