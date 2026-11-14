@@ -49,7 +49,7 @@ fn parse(json: &str) -> Result<Json, Fail> {
     serde_json::from_str(json).map_err(|e| invalid(format!("invalid JSON: {e}")))
 }
 
-fn entity(bits: f64) -> Result<Entity, Fail> {
+pub(crate) fn entity(bits: f64) -> Result<Entity, Fail> {
     let valid = bits >= 0.0 && bits.fract() == 0.0 && bits < 9_007_199_254_740_992.0;
     valid
         .then(|| Entity::from_bits(bits as u64))
@@ -440,8 +440,9 @@ impl Scope<'_, '_> {
     }
 
     /// Provides the table described by `api/<name>.luna`; calls of its entries go to the
-    /// runtime's table `index`. Returns the description in JSON.
-    fn provide_api(&mut self, name: &str, index: u32) -> Result<String, Fail> {
+    /// runtime's table `index`, or to the library for the entries `tags` names (JSON, by entry:
+    /// `{compiled, captures}`) that it links. Returns the description in JSON.
+    fn provide_api(&mut self, name: &str, index: u32, tags: &str) -> Result<String, Fail> {
         let Scope::Load {
             ctx, host, source, ..
         } = self
@@ -461,10 +462,24 @@ impl Scope<'_, '_> {
             let other = &described.name;
             return Err(invalid(format!("{path} describes the table `{other}`")));
         }
+        let description = described.description().clone();
+        let mut tags: Json = serde_json::from_str(tags).unwrap_or_default();
+        let entries = description["functions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut linked = Vec::new();
+        for f in &entries {
+            let tag = f["name"].as_str().and_then(|n| tags.get_mut(n));
+            linked.push(match tag {
+                Some(tag) => compiled(host, ctx.registry(), tag)?,
+                None => None,
+            });
+        }
         let host = host.clone();
-        ctx.provide_api(&text, move |call| host.serve(index, call))
+        ctx.provide_api(&text, move |call| host.serve(index, &linked, call))
             .map_err(|e| cap(e.into()))?;
-        Ok(described.description().to_string())
+        Ok(description.to_string())
     }
 
     /// A handle to table `name`, which the manifest's `uses` lists (an eval takes any table an
@@ -500,7 +515,7 @@ impl Scope<'_, '_> {
 
     /// Calls entry `entry` of used table `api`: with the chunk's shared Registry from a chunk or a
     /// `chunk` entry, with the exclusive Registry from a capability or an exclusive entry.
-    fn api_call(
+    pub(crate) fn api_call(
         &mut self,
         apis: &[Api],
         api: u32,
@@ -1074,7 +1089,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("symbol_name", Raw::SymbolName, &[Num]),
     f("register_system", Raw::RegisterSystem, &[Text, Num]),
     f("register_capability", Raw::RegisterCapability, &[Text, Num]),
-    f("provide_api", Raw::ProvideApi, &[Text, Num]),
+    f("provide_api", Raw::ProvideApi, &[Text, Num, Text]),
     f("use_api", Raw::UseApi, &[Text]),
     out("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
     out("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
@@ -1187,7 +1202,10 @@ impl Shared {
             Raw::SymbolName => self.ret(|sc| sc.symbol_name(a[0].u32()), Ret::Text),
             Raw::RegisterSystem => num(&|sc| sc.register_system(a[0].text(), a[1].u32())),
             Raw::RegisterCapability => num(&|sc| sc.register_capability(a[0].text(), a[1].u32())),
-            Raw::ProvideApi => self.ret(|sc| sc.provide_api(a[0].text(), a[1].u32()), Ret::Text),
+            Raw::ProvideApi => self.ret(
+                |sc| sc.provide_api(a[0].text(), a[1].u32(), a[2].text()),
+                Ret::Text,
+            ),
             Raw::UseApi => self.ret(|sc| sc.use_api(a[0].text()), Ret::Text),
             Raw::ApiCall => {
                 let apis = self.apis.get().map_or(&[][..], Vec::as_slice);

@@ -14,8 +14,6 @@ pub mod testing;
 use std::collections::{BTreeMap, HashMap};
 
 use oxc_allocator::Allocator;
-use oxc_ast::AstKind;
-use oxc_ast::ast::{Argument, Expression};
 use oxc_parser::Parser;
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::SourceType;
@@ -180,43 +178,16 @@ pub fn compile(module: &Module) -> Result<Output, String> {
     })
 }
 
-/// Fails on `eval(…)`, `Function(…)` and `new Function(…)` of the globals: code built from a
-/// string, which neither form can run as the other does.
+/// Fails on code built from a string, with its position.
 fn refuse_eval(path: &str, text: &str, semantic: &Semantic) -> Result<(), String> {
-    let scoping = semantic.scoping();
-    let global = |e: &Expression, name: &str| match e {
-        Expression::Identifier(id) => {
-            id.name == name
-                && id
-                    .reference_id
-                    .get()
-                    .is_none_or(|r| scoping.get_reference(r).symbol_id().is_none())
+    match front::code_from_string(semantic.nodes().program(), semantic.scoping()) {
+        Some((at, what)) => {
+            let before = &text[..at as usize];
+            let line = before.matches('\n').count() + 1;
+            let start = before.rfind('\n').map_or(0, |i| i + 1);
+            let col = before[start..].chars().count() + 1;
+            Err(format!("{path}:{line}:{col}: {what}"))
         }
-        _ => false,
-    };
-    for node in semantic.nodes().iter() {
-        let (callee, start, args) = match node.kind() {
-            AstKind::CallExpression(c) => (&c.callee, c.span.start, &c.arguments),
-            AstKind::NewExpression(n) => (&n.callee, n.span.start, &n.arguments),
-            _ => continue,
-        };
-        let what = if global(callee, "eval") && matches!(node.kind(), AstKind::CallExpression(_)) {
-            "`eval` of a string"
-        } else if global(callee, "Function") {
-            "`Function`, which builds code from a string,"
-        } else {
-            continue;
-        };
-        let _ = args.iter().map(Argument::as_expression);
-        let before = &text[..start as usize];
-        let line = before.matches('\n').count() + 1;
-        let col = before[before.rfind('\n').map_or(0, |i| i + 1)..]
-            .chars()
-            .count()
-            + 1;
-        return Err(format!(
-            "{path}:{line}:{col}: {what} is not allowed in a script module"
-        ));
+        None => Ok(()),
     }
-    Ok(())
 }

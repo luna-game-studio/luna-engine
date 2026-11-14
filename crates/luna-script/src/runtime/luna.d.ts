@@ -166,6 +166,10 @@ export interface ApiTable<E = any> {
   readonly __entries?: E;
 }
 
+/** API tables by name: each contract module's declarations add its tables' entries, so
+ *  `api.use("luna.physics.query.v1")` and `cx.api(name)` are typed by the table. */
+export interface ApiTables {}
+
 export interface ComponentOptions<F> {
   /** Values of fields that are not given (spawn, insert). */
   default?: Partial<Values<F>>;
@@ -186,7 +190,7 @@ export declare function component<F extends Record<string, FieldType>>(
 export declare function channel<F extends Record<string, FieldType>>(
   name: string,
   fields: F,
-  opts?: { capacity?: number; payloadBytes?: number },
+  opts?: { capacity?: number; payloadBytes?: number; default?: Partial<Values<F>> },
 ): ChannelHandle<Values<F>, View<F>>;
 
 /** A blob name. */
@@ -294,6 +298,7 @@ export interface CapabilityContext {
   readonly commands: Commands;
   send<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
   /** The wrapper `api.use` made for `table` during load. */
+  api<N extends keyof ApiTables>(table: N): ApiTables[N];
   api<E>(table: ApiTable<E> | string): E;
   /** Runs capability `id` now and returns its result; its area must be in the manifest's
    *  `grants.invoke`. */
@@ -307,6 +312,7 @@ export interface ApiContext {
   readonly registry: { get<V>(e: Entity, h: ComponentHandle<V>): V | undefined };
   readonly commands?: Commands;
   send?<V>(ch: ChannelHandle<V>, record: Partial<V>, payload?: ArrayBuffer | ArrayBufferView): void;
+  api?<N extends keyof ApiTables>(table: N): ApiTables[N];
   api?<E>(table: ApiTable<E> | string): E;
   readonly out: any;
 }
@@ -317,6 +323,7 @@ export declare const api: {
    *  take the input record and return the output record, which the next call of the same
    *  entry overwrites; a negative status throws `Status`. The table must be in `uses.apis`.
    *  Valid only while the module loads. */
+  use<N extends keyof ApiTables>(table: N): ApiTables[N];
   use<E>(table: ApiTable<E>): E;
   use(table: string): any;
   /** Provides table `name`, described by `api/<name>.luna` beside the manifest and listed in

@@ -378,7 +378,8 @@ struct Round {
     /// Interpreted functions compiled code calls through the trampoline, with the parameters
     /// they are called with; the id is the index.
     scripts: Vec<(usize, Vec<PTy>)>,
-    calls: Vec<(usize, Vec<PTy>, String)>,
+    /// Helper calls: caller, callee, the parameters it passes, where.
+    calls: Vec<(usize, usize, Vec<PTy>, String)>,
     warnings: Vec<String>,
 }
 
@@ -467,8 +468,15 @@ impl<'a> Ctx<'a> {
                 sigs: state.sigs.clone(),
                 done: HashMap::new(),
             };
-            for (g, params, at) in &round.calls {
-                merge(&mut next.sigs, *g, params, at);
+            // Only callers that compile, or would once their callees do, type a helper.
+            for (caller, g, params, at) in &round.calls {
+                let typed = match &results[*caller] {
+                    Ok(_) => true,
+                    Err(w) => w.reason == Reason::UntypedResult,
+                };
+                if typed {
+                    merge(&mut next.sigs, *g, params, at);
+                }
             }
             for (f, r) in results.iter().enumerate() {
                 if let Ok((func, caps)) = r {
@@ -576,6 +584,13 @@ fn merge(sigs: &mut HashMap<usize, Sig>, g: usize, params: &[PTy], at: &str) {
                 .zip(params)
                 .map(|(a, b)| match (a, b) {
                     (PTy::Val(a), PTy::Val(b)) => join(a, b).map(PTy::Val),
+                    // An entry's context joins to the one with less: `chunk` below exclusive.
+                    (
+                        PTy::Cx(CxKind::Api { exclusive: x }),
+                        PTy::Cx(CxKind::Api { exclusive: y }),
+                    ) => Some(PTy::Cx(CxKind::Api {
+                        exclusive: *x && *y,
+                    })),
                     (a, b) if a == b => Some(a.clone()),
                     _ => None,
                 })
@@ -874,7 +889,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 );
             }
         }
-        let captures = self.caps.iter().map(|c| (ident(&c.name), c.ty)).collect();
+        let captures = self.caps.iter().map(|c| (c.name.clone(), c.ty)).collect();
         let columns = self
             .columns
             .iter()
@@ -3531,7 +3546,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         let callee = &self.cx.funs[g];
         let at = self.at(span);
         if callee.kind == FunKind::Helper {
-            self.round.calls.push((g, params.clone(), at));
+            self.round.calls.push((self.me, g, params.clone(), at));
         }
         let name = callee
             .key

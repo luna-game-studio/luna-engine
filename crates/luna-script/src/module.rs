@@ -55,7 +55,8 @@ impl ScriptModule {
         let name = &self.manifest.name;
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
-        let program = Program::build(&self.source, &self.entry, platform, |import| {
+        let compiled = crate::library::ships(ctx.registry(), name);
+        let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
             let exports = ctx.dependency(import).ok_or_else(|| {
                 format!(
                     "a script module imports only `luna`, its own files by relative paths and \

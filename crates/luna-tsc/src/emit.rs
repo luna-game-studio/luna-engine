@@ -384,7 +384,7 @@ impl Em<'_, '_> {
                         Capture::Bool => "bool",
                         Capture::Handle => "u32",
                     };
-                    format!("    {n}: {t},")
+                    format!("    {}: {t},", crate::check::ident(n))
                 })
                 .collect();
             let reads: Vec<String> = f
@@ -396,7 +396,10 @@ impl Em<'_, '_> {
                         Capture::Bool => "boolean",
                         Capture::Handle => "id",
                     };
-                    format!("            {n}: r.{r}().map_err(fail)?,")
+                    format!(
+                        "            {}: r.{r}().map_err(fail)?,",
+                        crate::check::ident(n)
+                    )
                 })
                 .collect();
             let read = if f.captures.is_empty() {
