@@ -3720,9 +3720,9 @@ pub(crate) struct FrameStats {
     /// Texture indices in use: the material textures resident in the VRAM cache and the
     /// render targets a material samples.
     pub textures: u32,
-    /// Bytes of the resident material textures in the VRAM cache, the policy's budget, how
-    /// many of them this frame drew (those are pinned), and the uploads and evictions since
-    /// the renderer started, with the evictions of each reason.
+    /// Bytes of the resident material textures and grading tables in the VRAM cache, the
+    /// policy's budget, how many of them this frame drew or applied (those are pinned), and the
+    /// uploads and evictions since the renderer started, with the evictions of each reason.
     pub texture_bytes: u64,
     pub texture_budget_bytes: u64,
     pub texture_pinned: u64,
@@ -4675,6 +4675,7 @@ impl Gpu {
                     let resident = TextureGpu {
                         texture: Some((texture, view)),
                     };
+                    self.texture_uploads += 1;
                     self.textures
                         .insert(key, resident, u64::from(4 * width * height), now)
                 }
