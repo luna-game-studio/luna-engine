@@ -44,7 +44,7 @@ fn app(backend: Backend) -> Option<App> {
     // At exposure 0 the frame under the UI is the sky the goldens were drawn over.
     let renderer = app.registry.singleton(luna_renderer::RENDERER);
     app.registry
-        .get_mut::<luna_renderer::PostFxSettings>(renderer)
+        .get_mut::<luna_renderer::ExposureSettings>(renderer)
         .unwrap()
         .exposure = 0.0;
     app.add_module(UiModule::default()).unwrap();

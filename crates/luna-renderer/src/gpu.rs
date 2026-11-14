@@ -37,8 +37,7 @@ use crate::ui::{SlotTexture, UiFrame, UiGpu, UiImports, UiUploadStats, draw_list
 use crate::views::{DecalGpu, LightGpu, ProbeGpu, SceneLights};
 use crate::{
     Camera, DebugView, Decal, Fog, GpuTexture, MESH_BLOB, Material, MaterialSlots, Mesh,
-    MeshInstance, PIXELS_BLOB, PostFxSettings, Probe, RENDERER, RenderSettings, RendererConfig,
-    Texture,
+    MeshInstance, PIXELS_BLOB, PostFx, Probe, RENDERER, RenderSettings, RendererConfig, Texture,
 };
 use luna_scene::GlobalTransform;
 
@@ -850,8 +849,8 @@ impl ViewState {
         // The size of the image being written, which the frame is scaled up to.
         output: (u32, u32),
         common: &ViewCommon,
-        // The resolved block.
-        fx: &PostFxSettings,
+        // The resolved settings.
+        fx: &PostFx,
         // What moved among the shadow casters this frame.
         moved: &Moved,
         // The frame's lights, for which tile each reaches.
@@ -870,7 +869,7 @@ impl ViewState {
         // turns eight jittered samples into an anti-aliased image.
         // A debug view shows data, not a look: nothing is jittered, blurred or smoothed for it.
         let lit = settings.debug_view == DebugView::Lit as u32;
-        let (jitter, previous_jitter) = match fx.antialiasing {
+        let (jitter, previous_jitter) = match fx.antialiasing.antialiasing {
             2 if lit => {
                 // The history is as large as the image being written: a frame drawn smaller is
                 // scaled up as it is resolved into it.
@@ -911,7 +910,7 @@ impl ViewState {
         let planes = frustum_planes(&clip_from_world);
         let lod = LodProjection::new(eye, fov_y, height, near, settings.lod_threshold_px);
         // Reflections average over frames when asked: the history is what they average.
-        if fx.reflections > 0.0 && fx.reflection_temporal > 0.0 {
+        if fx.reflections.reflections > 0.0 && fx.reflections.reflection_temporal > 0.0 {
             self.ensure_reflections(device, (width, height), camera == self.camera)?;
         } else if let Some(reflections) = self.reflections.take() {
             // As above: frames would go by that this history never saw.
@@ -1001,7 +1000,7 @@ impl ViewState {
                 common.materials,
                 settings.backface_culling as u32,
                 0,
-                settings.fog_shadows as u32,
+                common.fog.is_some_and(|f| f.shadows) as u32,
             ],
             scene_shadow_from_world: cascade(scene_shadow.as_ref(), 0, |c| c.shadow_from_world)
                 .to_cols_array(),
@@ -1069,9 +1068,9 @@ impl ViewState {
             output: [
                 output.0.max(1) as f32,
                 output.1.max(1) as f32,
-                settings.lens_flare.max(0.0),
+                fx.artifacts.lens_flare.max(0.0),
                 match lit {
-                    true => settings.sharpen.max(0.0),
+                    true => fx.antialiasing.sharpen.max(0.0),
                     false => 0.0,
                 },
             ],
@@ -1152,7 +1151,7 @@ impl ViewState {
         // The bloom is collected from what the resolve wrote, at the size it wrote it.
         let resolved = self.resolved_size((width, height));
         let bloom_width = resolved.0.div_ceil(2).max(1);
-        let mips = match lit && fx.bloom_intensity > 0.0 {
+        let mips = match lit && fx.bloom.bloom_intensity > 0.0 {
             true => {
                 self.ensure_bloom(device, resolved.0, resolved.1)?
                     .desc
@@ -1172,7 +1171,6 @@ impl ViewState {
                 frame: self.frame,
                 seconds: common.frame_seconds,
             },
-            [settings.white_temp, settings.white_tint],
         );
         let fx = match mips {
             0 => PostFxGpu {
@@ -1294,7 +1292,7 @@ struct ViewPlan {
     /// Bloom mips this view's chain has; 0 when it draws none.
     mips: u32,
     /// The settings `fx` was folded from, for `render.stats`.
-    fx_settings: PostFxSettings,
+    fx_settings: PostFx,
     /// The debug view this frame draws, so a pass that only serves one can skip itself.
     debug_view: u32,
     /// Whether the renderer sharpens, which a lit view does in the scale-up pass.
@@ -1327,13 +1325,12 @@ impl ViewPlan {
     }
 }
 
-/// Whether a view needs the motion-vector pass: asked for outright, or by an effect that
-/// reprojects with it.
-fn wants_velocity(fx: &PostFxSettings, debug_view: u32) -> bool {
+/// Whether a view needs the motion-vector pass: for an effect that reprojects with it, or to show
+/// it.
+fn wants_velocity(fx: &PostFx, debug_view: u32) -> bool {
     let lit = debug_view == DebugView::Lit as u32;
-    fx.motion_vectors != 0
-        || (lit && (fx.motion_blur > 0.0 || fx.antialiasing == 2))
-        || (fx.reflections > 0.0 && fx.reflection_temporal > 0.0)
+    (lit && (fx.motion_blur.motion_blur > 0.0 || fx.antialiasing.antialiasing == 2))
+        || (fx.reflections.reflections > 0.0 && fx.reflections.reflection_temporal > 0.0)
         || debug_view == DebugView::Velocity as u32
 }
 
@@ -2725,92 +2722,107 @@ struct Temporal {
 
 impl PostFxGpu {
     /// The block of a view whose bloom chain starts at `bloom_width` and is `mips` long, `dt`
-    /// seconds after the frame before. `white` is the temperature in kelvin of the white the image
-    /// is balanced for, and its green-magenta tint.
+    /// seconds after the frame before.
     fn new(
-        s: &PostFxSettings,
+        fx: &PostFx,
         bloom_width: u32,
         mips: u32,
         time: f32,
         dt: f32,
         temporal: Temporal,
-        white: [f32; 2],
     ) -> PostFxGpu {
+        let PostFx {
+            bloom,
+            exposure,
+            tone_mapping,
+            grading: g,
+            artifacts,
+            depth_of_field: dof,
+            motion_blur,
+            antialiasing: _,
+            ambient_occlusion: ao,
+            reflections,
+        } = fx;
         // The grade of the whole image is multiplied into each tonal range here, and its offset
         // added, as Flax does: the shader then corrects each range once, and a gain over the whole
         // image cannot move a pixel from one range into another.
         let range = |saturation: f32, contrast: f32, gamma: f32, gain: f32| {
             [
-                s.saturation * saturation,
-                s.contrast * contrast,
-                s.gamma * gamma,
-                s.gain * gain,
+                g.saturation * saturation,
+                g.contrast * contrast,
+                g.gamma * gamma,
+                g.gain * gain,
             ]
         };
         let ranges = [
             range(
-                s.saturation_shadows,
-                s.contrast_shadows,
-                s.gamma_shadows,
-                s.gain_shadows,
+                g.saturation_shadows,
+                g.contrast_shadows,
+                g.gamma_shadows,
+                g.gain_shadows,
             ),
             range(
-                s.saturation_midtones,
-                s.contrast_midtones,
-                s.gamma_midtones,
-                s.gain_midtones,
+                g.saturation_midtones,
+                g.contrast_midtones,
+                g.gamma_midtones,
+                g.gain_midtones,
             ),
             range(
-                s.saturation_highlights,
-                s.contrast_highlights,
-                s.gamma_highlights,
-                s.gain_highlights,
+                g.saturation_highlights,
+                g.contrast_highlights,
+                g.gamma_highlights,
+                g.gain_highlights,
             ),
         ];
         let offsets =
-            [s.offset_shadows, s.offset_midtones, s.offset_highlights].map(|o| s.offset + o);
-        let white = white_balance(white[0], white[1]);
+            [g.offset_shadows, g.offset_midtones, g.offset_highlights].map(|o| g.offset + o);
+        let white = white_balance(tone_mapping.white_temp, tone_mapping.white_tint);
         // A look that changes nothing is skipped in the shader instead of being computed.
         let graded = white != [1.0; 3] || ranges != [[1.0; 4]; 3] || offsets != [0.0; 3];
         PostFxGpu {
             bloom: [
-                s.bloom_intensity.max(0.0),
-                s.bloom_threshold,
-                s.bloom_threshold_knee.max(0.0),
-                s.bloom_clamp.max(0.0),
+                bloom.bloom_intensity.max(0.0),
+                bloom.bloom_threshold,
+                bloom.bloom_threshold_knee.max(0.0),
+                bloom.bloom_clamp.max(0.0),
             ],
             bloom_mips: [
-                s.bloom_base_mix,
-                s.bloom_high_mix,
+                bloom.bloom_base_mix,
+                bloom.bloom_high_mix,
                 bloom_width.max(1) as f32,
                 mips.max(1) as f32,
             ],
             tone: [
-                s.exposure,
-                s.tonemap as f32,
+                exposure.exposure,
+                tone_mapping.tonemap as f32,
                 // Apart from the artist's exposure: the bloom's threshold is a level of the
                 // adapted scene, so this one is applied before it and that one after. As much of
                 // the adaptation as `auto_exposure` says, so a volume fades it in.
-                s.auto_exposure.clamp(0.0, 1.0),
+                exposure.auto_exposure.clamp(0.0, 1.0),
                 graded as u8 as f32,
             ],
-            white: [white[0], white[1], white[2], s.vignette.clamp(0.0, 1.0)],
+            white: [
+                white[0],
+                white[1],
+                white[2],
+                artifacts.vignette.clamp(0.0, 1.0),
+            ],
             artifacts: [
-                s.vignette_shape,
-                s.grain.max(0.0),
-                s.grain_size.max(0.0),
-                s.grain_speed,
+                artifacts.vignette_shape,
+                artifacts.grain.max(0.0),
+                artifacts.grain_size.max(0.0),
+                artifacts.grain_speed,
             ],
             // The grain needs the clock; the frame writes the block again when it moves.
             lens: [
-                s.chromatic_aberration.max(0.0),
-                s.fade.clamp(0.0, 1.0),
-                if s.grain > 0.0 { time } else { 0.0 },
+                artifacts.chromatic_aberration.max(0.0),
+                artifacts.fade.clamp(0.0, 1.0),
+                if artifacts.grain > 0.0 { time } else { 0.0 },
                 // A fresh sample every frame while reflections average over frames: the resolve
                 // averages them, and a block that never changed would sample one direction
                 // forever. Counted from 1 and wrapped while a float still holds it exactly; 0 says
                 // nothing averages, and the ray then follows the mirror direction every frame.
-                if s.reflections > 0.0 && s.reflection_temporal > 0.0 {
+                if reflections.reflections > 0.0 && reflections.reflection_temporal > 0.0 {
                     (1 + temporal.frame % 0xffff) as f32
                 } else {
                     0.0
@@ -2819,53 +2831,53 @@ impl PostFxGpu {
             shadows: ranges[0],
             shadows_end: [
                 offsets[0],
-                s.shadows_max.max(1e-3),
-                s.ambient_occlusion.clamp(0.0, 1.0),
-                s.ao_radius.max(1e-3),
+                g.shadows_max.max(1e-3),
+                ao.ambient_occlusion.clamp(0.0, 1.0),
+                ao.ao_radius.max(1e-3),
             ],
             midtones: ranges[1],
             midtones_extra: [offsets[1], 0.0, 0.0, 0.0],
             highlights: ranges[2],
-            highlights_start: [offsets[2], s.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
+            highlights_start: [offsets[2], g.highlights_min.clamp(0.0, 1.0), 0.0, 0.0],
             dof: [
-                (s.dof_focus - 0.5 * s.dof_region.max(0.0)).max(0.0),
-                s.dof_focus.max(0.0) + 0.5 * s.dof_region.max(0.0),
-                s.dof_near.max(1e-3),
-                s.dof_far.max(1e-3),
+                (dof.dof_focus - 0.5 * dof.dof_region.max(0.0)).max(0.0),
+                dof.dof_focus.max(0.0) + 0.5 * dof.dof_region.max(0.0),
+                dof.dof_near.max(1e-3),
+                dof.dof_far.max(1e-3),
             ],
-            dof_blur: [s.dof_blur.max(0.0), 0.0, 0.0, 0.0],
+            dof_blur: [dof.dof_blur.max(0.0), 0.0, 0.0, 0.0],
             motion: [
                 // The shutter stays open `motion_blur` seconds, so the smear is the motion per
                 // second times that, whatever the frame rate.
-                s.motion_blur.max(0.0) / temporal.seconds,
-                s.motion_blur_max.max(0.0),
+                motion_blur.motion_blur.max(0.0) / temporal.seconds,
+                motion_blur.motion_blur_max.max(0.0),
                 // Whether the resolve has a history to read, and how much of it to keep.
                 temporal.antialiasing as u8 as f32,
                 TAA_HISTORY,
             ],
             reflections: [
-                s.reflections.clamp(0.0, 1.0),
-                s.reflection_distance.max(0.1),
-                s.reflection_roughness.clamp(0.0, 1.0),
+                reflections.reflections.clamp(0.0, 1.0),
+                reflections.reflection_distance.max(0.1),
+                reflections.reflection_roughness.clamp(0.0, 1.0),
                 // How much of the last frame's reflection to keep, and nothing at all when there is
                 // no frame to keep.
                 match temporal.reflections {
-                    true => s.reflection_temporal.clamp(0.0, 0.95),
+                    true => reflections.reflection_temporal.clamp(0.0, 0.95),
                     false => 0.0,
                 },
             ],
             // The steps change every frame, so they are left out while nothing adapts and the block
             // stays unwritten.
-            adaptation: match s.auto_exposure > 0.0 {
+            adaptation: match exposure.auto_exposure > 0.0 {
                 true => [
-                    s.exposure_min.min(s.exposure_max),
-                    s.exposure_min.max(s.exposure_max),
-                    s.adapt_to_bright.max(0.0) * dt,
-                    s.adapt_to_dark.max(0.0) * dt,
+                    exposure.exposure_min.min(exposure.exposure_max),
+                    exposure.exposure_min.max(exposure.exposure_max),
+                    exposure.adapt_to_bright.max(0.0) * dt,
+                    exposure.adapt_to_dark.max(0.0) * dt,
                 ],
                 false => [0.0; 4],
             },
-            grading_lut: [s.grading_lut_weight.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            grading_lut: [g.grading_lut_weight.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
         }
     }
 
@@ -2878,61 +2890,71 @@ impl PostFxGpu {
 #[cfg(test)]
 mod post_fx_block_tests {
     use super::*;
-    use luna_ecs::{Component, Registry};
+    use crate::{ColorGradingSettings, ExposureSettings, ReflectionSettings, ToneMappingSettings};
+    use luna_ecs::Registry;
 
-    /// Settings the CPU acts on itself: which passes a frame records, and the table the tone map
-    /// binds.
-    const NOT_IN_THE_BLOCK: [&str; 3] = ["antialiasing", "motion_vectors", "grading_lut"];
+    /// Settings the CPU acts on itself (which passes a frame records, the table the tone map
+    /// binds), and the two the view block carries to the passes after the tone map.
+    const NOT_IN_THE_BLOCK: [&str; 4] = ["antialiasing", "grading_lut", "sharpen", "lens_flare"];
 
-    fn block(settings: &PostFxSettings, frame: u32) -> PostFxGpu {
+    fn block(fx: &PostFx, frame: u32) -> PostFxGpu {
         let temporal = Temporal {
             antialiasing: true,
             reflections: true,
             frame,
             seconds: 1.0 / 60.0,
         };
-        PostFxGpu::new(settings, 48, 3, 2.0, 1.0, temporal, [6500.0, 0.0])
+        PostFxGpu::new(fx, 48, 3, 2.0, 1.0, temporal)
+    }
+
+    /// The settings `values` names, by name, whatever their group, on top of zeros.
+    fn written(values: &serde_json::Value) -> PostFx {
+        let mut registry = Registry::new();
+        let holder = registry.singleton(crate::RENDERER);
+        PostFx::NEUTRAL.insert(&mut registry, holder);
+        for desc in PostFx::descriptors() {
+            let id = registry.component_id_by_name(&desc.name).unwrap();
+            let fields: serde_json::Map<_, _> = (values.as_object().unwrap().iter())
+                .filter(|(k, _)| desc.fields.iter().any(|f| f.name == **k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let mut bytes = vec![0u8; desc.size as usize];
+            luna_app::reflect::write(&mut registry, &desc, &fields.into(), &mut bytes).unwrap();
+            registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
+        }
+        crate::post_fx::post_fx_defaults(&registry)
     }
 
     #[test]
     fn every_setting_an_effect_reads_changes_the_block_and_no_other_does() {
-        let mut registry = Registry::new();
-        let desc = PostFxSettings::descriptor();
-        let id = registry.register::<PostFxSettings>();
-        let holder = registry.spawn((PostFxSettings::NEUTRAL,));
-        let mut built = |fields: &serde_json::Value| {
-            let mut bytes = vec![0u8; desc.size as usize];
-            luna_app::reflect::write(&mut registry, &desc, fields, &mut bytes).unwrap();
-            registry.insert_raw(holder, &[(id, &bytes)]).unwrap();
-            *registry.get::<PostFxSettings>(holder).unwrap()
-        };
         // Every number at 0.6 and every switch off: inside every limit the block applies, so a
-        // step to 1.7 or to on moves whatever lane the field reaches.
-        let mut base = PostFxSettings::NEUTRAL.to_json();
-        for (_, value) in base.as_object_mut().unwrap() {
+        // step to 1.7 or to on moves whatever lane the setting reaches. The white's temperature,
+        // held to 2000 K and above, is ten thousand times that.
+        let kelvin = |v: f64| serde_json::json!(v * 10000.0);
+        let mut base = PostFx::NEUTRAL.to_json();
+        for (name, value) in base.as_object_mut().unwrap() {
             let settled = match &*value {
-                serde_json::Value::Array(a) => serde_json::json!(vec![0.6; a.len()]),
+                _ if name == "white_temp" => kelvin(0.6),
                 // An entity: none.
                 v if v.is_u64() || v.is_null() => serde_json::json!(0),
                 _ => serde_json::json!(0.6),
             };
             *value = settled;
         }
-        let before = block(&built(&base), 7);
+        let before = block(&written(&base), 7);
         let names: Vec<String> = base.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(
-            names.len() + 1,
-            desc.fields.len(),
-            "every field but the mask"
-        );
+        let settings: usize = (PostFx::descriptors().iter())
+            .map(|d| d.fields.len() / 2)
+            .sum();
+        assert_eq!(names.len(), settings, "every setting of every group");
         for name in names {
             let mut changed = base.clone();
             changed[&name] = match &base[&name] {
-                serde_json::Value::Array(a) => serde_json::json!(vec![1.7; a.len()]),
+                _ if name == "white_temp" => kelvin(1.7),
                 v if v.is_u64() || v.is_null() => serde_json::json!(1),
                 _ => serde_json::json!(1.7),
             };
-            let reaches = block(&built(&changed), 7) != before;
+            let reaches = block(&written(&changed), 7) != before;
             assert_eq!(
                 reaches,
                 !NOT_IN_THE_BLOCK.contains(&name.as_str()),
@@ -2943,48 +2965,53 @@ mod post_fx_block_tests {
 
     #[test]
     fn a_neutral_block_asks_for_no_grading_and_any_grading_setting_asks_for_it() {
-        let neutral = PostFxSettings::NEUTRAL;
+        let neutral = PostFx::NEUTRAL;
         assert_eq!(block(&neutral, 0).tone[3], 0.0);
+        let grading = |g: ColorGradingSettings| PostFx {
+            grading: g,
+            ..neutral
+        };
+        let n = ColorGradingSettings::NEUTRAL;
         let graded = [
-            PostFxSettings {
+            grading(ColorGradingSettings {
                 saturation: 0.5,
-                ..neutral
-            },
-            PostFxSettings {
-                offset: 0.1,
-                ..neutral
-            },
-            PostFxSettings {
+                ..n
+            }),
+            grading(ColorGradingSettings { offset: 0.1, ..n }),
+            grading(ColorGradingSettings {
                 gamma_shadows: 2.0,
-                ..neutral
-            },
-            PostFxSettings {
+                ..n
+            }),
+            grading(ColorGradingSettings {
                 contrast_midtones: 1.5,
-                ..neutral
-            },
-            PostFxSettings {
+                ..n
+            }),
+            grading(ColorGradingSettings {
                 gain_highlights: 0.5,
-                ..neutral
-            },
+                ..n
+            }),
         ];
         for settings in graded {
             assert_eq!(block(&settings, 0).tone[3], 1.0, "{settings:?}");
         }
         // The cutoffs between the ranges grade nothing by themselves.
-        let cut = PostFxSettings {
+        let cut = grading(ColorGradingSettings {
             shadows_max: 0.3,
             highlights_min: 0.7,
-            ..neutral
-        };
+            ..n
+        });
         assert_eq!(block(&cut, 0).tone[3], 0.0);
     }
 
     #[test]
     fn the_block_takes_as_much_of_the_adapted_exposure_as_the_settings_ask_for() {
         let with = |auto_exposure: f32| {
-            let settings = PostFxSettings {
-                auto_exposure,
-                ..PostFxSettings::NEUTRAL
+            let settings = PostFx {
+                exposure: ExposureSettings {
+                    auto_exposure,
+                    ..ExposureSettings::NEUTRAL
+                },
+                ..PostFx::NEUTRAL
             };
             block(&settings, 0).tone[2]
         };
@@ -2996,13 +3023,13 @@ mod post_fx_block_tests {
 
     #[test]
     fn the_adaptation_lane_holds_the_limits_in_order_and_this_frames_steps() {
-        let settings = PostFxSettings {
+        let exposure = ExposureSettings {
             auto_exposure: 1.0,
             exposure_min: 4.0,
             exposure_max: -3.0,
             adapt_to_bright: 3.0,
             adapt_to_dark: 10.0,
-            ..PostFxSettings::NEUTRAL
+            ..ExposureSettings::NEUTRAL
         };
         let temporal = Temporal {
             antialiasing: false,
@@ -3010,61 +3037,76 @@ mod post_fx_block_tests {
             frame: 0,
             seconds: 1.0 / 60.0,
         };
-        let at = |s: &PostFxSettings, dt: f32| {
-            PostFxGpu::new(s, 48, 3, 0.0, dt, temporal, [6500.0, 0.0]).adaptation
+        let at = |exposure: ExposureSettings, dt: f32| {
+            let settings = PostFx {
+                exposure,
+                ..PostFx::NEUTRAL
+            };
+            PostFxGpu::new(&settings, 48, 3, 0.0, dt, temporal).adaptation
         };
         // Limits given the other way round still bound the exposure.
-        assert_eq!(at(&settings, 0.5), [-3.0, 4.0, 1.5, 5.0]);
+        assert_eq!(at(exposure, 0.5), [-3.0, 4.0, 1.5, 5.0]);
         assert_eq!(
-            at(&settings, 0.0)[2..],
+            at(exposure, 0.0)[2..],
             [0.0; 2],
             "the first frame steps nowhere"
         );
         // Off, the lane stays the same from frame to frame, so the block is not written again.
-        let off = PostFxSettings {
+        let off = ExposureSettings {
             auto_exposure: 0.0,
-            ..settings
+            ..exposure
         };
-        assert_eq!(at(&off, 0.5), at(&off, 0.25));
+        assert_eq!(at(off, 0.5), at(off, 0.25));
     }
 
     #[test]
     fn the_white_balance_reaches_the_block_as_what_it_multiplies_the_image_by() {
-        let with = |white: [f32; 2]| {
+        let with = |white_temp: f32, white_tint: f32| {
             let temporal = Temporal {
                 antialiasing: false,
                 reflections: false,
                 frame: 0,
                 seconds: 1.0 / 60.0,
             };
-            PostFxGpu::new(&PostFxSettings::NEUTRAL, 48, 3, 0.0, 0.0, temporal, white)
+            let settings = PostFx {
+                tone_mapping: ToneMappingSettings {
+                    white_temp,
+                    white_tint,
+                    ..ToneMappingSettings::NEUTRAL
+                },
+                ..PostFx::NEUTRAL
+            };
+            PostFxGpu::new(&settings, 48, 3, 0.0, 0.0, temporal)
         };
-        let neutral = with([6500.0, 0.0]);
+        let neutral = with(6500.0, 0.0);
         assert_eq!(neutral.white[..3], [1.0; 3], "the neutral white is exact");
         assert_eq!(neutral.tone[3], 0.0, "and asks for no pass over the image");
         // Balanced for a hotter light the image warms: red up against blue.
-        let warm = with([12000.0, 0.0]);
+        let warm = with(12000.0, 0.0);
         assert!(warm.white[0] > warm.white[2], "{:?}", warm.white);
         assert_eq!(warm.tone[3], 1.0);
         // Balanced for a greener one it leans magenta: red and blue up against green.
-        let magenta = with([6500.0, 1.0]);
+        let magenta = with(6500.0, 1.0);
         assert_eq!(magenta.white[..3], [2.0, 1.0, 2.0]);
     }
 
     #[test]
     fn the_master_grade_is_folded_into_each_tonal_range() {
-        let settings = PostFxSettings {
-            saturation: 0.5,
-            contrast: 1.5,
-            gamma: 2.0,
-            gain: 4.0,
-            offset: 0.1,
-            saturation_shadows: 0.5,
-            contrast_midtones: 2.0,
-            gamma_highlights: 0.5,
-            gain_shadows: 0.5,
-            offset_midtones: 0.2,
-            ..PostFxSettings::NEUTRAL
+        let settings = PostFx {
+            grading: ColorGradingSettings {
+                saturation: 0.5,
+                contrast: 1.5,
+                gamma: 2.0,
+                gain: 4.0,
+                offset: 0.1,
+                saturation_shadows: 0.5,
+                contrast_midtones: 2.0,
+                gamma_highlights: 0.5,
+                gain_shadows: 0.5,
+                offset_midtones: 0.2,
+                ..ColorGradingSettings::NEUTRAL
+            },
+            ..PostFx::NEUTRAL
         };
         let b = block(&settings, 0);
         assert_eq!(b.shadows, [0.25, 1.5, 2.0, 2.0]);
@@ -3077,11 +3119,15 @@ mod post_fx_block_tests {
 
     #[test]
     fn the_reflection_sample_index_still_changes_every_frame_after_days_of_frames() {
-        let sampling = PostFxSettings {
-            reflections: 1.0,
-            reflection_temporal: 0.9,
-            ..PostFxSettings::NEUTRAL
+        let with = |reflection_temporal: f32| PostFx {
+            reflections: ReflectionSettings {
+                reflections: 1.0,
+                reflection_temporal,
+                ..ReflectionSettings::NEUTRAL
+            },
+            ..PostFx::NEUTRAL
         };
+        let sampling = with(0.9);
         // Past 2^24 a float no longer holds every whole number.
         let late = 1 << 25;
         assert_ne!(
@@ -3089,10 +3135,7 @@ mod post_fx_block_tests {
             block(&sampling, late + 1).lens[3]
         );
         // With nothing averaging the frames there is no sample to index.
-        let still = PostFxSettings {
-            reflection_temporal: 0.0,
-            ..sampling
-        };
+        let still = with(0.0);
         assert_eq!(block(&still, late).lens[3], 0.0);
         assert_ne!(block(&sampling, 0).lens[3], 0.0);
     }
@@ -3754,8 +3797,8 @@ pub(crate) struct FrameStats {
     pub views: u32,
     /// Volumes that blended into the main view's post-process block.
     pub post_fx_volumes: u32,
-    /// The post-process block the main view rendered with.
-    pub post_fx: PostFxSettings,
+    /// The post-process settings the main view rendered with.
+    pub post_fx: PostFx,
     /// Bloom passes the frame recorded: 0 when no view collects bloom.
     pub bloom_passes: u32,
     /// Motion-vector passes the frame recorded: 0 when no view asked for one.
@@ -4649,7 +4692,7 @@ impl Gpu {
         let blob = registry.register_blob(PIXELS_BLOB);
         let mut applied = vec![];
         for plan in views.iter_mut() {
-            let s = plan.fx_settings;
+            let s = plan.fx_settings.grading;
             let Some(e) = s
                 .grading_lut
                 .filter(|_| s.grading_lut_weight > 0.0 && plan.lit())
@@ -5693,7 +5736,7 @@ impl Gpu {
                 },
                 fx_settings,
                 debug_view: settings.debug_view,
-                sharpens: settings.sharpen > 0.0,
+                sharpens: fx_settings.antialiasing.sharpen > 0.0,
                 motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
                 shadows: view.shadows,
                 redraw_shadows: view.redraw_shadows,
@@ -5739,7 +5782,7 @@ impl Gpu {
             },
             fx_settings,
             debug_view: settings.debug_view,
-            sharpens: settings.sharpen > 0.0,
+            sharpens: fx_settings.antialiasing.sharpen > 0.0,
             motion_vectors: wants_velocity(&fx_settings, settings.debug_view) as u32,
             shadows: self.main.shadows,
             redraw_shadows: self.main.redraw_shadows,
@@ -5824,15 +5867,15 @@ impl Gpu {
             };
             state.rendered(plan.hzb, settings.occlusion, camera, clip);
             // A frame that resolved a temporal image leaves one for the next to reproject.
-            if plan.fx_settings.antialiasing == 2
+            if plan.fx_settings.antialiasing.antialiasing == 2
                 && plan.lit()
                 && let Some(taa) = state.taa.as_mut()
             {
                 taa.front = taa.write();
                 taa.valid = true;
             }
-            if plan.fx_settings.reflections > 0.0
-                && plan.fx_settings.reflection_temporal > 0.0
+            if plan.fx_settings.reflections.reflections > 0.0
+                && plan.fx_settings.reflections.reflection_temporal > 0.0
                 && let Some(reflections) = state.reflections.as_mut()
             {
                 reflections.front = reflections.write();
@@ -5922,7 +5965,7 @@ impl Gpu {
             post_fx: self
                 .last_views
                 .last()
-                .map_or(PostFxSettings::NEUTRAL, |v| v.fx_settings),
+                .map_or(PostFx::NEUTRAL, |v| v.fx_settings),
             bloom_passes: self
                 .last_views
                 .iter()
@@ -7200,7 +7243,7 @@ impl Gpu {
         // Ambient occlusion: the open share of each opaque pixel's hemisphere, then the same
         // filtered over its own surface, which the lighting reads. With occlusion off the lighting
         // binds a 1 x 1 placeholder and reads nothing from it.
-        let occlusion = if plan.fx_settings.ambient_occlusion > 0.0 {
+        let occlusion = if plan.fx_settings.ambient_occlusion.ambient_occlusion > 0.0 {
             let target = |g: &mut RenderGraph, name| {
                 g.create_texture(
                     name,
@@ -7330,8 +7373,8 @@ impl Gpu {
         // before anything see-through is drawn, so glass and strands cover a reflection as they
         // cover the surface that carries it, and the scene a distorting surface bends holds it.
         let mut reflection_buffer = None;
-        let wants_reflections =
-            plan.fx_settings.reflections > 0.0 || plan.debug_view == DebugView::Reflections as u32;
+        let wants_reflections = plan.fx_settings.reflections.reflections > 0.0
+            || plan.debug_view == DebugView::Reflections as u32;
         let hdr = if wants_reflections {
             let found = g.create_texture(
                 "ssr",
@@ -7388,7 +7431,7 @@ impl Gpu {
             // frame's reflections with the last frame's, taken where this pixel's surface was.
             let mut reflected = found;
             if let Some(history) = state.reflections.as_ref()
-                && plan.fx_settings.reflection_temporal > 0.0
+                && plan.fx_settings.reflections.reflection_temporal > 0.0
                 && let Some(map) = velocity
             {
                 let desc = TextureDesc::d2(
@@ -7732,7 +7775,7 @@ impl Gpu {
         // resolve) is summed to its mean log luminance, and the view's adapted exposure steps
         // towards what that asks for, before the bloom and the tonemap read it.
         let exposure = state.exposure.import(g, "exposure");
-        if plan.fx_settings.auto_exposure > 0.0 && plan.lit() {
+        if plan.fx_settings.exposure.auto_exposure > 0.0 && plan.lit() {
             let tiles = (f.width.div_ceil(64), f.height.div_ceil(64));
             let binder_measure = binder.clone();
             g.add_pass("exposure_measure", PassKind::Compute)
@@ -7769,7 +7812,7 @@ impl Gpu {
 
         // Depth of field blurs the image before bloom, so a defocused highlight glows through the
         // blur; the passes after it read `scene_hdr`.
-        if plan.fx_settings.dof_blur > 0.0 && plan.lit() {
+        if plan.fx_settings.depth_of_field.dof_blur > 0.0 && plan.lit() {
             let blurred = g.create_texture(
                 "hdr_dof",
                 TextureDesc::d2(
@@ -7805,7 +7848,7 @@ impl Gpu {
         }
 
         // Motion blur smears along the velocity, after DoF so a defocused background smears too.
-        if plan.fx_settings.motion_blur > 0.0
+        if plan.fx_settings.motion_blur.motion_blur > 0.0
             && plan.lit()
             && let Some(map) = velocity
         {
@@ -7849,7 +7892,7 @@ impl Gpu {
         // target, so a frame drawn smaller leaves this pass scaled up, and every pass after it
         // works at `resolved_size`.
         let mut resolved_size = (f.width, f.height);
-        if plan.fx_settings.antialiasing == 2
+        if plan.fx_settings.antialiasing.antialiasing == 2
             && plan.lit()
             && let Some(taa) = state.taa.as_ref()
             && let Some(map) = velocity
@@ -8009,7 +8052,7 @@ impl Gpu {
             resolved_size != (out_desc.width, out_desc.height) || (plan.sharpens && plan.lit());
         // 1 is FXAA, after the tonemap; 2 is the temporal resolve before it, which needs no pass
         // here; every other value is off.
-        let smoothing = match (plan.fx_settings.antialiasing, plan.lit()) {
+        let smoothing = match (plan.fx_settings.antialiasing.antialiasing, plan.lit()) {
             (1, true) => Some((p.fxaa, "fxaa")),
             _ => None,
         };

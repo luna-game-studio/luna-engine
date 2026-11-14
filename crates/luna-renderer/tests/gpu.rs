@@ -2899,9 +2899,10 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
                         half_extents: [1.0; 3],
                         ..PostFxVolume::default()
                     },
-                    PostFxSettings {
+                    ColorGradingSettings {
                         saturation: 0.0,
-                        ..PostFxSettings::overriding(&[PostFxSettings::SATURATION])
+                        override_saturation: true,
+                        ..ColorGradingSettings::NEUTRAL
                     },
                 ));
             }
@@ -2939,10 +2940,12 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
     }
 }
 
-/// The renderer's default post-process block on its singleton.
-fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFxSettings)) {
+/// The renderer's default post-process settings on its singleton.
+fn set_fx(app: &mut App, f: impl FnOnce(&mut PostFx)) {
     let singleton = app.registry.singleton(RENDERER);
-    f(app.registry.get_mut::<PostFxSettings>(singleton).unwrap());
+    let mut fx = post_fx_defaults(&app.registry);
+    f(&mut fx);
+    fx.insert(&mut app.registry, singleton);
 }
 
 /// The scene's sky, put on an entity of its own the first time.
@@ -2964,7 +2967,7 @@ fn black_sky(app: &mut App) {
 }
 
 /// A sphere lit from the front, three meters off, with `f` applied to its post-process block.
-fn post_fx_scene(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option<App> {
+fn post_fx_scene(backend: Backend, f: impl FnOnce(&mut PostFx)) -> Option<App> {
     let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
     set_fx(&mut app, f);
     // The image read back is the last frame drawn: draw one with these settings.
@@ -2990,10 +2993,10 @@ fn bloom_bleeds_light_out_of_the_lit_sphere() {
         let Some(mut on) = post_fx_scene(backend, |fx| {
             // Threshold 0 blooms everything, so the test measures the chain and not the lit
             // level of this particular scene.
-            fx.bloom_intensity = 2.0;
-            fx.bloom_threshold = 0.0;
-            fx.bloom_base_mix = 1.0;
-            fx.bloom_high_mix = 1.0;
+            fx.bloom.bloom_intensity = 2.0;
+            fx.bloom.bloom_threshold = 0.0;
+            fx.bloom.bloom_base_mix = 1.0;
+            fx.bloom.bloom_high_mix = 1.0;
         }) else {
             continue;
         };
@@ -3064,11 +3067,11 @@ fn bloom_spreads_evenly_around_a_small_light_away_from_the_corner() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = intensity;
-                fx.bloom_threshold = 4.0;
-                fx.bloom_threshold_knee = 0.0;
-                fx.bloom_base_mix = 1.0;
-                fx.bloom_high_mix = 1.0;
+                fx.bloom.bloom_intensity = intensity;
+                fx.bloom.bloom_threshold = 4.0;
+                fx.bloom.bloom_threshold_knee = 0.0;
+                fx.bloom.bloom_base_mix = 1.0;
+                fx.bloom.bloom_high_mix = 1.0;
             });
             black_sky(&mut app);
             app.update();
@@ -3144,8 +3147,8 @@ fn bloom_reaches_a_view_too_small_for_a_second_mip() {
                 [0.0, 0.0, -1.0],
             )?;
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = intensity;
-                fx.bloom_threshold = 0.0;
+                fx.bloom.bloom_intensity = intensity;
+                fx.bloom.bloom_threshold = 0.0;
             });
             app.update();
             Some(app)
@@ -3174,9 +3177,9 @@ fn bloom_below_its_threshold_changes_no_pixel() {
             continue;
         };
         let Some(mut high) = post_fx_scene(backend, |fx| {
-            fx.bloom_intensity = 2.0;
-            fx.bloom_threshold = 1000.0;
-            fx.bloom_threshold_knee = 0.0;
+            fx.bloom.bloom_intensity = 2.0;
+            fx.bloom.bloom_threshold = 1000.0;
+            fx.bloom.bloom_threshold_knee = 0.0;
         }) else {
             continue;
         };
@@ -3202,10 +3205,10 @@ fn exposure_scales_the_whole_image() {
         let Some(mut neutral) = post_fx_scene(backend, |_| {}) else {
             continue;
         };
-        let Some(mut brighter) = post_fx_scene(backend, |fx| fx.exposure = 1.0) else {
+        let Some(mut brighter) = post_fx_scene(backend, |fx| fx.exposure.exposure = 1.0) else {
             continue;
         };
-        let Some(mut darker) = post_fx_scene(backend, |fx| fx.exposure = -1.0) else {
+        let Some(mut darker) = post_fx_scene(backend, |fx| fx.exposure.exposure = -1.0) else {
             continue;
         };
         let (n, b, d) = (
@@ -3235,7 +3238,7 @@ fn exposure_scales_the_whole_image() {
 fn zero_saturation_makes_the_scene_gray() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let Some(mut gray) = post_fx_scene(backend, |fx| fx.saturation = 0.0) else {
+        let Some(mut gray) = post_fx_scene(backend, |fx| fx.grading.saturation = 0.0) else {
             continue;
         };
         let image = frame(&mut gray);
@@ -3259,8 +3262,8 @@ fn a_vignette_darkens_the_corners_and_leaves_the_middle_alone() {
             continue;
         };
         let Some(mut on) = post_fx_scene(backend, |fx| {
-            fx.vignette = 1.0;
-            fx.vignette_shape = 0.125;
+            fx.artifacts.vignette = 1.0;
+            fx.artifacts.vignette_shape = 0.125;
         }) else {
             continue;
         };
@@ -3291,7 +3294,7 @@ fn grading_gain_scales_the_scene_before_tone_mapping() {
         let Some(mut off) = post_fx_scene(backend, |_| {}) else {
             continue;
         };
-        let Some(mut half) = post_fx_scene(backend, |fx| fx.gain = 0.5) else {
+        let Some(mut half) = post_fx_scene(backend, |fx| fx.grading.gain = 0.5) else {
             continue;
         };
         let (off, half) = (frame(&mut off), frame(&mut half));
@@ -3352,8 +3355,8 @@ fn an_identity_grading_table_keeps_the_image_and_a_swapping_one_swaps_red_and_bl
             let (w, h, identity) = grading_table(n, |c| c);
             let table = spawn_texture(&mut app.registry, w, h, identity);
             set_fx(&mut app, |fx| {
-                fx.grading_lut = Some(table);
-                fx.grading_lut_weight = 1.0;
+                fx.grading.grading_lut = Some(table);
+                fx.grading.grading_lut_weight = 1.0;
             });
             app.update();
             let kept = furthest(&frame(&mut app), &plain, |p| p);
@@ -3374,7 +3377,7 @@ fn an_identity_grading_table_keeps_the_image_and_a_swapping_one_swaps_red_and_bl
                 "{backend:?}: the table is counted in the VRAM cache"
             );
             // At weight 0 the table is not applied at all.
-            set_fx(&mut app, |fx| fx.grading_lut_weight = 0.0);
+            set_fx(&mut app, |fx| fx.grading.grading_lut_weight = 0.0);
             app.update();
             assert_eq!(differing(&frame(&mut app), &plain), 0, "{backend:?}");
             app.registry.despawn(table);
@@ -3382,8 +3385,8 @@ fn an_identity_grading_table_keeps_the_image_and_a_swapping_one_swaps_red_and_bl
         // An image that is no strip of slices is no table.
         let square = spawn_texture(&mut app.registry, 4, 4, vec![255; 64]);
         set_fx(&mut app, |fx| {
-            fx.grading_lut = Some(square);
-            fx.grading_lut_weight = 1.0;
+            fx.grading.grading_lut = Some(square);
+            fx.grading.grading_lut_weight = 1.0;
         });
         app.update();
         assert_eq!(differing(&frame(&mut app), &plain), 0, "{backend:?}");
@@ -3408,13 +3411,12 @@ fn a_volume_fades_a_grading_table_in_by_its_weight() {
                 blend_weight: 0.5,
                 ..PostFxVolume::default()
             },
-            PostFxSettings {
+            ColorGradingSettings {
                 grading_lut: Some(table),
+                override_grading_lut: true,
                 grading_lut_weight: 1.0,
-                ..PostFxSettings::overriding(&[
-                    PostFxSettings::GRADING_LUT,
-                    PostFxSettings::GRADING_LUT_WEIGHT,
-                ])
+                override_grading_lut_weight: true,
+                ..ColorGradingSettings::NEUTRAL
             },
         ));
         app.update();
@@ -3443,13 +3445,12 @@ fn a_bounded_volume_changes_the_view_that_stands_in_it() {
                 half_extents: [1.0; 3],
                 ..PostFxVolume::default()
             },
-            PostFxSettings {
+            BloomSettings {
                 bloom_intensity: 2.0,
+                override_bloom_intensity: true,
                 bloom_threshold: 0.0,
-                ..PostFxSettings::overriding(&[
-                    PostFxSettings::BLOOM_INTENSITY,
-                    PostFxSettings::BLOOM_THRESHOLD,
-                ])
+                override_bloom_threshold: true,
+                ..BloomSettings::NEUTRAL
             },
         ));
         app.update();
@@ -3487,8 +3488,8 @@ fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
             continue;
         };
         set_fx(&mut graded, |fx| {
-            fx.gain_shadows = 0.2;
-            fx.shadows_max = 0.2;
+            fx.grading.gain_shadows = 0.2;
+            fx.grading.shadows_max = 0.2;
         });
         graded.update();
         let (a, b) = (frame(&mut neutral), frame(&mut graded));
@@ -3511,11 +3512,7 @@ fn the_shadows_range_grades_only_the_dark_part_of_the_image() {
 
 /// A scene whose whole HDR image is `colour`, drawn at exposure 0 with `f` applied to its
 /// post-process block.
-fn flat_frame(
-    backend: Backend,
-    colour: [f32; 3],
-    f: impl FnOnce(&mut PostFxSettings),
-) -> Option<Image> {
+fn flat_frame(backend: Backend, colour: [f32; 3], f: impl FnOnce(&mut PostFx)) -> Option<Image> {
     let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
     let [r, g, b] = colour;
     let flat = format!(
@@ -3534,7 +3531,7 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.exposure = 0.0;
+        fx.exposure.exposure = 0.0;
         f(fx);
     });
     app.update();
@@ -3559,10 +3556,10 @@ fn a_master_gain_scales_the_graded_image_without_moving_the_shadow_range() {
         // the range that was grading it.
         let graded = |gain: f32| {
             flat_frame(backend, [0.3, 0.05, 0.05], |fx| {
-                fx.tonemap = 2;
-                fx.saturation_shadows = 0.0;
-                fx.shadows_max = 0.4;
-                fx.gain = gain;
+                fx.tone_mapping.tonemap = 2;
+                fx.grading.saturation_shadows = 0.0;
+                fx.grading.shadows_max = 0.4;
+                fx.grading.gain = gain;
             })
         };
         let (Some(one), Some(four)) = (graded(1.0), graded(4.0)) else {
@@ -3587,9 +3584,9 @@ fn the_midtones_and_highlights_ranges_each_grade_their_own_part_of_the_image() {
         // Three flat grey frames, one in each range (the shadows end at 0.09 and the highlights
         // start at 0.5 and are whole from 1), shown without a tone curve so a pixel is the graded
         // value. An offset in one range moves that range's frame by that much and no other.
-        let shown = |level: f32, f: fn(&mut PostFxSettings)| {
+        let shown = |level: f32, f: fn(&mut PostFx)| {
             let image = flat_frame(backend, [level; 3], |fx| {
-                fx.tonemap = 2;
+                fx.tone_mapping.tonemap = 2;
                 f(fx);
             })?;
             Some(linear(center(&image)[0]))
@@ -3598,8 +3595,8 @@ fn the_midtones_and_highlights_ranges_each_grade_their_own_part_of_the_image() {
         for level in [0.0, 0.3, 1.0] {
             let (Some(plain), Some(midtones), Some(highlights)) = (
                 shown(level, |_| {}),
-                shown(level, |fx| fx.offset_midtones = 0.2),
-                shown(level, |fx| fx.offset_highlights = -0.5),
+                shown(level, |fx| fx.grading.offset_midtones = 0.2),
+                shown(level, |fx| fx.grading.offset_highlights = -0.5),
             ) else {
                 break;
             };
@@ -3642,7 +3639,8 @@ fn the_neutral_tone_mapping_mode_draws_its_own_curve() {
         // 255, so 208 is this mode's alone.
         let mut bytes = vec![];
         for level in [0.18, 1.0, 5.3] {
-            let Some(image) = flat_frame(backend, [level; 3], |fx| fx.tonemap = 1) else {
+            let Some(image) = flat_frame(backend, [level; 3], |fx| fx.tone_mapping.tonemap = 1)
+            else {
                 break;
             };
             bytes.push(center(&image)[0]);
@@ -3668,9 +3666,9 @@ fn film_grain_adds_noise_without_moving_the_brightness() {
             continue;
         };
         let Some(mut on) = post_fx_scene(backend, |fx| {
-            fx.grain = 0.15;
-            fx.grain_size = 1.0 / SIZE as f32;
-            fx.grain_speed = 1.0;
+            fx.artifacts.grain = 0.15;
+            fx.artifacts.grain_size = 1.0 / SIZE as f32;
+            fx.artifacts.grain_speed = 1.0;
         }) else {
             continue;
         };
@@ -3706,8 +3704,8 @@ fn film_grain_comes_in_particles_as_big_as_its_size() {
         // particle several pixels across makes most of them so, a one-pixel particle few.
         let alike = |size: f32| -> Option<u32> {
             let mut app = post_fx_scene(backend, |fx| {
-                fx.grain = 0.3;
-                fx.grain_size = size / SIZE as f32;
+                fx.artifacts.grain = 0.3;
+                fx.artifacts.grain_size = size / SIZE as f32;
             })?;
             let image = frame(&mut app);
             let pairs = (0..12).flat_map(|y| (0..SIZE - 1).map(move |x| (x, y)));
@@ -3736,7 +3734,9 @@ fn a_weak_chromatic_aberration_still_fringes_the_edges() {
         // Weak enough that no channel moves a whole pixel anywhere in the frame.
         let (Some(mut off), Some(mut on)) = (
             post_fx_scene(backend, |_| {}),
-            post_fx_scene(backend, |fx| fx.chromatic_aberration = 0.8 / SIZE as f32),
+            post_fx_scene(backend, |fx| {
+                fx.artifacts.chromatic_aberration = 0.8 / SIZE as f32
+            }),
         ) else {
             continue;
         };
@@ -3796,7 +3796,7 @@ fn chromatic_aberration_shifts_the_colour_channels_apart() {
             3.0,
             [0.0, 0.0, -1.0],
         );
-        set_fx(&mut on, |fx| fx.chromatic_aberration = 0.25);
+        set_fx(&mut on, |fx| fx.artifacts.chromatic_aberration = 0.25);
         on.update();
         let (without, with) = (frame(&mut off), frame(&mut on));
         let changed = differing(&without, &with);
@@ -3816,12 +3816,10 @@ fn chromatic_aberration_keeps_the_lens_flare_and_the_sharpening_in_red_and_blue(
         let shot = |aberration: f32, flare: f32, sharpen: f32| {
             let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
-                fx.chromatic_aberration = aberration / SIZE as f32;
-            });
-            set(&mut app, |s| {
-                s.lens_flare = flare;
-                s.sharpen = sharpen;
+                fx.bloom.bloom_intensity = 0.0;
+                fx.artifacts.chromatic_aberration = aberration / SIZE as f32;
+                fx.artifacts.lens_flare = flare;
+                fx.antialiasing.sharpen = sharpen;
             });
             app.update();
             app.update();
@@ -3889,23 +3887,23 @@ fn the_screen_effects_look_the_same_drawn_at_half_the_render_scale() {
         f64::from(total) / f64::from(SIZE * SIZE)
     };
     // Each effect at `k` times its length on the screen.
-    type Effect = fn(&mut PostFxSettings, f32);
+    type Effect = fn(&mut PostFx, f32);
     let effects: [(&str, Effect); 4] = [
         ("depth of field", |fx, k| {
-            fx.dof_focus = 60.0;
-            fx.dof_blur = 0.04 * k;
+            fx.depth_of_field.dof_focus = 60.0;
+            fx.depth_of_field.dof_blur = 0.04 * k;
         }),
         ("motion blur", |fx, k| {
-            fx.motion_blur = k / 60.0;
-            fx.motion_blur_max = 0.5;
+            fx.motion_blur.motion_blur = k / 60.0;
+            fx.motion_blur.motion_blur_max = 0.5;
         }),
         ("film grain", |fx, k| {
-            fx.grain = 0.3;
-            fx.grain_size = 0.1 * k;
-            fx.grain_speed = 0.0;
+            fx.artifacts.grain = 0.3;
+            fx.artifacts.grain_size = 0.1 * k;
+            fx.artifacts.grain_speed = 0.0;
         }),
         ("chromatic aberration", |fx, k| {
-            fx.chromatic_aberration = 0.1 * k
+            fx.artifacts.chromatic_aberration = 0.1 * k
         }),
     ];
     for backend in backends() {
@@ -3915,7 +3913,7 @@ fn the_screen_effects_look_the_same_drawn_at_half_the_render_scale() {
                 let mut app = checker_ball(backend)?;
                 set(&mut app, |s| s.render_scale = scale);
                 set_fx(&mut app, |fx| {
-                    fx.bloom_intensity = 0.0;
+                    fx.bloom.bloom_intensity = 0.0;
                     if k > 0.0 {
                         effect(fx, k);
                     }
@@ -3970,10 +3968,10 @@ fn the_screen_effects_look_the_same_drawn_at_half_the_render_scale() {
 fn a_screen_fade_takes_the_frame_to_black() {
     let _gpu = one_at_a_time();
     for backend in backends() {
-        let Some(mut half) = post_fx_scene(backend, |fx| fx.fade = 0.5) else {
+        let Some(mut half) = post_fx_scene(backend, |fx| fx.artifacts.fade = 0.5) else {
             continue;
         };
-        let Some(mut black) = post_fx_scene(backend, |fx| fx.fade = 1.0) else {
+        let Some(mut black) = post_fx_scene(backend, |fx| fx.artifacts.fade = 1.0) else {
             continue;
         };
         let (neutral, half) = {
@@ -4070,7 +4068,7 @@ fn the_sky_at_the_horizon_in_dense_fog_reads_the_fogs_radiance() {
         };
         // A debug view is tone mapped without the artist's exposure, so the lit frame it is
         // compared with is drawn at none either.
-        set_fx(&mut app, |fx| fx.exposure = 0.0);
+        set_fx(&mut app, |fx| fx.exposure.exposure = 0.0);
         app.update();
         // The left edge of the middle row looks level, past the ball, at nothing.
         let horizon = (1, SIZE / 2);
@@ -4526,7 +4524,7 @@ fn eye_adaptation_brightens_a_dark_scene_over_a_few_frames() {
         let Some(mut steady) = grey_frame_adapting(backend, 0.02, 200.0) else {
             continue;
         };
-        set_fx(&mut steady, |fx| fx.auto_exposure = 0.0);
+        set_fx(&mut steady, |fx| fx.exposure.auto_exposure = 0.0);
         steady.update();
         let fixed = frame(&mut steady);
 
@@ -4577,12 +4575,12 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.exposure = 0.0;
-        fx.auto_exposure = 1.0;
-        fx.adapt_to_bright = speed;
-        fx.adapt_to_dark = speed;
-        fx.exposure_min = -20.0;
-        fx.exposure_max = 20.0;
+        fx.exposure.exposure = 0.0;
+        fx.exposure.auto_exposure = 1.0;
+        fx.exposure.adapt_to_bright = speed;
+        fx.exposure.adapt_to_dark = speed;
+        fx.exposure.exposure_min = -20.0;
+        fx.exposure.exposure_max = 20.0;
     });
     Some(app)
 }
@@ -4652,8 +4650,8 @@ fn eye_adaptation_stops_at_its_limits() {
                 continue;
             };
             set_fx(&mut app, |fx| {
-                fx.exposure_min = min;
-                fx.exposure_max = max;
+                fx.exposure.exposure_min = min;
+                fx.exposure.exposure_max = max;
             });
             for _ in 0..40 {
                 app.update();
@@ -4737,11 +4735,11 @@ fn a_view_into_a_texture_adapts_to_its_own_frame() {
             camera(Some(target)),
         ));
         set_fx(&mut app, |fx| {
-            fx.auto_exposure = 1.0;
-            fx.adapt_to_bright = 200.0;
-            fx.adapt_to_dark = 200.0;
-            fx.exposure_min = -20.0;
-            fx.exposure_max = 20.0;
+            fx.exposure.auto_exposure = 1.0;
+            fx.exposure.adapt_to_bright = 200.0;
+            fx.exposure.adapt_to_dark = 200.0;
+            fx.exposure.exposure_min = -20.0;
+            fx.exposure.exposure_max = 20.0;
         });
         for _ in 0..40 {
             app.update();
@@ -4812,11 +4810,11 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {{
         &[Binding::Target(FrameTarget::Hdr)],
     );
     set_fx(&mut app, |fx| {
-        fx.auto_exposure = 1.0;
-        fx.adapt_to_bright = 200.0;
-        fx.adapt_to_dark = 200.0;
-        fx.bloom_intensity = 1.0;
-        fx.bloom_threshold = 0.3;
+        fx.exposure.auto_exposure = 1.0;
+        fx.exposure.adapt_to_bright = 200.0;
+        fx.exposure.adapt_to_dark = 200.0;
+        fx.bloom.bloom_intensity = 1.0;
+        fx.bloom.bloom_threshold = 0.3;
     });
     Some(app)
 }
@@ -4901,7 +4899,7 @@ fn anti_aliasing_smooths_the_edges_of_a_lit_sphere() {
                 3.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.antialiasing = antialiasing);
+            set_fx(&mut app, |fx| fx.antialiasing.antialiasing = antialiasing);
             // A bright sun under a black sky, so the ball's silhouette is a hard edge.
             each::<DirectionalLight>(&mut app, |l| l.illuminance = 8.0);
             black_sky(&mut app);
@@ -4994,11 +4992,11 @@ fn depth_of_field_blurs_what_is_out_of_focus() {
                 [0.0, 0.0, -1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.dof_focus = focus;
-                fx.dof_region = 2.0 * range;
-                fx.dof_near = range;
-                fx.dof_far = range;
-                fx.dof_blur = blur / SIZE as f32;
+                fx.depth_of_field.dof_focus = focus;
+                fx.depth_of_field.dof_region = 2.0 * range;
+                fx.depth_of_field.dof_near = range;
+                fx.depth_of_field.dof_far = range;
+                fx.depth_of_field.dof_blur = blur / SIZE as f32;
             });
             app.update();
             Some(app)
@@ -5045,12 +5043,12 @@ fn a_near_object_is_fully_blurred_with_the_focus_far_away_whatever_the_far_trans
         let build = |focus: f32, near: f32, far: f32| -> Option<Image> {
             let mut app = checker_ball(backend)?;
             set_fx(&mut app, |fx| {
-                fx.dof_focus = focus;
-                fx.dof_region = 2.0;
-                fx.dof_near = near;
-                fx.dof_far = far;
-                fx.dof_blur = 6.0 / SIZE as f32;
-                fx.bloom_intensity = 0.0;
+                fx.depth_of_field.dof_focus = focus;
+                fx.depth_of_field.dof_region = 2.0;
+                fx.depth_of_field.dof_near = near;
+                fx.depth_of_field.dof_far = far;
+                fx.depth_of_field.dof_blur = 6.0 / SIZE as f32;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             Some(frame(&mut app))
@@ -5117,11 +5115,11 @@ fn depth_of_field_keeps_the_reflections_added_before_it() {
                 [0.0, 0.0, -1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.reflection_roughness = 0.4;
-                fx.dof_focus = 3.0;
-                fx.dof_region = 8.0;
-                fx.dof_blur = blur / SIZE as f32;
+                fx.reflections.reflections = 1.0;
+                fx.reflections.reflection_roughness = 0.4;
+                fx.depth_of_field.dof_focus = 3.0;
+                fx.depth_of_field.dof_region = 8.0;
+                fx.depth_of_field.dof_blur = blur / SIZE as f32;
             });
             if !lit {
                 black_sky(&mut app);
@@ -5749,7 +5747,7 @@ fn a_shadows_edge_holds_still_while_the_camera_creeps_forward() {
             set_shadow_strength(&mut app, strength);
             set_shadow_distance(&mut app, 40.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -5991,7 +5989,7 @@ fn thin_slab_of(
     light(&mut app);
     set_shadow_strength(&mut app, strength);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     app.update();
     app.update();
@@ -6095,7 +6093,7 @@ fn floor_under(
     cast(&mut app);
     set_shadow_strength(&mut app, strength);
     each::<PointLight>(&mut app, |l| l.shadow_strength = strength);
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     app.update();
     app.update();
     Some(frame(&mut app))
@@ -6256,7 +6254,7 @@ fn a_strand_behind_a_wall_reads_darker_than_one_beside_it() {
                 ..DirectionalLight::default()
             },
         ));
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         app.update();
         app.update();
         let image = frame(&mut app);
@@ -6423,7 +6421,7 @@ fn checker_leaf(
     ));
     light(&mut app);
     set_shadow_strength(&mut app, strength);
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     app.update();
     app.update();
     Some((app, leaf))
@@ -6627,7 +6625,7 @@ fn a_tall_caster_far_ahead_shadows_the_ground_at_the_cameras_feet() {
             set_shadow_strength(&mut app, strength);
             set_shadow_distance(&mut app, 40.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -6723,7 +6721,7 @@ fn ground_scene(
     set_shadow_strength(&mut app, strength);
     set_shadow_distance(&mut app, 40.0);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     tweak(&mut app);
     app.update();
@@ -7045,7 +7043,7 @@ fn the_sky_lights_the_top_of_a_ball_bluer_than_its_bottom() {
                     .unwrap()
                     .illuminance = 0.0;
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             if !lit {
                 black_sky(&mut app);
             }
@@ -7096,7 +7094,7 @@ fn ball_under_the_sky(backend: Backend, f: impl FnOnce(&mut App)) -> Option<App>
         [0.0, 0.0, -1.0],
     );
     each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     f(&mut app);
     app.update();
     app.update();
@@ -7203,7 +7201,7 @@ fn a_black_sky_darkens_hair_and_glass_as_it_darkens_a_wall() {
                     material: Some(glass),
                 },
             ));
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             if black {
                 black_sky(&mut app);
             }
@@ -7386,9 +7384,9 @@ fn ambient_occlusion_darkens_where_two_surfaces_meet_and_nowhere_else() {
             ));
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.ambient_occlusion = strength;
-                fx.ao_radius = 1.2;
-                fx.bloom_intensity = 0.0;
+                fx.ambient_occlusion.ambient_occlusion = strength;
+                fx.ambient_occlusion.ao_radius = 1.2;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -7496,8 +7494,8 @@ fn ball_and_slab(
         ..Transform::IDENTITY
     };
     set_fx(&mut app, |fx| {
-        fx.ambient_occlusion = strength;
-        fx.ao_radius = radius;
+        fx.ambient_occlusion.ambient_occlusion = strength;
+        fx.ambient_occlusion.ao_radius = radius;
     });
     app.update();
     app.update();
@@ -7748,7 +7746,6 @@ fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camer
         let Some(mut still) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut still, |fx| fx.motion_vectors = 1);
         set(&mut still, |s| s.debug_view = DebugView::Velocity as u32);
         still.update();
         still.update();
@@ -7774,7 +7771,6 @@ fn motion_vectors_are_zero_when_nothing_moves_and_point_backwards_when_the_camer
         let Some(mut moved) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut moved, |fx| fx.motion_vectors = 1);
         set(&mut moved, |s| s.debug_view = DebugView::Velocity as u32);
         let mut cameras = vec![];
         moved
@@ -7811,7 +7807,6 @@ fn the_sky_moves_with_a_camera_that_turns_and_stays_where_it_is_under_one_that_s
         // the middle row, which a turn about the vertical moves sideways only.
         let sky_after = |pose: Transform| -> Option<[u8; 4]> {
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
-            set_fx(&mut app, |fx| fx.motion_vectors = 1);
             set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
             let camera = camera_of(&mut app);
             app.update();
@@ -7850,7 +7845,6 @@ fn the_motion_view_shows_a_surface_that_went_down_darker_in_green() {
         let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| fx.motion_vectors = 1);
         set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
         let camera = camera_of(&mut app);
         app.update();
@@ -7876,7 +7870,6 @@ fn motion_vectors_follow_the_camera_with_occlusion_culling_off() {
         let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| fx.motion_vectors = 1);
         set(&mut app, |s| {
             s.debug_view = DebugView::Velocity as u32;
             s.occlusion = false;
@@ -7929,7 +7922,6 @@ fn a_still_dynamic_mesh_has_no_velocity_while_an_instance_beside_it_moves() {
                 target: None,
             },
         ));
-        set_fx(&mut app, |fx| fx.motion_vectors = 1);
         set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
         app.update();
         app.update();
@@ -7988,7 +7980,6 @@ fn a_dynamic_mesh_that_moves_writes_its_own_motion_and_one_that_stops_writes_non
                 target: None,
             },
         ));
-        set_fx(&mut app, |fx| fx.motion_vectors = 1);
         set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
         let (cx, cy) = (SIZE / 2, SIZE / 2);
         app.update();
@@ -8032,7 +8023,6 @@ fn strand_motion_scene(backend: Backend) -> Option<(App, luna_ecs::Entity)> {
             target: None,
         },
     ));
-    set_fx(&mut app, |fx| fx.motion_vectors = 1);
     set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
     Some((app, camera))
 }
@@ -8180,7 +8170,6 @@ fn a_ball_that_moves_has_velocity_and_one_that_stops_does_not() {
         let Some(mut app) = scene(backend, 3.0, [0.0, 0.0, -1.0]) else {
             continue;
         };
-        set_fx(&mut app, |fx| fx.motion_vectors = 1);
         set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
         let mut instances = vec![];
         app.registry
@@ -8226,9 +8215,9 @@ fn motion_blur_smears_a_moving_ball_along_its_travel_and_leaves_a_still_frame_al
         let build = |blur: f32| -> Option<App> {
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
             set_fx(&mut app, |fx| {
-                fx.motion_blur = blur;
-                fx.motion_blur_max = 40.0 / SIZE as f32;
-                fx.bloom_intensity = 0.0;
+                fx.motion_blur.motion_blur = blur;
+                fx.motion_blur.motion_blur_max = 40.0 / SIZE as f32;
+                fx.bloom.bloom_intensity = 0.0;
             });
             // Under a black sky, so the ball's silhouette is a hard edge.
             black_sky(&mut app);
@@ -8327,9 +8316,9 @@ fn the_longest_smear_is_a_share_of_the_frames_height_whatever_its_size() {
                     [0.0, 0.0, -1.0],
                 )?;
                 set_fx(&mut app, |fx| {
-                    fx.motion_blur = blur;
-                    fx.motion_blur_max = 0.125;
-                    fx.bloom_intensity = 0.0;
+                    fx.motion_blur.motion_blur = blur;
+                    fx.motion_blur.motion_blur_max = 0.125;
+                    fx.bloom.bloom_intensity = 0.0;
                 });
                 app.update();
                 let mut instances = vec![];
@@ -8373,9 +8362,9 @@ fn motion_blur_is_as_long_at_thirty_frames_a_second_as_at_a_hundred_and_twenty()
         let shot = |fps: f64, shutter: f32| -> Option<Image> {
             let mut app = checker_ball(backend)?;
             set_fx(&mut app, |fx| {
-                fx.motion_blur = shutter;
-                fx.motion_blur_max = 0.5;
-                fx.bloom_intensity = 0.0;
+                fx.motion_blur.motion_blur = shutter;
+                fx.motion_blur.motion_blur_max = 0.5;
+                fx.bloom.bloom_intensity = 0.0;
             });
             let core = app.registry.singleton(luna_ecs::CORE);
             let mut instances = vec![];
@@ -8437,8 +8426,8 @@ fn temporal_anti_aliasing_leaves_no_trail_behind_a_moving_ball_and_keeps_a_still
         let build = |mode: u32| -> Option<App> {
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
             set_fx(&mut app, |fx| {
-                fx.antialiasing = mode;
-                fx.bloom_intensity = 0.0;
+                fx.antialiasing.antialiasing = mode;
+                fx.bloom.bloom_intensity = 0.0;
             });
             settle(&mut app);
             Some(app)
@@ -8517,8 +8506,8 @@ fn dark_ball(backend: Backend, antialiasing: u32) -> Option<App> {
     );
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.antialiasing = antialiasing;
-        fx.bloom_intensity = 0.0;
+        fx.antialiasing.antialiasing = antialiasing;
+        fx.bloom.bloom_intensity = 0.0;
     });
     Some(app)
 }
@@ -8628,7 +8617,7 @@ fn temporal_anti_aliasing_keeps_smoothing_an_edge_that_crosses_ten_pixels_a_fram
 }
 
 /// `scene` with the ball wearing wide diagonal stripes, for effects that are judged on detail.
-fn striped_ball(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option<App> {
+fn striped_ball(backend: Backend, f: impl FnOnce(&mut PostFx)) -> Option<App> {
     let mut app = new_app(backend, SIZE)?;
     let mut rgba = Vec::with_capacity(64 * 64 * 4);
     for y in 0..64u32 {
@@ -8652,7 +8641,7 @@ fn striped_ball(backend: Backend, f: impl FnOnce(&mut PostFxSettings)) -> Option
         [0.0, 0.0, -1.0],
     );
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
         f(fx);
     });
     app.update();
@@ -8678,7 +8667,7 @@ fn temporal_anti_aliasing_follows_a_camera_moving_up_or_diagonally_as_well_as_si
         let error = |step: [f32; 2]| -> Option<f64> {
             let mut frames = vec![];
             for mode in [0, 2] {
-                let mut app = striped_ball(backend, |fx| fx.antialiasing = mode)?;
+                let mut app = striped_ball(backend, |fx| fx.antialiasing.antialiasing = mode)?;
                 let camera = camera_of(&mut app);
                 for i in 1..=10 {
                     let at = [step[0] * i as f32, step[1] * i as f32, 3.0];
@@ -8758,8 +8747,8 @@ fn grating(backend: Backend, antialiasing: u32, render_scale: f32) -> Option<App
         },
     ));
     set_fx(&mut app, |fx| {
-        fx.antialiasing = antialiasing;
-        fx.bloom_intensity = 0.0;
+        fx.antialiasing.antialiasing = antialiasing;
+        fx.bloom.bloom_intensity = 0.0;
     });
     set(&mut app, |s| s.render_scale = render_scale);
     app.update();
@@ -9127,8 +9116,8 @@ fn striped_sheet(backend: Backend, size: u32, antialiasing: u32, render_scale: f
     );
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.antialiasing = antialiasing;
-        fx.bloom_intensity = 0.0;
+        fx.antialiasing.antialiasing = antialiasing;
+        fx.bloom.bloom_intensity = 0.0;
     });
     set(&mut app, |s| s.render_scale = render_scale);
     app.update();
@@ -9209,8 +9198,8 @@ fn a_temporal_scale_up_with_no_history_shows_its_one_frame_scaled_up() {
         let run = |antialiasing: u32| -> Option<[Image; 2]> {
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
             set_fx(&mut app, |fx| {
-                fx.antialiasing = antialiasing;
-                fx.bloom_intensity = 0.0;
+                fx.antialiasing.antialiasing = antialiasing;
+                fx.bloom.bloom_intensity = 0.0;
             });
             // Under a black sky, so the ball's silhouette is a hard edge.
             black_sky(&mut app);
@@ -9271,8 +9260,8 @@ fn fs_main(@builtin(position) p: vec4f) -> @location(0) vec4f {
             continue;
         };
         set_fx(&mut app, |fx| {
-            fx.antialiasing = 2;
-            fx.bloom_intensity = 0.0;
+            fx.antialiasing.antialiasing = 2;
+            fx.bloom.bloom_intensity = 0.0;
         });
         // A view into a texture this small holds cascade maps of 256 texels where the main view
         // holds the setting's: at that size both views draw the sun's shadow into the same maps.
@@ -9351,8 +9340,8 @@ fn the_debug_overlay_draws_at_the_targets_size_over_a_frame_the_temporal_resolve
         let shot = |scale: f32| {
             let mut app = scene(backend, 3.0, [0.0, 0.0, -1.0])?;
             set_fx(&mut app, |fx| {
-                fx.antialiasing = 2;
-                fx.bloom_intensity = 0.0;
+                fx.antialiasing.antialiasing = 2;
+                fx.bloom.bloom_intensity = 0.0;
             });
             set(&mut app, |s| s.render_scale = scale);
             // A green quad behind the ball and a level red line in front of it, both tested
@@ -9443,8 +9432,8 @@ fn motion_blur_smears_the_stripes_it_travels_across_and_keeps_the_ones_it_travel
             let mut frames = vec![];
             for blur in [0.0, 1.0 / 60.0] {
                 let mut app = striped_ball(backend, |fx| {
-                    fx.motion_blur = blur;
-                    fx.motion_blur_max = 40.0 / SIZE as f32;
+                    fx.motion_blur.motion_blur = blur;
+                    fx.motion_blur.motion_blur_max = 40.0 / SIZE as f32;
                 })?;
                 let mut instances = vec![];
                 app.registry
@@ -9513,10 +9502,10 @@ fn a_shiny_ball_picks_up_the_colour_of_the_ball_beside_it() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
-                fx.reflection_roughness = 0.4;
-                fx.reflection_distance = 12.0;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = reflections;
+                fx.reflections.reflection_roughness = 0.4;
+                fx.reflections.reflection_distance = 12.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -9593,7 +9582,7 @@ fn ball_on_a_floor(
     backend: Backend,
     size: u32,
     roughness: f32,
-    f: impl FnOnce(&mut PostFxSettings),
+    f: impl FnOnce(&mut PostFx),
 ) -> Option<App> {
     let ball = Material {
         base_color: [0.0, 0.0, 0.0, 1.0],
@@ -9623,9 +9612,9 @@ fn ball_on_a_floor(
     };
     app.registry.spawn((floor, MeshInstance { mesh, material }));
     set_fx(&mut app, |fx| {
-        fx.reflections = 1.0;
-        fx.reflection_roughness = 0.9;
-        fx.bloom_intensity = 0.0;
+        fx.reflections.reflections = 1.0;
+        fx.reflections.reflection_roughness = 0.9;
+        fx.bloom.bloom_intensity = 0.0;
         f(fx);
     });
     set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
@@ -9666,7 +9655,9 @@ fn averaging_frames_steadies_a_sampled_reflection() {
         // kept each frame shows a different sample; with most of it kept the frames average into
         // the lobe.
         let change = |temporal: f32| -> Option<f64> {
-            let app = ball_on_a_floor(backend, SIZE, 0.5, |fx| fx.reflection_temporal = temporal)?;
+            let app = ball_on_a_floor(backend, SIZE, 0.5, |fx| {
+                fx.reflections.reflection_temporal = temporal
+            })?;
             Some(reflection_change(app))
         };
         // Keeping next to nothing of the last frame is one sample per frame; keeping nothing at
@@ -9720,10 +9711,10 @@ fn a_reflection_of_the_sky_alone_holds_still_however_the_lobe_is_sampled() {
                 [0.3, -0.5, -1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.reflection_roughness = 0.9;
-                fx.reflection_temporal = temporal;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = 1.0;
+                fx.reflections.reflection_roughness = 0.9;
+                fx.reflections.reflection_temporal = temporal;
+                fx.bloom.bloom_intensity = 0.0;
             });
             set_sky(&mut app, |s| s.atmosphere = 1.0);
             set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
@@ -9773,10 +9764,10 @@ fn a_lone_mirror_ball_reflects_the_sky_with_or_without_screen_space_reflections(
                 [0.0, 0.0, -1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
-                fx.reflection_roughness = 0.4;
-                fx.reflection_distance = 12.0;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = reflections;
+                fx.reflections.reflection_roughness = 0.4;
+                fx.reflections.reflection_distance = 12.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             set(&mut app, |s| {
                 s.debug_view = match view {
@@ -9856,7 +9847,7 @@ fn reflector(
     backend: Backend,
     pose: Transform,
     base_color: [f32; 4],
-    f: impl FnOnce(&mut PostFxSettings),
+    f: impl FnOnce(&mut PostFx),
 ) -> Option<App> {
     let app = new_app(backend, SIZE)?;
     let material = Material {
@@ -9867,10 +9858,10 @@ fn reflector(
     };
     let mut app = scene_in(app, sphere_mesh(), material, pose, 3.0, [0.0, 0.0, -1.0]);
     set_fx(&mut app, |fx| {
-        fx.reflections = 1.0;
-        fx.reflection_roughness = 0.4;
-        fx.reflection_distance = 12.0;
-        fx.bloom_intensity = 0.0;
+        fx.reflections.reflections = 1.0;
+        fx.reflections.reflection_roughness = 0.4;
+        fx.reflections.reflection_distance = 12.0;
+        fx.bloom.bloom_intensity = 0.0;
         f(fx);
     });
     set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
@@ -9895,7 +9886,7 @@ fn floor_and_wall(
     backend: Backend,
     size: u32,
     roughness: f32,
-    f: impl FnOnce(&mut PostFxSettings),
+    f: impl FnOnce(&mut PostFx),
 ) -> Option<App> {
     let mirror = Material {
         base_color: GREY,
@@ -9932,8 +9923,8 @@ fn floor_and_wall(
     }
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.reflections = 1.0;
-        fx.bloom_intensity = 0.0;
+        fx.reflections.reflections = 1.0;
+        fx.bloom.bloom_intensity = 0.0;
         f(fx);
     });
     app.update();
@@ -9945,7 +9936,7 @@ fn floor_and_wall(
 /// the eye on the wall's plane, written without a tone curve. A ray reflected there travels 1.80
 /// meters to the wall.
 fn floor_under_the_eye(app: &mut App) -> [f32; 3] {
-    set_fx(app, |fx| fx.tonemap = 2);
+    set_fx(app, |fx| fx.tone_mapping.tonemap = 2);
     app.update();
     let image = frame(app);
     let row = ((0.5 + 2.0 / 3.0 / (FOV / 2.0).tan() * 0.5) * SIZE as f32) as u32;
@@ -9982,7 +9973,9 @@ fn a_reflection_met_at_its_reach_reads_as_the_environment_beside_it() {
         // very end, and the reflection's confidence is spent there, so it shows nearly the same.
         // Four times the distance meets the wall a quarter of the way along, confidently.
         let at = |reach: f32| -> Option<[f32; 3]> {
-            let mut app = floor_and_wall(backend, SIZE, 0.0, |fx| fx.reflection_distance = reach)?;
+            let mut app = floor_and_wall(backend, SIZE, 0.0, |fx| {
+                fx.reflections.reflection_distance = reach
+            })?;
             Some(floor_under_the_eye(&mut app))
         };
         let travel = 0.5 * 13.0f32.sqrt();
@@ -10015,8 +10008,9 @@ fn a_reflection_fades_out_towards_the_roughness_limit_without_a_step() {
         // The limit is 0.3: a floor just under it and one just over it show nearly the same, and
         // one well under it the wall's reflection in full.
         let at = |roughness: f32| -> Option<[f32; 3]> {
-            let mut app =
-                floor_and_wall(backend, SIZE, roughness, |fx| fx.reflection_roughness = 0.3)?;
+            let mut app = floor_and_wall(backend, SIZE, roughness, |fx| {
+                fx.reflections.reflection_roughness = 0.3
+            })?;
             Some(floor_under_the_eye(&mut app))
         };
         let (Some(smooth), Some(under), Some(over)) = (at(0.1), at(0.29), at(0.31)) else {
@@ -10046,8 +10040,8 @@ fn an_unlit_surface_takes_no_screen_space_reflection() {
         // the floor shows the wall; unlit, it shows its own colour with reflections on or off.
         let at = |shading: u32, reflections: f32| -> Option<[f32; 3]> {
             let mut app = floor_and_wall(backend, SIZE, 0.0, |fx| {
-                fx.reflection_roughness = 1.0;
-                fx.reflections = reflections;
+                fx.reflections.reflection_roughness = 1.0;
+                fx.reflections.reflections = reflections;
             })?;
             let mut floor = None;
             app.registry
@@ -10135,9 +10129,9 @@ fn a_reflection_shows_nothing_of_a_ball_the_mirror_ray_passes_behind() {
         // behind the ball as the eye sees it and miss it. The depth buffer says only that they
         // went behind something, so a ray taken to have met whatever it went behind paints the
         // ball's edge along its whole way past it.
-        let Some(mut app) =
-            ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| fx.reflection_temporal = 0.0)
-        else {
+        let Some(mut app) = ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| {
+            fx.reflections.reflection_temporal = 0.0
+        }) else {
             continue;
         };
         let image = frame(&mut app);
@@ -10199,7 +10193,7 @@ fn a_reflection_keeps_its_history_under_a_camera_moving_any_way() {
             let mut frames = vec![];
             for temporal in [0.0, 0.9] {
                 let mut app = reflector(backend, Transform::IDENTITY, GREY, |fx| {
-                    fx.reflection_temporal = temporal
+                    fx.reflections.reflection_temporal = temporal
                 })?;
                 let camera = camera_of(&mut app);
                 for i in 1..=8 {
@@ -10261,7 +10255,7 @@ fn a_reflection_leaves_no_trail_behind_a_reflected_object_that_moves() {
         // ball's image from a frame ago: the frame itself has to say that image is gone.
         let rolled = |temporal: f32| -> Option<Image> {
             let mut app = ball_on_a_floor(backend, WALL_SIZE, 0.05, |fx| {
-                fx.reflection_temporal = temporal
+                fx.reflections.reflection_temporal = temporal
             })?;
             let ball = ball_of(&mut app);
             let mut x = -1.2;
@@ -10317,7 +10311,7 @@ fn a_reflection_keeps_averaging_while_the_camera_crosses_ten_pixels_a_frame() {
         // the frames still average, and the reflection is far less grainy than one sample is.
         let panned = |temporal: f32| -> Option<f64> {
             let mut app = ball_on_a_floor(backend, EDGE_SIZE, 0.5, |fx| {
-                fx.reflection_temporal = temporal
+                fx.reflections.reflection_temporal = temporal
             })?;
             let camera = camera_of(&mut app);
             let mut x = -0.5;
@@ -10351,10 +10345,10 @@ fn a_reflection_with_no_history_to_lean_on_is_not_left_at_one_sample_of_grain() 
         // average, or do not when next to nothing of the history is kept.
         let grain_after = |temporal: f32, frames: u32| -> Option<f64> {
             let mut app = ball_on_a_floor(backend, WALL_SIZE, 0.5, |fx| {
-                fx.reflections = 0.0;
-                fx.reflection_temporal = temporal;
+                fx.reflections.reflections = 0.0;
+                fx.reflections.reflection_temporal = temporal;
             })?;
-            set_fx(&mut app, |fx| fx.reflections = 1.0);
+            set_fx(&mut app, |fx| fx.reflections.reflections = 1.0);
             for _ in 0..=frames {
                 app.update();
             }
@@ -10383,7 +10377,7 @@ fn a_reflection_that_comes_in_from_outside_the_frame_is_not_darkened_by_its_miss
     let _gpu = one_at_a_time();
     for backend in backends() {
         let Some(mut app) = reflector(backend, FACING_WALL, GREY, |fx| {
-            fx.reflection_temporal = 0.9
+            fx.reflections.reflection_temporal = 0.9
         }) else {
             continue;
         };
@@ -10419,7 +10413,9 @@ fn a_mirror_facing_the_eye_reflects_what_is_behind_the_eye_and_not_itself() {
         let red = [0.9, 0.05, 0.05, 1.0];
         let (Some(mut app), Some(mut sky)) = (
             reflector(backend, FACING_WALL, red, |_| {}),
-            reflector(backend, FACING_WALL, red, |fx| fx.reflections = 0.0),
+            reflector(backend, FACING_WALL, red, |fx| {
+                fx.reflections.reflections = 0.0
+            }),
         ) else {
             continue;
         };
@@ -10452,8 +10448,9 @@ fn a_reflection_ignores_what_only_stands_between_the_ray_and_the_eye() {
             scale: [0.02, 6.0, 6.0],
             ..Transform::IDENTITY
         };
-        let Some(mut app) = reflector(backend, wall, GREY, |fx| fx.reflection_distance = 8.0)
-        else {
+        let Some(mut app) = reflector(backend, wall, GREY, |fx| {
+            fx.reflections.reflection_distance = 8.0
+        }) else {
             continue;
         };
         let mut mirror = None;
@@ -10500,7 +10497,7 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
     let _gpu = one_at_a_time();
     for backend in backends() {
         let Some(mut app) = reflector(backend, Transform::IDENTITY, GREY, |fx| {
-            fx.reflection_temporal = 0.9
+            fx.reflections.reflection_temporal = 0.9
         }) else {
             continue;
         };
@@ -10508,7 +10505,7 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
             app.update();
         }
         // Off, and the ball moves away while nothing is being averaged.
-        set_fx(&mut app, |fx| fx.reflections = 0.0);
+        set_fx(&mut app, |fx| fx.reflections.reflections = 0.0);
         let mut instances = vec![];
         app.registry
             .query::<(luna_ecs::Entity, &MeshInstance)>()
@@ -10519,7 +10516,7 @@ fn a_reflection_switched_back_on_does_not_bring_back_the_frame_it_was_switched_o
             .translation = [-1.5, 0.0, 0.0];
         app.update();
         app.update();
-        set_fx(&mut app, |fx| fx.reflections = 1.0);
+        set_fx(&mut app, |fx| fx.reflections.reflections = 1.0);
         app.update();
         // Where the ball used to be is sky now, and the sky reflects nothing.
         let old_place = frame(&mut app).pixel(SIZE / 2 + 6, SIZE / 2);
@@ -10590,11 +10587,11 @@ fn a_mirrors_reflection_is_dimmed_by_the_dark_glass_in_front_of_it() {
                 ));
             }
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.reflection_roughness = 0.4;
-                fx.bloom_intensity = 0.0;
-                fx.tonemap = 2;
-                fx.exposure = -2.0;
+                fx.reflections.reflections = 1.0;
+                fx.reflections.reflection_roughness = 0.4;
+                fx.bloom.bloom_intensity = 0.0;
+                fx.tone_mapping.tonemap = 2;
+                fx.exposure.exposure = -2.0;
             });
             if !lit {
                 black_sky(&mut app);
@@ -10670,7 +10667,7 @@ fn red_and_blue_glass(backend: Backend, red: (f32, f32), blue: (f32, f32)) -> Op
         },
     ));
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     black_sky(&mut app);
     app.update();
@@ -10760,7 +10757,7 @@ fn surfaces_in_different_slices_blend_back_to_front() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -10833,9 +10830,9 @@ fn a_see_through_surface_takes_no_ambient_occlusion_from_the_opaque_geometry_beh
             ));
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.ambient_occlusion = strength;
-                fx.ao_radius = 1.2;
-                fx.bloom_intensity = 0.0;
+                fx.ambient_occlusion.ambient_occlusion = strength;
+                fx.ambient_occlusion.ao_radius = 1.2;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -10888,7 +10885,7 @@ fn a_transmitting_surface_shows_the_sun_that_reached_its_far_side() {
             // one. This is about what one layer lets through.
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -10956,7 +10953,7 @@ fn transmitting_ball(
     light(&mut app);
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     black_sky(&mut app);
     app.update();
@@ -11065,15 +11062,15 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
         // The same scene with the lens flares off and on. With the sun in the frame the ghosts
         // change the picture; with the sun behind the camera there is no spot to string them from,
         // so almost nothing moves. That is the difference between the effect and a brightening.
-        type Tweak = fn(&mut PostFxSettings);
+        type Tweak = fn(&mut PostFx);
         let moved = |light: [f32; 3], also: Tweak| {
             let shot = |flare: f32| {
                 let mut app = scene(backend, 4.0, light)?;
                 set_fx(&mut app, |fx| {
-                    fx.bloom_intensity = 0.0;
+                    fx.bloom.bloom_intensity = 0.0;
                     also(fx);
                 });
-                set(&mut app, |s| s.lens_flare = flare);
+                set_fx(&mut app, |fx| fx.artifacts.lens_flare = flare);
                 app.update();
                 app.update();
                 Some(frame(&mut app))
@@ -11117,10 +11114,14 @@ fn lens_flares_appear_only_while_the_sun_is_in_the_frame() {
         // The flare finds the sun by the sky's mark in the image, so every pass that rewrites the
         // image on the way to the tonemap has to hand that mark on.
         let passes: [(&str, Tweak); 4] = [
-            ("reflections", |fx| fx.reflections = 1.0),
-            ("temporal anti-aliasing", |fx| fx.antialiasing = 2),
-            ("depth of field", |fx| fx.dof_blur = 4.0 / SIZE as f32),
-            ("motion blur", |fx| fx.motion_blur = 1.0 / 60.0),
+            ("reflections", |fx| fx.reflections.reflections = 1.0),
+            ("temporal anti-aliasing", |fx| {
+                fx.antialiasing.antialiasing = 2
+            }),
+            ("depth of field", |fx| {
+                fx.depth_of_field.dof_blur = 4.0 / SIZE as f32
+            }),
+            ("motion blur", |fx| fx.motion_blur.motion_blur = 1.0 / 60.0),
         ];
         for (name, also) in passes {
             let Some(with) = moved([0.55, 0.0, 1.0], also) else {
@@ -11143,8 +11144,8 @@ fn a_lens_flare_is_ghosts_on_the_line_from_the_sun_through_the_middle_of_the_fra
         // the middle is the middle row: the ghosts sit on that row and nowhere else.
         let shot = |flare: f32| {
             let mut app = scene(backend, 4.0, [0.55, 0.0, 1.0])?;
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
-            set(&mut app, |s| s.lens_flare = flare);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.artifacts.lens_flare = flare);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -11197,7 +11198,7 @@ fn an_atmosphere_changes_the_skys_colour_from_the_zenith_to_the_horizon() {
             // The sun stands ahead of the camera and above the horizon, behind the ball.
             let mut app = scene(backend, 4.0, [0.0, -0.3, 1.0])?;
             set_sky(&mut app, |s| s.atmosphere = atmosphere as u32 as f32);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -11303,7 +11304,7 @@ fn a_frame_drawn_below_the_target_scales_up_with_a_kept_edge() {
             set(&mut app, |s| s.render_scale = 0.25);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             // Under a black sky, so the ball's silhouette is a hard edge.
             black_sky(&mut app);
@@ -11428,7 +11429,7 @@ fn a_distorting_surface_bends_what_is_behind_it() {
             ));
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -11506,7 +11507,7 @@ fn glass_before_a_ball(backend: Backend, glass: Material, side: bool) -> Option<
     }
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     app.update();
     app.update();
@@ -11641,7 +11642,7 @@ fn a_distorting_surface_keeps_the_see_through_surface_behind_it() {
             ));
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -11715,7 +11716,7 @@ fn a_distorting_surface_at_the_frames_edge_reads_inside_the_frame() {
         ));
         set_shadow_strength(&mut app, 0.0);
         set_fx(&mut app, |fx| {
-            fx.bloom_intensity = 0.0;
+            fx.bloom.bloom_intensity = 0.0;
         });
         app.update();
         app.update();
@@ -11772,7 +11773,7 @@ fn a_decal_lands_differently_under_each_blend_mode() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -11831,8 +11832,8 @@ fn a_mirror_ball_inside_a_probe_reflects_the_probe_rather_than_the_sky() {
             }
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = 1.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             // The reflection buffer itself, so the sky behind the ball is not in the reading.
             set(&mut app, |s| s.debug_view = 6);
@@ -11895,11 +11896,11 @@ fn a_rough_reflection_of_the_sky_is_blunter_than_a_mirror() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
+                fx.reflections.reflections = 1.0;
                 // Above its 0.3 default the pass does nothing at all, so a comparison at roughness
                 // 1 would measure a reflection against no reflection.
-                fx.reflection_roughness = 1.0;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflection_roughness = 1.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             set_sky(&mut app, |s| s.atmosphere = 1.0);
             set(&mut app, |s| s.debug_view = 6);
@@ -11957,9 +11958,9 @@ fn a_reflection_of_the_sky_blurs_a_little_more_with_every_bit_of_roughness() {
             set(&mut app, |s| s.debug_view = DebugView::Reflections as u32);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.reflections = 1.0;
-                fx.reflection_roughness = 1.0;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = 1.0;
+                fx.reflections.reflection_roughness = 1.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -12052,11 +12053,11 @@ fn a_mirror_shows_the_sky_as_the_sky_is_with_or_without_screen_space_reflections
             set_sky(&mut app, |s| s.atmosphere = 1.0);
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
+                fx.reflections.reflections = reflections;
                 // Shorter than the way to the camera, so no sample of the march lands behind it.
-                fx.reflection_distance = 2.0;
-                fx.tonemap = 2;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflection_distance = 2.0;
+                fx.tone_mapping.tonemap = 2;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -12145,9 +12146,9 @@ fn a_gold_balls_reflection_is_gold_and_a_chrome_balls_is_not() {
                 [0.0, 0.0, 1.0],
             );
             set_fx(&mut app, |fx| {
-                fx.reflections = reflections;
-                fx.tonemap = 2;
-                fx.bloom_intensity = 0.0;
+                fx.reflections.reflections = reflections;
+                fx.tone_mapping.tonemap = 2;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -12232,9 +12233,9 @@ fn a_white_surface_gives_back_all_the_ambient_light_it_takes() {
         );
         // No tone curve and no exposure shift, so a pixel encodes the light it stands for.
         set_fx(&mut app, |fx| {
-            fx.tonemap = 2;
-            fx.exposure = 0.0;
-            fx.bloom_intensity = 0.0;
+            fx.tone_mapping.tonemap = 2;
+            fx.exposure.exposure = 0.0;
+            fx.bloom.bloom_intensity = 0.0;
         });
         app.update();
         app.update();
@@ -12352,7 +12353,7 @@ fn indirect_light_changes_smoothly_across_a_ball() {
         });
         each::<DirectionalLight>(&mut app, |l| l.illuminance = 0.0);
         set_shadow_strength(&mut app, 0.0);
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         app.update();
         app.update();
         let frame = frame(&mut app);
@@ -12495,7 +12496,7 @@ fn a_transparent_surface_takes_the_suns_shadow() {
             set_shadow_strength(&mut app, strength);
             set_shadow_distance(&mut app, 12.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -12558,7 +12559,7 @@ fn a_point_light_lights_a_transparent_surface_through_it() {
                 Transform::from_translation([0.0, 0.0, light_z]),
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -12619,7 +12620,7 @@ fn a_second_directional_light_lights_a_transparent_surface() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -12655,8 +12656,8 @@ fn sharpening_steepens_the_edge_between_the_ball_and_the_sky() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
-            set(&mut app, |s| s.sharpen = sharpen);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.antialiasing.sharpen = sharpen);
             app.update();
             app.update();
             Some(app)
@@ -12733,8 +12734,8 @@ fn a_data_view_is_not_sharpened_and_scales_up_without_mixing_its_values() {
             set(&mut app, |s| {
                 s.debug_view = DebugView::Clusters as u32;
                 s.render_scale = render_scale;
-                s.sharpen = sharpen;
             });
+            set_fx(&mut app, |fx| fx.antialiasing.sharpen = sharpen);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -12899,7 +12900,7 @@ fn overlapping_see_through_surfaces_resolve_the_same_way_every_frame() {
             },
         ));
         set_fx(&mut app, |fx| {
-            fx.bloom_intensity = 0.0;
+            fx.bloom.bloom_intensity = 0.0;
         });
         black_sky(&mut app);
         app.update();
@@ -12940,7 +12941,7 @@ fn a_half_size_render_antialiases_at_the_frames_own_size_before_scaling_up() {
             [0.0, 0.0, -1.0],
         );
         set(&mut app, |s| s.render_scale = 0.5);
-        set_fx(&mut app, |fx| fx.antialiasing = 1);
+        set_fx(&mut app, |fx| fx.antialiasing.antialiasing = 1);
         app.update();
         app.update();
         let image = frame(&mut app);
@@ -13127,7 +13128,7 @@ fn the_fade_mixes_in_the_next_cascade_where_the_two_disagree() {
             set_shadow_strength(&mut app, 1.0);
             set_shadow_distance(&mut app, 12.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             set_shadow_blend(&mut app, blend);
             set(&mut app, |s| {
@@ -13301,7 +13302,7 @@ fn a_decal_repaints_the_surface_inside_its_box_and_nothing_outside_it() {
                     },),
                 );
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -13362,7 +13363,7 @@ fn decal_ball(backend: Backend) -> Option<App> {
         4.0,
         [0.0, 0.0, -1.0],
     );
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     Some(app)
 }
 
@@ -13569,7 +13570,7 @@ fn an_unlit_surface_ignores_the_scenes_light_and_a_lit_one_does_not() {
                 };
             }
             black_sky(&mut app);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -13658,7 +13659,7 @@ fn a_transparent_ball_tints_what_is_behind_it_and_an_opaque_one_hides_it() {
                     },
                 ));
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -13758,7 +13759,7 @@ fn an_additive_surface_brightens_what_is_behind_it_and_never_darkens_it() {
                     },
                 ));
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -13851,7 +13852,7 @@ fn red_glass_before_a_white_wall(
     set(&mut app, |s| s.backface_culling = backface_culling);
     set_shadow_strength(&mut app, 0.0);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     black_sky(&mut app);
     app.update();
@@ -14004,13 +14005,11 @@ fn fog_in_a_shadow_glows_less_than_fog_beside_it() {
                     density: 0.12,
                     // Almost black, so the sun's own scattering is what the fog carries.
                     color: [0.02, 0.02, 0.02],
+                    shadows,
                     ..Fog::default()
                 },
             );
-            set(&mut app, |s| {
-                s.debug_view = 10;
-                s.fog_shadows = shadows;
-            });
+            set(&mut app, |s| s.debug_view = 10);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -14201,7 +14200,7 @@ fn a_cloud_layer_gives_the_sky_structure_it_did_not_have() {
         let spread = |clouds: bool| -> Option<u32> {
             let mut app = scene(backend, 4.0, [0.5, -0.2, 1.0])?;
             set_sky(&mut app, |s| s.cloud_coverage = clouds as u32 as f32 * 0.4);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -14240,7 +14239,7 @@ fn clouds_drift_between_two_frames_a_second_apart_and_hold_still_without_a_wind(
                 s.cloud_coverage = 0.4;
                 s.cloud_speed = speed;
             });
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             let core = app.registry.singleton(luna_ecs::CORE);
             let mut at = |elapsed: f64| {
                 let time = luna_ecs::Time {
@@ -14306,7 +14305,7 @@ fn ambient_light_takes_the_probe_the_surface_stands_in() {
                 app.registry.insert(e, (Probe { color, blend: 1.0 },));
             }
             set_shadow_strength(&mut app, 0.0);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             let frame = frame(&mut app);
@@ -14353,7 +14352,7 @@ fn ball_in_ambient_light(backend: Backend) -> Option<App> {
         [0.0, 0.0, 1.0],
     );
     set_shadow_strength(&mut app, 0.0);
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     Some(app)
 }
 
@@ -14443,8 +14442,8 @@ fn slab_under_the_sky(
         },
     ));
     set_fx(&mut app, |fx| {
-        fx.antialiasing = antialiasing;
-        fx.bloom_intensity = 0.0;
+        fx.antialiasing.antialiasing = antialiasing;
+        fx.bloom.bloom_intensity = 0.0;
     });
     set(&mut app, |s| s.render_scale = render_scale);
     app.update();
@@ -14499,11 +14498,11 @@ fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
-            set(&mut app, |s| {
-                s.sharpen = sharpen;
-                s.render_scale = 0.25;
+            set_fx(&mut app, |fx| {
+                fx.bloom.bloom_intensity = 0.0;
+                fx.antialiasing.sharpen = sharpen;
             });
+            set(&mut app, |s| s.render_scale = 0.25);
             app.update();
             app.update();
             Some(app)
@@ -14537,11 +14536,11 @@ fn a_frame_drawn_smaller_is_sharpened_as_it_scales_up() {
 /// target's size and sharpened by `sharpen` as it scales up.
 fn scaled_up_ball(backend: Backend, render_scale: f32, sharpen: f32) -> Option<Image> {
     let mut app = scene(backend, 4.0, [0.0, 0.0, -1.0])?;
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
-    set(&mut app, |s| {
-        s.render_scale = render_scale;
-        s.sharpen = sharpen;
+    set_fx(&mut app, |fx| {
+        fx.bloom.bloom_intensity = 0.0;
+        fx.antialiasing.sharpen = sharpen;
     });
+    set(&mut app, |s| s.render_scale = render_scale);
     app.update();
     app.update();
     Some(frame(&mut app))
@@ -14643,9 +14642,9 @@ fn a_lightmap_lights_a_surface_the_lights_do_not_reach() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
                 // Well below the tonemap's clip point, so added light reads as added light.
-                fx.exposure = -4.0;
+                fx.exposure.exposure = -4.0;
             });
             black_sky(&mut app);
             app.update();
@@ -14722,7 +14721,7 @@ fn a_spot_light_lights_a_cone_and_a_point_light_the_whole_sphere() {
             }
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -14791,7 +14790,7 @@ fn turning_a_spot_lights_entity_turns_its_cone() {
                     ..SpotLight::default()
                 },),
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(luminance(center(&frame(&mut app))))
@@ -14858,7 +14857,7 @@ fn a_spot_with_no_inner_angle_falls_off_across_its_whole_cone() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -14936,7 +14935,7 @@ fn the_light_complexity_view_rises_where_more_lights_reach() {
             set(&mut app, |s| {
                 s.debug_view = DebugView::LightComplexity as u32;
             });
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15032,7 +15031,7 @@ fn the_light_complexity_view_tells_the_lights_a_pixel_walks_from_the_ones_that_r
         set(&mut app, |s| {
             s.debug_view = DebugView::LightComplexity as u32;
         });
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         app.update();
         app.update();
         let shown = center(&frame(&mut app));
@@ -15087,7 +15086,7 @@ fn an_emissive_image_varies_what_a_surface_gives_off() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -15156,7 +15155,7 @@ fn a_see_through_surface_shows_the_image_its_material_names() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15209,7 +15208,7 @@ fn a_see_through_surface_gives_off_the_emission_its_image_carries() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15257,7 +15256,7 @@ fn a_low_poly_see_through_ball_is_shaded_as_smoothly_as_the_same_ball_opaque() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -15380,9 +15379,9 @@ fn a_ball_all_but_opaque_is_lit_as_the_same_ball_opaque() {
                 );
                 add(&mut app);
                 set_fx(&mut app, |fx| {
-                    fx.bloom_intensity = 0.0;
-                    fx.reflections = 0.0;
-                    fx.ambient_occlusion = 0.0;
+                    fx.bloom.bloom_intensity = 0.0;
+                    fx.reflections.reflections = 0.0;
+                    fx.ambient_occlusion.ambient_occlusion = 0.0;
                 });
                 // The shadows the lit passes read are the frame before's.
                 app.update();
@@ -15461,7 +15460,7 @@ fn a_see_through_surface_takes_the_normal_its_image_carries() {
             );
             set_shadow_strength(&mut app, 0.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -15520,7 +15519,7 @@ fn a_see_through_surface_reads_roughness_from_green_and_metalness_from_blue() {
                 4.0,
                 [0.0, 0.0, -1.0],
             );
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15622,7 +15621,7 @@ fn an_image_with_transparent_texels_blends_only_when_its_material_says_so() {
                     },
                 ));
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(frame(&mut app).pixel(SIZE / 2, SIZE / 2))
@@ -15706,7 +15705,7 @@ fn a_cutout_drops_its_transparent_fragments_instead_of_blending_them() {
                     material: Some(material),
                 },
             ));
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15764,7 +15763,7 @@ fn a_cutout_surface_is_part_of_the_deferred_frame() {
                 [0.0, 0.0, -1.0],
             );
             set(&mut app, |s| s.debug_view = view as u32);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15838,7 +15837,7 @@ fn a_cutout_is_drawn_once_and_never_blended_over_itself() {
                     material: Some(material),
                 },
             ));
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(app)
@@ -15887,7 +15886,7 @@ fn a_cutout_without_an_image_is_kept_or_dropped_whole() {
                 [0.0, 0.0, -1.0],
             );
             set(&mut app, |s| s.debug_view = view as u32);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -15946,7 +15945,7 @@ fn an_opaque_material_is_part_of_the_deferred_frame_whatever_its_image_holds() {
                 [0.0, 0.0, -1.0],
             );
             set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             let whole = center(&frame(&mut app));
@@ -16044,7 +16043,7 @@ fn spot_scene(backend: Backend, strength: f32, scene: &SpotScene) -> Option<App>
     set_shadow_strength(&mut app, strength);
     set_shadow_distance(&mut app, 30.0);
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     app.update();
     app.update();
@@ -16243,7 +16242,7 @@ fn two_shadows(backend: Backend, size: u32) -> Option<App> {
             ..SpotLight::default()
         },
     ));
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     app.update();
     app.update();
     Some(app)
@@ -16597,8 +16596,8 @@ fn three_spots(backend: Backend, size: u32) -> Option<(App, Vec<luna_ecs::Entity
         )));
     }
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
-        fx.tonemap = 2;
+        fx.bloom.bloom_intensity = 0.0;
+        fx.tone_mapping.tonemap = 2;
     });
     black_sky(&mut app);
     app.update();
@@ -16761,7 +16760,7 @@ fn check_pane_in_shadow(light: impl Fn(&mut App, f32)) {
                 ));
             }
             light(&mut app, strength);
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -16848,7 +16847,7 @@ fn point_light_wall(backend: Backend, towards: Vec3, blocker: bool) -> Option<(I
             ..PointLight::default()
         },
     ));
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     let mut lit = |strength: f32| {
         app.registry
             .get_mut::<PointLight>(lamp)
@@ -16971,7 +16970,7 @@ fn a_point_lights_shadow_edge_that_crosses_from_one_face_to_the_next_has_no_step
                 ..PointLight::default()
             },
         ));
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         // The point light alone: the sky's light would fill the shadow and flatten its edge.
         black_sky(&mut app);
         app.update();
@@ -17059,7 +17058,7 @@ fn far_transparency_blends_in_the_right_order() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -17125,7 +17124,7 @@ fn see_through_surfaces_a_centimetre_apart_far_away_blend_in_order() {
                 },
             ));
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             black_sky(&mut app);
             app.update();
@@ -17245,7 +17244,7 @@ fn sheets_at_one_depth(backend: Backend, side: u32, z: impl Fn(u32) -> f32) -> O
         }
     }
     set_fx(&mut app, |fx| {
-        fx.bloom_intensity = 0.0;
+        fx.bloom.bloom_intensity = 0.0;
     });
     black_sky(&mut app);
     app.update();
@@ -17580,11 +17579,11 @@ fn white_balance_warms_and_cools_a_neutral_surface() {
             4.0,
             [-0.3, -0.4, -1.0],
         );
-        set(&mut app, |s| {
-            s.white_temp = temp;
-            s.white_tint = tint;
+        set_fx(&mut app, |fx| {
+            fx.bloom.bloom_intensity = 0.0;
+            fx.tone_mapping.white_temp = temp;
+            fx.tone_mapping.white_tint = tint;
         });
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
         app.update();
         app.update();
         let image = frame(&mut app);
@@ -17663,7 +17662,7 @@ fn a_caster_that_moves_takes_its_shadow_with_it() {
             set_shadow_strength(&mut app, 1.0);
             set_shadow_distance(&mut app, 30.0);
             set_fx(&mut app, |fx| {
-                fx.bloom_intensity = 0.0;
+                fx.bloom.bloom_intensity = 0.0;
             });
             app.update();
             app.update();
@@ -17745,7 +17744,7 @@ fn a_still_scene_stops_redrawing_its_cascades() {
         set_shadow_strength(&mut app, 1.0);
         set_shadow_distance(&mut app, 30.0);
         set_fx(&mut app, |fx| {
-            fx.bloom_intensity = 0.0;
+            fx.bloom.bloom_intensity = 0.0;
         });
         app.update();
         let drawn = stats(&mut app)["shadow_passes"].as_u64().unwrap();
@@ -17815,8 +17814,8 @@ fn a_still_scene_keeps_its_cascades_and_its_light_grid_while_the_frame_is_jitter
         set_shadow_strength(&mut app, 1.0);
         set_shadow_distance(&mut app, 30.0);
         set_fx(&mut app, |fx| {
-            fx.bloom_intensity = 0.0;
-            fx.antialiasing = 2;
+            fx.bloom.bloom_intensity = 0.0;
+            fx.antialiasing.antialiasing = 2;
         });
         app.update();
         let first = stats(&mut app);
@@ -17887,7 +17886,7 @@ fn a_pixel_is_lit_by_the_lights_that_reach_it() {
                 },),
             );
         }
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         app.update();
         app.update();
         let image = frame(&mut app);
@@ -17942,7 +17941,7 @@ fn the_light_grid_holds_fewer_pairs_than_every_light_at_every_tile() {
                 },),
             );
         }
-        set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+        set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
         app.update();
         app.update();
         let stats = stats(&mut app);
@@ -18046,7 +18045,7 @@ fn twenty_lights_overlapping_in_one_cluster_are_each_walked_once_there() {
             set(&mut app, |s| {
                 s.debug_view = DebugView::LightComplexity as u32;
             });
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             let stats = stats(&mut app);
@@ -18272,7 +18271,7 @@ fn a_crowded_cluster_shades_with_all_of_its_lights_whichever_comes_first() {
                     },),
                 );
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(frame(&mut app))
@@ -18336,7 +18335,7 @@ fn the_sun_reaches_every_tile_of_the_light_grid() {
                     .unwrap()
                     .illuminance = sun;
             }
-            set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+            set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
             app.update();
             app.update();
             Some(luminance(
@@ -18392,7 +18391,7 @@ fn depth_slices_separate_lights_that_share_a_tile() {
             },),
         );
     }
-    set_fx(&mut app, |fx| fx.bloom_intensity = 0.0);
+    set_fx(&mut app, |fx| fx.bloom.bloom_intensity = 0.0);
     app.update();
     app.update();
     let stats = stats(&mut app);
@@ -18468,10 +18467,7 @@ fn fog_over_a_shadow_is_still_lit_by_the_air_in_front_of_it() {
             },
         );
         let draw = |app: &mut App, view: u32, strength: f32| {
-            set(app, |s| {
-                s.debug_view = view;
-                s.fog_shadows = true;
-            });
+            set(app, |s| s.debug_view = view);
             set_shadow_strength(app, strength);
             app.update();
             app.update();

@@ -18,14 +18,14 @@ goal = "Know what the renderer draws each frame and which switches change it."
 steps = [
     "Spawn `Camera`, `DirectionalLight` / `PointLight` / `SpotLight` and `MeshInstance` entities (with `luna-scene::Transform`); meshes are `Mesh` entities, materials `Material` components.",
     "Read the frame's counters with `render.stats`: visible clusters and triangles, culled clusters, uploads.",
-    "Give the frame a look with `luna-renderer::PostFxSettings` (bloom, exposure, tone mapping, grading, vignette) and place `luna-renderer::PostFxVolume` boxes that blend it in where the camera stands.",
+    "Give the frame a look with the post-process setting groups on the `luna.renderer` singleton (`luna-renderer::BloomSettings`, `luna-renderer::ExposureSettings`, `luna-renderer::ToneMappingSettings`, `luna-renderer::ColorGradingSettings`, `luna-renderer::CameraArtifactsSettings`, `luna-renderer::DepthOfFieldSettings`, `luna-renderer::MotionBlurSettings`, `luna-renderer::AntialiasingSettings`, `luna-renderer::AmbientOcclusionSettings`, `luna-renderer::ReflectionSettings`) and place `luna-renderer::PostFxVolume` boxes holding the groups they change, which blend in where the camera stands.",
     "Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod, 5 motion, where grey is still, 6 reflections, what each surface reflects on its own: the environment, with what screen-space reflections put in its place, and black on the sky, 7 cascades, where red rises with the directional-shadow cascade a pixel falls in, 8 depth, brightest nearest the eye and black where nothing was drawn, 9 sky, where the left half is its finest mip and the right its coarsest, 10 fog, where the fog's own radiance sits before it is mixed in, the nearest see-through surface's or strand's where one covers the pixel, and 11 light complexity, where red is how many lights a pixel's loop walks and green how many of them reach it, each out of 32: the lighting pass's loop, or where a see-through surface or a strand covers the pixel the nearest one's own) and tune culling (`lod_threshold_px`, `occlusion`, `backface_culling`) by setting `luna-renderer::RenderSettings` on the `luna.renderer` singleton with `script.eval`.",
     "Save the last frame with `render.screenshot`, or read the compiled render graph with `render.frame.describe`.",
 ]
 refs = [
     render.stats,
     luna-renderer::RenderSettings,
-    luna-renderer::PostFxSettings,
+    luna-renderer::BloomSettings,
     luna-renderer::PostFxVolume,
     render.screenshot,
     render.frame.describe,
@@ -75,7 +75,7 @@ summary = "Writes the last frame as a PNG file and returns its path (native only
 
 [entry render.stats kind=capability]
 summary = "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles."
-details = "Never waits for the GPU. Besides the instance, mesh, material, debug, strand, dynamic mesh, slot and UI counts it reports `uploaded_bytes` (bytes the last frame wrote to GPU buffers and textures: 0 for a frame where nothing changed), `graph_build_us` (microseconds spent building and compiling the frame's render graph) and `views` (the main view plus one per camera with a target texture). `textures` counts the texture indices in use: the material textures resident in the VRAM cache and the render targets a material samples. `texture_bytes` is what the resident material textures hold on the GPU (each one's mip chain on the bindless path, its 1024 x 1024 layer of the material array on the portable one) and the resident grading tables (4 bytes a texel, a texture of its own on both paths), `texture_budget_bytes` the `luna-resource::ResourceSettings.vram_budget_mb` in bytes, which bounds material textures and grading tables and nothing else, `texture_pinned` how many of them the frame drew or applied (those are never evicted; a texture is drawn when a material of an instance inside the frustum of the main camera or of a camera with a target names it, hidden behind something or not), `texture_uploads` and `texture_evicted` the uploads and evictions since the renderer started, `texture_reloads` the uploads of a texture that had been evicted and was drawn again, `texture_uploads_deferred` the evicted textures the frame drew whose upload waits for a later frame (a frame uploads 16 MiB of returning textures, and always the first; a surface whose texture is away shows its material's own factors), `texture_evicted_idle` and `texture_evicted_budget` the evictions of a texture no frame drew for the idle time and of one that had to go for the budget, the one drawn longest ago first, and `texture_over_budget` whether the resident textures weigh more than that budget, which after a sweep means the ones the frame draws alone do. On the portable path the material textures are the layers of one array texture: `texture_array_layers` is how many layers it is allocated with (`textures` of them are in use; a free one is taken by the next upload, which writes that layer alone) and `texture_array_bytes` what the array holds on the GPU (5,592,404 bytes a layer; 4 bytes, one white texel, without textures). Once at most half its layers have been in use for `luna-resource::ResourceSettings.idle_ms` (10 s where that is 0), the array is built again with the layers in use only, which uploads each of them again; so after that time fewer than half its layers are free. Both fields are 0 on the bindless path, where each texture is a GPU texture of its own. `visible_*` and the other cull counts are the main view's, from a recent frame; `blended_clusters` of the `visible_clusters` are drawn with a blended material, by the forward pass alone, and `visible_triangles` counts the triangles of the others, which the visibility pass draws. `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters` and `shadow_dropped_triangles` count the main view's list of what casts the sun's shadow, from the last frame that redrew its cascades: that list is culled from the sun's own view, holds a quarter of the camera's budgets, and drops and counts what is past them. `shadow_tiles` is how many tiles of the shadow atlas lights hold, `shadow_tile_passes` how many the last frame drew (none in a frame where no holder, level of detail or geometry changed) and `shadow_casters_left_out` how many spot and point lights that cast and that a view sees hold none, the atlas having eight and a point light taking six. `dropped_transparent_triangles` were not blended: they were past the 262 144 see-through triangles a view blends, or past the 2^28 comparisons a frame spends putting those of one depth in order (16 384 triangles at one depth). `light_overflow` counts the main view's light clusters (16 x 16 tiles by 8 depth slices) that its light list, 65 536 light indices long, had no room for: their pixels walk every light, where every other cluster walks only the lights that reach it. `post_fx` is the post-process block the main view rendered with (see `luna-renderer::PostFxSettings`), `post_fx_volumes` how many volumes blended into it, `bloom_passes` how many bloom passes the frame recorded (0 when no view collects bloom) and `motion_vector_passes` how many motion-vector passes it recorded. Eye adaptation's exposure is kept on the GPU and is not reported."
+details = "Never waits for the GPU. Besides the instance, mesh, material, debug, strand, dynamic mesh, slot and UI counts it reports `uploaded_bytes` (bytes the last frame wrote to GPU buffers and textures: 0 for a frame where nothing changed), `graph_build_us` (microseconds spent building and compiling the frame's render graph) and `views` (the main view plus one per camera with a target texture). `textures` counts the texture indices in use: the material textures resident in the VRAM cache and the render targets a material samples. `texture_bytes` is what the resident material textures hold on the GPU (each one's mip chain on the bindless path, its 1024 x 1024 layer of the material array on the portable one) and the resident grading tables (4 bytes a texel, a texture of its own on both paths), `texture_budget_bytes` the `luna-resource::ResourceSettings.vram_budget_mb` in bytes, which bounds material textures and grading tables and nothing else, `texture_pinned` how many of them the frame drew or applied (those are never evicted; a texture is drawn when a material of an instance inside the frustum of the main camera or of a camera with a target names it, hidden behind something or not), `texture_uploads` and `texture_evicted` the uploads and evictions since the renderer started, `texture_reloads` the uploads of a texture that had been evicted and was drawn again, `texture_uploads_deferred` the evicted textures the frame drew whose upload waits for a later frame (a frame uploads 16 MiB of returning textures, and always the first; a surface whose texture is away shows its material's own factors), `texture_evicted_idle` and `texture_evicted_budget` the evictions of a texture no frame drew for the idle time and of one that had to go for the budget, the one drawn longest ago first, and `texture_over_budget` whether the resident textures weigh more than that budget, which after a sweep means the ones the frame draws alone do. On the portable path the material textures are the layers of one array texture: `texture_array_layers` is how many layers it is allocated with (`textures` of them are in use; a free one is taken by the next upload, which writes that layer alone) and `texture_array_bytes` what the array holds on the GPU (5,592,404 bytes a layer; 4 bytes, one white texel, without textures). Once at most half its layers have been in use for `luna-resource::ResourceSettings.idle_ms` (10 s where that is 0), the array is built again with the layers in use only, which uploads each of them again; so after that time fewer than half its layers are free. Both fields are 0 on the bindless path, where each texture is a GPU texture of its own. `visible_*` and the other cull counts are the main view's, from a recent frame; `blended_clusters` of the `visible_clusters` are drawn with a blended material, by the forward pass alone, and `visible_triangles` counts the triangles of the others, which the visibility pass draws. `shadow_visible_clusters`, `shadow_visible_triangles`, `shadow_dropped_clusters` and `shadow_dropped_triangles` count the main view's list of what casts the sun's shadow, from the last frame that redrew its cascades: that list is culled from the sun's own view, holds a quarter of the camera's budgets, and drops and counts what is past them. `shadow_tiles` is how many tiles of the shadow atlas lights hold, `shadow_tile_passes` how many the last frame drew (none in a frame where no holder, level of detail or geometry changed) and `shadow_casters_left_out` how many spot and point lights that cast and that a view sees hold none, the atlas having eight and a point light taking six. `dropped_transparent_triangles` were not blended: they were past the 262 144 see-through triangles a view blends, or past the 2^28 comparisons a frame spends putting those of one depth in order (16 384 triangles at one depth). `light_overflow` counts the main view's light clusters (16 x 16 tiles by 8 depth slices) that its light list, 65 536 light indices long, had no room for: their pixels walk every light, where every other cluster walks only the lights that reach it. `post_fx` is the post-process settings the main view rendered with, every setting of every group by its name, without the overrides (see `luna-renderer::BloomSettings`), `post_fx_volumes` how many volumes blended into it, `bloom_passes` how many bloom passes the frame recorded (0 when no view collects bloom) and `motion_vector_passes` how many motion-vector passes it recorded. Eye adaptation's exposure is kept on the GPU and is not reported."
 
 [entry luna-renderer::MeshInstance kind=component]
 summary = "Draws mesh entity `mesh` with material entity `material` at the entity's pose."
@@ -199,7 +199,7 @@ fields = [
 
 [entry luna-renderer::Fog kind=component]
 summary = "Fog in the air of the whole scene: every view sees the sky, opaque and see-through surfaces and strands through it."
-details = "A scene has one fog; with several, the one on the entity with the lowest id is used, and no `Transform` is read. `density` is how much of the light the fog takes per meter at `height` (world meters); above that height it thins by `exp(-height_falloff * (y - height))`, and `height_falloff` 0 keeps it as thick at every height. It fills each view ray from `start_distance` meters out to `cutoff_distance` meters out (0 for no end), and hides at most `max_opacity` (0 to 1) of what is behind it. A ray that meets nothing holds all the fog along it, so the sky at the horizon of an even fog is the fog's own light, while fog that thins with height leaves the sky straight up nearly as it is. The fog's own light is `color`, plus the sun scattered towards the eye (brightest looking towards it, and none where the sun cannot reach the air while `luna-renderer::RenderSettings.fog_shadows` is on) and every point and spot light whose range, and a spot's cone, hold the air the ray crosses: a lamp glows in fog, out to its range. That light is read at eight points along each ray. With no fog the ground of the sky's indirect light bounces the colour a fog has by default."
+details = "A scene has one fog; with several, the one on the entity with the lowest id is used, and no `Transform` is read. `density` is how much of the light the fog takes per meter at `height` (world meters); above that height it thins by `exp(-height_falloff * (y - height))`, and `height_falloff` 0 keeps it as thick at every height. It fills each view ray from `start_distance` meters out to `cutoff_distance` meters out (0 for no end), and hides at most `max_opacity` (0 to 1) of what is behind it. A ray that meets nothing holds all the fog along it, so the sky at the horizon of an even fog is the fog's own light, while fog that thins with height leaves the sky straight up nearly as it is. The fog's own light is `color`, plus the sun scattered towards the eye (brightest looking towards it, and, while `shadows` is on, as it is by default, none where the sun cannot reach the air, so a beam through a gap is bright and the air behind a wall is not) and every point and spot light whose range, and a spot's cone, hold the air the ray crosses: a lamp glows in fog, out to its range. That light is read at eight points along each ray. With no fog the ground of the sky's indirect light bounces the colour a fog has by default."
 fields = [
     {name = density, type = f32},
     {name = color, type = "f32[3]"},
@@ -208,6 +208,7 @@ fields = [
     {name = start_distance, type = f32},
     {name = max_opacity, type = f32},
     {name = cutoff_distance, type = f32},
+    {name = shadows, type = bool},
 ]
 
 [example lang=eval title="Thick fog in a valley whose floor is 40 meters up, thinning above it"]
@@ -226,7 +227,7 @@ fields = [{name = width, type = u32}, {name = height, type = u32}]
 
 [entry luna-renderer::RenderSettings kind=component]
 summary = "Renderer settings on the `luna.renderer` singleton, read every frame."
-details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed opaque meshes; a closed see-through mesh is one layer with it and two without; `render_scale` is the fraction of the target's size the frame is drawn at. With `antialiasing` 2 in a lit view the temporal resolve scales it up: its history is the target's size and gathers, over the frames, detail finer than the frame's pixels, and the bloom, the tonemap, the debug overlay and the `overlay` slot then work at the target's size. With any other antialiasing, and in a debug view, a scale-up pass after the tonemap, antialiasing and the debug overlay brings it back to the target's size (1.0 draws at full size and runs that pass only to sharpen); `shadow_map_size` (2048 by default, from 16 to 8192) is the side of each cascade map of the sun's shadow in texels and `shadow_cascades` (4 by default, from 1 to 4) how many cascades its range is split into, each ending at half of where the next one ends; a view drawn into a texture holds maps of the smaller of `shadow_map_size` and twice the texture's longer side rounded up to a power of two, so a small view holds small maps; `sharpen` is how hard the image is sharpened, which steepens edges and 0 leaves it alone: the scale-up pass does it with the same filter at every render scale, moving no pixel by more than a quarter of the contrast around it times `sharpen`, and a debug view is never sharpened; `fog_shadows` (on by default) shadows the fog's own glow where the sun cannot reach the air, so a beam through a gap is bright and the air behind a wall is not; `lens_flare` (0 off) is how strongly the sun flares in the lens, as ghosts along the line from the sun through the middle of the frame, drawn only while the sun is in view and nothing solid covers it; `white_temp` is the white the image is balanced for in kelvin, the temperature of the light that should come out white, as the setting of this name is in Flax and Unreal: 6500 is neutral, higher warms the image and lower cools it, from 2000 up; `white_tint` leans that white green (positive) or magenta (negative), from -1 to 1, so a positive tint leans the image magenta."
+details = "Renderer settings on the `luna.renderer` singleton, read every frame. Games write them; agents set them with `luna.registry.set` in `script.eval`. `debug_view` is a `DebugView` as its number; `lod_threshold_px` the largest screen-space error, in pixels, a drawn cluster may have; `occlusion` turns two-pass occlusion culling against a depth pyramid (HZB) on, which never changes the image; `backface_culling` culls clusters whose normal cone faces away from the eye and back-facing triangles, which does not change the image of closed opaque meshes; a closed see-through mesh is one layer with it and two without; `render_scale` is the fraction of the target's size the frame is drawn at. With `antialiasing` 2 in a lit view the temporal resolve scales it up: its history is the target's size and gathers, over the frames, detail finer than the frame's pixels, and the bloom, the tonemap, the debug overlay and the `overlay` slot then work at the target's size. With any other antialiasing, and in a debug view, a scale-up pass after the tonemap, antialiasing and the debug overlay brings it back to the target's size (1.0 draws at full size and runs that pass only for `luna-renderer::AntialiasingSettings.sharpen`); `shadow_map_size` (2048 by default, from 16 to 8192) is the side of each cascade map of the sun's shadow in texels and `shadow_cascades` (4 by default, from 1 to 4) how many cascades its range is split into, each ending at half of where the next one ends; a view drawn into a texture holds maps of the smaller of `shadow_map_size` and twice the texture's longer side rounded up to a power of two, so a small view holds small maps. These are the renderer's own switches, the same for every view, and no volume changes them; a view's look is in the post-process setting groups (`luna-renderer::BloomSettings` and the others), which volumes blend."
 fields = [
     {name = debug_view, type = u32},
     {name = lod_threshold_px, type = f32},
@@ -235,11 +236,6 @@ fields = [
     {name = render_scale, type = f32},
     {name = shadow_map_size, type = u32},
     {name = shadow_cascades, type = u32},
-    {name = sharpen, type = f32},
-    {name = fog_shadows, type = bool},
-    {name = lens_flare, type = f32},
-    {name = white_temp, type = f32},
-    {name = white_tint, type = f32},
 ]
 
 [example lang=eval title="Color pixels by cluster (0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod, 5 velocity, 6 reflections, 7 cascades, 8 depth, 9 sky, 10 fog, 11 light complexity)"]
@@ -258,26 +254,71 @@ code = """
     return luna.registry.get(renderer, RenderSettings);
     """
 
-[entry luna-renderer::PostFxSettings kind=component]
-summary = "What the renderer's post-process effects do to the image: the project's default block on the `luna.renderer` singleton, or what one `PostFxVolume` blends in."
-details = "On the `luna.renderer` singleton every field is in effect and is where a view starts; on an entity with a `luna-renderer::PostFxVolume` only the fields whose bit `overrides` sets are blended in, so a volume changes one effect without restating the rest of the look. `overrides` holds the `PostFxSettings::BLOOM_INTENSITY` ... `PostFxSettings::REFLECTION_ROUGHNESS` ... `PostFxSettings::REFLECTION_TEMPORAL` ... `PostFxSettings::GRADING_LUT_WEIGHT` bits (`FIELD_COUNT` of them, `ALL` for every field); it is ignored on the singleton. Bloom is off at `bloom_intensity` 0 and otherwise runs a threshold with `bloom_threshold`, a soft knee `bloom_threshold_knee`, a highlight cap `bloom_clamp` and `bloom_base_mix` / `bloom_high_mix` for its wide and tight mips. `exposure` shifts exposure in EV (`2^exposure`); `tonemap` is 0 ACES, 1 Neutral, 2 None. Grading is five parameters for the whole image (`saturation`, `contrast`, `gamma`, `gain`, neutral at 1, `offset` at 0) and the same five per tonal range (`*_shadows`, `*_midtones`, `*_highlights`): the whole image's are multiplied into each range's (the offsets add), and the ranges are weighted by the luma the image has before grading, with the cutoffs `shadows_max` and `highlights_min`, so a `gain` over the whole image never moves a pixel from one range into another. A block whose grading is all neutral is not graded at all. `vignette` is off at 0 and `vignette_shape` narrows it; `grain` / `grain_size` / `grain_speed` add animated film grain, its particle `grain_size` of the frame's height across (1.6 pixels at 1080 rows by default); `chromatic_aberration` splits the colour channels towards the edges, red and blue each read that share of the frame's height away from green at the frame's edges; `fade` takes the frame to black. The fog is the scene's `luna-renderer::Fog`, not part of this block. `auto_exposure` (0 off, 1 fully on) is how much of the eye's adaptation the view takes, an amount a volume blends like any other number: above 0 each view (the main one, and every camera with a target) measures the mean log luminance of its own frame on the GPU and adapts its exposure toward putting middle grey on it, starting from its first measured frame, at `adapt_to_bright` per second while the scene got brighter (the exposure falls) and at `adapt_to_dark` while it got darker (the exposure rises), between `exposure_min` and `exposure_max` EV; the adapted exposure multiplies the scene before the bloom threshold, and `exposure` stays the artist's own shift, applied after the bloom. `antialiasing` is 0 off, 1 FXAA (a pass after the tonemap that softens the hardest edges of the tonemapped frame), 2 TAA (the frame is jittered by a fraction of a pixel each frame — a Halton(2, 3) sequence — and resolved against the reprojected last frame, keeping 90% history where the pixel moved less than a fiftieth of the frame's height since the last frame and none where it moved more than a fifth of it, each pixel following the nearest surface among its neighbours; the history is the target's size, so a frame drawn below it by `render_scale` is scaled up as it is resolved, each of its jittered samples taken into the history texels around it by its distance to their centres, and its material images sampled at the mip a pixel of the target selects; the history resets on a resize or a camera cut, and the frame after one is that frame alone, scaled up); any other value is off. TAA averages, so it is softer than FXAA and needs `motion_vectors` or `motion_blur` to be useful on moving geometry — it turns the motion-vector pass on by itself. Depth of field is off at `dof_blur` 0 and otherwise, before bloom, keeps sharp what lies within the `dof_region` meters centred on `dof_focus` and blurs the rest, growing over `dof_near` meters on the near side and `dof_far` meters on the far side to a radius of `dof_blur` of the frame's height. Lengths on the screen are shares of the frame's height, so the look is the same at any resolution and `render_scale`. `ambient_occlusion` (0 off, 1 fully dark in a crevice) is how much of the hemisphere around a surface (whose light comes from `luna-renderer::Sky`) the geometry around a pixel leaves open, measured once a view by a pass of its own from the depth buffer and the normals within `ao_radius` meters (held to a tenth of the frame's height, and fading out where it spans under 2% of it) and filtered over each surface before the lighting reads it; it only ever removes indirect light, and a see-through surface takes none. `motion_vectors` (0 off, 1 on) records one compute pass writing, per pixel, where that pixel's surface was in the previous frame (`current_ndc - previous_ndc`; the sky moves with a camera that turns), for the temporal effects and for the motion debug view; `motion_blur` (0 off) is a shutter time in seconds: it smears the image along that motion by the motion per second of the scene's clock (`Time.delta`, a sixtieth of a second when it does not step) times the shutter, so the smear is as long at any frame rate (1/60 smears one frame's motion at 60 frames a second), up to `motion_blur_max` of the frame's height (0.022 by default, 24 pixels at 1080 rows). `reflections` (0 off) marches each shiny pixel's reflected ray through the depth buffer up to `reflection_distance` meters and puts what it finds in place of the environment that surface reflects, by how confident the find is: fully at `reflections` 1 for a hit next to the surface, less the further the ray went and nothing at `reflection_distance`, and less over the last quarter of the roughness below `reflection_roughness`, nothing at it; a surface rougher than that, or a ray that finds nothing, keeps the environment, and 0 turns off this screen-space part alone. The ray is one sample of the surface's own lobe per pixel per frame, so `reflection_temporal` (0 off) is how much of the previous frame's reflection to keep — the frames then average into the lobe, and the resolve drops the past wherever the surface moved more than a fifth of the frame's height since the last frame, on a resize or on a camera cut, clamps it to what the new frame's neighbourhood reflects, and filters a pixel that has no past over its own surface. Off-screen *geometry* does not appear in a reflection. `grading_lut` names a `luna-renderer::Texture` that is a colour-grading table as an image editor makes one: N slices of N x N texels side by side (N² wide and N high; 16 and 32 are the usual sizes, read from the image, and an image of any other shape is no table), red across a slice, green down it and blue from slice to slice, indexed by and holding colours encoded for the screen. The tonemap looks each pixel up in it after the tone curve, between the two slices of blue around it, and mixes the result in by `grading_lut_weight` (0 to 1, 0 off), before the vignette, grain and fade; a debug view applies none. The weight blends from a volume like any amount; the table cannot blend, so a volume that marks it replaces it wherever the volume reaches, at any weight, and its weight fades it in (going from one table to another is a cut). The table is uploaded as a texture of its own the first frame a view applies it, kept in the VRAM cache while views apply it and evicted like a material texture after that, and uploaded again when its texels change. Read the block a view gets with `render.stats` (`post_fx`), or ask for one eye with `luna_renderer::post_fx_at`."
+[entry luna-renderer::BloomSettings kind=component]
+summary = "Bloom, one of the post-process setting groups: the frame's brightest light spread past its edges."
+details = "Bloom is off at `bloom_intensity` 0 and otherwise runs a threshold with `bloom_threshold` (a level of the scene as the adapted eye sees it), a soft knee `bloom_threshold_knee`, a highlight cap `bloom_clamp` and `bloom_base_mix` / `bloom_high_mix` for its wide and tight mips. On the `luna.renderer` singleton the group's settings are the project's, where every view starts, and its `override_*` fields are ignored. On an entity with a `luna-renderer::PostFxVolume` it is what the volume blends in: each setting only where its `override_<setting>` is true (`override_bloom_intensity` for `bloom_intensity`, and so on), so a volume changes one setting without restating the rest of the look, and holds only the groups it changes. Overrides are fields like any other, written by name from a script, a scene file or `luna.registry.set`, and stored by name. Every setting group is read and blended this way: numbers blend by the volume's weight, and a setting that cannot blend says that a volume switches it."
 fields = [
-    {name = overrides, type = u64},
     {name = bloom_intensity, type = f32},
     {name = bloom_threshold, type = f32},
     {name = bloom_threshold_knee, type = f32},
     {name = bloom_clamp, type = f32},
     {name = bloom_base_mix, type = f32},
     {name = bloom_high_mix, type = f32},
+    {name = override_bloom_intensity, type = bool},
+    {name = override_bloom_threshold, type = bool},
+    {name = override_bloom_threshold_knee, type = bool},
+    {name = override_bloom_clamp, type = bool},
+    {name = override_bloom_base_mix, type = bool},
+    {name = override_bloom_high_mix, type = bool},
+]
+
+[example lang=eval title="Raise the project's bloom, then read the settings a view renders with"]
+code = """
+    import { BloomSettings } from "luna.renderer";
+    const renderer = luna.registry.singleton("luna.renderer");
+    luna.registry.set(renderer, BloomSettings, { bloom_intensity: 2, bloom_threshold: 1.2 });
+    return luna.invoke("render.stats", {}).post_fx;
+    """
+
+[entry luna-renderer::ExposureSettings kind=component]
+summary = "Exposure and eye adaptation, a post-process setting group."
+details = "`exposure` shifts exposure in EV (`2^exposure`; the project starts at -0.6). `auto_exposure` (0 off, 1 fully on) is how much of the eye's adaptation the view takes, an amount a volume blends like any other number: above 0 each view (the main one, and every camera with a target) measures the mean log luminance of its own frame on the GPU and adapts its exposure toward putting middle grey on it, starting from its first measured frame, at `adapt_to_bright` per second while the scene got brighter (the exposure falls) and at `adapt_to_dark` while it got darker (the exposure rises), between `exposure_min` and `exposure_max` EV; the adapted exposure multiplies the scene before the bloom threshold, and `exposure` stays the artist's own shift, applied after the bloom. Eye adaptation's exposure is kept on the GPU and is not reported. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = exposure, type = f32},
+    {name = auto_exposure, type = f32},
+    {name = exposure_min, type = f32},
+    {name = exposure_max, type = f32},
+    {name = adapt_to_bright, type = f32},
+    {name = adapt_to_dark, type = f32},
+    {name = override_exposure, type = bool},
+    {name = override_auto_exposure, type = bool},
+    {name = override_exposure_min, type = bool},
+    {name = override_exposure_max, type = bool},
+    {name = override_adapt_to_bright, type = bool},
+    {name = override_adapt_to_dark, type = bool},
+]
+
+[entry luna-renderer::ToneMappingSettings kind=component]
+summary = "The tone curve and the white balance, a post-process setting group."
+details = "`tonemap` is 0 ACES, 1 Neutral, 2 None; it is a mode, so a volume switches it to its own from a blend weight of one half instead of blending it. `white_temp` is the white the image is balanced for in kelvin, the temperature of the light that should come out white, as the setting of this name is in Flax and Unreal: 6500 is neutral, higher warms the image and lower cools it, from 2000 up; `white_tint` leans that white green (positive) or magenta (negative), from -1 to 1, so a positive tint leans the image magenta. Both blend. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = tonemap, type = u32},
+    {name = white_temp, type = f32},
+    {name = white_tint, type = f32},
+    {name = override_tonemap, type = bool},
+    {name = override_white_temp, type = bool},
+    {name = override_white_tint, type = bool},
+]
+
+[entry luna-renderer::ColorGradingSettings kind=component]
+summary = "Colour grading and the grading table, a post-process setting group."
+details = "Grading is five parameters for the whole image (`saturation`, `contrast`, `gamma`, `gain`, neutral at 1, `offset` at 0) and the same five per tonal range (`*_shadows`, `*_midtones`, `*_highlights`): the whole image's are multiplied into each range's (the offsets add), and the ranges are weighted by the luma the image has before grading, with the cutoffs `shadows_max` and `highlights_min`, so a `gain` over the whole image never moves a pixel from one range into another. A view whose grading and white balance are all neutral is not graded at all. `grading_lut` names a `luna-renderer::Texture` that is a colour-grading table as an image editor makes one: N slices of N x N texels side by side (N² wide and N high; 16 and 32 are the usual sizes, read from the image, and an image of any other shape is no table), red across a slice, green down it and blue from slice to slice, indexed by and holding colours encoded for the screen. The tonemap looks each pixel up in it after the tone curve, between the two slices of blue around it, and mixes the result in by `grading_lut_weight` (0 to 1, 0 off), before the vignette, grain and fade; a debug view applies none. The weight blends from a volume like any amount; the table cannot blend, so a volume switches it: a volume that overrides it replaces it wherever the volume reaches, at any weight, and its weight fades it in (going from one table to another is a cut). The table is uploaded as a texture of its own the first frame a view applies it, kept in the VRAM cache while views apply it and evicted like a material texture after that, and uploaded again when its texels change. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = saturation, type = f32},
     {name = contrast, type = f32},
     {name = gamma, type = f32},
     {name = gain, type = f32},
     {name = offset, type = f32},
-    {name = vignette, type = f32},
-    {name = vignette_shape, type = f32},
     {name = saturation_shadows, type = f32},
     {name = contrast_shadows, type = f32},
     {name = gamma_shadows, type = f32},
@@ -295,46 +336,119 @@ fields = [
     {name = offset_highlights, type = f32},
     {name = shadows_max, type = f32},
     {name = highlights_min, type = f32},
+    {name = grading_lut, type = entity},
+    {name = grading_lut_weight, type = f32},
+    {name = override_saturation, type = bool},
+    {name = override_contrast, type = bool},
+    {name = override_gamma, type = bool},
+    {name = override_gain, type = bool},
+    {name = override_offset, type = bool},
+    {name = override_saturation_shadows, type = bool},
+    {name = override_contrast_shadows, type = bool},
+    {name = override_gamma_shadows, type = bool},
+    {name = override_gain_shadows, type = bool},
+    {name = override_offset_shadows, type = bool},
+    {name = override_saturation_midtones, type = bool},
+    {name = override_contrast_midtones, type = bool},
+    {name = override_gamma_midtones, type = bool},
+    {name = override_gain_midtones, type = bool},
+    {name = override_offset_midtones, type = bool},
+    {name = override_saturation_highlights, type = bool},
+    {name = override_contrast_highlights, type = bool},
+    {name = override_gamma_highlights, type = bool},
+    {name = override_gain_highlights, type = bool},
+    {name = override_offset_highlights, type = bool},
+    {name = override_shadows_max, type = bool},
+    {name = override_highlights_min, type = bool},
+    {name = override_grading_lut, type = bool},
+    {name = override_grading_lut_weight, type = bool},
+]
+
+[entry luna-renderer::CameraArtifactsSettings kind=component]
+summary = "What the camera adds to the image: vignette, film grain, chromatic aberration, fade and lens flares, a post-process setting group."
+details = "`vignette` is off at 0 and `vignette_shape` narrows it; `grain` / `grain_size` / `grain_speed` add animated film grain, its particle `grain_size` of the frame's height across (1.6 pixels at 1080 rows by default); `chromatic_aberration` splits the colour channels towards the edges, red and blue each read that share of the frame's height away from green at the frame's edges; `fade` takes the frame to black; `lens_flare` (0 off) is how strongly the sun flares in the lens, as ghosts along the line from the sun through the middle of the frame, drawn only while the sun is in view and nothing solid covers it. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
+    {name = vignette, type = f32},
+    {name = vignette_shape, type = f32},
     {name = grain, type = f32},
     {name = grain_size, type = f32},
     {name = grain_speed, type = f32},
     {name = chromatic_aberration, type = f32},
     {name = fade, type = f32},
-    {name = auto_exposure, type = f32},
-    {name = exposure_min, type = f32},
-    {name = exposure_max, type = f32},
-    {name = adapt_to_bright, type = f32},
-    {name = adapt_to_dark, type = f32},
-    {name = antialiasing, type = u32},
+    {name = lens_flare, type = f32},
+    {name = override_vignette, type = bool},
+    {name = override_vignette_shape, type = bool},
+    {name = override_grain, type = bool},
+    {name = override_grain_size, type = bool},
+    {name = override_grain_speed, type = bool},
+    {name = override_chromatic_aberration, type = bool},
+    {name = override_fade, type = bool},
+    {name = override_lens_flare, type = bool},
+]
+
+[entry luna-renderer::DepthOfFieldSettings kind=component]
+summary = "Depth of field, a post-process setting group."
+details = "Depth of field is off at `dof_blur` 0 and otherwise, before bloom, keeps sharp what lies within the `dof_region` meters centred on `dof_focus` and blurs the rest, growing over `dof_near` meters on the near side and `dof_far` meters on the far side to a radius of `dof_blur` of the frame's height. Lengths on the screen are shares of the frame's height, so the look is the same at any resolution and `render_scale`. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = dof_focus, type = f32},
     {name = dof_region, type = f32},
     {name = dof_near, type = f32},
     {name = dof_far, type = f32},
     {name = dof_blur, type = f32},
-    {name = ambient_occlusion, type = f32},
-    {name = ao_radius, type = f32},
-    {name = motion_vectors, type = u32},
+    {name = override_dof_focus, type = bool},
+    {name = override_dof_region, type = bool},
+    {name = override_dof_near, type = bool},
+    {name = override_dof_far, type = bool},
+    {name = override_dof_blur, type = bool},
+]
+
+[entry luna-renderer::MotionBlurSettings kind=component]
+summary = "Motion blur, a post-process setting group."
+details = "`motion_blur` (0 off) is a shutter time in seconds: it smears the image along each pixel's motion since the last frame by the motion per second of the scene's clock (`Time.delta`, a sixtieth of a second when it does not step) times the shutter, so the smear is as long at any frame rate (1/60 smears one frame's motion at 60 frames a second), up to `motion_blur_max` of the frame's height (0.022 by default, 24 pixels at 1080 rows). The motion comes from the motion-vector pass, one compute pass writing, per pixel, where that pixel's surface was in the previous frame (`current_ndc - previous_ndc`; the sky moves with a camera that turns); a view records it when motion blur, TAA or reflections averaged over frames read it, or when the motion debug view shows it. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = motion_blur, type = f32},
     {name = motion_blur_max, type = f32},
+    {name = override_motion_blur, type = bool},
+    {name = override_motion_blur_max, type = bool},
+]
+
+[entry luna-renderer::AntialiasingSettings kind=component]
+summary = "Antialiasing and sharpening, a post-process setting group."
+details = "`antialiasing` is 0 off, 1 FXAA (a pass after the tonemap that softens the hardest edges of the tonemapped frame), 2 TAA (the frame is jittered by a fraction of a pixel each frame — a Halton(2, 3) sequence — and resolved against the reprojected last frame, keeping 90% history where the pixel moved less than a fiftieth of the frame's height since the last frame and none where it moved more than a fifth of it, each pixel following the nearest surface among its neighbours; the history is the target's size, so a frame drawn below it by `render_scale` is scaled up as it is resolved, each of its jittered samples taken into the history texels around it by its distance to their centres, and its material images sampled at the mip a pixel of the target selects; the history resets on a resize or a camera cut, and the frame after one is that frame alone, scaled up); any other value is off. It is a mode, so a volume switches it to its own from a blend weight of one half instead of blending it. TAA averages, so it is softer than FXAA; it turns the motion-vector pass on by itself. `sharpen` is how hard the image is sharpened, which steepens edges and 0 leaves it alone: the scale-up pass does it with the same filter at every render scale (a frame drawn at the target's size runs that pass for the sharpening alone), moving no pixel by more than a quarter of the contrast around it times `sharpen`, and a debug view is never sharpened. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
+    {name = antialiasing, type = u32},
+    {name = sharpen, type = f32},
+    {name = override_antialiasing, type = bool},
+    {name = override_sharpen, type = bool},
+]
+
+[entry luna-renderer::AmbientOcclusionSettings kind=component]
+summary = "Screen-space ambient occlusion, a post-process setting group."
+details = "`ambient_occlusion` (0 off, 1 fully dark in a crevice) is how much of the hemisphere around a surface (whose light comes from `luna-renderer::Sky`) the geometry around a pixel leaves open, measured once a view by a pass of its own from the depth buffer and the normals within `ao_radius` meters (held to a tenth of the frame's height, and fading out where it spans under 2% of it) and filtered over each surface before the lighting reads it; it only ever removes indirect light, and a see-through surface takes none. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
+    {name = ambient_occlusion, type = f32},
+    {name = ao_radius, type = f32},
+    {name = override_ambient_occlusion, type = bool},
+    {name = override_ao_radius, type = bool},
+]
+
+[entry luna-renderer::ReflectionSettings kind=component]
+summary = "Screen-space reflections, a post-process setting group."
+details = "`reflections` (0 off) marches each shiny pixel's reflected ray through the depth buffer up to `reflection_distance` meters and puts what it finds in place of the environment that surface reflects, by how confident the find is: fully at `reflections` 1 for a hit next to the surface, less the further the ray went and nothing at `reflection_distance`, and less over the last quarter of the roughness below `reflection_roughness`, nothing at it; a surface rougher than that, or a ray that finds nothing, keeps the environment, and 0 turns off this screen-space part alone. The ray is one sample of the surface's own lobe per pixel per frame, so `reflection_temporal` (0 off) is how much of the previous frame's reflection to keep — the frames then average into the lobe, and the resolve drops the past wherever the surface moved more than a fifth of the frame's height since the last frame, on a resize or on a camera cut, clamps it to what the new frame's neighbourhood reflects, and filters a pixel that has no past over its own surface. Off-screen *geometry* does not appear in a reflection. Read and blended as `luna-renderer::BloomSettings` is."
+fields = [
     {name = reflections, type = f32},
     {name = reflection_distance, type = f32},
     {name = reflection_roughness, type = f32},
     {name = reflection_temporal, type = f32},
-    {name = grading_lut, type = entity},
-    {name = grading_lut_weight, type = f32},
+    {name = override_reflections, type = bool},
+    {name = override_reflection_distance, type = bool},
+    {name = override_reflection_roughness, type = bool},
+    {name = override_reflection_temporal, type = bool},
 ]
 
-[example lang=eval title="Raise the project's bloom, then read the block a view renders with"]
-code = """
-    import { PostFxSettings } from "luna.renderer";
-    const renderer = luna.registry.singleton("luna.renderer");
-    luna.registry.set(renderer, PostFxSettings, { bloom_intensity: 2, bloom_threshold: 1.2 });
-    return luna.invoke("render.stats", {}).post_fx;
-    """
-
 [entry luna-renderer::PostFxVolume kind=component]
-summary = "A box that blends its entity's `luna-renderer::PostFxSettings` into every view whose eye stands inside it, or within `blend_radius` of it."
-details = "The box is `half_extents` around the entity's own pose (`luna-scene::GlobalTransform`), so a rotated or scaled entity is a rotated or scaled box. Overlapping volumes apply in `priority` order (the higher later), and at equal priority the larger box first, so the tighter volume wins. `blend_weight` (0 to 1) scales what the volume does and `blend_radius` is how far outside the box it starts to fade in; `bounded` false makes it reach every view whatever the box. `render.stats` reports how many volumes reached the main view in `post_fx_volumes`."
+summary = "A box that blends its entity's post-process setting groups into every view whose eye stands inside it, or within `blend_radius` of it."
+details = "The box is `half_extents` around the entity's own pose (`luna-scene::GlobalTransform`), so a rotated or scaled entity is a rotated or scaled box. Overlapping volumes apply in `priority` order (the higher later), and at equal priority the larger box first, so the tighter volume wins. `blend_weight` (0 to 1) scales what the volume does and `blend_radius` is how far outside the box it starts to fade in; `bounded` false makes it reach every view whatever the box. What it blends is the setting groups on its own entity (`luna-renderer::BloomSettings` and the others), each setting only where the group's `override_<setting>` is true; a volume without any group blends nothing and is not counted. `render.stats` reports how many volumes reached the main view in `post_fx_volumes`."
 fields = [
     {name = half_extents, type = "f32[3]"},
     {name = priority, type = i32},
@@ -345,14 +459,13 @@ fields = [
 
 [example lang=eval title="A colder, vignetted room the camera walks into"]
 code = """
-    import { PostFxSettings, PostFxVolume } from "luna.renderer";
+    import { CameraArtifactsSettings, ColorGradingSettings, PostFxVolume } from "luna.renderer";
     import { Transform } from "luna.scene";
-    // Saturation and vignette are bits 8 and 13 of `overrides`.
-    const overrides = (1 << 8) | (1 << 13);
     return luna.registry.spawn([
         [Transform, { translation: [0, 0, 0] }],
         [PostFxVolume, { half_extents: [8, 4, 8], priority: 1, blend_radius: 3, blend_weight: 1, bounded: true }],
-        [PostFxSettings, { overrides, saturation: 0.6, vignette: 0.3 }],
+        [ColorGradingSettings, { saturation: 0.6, override_saturation: true }],
+        [CameraArtifactsSettings, { vignette: 0.3, override_vignette: true }],
     ]);
     """
 
@@ -390,7 +503,7 @@ fields = [
 ]
 
 [entry luna.renderer kind=singleton]
-summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings` and the project's default `luna-renderer::PostFxSettings`."
+summary = "The `luna.renderer` singleton: holds `luna-renderer::RenderSettings` and the project's post-process setting groups, one of each."
 
 [entry luna-renderer::Camera kind=component]
 summary = "A perspective camera looking down its local -Z with vertical field of view `fov_y` (radians)."

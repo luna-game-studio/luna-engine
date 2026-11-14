@@ -56,7 +56,10 @@ pub use import::{
 };
 pub use lod::{LodProjection, camera_ray};
 pub use post_fx::{
-    PostFxSettings, PostFxVolume, adapt_exposure, post_fx_at, post_fx_defaults, target_exposure,
+    AmbientOcclusionSettings, AntialiasingSettings, BloomSettings, CameraArtifactsSettings,
+    ColorGradingSettings, DepthOfFieldSettings, ExposureSettings, MotionBlurSettings, PostFx,
+    PostFxVolume, ReflectionSettings, ToneMappingSettings, adapt_exposure, post_fx_at,
+    post_fx_defaults, target_exposure,
 };
 pub use procedural::{
     CheckerTexture, MadeMesh, MadeTexture, PROCEDURAL, SphereMesh, procedural_api,
@@ -451,7 +454,9 @@ component! {
     /// thins by `exp(-height_falloff * (y - height))` above it (0 is as thick at every height).
     /// It fills the ray from `start_distance` meters out to `cutoff_distance` meters out (0 for
     /// no end), and never hides more than `max_opacity` (0 to 1) of what is behind it. Its own
-    /// light is `color`, plus the sun and the point and spot lights it is lit by.
+    /// light is `color`, plus the sun and the point and spot lights it is lit by; with `shadows`
+    /// that glow is shadowed by what the sun cannot reach through, so a beam through a gap is
+    /// bright and the air behind a wall is not.
     pub struct Fog {
         pub density: f32,
         #[color(linear)]
@@ -464,6 +469,7 @@ component! {
         pub max_opacity: f32,
         #[unit(m)]
         pub cutoff_distance: f32,
+        pub shadows: bool,
     }
 }
 
@@ -477,6 +483,7 @@ impl Default for Fog {
             start_distance: 0.0,
             max_opacity: 1.0,
             cutoff_distance: 0.0,
+            shadows: true,
         }
     }
 }
@@ -614,6 +621,9 @@ component! {
     /// normal cone faces away from the eye and back-facing triangles, which does not change the
     /// image of closed opaque meshes; a closed see-through mesh is one layer with it and two
     /// without.
+    ///
+    /// These are the renderer's own switches, the same for every view, and no volume changes
+    /// them. A view's look is in the setting groups of [`PostFx`], which volumes blend.
     pub struct RenderSettings {
         pub debug_view: u32,
         pub lod_threshold_px: f32,
@@ -628,24 +638,6 @@ component! {
         // when the texture is small.
         pub shadow_map_size: u32,
         pub shadow_cascades: u32,
-        // How hard the image is sharpened, 0 to leave it alone: by the scale-up pass, with one
-        // filter at every render scale, limited by the contrast around each pixel. A frame
-        // rendered at the target's size runs that pass for the sharpening alone.
-        pub sharpen: f32,
-        // Whether the fog's own glow is shadowed by what the sun cannot reach through. On by
-        // default: a beam through a gap is bright and the air behind a wall is not.
-        pub fog_shadows: bool,
-        // How strongly the sun blooms in the lens, 0 for none: ghosts strung along the line from
-        // the sun through the middle of the frame, drawn only while the sun is actually in view and
-        // nothing solid covers it.
-        pub lens_flare: f32,
-        // The white the image is balanced for, in kelvin, as the setting of this name is in Flax
-        // and Unreal: the temperature of the light that should come out white. 6500 is neutral; a
-        // higher value warms the image and a lower one cools it, from 2000 up.
-        pub white_temp: f32,
-        // How far that white leans green (positive) or magenta (negative), from -1 to 1: balancing
-        // for a greener light leans the image magenta.
-        pub white_tint: f32,
     }
 }
 
@@ -659,11 +651,6 @@ impl Default for RenderSettings {
             render_scale: 1.0,
             shadow_map_size: 2048,
             shadow_cascades: 4,
-            sharpen: 0.0,
-            fog_shadows: true,
-            lens_flare: 0.0,
-            white_temp: 6500.0,
-            white_tint: 0.0,
         }
     }
 }
@@ -1172,7 +1159,16 @@ impl Module for RendererModule {
                 "Fog",
                 "Texture",
                 "RenderSettings",
-                "PostFxSettings",
+                "BloomSettings",
+                "ExposureSettings",
+                "ToneMappingSettings",
+                "ColorGradingSettings",
+                "CameraArtifactsSettings",
+                "DepthOfFieldSettings",
+                "MotionBlurSettings",
+                "AntialiasingSettings",
+                "AmbientOcclusionSettings",
+                "ReflectionSettings",
                 "PostFxVolume",
                 "GpuBuffer",
                 "GpuTexture",
@@ -1221,7 +1217,7 @@ impl Module for RendererModule {
         registry.register::<Fog>();
         registry.register::<Texture>();
         registry.register::<RenderSettings>();
-        registry.register::<PostFxSettings>();
+        PostFx::register(registry);
         registry.register::<PostFxVolume>();
         registry.register::<GpuBuffer>();
         registry.register::<GpuTexture>();
@@ -1244,9 +1240,7 @@ impl Module for RendererModule {
         if registry.get::<RenderSettings>(singleton).is_none() {
             registry.insert(singleton, (RenderSettings::default(),));
         }
-        if registry.get::<PostFxSettings>(singleton).is_none() {
-            registry.insert(singleton, (PostFxSettings::default(),));
-        }
+        PostFx::complete(registry, singleton);
         let renderer = Renderer::new(self.config).map_err(ModuleError::Failed)?;
         self.handle.set(Some(renderer));
         HANDLES.set(registry, &self.handle.0);

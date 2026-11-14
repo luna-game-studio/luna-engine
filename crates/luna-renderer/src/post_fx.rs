@@ -1,340 +1,396 @@
 //! Post-process effects and the volumes that manage them.
 //!
-//! Effects read one settings block per view: the renderer's defaults folded with every
-//! [`PostFxVolume`] that reaches that view's eye, in priority order. A volume changes only the
-//! fields whose bit it sets in [`PostFxSettings::overrides`], so "make bloom louder here" does
-//! not restate the rest of the look.
+//! Effects read one [`PostFx`] per view: the renderer's defaults folded with every
+//! [`PostFxVolume`] that reaches that view's eye, in priority order. The settings come in groups,
+//! one component each ([`BloomSettings`], [`ExposureSettings`], ...). A group on a volume changes
+//! only the settings whose `override_<setting>` it sets, so "make bloom louder here" does not
+//! restate the rest of the look, and a volume holds only the groups it changes.
 //!
 //! Blend order: ascending [`PostFxVolume::priority`], then the larger box first, then the older
 //! entity, which makes the tighter volume win and makes the answer deterministic. A bounded
 //! volume is collected only while the eye is inside its box or within
-//! [`PostFxVolume::blend_radius`] of it, fading in with the distance; [`PostFxSettings`] fields
-//! that are not numbers (the tone mapping mode) take the volume's value from a weight of one
-//! half on, except the grading table, which a volume that reaches the view replaces at any
-//! weight while its weight fades it in.
+//! [`PostFxVolume::blend_radius`] of it, fading in with the distance. Numbers blend by the
+//! volume's weight; a mode (the tone mapping curve, the antialiasing) switches to the volume's
+//! from a weight of one half, and the grading table switches wherever the volume reaches, at any
+//! weight, while its weight, a number, fades it in.
 
 use glam::{Affine3A, Vec3};
-use luna_ecs::{ChangeFeed, ChangeLogKey, Entity, Poll, Registry, component};
+use luna_ecs::{
+    ChangeFeed, ChangeLogKey, Component, ComponentDesc, ComponentId, Entity, Poll, Registry,
+    component,
+};
 use luna_scene::{GlobalTransform, RenderTransform, render_pose};
+use serde_json::{Map, Value};
 
 use crate::RENDERER;
 
-component! {
-    /// Post-process settings: what the renderer's effects do to the image. On the `luna.renderer`
-    /// singleton this is the project's default block, which every view starts from; on an entity
-    /// with a [`PostFxVolume`] it is what that volume blends in, field by field only where
-    /// [`overrides`](Self::overrides) marks it.
+/// How one setting of a group folds a volume's value into the view's.
+macro_rules! fold {
+    // A number: by the weight, and exactly the volume's at a full weight.
+    (blend, $to:expr, $from:expr, $weight:expr) => {
+        $to = match $weight >= 1.0 {
+            true => $from,
+            false => $to + ($from - $to) * $weight,
+        }
+    };
+    // A mode: the volume's from a weight of one half.
+    (switch, $to:expr, $from:expr, $weight:expr) => {
+        if $weight >= 0.5 {
+            $to = $from;
+        }
+    };
+    // What cannot blend and is faded by another setting: the volume's wherever it reaches.
+    (replace, $to:expr, $from:expr, $weight:expr) => {
+        $to = $from
+    };
+}
+
+/// A setting as JSON, for `render.stats`.
+trait ToJson {
+    fn to_json(&self) -> Value;
+}
+
+impl ToJson for f32 {
+    fn to_json(&self) -> Value {
+        Value::from(*self)
+    }
+}
+
+impl ToJson for u32 {
+    fn to_json(&self) -> Value {
+        Value::from(*self)
+    }
+}
+
+impl ToJson for Option<Entity> {
+    fn to_json(&self) -> Value {
+        self.map_or(Value::Null, |e| Value::from(e.to_bits()))
+    }
+}
+
+/// Declares a setting group: a component holding its settings and then, for each one, the
+/// `override_<setting>` a volume sets to blend it. Each setting is `name / override_name: type =
+/// neutral => how`, `how` one of the [`fold!`] rules; `default { .. }` gives the values a project
+/// starts from where they are not the neutral ones.
+macro_rules! settings_group {
+    (
+        $(#[$m:meta])*
+        pub struct $name:ident {
+            $($field:ident / $mark:ident : $ty:ty = $neutral:expr => $how:ident),* $(,)?
+        }
+        $(default { $($set:ident : $value:expr),* $(,)? })?
+    ) => {
+        component! {
+            $(#[$m])*
+            pub struct $name {
+                $(pub $field: $ty,)*
+                $(pub $mark: bool,)*
+            }
+        }
+
+        impl $name {
+            /// The settings that change nothing, none of them marked.
+            pub const NEUTRAL: $name = $name {
+                $($field: $neutral,)*
+                $($mark: false,)*
+            };
+
+            /// Folds the settings `other` marks into these, by `weight`.
+            fn blend(&mut self, other: &$name, weight: f32) {
+                $(
+                    if other.$mark {
+                        fold!($how, self.$field, other.$field, weight);
+                    }
+                )*
+            }
+
+            /// Adds the settings, without their marks, to `out`.
+            fn add_json(&self, out: &mut Map<String, Value>) {
+                $(out.insert(stringify!($field).into(), self.$field.to_json());)*
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                $name {
+                    $($($set: $value,)*)?
+                    ..$name::NEUTRAL
+                }
+            }
+        }
+    };
+}
+
+settings_group! {
+    /// Bloom: the light that spreads past an edge from the frame's brightest pixels. Off at
+    /// `bloom_intensity` 0; otherwise what is brighter than `bloom_threshold` (a level of the scene
+    /// as the adapted eye sees it), over a soft knee `bloom_threshold_knee`, capped at
+    /// `bloom_clamp`, is blurred, its wide mips mixed by `bloom_base_mix` and its tight ones by
+    /// `bloom_high_mix`.
     ///
-    /// `overrides` holds the [`BLOOM_INTENSITY`](Self::BLOOM_INTENSITY) … `VIGNETTE_SHAPE` bits;
-    /// it is ignored on the singleton, where every field is in effect. Bloom is off at
-    /// `bloom_intensity` 0; `exposure` shifts exposure in EV steps of `2^exposure`; `tonemap` is 0
-    /// ACES, 1 Neutral, 2 None; grading's `saturation`, `contrast`, `gamma` and `gain` are
-    /// neutral at 1 and `offset` at 0; `vignette` is off at 0. Lengths on the screen
-    /// (`grain_size`, `chromatic_aberration`, `dof_blur`, `motion_blur_max`) are shares of the
-    /// frame's height. Depth of field is sharp over the `dof_region` meters centred on
-    /// `dof_focus` and blurs over `dof_near` meters before that and `dof_far` meters after it.
-    /// `motion_blur` is a shutter time in seconds (0 off). `grading_lut` names a [`Texture`] holding a
+    /// On the `luna.renderer` singleton this is the project's bloom, which every view starts from,
+    /// and the `override_*` fields are ignored. On an entity with a [`PostFxVolume`] it is what
+    /// that volume blends in: each setting only where its `override_<setting>` is true. Every
+    /// setting group is read the same way.
+    pub struct BloomSettings {
+        bloom_intensity / override_bloom_intensity: f32 = 0.0 => blend,
+        bloom_threshold / override_bloom_threshold: f32 = 1.0 => blend,
+        bloom_threshold_knee / override_bloom_threshold_knee: f32 = 0.5 => blend,
+        bloom_clamp / override_bloom_clamp: f32 = 3.0 => blend,
+        bloom_base_mix / override_bloom_base_mix: f32 = 0.6 => blend,
+        bloom_high_mix / override_bloom_high_mix: f32 = 1.0 => blend,
+    }
+}
+
+settings_group! {
+    /// Exposure: `exposure` is the artist's shift in EV steps of `2^exposure`, applied after the
+    /// bloom. `auto_exposure` (0 off, 1 fully on) is how much of the eye's adaptation the view
+    /// takes, an amount a volume blends like any number: the view measures its own frame and
+    /// adapts towards putting middle grey on it, at `adapt_to_bright` per second while the scene
+    /// got brighter and `adapt_to_dark` while it got darker, between `exposure_min` and
+    /// `exposure_max` EV. Read and blended as [`BloomSettings`] is.
+    pub struct ExposureSettings {
+        exposure / override_exposure: f32 = 0.0 => blend,
+        auto_exposure / override_auto_exposure: f32 = 0.0 => blend,
+        exposure_min / override_exposure_min: f32 = -6.0 => blend,
+        exposure_max / override_exposure_max: f32 = 8.0 => blend,
+        adapt_to_bright / override_adapt_to_bright: f32 = 3.0 => blend,
+        adapt_to_dark / override_adapt_to_dark: f32 = 10.0 => blend,
+    }
+    default {
+        exposure: DEFAULT_EXPOSURE,
+    }
+}
+
+settings_group! {
+    /// Tone mapping and white balance. `tonemap` is the curve, 0 ACES, 1 Neutral, 2 None: a mode,
+    /// so a volume switches it from a weight of one half instead of blending it. `white_temp` is
+    /// the white the image is balanced for, in kelvin, as the setting of this name is in Flax and
+    /// Unreal: the temperature of the light that should come out white. 6500 is neutral; a higher
+    /// value warms the image and a lower one cools it, from 2000 up. `white_tint` is how far that
+    /// white leans green (positive) or magenta (negative), from -1 to 1. Read and blended as
+    /// [`BloomSettings`] is.
+    pub struct ToneMappingSettings {
+        tonemap / override_tonemap: u32 = 0 => switch,
+        white_temp / override_white_temp: f32 = 6500.0 => blend,
+        white_tint / override_white_tint: f32 = 0.0 => blend,
+    }
+}
+
+settings_group! {
+    /// Colour grading, in linear light. `saturation`, `contrast`, `gamma` and `gain` (neutral at 1)
+    /// and `offset` (neutral at 0) grade the whole image, and the same five per tonal range
+    /// (`*_shadows`, `*_midtones`, `*_highlights`), split by the luma before grading at
+    /// `shadows_max` and `highlights_min`. `grading_lut` names a [`Texture`] holding a
     /// colour-grading table: N slices of N x N texels side by side (N² wide, N high, 16 and 32 the
     /// usual sizes), red across a slice, green down it and blue from slice to slice, indexed by
     /// and holding colours encoded for the screen, as an image editor makes one; an image of
     /// another shape counts as none. It applies after the tone curve, mixed in by
     /// `grading_lut_weight` (0 to 1, 0 off). The table cannot blend: a volume that overrides it
-    /// replaces it wherever the volume reaches, and its weight fades it in.
+    /// switches to its own wherever the volume reaches, and its weight fades it in. Read and
+    /// blended as [`BloomSettings`] is.
     ///
     /// [`Texture`]: crate::Texture
-    pub struct PostFxSettings {
-        pub overrides: u64,
-        pub bloom_intensity: f32,
-        pub bloom_threshold: f32,
-        pub bloom_threshold_knee: f32,
-        pub bloom_clamp: f32,
-        pub bloom_base_mix: f32,
-        pub bloom_high_mix: f32,
-        pub exposure: f32,
-        pub tonemap: u32,
-        pub saturation: f32,
-        pub contrast: f32,
-        pub gamma: f32,
-        pub gain: f32,
-        pub offset: f32,
-        pub vignette: f32,
-        pub vignette_shape: f32,
-        pub saturation_shadows: f32,
-        pub contrast_shadows: f32,
-        pub gamma_shadows: f32,
-        pub gain_shadows: f32,
-        pub offset_shadows: f32,
-        pub saturation_midtones: f32,
-        pub contrast_midtones: f32,
-        pub gamma_midtones: f32,
-        pub gain_midtones: f32,
-        pub offset_midtones: f32,
-        pub saturation_highlights: f32,
-        pub contrast_highlights: f32,
-        pub gamma_highlights: f32,
-        pub gain_highlights: f32,
-        pub offset_highlights: f32,
-        pub shadows_max: f32,
-        pub highlights_min: f32,
-        pub grain: f32,
-        pub grain_size: f32,
-        pub grain_speed: f32,
-        pub chromatic_aberration: f32,
-        pub fade: f32,
-        pub auto_exposure: f32,
-        pub exposure_min: f32,
-        pub exposure_max: f32,
-        pub adapt_to_bright: f32,
-        pub adapt_to_dark: f32,
-        pub antialiasing: u32,
-        pub dof_focus: f32,
-        pub dof_region: f32,
-        pub dof_near: f32,
-        pub dof_far: f32,
-        pub dof_blur: f32,
-        pub ambient_occlusion: f32,
-        pub ao_radius: f32,
-        pub motion_vectors: u32,
-        pub motion_blur: f32,
-        pub motion_blur_max: f32,
-        pub reflections: f32,
-        pub reflection_distance: f32,
-        pub reflection_roughness: f32,
-        pub reflection_temporal: f32,
-        pub grading_lut: Option<Entity>,
-        pub grading_lut_weight: f32,
+    pub struct ColorGradingSettings {
+        saturation / override_saturation: f32 = 1.0 => blend,
+        contrast / override_contrast: f32 = 1.0 => blend,
+        gamma / override_gamma: f32 = 1.0 => blend,
+        gain / override_gain: f32 = 1.0 => blend,
+        offset / override_offset: f32 = 0.0 => blend,
+        saturation_shadows / override_saturation_shadows: f32 = 1.0 => blend,
+        contrast_shadows / override_contrast_shadows: f32 = 1.0 => blend,
+        gamma_shadows / override_gamma_shadows: f32 = 1.0 => blend,
+        gain_shadows / override_gain_shadows: f32 = 1.0 => blend,
+        offset_shadows / override_offset_shadows: f32 = 0.0 => blend,
+        saturation_midtones / override_saturation_midtones: f32 = 1.0 => blend,
+        contrast_midtones / override_contrast_midtones: f32 = 1.0 => blend,
+        gamma_midtones / override_gamma_midtones: f32 = 1.0 => blend,
+        gain_midtones / override_gain_midtones: f32 = 1.0 => blend,
+        offset_midtones / override_offset_midtones: f32 = 0.0 => blend,
+        saturation_highlights / override_saturation_highlights: f32 = 1.0 => blend,
+        contrast_highlights / override_contrast_highlights: f32 = 1.0 => blend,
+        gamma_highlights / override_gamma_highlights: f32 = 1.0 => blend,
+        gain_highlights / override_gain_highlights: f32 = 1.0 => blend,
+        offset_highlights / override_offset_highlights: f32 = 0.0 => blend,
+        shadows_max / override_shadows_max: f32 = 0.09 => blend,
+        highlights_min / override_highlights_min: f32 = 0.5 => blend,
+        grading_lut / override_grading_lut: Option<Entity> = None => replace,
+        grading_lut_weight / override_grading_lut_weight: f32 = 0.0 => blend,
     }
 }
 
-impl PostFxSettings {
-    /// The `overrides` bit of `bloom_intensity`, and so on, in field order.
-    pub const BLOOM_INTENSITY: u64 = 1 << 0;
-    pub const BLOOM_THRESHOLD: u64 = 1 << 1;
-    pub const BLOOM_THRESHOLD_KNEE: u64 = 1 << 2;
-    pub const BLOOM_CLAMP: u64 = 1 << 3;
-    pub const BLOOM_BASE_MIX: u64 = 1 << 4;
-    pub const BLOOM_HIGH_MIX: u64 = 1 << 5;
-    pub const EXPOSURE: u64 = 1 << 6;
-    pub const TONEMAP: u64 = 1 << 7;
-    pub const SATURATION: u64 = 1 << 8;
-    pub const CONTRAST: u64 = 1 << 9;
-    pub const GAMMA: u64 = 1 << 10;
-    pub const GAIN: u64 = 1 << 11;
-    pub const OFFSET: u64 = 1 << 12;
-    pub const VIGNETTE: u64 = 1 << 13;
-    pub const VIGNETTE_SHAPE: u64 = 1 << 14;
-    pub const SATURATION_SHADOWS: u64 = 1 << 15;
-    pub const CONTRAST_SHADOWS: u64 = 1 << 16;
-    pub const GAMMA_SHADOWS: u64 = 1 << 17;
-    pub const GAIN_SHADOWS: u64 = 1 << 18;
-    pub const OFFSET_SHADOWS: u64 = 1 << 19;
-    pub const SATURATION_MIDTONES: u64 = 1 << 20;
-    pub const CONTRAST_MIDTONES: u64 = 1 << 21;
-    pub const GAMMA_MIDTONES: u64 = 1 << 22;
-    pub const GAIN_MIDTONES: u64 = 1 << 23;
-    pub const OFFSET_MIDTONES: u64 = 1 << 24;
-    pub const SATURATION_HIGHLIGHTS: u64 = 1 << 25;
-    pub const CONTRAST_HIGHLIGHTS: u64 = 1 << 26;
-    pub const GAMMA_HIGHLIGHTS: u64 = 1 << 27;
-    pub const GAIN_HIGHLIGHTS: u64 = 1 << 28;
-    pub const OFFSET_HIGHLIGHTS: u64 = 1 << 29;
-    pub const SHADOWS_MAX: u64 = 1 << 30;
-    pub const HIGHLIGHTS_MIN: u64 = 1 << 31;
-    pub const GRAIN: u64 = 1 << 32;
-    pub const GRAIN_SIZE: u64 = 1 << 33;
-    pub const GRAIN_SPEED: u64 = 1 << 34;
-    pub const CHROMATIC_ABERRATION: u64 = 1 << 35;
-    pub const FADE: u64 = 1 << 36;
-    pub const AUTO_EXPOSURE: u64 = 1 << 37;
-    pub const EXPOSURE_MIN: u64 = 1 << 38;
-    pub const EXPOSURE_MAX: u64 = 1 << 39;
-    pub const ADAPT_TO_BRIGHT: u64 = 1 << 40;
-    pub const ADAPT_TO_DARK: u64 = 1 << 41;
-    pub const ANTIALIASING: u64 = 1 << 42;
-    pub const DOF_FOCUS: u64 = 1 << 43;
-    pub const DOF_REGION: u64 = 1 << 44;
-    pub const DOF_NEAR: u64 = 1 << 45;
-    pub const DOF_FAR: u64 = 1 << 46;
-    pub const DOF_BLUR: u64 = 1 << 47;
-    pub const AMBIENT_OCCLUSION: u64 = 1 << 48;
-    pub const AO_RADIUS: u64 = 1 << 49;
-    pub const MOTION_VECTORS: u64 = 1 << 50;
-    pub const MOTION_BLUR: u64 = 1 << 51;
-    pub const MOTION_BLUR_MAX: u64 = 1 << 52;
-    pub const REFLECTIONS: u64 = 1 << 53;
-    pub const REFLECTION_DISTANCE: u64 = 1 << 54;
-    pub const REFLECTION_ROUGHNESS: u64 = 1 << 55;
-    pub const REFLECTION_TEMPORAL: u64 = 1 << 56;
-    pub const GRADING_LUT: u64 = 1 << 57;
-    pub const GRADING_LUT_WEIGHT: u64 = 1 << 58;
-    /// How many fields `overrides` can mark.
-    pub const FIELD_COUNT: u32 = 59;
-    /// Every field marked.
-    pub const ALL: u64 = (1 << 59) - 1;
-
-    /// The block that changes nothing: bloom off, no exposure shift, ACES, neutral grading and
-    /// vignette, and the effect parameters at the values the effects use once they are on.
-    pub const NEUTRAL: PostFxSettings = PostFxSettings {
-        overrides: 0,
-        bloom_intensity: 0.0,
-        bloom_threshold: 1.0,
-        bloom_threshold_knee: 0.5,
-        bloom_clamp: 3.0,
-        bloom_base_mix: 0.6,
-        bloom_high_mix: 1.0,
-        exposure: 0.0,
-        tonemap: 0,
-        saturation: 1.0,
-        contrast: 1.0,
-        gamma: 1.0,
-        gain: 1.0,
-        offset: 0.0,
-        vignette: 0.0,
-        vignette_shape: 0.125,
-        saturation_shadows: 1.0,
-        contrast_shadows: 1.0,
-        gamma_shadows: 1.0,
-        gain_shadows: 1.0,
-        offset_shadows: 0.0,
-        saturation_midtones: 1.0,
-        contrast_midtones: 1.0,
-        gamma_midtones: 1.0,
-        gain_midtones: 1.0,
-        offset_midtones: 0.0,
-        saturation_highlights: 1.0,
-        contrast_highlights: 1.0,
-        gamma_highlights: 1.0,
-        gain_highlights: 1.0,
-        offset_highlights: 0.0,
-        shadows_max: 0.09,
-        highlights_min: 0.5,
-        grain: 0.0,
+settings_group! {
+    /// What the camera adds to the image: `vignette` (off at 0) darkens the corners, narrowed by
+    /// `vignette_shape`; `grain`, `grain_size` and `grain_speed` add animated film grain;
+    /// `chromatic_aberration` reads red and blue apart towards the frame's edges; `fade` takes
+    /// the frame to black; `lens_flare` (0 for none) is how strongly the sun blooms in the lens,
+    /// ghosts strung along the line from the sun through the middle of the frame, drawn only
+    /// while the sun is in view and nothing solid covers it. Lengths on the screen (`grain_size`,
+    /// `chromatic_aberration`) are shares of the frame's height. Read and blended as
+    /// [`BloomSettings`] is.
+    pub struct CameraArtifactsSettings {
+        vignette / override_vignette: f32 = 0.0 => blend,
+        vignette_shape / override_vignette_shape: f32 = 0.125 => blend,
+        grain / override_grain: f32 = 0.0 => blend,
         // 1.6 pixels of a frame 1080 rows high.
-        grain_size: 1.6 / 1080.0,
-        grain_speed: 1.0,
-        chromatic_aberration: 0.0,
-        fade: 0.0,
-        auto_exposure: 0.0,
-        exposure_min: -6.0,
-        exposure_max: 8.0,
-        adapt_to_bright: 3.0,
-        adapt_to_dark: 10.0,
-        antialiasing: 0,
-        dof_focus: 10.0,
-        dof_region: 10.0,
-        dof_near: 5.0,
-        dof_far: 5.0,
-        dof_blur: 0.0,
-        ambient_occlusion: 0.0,
-        ao_radius: 1.0,
-        motion_vectors: 0,
-        motion_blur: 0.0,
+        grain_size / override_grain_size: f32 = 1.6 / 1080.0 => blend,
+        grain_speed / override_grain_speed: f32 = 1.0 => blend,
+        chromatic_aberration / override_chromatic_aberration: f32 = 0.0 => blend,
+        fade / override_fade: f32 = 0.0 => blend,
+        lens_flare / override_lens_flare: f32 = 0.0 => blend,
+    }
+}
+
+settings_group! {
+    /// Depth of field: off at `dof_blur` 0; otherwise sharp over the `dof_region` meters centred
+    /// on `dof_focus`, blurring over `dof_near` meters before that and `dof_far` meters after it
+    /// to a radius of `dof_blur` of the frame's height. Read and blended as [`BloomSettings`] is.
+    pub struct DepthOfFieldSettings {
+        dof_focus / override_dof_focus: f32 = 10.0 => blend,
+        dof_region / override_dof_region: f32 = 10.0 => blend,
+        dof_near / override_dof_near: f32 = 5.0 => blend,
+        dof_far / override_dof_far: f32 = 5.0 => blend,
+        dof_blur / override_dof_blur: f32 = 0.0 => blend,
+    }
+}
+
+settings_group! {
+    /// Motion blur: `motion_blur` is a shutter time in seconds (0 off), the smear at most
+    /// `motion_blur_max` of the frame's height long. Read and blended as [`BloomSettings`] is.
+    pub struct MotionBlurSettings {
+        motion_blur / override_motion_blur: f32 = 0.0 => blend,
         // 24 pixels of a frame 1080 rows high.
-        motion_blur_max: 24.0 / 1080.0,
-        reflections: 0.0,
-        reflection_distance: 8.0,
-        reflection_roughness: 0.3,
-        reflection_temporal: 0.0,
-        grading_lut: None,
-        grading_lut_weight: 0.0,
-    };
-
-    /// The neutral block with `fields` (each a `BLOOM_INTENSITY`-style bit) marked.
-    pub fn overriding(fields: &[u64]) -> PostFxSettings {
-        let mut settings = PostFxSettings::NEUTRAL;
-        for &f in fields {
-            settings.overrides |= f;
-        }
-        settings
+        motion_blur_max / override_motion_blur_max: f32 = 24.0 / 1080.0 => blend,
     }
 }
 
-impl PostFxSettings {
-    /// The block as JSON, for `render.stats`: every field but the mask, which only a volume
-    /// needs. A test keeps this in step with the component's fields.
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "bloom_intensity": self.bloom_intensity,
-            "bloom_threshold": self.bloom_threshold,
-            "bloom_threshold_knee": self.bloom_threshold_knee,
-            "bloom_clamp": self.bloom_clamp,
-            "bloom_base_mix": self.bloom_base_mix,
-            "bloom_high_mix": self.bloom_high_mix,
-            "exposure": self.exposure,
-            "tonemap": self.tonemap,
-            "saturation": self.saturation,
-            "contrast": self.contrast,
-            "gamma": self.gamma,
-            "gain": self.gain,
-            "offset": self.offset,
-            "vignette": self.vignette,
-            "vignette_shape": self.vignette_shape,
-            "saturation_shadows": self.saturation_shadows,
-            "contrast_shadows": self.contrast_shadows,
-            "gamma_shadows": self.gamma_shadows,
-            "gain_shadows": self.gain_shadows,
-            "offset_shadows": self.offset_shadows,
-            "saturation_midtones": self.saturation_midtones,
-            "contrast_midtones": self.contrast_midtones,
-            "gamma_midtones": self.gamma_midtones,
-            "gain_midtones": self.gain_midtones,
-            "offset_midtones": self.offset_midtones,
-            "saturation_highlights": self.saturation_highlights,
-            "contrast_highlights": self.contrast_highlights,
-            "gamma_highlights": self.gamma_highlights,
-            "gain_highlights": self.gain_highlights,
-            "offset_highlights": self.offset_highlights,
-            "shadows_max": self.shadows_max,
-            "highlights_min": self.highlights_min,
-            "grain": self.grain,
-            "grain_size": self.grain_size,
-            "grain_speed": self.grain_speed,
-            "chromatic_aberration": self.chromatic_aberration,
-            "fade": self.fade,
-            "auto_exposure": self.auto_exposure,
-            "exposure_min": self.exposure_min,
-            "exposure_max": self.exposure_max,
-            "adapt_to_bright": self.adapt_to_bright,
-            "adapt_to_dark": self.adapt_to_dark,
-            "antialiasing": self.antialiasing,
-            "dof_focus": self.dof_focus,
-            "dof_region": self.dof_region,
-            "dof_near": self.dof_near,
-            "dof_far": self.dof_far,
-            "dof_blur": self.dof_blur,
-            "ambient_occlusion": self.ambient_occlusion,
-            "ao_radius": self.ao_radius,
-            "motion_vectors": self.motion_vectors,
-            "motion_blur": self.motion_blur,
-            "motion_blur_max": self.motion_blur_max,
-            "reflections": self.reflections,
-            "reflection_distance": self.reflection_distance,
-            "reflection_roughness": self.reflection_roughness,
-            "reflection_temporal": self.reflection_temporal,
-            "grading_lut": self.grading_lut.map(Entity::to_bits),
-            "grading_lut_weight": self.grading_lut_weight,
-        })
+settings_group! {
+    /// Antialiasing and sharpening. `antialiasing` is 0 off, 1 FXAA, 2 TAA: a mode, so a volume
+    /// switches it from a weight of one half instead of blending it. `sharpen` is how hard the
+    /// image is sharpened, 0 to leave it alone: by the scale-up pass, with one filter at every
+    /// render scale, limited by the contrast around each pixel. Read and blended as
+    /// [`BloomSettings`] is.
+    pub struct AntialiasingSettings {
+        antialiasing / override_antialiasing: u32 = 0 => switch,
+        sharpen / override_sharpen: f32 = 0.0 => blend,
     }
 }
 
-impl Default for PostFxSettings {
-    /// The neutral block at the exposure the default sky is tuned for: the sky lights at the
-    /// radiance it is drawn with, and 0.6 EV down keeps a sunlit wall under it as bright as the
-    /// rest of the renderer's look expects.
-    fn default() -> Self {
-        PostFxSettings {
-            exposure: DEFAULT_EXPOSURE,
-            ..PostFxSettings::NEUTRAL
-        }
+settings_group! {
+    /// Ambient occlusion: `ambient_occlusion` (0 off, 1 fully dark in a crevice) is how much of
+    /// the indirect light the geometry within `ao_radius` meters of a pixel takes away. Read and
+    /// blended as [`BloomSettings`] is.
+    pub struct AmbientOcclusionSettings {
+        ambient_occlusion / override_ambient_occlusion: f32 = 0.0 => blend,
+        ao_radius / override_ao_radius: f32 = 1.0 => blend,
     }
 }
 
-/// The exposure a project starts from, in EV.
+settings_group! {
+    /// Screen-space reflections: `reflections` (0 off) is how strongly what a reflected ray finds
+    /// on the screen within `reflection_distance` meters replaces the environment, on surfaces
+    /// smoother than `reflection_roughness`; `reflection_temporal` (0 off) is how much of the
+    /// previous frame's reflection to keep, so the frames average one sample each into the
+    /// lobe. Read and blended as [`BloomSettings`] is.
+    pub struct ReflectionSettings {
+        reflections / override_reflections: f32 = 0.0 => blend,
+        reflection_distance / override_reflection_distance: f32 = 8.0 => blend,
+        reflection_roughness / override_reflection_roughness: f32 = 0.3 => blend,
+        reflection_temporal / override_reflection_temporal: f32 = 0.0 => blend,
+    }
+}
+
+/// The exposure a project starts from, in EV: the neutral exposure at the level the default sky
+/// is tuned for. The sky lights at the radiance it is drawn with, and 0.6 EV down keeps a sunlit
+/// wall under it as bright as the rest of the renderer's look expects.
 const DEFAULT_EXPOSURE: f32 = -0.6;
 
+/// Declares [`PostFx`] over the setting groups.
+macro_rules! post_fx {
+    ($($group:ident: $ty:ident),* $(,)?) => {
+        /// The settings one view renders with, a group of each: the `luna.renderer` singleton's
+        /// groups folded with every volume that reaches the view's eye.
+        #[derive(Clone, Copy, Debug, PartialEq, Default)]
+        pub struct PostFx {
+            $(pub $group: $ty,)*
+        }
+
+        impl PostFx {
+            /// Every group at its neutral settings, none of them marked.
+            pub const NEUTRAL: PostFx = PostFx {
+                $($group: $ty::NEUTRAL,)*
+            };
+
+            /// The descriptor of each group's component.
+            pub fn descriptors() -> Vec<ComponentDesc> {
+                vec![$(<$ty as Component>::descriptor(),)*]
+            }
+
+            /// Every group's settings as one JSON object, without their marks, for
+            /// `render.stats`.
+            pub fn to_json(&self) -> Value {
+                let mut out = Map::new();
+                $(self.$group.add_json(&mut out);)*
+                Value::Object(out)
+            }
+
+            /// Puts every group on `entity`.
+            pub fn insert(&self, registry: &mut Registry, entity: Entity) {
+                $(registry.insert(entity, (self.$group,));)*
+            }
+
+            /// Registers every group's component.
+            pub(crate) fn register(registry: &mut Registry) -> Vec<ComponentId> {
+                vec![$(registry.register::<$ty>(),)*]
+            }
+
+            /// Puts the groups `entity` lacks on it, at their defaults.
+            pub(crate) fn complete(registry: &mut Registry, entity: Entity) {
+                $(
+                    if registry.get::<$ty>(entity).is_none() {
+                        registry.insert(entity, ($ty::default(),));
+                    }
+                )*
+            }
+
+            /// `missing` with the groups `entity` holds in place of its own, and whether it holds
+            /// any.
+            fn of(registry: &Registry, entity: Entity, missing: PostFx) -> (PostFx, bool) {
+                let (mut fx, mut any) = (missing, false);
+                $(
+                    if let Some(group) = registry.get::<$ty>(entity) {
+                        fx.$group = *group;
+                        any = true;
+                    }
+                )*
+                (fx, any)
+            }
+
+            /// Folds what `other` marks into this, by `weight`.
+            fn blend(&mut self, other: &PostFx, weight: f32) {
+                $(self.$group.blend(&other.$group, weight);)*
+            }
+        }
+    };
+}
+
+post_fx! {
+    bloom: BloomSettings,
+    exposure: ExposureSettings,
+    tone_mapping: ToneMappingSettings,
+    grading: ColorGradingSettings,
+    artifacts: CameraArtifactsSettings,
+    depth_of_field: DepthOfFieldSettings,
+    motion_blur: MotionBlurSettings,
+    antialiasing: AntialiasingSettings,
+    ambient_occlusion: AmbientOcclusionSettings,
+    reflections: ReflectionSettings,
+}
+
 component! {
-    /// Blends the [`PostFxSettings`] of the same entity into every view whose eye stands inside
-    /// this box (or within `blend_radius` of it). The box is `half_extents` around the entity's
+    /// Blends the setting groups of the same entity ([`BloomSettings`] and the others of
+    /// [`PostFx`]) into every view whose eye stands inside this box (or within `blend_radius` of
+    /// it), each group only where it marks a setting. The box is `half_extents` around the entity's
     /// pose, its own axes included, so a rotated or scaled entity is a rotated or scaled box.
     ///
     /// `priority` orders overlapping volumes, the higher applying later; `bounded` false makes the
@@ -370,7 +426,8 @@ impl Default for PostFxVolume {
 struct Entry {
     entity: Entity,
     volume: PostFxVolume,
-    settings: PostFxSettings,
+    /// The groups the volume holds; the ones it lacks mark nothing.
+    settings: PostFx,
     /// The box's world axes and corner position, inverted.
     world_to_box: Affine3A,
     /// World size of the box; breaks a tie in priority, larger first.
@@ -380,12 +437,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(
-        entity: Entity,
-        pose: GlobalTransform,
-        volume: PostFxVolume,
-        settings: PostFxSettings,
-    ) -> Entry {
+    fn new(entity: Entity, pose: GlobalTransform, volume: PostFxVolume, settings: PostFx) -> Entry {
         let (scale, _, _) = pose.to_scale_rotation_translation();
         let scale = scale.abs();
         let half = Vec3::from_array(volume.half_extents).abs();
@@ -444,20 +496,20 @@ impl Entry {
 pub(crate) struct PostFxVolumes {
     entries: Vec<Entry>,
     logs: ChangeFeed,
-    /// The candidates of the last fold, kept to fold without allocating.
-    candidates: Vec<(f32, Entry)>,
+    /// The weights and entries of the last fold's candidates, kept to fold without allocating.
+    candidates: Vec<(f32, usize)>,
 }
 
 impl PostFxVolumes {
     /// Looks at the entities whose volume, settings or pose changed since the last call (every
     /// volume the first time, or after a log dropped entries).
     pub(crate) fn sync(&mut self, registry: &mut Registry) {
-        let ids = [
+        let mut ids = PostFx::register(registry);
+        ids.extend([
             registry.register::<PostFxVolume>(),
-            registry.register::<PostFxSettings>(),
             registry.register::<GlobalTransform>(),
             registry.register::<RenderTransform>(),
-        ];
+        ]);
         let changed = match self.logs.poll(registry, |_| {
             ids.iter().map(|&id| ChangeLogKey::Component(id)).collect()
         }) {
@@ -479,14 +531,12 @@ impl PostFxVolumes {
     }
 
     fn update(&mut self, registry: &Registry, entity: Entity) {
-        let found = registry.get::<PostFxVolume>(entity).copied().zip(
-            registry
-                .get::<PostFxSettings>(entity)
-                .copied()
-                .zip(render_pose(registry, entity)),
-        );
-        let entry =
-            found.map(|(volume, (settings, pose))| Entry::new(entity, pose, volume, settings));
+        // A volume without a group blends nothing and is not counted.
+        let (settings, any) = PostFx::of(registry, entity, PostFx::NEUTRAL);
+        let found = (registry.get::<PostFxVolume>(entity).copied())
+            .filter(|_| any)
+            .zip(render_pose(registry, entity));
+        let entry = found.map(|(volume, pose)| Entry::new(entity, pose, volume, settings));
         match (self.entries.iter().position(|e| e.entity == entity), entry) {
             (Some(i), Some(e)) => self.entries[i] = e,
             (Some(i), None) => {
@@ -498,125 +548,28 @@ impl PostFxVolumes {
     }
 
     /// The settings a view at `eye` renders with, and how many volumes blended into them.
-    pub(crate) fn resolve(&mut self, defaults: PostFxSettings, eye: Vec3) -> (PostFxSettings, u32) {
+    pub(crate) fn resolve(&mut self, defaults: PostFx, eye: Vec3) -> (PostFx, u32) {
+        let entries = &self.entries;
         self.candidates.clear();
-        self.candidates.extend(
-            self.entries
-                .iter()
-                .filter_map(|e| Some((e.weight(eye)?, *e))),
-        );
-        self.candidates.sort_unstable_by(|a, b| a.1.order(&b.1));
+        self.candidates
+            .extend((entries.iter().enumerate()).filter_map(|(i, e)| Some((e.weight(eye)?, i))));
+        self.candidates
+            .sort_unstable_by(|a, b| entries[a.1].order(&entries[b.1]));
         let mut settings = defaults;
-        for (weight, entry) in &self.candidates {
-            settings.blend(&entry.settings, *weight);
+        for &(weight, i) in &self.candidates {
+            settings.blend(&entries[i].settings, weight);
         }
         (settings, self.candidates.len() as u32)
     }
 }
 
-impl PostFxSettings {
-    /// Folds `other` into this block: the fields `other` marks, by `weight`, its tone mapping
-    /// mode once the weight reaches one half, and its grading table at any weight.
-    fn blend(&mut self, other: &PostFxSettings, weight: f32) {
-        macro_rules! lerp {
-            ($($field:ident => $bit:ident),* $(,)?) => {
-                $(
-                    if other.overrides & Self::$bit != 0 {
-                        // A full weight is an assignment, so a volume that fully wins is exact.
-                        self.$field = match weight >= 1.0 {
-                            true => other.$field,
-                            false => self.$field + (other.$field - self.$field) * weight,
-                        };
-                    }
-                )*
-            };
-        }
-        lerp!(
-            bloom_intensity => BLOOM_INTENSITY,
-            bloom_threshold => BLOOM_THRESHOLD,
-            bloom_threshold_knee => BLOOM_THRESHOLD_KNEE,
-            bloom_clamp => BLOOM_CLAMP,
-            bloom_base_mix => BLOOM_BASE_MIX,
-            bloom_high_mix => BLOOM_HIGH_MIX,
-            exposure => EXPOSURE,
-            saturation => SATURATION,
-            contrast => CONTRAST,
-            gamma => GAMMA,
-            gain => GAIN,
-            offset => OFFSET,
-            vignette => VIGNETTE,
-            vignette_shape => VIGNETTE_SHAPE,
-            saturation_shadows => SATURATION_SHADOWS,
-            contrast_shadows => CONTRAST_SHADOWS,
-            gamma_shadows => GAMMA_SHADOWS,
-            gain_shadows => GAIN_SHADOWS,
-            offset_shadows => OFFSET_SHADOWS,
-            saturation_midtones => SATURATION_MIDTONES,
-            contrast_midtones => CONTRAST_MIDTONES,
-            gamma_midtones => GAMMA_MIDTONES,
-            gain_midtones => GAIN_MIDTONES,
-            offset_midtones => OFFSET_MIDTONES,
-            saturation_highlights => SATURATION_HIGHLIGHTS,
-            contrast_highlights => CONTRAST_HIGHLIGHTS,
-            gamma_highlights => GAMMA_HIGHLIGHTS,
-            gain_highlights => GAIN_HIGHLIGHTS,
-            offset_highlights => OFFSET_HIGHLIGHTS,
-            shadows_max => SHADOWS_MAX,
-            highlights_min => HIGHLIGHTS_MIN,
-            grain => GRAIN,
-            grain_size => GRAIN_SIZE,
-            grain_speed => GRAIN_SPEED,
-            chromatic_aberration => CHROMATIC_ABERRATION,
-            fade => FADE,
-            auto_exposure => AUTO_EXPOSURE,
-            exposure_min => EXPOSURE_MIN,
-            exposure_max => EXPOSURE_MAX,
-            adapt_to_bright => ADAPT_TO_BRIGHT,
-            adapt_to_dark => ADAPT_TO_DARK,
-            dof_focus => DOF_FOCUS,
-            dof_region => DOF_REGION,
-            dof_near => DOF_NEAR,
-            dof_far => DOF_FAR,
-            dof_blur => DOF_BLUR,
-            ambient_occlusion => AMBIENT_OCCLUSION,
-            ao_radius => AO_RADIUS,
-            motion_blur => MOTION_BLUR,
-            motion_blur_max => MOTION_BLUR_MAX,
-            reflections => REFLECTIONS,
-            reflection_distance => REFLECTION_DISTANCE,
-            reflection_roughness => REFLECTION_ROUGHNESS,
-            reflection_temporal => REFLECTION_TEMPORAL,
-            grading_lut_weight => GRADING_LUT_WEIGHT,
-        );
-        // A table cannot lerp: the volume's replaces it wherever the volume reaches, and its
-        // weight, which does lerp, fades it in.
-        if other.overrides & Self::GRADING_LUT != 0 {
-            self.grading_lut = other.grading_lut;
-        }
-        // Modes cannot lerp: the volume's wins from a weight of one half.
-        if weight >= 0.5 {
-            if other.overrides & Self::TONEMAP != 0 {
-                self.tonemap = other.tonemap;
-            }
-            if other.overrides & Self::MOTION_VECTORS != 0 {
-                self.motion_vectors = other.motion_vectors;
-            }
-            if other.overrides & Self::ANTIALIASING != 0 {
-                self.antialiasing = other.antialiasing;
-            }
-        }
-        self.overrides |= other.overrides;
+/// The project's default settings: the setting groups on the `luna.renderer` singleton, each
+/// group it lacks at its default.
+pub fn post_fx_defaults(registry: &Registry) -> PostFx {
+    match registry.find_singleton(RENDERER) {
+        Some(e) => PostFx::of(registry, e, PostFx::default()).0,
+        None => PostFx::default(),
     }
-}
-
-/// The project's default settings: the `luna.renderer` singleton's [`PostFxSettings`], or the
-/// default block when it has none.
-pub fn post_fx_defaults(registry: &Registry) -> PostFxSettings {
-    registry
-        .find_singleton(RENDERER)
-        .and_then(|e| registry.get::<PostFxSettings>(e))
-        .copied()
-        .unwrap_or_default()
 }
 
 /// The exposure shift in EV that puts middle grey (0.18) on a scene whose average luminance is
@@ -640,7 +593,7 @@ pub fn adapt_exposure(current: f32, target: f32, to_bright: f32, to_dark: f32, d
 
 /// The settings a view at `eye` renders with, and how many volumes blended into them: the same
 /// answer the frame draws with, for agents and tests.
-pub fn post_fx_at(registry: &mut Registry, eye: [f32; 3]) -> (PostFxSettings, u32) {
+pub fn post_fx_at(registry: &mut Registry, eye: [f32; 3]) -> (PostFx, u32) {
     let defaults = post_fx_defaults(registry);
     let mut volumes = PostFxVolumes::default();
     volumes.sync(registry);

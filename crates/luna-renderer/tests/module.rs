@@ -687,7 +687,7 @@ fn strands_write_their_own_motion_right_after_they_are_drawn() {
     app.update();
     let passes = live_passes(&mut app);
     assert!(!passes.contains(&"strand_motion".to_owned()), "{passes:?}");
-    post_fx(&mut app).motion_vectors = 1;
+    set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
     app.update();
     let passes = live_passes(&mut app);
     let at = |name: &str| passes.iter().position(|p| p == name).unwrap();
@@ -886,7 +886,7 @@ fn a_dynamic_mesh_redraws_the_shadow_maps_where_it_was_or_is_when_written_and_no
 #[test]
 fn dynamic_meshes_write_their_own_motion_right_after_the_motion_pass() {
     let mut app = scene();
-    post_fx(&mut app).motion_vectors = 1;
+    set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
     app.update();
     let passes = live_passes(&mut app);
     assert!(passes.contains(&"velocity".to_owned()), "{passes:?}");
@@ -1072,10 +1072,10 @@ fn the_procedural_table_describes_the_entries_rust_calls() {
     assert_eq!(f[1]["output"], layout::<MadeTexture>());
 }
 
-/// The renderer's default post-process block on its singleton.
-fn post_fx(app: &mut App) -> &mut PostFxSettings {
+/// The renderer's default setting group `G` on its singleton.
+fn post_fx<G: luna_ecs::Component>(app: &mut App) -> &mut G {
     let singleton = app.registry.singleton(RENDERER);
-    app.registry.get_mut::<PostFxSettings>(singleton).unwrap()
+    app.registry.get_mut::<G>(singleton).unwrap()
 }
 
 #[test]
@@ -1086,7 +1086,7 @@ fn reflections_resolve_over_frames_only_when_asked_to() {
         !live_passes(&mut app).iter().any(|p| p.starts_with("ssr")),
         "nothing reflects with reflections off"
     );
-    post_fx(&mut app).reflections = 1.0;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 1.0;
     app.update();
     let passes = live_passes(&mut app);
     assert!(
@@ -1097,7 +1097,7 @@ fn reflections_resolve_over_frames_only_when_asked_to() {
         !passes.iter().any(|p| p == "ssr_resolve"),
         "one sample per frame needs no resolve: {passes:?}"
     );
-    post_fx(&mut app).reflection_temporal = 0.9;
+    post_fx::<ReflectionSettings>(&mut app).reflection_temporal = 0.9;
     app.update();
     app.update();
     let passes = live_passes(&mut app);
@@ -1257,7 +1257,7 @@ fn reflections_are_added_before_the_see_through_surfaces_and_the_strands_are_dra
         },
     ));
     add_strands(&mut app, 10);
-    post_fx(&mut app).reflections = 1.0;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 1.0;
     app.update();
     app.update();
     let passes = live_passes(&mut app);
@@ -1289,7 +1289,7 @@ fn a_frame_without_post_fx_records_no_bloom_pass() {
 fn bloom_adds_its_chain_between_the_post_process_slot_and_the_tonemap() {
     // A 256 x 256 frame has a 128 x 128 bloom chain halved down to 16: 4 mips.
     let mut app = scene_sized(256, 256);
-    post_fx(&mut app).bloom_intensity = 1.0;
+    post_fx::<BloomSettings>(&mut app).bloom_intensity = 1.0;
     app.update();
     let passes = live_passes(&mut app);
     let bloom: Vec<&String> = passes.iter().filter(|p| p.starts_with("bloom_")).collect();
@@ -1316,7 +1316,7 @@ fn the_bloom_chain_of_a_large_frame_halves_all_the_way_down_to_sixteen_pixels() 
     // A 4096 x 2048 frame has a 2048 x 1024 bloom chain, whose smaller side halves from 1024 to
     // 16 in six steps: 7 mips.
     let mut app = scene_sized(4096, 2048);
-    post_fx(&mut app).bloom_intensity = 1.0;
+    post_fx::<BloomSettings>(&mut app).bloom_intensity = 1.0;
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["bloom_passes"], 13, "bright, 6 down, 6 up");
@@ -1325,8 +1325,8 @@ fn the_bloom_chain_of_a_large_frame_halves_all_the_way_down_to_sixteen_pixels() 
 #[test]
 fn render_stats_reports_the_block_the_main_view_rendered_with() {
     let mut app = scene();
-    post_fx(&mut app).saturation = 0.5;
-    post_fx(&mut app).exposure = 1.5;
+    post_fx::<ColorGradingSettings>(&mut app).saturation = 0.5;
+    post_fx::<ExposureSettings>(&mut app).exposure = 1.5;
     app.update();
     let stats = app.invoke("render.stats", json!({})).unwrap();
     assert_eq!(stats["post_fx"]["saturation"], 0.5);
@@ -1338,9 +1338,10 @@ fn render_stats_reports_the_block_the_main_view_rendered_with() {
 fn a_volume_blends_into_the_frame_only_while_the_camera_stands_in_it() {
     let mut app = scene();
     // The scene's camera sits at z = 3.
-    let settings = PostFxSettings {
+    let settings = BloomSettings {
         bloom_intensity: 2.0,
-        ..PostFxSettings::overriding(&[PostFxSettings::BLOOM_INTENSITY])
+        override_bloom_intensity: true,
+        ..BloomSettings::NEUTRAL
     };
     let volume = app.registry.spawn((
         Transform::from_translation([0.0, 0.0, 3.0]),
@@ -1370,7 +1371,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "exposure_measure"));
-    post_fx(&mut app).auto_exposure = 1.0;
+    post_fx::<ExposureSettings>(&mut app).auto_exposure = 1.0;
     app.update();
     let with = live_passes(&mut app);
 
@@ -1380,7 +1381,7 @@ fn eye_adaptation_measures_the_frame_only_while_it_is_on() {
     let measure = at("exposure_measure").expect("a measure pass with adaptation on");
     assert_eq!(with[measure + 1], "exposure_adapt");
     assert!(at("tonemap").unwrap() > measure + 1, "{with:?}");
-    post_fx(&mut app).auto_exposure = 0.0;
+    post_fx::<ExposureSettings>(&mut app).auto_exposure = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
@@ -1401,7 +1402,7 @@ fn every_view_measures_its_own_frame_for_eye_adaptation() {
             ..Camera::default()
         },
     ));
-    post_fx(&mut app).auto_exposure = 1.0;
+    post_fx::<ExposureSettings>(&mut app).auto_exposure = 1.0;
     app.update();
     let passes = live_passes(&mut app);
     let count = |name: &str| passes.iter().filter(|p| *p == name).count();
@@ -1442,11 +1443,10 @@ fn a_render_target_is_copied_for_materials_only_once_one_names_it() {
 #[test]
 fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     let mut app = scene();
-    let fx = post_fx(&mut app);
-    fx.auto_exposure = 1.0;
-    fx.antialiasing = 1;
-    fx.dof_blur = 0.05;
-    fx.motion_blur = 1.0 / 60.0;
+    post_fx::<ExposureSettings>(&mut app).auto_exposure = 1.0;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 1;
+    post_fx::<DepthOfFieldSettings>(&mut app).dof_blur = 0.05;
+    post_fx::<MotionBlurSettings>(&mut app).motion_blur = 1.0 / 60.0;
     app.update();
     let look = ["dof", "motion_blur", "exposure_measure", "fxaa", "taa"];
     let lit = live_passes(&mut app);
@@ -1458,7 +1458,7 @@ fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
     set(&mut app, |s| s.debug_view = DebugView::Normal as u32);
     app.update();
     let debug = live_passes(&mut app);
-    post_fx(&mut app).antialiasing = 2;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 2;
     app.update();
     let temporal = live_passes(&mut app);
     for pass in look {
@@ -1474,12 +1474,12 @@ fn a_debug_view_records_none_of_the_passes_that_only_make_a_look() {
 fn anti_aliasing_adds_one_pass_after_the_tonemap() {
     let mut app = scene();
     let without = live_passes(&mut app);
-    post_fx(&mut app).antialiasing = 1;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 1;
     app.update();
     let with = live_passes(&mut app);
     let tonemap = with.iter().position(|p| p == "tonemap").unwrap();
     assert_eq!(with[tonemap + 1], "fxaa", "right after the tonemap");
-    post_fx(&mut app).antialiasing = 0;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
@@ -1487,15 +1487,15 @@ fn anti_aliasing_adds_one_pass_after_the_tonemap() {
 #[test]
 fn depth_of_field_blurs_before_bloom_and_only_when_it_is_on() {
     let mut app = scene_sized(96, 96);
-    post_fx(&mut app).bloom_intensity = 1.0;
+    post_fx::<BloomSettings>(&mut app).bloom_intensity = 1.0;
     app.update();
     let without = live_passes(&mut app);
-    post_fx(&mut app).dof_blur = 0.05;
+    post_fx::<DepthOfFieldSettings>(&mut app).dof_blur = 0.05;
     app.update();
     let with = live_passes(&mut app);
     let dof = with.iter().position(|p| p == "dof").expect("a dof pass");
     assert_eq!(with[dof + 1], "bloom_bright", "before bloom: {with:?}");
-    post_fx(&mut app).dof_blur = 0.0;
+    post_fx::<DepthOfFieldSettings>(&mut app).dof_blur = 0.0;
     app.update();
     assert_eq!(live_passes(&mut app), without, "off again: no extra pass");
 }
@@ -2259,25 +2259,25 @@ fn the_temporal_histories_are_held_only_while_their_effect_is_on() {
     let held =
         |app: &mut App| app.invoke("render.stats", json!({})).unwrap()["history_images"].clone();
     assert_eq!(held(&mut app), 0, "no temporal effect: no history is held");
-    post_fx(&mut app).antialiasing = 2;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 2;
     app.update();
     assert_eq!(
         held(&mut app),
         2,
         "the two images the resolve takes turns on"
     );
-    post_fx(&mut app).reflections = 1.0;
-    post_fx(&mut app).reflection_temporal = 0.9;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 1.0;
+    post_fx::<ReflectionSettings>(&mut app).reflection_temporal = 0.9;
     app.update();
     assert_eq!(held(&mut app), 4, "and the reflection resolve's two");
-    post_fx(&mut app).antialiasing = 0;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 0;
     app.update();
     assert_eq!(
         held(&mut app),
         2,
         "antialiasing off: its history is given back"
     );
-    post_fx(&mut app).reflection_temporal = 0.0;
+    post_fx::<ReflectionSettings>(&mut app).reflection_temporal = 0.0;
     app.update();
     assert_eq!(held(&mut app), 0, "nothing averaged: the reflections' too");
 }
@@ -2295,8 +2295,8 @@ fn texture_size(app: &mut App, name: &str) -> Option<(u64, u64)> {
 fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no_pass_after_it() {
     let mut app = scene_sized(64, 48);
     set(&mut app, |s| s.render_scale = 0.5);
-    post_fx(&mut app).antialiasing = 2;
-    post_fx(&mut app).bloom_intensity = 0.5;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 2;
+    post_fx::<BloomSettings>(&mut app).bloom_intensity = 0.5;
     app.update();
     let passes = live_passes(&mut app);
     assert!(passes.iter().any(|p| p == "taa"), "{passes:?}");
@@ -2324,11 +2324,11 @@ fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no
     assert_eq!(stats(&mut app)["history_images"], 2);
 
     // Sharpening is the pass after the tonemap, as it is for a frame drawn at the target's size.
-    set(&mut app, |s| s.sharpen = 1.0);
+    post_fx::<AntialiasingSettings>(&mut app).sharpen = 1.0;
     app.update();
     assert!(live_passes(&mut app).iter().any(|p| p == "upscale"));
     assert_eq!(texture_size(&mut app, "ldr"), Some((64, 48)));
-    set(&mut app, |s| s.sharpen = 0.0);
+    post_fx::<AntialiasingSettings>(&mut app).sharpen = 0.0;
 
     // The debug overlay tests against the scene's depth, which is as large as the frame: it gets
     // that depth at the target's size, in a frame that draws the overlay and in no other.
@@ -2349,7 +2349,7 @@ fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no
 
     // Every other antialiasing, and a debug view, keep the filter after the tonemap.
     for mode in [0, 1] {
-        post_fx(&mut app).antialiasing = mode;
+        post_fx::<AntialiasingSettings>(&mut app).antialiasing = mode;
         app.update();
         let passes = live_passes(&mut app);
         assert!(passes.iter().any(|p| p == "upscale"), "mode {mode}");
@@ -2361,7 +2361,7 @@ fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no
             "mode {mode}"
         );
     }
-    post_fx(&mut app).antialiasing = 2;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 2;
     set(&mut app, |s| s.debug_view = DebugView::Albedo as u32);
     app.update();
     let passes = live_passes(&mut app);
@@ -2383,31 +2383,30 @@ fn a_frame_below_the_targets_size_is_scaled_up_by_the_temporal_resolve_and_by_no
 }
 
 #[test]
-fn the_velocity_pass_runs_only_when_it_is_asked_for() {
+fn the_velocity_pass_runs_only_when_something_reads_it() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "velocity"));
-    post_fx(&mut app).motion_vectors = 1;
+    // The motion view shows it.
+    set(&mut app, |s| s.debug_view = DebugView::Velocity as u32);
     app.update();
     let with = live_passes(&mut app);
     assert!(with.iter().any(|p| p == "velocity"), "{with:?}");
-    // A consumer only reads the map: the frame is otherwise the one it was.
-    assert!(with.iter().any(|p| p == "lighting"), "{with:?}");
     assert_eq!(with.iter().filter(|p| *p == "velocity").count(), 1);
     let recorded = |app: &mut App| {
         app.invoke("render.stats", json!({})).unwrap()["motion_vector_passes"].clone()
     };
     assert_eq!(recorded(&mut app), 1, "the stats count the pass");
-    post_fx(&mut app).motion_vectors = 0;
+    set(&mut app, |s| s.debug_view = DebugView::Lit as u32);
     app.update();
     assert_eq!(recorded(&mut app), 0);
     // Reflections averaged over frames reproject with it too.
-    post_fx(&mut app).reflections = 1.0;
-    post_fx(&mut app).reflection_temporal = 0.9;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 1.0;
+    post_fx::<ReflectionSettings>(&mut app).reflection_temporal = 0.9;
     app.update();
     assert_eq!(recorded(&mut app), 1, "the resolve asked for one");
-    post_fx(&mut app).reflections = 0.0;
-    post_fx(&mut app).reflection_temporal = 0.0;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 0.0;
+    post_fx::<ReflectionSettings>(&mut app).reflection_temporal = 0.0;
     app.update();
     assert_eq!(
         live_passes(&mut app),
@@ -2421,7 +2420,7 @@ fn motion_blur_records_its_pass_and_the_velocity_it_reads() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "motion_blur"));
-    post_fx(&mut app).motion_blur = 1.0 / 60.0;
+    post_fx::<MotionBlurSettings>(&mut app).motion_blur = 1.0 / 60.0;
     app.update();
     let with = live_passes(&mut app);
     let blur = with
@@ -2438,7 +2437,7 @@ fn motion_blur_records_its_pass_and_the_velocity_it_reads() {
         with.iter().position(|p| p == "tonemap").unwrap() > blur,
         "{with:?}"
     );
-    post_fx(&mut app).motion_blur = 0.0;
+    post_fx::<MotionBlurSettings>(&mut app).motion_blur = 0.0;
     app.update();
     assert_eq!(
         live_passes(&mut app),
@@ -2453,7 +2452,7 @@ fn temporal_anti_aliasing_records_its_resolve_between_bloom_and_tonemap() {
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "taa"));
     // Mode 2 is the temporal one; FXAA (1) is a pass after the tonemap and records no resolve.
-    post_fx(&mut app).antialiasing = 2;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 2;
     app.update();
     let with = live_passes(&mut app);
     let taa = with.iter().position(|p| p == "taa").expect("a resolve");
@@ -2469,12 +2468,12 @@ fn temporal_anti_aliasing_records_its_resolve_between_bloom_and_tonemap() {
         !with.iter().any(|p| p == "fxaa"),
         "the temporal mode is not also the FXAA one: {with:?}"
     );
-    post_fx(&mut app).antialiasing = 1;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 1;
     app.update();
     let fxaa = live_passes(&mut app);
     assert!(!fxaa.iter().any(|p| p == "taa"), "{fxaa:?}");
     assert!(fxaa.iter().any(|p| p == "fxaa"), "{fxaa:?}");
-    post_fx(&mut app).antialiasing = 0;
+    post_fx::<AntialiasingSettings>(&mut app).antialiasing = 0;
     app.update();
     assert_eq!(
         live_passes(&mut app),
@@ -2488,7 +2487,7 @@ fn reflections_record_one_pass_between_lighting_and_the_tonemap() {
     let mut app = scene();
     let without = live_passes(&mut app);
     assert!(!without.iter().any(|p| p == "ssr"));
-    post_fx(&mut app).reflections = 1.0;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 1.0;
     app.update();
     let with = live_passes(&mut app);
     let ssr = with
@@ -2504,7 +2503,7 @@ fn reflections_record_one_pass_between_lighting_and_the_tonemap() {
         "{with:?}"
     );
     assert_eq!(with.iter().filter(|p| *p == "ssr").count(), 1);
-    post_fx(&mut app).reflections = 0.0;
+    post_fx::<ReflectionSettings>(&mut app).reflections = 0.0;
     app.update();
     assert_eq!(
         live_passes(&mut app),

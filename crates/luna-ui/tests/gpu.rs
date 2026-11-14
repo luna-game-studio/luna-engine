@@ -85,7 +85,7 @@ fn app(backend: Backend) -> Option<App> {
     // At exposure 0 the frame under the UI is the sky the goldens were drawn over.
     let renderer = app.registry.singleton(luna_renderer::RENDERER);
     app.registry
-        .get_mut::<luna_renderer::PostFxSettings>(renderer)
+        .get_mut::<luna_renderer::ExposureSettings>(renderer)
         .unwrap()
         .exposure = 0.0;
     app.add_module(UiModule::default()).unwrap();
@@ -223,7 +223,7 @@ fn ui_over_a_frame_the_temporal_resolve_scaled_up_is_drawn_at_the_targets_size()
                 .unwrap()
                 .render_scale = render_scale;
             app.registry
-                .get_mut::<luna_renderer::PostFxSettings>(renderer)
+                .get_mut::<luna_renderer::AntialiasingSettings>(renderer)
                 .unwrap()
                 .antialiasing = 2;
             let mut l = DrawList::new();
