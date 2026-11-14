@@ -5,7 +5,6 @@
 //! are written to, which this crate does not know. Schema types map to documents through serde.
 
 mod de;
-mod id;
 mod parse;
 mod ser;
 mod value;
@@ -14,7 +13,7 @@ mod write;
 use std::fmt;
 
 pub use de::from_document;
-pub use id::AssetId;
+pub use luna_data::AssetId;
 pub use parse::parse;
 pub use ser::{attr, attr_word, to_document, word};
 pub use value::Value;

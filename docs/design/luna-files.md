@@ -107,6 +107,17 @@ pub enum Where { Pos(Pos), Pointer(String) }
 
 The `toml` and `toml_edit` parts are behind `cfg(not(target_arch = "wasm32"))` in `luna-data`'s own manifest, so no feature has to be kept off and no TOML code reaches the web module (decision 2; FORMATS §5.2: 241–273 KB saved).
 
+**As built (F1).** `crates/luna-data`, where the table above is less precise:
+
+- **Signatures.** `toml::write(&Table, Width) -> String`: a file's root is a table, and `Width::F32` or `Width::F64` is the width of every float the call writes. `Edit::open(text, Width)` takes the width once; then `apply(&Table)`, `set(path, &Item) -> Result<(), String>` and `remove(path) -> bool` over a path of keys and entry indices (`["entity", "3", "MeshInstance", "material"]`), and `push_entry(key, &Table) -> Result<(), String>`, which refuses a key that holds no array of tables. `set` adds a missing key at the end of its table. `AssetId::parse` returns a `Diagnostic`, whose `message` keeps today's callers compiling. `Reference::asset(path, id, part)` builds a reference and refuses a path that holds `#` or `:`. `Table` has `new`, `with_capacity`, `get`, `get_mut`, `insert`, `remove` and `iter`. Models compare equal whatever their positions, number text and key order (`Item: PartialEq`), and floats compare by their bits.
+- **Number text** is `DeFloat::as_str`, which drops `_` (`1_000.5` keeps `1000.5`).
+- **JSON.** `json::parse` reads into the model directly, keeping the key order, and refuses `null`, a key written twice and an integer above `i64::MAX`, each at its JSON Pointer. A syntax error is at its line and column. `json::write` and `Item::to_json` write `inf` and `nan` as JSON's `null`, since JSON has no such numbers, and reading refuses it. `Item` implements `Serialize`, so `serde_json::to_string_pretty(&item)` gives indented JSON.
+- **`from_item`** reads an enum only as the name of a unit variant. serde stops at its first error, so it returns one.
+- **`when`.** `when::conflicts` checks every two overrides of a table with as many tags, since a build with both their tags has both. A tie is reported even when an override with more tags also sets the key. An override that is not a table is an error.
+- **Edits** match entries only by `name`: an array of tables whose entries have none is written anew. A new header or entry prints after the table before it, with a blank line.
+- **The canonical writer** keeps the model's key order and takes headers from the model's shape. Top-level tables and arrays of tables become headers. A top-level table holding only tables none of which is a component (`singleton`, `importer`, a project's `module`) gets a header per name. `when` sub-tables follow their table, and a root's own keys go before its first header.
+- **Tests.** `crates/luna-data/tests/demo.scene.toml` is the demo scene converted for `speed.rs`. F2 converts the scene itself and can point the test at it. `write.rs` reads written text with `toml` 0.8.23, a TOML 1.0 reader from the local cargo cache, as a dev-dependency. `web_graph.rs` reads `cargo tree`, as the slice says, not `cargo metadata`.
+
 ### 2.5 Hashes over the model
 
 Hashes that covered canonical text hash the model instead, so a comment or a layout change re-imports nothing and moves no pack byte (decision 2):
@@ -1085,6 +1096,8 @@ Every reader reports every error it finds as `path:line:col: message` (1-based, 
 | a duplicate key or `[[entity]]` name | both positions |
 | a TOML date or time | `luna takes no dates; write the value as a string or a number in the field's unit` |
 
+**As built (F1).** `toml::parse` also rewords a bare word (`motion_type = static`: `a name is a string: write "static"`) and a unit on an unquoted number (`mass = 20kg`: `a number carries no unit: write 20, in the field's unit`). A duplicate key names both positions (`` `a` is written twice: at 2:1 and 3:1 ``), and an integer outside `i64` is refused (`an integer is at most 9223372036854775807`). An unquoted `@path#id` turns the rest of its line into a comment, which can leave an inline table open, so the parser's own errors after it are dropped as its echoes. `[singleton.luna.script]` is recognised in `singleton` and `importer` headers only, since a project's `[module.game.combat]` and a manifest's `[module.provides.apis]` read alike. The messages for quoted units and `#hex` colours, and a duplicate `[[entity]]` name, need the entity reader, so they come with F2.
+
 ### 13.2 Descriptor errors
 
 Unchanged in substance from today's reader (design §2.7, A1): an unknown component, field, enum or flag name with the nearest names; a wrong type or array length; a reference that resolves to nothing; an ambiguous short name with every candidate; a part path that names no part. Each now carries its own position (today list elements get their line's, INVENTORY P8).
@@ -1095,15 +1108,17 @@ Decision 12 sets the gates again from the new reader, on the machine the tests r
 
 | Gate | Today | New | Test |
 |---|---|---|---|
-| TOML parse of the demo scene (`luna_data::toml::parse`, positions) | 100 µs (`luna-format/tests/speed.rs:40`) | 300 µs (measured 193 µs with `DeTable`, FORMATS §5.1) | `crates/luna-data/tests/speed.rs` |
-| TOML parse of 10,002 entities | 10 ms | 30 ms (measured 20.6 ms) | the same |
-| JSON parse of 10,002 entities into the model | — | 10 ms (serde_json measured 6.8 ms) | the same |
+| TOML parse of the demo scene (`luna_data::toml::parse`, positions) | 100 µs (`luna-format/tests/speed.rs:40`) | 400 µs as built, measured 310 µs (300 µs planned from `DeTable`'s 193 µs, FORMATS §5.1) | `crates/luna-data/tests/speed.rs` |
+| TOML parse of 10,002 entities | 10 ms | 50 ms as built, measured 39.6 ms (30 ms planned from `DeTable`'s 20.6 ms) | the same |
+| JSON parse of 10,002 entities into the model | — | 10 ms, measured 8.8 ms (serde_json alone 6.8 ms) | the same |
 | Demo scene text to binary scene | 400 µs (`examples/demo/tests/scene_text.rs:85`, measured 257 µs) | 500 µs | the same test, over `demo.scene.toml` |
 | Registry save of the demo scene as an edit (§3.4) | — | set by F2 from its measurement | `examples/demo/tests/scene_text.rs` |
 | First docs search with every module's docs | 10 ms (`examples/demo/tests/docs_cost.rs:46`, about 5 ms) | 10 ms, with Markdown parsing and generated entries | the same |
 | The web module's dependency graph | — | no `toml`, `toml_edit`, `toml_parser` or `pulldown-cmark` for `wasm32-unknown-unknown` | `luna-data/tests/web_graph.rs` (F1), over `cargo metadata` |
 
 The load of a scene from a pack (binary) and the browser's JSON (`luna.json`, manifests, docs) have no new gate: packs keep binary scenes, and the JSON entries are a few kilobytes.
+
+**As built (F1).** Measured on the Intel Core i5-14490F, the test pinned to one P-core (`taskset -c 2`), release build, no other cargo process running and a load average of 1.5 to 2.6; medians of 21 runs. The demo scene (100 entities, 17 KB) parses in 310 µs, against 192 µs for `DeTable` alone. 10,000 entities (1.7 MB) parse in 39.6 ms, against 23 ms for `DeTable` alone. Their JSON (1.5 MB) reads in 8.8 ms. Turning `DeTable` into the owned model, with its positions and number text, costs about 1.2 µs an entity, most of it allocating the model, so the TOML gates are set again from these medians: the demo scene 400 µs and 10,000 entities 50 ms (`the_demo_scene_parses_in_400_us_and_10k_entities_in_50_ms`). The JSON gate stays at 10 ms.
 
 ## 15. Dependencies
 
