@@ -443,12 +443,15 @@ pub(crate) fn link(
                 sig,
                 captures: names(),
             }),
-            // Only a top-level function is in scope where the registration goes.
-            ("script", Some(sig)) if !f.key.contains('/') => Some(Rewrite::Script {
-                id: d.id,
-                sig,
-                name: frame_name(&f.key).to_string(),
-            }),
+            // Only a top-level function is in scope where the registration goes: its key's path
+            // past the file is a bare name.
+            ("script", Some(sig)) if !f.key[f.file.len() + 1..].contains('/') => {
+                Some(Rewrite::Script {
+                    id: d.id,
+                    sig,
+                    name: frame_name(&f.key).to_string(),
+                })
+            }
             _ => None,
         };
         plans.entry(f.file.clone()).or_default().extend(rewrite);

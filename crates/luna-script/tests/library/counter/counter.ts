@@ -1,7 +1,7 @@
 // The example counter script module (`examples/demo/assets/modules/counter`) with what the
 // module-library tests exercise beside it: helpers its systems and capabilities call, a clock
-// system in each stage, a parallel system, and functions that run interpreted. `src/lib.rs` is
-// its module library, written by hand in the shape `luna-tsc` emits.
+// system in each stage, a parallel system, and functions that run interpreted (one in
+// `lib/memory.ts`). `src/lib.rs` is its module library, written by hand as `luna-tsc` emits.
 
 import { capability, channel, component, entity, f64, singleton, system, u32, Status } from "luna";
 import type { CapabilityContext, Chunk, Entity } from "luna";
@@ -12,12 +12,12 @@ export const Gain = component("example.counter_js::Gain", { value: u32 }, { defa
 export const Clock = component("example.counter_js::Clock", { dt: f64, step: f64, fixedDt: f64, fixedStep: f64 });
 export const Stepped = channel("example.counter_js::Stepped", { counter: entity, value: u32 }, { capacity: 1024 });
 
-// The gains set since the module loaded: a cache `load` empties.
-let gains: number[] = [];
+// The gains set since the module loaded, in a file of a subdirectory: a cache `load` empties.
+import { gains, remember } from "./lib/memory";
 
 export function load(): void {
   const input: Entity = singleton("example.counter_js");
-  gains = [];
+  gains.length = 0;
 
   system({
     name: "example.counter_js.increment",
@@ -134,9 +134,4 @@ export function scaled(e: Entity, value: number, gain: number): number {
 /** Spawns a counter at 0; returns its entity. */
 function spawnCounter(cx: CapabilityContext): Entity {
   return cx.commands.spawn([[Counter, { value: 0 }], [Scaled, { value: 0 }]]);
-}
-
-/** Keeps a gain in the module's cache. It writes module state, so it runs interpreted. */
-function remember(gain: number): void {
-  gains.push(gain);
 }

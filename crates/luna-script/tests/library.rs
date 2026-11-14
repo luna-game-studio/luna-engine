@@ -59,7 +59,8 @@ fn install(test: &str) -> (PathBuf, PathBuf) {
     let dir = root().join("target/compiled-modules/tests").join(test);
     std::fs::create_dir_all(&dir).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/counter");
-    for f in ["counter.luna", "counter.ts"] {
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    for f in ["counter.luna", "counter.ts", "lib/memory.ts"] {
         std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
     }
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
@@ -280,7 +281,7 @@ fn an_argument_of_another_type_runs_the_interpreted_body() {
 }
 
 #[test]
-fn a_compiled_function_calls_an_interpreted_one_through_the_trampoline() {
+fn a_compiled_function_calls_an_interpreted_one_in_a_subdirectory_through_the_trampoline() {
     let (manifest, lib) = install("trampoline");
     let mut app = counter(&manifest, Some(Library::File(lib)));
     let (calls, jumps) = (compiled_calls(), trampolines());

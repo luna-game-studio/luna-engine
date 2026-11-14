@@ -1,6 +1,6 @@
 //! The module library of `counter.ts`, written by hand in the shape `luna-tsc` emits: one Rust
 //! function per compiled TypeScript function, its TypeScript above each statement, the
-//! dispatch the description's ids name, and the description itself. `counter.ts#remember`
+//! dispatch the description's ids name, and the description itself. `lib/memory.ts#remember`
 //! writes module state and `counter_js.spawn` and `counter_js.gains` build arrays, so they run
 //! interpreted; `remember` is reached through the trampoline.
 //!
@@ -67,7 +67,7 @@ const DESCRIPTION: &str = r#"{
      "kind": "system", "id": 2147483650, "captures": []},
     {"key": "counter.ts#load/system[example.counter_js.fixed_clock].run", "fingerprint": "4f8e5dc21bb9228f",
      "kind": "system", "id": 2147483651, "captures": []},
-    {"key": "counter.ts#load/capability[counter_js.gain.set]", "fingerprint": "bdd28b340a51c70c",
+    {"key": "counter.ts#load/capability[counter_js.gain.set]", "fingerprint": "b80b9397d4e0ed69",
      "kind": "handler", "id": 2147483652, "captures": [["input", "entity"], ["Gain", "handle"]],
      "params": ["cx", {"record": [["gain", "num"]]}], "result": {"record": [["gain", "num"]]}},
     {"key": "counter.ts#load/capability[counter_js.gain.get]", "fingerprint": "cb6393ae4a0b432a",
@@ -79,7 +79,7 @@ const DESCRIPTION: &str = r#"{
     {"key": "counter.ts#spawnCounter", "fingerprint": "a3ec6bdf60259cc7",
      "kind": "helper", "id": 2147483655, "captures": [["Counter", "handle"], ["Scaled", "handle"]],
      "params": ["cx"], "result": "entity"},
-    {"key": "counter.ts#remember", "kind": "script", "id": 2147483656,
+    {"key": "lib/memory.ts#remember", "kind": "script", "id": 2147483656,
      "params": ["num"], "result": "void"}
   ],
   "sites": [
