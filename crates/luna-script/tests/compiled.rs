@@ -615,3 +615,65 @@ export function load(): void {
         assert!(e.detail.contains("calls itself"), "{f}: {}", e.detail);
     }
 }
+
+#[test]
+fn names_that_mangle_alike_or_like_emitted_ones_stay_apart_in_both_forms() {
+    let code = r#"import { capability, component, f64, system } from "luna";
+import type { CapabilityContext, Chunk } from "luna";
+
+export const P = component("t.names::P", { x: f64, x$: f64, xS: f64 });
+
+function clamp(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+export function load(): void {
+  system({ name: "t.names.step", query: { write: [P] },
+    run(chunk: Chunk) {
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        const t0 = p.x(i) + 1;
+        p.setX(i, t0);
+        p.setX$(i, p.xS(i) + 2);
+      }
+    },
+  });
+  capability({ id: "t.names.mix", effects: "read_only", summary: "Names.",
+    args: { a: "number" } }, (cx: CapabilityContext, { a }: { a: number }) => {
+    const v$ = a + 1;
+    const vS = a + 2;
+    const _v = a + 3;
+    const __v = a + 4;
+    const f0_clamp = 5, f1_clamp = 6, f2_clamp = 7, f3_clamp = 8;
+    const t0 = clamp(a, 0, 1);
+    const Some = 9, None = 10;
+    const as = 11, as_ = 12;
+    return { v$, vS, _v, __v, f: f0_clamp + f1_clamp + f2_clamp + f3_clamp + clamp(a, 0, 10), t0, Some, None, as, as_ };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#load/system[t.names.step].run",
+        "main.ts#load/capability[t.names.mix]",
+    ];
+    let (r, ..) = same_in_both_forms("t.names", code, &keys, |app| {
+        let bytes: Vec<u8> = [1.0f64, 2.0, 3.0]
+            .iter()
+            .flat_map(|x| x.to_ne_bytes())
+            .collect();
+        let e = spawn(app, &[("t.names::P", &bytes)]);
+        app.update();
+        let p = read(app, e, "t.names::P").unwrap();
+        let p: Vec<f64> = (p.chunks(8))
+            .map(|b| f64::from_ne_bytes(b.try_into().unwrap()))
+            .collect();
+        json!([app.invoke("t.names.mix", json!({ "a": 4 })).unwrap(), p])
+    });
+    assert_eq!(
+        r,
+        json!([
+            { "v$": 5, "vS": 6, "_v": 7, "__v": 8, "f": 30, "t0": 1, "Some": 9, "None": 10, "as": 11, "as_": 12 },
+            [2.0, 5.0, 3.0]
+        ])
+    );
+}

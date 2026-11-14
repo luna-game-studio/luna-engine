@@ -163,7 +163,7 @@ fn emitted_code_has_no_unwrap_unchecked_index_saturating_cast_or_integer_divisio
         .function("main.ts#load/system[t.emit.move].run")
         .unwrap();
     assert!(
-        step.contains("let per: f64 = (f64::from(t0[i].hits) / f64::from((rt::to_int32(f64::from(t0[i].small)) | (1_i32))));"),
+        step.contains("let l_per: f64 = (f64::from(t0[l_i].hits) / f64::from((rt::to_int32(f64::from(t0[l_i].small)) | (1_i32))));"),
         "{step}"
     );
     assert!(step.contains("% 7.0_f64)"), "{step}");
@@ -203,8 +203,8 @@ fn each_typescript_line_is_a_comment_above_its_statements() {
     };
     above(
         "// const s = clampSpeed(b.speed(i), LIMIT);",
-        "let s: f64 = f",
+        "let l_s: f64 = f",
     );
-    above("// n -= 1;", "n = (n - 1.0_f64);");
-    above("// b.setHits(i, (b.hits(i) + 1) >>> 0);", "t0[i].hits = ");
+    above("// n -= 1;", "l_n = (l_n - 1.0_f64);");
+    above("// b.setHits(i, (b.hits(i) + 1) >>> 0);", "t0[l_i].hits = ");
 }

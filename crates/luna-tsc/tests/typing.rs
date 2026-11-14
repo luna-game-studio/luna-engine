@@ -88,8 +88,11 @@ fn a_loop_index_below_chunk_len_is_an_integer_and_its_row_reads_have_no_bounds_c
     ));
     let rust = compiled(&out, STEP);
     assert_eq!(out.type_of(STEP, "i"), Some("index"));
-    assert!(rust.contains("for i in 0..chunk.len()"), "{rust}");
-    assert!(rust.contains("[i].x") && rust.contains("[i].y"), "{rust}");
+    assert!(rust.contains("for l_i in 0..chunk.len()"), "{rust}");
+    assert!(
+        rust.contains("[l_i].x") && rust.contains("[l_i].y"),
+        "{rust}"
+    );
     assert!(!rust.contains(".get("), "{rust}");
 }
 
@@ -106,10 +109,10 @@ fn u32_times_u32_stays_a_double_and_its_store_wraps_as_a_typed_array_store() {
     let rust = compiled(&out, STEP);
     assert_eq!(out.type_of(STEP, "v"), Some("num"));
     assert!(
-        rust.contains("let v: f64 = (f64::from(t0[i].a) * f64::from(t0[i].b));"),
+        rust.contains("let l_v: f64 = (f64::from(t0[l_i].a) * f64::from(t0[l_i].b));"),
         "{rust}"
     );
-    assert!(rust.contains("t0[i].a = rt::to_uint32(v);"), "{rust}");
+    assert!(rust.contains("t0[l_i].a = rt::to_uint32(l_v);"), "{rust}");
 }
 
 #[test]
@@ -127,13 +130,16 @@ fn fround_of_f32_operands_is_f32_arithmetic() {
     let rust = compiled(&out, STEP);
     assert_eq!(out.type_of(STEP, "s"), Some("f32"));
     assert_eq!(out.type_of(STEP, "d"), Some("f32"));
-    assert!(rust.contains("let s: f32 = (t0[i].x * t0[i].y);"), "{rust}");
-    // A double operand: the product in f64, then rounded once.
     assert!(
-        rust.contains("let d: f32 = ((f64::from(t0[i].x) * 2.0_f64) as f32);"),
+        rust.contains("let l_s: f32 = (t0[l_i].x * t0[l_i].y);"),
         "{rust}"
     );
-    assert!(rust.contains("t0[i].x = s;"), "{rust}");
+    // A double operand: the product in f64, then rounded once.
+    assert!(
+        rust.contains("let l_d: f32 = ((f64::from(t0[l_i].x) * 2.0_f64) as f32);"),
+        "{rust}"
+    );
+    assert!(rust.contains("t0[l_i].x = l_s;"), "{rust}");
 }
 
 #[test]
@@ -154,14 +160,17 @@ fn bit_operators_give_int32() {
     assert_eq!(out.type_of(STEP, "b"), Some("uint32"));
     assert_eq!(out.type_of(STEP, "c"), Some("int32"));
     assert!(
-        rust.contains("let a: i32 = (rt::to_int32(f64::from(t0[i].a)) | 0);")
-            || rust.contains("rt::to_int32(f64::from(t0[i].a))"),
+        rust.contains("let l_a: i32 = (rt::to_int32(f64::from(t0[l_i].a)) | 0);")
+            || rust.contains("rt::to_int32(f64::from(t0[l_i].a))"),
         "{rust}"
     );
     assert!(rust.contains(".wrapping_shr("), "{rust}");
     // An int32 stored in a u32 field wraps as ToUint32 does.
-    assert!(rust.contains("t0[i].a = (c).cast_unsigned();"), "{rust}");
-    assert!(rust.contains("t0[i].b = b;"), "{rust}");
+    assert!(
+        rust.contains("t0[l_i].a = (l_c).cast_unsigned();"),
+        "{rust}"
+    );
+    assert!(rust.contains("t0[l_i].b = l_b;"), "{rust}");
 }
 
 #[test]
@@ -303,14 +312,14 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
     compiled(&out, "main.ts#twice");
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("t0[i].x = f1_twice(cx, &Cap1 {  }, t0[i].y)?;"),
+        rust.contains("t0[l_i].x = f1_twice(cx, &Cap1 {  }, t0[l_i].y)?;"),
         "{rust}"
     );
 }
 
 #[test]
 fn operands_are_evaluated_in_source_order() {
-    // `a[i] += f()` of an array compiles with arrays; here the same order on a column and a
+    // `a[l_i] += f()` of an array compiles with arrays; here the same order on a column and a
     // local: the left operand is read before `f` runs, and arguments run left to right.
     let out = compile(&format!(
         "{}function f(x: number): number {{ return x + 1; }}\nfunction g(x: number): number {{ return x * 2; }}\n",
@@ -326,12 +335,12 @@ fn operands_are_evaluated_in_source_order() {
     ));
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("a = (a + f1_f(cx, &Cap1 {  }, a)?);"),
+        rust.contains("l_a = (l_a + f1_f(cx, &Cap1 {  }, l_a)?);"),
         "{rust}"
     );
-    let store = &rust[at(&rust, "t0[i].y = ")..];
+    let store = &rust[at(&rust, "t0[l_i].y = ")..];
     let (read, g, f) = (
-        at(store, "t0[i].y +"),
+        at(store, "t0[l_i].y +"),
         at(store, "f2_g("),
         at(store, "f1_f("),
     );

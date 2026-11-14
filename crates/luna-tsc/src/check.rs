@@ -653,7 +653,21 @@ fn describe(p: &PTy) -> String {
     }
 }
 
-/// A Rust identifier for TypeScript name `name`.
+/// TypeScript name `name` with `_` as `__` and `$` as `_S`: distinct names stay distinct, and
+/// no result has a lone `_` before another letter or at its end.
+fn escape(name: &str) -> String {
+    let mut s = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '_' => s.push_str("__"),
+            '$' => s.push_str("_S"),
+            c => s.push(c),
+        }
+    }
+    s
+}
+
+/// The Rust name of field or capture `name`: escaped, with a `_` after a Rust keyword.
 pub(crate) fn ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
         "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn",
@@ -661,17 +675,19 @@ pub(crate) fn ident(name: &str) -> String {
         "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe",
         "use", "where", "while", "async", "await", "dyn", "abstract", "become", "box", "do",
         "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try",
-        "gen", "union", "cx", "chunk", "cap", "rt", "status", "core", "std", "args", "out",
-        "input",
+        "gen", "union",
     ];
-    let mut s: String = name
-        .chars()
-        .map(|c| if c == '$' { 'S' } else { c })
-        .collect();
-    if KEYWORDS.contains(&s.as_str()) || s.starts_with("__") || s == "_" {
+    let mut s = escape(name);
+    if KEYWORDS.contains(&s.as_str()) {
         s.push('_');
     }
     s
+}
+
+/// The Rust name of local `name`: `l_` and the escaped name, which no name the emitted code
+/// makes up starts with.
+fn local(name: &str) -> String {
+    format!("l_{}", escape(name))
 }
 
 /// The loop a `break` or `continue` names.
@@ -1123,15 +1139,16 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return construct("has a parameter with a default");
             }
             let sym = self.binding(&p.pattern)?;
-            let name = ident(self.file.scoping().symbol_name(sym));
+            let ts = self.file.scoping().symbol_name(sym);
+            let name = local(ts);
             match t {
                 PTy::Cx(k) => {
                     self.env.insert(sym, Bind::Obj(Obj::Cx(k)));
                     out.push(Param::Cx);
                 }
                 PTy::Val(ty) => {
-                    self.check_annotation(p.type_annotation.as_deref(), &ty, &name, p.span);
-                    self.locals.insert(name.clone(), self.type_name(&ty));
+                    self.check_annotation(p.type_annotation.as_deref(), &ty, ts, p.span);
+                    self.locals.insert(ts.to_string(), self.type_name(&ty));
                     self.env.insert(
                         sym,
                         Bind::Val {
@@ -1162,7 +1179,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         match pattern {
             BindingPattern::BindingIdentifier(id) => {
                 let sym = id.symbol_id.get().expect("a bound identifier");
-                let rust = ident(&id.name);
+                let rust = local(&id.name);
                 prologue.push(S::Let {
                     name: rust.clone(),
                     ty: Ty::Rec(shape),
@@ -1196,8 +1213,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                     };
                     let value = self.field(record.clone(), field)?;
                     let sym = id.symbol_id.get().expect("a bound identifier");
-                    let rust = ident(&id.name);
-                    self.locals.insert(rust.clone(), self.type_name(&value.ty));
+                    let rust = local(&id.name);
+                    self.locals
+                        .insert(id.name.to_string(), self.type_name(&value.ty));
                     self.env.insert(
                         sym,
                         Bind::Val {
@@ -1466,7 +1484,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return construct("declares a variable without a value");
             };
             let mutable = self.mutated(sym);
-            let rust = ident(&id.name);
+            let rust = local(&id.name);
             match self.value(init)? {
                 V::Obj(o) => {
                     if mutable {
@@ -1499,7 +1517,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         &id.name,
                         decl.span,
                     );
-                    self.locals.insert(rust.clone(), self.type_name(&ty));
+                    self.locals.insert(id.name.to_string(), self.type_name(&ty));
                     let init = if mutable { self.convert(e, &ty) } else { e };
                     out.push(S::Let {
                         name: rust.clone(),
@@ -1773,8 +1791,8 @@ impl<'c, 'a> Fx<'c, 'a> {
         if !only {
             return None;
         }
-        let rust = ident(&id.name);
-        self.locals.insert(rust.clone(), "index".into());
+        let rust = local(&id.name);
+        self.locals.insert(id.name.to_string(), "index".into());
         self.env.insert(
             sym,
             Bind::Val {
