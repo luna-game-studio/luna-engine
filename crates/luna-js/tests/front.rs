@@ -122,6 +122,23 @@ fn a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowi
         }
     }
 
+    // What nests without a bracket passes the scan, and the compiler refuses it where it
+    // follows it too deep.
+    let chains = [
+        format!("{}1;", "typeof ".repeat(1100)),
+        format!("var o = {{}};\no{};", ".a".repeat(1100)),
+        format!("print{};", "()".repeat(1100)),
+        format!("{}1;", "a => ".repeat(1100)),
+    ];
+    for source in &chains {
+        let mut host = Host::new();
+        let thrown = host.run("test.js", source).unwrap_err();
+        assert_eq!(
+            host.describe(&thrown),
+            "SyntaxError: the source is nested too deeply"
+        );
+    }
+
     // Brackets in strings, comments and regular expressions nest nothing, and what is long
     // without being deep compiles: a sum, a chain of else-ifs, a member chain.
     let mut host = Host::new();
