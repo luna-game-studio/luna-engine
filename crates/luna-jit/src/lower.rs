@@ -377,13 +377,7 @@ struct Fx<'a> {
 }
 
 impl<'a> Fx<'a> {
-    fn new(
-        m: &'a Typed,
-        f: &'a Function,
-        p: T,
-        ids: u32,
-        texts: &'a mut Vec<String>,
-    ) -> Self {
+    fn new(m: &'a Typed, f: &'a Function, p: T, ids: u32, texts: &'a mut Vec<String>) -> Self {
         Fx {
             m,
             f,
