@@ -1,6 +1,7 @@
 //! What the interpreter does with BigInts: ToNumeric, ToBigInt and StringToBigInt, the
 //! operators on two BigInts, and their comparisons with Numbers and strings. Work that grows
-//! with a BigInt's limbs is charged a unit of fuel per limb operation before it is done.
+//! with a BigInt's limbs is charged a unit of fuel per [`LIMB_OPS_PER_UNIT`] limb operations
+//! before it is done.
 
 use luna_js_num::Form;
 use std::cmp::Ordering;
@@ -8,7 +9,7 @@ use std::cmp::Ordering;
 use crate::bigint::{self, BIGINT_SIZE, BigInt, Bitwise, Limbs, TooLarge};
 use crate::bytecode::Op;
 use crate::heap::{Ref, Value};
-use crate::limits::Terminated;
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT, Terminated};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
@@ -21,6 +22,11 @@ pub(crate) enum Numeric {
 }
 
 impl Runtime {
+    /// Charges the fuel `ops` limb operations cost.
+    pub(crate) fn charge_limb_ops(&mut self, ops: u64) -> Result<(), Exception> {
+        self.charge(ops / LIMB_OPS_PER_UNIT)
+    }
+
     /// A BigInt value of `limbs`, counted against the memory cap before it is made; a
     /// result past [`bigint::MAX_BITS`] is a `RangeError`.
     pub(crate) fn bigint(&mut self, limbs: Result<Limbs, TooLarge>) -> Result<Value, Exception> {
@@ -68,31 +74,41 @@ impl Runtime {
         Err(self.type_error(&format!("cannot convert {what} to a BigInt")))
     }
 
-    /// ECMA-262's StringToBigInt: `None` when the string is not an integer.
+    /// ECMA-262's StringToBigInt: `None` when the string is not an integer, a `RangeError`
+    /// when it is one past [`bigint::MAX_BITS`].
     pub(crate) fn string_to_bigint(
         &mut self,
         string: &JsString,
     ) -> Result<Option<Limbs>, Exception> {
-        self.charge(string.len() as u64)?;
+        match self.string_integer(string)? {
+            Some(Err(TooLarge)) => {
+                Err(self.range_error("the BigInt would be larger than 2^20 bits"))
+            }
+            read => Ok(read.map(|limbs| limbs.expect("within the bound"))),
+        }
+    }
+
+    /// The integer `string` spells: `None` when it spells none. A text too long for the
+    /// bound is refused before it is converted.
+    fn string_integer(
+        &mut self,
+        string: &JsString,
+    ) -> Result<Option<Result<Limbs, TooLarge>>, Exception> {
+        self.charge(string.len() as u64 / BYTES_PER_UNIT)?;
         let units: Vec<u16> = string.units().collect();
         let Some((negative, radix, digits)) = luna_js_num::integer_text(&units, false) else {
             return Ok(None);
         };
-        self.charge(bigint::conversion_cost(digits.len() / 16))?;
-        let limbs = match bigint::from_digits(radix, &digits) {
-            Ok(limbs) => limbs,
-            Err(TooLarge) => {
-                return Err(self.range_error("the BigInt would be larger than 2^20 bits"));
-            }
-        };
-        match negative {
-            true => self.bigint_result(bigint::neg(&limbs)).map(Some),
-            false => Ok(Some(limbs)),
+        if bigint::too_many_digits(radix, &digits) {
+            return Ok(Some(Err(TooLarge)));
         }
-    }
-
-    fn bigint_result(&mut self, limbs: Result<Limbs, TooLarge>) -> Result<Limbs, Exception> {
-        limbs.map_err(|TooLarge| self.range_error("the BigInt would be larger than 2^20 bits"))
+        self.charge_limb_ops(bigint::from_digits_cost(radix, &digits))?;
+        Ok(Some(bigint::from_digits(radix, &digits).and_then(
+            |limbs| match negative {
+                true => bigint::neg(&limbs),
+                false => Ok(limbs),
+            },
+        )))
     }
 
     /// NumberToBigInt: a `RangeError` for a Number that is not an integer.
@@ -110,7 +126,7 @@ impl Runtime {
         big: &BigInt,
         radix: u32,
     ) -> Result<JsString, Exception> {
-        self.charge(bigint::conversion_cost(big.limb_count()))?;
+        self.charge_limb_ops(bigint::to_string_cost(big.limb_count()))?;
         let text = bigint::to_string(&big.limbs(), radix);
         self.string_room(text.len(), true)?;
         Ok(self.string(&text))
@@ -128,10 +144,12 @@ impl Runtime {
         let cost = match op {
             Op::Mul => la * lb,
             Op::Div | Op::Mod => la.saturating_sub(lb).saturating_add(1) * lb,
-            Op::Exp | Op::Shl | Op::Shr => 0,
+            // The base's magnitude is copied and measured first.
+            Op::Exp => la,
+            Op::Shl | Op::Shr => 0,
             _ => la.max(lb),
         };
-        self.charge(cost)?;
+        self.charge_limb_ops(cost)?;
         let result = match op {
             Op::Add => bigint::add(&x, &y),
             Op::Sub => bigint::sub(&x, &y),
@@ -150,7 +168,7 @@ impl Runtime {
                 if !bigint::pow_fits(&x, exponent) {
                     return Err(self.range_error("the BigInt would be larger than 2^20 bits"));
                 }
-                self.charge(bigint::pow_cost(&x, exponent))?;
+                self.charge_limb_ops(bigint::pow_cost(&x, exponent))?;
                 bigint::pow(&x, exponent)
             }
             Op::Shl | Op::Shr => {
@@ -166,7 +184,7 @@ impl Runtime {
                 let shifted = bigint::shift_left(&x, amount);
                 // Charged once done: a shift's work is at most the bound's limbs.
                 if let Ok(limbs) = &shifted {
-                    self.charge(la + limbs.len() as u64)?;
+                    self.charge_limb_ops(la + limbs.len() as u64)?;
                 }
                 shifted
             }
@@ -182,7 +200,7 @@ impl Runtime {
     /// The unary operator `op` on a BigInt: `-`, `~`, `++`, `--`, or ToNumeric itself.
     pub(crate) fn bigint_unary(&mut self, op: Op, big: Ref<BigInt>) -> Result<Value, Exception> {
         let limbs = big.limbs();
-        self.charge(limbs.len() as u64)?;
+        self.charge_limb_ops(limbs.len() as u64)?;
         let result = match op {
             Op::Neg => bigint::neg(&limbs),
             Op::BitNot => Ok(bigint::not(&limbs)),
@@ -206,13 +224,15 @@ impl Runtime {
             return Ok(bigint::cmp_f64(&limbs, x));
         }
         if let Some(other) = BigInt::from_value(other) {
-            self.charge(limbs.len() as u64)?;
+            self.charge_limb_ops(limbs.len() as u64)?;
             return Ok(Some(bigint::cmp(&limbs, &other.limbs())));
         }
         if let Some(string) = JsString::from_value(other) {
-            return Ok(self
-                .string_to_bigint(&string)?
-                .map(|other| bigint::cmp(&limbs, &other)));
+            // A text past the bound compares with nothing, as NaN does.
+            return Ok(match self.string_integer(&string)? {
+                Some(Ok(other)) => Some(bigint::cmp(&limbs, &other)),
+                _ => None,
+            });
         }
         unreachable!("a BigInt is compared with a primitive")
     }

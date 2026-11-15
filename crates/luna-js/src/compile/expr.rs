@@ -9,7 +9,9 @@ use oxc_syntax::operator::{
 use super::{Compiled, Compiler, Var, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
 use crate::front::SyntaxError;
-use crate::interp::number_to_string;
+use crate::limits::LIMB_OPS_PER_UNIT;
+use crate::runtime::Runtime;
+use luna_js_num::Form;
 
 fn binary_op(operator: BinaryOperator) -> Op {
     match operator {
@@ -165,7 +167,7 @@ impl<'a> Compiler<'a, '_> {
             Expression::NullLiteral(_) => self.emit(Op::LoadNull, &[dst]),
             Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
             Expression::BigIntLiteral(literal) => {
-                let limbs = bigint_of(literal)?;
+                let limbs = bigint_of(self.rt, literal)?;
                 let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
                 let constant = self
                     .f()
@@ -487,10 +489,15 @@ impl<'a> Compiler<'a, '_> {
                 PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name.as_str())),
                 PropertyKey::StringLiteral(literal) => Some(literal.value.encode_utf16().collect()),
                 PropertyKey::NumericLiteral(literal) => {
-                    Some(utf16(&number_to_string(number_of(literal))))
+                    let (text, work) = luna_js_num::number_text(number_of(literal), Form::Shortest);
+                    self.rt.owed += work / LIMB_OPS_PER_UNIT;
+                    Some(utf16(&text))
                 }
                 PropertyKey::BigIntLiteral(literal) => {
-                    Some(utf16(&crate::bigint::to_string(&bigint_of(literal)?, 10)))
+                    let limbs = bigint_of(self.rt, literal)?;
+                    // Its text is owed as fuel, paid at the program's first charge.
+                    self.rt.owed += crate::bigint::to_string_cost(limbs.len()) / LIMB_OPS_PER_UNIT;
+                    Some(utf16(&crate::bigint::to_string(&limbs, 10)))
                 }
                 key => return self.unsupported("this property key", key.span()),
             };
@@ -748,8 +755,12 @@ fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
     }
 }
 
-/// The limbs a BigInt literal spells, read from its source text by `luna-js-num`.
-fn bigint_of(literal: &oxc_ast::ast::BigIntLiteral) -> Result<crate::bigint::Limbs, SyntaxError> {
+/// The limbs a BigInt literal spells, read from its source text by `luna-js-num`; reading
+/// them is owed as fuel, paid at the program's first charge.
+fn bigint_of(
+    rt: &mut Runtime,
+    literal: &oxc_ast::ast::BigIntLiteral,
+) -> Result<crate::bigint::Limbs, SyntaxError> {
     let raw = literal.raw.as_deref().unwrap_or(literal.value.as_str());
     let units: Vec<u16> = raw.trim_end_matches('n').encode_utf16().collect();
     let too_large = || {
@@ -759,6 +770,10 @@ fn bigint_of(literal: &oxc_ast::ast::BigIntLiteral) -> Result<crate::bigint::Lim
         )
     };
     let (_, radix, digits) = luna_js_num::integer_text(&units, true).ok_or_else(too_large)?;
+    if crate::bigint::too_many_digits(radix, &digits) {
+        return Err(too_large());
+    }
+    rt.owed += crate::bigint::from_digits_cost(radix, &digits) / LIMB_OPS_PER_UNIT;
     crate::bigint::from_digits(radix, &digits).map_err(|_| too_large())
 }
 

@@ -71,10 +71,10 @@ fn wrap(call: &mut Call<'_>, args: &[Value], wrap: Wrap) -> Completion {
     let bits = to_index(rt, &arg(args, 0))?;
     let big = rt.to_bigint(&arg(args, 1))?;
     let limbs = big.limbs();
-    rt.charge(limbs.len() as u64)?;
+    rt.charge_limb_ops(limbs.len() as u64)?;
     let result = wrap(&limbs, bits);
     if let Ok(result) = &result {
-        rt.charge(result.len() as u64)?;
+        rt.charge_limb_ops(result.len() as u64)?;
     }
     rt.bigint(result)
 }

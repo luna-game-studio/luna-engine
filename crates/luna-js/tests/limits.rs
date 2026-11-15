@@ -864,9 +864,9 @@ fn every_long_built_in_stops_on_a_small_budget() {
 fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
     for (setup, work) in [
         ("", "2n ** 1000000n;"),
-        ("var big = 7n ** 20000n;", "big.toString();"),
-        ("var big = 7n ** 20000n;", "big.toString(3);"),
-        ("var text = String(7n ** 20000n);", "BigInt(text);"),
+        ("var big = 7n ** 100000n;", "big.toString();"),
+        ("var big = 7n ** 100000n;", "big.toString(3);"),
+        ("var text = String(7n ** 100000n);", "BigInt(text);"),
     ] {
         let mut host = Host::new();
         host.run("setup.js", setup).unwrap();
@@ -961,10 +961,16 @@ fn an_error_message_names_a_long_bigint_or_string_without_writing_it_out() {
 /// The time a unit of fuel takes for `work` done 2,000 times in a loop; the least of three
 /// runs.
 fn time_per_unit_of(work: &str) -> f64 {
+    time_per_unit_after("", work)
+}
+
+/// [`time_per_unit_of`] after `setup` ran.
+fn time_per_unit_after(setup: &str, work: &str) -> f64 {
     let source = format!("var x; for (var i = 0; i < 2000; i++) x = {work};");
     (0..3)
         .map(|_| {
             let mut host = with_fuel(1 << 40);
+            host.run("setup.js", setup).unwrap();
             let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
             host.run("work.js", &source).unwrap();
             let units = host.rt.fuel_used() - before;
@@ -998,6 +1004,66 @@ fn a_unit_of_fuel_spent_writing_a_number_takes_about_as_long_as_a_loop_s() {
         assert!(
             unit < 4.0 * plain,
             "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
+        );
+    }
+}
+
+#[test]
+fn a_unit_of_fuel_spent_on_a_large_bigint_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    // `b` is `a` in a cell of its own: comparing them reads every limb.
+    let setup = "var a = (1n << 1048000n) + 1n, b = (1n << 1048000n) + 1n, c = -a;
+        var m = (1n << 16000n) + 1n, text = String(7n ** 5000n);";
+    let mut slow = Vec::new();
+    for work in [
+        "a ** 0n",
+        "c ** 1n",
+        "a === b",
+        "a == b",
+        "a !== b",
+        "Object.is(a, b)",
+        "Number(a)",
+        "Number(c)",
+        "a < b",
+        "a < 1.5",
+        "a == 1.5",
+        "m * m",
+        "m ** 3n",
+        "a / 3n",
+        "a % b",
+        "a + b",
+        "a << 1n",
+        "-a",
+        "BigInt.asUintN(1048000, c)",
+        "String(m)",
+        "m.toString(3)",
+        "BigInt(text)",
+        "m == text",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.03 to 1.9
+        // times as long; 8.9 times for a ** 0n, 5.6 for Number(c) and 4.7 for a === b
+        // before their limbs were charged.
+        if unit >= 4.0 * plain {
+            slow.push(format!("{work}: {:.1} times", unit / plain));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
+}
+
+#[test]
+fn a_long_bigint_literal_as_a_property_key_is_paid_for_by_the_program() {
+    let digits = "9".repeat(300_000);
+    for source in [format!("({{ {digits}n: 1 }});"), format!("{digits}n;")] {
+        // Room for the text, not for reading its digits and writing them out again.
+        let mut host = with_fuel(1_000_000);
+        let thrown = host.run("work.js", &source).unwrap_err();
+        assert_eq!(
+            thrown.terminated,
+            Some(Terminated::Fuel),
+            "{}",
+            &source[..20]
         );
     }
 }

@@ -120,3 +120,31 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
         assert!(difference("power.js", &outcome(ours), &outcome(theirs)).is_some());
     }
 }
+
+#[test]
+fn large_bigints_and_their_text_end_as_quickjs_s_do_within_the_oracle_s_fuel() {
+    for source in [
+        "print(String(2n ** 1000000n).length);",
+        "print(1n == '1'.repeat(400000), 1n < '1'.repeat(400000));",
+        "BigInt('1'.repeat(400000));",
+        "BigInt('0'.repeat(400000) + '7');",
+        "print(BigInt('9'.repeat(315000)) % 1000n);",
+        "print((2n ** 1000000n).toString(3).length, (2n ** 1000000n).toString(36).length);",
+        // Around the count of digits official QuickJS refuses, in radix 10 and 16.
+        "var ns = [310000, 315000, 315653];
+         for (var i = 0; i < 3; i++) {
+             try { BigInt('9'.repeat(ns[i])); print(ns[i]); } catch (e) { print(ns[i], e.name); }
+         }",
+        "var ns = [262139, 262143, 262144];
+         for (var i = 0; i < 3; i++) {
+             try { BigInt('0x' + 'f'.repeat(ns[i])); print(ns[i]); } catch (e) { print(ns[i], e.name); }
+         }",
+    ] {
+        assert_eq!(compare("bigint.js", source), None, "{source}");
+    }
+    // A literal of those digits.
+    for digits in [310000, 315000] {
+        let source = format!("print({}n % 1000n);", "9".repeat(digits));
+        assert_eq!(compare("literal.js", &source), None, "{digits} digits");
+    }
+}

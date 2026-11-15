@@ -635,18 +635,45 @@ pub fn to_string(a: &[u64], radix: u32) -> String {
     text
 }
 
-/// The cost in limb operations of [`to_string`] and of [`from_digits`] of `limbs` limbs.
-pub fn conversion_cost(limbs: usize) -> u64 {
-    (limbs as u64).saturating_mul(limbs as u64)
+/// The limb operations [`to_string`] of `limbs` limbs takes: a division of what is left by
+/// each chunk of digits, about 63 bits each.
+pub fn to_string_cost(limbs: usize) -> u64 {
+    let limbs = limbs as u64;
+    limbs * (limbs * 64).div_ceil(63) / 2
+}
+
+/// The leading digits of `digits` that are zeros.
+fn leading_zeros(digits: &[u8]) -> usize {
+    digits
+        .iter()
+        .position(|d| *d != b'0')
+        .unwrap_or(digits.len())
+}
+
+/// Whether the integer `digits` (ASCII, each below `radix`) spell is refused from the count
+/// of its digits alone, as official QuickJS refuses it: when the bits its digits may need,
+/// 27/8 a decimal digit, and a bit for the sign take more than [`MAX_BITS`].
+pub fn too_many_digits(radix: u32, digits: &[u8]) -> bool {
+    let significant = (digits.len() - leading_zeros(digits)) as u64;
+    let bits = match radix {
+        10 => (significant * 27 + 7) / 8,
+        _ => significant * u64::from(32 - (radix - 1).leading_zeros()),
+    };
+    bits / 64 + 1 > MAX_BITS / 64
+}
+
+/// The limb operations [`from_digits`] of `digits` takes: a multiplication of what is read
+/// so far for each chunk of digits.
+pub fn from_digits_cost(radix: u32, digits: &[u8]) -> u64 {
+    let significant = (digits.len() - leading_zeros(digits)) as u64;
+    let (per_chunk, _) = chunk(radix);
+    let limbs = (significant as f64 * f64::from(radix).log2() / 64.0).ceil() as u64;
+    limbs * significant.div_ceil(per_chunk as u64) / 2
 }
 
 /// The non-negative integer `digits` (ASCII, each below `radix`) spell.
 pub fn from_digits(radix: u32, digits: &[u8]) -> Result<Limbs, TooLarge> {
-    let first = digits
-        .iter()
-        .position(|d| *d != b'0')
-        .unwrap_or(digits.len());
-    let digits = &digits[first..];
+    let digits = &digits[leading_zeros(digits)..];
     // Each digit but the first adds at least one bit.
     if digits.len() as u64 > MAX_BITS {
         return Err(TooLarge);

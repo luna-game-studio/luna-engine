@@ -227,7 +227,7 @@ pub const CHARGES: [Charge; 18] = [
     },
     Charge {
         work: "BigInt arithmetic and conversions",
-        per: "limb operation (the product of the operands' limbs for *, / and %, the square of the result's for **, the square of the limbs for converting to and from text)",
+        per: "128 limb operations (the product of the operands' limbs for *, / and %, the square of the result's for **, half the limbs times the chunks of digits for converting to and from text, the limbs for comparing and copying)",
     },
     Charge {
         work: "String's methods, the URI functions, escape and unescape",

@@ -200,7 +200,10 @@ impl Runtime {
     pub(crate) fn to_number_from_numeric(&mut self, value: &Value) -> Result<f64, Exception> {
         let primitive = self.to_primitive(value, crate::interp::Hint::Number)?;
         match crate::bigint::BigInt::from_value(&primitive) {
-            Some(big) => Ok(crate::bigint::to_f64(&big.limbs())),
+            Some(big) => {
+                self.charge_limb_ops(big.limb_count() as u64)?;
+                Ok(crate::bigint::to_f64(&big.limbs()))
+            }
             None => self.to_number(&primitive),
         }
     }

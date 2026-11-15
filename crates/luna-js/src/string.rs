@@ -8,8 +8,9 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use crate::bigint::BigInt;
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
-use crate::limits::BYTES_PER_UNIT;
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT};
 
 /// A string's code units. A string that fits `Latin1` is never `Utf16`: equal strings have
 /// equal storage.
@@ -174,12 +175,21 @@ impl PartialEq for JsString {
     }
 }
 
-/// The units of fuel comparing `a` and `b` costs when both are strings: a unit for each 64
-/// code units the comparison may read, none when they are the same string or, for
-/// equality, of different lengths.
+/// The units of fuel comparing `a` and `b` costs when both are strings, or both BigInts: a
+/// unit for each 64 code units the comparison may read, or each [`LIMB_OPS_PER_UNIT`]
+/// limbs; none when they are the same value or, for equality, of different lengths.
 pub(crate) fn comparison_units(a: &Value, b: &Value, ordering: bool) -> u64 {
-    match (JsString::from_value(a), JsString::from_value(b)) {
-        (Some(a), Some(b)) => a.comparison_units(&b, ordering),
+    if let (Some(a), Some(b)) = (JsString::from_value(a), JsString::from_value(b)) {
+        return a.comparison_units(&b, ordering);
+    }
+    match (BigInt::from_value(a), BigInt::from_value(b)) {
+        (Some(x), Some(y)) if !Ref::ptr_eq(&x, &y) => {
+            let (x, y) = (x.limb_count(), y.limb_count());
+            match ordering || x == y {
+                true => x.min(y) as u64 / LIMB_OPS_PER_UNIT,
+                false => 0,
+            }
+        }
         _ => 0,
     }
 }
