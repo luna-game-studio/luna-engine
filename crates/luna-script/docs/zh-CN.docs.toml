@@ -10,6 +10,7 @@ details = '''
 
 `watch_ms` 是系统 `luna.script.watch` 查看每个从目录加载的受信任脚本模块的文件大小和修改时间的间隔，单位为毫秒；默认值 0 关闭它，它只在原生环境中运行。文件有变化、且下一次查看时没有再变（这样不会加载仍在写入的文件）的模块，在该帧的 invoke 边界重载，与 `module.reload` 的重载相同。有类型化层时，每个函数都从保存的源码重新编译；在这些代码链接之前，模块以解释方式运行。源码无法读取的保存（语法错误、清单不允许的导入）让模块照常运行，`script.list` 显示该错误，直到下一次保存。
 '''
+source = "c9e62a78f0638904"
 
 ["luna.script"]
 summary = "`luna.script` 的单例。"
@@ -44,6 +45,7 @@ steps = [
     "调用 `script.list`：模块的 `form` 为 `compiled`，并给出 `compiled`、`interpreted` 和 `stale` 的函数各有多少。带 `module` 调用 `script.describe` 会列出每个函数及其形式和原因。`source_map_error` 说明 `.js` 文件的源映射为什么被忽略。",
     "在作者的位置读取故障：工具构建的 `.js` 文件中的错误，在两种形式下都给出源映射对应的 TypeScript 文件、行和列。",
 ]
+source = "24ba1ac88fc49e28"
 
 ["op.script.develop"]
 summary = "用类型化层开发脚本模块：保存文件，模块在下一帧重载，它的类型化函数无需构建即可运行编译代码。"
@@ -58,6 +60,7 @@ steps = [
     "保存之后，每个类型化函数都在另一个线程上从保存的源码重新编译。在这些代码于几毫秒后在帧边界链接之前，模块以解释方式运行：不会运行上一次加载的任何代码。切换前后结果相同。",
     "沙箱中的模块（`trust` 为 1）和 `script.eval` 从不使用类型化层，沙箱中的模块也不受监视。",
 ]
+source = "8772fad9bf1b8b7f"
 
 ["script.describe"]
 title = "描述脚本 API"
@@ -69,6 +72,7 @@ details = '''
 examples.1.title = "luna 运行时"
 examples.2.title = "脚本宿主的契约模块"
 examples.3.title = "一个组件"
+source = "e6eda9edb7221d70"
 
 ["script.eval"]
 title = "运行脚本"
@@ -108,6 +112,7 @@ details = '''
 每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则类型化层编译了某个函数时为 `jit`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（打开的副本）、`build`，`compiled`、`interpreted` 和 `stale`（由一个从与模块不同的文件构建的库编译：任何文件的任何编辑都会让库的每个函数过期，直到重新构建）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变、库已过期）。编译过的辅助函数因为捕获的变量无法读取、或类型与编译时不同而以解释方式运行其函数体时，给出 `capture_mismatches`：每个辅助函数的 `key`、`calls` 和最近的 `reason`。模块的文件运行完后，若某个枚举的对象不是库为它保存的常量，给出 `enum_errors`：读取它的函数以解释方式运行。`.js` 文件指明的源映射（`//# sourceMappingURL=` 注释：旁边的文件，或内联的 `data:` URL）无法读取或无法解析时，给出 `source_map_error`：源映射被忽略，该文件中的位置是 JavaScript 的位置。使用类型化层的模块给出 `jit`（加载时在内存中编译；在它们的代码于帧边界就位之前以解释方式运行）和 `interpreted` 的函数各有多少，以及 `jit_error`：类型化层为什么什么都没有编译，或者它的代码为什么没有到达（这时它统计的函数计为解释）。
 '''
 examples.1.title = "列出脚本模块"
+source = "10e9b6d4821126dc"
 
 ["script.load"]
 title = "加载脚本模块"
@@ -117,3 +122,4 @@ details = '''
 `path` 是模块的 `.luna` 清单（kind 为 `module`）；入口文件是旁边与它同名、扩展名为 `.ts`（或 `.js`）的文件。TypeScript 在模块加载时转换为 JavaScript，从不做类型检查；错误给出 TypeScript 中的位置。`.js` 文件按原样运行；如果它由工具构建并留下了源映射（指向旁边某个文件的 `//# sourceMappingURL=` 注释，或内联的 `data:` URL），错误给出构建它所用的源文件中的位置。可导入的有 `luna`、模块目录内的相对路径（`.ts` 和 `.js` 文件可以互相导入），以及它所依赖模块的契约模块（`[requires]` 节，或 `uses.apis` 中某个 API 表的提供者），以那些模块命名：`import { Transform } from "luna.scene"` 给出该模块的组件和通道的句柄以及它的 API 表。模块依赖 `luna.script`，所以禁用宿主会挂起它。加载失败的模块保持已注册、已禁用，`script.list` 显示错误及其文件、行和列。它运行在 QuickJS-NG 上，或者在 web 构建中以受信任方式运行在浏览器的 JS 引擎上；`ScriptSettings.trust` 为 1 时在沙箱中运行。错误：`NOT_FOUND`：`luna.script` 未启用；`FAILED`：文件无法读取或模块加载失败。
 '''
 examples.1.title = "加载示例 orbit 脚本"
+source = "aa5c02126ac37106"
