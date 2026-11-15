@@ -1,8 +1,10 @@
 //! Doc files: Markdown with TOML front matter between `+++` lines. In an operation's file the
-//! paragraphs before the steps are the goal and the first ordered list the steps. In a
-//! component's or channel's file a `## Fields` section lists descriptions of its fields. In
-//! both, each `## Example: <title>` section's first fenced block is an example, and everything
-//! else the details.
+//! paragraphs before the steps are the goal and the first ordered list the steps. In a reference
+//! doc's file, sections list descriptions of what its declaration declares: `## Fields` in a
+//! component's or channel's, `## Params`, `## Returns` and `## Errors` in an API entry's, and
+//! in a host or C function's `## Params`, `## Errors` and a `## Returns` paragraph. In all, each
+//! `## Example: <title>` section's first fenced block is an example, and everything else the
+//! details.
 
 use luna_data::{Diagnostic, Item, Pos, Table, Value, Where};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
@@ -16,9 +18,23 @@ const NO_FRONT: &str = "a doc file starts with its front matter: TOML between `+
 /// on its kind.
 const LIST_SECTIONS: [&str; 4] = ["Fields", "Params", "Returns", "Errors"];
 
-/// An item of a `## Fields` list, `` - `name`: description ``: its name, its text with its lines
-/// joined, and where its name is.
+/// The sections a reference doc of `kind` takes besides `## Example: <title>`.
+fn sections(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "component" | "channel" => &["Fields"],
+        _ => &["Params", "Returns", "Errors"],
+    }
+}
+
+/// Whether a host or C function's `## Returns` section, which holds one paragraph.
+fn paragraph(kind: &str, section: &str) -> bool {
+    matches!(kind, "host_function" | "c_function") && section == "Returns"
+}
+
+/// An item of a section's list, `` - `name`: description ``: its section, its name, its text
+/// with its lines joined, and where its name is.
 pub(crate) struct ListItem {
+    pub(crate) section: &'static str,
     pub(crate) name: String,
     pub(crate) text: String,
     pub(crate) at: Pos,
@@ -35,8 +51,12 @@ pub(crate) struct Markdown {
     pub(crate) details: String,
     pub(crate) details_line: u32,
     pub(crate) examples: Vec<(DocExample, u32)>,
-    /// The items of a reference doc's `## Fields` sections, in the file's order.
-    pub(crate) fields: Vec<ListItem>,
+    /// The items of a reference doc's list sections, in the file's order.
+    pub(crate) items: Vec<ListItem>,
+    /// A host or C function's `## Returns` paragraph, its lines joined.
+    pub(crate) returns: String,
+    /// Each list or paragraph section with where its heading is.
+    pub(crate) sections: Vec<(&'static str, Pos)>,
 }
 
 impl Markdown {
@@ -74,12 +94,15 @@ enum Section {
     Goal,
     Body,
     Example,
-    Fields,
+    /// The list of the named section.
+    Items(&'static str),
+    /// A host or C function's `## Returns`.
+    Returns,
 }
 
 /// Reads a Markdown doc file into its front matter (parsed, not yet typed) and its body: an
-/// operation's, or with `reference` the file of a component or channel (the kind's name), which
-/// has no goal or steps and takes a `## Fields` section.
+/// operation's, or with `reference` the file of a reference doc of that kind, which has no goal
+/// or steps and takes its kind's sections.
 pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<Diagnostic>> {
     // A CRLF checkout reads as the LF one, so its English hashes the same.
     let text = &*text.replace("\r\n", "\n");
@@ -103,7 +126,9 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
         details: String::new(),
         details_line: 0,
         examples: Vec::new(),
-        fields: Vec::new(),
+        items: Vec::new(),
+        returns: String::new(),
+        sections: Vec::new(),
     };
     let (mut goal, mut details): (Vec<String>, Vec<(u32, &str)>) = (Vec::new(), Vec::new());
     let mut front: Option<(usize, String)> = None;
@@ -141,16 +166,29 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
                         level: HeadingLevel::H2,
                         ..
                     } if reference.is_some() && LIST_SECTIONS.contains(&heading(slice)) => {
-                        if heading(slice) != "Fields" {
+                        let kind = reference.unwrap_or_default();
+                        let takes = sections(kind);
+                        let Some(name) = takes.iter().find(|n| **n == heading(slice)) else {
+                            let mut list: Vec<String> =
+                                takes.iter().map(|n| format!("`## {n}`")).collect();
+                            list.push("`## Example: <title>`".into());
+                            let last = list.pop().unwrap_or_default();
                             let m = format!(
-                                "a {}'s file takes `## Fields` and `## Example: <title>` \
-                                 sections, not `## {}`",
-                                reference.unwrap_or_default(),
+                                "a {kind}'s file takes {} and {last} sections, not `## {}`",
+                                list.join(", "),
                                 heading(slice)
                             );
                             return fail(range.start, &m);
-                        }
-                        section = Section::Fields;
+                        };
+                        let at = Pos {
+                            line: line(range.start),
+                            col: 1,
+                        };
+                        md.sections.push((name, at));
+                        section = match paragraph(kind, name) {
+                            true => Section::Returns,
+                            false => Section::Items(name),
+                        };
                     }
                     Tag::Heading {
                         level: HeadingLevel::H2,
@@ -195,12 +233,22 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
                         section = Section::Body;
                         details.push((line(range.start), slice.trim_end()));
                     }
-                    Tag::List(_) if section == Section::Fields => in_items = true,
-                    _ if section == Section::Fields => {
+                    Tag::List(_) if matches!(section, Section::Items(_)) => in_items = true,
+                    Tag::Paragraph if section == Section::Returns && md.returns.is_empty() => {
+                        md.returns = joined(slice);
+                    }
+                    _ if section == Section::Returns => {
                         return fail(
                             range.start,
-                            "a `## Fields` section holds its list and nothing else",
+                            "a `## Returns` section holds one paragraph and nothing else",
                         );
+                    }
+                    _ if matches!(section, Section::Items(_)) => {
+                        let Section::Items(name) = section else {
+                            unreachable!()
+                        };
+                        let m = format!("a `## {name}` section holds its list and nothing else");
+                        return fail(range.start, &m);
                     }
                     _ => {
                         if section == Section::Goal {
@@ -218,12 +266,20 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
                 (depth, step_paragraph) = (depth + 1, false);
                 let item = joined(item_text(slice));
                 let named = item.strip_prefix('`').and_then(|t| t.split_once("`:"));
+                let Section::Items(within) = section else {
+                    unreachable!("items are read in a list section")
+                };
                 let Some((name, described)) = named else {
-                    return fail(
-                        range.start,
-                        "an item starts with its field's name as a code span and a colon: \
-                         - `name`: description",
+                    let what = match within {
+                        "Params" => "its param's name",
+                        "Errors" => "its status",
+                        _ => "its field's name",
+                    };
+                    let m = format!(
+                        "an item starts with {what} as a code span and a colon: \
+                         - `name`: description"
                     );
+                    return fail(range.start, &m);
                 };
                 if described.trim().is_empty() {
                     return fail(
@@ -237,7 +293,8 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
                 // The name is at the item's first backtick.
                 let at = range.start + slice.find('`').unwrap_or(0);
                 let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-                md.fields.push(ListItem {
+                md.items.push(ListItem {
+                    section: within,
                     name: name.to_string(),
                     text: described.trim().to_string(),
                     at: Pos {
@@ -248,7 +305,7 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
             }
             Event::Start(tag) if depth == 2 && (in_steps || in_items) && !inline(&tag) => {
                 if !matches!(tag, Tag::Paragraph) || std::mem::replace(&mut step_paragraph, true) {
-                    let m = match md.fields.last() {
+                    let m = match md.items.last() {
                         Some(item) if in_items => format!(
                             "the item of `{}` holds more than its text: an item is a single \
                              paragraph, without lists, code blocks or more paragraphs",

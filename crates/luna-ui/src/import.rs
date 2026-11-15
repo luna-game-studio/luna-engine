@@ -40,12 +40,7 @@ impl Module for UiImportModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-ui/docs/ui_import");
-        files.push((
-            "crates/luna-ui/docs/ui_import/ui_import.luna",
-            include_str!("../docs/ui_import/ui_import.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-ui/docs/ui_import")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

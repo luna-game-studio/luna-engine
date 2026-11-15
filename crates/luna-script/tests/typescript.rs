@@ -71,7 +71,7 @@ fn typescript_errors_report_source_positions() {
 const STATS: &str = r#"{
   "api": {"name": "t.prov.stats.v1", "minor": 0},
   "functions": [
-    {"name": "heal", "since": 0, "thread": "exclusive", "doc": "Heals `who` by `amount`.",
+    {"name": "heal", "since": 0, "thread": "exclusive",
      "input": {"name": "t-prov::Heal", "size": 16, "align": 8, "fields": [
        {"name": "who", "offset": 0, "kind": "entity", "count": 1},
        {"name": "amount", "offset": 8, "kind": "f32", "count": 1}]},
@@ -91,7 +91,12 @@ impl Module for Provider {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let health = "+++\nid = \"t-prov::Health\"\n\
                       summary = \"Hit points and where they show.\"\n+++\n";
-        vec![("crates/t-prov/docs/component/Health.md", health)]
+        let heal =
+            "+++\nid = \"t.prov.stats.v1.heal\"\nsummary = \"Heals `who` by `amount`.\"\n+++\n";
+        vec![
+            ("crates/t-prov/docs/component/Health.md", health),
+            ("crates/t-prov/docs/api/t.prov.stats.v1/heal.md", heal),
+        ]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

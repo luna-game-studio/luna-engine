@@ -1,7 +1,6 @@
 [api game.turret.v1 minor=0]
 
 [function state since=0 thread=chunk]
-doc = "The turret's last target (0 for none), the shots it fired and the seconds until it fires again; `NOT_FOUND` if the entity is not a turret."
 status = [OK, NOT_FOUND]
 input.name = game.turret.v1::TurretRef
 input.size = 8
@@ -17,7 +16,6 @@ output.fields = [
 ]
 
 [function reload since=0 thread=exclusive]
-doc = "Sets the seconds until the turret fires again, when the call returns, and returns the shots it fired; `NOT_FOUND` if the entity is not a turret."
 status = [OK, NOT_FOUND]
 input.name = game.turret.v1::Reload
 input.size = 16

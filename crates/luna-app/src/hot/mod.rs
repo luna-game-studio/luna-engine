@@ -121,7 +121,7 @@ impl Module for HotModule {
         match &self.source {
             Source::Linked(l) => {
                 let files = l.doc_files.iter().flat_map(|d| d.1.iter().copied());
-                l.docs.iter().copied().chain(files).collect()
+                files.collect()
             }
             Source::File(_) => Vec::new(),
         }

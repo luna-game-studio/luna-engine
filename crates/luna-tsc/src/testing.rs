@@ -85,7 +85,7 @@ pub fn build(module: &Module, manifest: &str) -> Result<Built, String> {
              Err(luna_abi::status::NOT_FOUND)\n    }}\n\n    \
              fn invoke(_: u32, _: luna_abi::Host, _: &str) -> Result<(), i32> {{\n        \
              Err(luna_abi::status::NOT_FOUND)\n    }}\n}}\n\n\
-             luna_abi::luna_module!(Library, manifest = \"module.luna\", docs = [], compiled = COMPILED);\n",
+             luna_abi::luna_module!(Library, manifest = \"module.luna\", compiled = COMPILED);\n",
             module.name
         ),
     )?;

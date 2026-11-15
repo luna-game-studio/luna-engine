@@ -1,4 +1,128 @@
+["luna-scene::AssetId"]
+summary = "资产实体的 id，在不同文件和会话之间保持不变。"
+keywords = ["资产 id", "资产标识", "持久 id"]
+details = '''
+资产实体的 id，在不同文件和会话之间保持不变：共 50 位，所以 JavaScript 能精确读取它。文件和 `asset.import` 把它写成 10 个小写 Crockford base 32 字符（`7n6g68cgg2`）。场景中指向某个资产或其下某个部件的实体字段，在保存和加载场景时按 id 继续指向它。
+'''
+source = "bfa7d88734b9d30d"
+
+["luna-scene::GlobalTransform"]
+summary = "实体在世界中的位置：父实体的 `GlobalTransform` 乘以它自己的 `Transform`，由传播写入。"
+keywords = ["全局变换", "世界变换", "世界坐标"]
+source = "f60c0402a92d8389"
+
+["luna-scene::InheritedVisibility"]
+summary = "带 `Transform` 的实体是否显示：它自己以及每个带 `Transform` 的祖先都可见时才显示。"
+keywords = ["继承可见性", "是否显示", "层级可见性"]
+details = '''
+带 `Transform` 的实体是否显示：它自己以及每个带 `Transform` 的祖先都可见时才显示。只由 `luna.scene` 写入。
+'''
+source = "e47e478d4c77144a"
+
+["luna-scene::Interpolated"]
+summary = "标记在 `Fixed` 阶段移动的实体；它的绘制姿态 `RenderTransform` 在最近两个固定步之间混合。"
+keywords = ["插值", "平滑移动", "固定步插值"]
+source = "8e530fe1ef556950"
+
+["luna-scene::Name"]
+summary = "实体的局部名称，一个在兄弟实体之间唯一的符号。"
+keywords = ["实体名称", "名字", "命名"]
+details = '''
+实体的局部名称，一个在兄弟实体之间唯一的符号，所以一条名称路径能找到资产下面的部件（场景文件的实体字段中的 `@rock.lvgm#7n6g68cgg2:lid`）。保存和加载场景时保留它；反射把它显示为字符串。
+'''
+source = "755a8ed288f280b0"
+
+["luna-scene::PrefabInstance"]
+summary = "位于预制体副本的根实体上：它所复制的预制体。"
+keywords = ["预制体实例", "实例来源"]
+source = "ba744a523f0e30b3"
+
+["luna-scene::RenderTransform"]
+summary = "`Interpolated` 实体被绘制的位置：它的姿态在最近两个固定步之间混合的结果。"
+keywords = ["渲染变换", "绘制位置", "插值姿态"]
+source = "7cba53e30009837a"
+
+["luna-scene::Transform"]
+summary = "实体相对于父实体（根实体则相对于世界）的位置、朝向（四元数 xyzw）和缩放。"
+keywords = ["变换", "位置", "旋转", "缩放"]
+source = "143400593c738c4b"
+
+["luna-scene::Visibility"]
+summary = "实体是否显示。"
+keywords = ["可见性", "隐藏", "显示"]
+details = '''
+实体是否显示。隐藏的实体会隐藏它的整棵子树；没有 `Visibility` 的实体算作可见。
+'''
+source = "95885d2ff15e1cc0"
+
+["luna.scene"]
+summary = "`luna.scene` 的单例。"
+keywords = ["场景单例", "编解码器列表"]
+source = "47dfc44c0952814d"
+
+["luna.scene.codec.v3.register"]
+summary = "让由符号 `codec` 命名的 API 表成为实体文件中由符号 `blob` 命名的 blob 的编解码器。"
+keywords = ["注册编解码器", "blob 编解码", "自定义 blob"]
+details = '''
+让由符号 `codec` 命名的 API 表成为实体文件中由符号 `blob` 命名的 blob 的编解码器。编解码表的条目 0（`decode`）从 `luna-scene::BlobRef` 实体的 blob `luna-scene::value` 读取数据模型的一个 JSON 值（`{"kind": "box", "half_extents": [2, 1, 2]}`），并在该实体上写入 blob `blob`；条目 1（`encode`）把该实体上的 blob `blob` 写成这样的 JSON 放进 `luna-scene::value`，遇到它无法表示为值的字节则什么都不写，文件随后把这些字节存为 `{"base64": "…"}`；`{"base64": "…"}` 值不经编解码器，直接读作字节；两个条目都是 `exclusive`，输出为 `luna-scene::Empty`。之后为同一个 blob 注册的编解码器会替换前一个。编解码器列在 `luna.scene` 单例的 blob `luna-scene::codecs` 中，每行一个 `blob codec`。某个符号未驻留时返回 `NOT_FOUND`。
+'''
+source = "185200a379ce54ce"
+
+["luna.scene.v1.instantiate"]
+summary = "连同 blob 复制 `prefab` 的树，并把树内的实体字段指向副本。"
+keywords = ["实例化预制体", "复制预制体", "预制体"]
+details = '''
+连同 blob 复制 `prefab` 的树，把树内的实体字段指向副本，其余实体字段仍指向原来的实体；副本去掉 `luna-ecs::Prefab` 标签，副本的根实体获得 `luna-scene::PrefabInstance`，并在 `parent` 不为 0 时挂到它下面。`prefab` 或 `parent` 已销毁时返回 `NOT_FOUND`。
+'''
+examples.1.title = "复制预制体的树，返回副本的根实体"
+source = "a392afd85c190acb"
+
+["luna.scene.v1.load"]
+summary = "生成 `source` 的 blob `luna-scene::scene` 中的二进制场景，并在 `parent` 不为 0 时把根实体挂到它下面。"
+keywords = ["加载二进制场景", "生成场景"]
+details = '''
+生成 `source` 的 blob `luna-scene::scene` 中的二进制场景，并在 `parent` 不为 0 时把根实体挂到它下面；预制体场景的实体都带有 `luna-ecs::Prefab` 标签。`source` 中没有场景时返回 `NOT_FOUND`，字节不是场景时返回 `INVALID`。
+'''
+source = "6a094210d36fe420"
+
+["luna.scene.v1.save"]
+summary = "把 `root` 的树作为二进制场景写入 `target` 的 blob `luna-scene::scene`。"
+keywords = ["保存二进制场景", "序列化场景"]
+details = '''
+把 `root` 的树作为二进制场景写入 `target` 的 blob `luna-scene::scene`。任一实体已销毁时返回 `NOT_FOUND`。
+'''
+source = "ceedb63ebc4e2ccf"
+
 ["op.scene.save_load"]
 summary = "把一棵实体子树保存为场景文件，之后再加载或实例化它。"
-keywords = ["场景", "预制体"]
+keywords = ["场景", "预制体", "保存加载"]
+goal = '''
+一棵实体树成为可复用的数据，并在重新加载时重映射它的引用。
+'''
+steps = [
+    "在 `script.eval` 中用 `luna.registry.spawn` 和 `luna.registry.attach` 搭建这棵树；给实体添加 `luna-scene::Transform`。",
+    '用 `scene.save`（传入根实体）保存它；结果是 JSON 形式的实体文件（`{"scene": {…}, "entity": [{"name": …}, …]}`），带 `binary` 时是字节，带 `path` 时写入项目文件。',
+    "用 `scene.load` 把它加载到某个父实体下，或用 `luna.scene.v1` `instantiate` 复制 Registry 中已有的预制体。",
+]
+examples.1.title = "搭建一棵两个实体的树，并把它保存为实体文件"
 source = "103b53b37d77ee6e"
+
+["scene.load"]
+title = "加载场景"
+summary = "从 JSON 实体文件、它的二进制形式或项目文件生成场景，并返回它的根实体。"
+keywords = ["加载场景", "读取场景", "实体文件", "生成场景"]
+details = '''
+`scene` 是 JSON 对象形式的实体文件：它的类型表（`scene`，或某个数据类型的表）是根实体，`entity` 是其余实体按先序排列的数组，每个实体带一个 `name`，除非 `parent` 指定了别的实体，否则是根实体的子实体。后缀（`::` 之后的部分）以大写字母开头的键是组件（`docs.get` 描述它们的字段），其余的键是 blob。引用是字符串：`"&name"` 指文件中的实体（`"&root"` 指根实体），`"@path#id"` 或 `"@path#id:part"` 指项目中的资产（不在 Registry 中时由 `luna.assets` 加载），`"@path"` 指该路径上的资产，`""` 表示无。组合：实体上的 `from` 把那个资产复制为一个实例（写在类型表上时，文件是一个变体，它的部件是 `root/<part>`）；以路径命名的实体（`crate/lid`）修改实例的那个部件，`without` 从副本上去掉组件或 blob，`removed: true` 删除一个部件，`use` 用一个资产替换一个部件。`scene` 也可以是字节数组形式的二进制场景；或者用 `path` 指定项目或已挂载的包（`luna.assets`）中的实体文件，每次加载都生成一棵新树。给出 `parent` 时，根实体挂到它下面；根实体带有 `luna-ecs::Prefab` 时，每个加载的实体都带有它。INVALID 列出每个错误及其位置：JSON Pointer（`/entity/3/RigidBody/shape`），或者对文件而言是行号和列号。
+'''
+examples.1.title = "带盖子的箱子"
+source = "05b32dc8446ea58d"
+
+["scene.save"]
+title = "保存场景"
+summary = "把一个实体及其后代写成实体文件，或写入项目文件。"
+keywords = ["保存场景", "导出场景", "实体文件", "存档"]
+details = '''
+以 JSON 实体文件（`scene.load` 接受的形式）返回 `root` 的树：实体按先序排列，使用它们的 `luna-scene::Name` 或生成的唯一名称；取默认值的字段、输出字段、`Hierarchy` 和 `Name` 都省略；指向树外的引用，若指向某个资产或资产的某个具名部件，就写成 `@path#id`（路径是该资产当前在项目中的位置），否则省略。资产的实例写成 `from` 以及与该资产不同的部分：它的部件的条目、`without`、缺失部件的 `removed`，以及新增实体的 `parent`。带 `binary` 时返回字节数组形式的二进制场景，它也保留输出字段。带 `path` 时改为把树写入项目（`luna.assets`）中的那个 `<name>.scene.toml`（或某个数据类型的 `<name>.<kind>.toml`），并返回 `{path, id}`：已存在的文件会被编辑，所以保留它的 id、注释以及未改动部分的排版；新文件取根实体的 `luna-scene::AssetId`，若该 id 已被其他文件使用，则取新的 id。实体不存在时返回 NOT_FOUND；在浏览器中返回 FAILED，因为那里没有项目文件。
+'''
+examples.1.title = "保存实体 0 及其子树"
+source = "36264d88d429b5ac"

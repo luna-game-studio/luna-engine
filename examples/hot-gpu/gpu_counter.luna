@@ -4,6 +4,5 @@
 version = "0.1.0"
 abi = "2.4"
 grants.gpu = true
-docs = "docs"
 
 [requires luna.renderer version="*"]

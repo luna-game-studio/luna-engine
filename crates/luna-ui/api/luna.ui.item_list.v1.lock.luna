@@ -1,7 +1,6 @@
 [api luna.ui.item_list.v1 minor=0]
 
 [function select since=0 thread=exclusive]
-doc = "Selects `item` of item list `node` (Godot's `select`): with `single` 1, or in single select mode, it becomes the only selected item and the list's current one; else it joins the selection. An item that is not selectable or is disabled stays as it is. Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::ItemListSelect
 input.size = 24
@@ -17,7 +16,6 @@ output.align = 1
 output.fields = []
 
 [function deselect since=0 thread=exclusive]
-doc = "Deselects `item` of item list `node` (Godot's `deselect`; in single select mode the list then has no current item), or with `item` 0 every item, leaving no current item (Godot's `deselect_all`). Emits nothing. `NOT_FOUND` if `node` is no item list or `item` is not one of its items."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::ItemListDeselect
 input.size = 16

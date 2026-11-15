@@ -205,3 +205,17 @@ fn a_panicking_provider_returns_panic_to_its_caller_and_faults() {
     assert_eq!(app.module_state("game.panics"), Some(ModuleState::Faulted));
     assert!(app.api("game.math.v1").is_none());
 }
+
+#[test]
+fn api_descriptions_carry_no_doc() {
+    let text = "[api game.doc.v1 minor=0]\n\n[function get since=0 thread=chunk]\n\
+                doc = \"Gets it.\"\ninput.name = Number\ninput.size = 4\ninput.align = 4\n\
+                input.fields = [{name = value, offset = 0, kind = u32, count = 1}]\n\
+                output.name = Number\noutput.size = 4\noutput.align = 4\n\
+                output.fields = [{name = value, offset = 0, kind = u32, count = 1}]\n";
+    let refused = luna_app::ApiDesc::parse(text).unwrap_err();
+    assert!(refused.contains("doc"), "{refused}");
+    let without = luna_app::ApiDesc::parse(&text.replace("doc = \"Gets it.\"\n", "")).unwrap();
+    assert!(without.description()["functions"][0].get("doc").is_none());
+    assert!(!without.to_text().unwrap().contains("doc ="));
+}
