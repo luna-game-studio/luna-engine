@@ -164,7 +164,10 @@ pub(crate) fn pick(accept: Option<&str>) -> &'static str {
         .filter_map(|item| {
             let mut parts = item.split(';');
             let tag = parts.next()?.trim();
-            let q = parts.find_map(|p| p.trim().strip_prefix("q="));
+            let q = parts.find_map(|p| {
+                let (name, value) = p.split_once('=')?;
+                name.trim().eq_ignore_ascii_case("q").then_some(value)
+            });
             let q: f32 = q.map_or(Ok(1.0), |q| q.trim().parse()).ok()?;
             (q > 0.0).then_some((q, tag))
         })

@@ -357,7 +357,7 @@ fn a_locale_less_page_without_accept_language_redirects_to_english() {
         format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
     );
     assert_eq!((code, header(&head, "location")), (302, Some("/en/")));
-    for accept in ["*", "fr, de;q=0.5", "zh;q=0"] {
+    for accept in ["*", "fr, de;q=0.5", "zh;q=0", "zh;Q=0", "zh ; q=0"] {
         let ask = accepting(port, "/entry/spin.get.html", accept);
         let (code, head, _) = response(&mut app, port, ask);
         let location = header(&head, "location");
