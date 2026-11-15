@@ -47,10 +47,9 @@ macro_rules! doc_files {
 /// One documented thing. `kind` is one of `luna_abi::docs::KINDS`; only `id`, `kind` and
 /// `summary` are required.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "entry", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DocEntry {
     pub id: String,
-    #[serde(serialize_with = "luna_format::attr_word")]
     pub kind: String,
     /// A capability's title.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -83,10 +82,7 @@ pub struct DocEntry {
     /// Why it is deprecated and what replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<String>,
-    #[serde(
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub see_also: Vec<String>,
     /// An operation's goal.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -95,10 +91,7 @@ pub struct DocEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
     /// The entries an operation uses; `docs.get` returns them with it.
-    #[serde(
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
     /// The language it is served in: `en`, or that of the translation applied. The store sets
     /// it when it serves the entry; files never hold it.
@@ -112,13 +105,8 @@ pub struct DocEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocField {
-    #[serde(serialize_with = "luna_format::word")]
     pub name: String,
-    #[serde(
-        rename = "type",
-        skip_serializing_if = "String::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
     pub ty: String,
     /// The unit of a number: `m`, `s`, `rad`, `px`, ...
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -131,7 +119,6 @@ pub struct DocField {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocError {
-    #[serde(serialize_with = "luna_format::word")]
     pub status: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub when: String,
@@ -139,17 +126,13 @@ pub struct DocError {
 
 /// `lang = "invoke"` examples are a JSON list of `{id, args}` capability calls, run in order by
 /// `testing::check_docs`; `lang = "eval"` examples are `script.eval` code, which it runs when the
-/// App has the script host; other languages are shown as they are. In a doc file it is an
-/// `[example lang=… title=…]` section after its entry's.
+/// App has the script host; other languages are shown as they are. In a Markdown file it is a
+/// `## Example: <title>` section's first fenced block, its info string the language.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "example", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DocExample {
-    #[serde(serialize_with = "luna_format::attr_word")]
     pub lang: String,
-    #[serde(
-        skip_serializing_if = "String::is_empty",
-        serialize_with = "luna_format::attr"
-    )]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub code: String,
 }
