@@ -159,8 +159,9 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         if matches!(*kind, "component" | "channel") {
             let name = id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n);
             // A file that holds it, or that did not parse at its path, fails on its own.
-            let path = format!("/{kind}/{name}.md");
-            let filed = |(i, p): &(String, String)| i == id || (i.is_empty() && p.ends_with(&path));
+            let path = std::path::Path::new(kind).join(format!("{name}.md"));
+            let at = |p: &str| std::path::Path::new(p).ends_with(&path);
+            let filed = |(i, p): &(String, String)| i == id || (i.is_empty() && at(p));
             if entry_files.iter().any(filed) {
                 continue;
             }
