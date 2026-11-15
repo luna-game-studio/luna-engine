@@ -39,7 +39,17 @@ function run(request) {
   return Buffer.from(new Uint8Array(memory.buffer, reply + 4, length)).toString();
 }
 
+/** How many functions of the module whose only file is `source` the stand-in types, lowers
+ *  and writes as WebAssembly, on this engine's stack. */
+function lower(source) {
+  const text = Buffer.from(source);
+  const at = standin.standin_alloc(text.length);
+  new Uint8Array(memory.buffer, at, text.length).set(text);
+  return JSON.stringify({ typed: standin.standin_lower(at, text.length) });
+}
+
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
-  process.stdout.write((request.probe ? JSON.stringify(probe()) : run(request)) + "\n");
+  const answer = request.probe ? JSON.stringify(probe()) : request.lower ? lower(request.lower) : run(request);
+  process.stdout.write(answer + "\n");
 }

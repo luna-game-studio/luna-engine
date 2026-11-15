@@ -23,6 +23,31 @@ pub extern "C" fn standin_rt(k: u32) -> u32 {
     (luna_jit::rt::RT[k as usize].addr)() as u32
 }
 
+/// Types the module whose only file is the `len` bytes of text at `source`, lowers its typed
+/// functions and writes their WebAssembly, as a load does in the engine module: how many
+/// functions were typed.
+///
+/// # Safety
+/// `source` holds `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn standin_lower(source: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller's.
+    let source = unsafe { std::slice::from_raw_parts(source, len as usize) };
+    let module = luna_tsc::Module {
+        name: "t.standin".into(),
+        files: vec![(
+            "main.ts".into(),
+            String::from_utf8_lossy(source).into_owned(),
+        )],
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    let typed = luna_tsc::typed(&module, 0).expect("a module that reads");
+    let lowered = luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I32).expect("lowered");
+    assert!(!luna_jit::wasm::module(&lowered).is_empty());
+    typed.functions.len() as u32
+}
+
 fn bytes(v: &Value) -> Vec<u8> {
     let all = v.as_array().into_iter().flatten();
     all.map(|b| b.as_u64().unwrap_or(0) as u8).collect()

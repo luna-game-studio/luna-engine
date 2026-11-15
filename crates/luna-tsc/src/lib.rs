@@ -21,6 +21,7 @@ use oxc_span::SourceType;
 use oxc_syntax::module_record::{ExportExportName, ExportLocalName};
 use serde_json::Value;
 
+pub use check::NESTING;
 pub use report::{Entry, Form, Reason, Report};
 
 /// A script module to compile.

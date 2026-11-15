@@ -276,3 +276,24 @@ fn the_fuzzer_s_functions_give_in_webassembly_what_the_typed_tier_s_machine_code
     // Most runs end without a fault, so most compare columns and results.
     assert!(faults * 2 < runs, "{faults} faults in {runs} runs");
 }
+
+#[test]
+fn the_deepest_function_the_typer_takes_is_typed_and_lowered_on_a_browser_engine_s_stack() {
+    // A sum of `terms` terms nests once per term; one more function is typed when it is
+    // not too deep.
+    let sum = |terms: usize| {
+        let sum = vec!["a.x(i)"; terms].join(" + ");
+        format!(
+            "import {{ component, f64, system }} from \"luna\";\n\
+             const A = component(\"t.deep::A\", {{ x: f64, y: f64 }});\n\
+             export function load(): void {{\n  system({{ name: \"t.deep.s\", query: {{ write: [A] }}, run(chunk) {{\n    \
+             const a = chunk.write(A);\n    for (let i = 0; i < chunk.len; i++) a.setY(i, {sum});\n  }} }});\n}}\n"
+        )
+    };
+    let forms = tiers("t.small", &sum(1));
+    let typed = |terms: usize| forms.web().ask(json!({ "lower": sum(terms) }))["typed"] == 1;
+    let deepest = (1..=luna_tsc::NESTING).rev().find(|&n| typed(n));
+    let deepest = deepest.expect("a sum the typer takes");
+    assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
+    assert!(!typed(2000));
+}
