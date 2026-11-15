@@ -1651,10 +1651,14 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)
                 .map_err(|e| CapError::Failed(format!("writing {}: {e}", out.display())))?;
+            let languages: Vec<Value> = (cooked.languages.iter())
+                .map(|(language, messages)| json!({ "language": language, "messages": messages }))
+                .collect();
             Ok(json!({
                 "output": out.to_string_lossy(),
                 "entries": entries.entries().count(),
                 "imported": cooked.imported,
+                "languages": languages,
             }))
         },
     )?;

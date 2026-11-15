@@ -4,18 +4,22 @@
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
 //! manifests below its `module_dirs` and their sources (and docs, when `docs` lists languages)
 //! ship as text. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
-//! its translations into each other language listed as `docs/<module>.<lang>.json`. Sources,
-//! import descriptions, presets and settings never ship.
+//! its translations into each other language listed as `docs/<module>.<lang>.json`. The string
+//! tables of the package's `languages` ship as JSON: the project's as
+//! `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
+//! `strings/<module>/<lang>.strings.json`. Sources, import descriptions, presets and settings
+//! never ship.
 
 use std::collections::HashSet;
 use std::path::Path;
 
+use luna_data::{Item, Table};
 use luna_ecs::Registry;
-use luna_format::{Document, Op, Section, Value};
+use luna_format::{Document, Line, Op, Section, Value};
 use serde::Deserialize;
 
 use crate::assets::{ASSETS, PROJECT_BLOB};
-use crate::database::{self, Shared, find, has_id, lock, read, read_doc};
+use crate::database::{self, Shared, find, has_id, lock, parse_toml, read, read_doc};
 use crate::index::is_source;
 use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
@@ -47,6 +51,10 @@ pub struct Package {
     /// each other language, their translations. None when left out.
     #[serde(default)]
     pub docs: Vec<String>,
+    /// The languages whose string tables and fonts the pack carries, English first, each one
+    /// of the project's (`[en, zh-CN]`); the project's when left out.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// Where the pack is written, relative to the project root.
     pub output: String,
     /// The file's text: its `[importer]` sections replace the project's while cooking, and its
@@ -101,18 +109,24 @@ impl Package {
             }
         }
         let mut package = header(&doc.sections[0])?;
-        // Spelled as the docs' file names spell it, so `zh-Hans` is not packed as nothing.
-        for lang in &package.docs {
-            let spelled = luna_app::lang::spelling(lang);
-            if spelled.as_ref().is_ok_and(|s| s == lang) {
-                continue;
+        // Spelled as the docs' and the tables' file names spell it, so `zh-Hans` is not packed
+        // as nothing.
+        for (key, list) in [("docs", &package.docs), ("languages", &package.languages)] {
+            let line = doc.sections[0].lines.iter().rfind(|l| l.key == key);
+            let span = line.map_or(head.span, |l| l.span);
+            for lang in list {
+                let m = match luna_app::lang::spelling(lang) {
+                    Ok(s) if &s == lang => continue,
+                    Ok(s) => format!("`{key}` lists `{lang}`: write `{s}`"),
+                    Err(e) => format!("`{key}` lists `{lang}`: {e}"),
+                };
+                return Err(at(span, m));
             }
-            let line = doc.sections[0].lines.iter().rfind(|l| l.key == "docs");
-            let m = match spelled {
-                Ok(s) => format!("`docs` lists `{lang}`: write `{s}`"),
-                Err(e) => format!("`docs` lists `{lang}`: {e}"),
-            };
-            return Err(at(line.map_or(head.span, |l| l.span), m));
+            if key == "languages" && list.first().is_some_and(|l| l != "en") {
+                let m = "`languages` starts with en, which every other language is translated \
+                         from";
+                return Err(at(span, m.into()));
+            }
         }
         package.text = text.to_string();
         Ok(package)
@@ -131,12 +145,14 @@ impl Package {
     }
 }
 
-/// A cooked package: the pack's bytes and the sources whose importer ran (none when the import
-/// cache held them all).
+/// A cooked package: the pack's bytes, the sources whose importer ran (none when the import
+/// cache held them all), and per language packed, in the package's order, the messages of its
+/// packed tables.
 #[derive(Debug)]
 pub struct Cooked {
     pub pack: Vec<u8>,
     pub imported: Vec<String>,
+    pub languages: Vec<(String, usize)>,
 }
 
 /// Whether `path` matches `glob`: `*` any characters but `/`, `?` one of them, `**` any
@@ -182,6 +198,18 @@ pub fn cook(
     cooked
 }
 
+/// The words and strings of a list value.
+fn words(list: Option<&Value>) -> Vec<String> {
+    let Some(Value::List(list)) = list else {
+        return Vec::new();
+    };
+    let word = |v: &Value| match v {
+        Value::Str(s) | Value::Word(s) => Some(s.clone()),
+        _ => None,
+    };
+    list.iter().filter_map(word).collect()
+}
+
 /// The value of header line `key` of `doc`.
 fn header_value<'a>(doc: &'a Document, key: &str) -> Option<&'a Value> {
     let line = doc.sections.first()?.lines.iter().find(|l| l.key == key)?;
@@ -189,6 +217,45 @@ fn header_value<'a>(doc: &'a Document, key: &str) -> Option<&'a Value> {
         Op::Set(v) => Some(v),
         _ => None,
     }
+}
+
+/// The keys of a message that hold text a player reads.
+const FORMS: [&str; 7] = ["text", "zero", "one", "two", "few", "many", "other"];
+
+/// A string table as a pack carries it: without the `description` of any message, which is
+/// written for translators.
+fn packed_table(item: &Item) -> Item {
+    let Some(table) = item.as_table() else {
+        return item.clone();
+    };
+    let mut out = Table::new();
+    for (key, item) in table.iter().filter(|(k, _)| k.name != "description") {
+        out.insert(key.name.as_str(), packed_table(item));
+    }
+    Item::new(luna_data::Value::Table(out))
+}
+
+/// The messages of a string table below `id`, each id with the text of its forms.
+fn messages(table: &Table, id: &str, out: &mut Vec<(String, String)>) {
+    let mut text = String::new();
+    for (key, item) in table.iter() {
+        match &item.value {
+            luna_data::Value::String(s) if FORMS.contains(&key.name.as_str()) => text.push_str(s),
+            luna_data::Value::Table(t) if id.is_empty() => messages(t, &key.name, out),
+            luna_data::Value::Table(t) => messages(t, &format!("{id}.{}", key.name), out),
+            _ => {}
+        }
+    }
+    if !text.is_empty() {
+        out.push((id.to_string(), text));
+    }
+}
+
+/// The language a table file is named for (`strings/zh-CN.strings.toml`), when it sits in
+/// directory `dir`.
+fn table_language<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let name = path.strip_prefix(dir)?.strip_suffix(".strings.toml")?;
+    (!name.contains('/')).then_some(name)
 }
 
 /// `.luna` text in canonical form.
@@ -218,6 +285,24 @@ fn cook_in(
         let d = lock(db);
         (d.root.clone(), d.index.files().clone())
     };
+    // The languages packed: the package's, else the project's, else every language a table is
+    // in.
+    let listed = words(header_value(&resolved, "languages"));
+    let spelled = |t: String| luna_app::lang::parse(&t).unwrap_or(t);
+    let listed: Vec<String> = listed.into_iter().map(spelled).collect();
+    let foreign = |l: &&String| !listed.is_empty() && !listed.contains(l);
+    if let Some(lang) = package.languages.iter().find(foreign) {
+        return Err(format!(
+            "package `languages` lists `{lang}`, which the project does not list; its languages \
+             are {}",
+            listed.join(", ")
+        ));
+    }
+    let languages = match package.languages.is_empty() {
+        true => listed,
+        false => package.languages.clone(),
+    };
+    let packs = |lang: &str| languages.is_empty() || languages.iter().any(|l| l == lang);
 
     let mut entries = Vec::new();
     let mut roots = Vec::new();
@@ -315,27 +400,29 @@ fn cook_in(
                 .chain(header)
                 .collect(),
         };
+        if !package.languages.is_empty() {
+            // The packed game offers the package's languages, whatever tags it runs with.
+            for s in &mut doc.sections {
+                s.lines.retain(|l| l.key != "languages");
+            }
+            let list = languages.iter().cloned().map(Value::Word).collect();
+            doc.sections[0]
+                .lines
+                .push(Line::set("languages", Value::List(list)));
+        }
         doc.sections.extend(sections_of(&project_doc, "singleton"));
         let package_doc = luna_format::parse(&package.text).unwrap_or_default();
         doc.sections.extend(sections_of(&package_doc, "singleton"));
         entries.push(text("project.luna", luna_format::write(&doc), "project"));
     }
-    let dirs: Vec<String> = match header_value(&resolved, "module_dirs") {
-        Some(Value::List(l)) => l
-            .iter()
-            .filter_map(|v| match v {
-                Value::Str(s) | Value::Word(s) => Some(s.trim_end_matches('/').to_string()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let dirs = words(header_value(&resolved, "module_dirs"));
+    let dirs: Vec<&str> = dirs.iter().map(|d| d.trim_end_matches('/')).collect();
     let in_dirs = |p: &str| {
-        dirs.iter().any(|d| {
-            p.strip_prefix(d.as_str())
-                .is_some_and(|r| r.starts_with('/'))
-        })
+        dirs.iter()
+            .any(|d| p.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
     };
+    // Where string tables are read from and packed to: the project's, then each module's.
+    let mut owners = vec![("strings/".to_string(), "strings/".to_string())];
     for (path, e) in files.iter().filter(|(p, _)| in_dirs(p) && !excluded(p)) {
         let ships = match e.kind.as_str() {
             "module" | "api" => true,
@@ -347,10 +434,37 @@ fn cook_in(
         }
         let bytes = read(&root, path).map_err(|e| e.to_string())?;
         let body = String::from_utf8_lossy(&bytes).into_owned();
+        if e.kind == "module" {
+            let manifest = luna_app::ModuleManifest::from_text(&body, &tags);
+            let name = manifest.map_err(|e| format!("{path}:{e}"))?.name;
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            owners.push((format!("{dir}/strings/"), format!("strings/{name}/")));
+        }
         entries.push(match e.kind.as_str() {
             "" => text(path, body, "raw"),
             kind => text(path, canonical(path, &body)?, kind),
         });
+    }
+    let mut counts: Vec<(String, usize)> = languages.iter().map(|l| (l.clone(), 0)).collect();
+    for (from, to) in &owners {
+        for path in files.keys().filter(|p| !excluded(p)) {
+            let Some(lang) = table_language(path, from).filter(|l| packs(l)) else {
+                continue;
+            };
+            let bytes = read(&root, path).map_err(|e| e.to_string())?;
+            let table = parse_toml(&String::from_utf8_lossy(&bytes)).map_err(|errors| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
+                lines.join("\n")
+            })?;
+            let mut found = Vec::new();
+            messages(table.as_table().unwrap_or(&Table::new()), "", &mut found);
+            match counts.iter_mut().find(|(l, _)| l == lang) {
+                Some((_, n)) => *n += found.len(),
+                None => counts.push((lang.to_string(), found.len())),
+            }
+            let json = luna_data::json::write_sorted(&packed_table(&table));
+            entries.push(text(&format!("{to}{lang}.strings.json"), json, "strings"));
+        }
     }
     for (module, list) in operations {
         let json = serde_json::to_string(list).map_err(|e| e.to_string())?;
@@ -366,6 +480,7 @@ fn cook_in(
     Ok(Cooked {
         pack: write_pack(entries),
         imported,
+        languages: counts,
     })
 }
 
