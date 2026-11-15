@@ -55,7 +55,10 @@ fn the_deepest_function_the_typer_takes_lowers_compiles_and_runs_on_a_1_mib_stac
                 provides: Vec::new(),
             };
             let typed = luna_tsc::typed(&module, IDS).unwrap();
-            typed.description.contains(key).then(|| {
+            // The description lists the functions that run interpreted too, with why.
+            let compiled = (typed.report.functions.iter())
+                .any(|e| e.key == key && e.form == luna_tsc::Form::Compiled);
+            compiled.then(|| {
                 let forms = tiers("t.deep", &source(terms));
                 let mut row = 1.5f64.to_le_bytes().to_vec();
                 row.extend([0; 8]);
