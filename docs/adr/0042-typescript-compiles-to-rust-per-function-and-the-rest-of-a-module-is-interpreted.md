@@ -27,3 +27,5 @@ We chose this because the user asked for complete TypeScript, which agents write
 ## Status
 
 Accepted 2026-11-14. Realizes ADR 0023's future option of compiling script modules to Rust, as compiled functions of the same module rather than a separate Rust module. Design: `docs/design/compiled-scripts.md`.
+
+Amended by ADR 0050 and ADR 0053 (2026-11-14): the reference is the module interpreted on `luna-js` (natively and for sandboxed code on the web), and the compiler's input is the JavaScript the runtime loads, of which TypeScript stripped by luna's transform is one source.

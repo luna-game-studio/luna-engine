@@ -26,3 +26,5 @@ We chose this because #396 asks for V8 to be replaced; because a one-line edit o
 ## Status
 
 Accepted 2026-11-14. Supersedes ADR 0023's V8 backend (trusted modules on V8 natively, the feature `v8`). Design: `docs/design/compiled-scripts.md`.
+
+Superseded 2026-11-14 by ADR 0050 (V8 is removed by the engine design's first slice; the interpreter on every target is `luna-js`, not QuickJS-NG) and ADR 0051 (development's fast path is the typed tier, not compile on save). The signed differential hot update was dropped the same day (#396): a hot update ships source that runs interpreted.
