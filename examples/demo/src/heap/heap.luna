@@ -1,0 +1,4 @@
+// The typed tier's page check of objects, arrays, maps, captures, module cells and `try`,
+// which the web build runs in Apps of its own.
+[module heap]
+version = "0.1.0"
