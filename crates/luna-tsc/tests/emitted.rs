@@ -412,3 +412,64 @@ fn an_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
     let why = (Reason::Capture, detail.to_string());
     assert_eq!(interpreted(&out, STEP), why);
 }
+
+/// A module of `main.ts` and `lib/math.ts` (each declares a `count`, and `lib/math.ts` an enum
+/// `Mode` that `main.ts` reads) as `esbuild main.ts --bundle --format=esm --target=es2020
+/// --external:luna` (0.28.2) writes it: one file, top-level bindings as `var`, the second
+/// `count` renamed, the enum's member inlined and the exports in a list at the end.
+const BUNDLE: &str = r#"// main.ts
+import { component, f64, system } from "luna";
+
+// lib/math.ts
+var count = 2;
+var LIMIT = 100;
+function scale(x) {
+  return x * count;
+}
+
+// main.ts
+var count2 = 3;
+var P = component("t.bundle::P", { x: f64, y: f64 });
+function clamp(v) {
+  return v > LIMIT ? LIMIT : v;
+}
+function load() {
+  system({
+    name: "t.bundle.step",
+    query: { write: [P] },
+    run(chunk) {
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, clamp(scale(p.x(i)) + count2 + 4 /* Run */));
+      }
+    }
+  });
+}
+export {
+  P,
+  load
+};
+"#;
+
+#[test]
+fn bundler_renamed_bindings_pure_comments_and_export_lists_compile() {
+    let step = "main.js#load/system[t.bundle.step].run";
+    let out = compile(BUNDLE);
+    let rust = compiled(&out, step);
+    assert!(rust.contains("cap.count2"), "{rust}");
+    let scale = compiled(&out, "main.js#scale");
+    assert!(scale.contains("cap.count)"), "{scale}");
+    compiled(&out, "main.js#clamp");
+    assert_eq!(out.warnings, [] as [&str; 0]);
+    // Written by hand in the shapes bundlers also emit: a directive at the top of the file
+    // and of a function, a call marked as free of side effects, and a name exported under
+    // another.
+    let marked = BUNDLE
+        .replace("// main.ts\nimport", "\"use strict\";\nimport")
+        .replace("    run(chunk) {\n", "    run(chunk) {\n      \"use strict\";\n")
+        .replace("var P = component(", "var P = /* @__PURE__ */ component(")
+        .replace("  P,\n", "  P as Body,\n");
+    let out = compile(&marked);
+    assert_eq!(code(&compiled(&out, step)), code(&rust));
+    compiled(&out, "main.js#scale");
+}
