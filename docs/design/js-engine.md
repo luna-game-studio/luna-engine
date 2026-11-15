@@ -1,8 +1,8 @@
 # luna's JavaScript engine: `luna-js`, its typed tier, and the web
 
-Resolves the design ticket #461 of map #396. The decisions it turns into a design are the user's and the lead's of 2026-11-14 on #396 ("Decisions (user and lead)"); the evidence is the research of #459 ([a JavaScript engine of luna's own](../research/js-engine.md), "engine §n") and #460 ([a JIT for luna's JavaScript engine](../research/js-jit.md), "jit §n"), and the earlier [backends](../research/script-language-backends.md) ("backends §n") and [scripting](../research/scripting.md) ("RES §n") research. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`compiled-scripts.md`](compiled-scripts.md) as built (T1–T3) and [`localization.md`](localization.md) (the ICU4X crates `luna-i18n` uses). Decision records: [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) (the engine), [ADR 0051](../adr/0051-luna-s-jit-is-a-typed-tier-that-compiles-what-the-compiler-types.md) (the typed tier), [ADR 0052](../adr/0052-on-the-web-trusted-scripts-run-on-the-browser-s-engine-and-sandboxed-ones-on-luna-js.md) (the web), [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) (the compiler's input). Slices: [`js-engine-slices/`](js-engine-slices/) (§19).
+Resolves the design ticket #461 of map #396. The decisions it turns into a design are the user's and the lead's of 2026-11-14 on #396 ("Decisions (user and lead)"), and the user's of 2026-11-15 that anchors the engine to ECMAScript 2025 where it was ECMAScript 2026 (ADR 0054); the evidence is the research of #459 ([a JavaScript engine of luna's own](../research/js-engine.md), "engine §n") and #460 ([a JIT for luna's JavaScript engine](../research/js-jit.md), "jit §n"), and the earlier [backends](../research/script-language-backends.md) ("backends §n") and [scripting](../research/scripting.md) ("RES §n") research. Written against [`scripting.md`](scripting.md) as built (S1–S13), [`compiled-scripts.md`](compiled-scripts.md) as built (T1–T3) and [`localization.md`](localization.md) (the ICU4X crates `luna-i18n` uses). Decision records: [ADR 0050](../adr/0050-luna-runs-javascript-on-its-own-engine-modeled-on-official-quickjs.md) (the engine), [ADR 0054](../adr/0054-luna-js-is-anchored-to-ecmascript-2025.md) (its edition), [ADR 0051](../adr/0051-luna-s-jit-is-a-typed-tier-that-compiles-what-the-compiler-types.md) (the typed tier), [ADR 0052](../adr/0052-on-the-web-trusted-scripts-run-on-the-browser-s-engine-and-sandboxed-ones-on-luna-js.md) (the web), [ADR 0053](../adr/0053-the-compiler-reads-javascript-as-tools-emit-it.md) (the compiler's input). Slices: [`js-engine-slices/`](js-engine-slices/) (§19).
 
-Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in the engine's wasm module, on V8 natively behind the off-by-default feature `v8`, and on the browser's engine for trusted modules on the web; `luna-tsc` compiles what it can type to Rust (T1–T3). This document replaces QuickJS-NG and V8 with `luna-js`, an engine of luna's own in Rust modeled on the official QuickJS, conforming to ECMAScript 2026 and ECMA-402 13th edition; gives luna a JIT that compiles what the compiler types; and says what changes for the compiler.
+Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in the engine's wasm module, on V8 natively behind the off-by-default feature `v8`, and on the browser's engine for trusted modules on the web; `luna-tsc` compiles what it can type to Rust (T1–T3). This document replaces QuickJS-NG and V8 with `luna-js`, an engine of luna's own in Rust modeled on the official QuickJS, conforming to ECMAScript 2025 and ECMA-402 12th edition; gives luna a JIT that compiles what the compiler types; and says what changes for the compiler.
 
 "luna's engine" alone would name the game engine; this document says `luna-js`.
 
@@ -10,28 +10,29 @@ Today luna interprets scripts on QuickJS-NG through rquickjs, natively and in th
 
 1. **`luna-js` follows official QuickJS** (Bellard, master at a pinned commit): its object model, atoms, 8- and 16-bit strings, NaN-boxed values with an int32 fast path, reference counting with cycle removal, and its regular-expression, Unicode and number libraries ported (MIT). ECMA-262 and ECMA-402 decide correctness; QuickJS decides what they leave open (§1).
 2. **Departures, each for a reason**: oxc as the front end, shared with `luna-tsc` (§4); register bytecode with feedback slots and inline caches (§5); luna's limits, counted the same on every target (§12); `Math`'s transcendentals are `libm`, the functions compiled code calls (§7).
-3. **Scope: all of ECMAScript 2026** (Annex B, `with`, direct `eval`, realms, `SharedArrayBuffer`, `Atomics`, proper tail calls) **plus ECMA-402 13th edition** over the ICU4X crates `luna-i18n` uses (§9–§11). Temporal waits for ES2027. luna's pruning of script globals stays above the engine.
+3. **Scope: all of ECMAScript 2025** (Annex B, `with`, direct `eval`, realms, `SharedArrayBuffer`, `Atomics`, proper tail calls) **plus ECMA-402 12th edition** over the ICU4X crates `luna-i18n` uses (§9–§11). ES2026's seven additions wait until the baseline moves (§1.1, ADR 0054), and Temporal for ES2027. luna's pruning of script globals stays above the engine.
 4. **Memory is QuickJS's**: reference counts free a value when it dies; a cycle pass, triggered by an accounted size equal on every target, removes cycles; weak collections are ephemerons. `unsafe` lives in one audited module (§6).
 5. **One implementation of JavaScript's numbers**: the leaf crate `luna-js-num` holds ToInt32 and its kin, Number-to-string and string-to-number (QuickJS's `dtoa` ported) and the `libm` calls; `luna-js` and compiled code both call it (§7).
-6. **Checked twice**: test262 at `2e58f87d83` (2026-11-11) filtered to ES2026's features and ECMA-402 13th edition's, with known failures that may only shrink; official QuickJS built for tests as a differential oracle (§14).
+6. **Checked twice**: test262 at `2e58f87d83` (2026-11-11) filtered to ES2025's features and ECMA-402 12th edition's, with known failures that may only shrink; official QuickJS built for tests as a differential oracle (§14).
 7. **Limits**: fuel charged at back-edges, calls and by every long built-in; memory as accounted size; stack as slots of the value stack and native re-entries. Out of fuel or memory ends the call uncatchably with `LIMIT`; the counts are the same natively and in wasm32 (§12).
 8. **`luna.script` embeds it behind its `Engine` seam**: raw functions as native functions, columns as external buffers, a runtime per module, replica and eval, a context template copied for each new context (§13).
 9. **The web** (ADR 0052): trusted modules on the browser's engine, sandboxed modules and `script.eval` on `luna-js` in the wasm module (§15).
 10. **The typed tier** (ADR 0051): Cranelift natively and WebAssembly on the web lower the compiler's typed IR at load into an in-memory module library linked by fingerprint; on in development and editor builds, a project setting for shipping; none on iOS and consoles; sandboxed code interpreted only; untyped code gets inline caches, and a baseline JIT only past 2 ms a frame of untyped script time (§16).
 11. **The compiler reads JavaScript** (ADR 0053), its reference becomes `luna-js`, and T4–T6 go on, unblocked: the boundary still copies by type (§17).
-12. **Order**: V8 leaves in the first slice (E0); `luna-js` grows phase by phase to the switch, where QuickJS-NG leaves (Q2); Intl, speed, the typed tier and the compiler follow or run beside it. 55 new slices, about 145k lines (§19).
+12. **Order**: V8 leaves in the first slice (E0); `luna-js` grows phase by phase to the switch, where QuickJS-NG leaves (Q2); Intl, speed, the typed tier and the compiler follow or run beside it. 55 new slices, about 143k lines (§19).
 
 ## 1. Anchors
 
 ### 1.1 The editions
 
-- **ECMAScript 2026**: ECMA-262 17th edition, June 2026, approved by Ecma's 131st General Assembly in Geneva on 2026-06-30 ([Ecma](https://ecma-international.org/publications-and-standards/standards/ecma-262/), [262.ecma-international.org/17.0](https://262.ecma-international.org/17.0/)). Its additions over ES2025 are `Array.fromAsync`, `Error.isError`, `Math.sumPrecise`, `Uint8Array` base64 and hex, `Iterator.concat`, `JSON.parse` source text access and `Map`/`WeakMap` upsert (engine §1.1). Built-ins are clauses 19–29: the global object, fundamental objects, numbers and dates, text processing, indexed collections, keyed collections, structured data, managing memory, control abstraction, reflection, the memory model; Annex B adds what web browsers need.
-- **ECMA-402 13th edition**, "ECMAScript® 2026 Internationalization API Specification", June 2026, approved by the same General Assembly ([Ecma](https://ecma-international.org/publications-and-standards/standards/ecma-402/), [402.ecma-international.org/13.0](https://402.ecma-international.org/13.0/); the Assembly's press release of 2026-07-01 calls it "ECMAScript® 2025 internationalization API specification", the standard's own page and text "2026"). Its clauses: locale and parameter negotiation (9), `Intl.Collator` (10), `DateTimeFormat` (11), `DisplayNames` (12), `DurationFormat` (13), `ListFormat` (14), `Locale` (15), `NumberFormat` (16), `PluralRules` (17), `RelativeTimeFormat` (18), `Segmenter` (19), and the locale-sensitive functions of `String`, `Number`, `BigInt`, `Date` and `Array` (20).
-- **Not now**: everything finished for ES2027 (Temporal, explicit resource management, `Atomics.pause`, joint iteration, iterator chunking, `Iterator.prototype.includes` and `join`), and proposals not finished (decorators, `ShadowRealm`, import defer, source phase imports, legacy RegExp features, immutable `ArrayBuffer`s).
+- **ECMAScript 2025**: ECMA-262 16th edition, "ECMAScript® 2025 Language Specification", June 2025, approved by Ecma's 129th General Assembly in Geneva on 2025-06-25 ([Ecma](https://ecma-international.org/publications-and-standards/standards/ecma-262/), [262.ecma-international.org/16.0](https://262.ecma-international.org/16.0/), the Assembly's [press release](https://ecma-international.org/news/ecma-international-approves-new-standards-11/) of 2025-06-26). The user anchored `luna-js` to it on 2026-11-15, where this design first named ECMAScript 2026, because test262 does not fully cover ES2026 yet (ADR 0054). Its additions over ES2024, the newest things in scope, are the `Iterator` global with its helpers, the `Set` methods, import attributes and JSON modules, `RegExp.escape`, regular-expression modifiers and duplicate named groups, `Promise.try`, `Float16Array` with `DataView`'s `getFloat16` and `setFloat16` and `Math.f16round`, and global `var`s introduced by `eval` that can be redeclared (the edition's Introduction; TC39's [finished proposals](https://github.com/tc39/proposals/blob/main/finished-proposals.md), expected publication year 2025). Built-ins are clauses 19–29: the global object, fundamental objects, numbers and dates, text processing, indexed collections, keyed collections, structured data, managing memory, control abstraction, reflection, the memory model; Annex B adds what web browsers need.
+- **ECMA-402 12th edition**, "ECMAScript® 2025 Internationalization API Specification", June 2025, approved by the same General Assembly ([Ecma](https://ecma-international.org/publications-and-standards/standards/ecma-402/), [402.ecma-international.org/12.0](https://402.ecma-international.org/12.0/)). Its clauses: locale and parameter negotiation (9), `Intl.Collator` (10), `DateTimeFormat` (11), `DisplayNames` (12), `DurationFormat` (13), `ListFormat` (14), `Locale` (15), `NumberFormat` (16), `PluralRules` (17), `RelativeTimeFormat` (18), `Segmenter` (19), and the locale-sensitive functions of `String`, `Number`, `BigInt`, `Date` and `Array` (20). The 13th edition has the same clauses and constructors.
+- **Not now**: ES2026, when the baseline moves: the seven additions of ECMA-262 17th edition (`Array.fromAsync`, `Error.isError`, `Math.sumPrecise`, `Uint8Array` base64 and hex, `Iterator.concat`, `JSON.parse` source text access and `Map`/`WeakMap` upsert; engine §1.1) and what ECMA-402 13th edition adds (`Intl.Locale`'s locale info, `getCalendars` to `getWeekInfo` and `firstDayOfWeek`, its `variants`, and `Intl.PluralRules`'s `notation` and `compactDisplay`; read from the two editions' texts). Then everything finished for ES2027 (Temporal, explicit resource management, `Atomics.pause`, joint iteration, iterator chunking, `Iterator.prototype.includes` and `join`), and proposals not finished (decorators, `ShadowRealm`, import defer, source phase imports, legacy RegExp features, immutable `ArrayBuffer`s).
+- **The baseline moves by a slice that says so**: it names the new edition here, moves that edition's tags in the test262 filter from out to in (§1.3), and adds the edition's features with their tests (ADR 0054).
 
 ### 1.2 Official QuickJS
 
-The model and the oracle is github.com/bellard/quickjs at **`e585640`** (2026-11-10), master after the 2026-06-04 release, which has all seven ES2026 additions and Intl (engine §2.2). The pin is recorded in `crates/luna-js/sources.toml` and moved deliberately, by a slice that says so and updates what the oracle compares.
+The model and the oracle is github.com/bellard/quickjs at **`e585640`** (2026-11-10), master after the 2026-06-04 release, with Intl (engine §2.2). It implements more than `luna-js`'s scope: all seven ES2026 additions and, on master, much of ES2027. `luna-js` does not take those from it, and the oracle's comparisons leave them out (§14.2). The pin is recorded in `crates/luna-js/sources.toml` and moved deliberately, by a slice that says so and updates what the oracle compares.
 
 | From QuickJS | What luna takes |
 |---|---|
@@ -64,13 +65,14 @@ Brimstone (`cfbea08`) and quickjs-oxide (`4429168`), both MIT, are read as refer
 
 test262 at **`2e58f87d83`** (2026-11-11): the commit test262.fyi's run of 2026-11-14 used and the one T3 vendored its subset from. It is pinned in `sources.toml` with QuickJS.
 
-- **In scope** for ES2026: `test/built-ins`, `test/language` and `test/annexB` whose every `features:` tag is in ES2026. The excluded tags are listed in `crates/luna-js/test262/features.toml`, one line each with the edition or status that keeps it out; the runner refuses a tag the file does not classify, so a new pin cannot slip a feature in or out unseen. Expected out: the ES2027 tags (Temporal, explicit resource management, `Atomics.pause`, joint iteration, chunking, `includes`, `join`, `Promise.allKeyed`, immutable `ArrayBuffer`, `Error.prototype.stack`) and the unfinished ones (decorators, `ShadowRealm`, import defer, source phase imports, import bytes, legacy RegExp, canonical time zones), plus `IsHTMLDDA`, which only browsers host. The tag names are test262's `features.txt` at the pin.
-- **In scope for ECMA-402**: `test/intl402` whose tags are in the 13th edition (Temporal-dependent and stage-3 Intl tests out), and the locale-sensitive tests of `built-ins`.
+- **In scope** for ES2025: `test/built-ins`, `test/language` and `test/annexB` whose every `features:` tag is in ES2025. The excluded tags are listed in `crates/luna-js/test262/features.toml`, one line each with the edition or status that keeps it out; the runner refuses a tag the file does not classify, so a new pin cannot slip a feature in or out unseen. Expected out: ES2026's seven (`Array.fromAsync`, `Error.isError`, `Math.sumPrecise`, `uint8array-base64`, `iterator-sequencing`, `json-parse-with-source`, `upsert`), kept out the same way as the ES2027 tags (Temporal, explicit resource management, `Atomics.pause`, joint iteration, chunking, `includes`, `join`, `Promise.allKeyed`, immutable `ArrayBuffer`, `Error.prototype.stack`) and the unfinished ones (decorators, `ShadowRealm`, import defer, source phase imports, import bytes, legacy RegExp, canonical time zones), plus `IsHTMLDDA`, which only browsers host. The tag names are test262's `features.txt` at the pin.
+- **In scope for ECMA-402**: `test/intl402` whose tags are in the 12th edition (out: `Intl.Locale-info`, which the 13th edition added, `Intl.Era-monthcode`, which the 13th edition's text does not hold either, and the Temporal-dependent tests), and the locale-sensitive tests of `built-ins`.
+- **What no tag separates**: test262 at the pin follows the current text of both standards, and part of what changed after the anchored editions carries no tag of its own. A correction to a feature ES2025 has is followed: where the 16th edition and a test at the pin differ, the test decides. ES2026 made thirteen such changes (the commits marked normative between tc39/ecma262's `es2025` and `es2026` tags, besides the seven proposals), among them Annex B's run-time errors for function-call assignment targets. A later edition's addition is kept out by its tests' paths, listed in `features.toml` like a tag: `intl402`'s tests of `Intl.Locale`'s `variants` and of `Intl.PluralRules`'s `notation` and `compactDisplay` (I1 lists them), and whatever the sweeps (M4, I7) find.
 - `test/staging` and `harness` tests are out.
 - **A test passes** when every mode it runs in passes (strict and sloppy, module, async).
 - **Known failures** live in `crates/luna-js/test262/known_failures.toml`, each with a reason (`data` for a locale-data difference, `oracle` for a choice QuickJS makes otherwise, or the missing piece and the slice that brings it). A test that passes while listed fails the run, so the list only shrinks.
 
-The research measured the directory-level ES2026 core scope at 43,178 tests and official QuickJS at 99.23% of it (engine §1.2, §2.3); the feature-level filter above is narrower and is what luna counts.
+The research measured the directory-level core scope of ES2026, not ES2025, at 43,178 tests and official QuickJS at 99.23% of it (engine §1.2, §2.3). The seven additions' tags carry 322 of those tests, of which QuickJS passes 321 (engine §2.3, a test counted under each tag it carries), so at directory level the ES2025 scope is about 42,860 tests and QuickJS passes about 99.22% of it (derived, not measured). The feature-level filter above is narrower and is what luna counts: A3, which lands the runner, records the size of the ES2025 scope at the pin, and every later slice its counts in it.
 
 ## 2. Concepts
 
@@ -111,7 +113,7 @@ The research measured the directory-level ES2026 core scope at 43,178 tests and 
 | `bytecode`, `compile` | the instruction set, the compiler from oxc's AST | 10k |
 | `interp` | dispatch, frames, calls, exceptions, generators, the operators | 7k |
 | `realm`, `module`, `job`, `eval` | realms, module records, the job queue, eval and dynamic functions | 5k |
-| `builtins::*` | one module per clause of ECMA-262 (§9) | 40k |
+| `builtins::*` | one module per clause of ECMA-262 (§9) | 38k |
 | `regexp`, `unicode` | ported `libregexp` and `libunicode`, with generated tables | 10k |
 | `intl` | ECMA-402 over ICU4X (§10) | 16k |
 | `limits`, `embed` | fuel, the API of §13.1, the context template | 3.5k |
@@ -195,45 +197,45 @@ Memory caps and collection triggers count an **accounted size**, not the allocat
 
 - **The conversions** `luna-script-rt` has today (`to_int32`, `to_uint32`, the 8- and 16-bit ones, `js_round`, `min`, `max`, `sign`, `pow`, `is_integer`, `truthy`) move into `luna-js-num`; `luna-js`'s operators and built-ins call them, and `luna-script-rt` re-exports them (K2).
 - **Number-to-string and string-to-number** port QuickJS's `dtoa.c` (2025): shortest round-trip digits in ECMA-262's layout for radix 10, `toString(radix)` for 2–36, `toFixed`, `toExponential`, `toPrecision`, and parsing for `Number()`, `parseFloat` and numeric literals. Until C1 ports it, A3 and A5 use an interim conversion over Rust's correctly rounded `f64` parsing and formatting, which C1 replaces. ECMA-262 asks for the fewest digits; T3 made `rt::num_to_string` give QuickJS-NG's extra digit for 54 powers of two (compiled-scripts §11.4, item 8). From K2 both forms print ECMA-262's digits, which the browser's engine prints too.
-- **`Math`** calls `libm` 0.2.16 for every transcendental, with ECMA-262's results where C's differ (`pow` of NaN and of ±1 to ±∞, `hypot` of any count), the corrections `luna.math` already makes (scripting §6.10). `rt::hypot`'s fix of T3 (compiled-scripts §11.4, item 5) moves with it. `Math.sumPrecise` and `Math.f16round` are QuickJS's algorithms.
+- **`Math`** calls `libm` 0.2.16 for every transcendental, with ECMA-262's results where C's differ (`pow` of NaN and of ±1 to ±∞, `hypot` of any count), the corrections `luna.math` already makes (scripting §6.10). `rt::hypot`'s fix of T3 (compiled-scripts §11.4, item 5) moves with it. `Math.f16round` is QuickJS's algorithm.
 - Because `luna-js`'s `Math.sin` is the function compiled code calls, `luna.math` is not needed where `luna-js` runs; it stays for the browser's engine (§15).
 
 ## 8. Regular expressions and Unicode
 
-- **`libregexp` ported** (`regexp`): the parser for the full ES2026 syntax (the `u` and `v` flags, `v`'s set operations and `\q{…}`, named groups with duplicates in alternatives, modifiers `(?ims-ims:…)`, lookbehind, Annex B's legacy syntax outside Unicode mode), a compiler to regular-expression bytecode, and the backtracking matcher with its explicit stack. Where QuickJS polls an interrupt while matching, `luna-js` charges fuel per step (§12.1), so a catastrophic pattern ends with `LIMIT` in a sandbox.
+- **`libregexp` ported** (`regexp`): the parser for the full ES2025 syntax (the `u` and `v` flags, `v`'s set operations and `\q{…}`, named groups with duplicates in alternatives, modifiers `(?ims-ims:…)`, lookbehind, Annex B's legacy syntax outside Unicode mode), a compiler to regular-expression bytecode, and the backtracking matcher with its explicit stack. Where QuickJS polls an interrupt while matching, `luna-js` charges fuel per step (§12.1), so a catastrophic pattern ends with `LIMIT` in a sandbox.
 - **`libunicode` ported** (`unicode`): case conversion (full and simple, special casing), canonical and compatibility normalization, the character classes the lexer of regular expressions and `trim` need, the property tables of `\p{…}` (general categories, scripts, script extensions, binary properties, and the properties of strings `v` adds), with QuickJS's table generator ported as a `luna-js` tool that reads the Unicode Character Database. The tables are generated once per Unicode version and checked in; the version is the one test262's property-escape tests at the pin were generated for.
 - **One Unicode version** in `luna-js`: the generator's input is recorded beside the tables, and a test compares a sample of properties with `icu_properties` (which `luna-text` and `luna-i18n` link), so a mismatch between the engine's tables and ICU4X's data is a failing test, not a surprise in `Intl.Segmenter` against `\p{L}`.
 
 ## 9. Built-ins, clause by clause
 
-| ECMA-262 clause | Contents | ES2026 additions | Slice |
-|---|---|---|---|
-| 19 The global object | `globalThis`, value properties, `eval` (M2), `isFinite`, `isNaN`, `parseFloat` and `parseInt` (A5 with the interim conversion of §7; their test262 directories are counted at C1), URI functions (C3) | | A5, C1, C3, M2 |
-| 20 Fundamental objects | `Object`, `Function` (the dynamic constructor in M2), `Boolean`, `Symbol`, `Error` and the native errors with `cause` | `Error.isError` | A5 |
-| 21 Numbers and dates | `Number`, `BigInt`, `Math`, `Date` | `Math.sumPrecise` | C1, C2, C11 |
-| 22 Text processing | `String`, `RegExp` | | C3, R1–R4 |
-| 23 Indexed collections | `Array`, `%TypedArray%` and its 12 kinds with `Float16Array` | `Array.fromAsync`, `Uint8Array` base64 and hex | C4, C6 |
-| 24 Keyed collections | `Map`, `Set` with its set methods, `WeakMap`, `WeakSet`; `Map.groupBy` and clause 20's `Object.groupBy` with them | upsert | C7 |
-| 25 Structured data | `ArrayBuffer` (resizable, transfer, detach), `SharedArrayBuffer` (growable), `DataView`, `Atomics`, `JSON` | `JSON.parse` source text access | C5, C8, M3 |
-| 26 Managing memory | `WeakRef`, `FinalizationRegistry` | | C12 |
-| 27 Control abstraction | the iterator prototypes and `Iterator` with its helpers, `Promise`, generator and async function objects | `Iterator.concat` | B3, B4, C9 |
-| 28 Reflection | `Reflect`, `Proxy`, module namespace objects | | C10, M1 |
-| 29 Memory model | shared memory between agents | | M3 |
-| Annex B | `escape` and `unescape` (C3), `String.prototype.substr` and the HTML methods, `Date.prototype.getYear` and kin, `RegExp.prototype.compile`, the legacy syntax and sloppy-mode block functions | | B5, C3, C11, R4 |
+| ECMA-262 clause | Contents | Slice |
+|---|---|---|
+| 19 The global object | `globalThis`, value properties, `eval` (M2), `isFinite`, `isNaN`, `parseFloat` and `parseInt` (A5 with the interim conversion of §7; their test262 directories are counted at C1), URI functions (C3) | A5, C1, C3, M2 |
+| 20 Fundamental objects | `Object`, `Function` (the dynamic constructor in M2), `Boolean`, `Symbol`, `Error` and the native errors with `cause` | A5 |
+| 21 Numbers and dates | `Number`, `BigInt`, `Math`, `Date` | C1, C2, C11 |
+| 22 Text processing | `String`, `RegExp` | C3, R1–R4 |
+| 23 Indexed collections | `Array`, `%TypedArray%` and its 12 kinds with `Float16Array` | C4, C6 |
+| 24 Keyed collections | `Map`, `Set` with its set methods, `WeakMap`, `WeakSet`; `Map.groupBy` and clause 20's `Object.groupBy` with them | C7 |
+| 25 Structured data | `ArrayBuffer` (resizable, transfer, detach), `SharedArrayBuffer` (growable), `DataView`, `Atomics`, `JSON` | C5, C8, M3 |
+| 26 Managing memory | `WeakRef`, `FinalizationRegistry` | C12 |
+| 27 Control abstraction | the iterator prototypes and `Iterator` with its helpers, `Promise`, generator and async function objects | B3, B4, C9 |
+| 28 Reflection | `Reflect`, `Proxy`, module namespace objects | C10, M1 |
+| 29 Memory model | shared memory between agents | M3 |
+| Annex B | `escape` and `unescape` (C3), `String.prototype.substr` and the HTML methods, `Date.prototype.getYear` and kin, `RegExp.prototype.compile`, the legacy syntax and sloppy-mode block functions | B5, C3, C11, R4 |
 
-Every built-in function is a native function with its `length` and `name` as ECMA-262 gives them, its property attributes, and its realm (for `GetFunctionRealm`). Long built-ins charge fuel (§12.1).
+Every built-in function is a native function with its `length` and `name` as ECMA-262 gives them, its property attributes, and its realm (for `GetFunctionRealm`). Long built-ins charge fuel (§12.1). What ES2026 added to these clauses (`Error.isError` to 20, `Math.sumPrecise` to 21, `Array.fromAsync` and `Uint8Array`'s base64 and hex to 23, upsert to 24, `JSON.parse` source text access to 25, `Iterator.concat` to 27) is out (§1.1).
 
 **Hosts' choices** `luna-js` makes as its embedder asks: `Date.now` and the local time zone come from host hooks (§13.1). `luna.script` sets UTC and no clock (its scripts have no `Date`, scripting §6.6); the test262 host sets UTC and the system clock.
 
 ## 10. Intl over ICU4X
 
-`luna-js` implements ECMA-402 13th edition in `intl` (feature `intl`, on by default) over ICU4X 2.4, the versions `luna-i18n` locks (localization §15), so a script's `Intl.NumberFormat("zh-CN")` and `i18n.text`'s numbers come from one `icu_decimal`.
+`luna-js` implements ECMA-402 12th edition in `intl` (feature `intl`, on by default) over ICU4X 2.4, the versions `luna-i18n` locks (localization §15), so a script's `Intl.NumberFormat("zh-CN")` and `i18n.text`'s numbers come from one `icu_decimal`.
 
 | ECMA-402 | ICU4X | Slice |
 |---|---|---|
 | locale identifiers, canonicalization, `getCanonicalLocales`, `supportedValuesOf`, negotiation (lookup and best fit) | `icu_locale_core`, `icu_locale` (canonicalizer, likely subtags), `icu_locale_fallback` | I1 |
 | `Intl.Locale` | `icu_locale_core`, `icu_locale` | I1 |
-| `NumberFormat` (every option of the 13th edition, `formatRange`, `formatToParts`), `Number` and `BigInt` `toLocaleString` | `icu_decimal`, and for compact notation, currencies and units ICU4X's experimental components | I2 |
+| `NumberFormat` (every option of the 12th edition, `formatRange`, `formatToParts`), `Number` and `BigInt` `toLocaleString` | `icu_decimal`, and for compact notation, currencies and units ICU4X's experimental components | I2 |
 | `PluralRules` (`select`, `selectRange`) | `icu_plurals` | I2 |
 | `Collator`, `String.prototype.localeCompare` | `icu_collator` | I3 |
 | `toLocaleUpperCase`, `toLocaleLowerCase` | `icu_casemap` | I3 |
@@ -358,7 +360,7 @@ None in this design, as QuickJS-NG has none: trusted modules on the web use the 
 
 - `luna-js-oracle` builds official QuickJS from the cache with `cc` (natively on x86-64 Linux, `-O2`, with its Intl; its Temporal is left out where its build allows, else built and unused; both need `__int128`, which the test machine's compiler has) and runs a program, returning what it printed and how it ended.
 - **What is compared**: the printed values and the kind of each exception (constructor, never message) of a corpus (`crates/luna-js/tests/oracle/`, one file per implementation-defined behaviour luna follows: intrinsics' property order, `sort` with an inconsistent comparator, `Date.parse` of non-standard strings, `Number.prototype.toString` in radixes other than 10, `Function.prototype.toString` of built-ins, Intl's option processing) and of generated programs (§14.3).
-- **What is not**: transcendentals (luna's are `libm`'s; checked against `libm`), messages and `stack` (luna's own), limits, proper tail calls, Intl's formatted text (§10).
+- **What is not**: transcendentals (luna's are `libm`'s; checked against `libm`), messages and `stack` (luna's own), limits, proper tail calls, Intl's formatted text (§10), and what QuickJS implements outside `luna-js`'s scope (ES2026's seven additions, what master has of ES2027, any Intl later than the 12th edition): corpus and generated programs do not use it, and a corpus file that lists an intrinsic's own keys skips the names of §1.3's excluded features.
 
 ### 14.3 The program generator
 
@@ -464,21 +466,21 @@ Equality is a count and holds on every machine: snapshot hashes, events and faul
 
 ### 19.2 Phases
 
-| Phase | Slices | Lines (code and tests) | test262 target at its end (in scope, §1.3) |
+| Phase | Slices | Lines (code and tests) | test262 target at its end (of the ES2025 scope, §1.3) |
 |---|---|---:|---|
 | 0. V8 leaves | E0 | −1.6k | — |
 | A. Core interpreter and objects | A1–A6 | 21k | ≥ 90% of `language/` and of clauses 19–20's `built-ins/` directories among tests whose features are A's (everything B–M add left out); scope ≥ 25% |
 | B. The language | B1–B5 | 15k | `language/` without modules, eval and `with` ≥ 95%; `built-ins/Promise` ≥ 98%; scope ≥ 50% |
-| C. Built-ins by clause | C1–C12 | 31.5k | `built-ins/` without `RegExp`, `Atomics` and agents ≥ 98%; scope ≥ 85% |
+| C. Built-ins by clause | C1–C12 | 29.5k | `built-ins/` without `RegExp`, `Atomics` and agents ≥ 98%; scope ≥ 85% |
 | R. Regular expressions and Unicode | R1–R4 | 11k (+ generated tables) | `built-ins/RegExp`, `language/literals/regexp`, `String`'s regular-expression and case methods, `annexB/built-ins/RegExp` ≥ 99%; scope ≥ 92% |
 | M. Modules, realms, eval, Atomics | M1–M4 | 11.5k | modules, eval code, `with`, `Atomics`, `SharedArrayBuffer`, `annexB` each ≥ 98%; scope ≥ 99.0% |
 | H. Limits and embedding | H1–H4 | 9k | no regression; every `luna-script` test on `luna-js` natively and in the browser smoke |
-| Q. The switch | Q1–Q2 | 1k (−2k removed) | scope ≥ 99.2% (official QuickJS 99.23% at the same pin, directory-level); every known failure with a reason |
+| Q. The switch | Q1–Q2 | 1k (−2k removed) | scope ≥ 99.2% (official QuickJS 99.23% of the ES2026 scope at the same pin, directory-level, §1.3); every known failure with a reason |
 | I. Intl | I1–I7 | 19.5k | `intl402/` in scope ≥ 95%; the locale-sensitive tests of `built-ins/` ≥ 99% |
 | P. Interpreter speed | P1–P3 | 7k | no regression |
 | J. The typed tier | J1–J5 | 13k | T3's test262 subset in every form |
 | K. The compiler | K1–K2 (and T4–T6 revised) | 5.5k | T3's subset in every form; grows with T4 |
-| **Total** | **55 new slices** | **about 145k** | |
+| **Total** | **55 new slices** | **about 143k** | |
 
 A phase's target is checked by the slice that ends what the phase moves in test262: A5, B5, whichever of C's slices lands last, R4, M4, Q1, I7; A6 and the H slices move no test262 directory.
 
@@ -510,12 +512,12 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 | [C1](js-engine-slices/C1.md) | `Number` and `Math`; `dtoa` ported into `luna-js-num` | A5 | 2.5k |
 | [C2](js-engine-slices/C2.md) | `BigInt` | C1 | 3k |
 | [C3](js-engine-slices/C3.md) | `String` (without regular expressions) and the URI functions | A5 | 2.5k |
-| [C4](js-engine-slices/C4.md) | `Array`, with `Array.fromAsync` | B1, B4 | 3.5k |
+| [C4](js-engine-slices/C4.md) | `Array` | B1 | 3k |
 | [C5](js-engine-slices/C5.md) | `ArrayBuffer`, `SharedArrayBuffer` and `DataView` | C1 | 2.5k |
-| [C6](js-engine-slices/C6.md) | Typed arrays, `Float16Array`, base64 and hex | C4, C5 | 3.5k |
-| [C7](js-engine-slices/C7.md) | `Map`, `Set`, `WeakMap`, `WeakSet`, `groupBy` and upsert | B1 | 2.5k |
-| [C8](js-engine-slices/C8.md) | `JSON` with source text access | C3 | 2k |
-| [C9](js-engine-slices/C9.md) | `Iterator` and its helpers, `Iterator.concat` | B4 | 2.5k |
+| [C6](js-engine-slices/C6.md) | Typed arrays and `Float16Array` | C4, C5 | 3k |
+| [C7](js-engine-slices/C7.md) | `Map`, `Set`, `WeakMap`, `WeakSet` and `groupBy` | B1 | 2.5k |
+| [C8](js-engine-slices/C8.md) | `JSON` | C3 | 1.5k |
+| [C9](js-engine-slices/C9.md) | `Iterator` and its helpers | B4 | 2k |
 | [C10](js-engine-slices/C10.md) | `Reflect` and `Proxy` | A5 | 2.5k |
 | [C11](js-engine-slices/C11.md) | `Date` | C1 | 3k |
 | [C12](js-engine-slices/C12.md) | `WeakRef` and `FinalizationRegistry` | C7 | 1.5k |
@@ -526,7 +528,7 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 | [M1](js-engine-slices/M1.md) | Modules: records, linking, top-level `await`, attributes, JSON modules, `import()` | B4 | 3.5k |
 | [M2](js-engine-slices/M2.md) | Realms, `eval`, `with` and dynamic functions | B5, M1 | 3.5k |
 | [M3](js-engine-slices/M3.md) | Agents, `SharedArrayBuffer` and `Atomics` | C6 | 2.5k |
-| [M4](js-engine-slices/M4.md) | Conformance sweep to 99.0% of ES2026 | C1–C12, R4, M1–M3 | 2k |
+| [M4](js-engine-slices/M4.md) | Conformance sweep to 99.0% of ES2025 | C1–C12, R4, M1–M3 | 2k |
 | [H1](js-engine-slices/H1.md) | Limits: fuel, accounted memory, stack, equal natively and in wasm32 | A4 | 2k |
 | [H2](js-engine-slices/H2.md) | The embedding API and the context template | H1, B4 | 2.5k |
 | [H3](js-engine-slices/H3.md) | `Backend::Luna` in `luna.script`, natively | H2, M4 | 3k |
@@ -553,13 +555,13 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 
 ### 19.5 The size, honestly
 
-- **About 145k lines** of Rust written (code and tests) in 55 slices, against 90–130k for the engine core in the research (engine §3.5), which left Intl out; generated Unicode tables come on top. The engine without Intl, the JIT or the compiler work is about 106k.
+- **About 143k lines** of Rust written (code and tests) in 55 slices, against 90–130k for the engine core in the research (engine §3.5), which left Intl out; generated Unicode tables come on top. The engine without Intl, the JIT or the compiler work is about 104k. Leaving ES2026's seven additions out took about 2k from the first estimate (C4, C6, C8 and C9, 0.5k each; `Error.isError`, `Math.sumPrecise` and upsert are below what A5's, C1's and C7's estimates resolve).
 - **Time**: 55 slices, three in flight, a critical path of about 22; at one to two days per slice with its review that is two to four months of continuous work, and quickjs-oxide's four months with four people for the engine core (engine §3.5) points to the upper end. The sweeps (M4, I7) are the least predictable: the last points of conformance are the slowest (engine §3.5), and either may split into more than one slice.
-- **Every later edition is luna's work**: ES2027's Temporal alone is 6,737 tests (engine §2.3).
+- **Every later edition is luna's work**: ES2026's seven additions are 322 tests, counted per tag, and ES2027's Temporal alone is 6,737 (engine §2.3).
 
 ## 20. Decided with this design
 
-The questions this design raised, decided by the lead on 2026-11-14 (the user delegated them; the engine route and its scope are the user's own, on #396).
+The questions this design raised, decided by the lead on 2026-11-14 (the user delegated them; the engine route and its scope are the user's own, on #396). The edition is the user's of 2026-11-15: ECMAScript 2025, where the scope first named ECMAScript 2026 (ADR 0054).
 
 1. **Unicode data**: `luna-js` ports `libunicode`'s tables, as the user chose with the engine's route, generated from the Unicode version the pinned test262 expects; ICU4X's data serves Intl only. A test cross-checks the two where they overlap (§8). Wrapping ICU4X instead is reconsidered only if the web module's size shows the second set of tables matters.
 2. **Intl data on the web**: the build's languages as a blob in the pack (§15).
@@ -567,12 +569,12 @@ The questions this design raised, decided by the lead on 2026-11-14 (the user de
 4. **The oracle's reach**: kinds of exceptions and values; error messages are luna's own.
 5. **Intl's place**: after the switch (§19.3), so QuickJS-NG leaves earlier.
 6. **The second track**: J1, T4 and K1 start beside the engine on today's boundary (§19.3).
-7. **Proper tail calls**: implemented in strict mode, as ES2026 requires, though official QuickJS, V8 and SpiderMonkey skip them.
+7. **Proper tail calls**: implemented in strict mode, as ES2025 and every edition since ES2015 require, though official QuickJS, V8 and SpiderMonkey skip them.
 
 ## 21. What this design does not do
 
 - No baseline or speculative JIT for untyped code (§16.6).
-- No Temporal, explicit resource management or any other ES2027 feature.
+- None of ES2026's seven additions until the baseline moves (§1.1), and no Temporal, explicit resource management or any other ES2027 feature.
 - No debugger (§13.6).
 - No bytecode or heap images loaded from outside the process.
 - No change to luna's pruning of script globals or to the rejection of `eval` and `Function` in script modules.

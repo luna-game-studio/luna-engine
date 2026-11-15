@@ -60,9 +60,9 @@ const OPS: Record<string, Op> = {
   asinh: [any, null, math.asinh],
   acosh: [(i) => i * 0.0137 + 1, null, math.acosh],
   atanh: [unit, null, math.atanh],
+  // The engine's own sine, which `luna.math`'s is compared with.
+  engine_sin: [any, null, Math.sin],
 };
-
-const ENGINE: Record<string, (x: number) => number> = { sin: Math.sin };
 
 export function load(): void {
   const results = blob("test.mathbits::results");
@@ -86,23 +86,5 @@ export function load(): void {
     }
     cx.commands.setBlob(host, results, out);
     return { count: N + SPECIAL.length };
-  });
-
-  // Runs `op` over its 100,000 inputs `reps` times with `luna.math` or the engine's `Math`;
-  // returns the sum, so the work is not optimized away.
-  capability({
-    id: "mathbits.time", effects: "read_only",
-    summary: "Runs one operation of luna.math or the engine's Math over its inputs.",
-    args: { op: "string", engine: "boolean", reps: "integer" },
-  }, (_cx, { op, engine, reps }: { op: string; engine: boolean; reps: number }) => {
-    const [xf] = OPS[op];
-    const f = engine ? ENGINE[op] : OPS[op][2];
-    const xs = new Float64Array(N);
-    for (let i = 0; i < N; i++) xs[i] = xf(i);
-    let sum = 0;
-    for (let r = 0; r < reps; r++) {
-      for (let i = 0; i < N; i++) sum += f(xs[i], 0);
-    }
-    return { sum };
   });
 }
