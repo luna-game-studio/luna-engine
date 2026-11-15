@@ -190,7 +190,14 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
             let all = out.report.functions.iter();
             all.filter(|e| e.form == Form::Compiled).count()
         };
-        assert!(compiled(&expected) > 0 || name == "game.combat", "{name}");
+        // Every callback and helper compiles; `load` runs interpreted by rule.
+        let all = expected.report.functions.len();
+        assert_eq!(
+            compiled(&expected),
+            all - 1,
+            "{name}: {:?}",
+            forms(&expected)
+        );
         let tools = record.tools.iter();
         for (tool, _) in tools.filter(|(_, modules)| modules.iter().any(|m| m == name)) {
             let path = corpus().join(format!("{tool}/{name}/{entry}"));
@@ -863,4 +870,18 @@ fn an_enum_that_a_file_hands_on_or_imports_as_a_default_keeps_its_readers_interp
     let tune = "import M from \"./mode.js\";\nexport const run = M.Run;";
     let files = [("mode.js", both.as_str()), ("tune.js", tune)];
     compiled(&compile_files(&main, &files), STEP);
+}
+
+#[test]
+fn object_assign_as_tools_write_a_spread_before_es2018_runs_interpreted_with_a_reason() {
+    let spread = "      const o = { a: 1, b: 2 };\n      const q = { ...o, b: 3 };\n";
+    let compiled_out = compile(&system("", &format!("{spread}{}", adds("q.a + q.b"))));
+    compiled(&compiled_out, STEP);
+    let assign = spread.replace(
+        "{ ...o, b: 3 }",
+        "Object.assign(Object.assign({}, o), { b: 3 })",
+    );
+    let out = compile(&system("", &format!("{assign}{}", adds("q.a + q.b"))));
+    let (_, detail) = interpreted(&out, STEP);
+    assert_eq!(detail, "calls `.assign` of `Object`");
 }

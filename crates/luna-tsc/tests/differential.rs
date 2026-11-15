@@ -341,6 +341,24 @@ fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
     for ((text, least), n) in wanted.iter().zip(counts) {
         assert!(n >= *least, "{text:?}: {n} of {least}");
     }
+    // The same constructs as tools write them: declared with `var`, and `??` written out.
+    let sources: Vec<String> = (0..20)
+        .map(|seed| fuzz::batch("t.fz.same", seed, PER_BATCH).source)
+        .collect();
+    for (first, then) in [
+        ("var ", "_a = ["),
+        ("var ", "_m = new Map<number, number>()"),
+        ("var ", "_o = {"),
+        ("(_b = ", "_a.pop()) !== null && _b !== void 0 ? _b : "),
+        ("(_b = ", "_a.pop()) != null ? _b : "),
+        ("(_b = ", "_m.get("),
+    ] {
+        let lines = sources.iter().flat_map(|s| s.lines());
+        let times = lines
+            .filter(|l| l.find(first).is_some_and(|at| l[at..].contains(then)))
+            .count();
+        assert!(times >= 20, "`{first}…{then}` is written {times} times");
+    }
 }
 
 #[test]

@@ -497,6 +497,26 @@ impl Body<'_> {
         }
     }
 
+    /// `value ?? or` as the author writes it, as `tsc` writes it out or as esbuild does, in
+    /// turn.
+    fn coalesce(&mut self, value: &str, or: &str) -> String {
+        self.forms += 1;
+        let form = self.forms % 3;
+        self.temps |= form > 0;
+        match form {
+            0 => format!("({value} ?? {or})"),
+            1 => format!("((_b = {value}) !== null && _b !== void 0 ? _b : {or})"),
+            _ => format!("((_b = {value}) != null ? _b : {or})"),
+        }
+    }
+
+    /// The keyword of a declaration that is never assigned: `const` as the author writes it,
+    /// or `var` as a tool may, in turn.
+    fn constant(&mut self) -> &'static str {
+        self.forms += 1;
+        ["const", "var"][self.forms % 2]
+    }
+
     fn fresh(&mut self) -> String {
         self.names += 1;
         let taken = |n: &str, scopes: &[Vec<Local>]| scopes.iter().flatten().any(|l| l.name == n);
@@ -1210,9 +1230,11 @@ impl Body<'_> {
             literals.truncate(1);
             literals.extend(literals.is_empty().then(|| self.edge_or_small()));
             let fill = &literals[0];
-            self.line(&format!("const {n}_a = new Array({len}).fill({fill});"));
+            let kw = self.constant();
+            self.line(&format!("{kw} {n}_a = new Array({len}).fill({fill});"));
         } else {
-            self.line(&format!("const {n}_a = [{}];", items.join(", ")));
+            let kw = self.constant();
+            self.line(&format!("{kw} {n}_a = [{}];", items.join(", ")));
         }
         for j in 0..1 + self.rng.below(5) {
             let value = |b: &mut Self| match literals.is_empty() || b.rng.chance(40) {
@@ -1226,7 +1248,10 @@ impl Body<'_> {
                     let v = self.num(1);
                     format!("{n} += {n}_a.push({v});")
                 }
-                1 => format!("{n} += {n}_a.pop() ?? {x};"),
+                1 => {
+                    let v = self.coalesce(&format!("{n}_a.pop()"), &x);
+                    format!("{n} += {v};")
+                }
                 2 => format!("if ({n} < {n}_a.length) {n}_a[{n}] = {x};"),
                 3 => {
                     let to = if self.rng.chance(70) {
@@ -1235,7 +1260,8 @@ impl Body<'_> {
                         String::new()
                     };
                     self.line(&format!("const {n}_s{j} = {n}_a.slice({from}{to});"));
-                    format!("{n} += {n}_s{j}.length + ({n}_s{j}[0] ?? {x});")
+                    let v = self.coalesce(&format!("{n}_s{j}[0]"), &x);
+                    format!("{n} += {n}_s{j}.length + {v};")
                 }
                 4 => {
                     let more = match self.rng.below(3) {
@@ -1244,13 +1270,17 @@ impl Body<'_> {
                         _ => format!(", {to}, {x}, {y}"),
                     };
                     self.line(&format!("const {n}_r{j} = {n}_a.splice({from}{more});"));
-                    format!("{n} += {n}_r{j}.length * 3 + ({n}_r{j}[0] ?? 0.25);")
+                    let v = self.coalesce(&format!("{n}_r{j}[0]"), "0.25");
+                    format!("{n} += {n}_r{j}.length * 3 + {v};")
                 }
                 5 => format!("{n}_a.fill({x}, {from}, {to});"),
                 6 => format!(
                     "{n} += {n}_a.indexOf({x}, {from}) + ({n}_a.includes({y}) ? 1 : 0) + {n}_a.indexOf({y});"
                 ),
-                7 => format!("{n} += {n}_a[{from}] ?? {x};"),
+                7 => {
+                    let v = self.coalesce(&format!("{n}_a[{from}]"), &x);
+                    format!("{n} += {v};")
+                }
                 8 => format!("{n} += {n}_a.includes({x}, {from}) ? 2 : 0;"),
                 _ => format!("for (const {n}_v of {n}_a) {n} = {n} * 0.5 + {n}_v;"),
             };
@@ -1266,7 +1296,8 @@ impl Body<'_> {
         let keys: Vec<String> = (0..2 + self.rng.below(3))
             .map(|_| self.edge_or_small())
             .collect();
-        self.line(&format!("const {n}_m = new Map<number, number>();"));
+        let kw = self.constant();
+        self.line(&format!("{kw} {n}_m = new Map<number, number>();"));
         let v = self.num(1);
         self.line(&format!("{n}_m.set({}, {v});", keys[0]));
         for _ in 0..2 + self.rng.below(5) {
@@ -1279,7 +1310,8 @@ impl Body<'_> {
                 3 => format!("if ({n}_m.delete({k})) {n} += 1;"),
                 4 => {
                     let x = self.edge_or_small();
-                    format!("{n} += {n}_m.get({k}) ?? {x};")
+                    let v = self.coalesce(&format!("{n}_m.get({k})"), &x);
+                    format!("{n} += {v};")
                 }
                 5 => format!("{n} += {n}_m.size;"),
                 _ => format!("if ({n}_m.has({k})) {n} += {n}_m.size;"),
@@ -1302,7 +1334,8 @@ impl Body<'_> {
     fn objects(&mut self, n: &str) {
         let v: Vec<String> = (0..6).map(|_| self.num(1)).collect();
         let op = *self.rng.pick(&["+=", "-=", "*=", "="]);
-        self.line(&format!("const {n}_o = {{ a: {}, b: {} }};", v[0], v[1]));
+        let kw = self.constant();
+        self.line(&format!("{kw} {n}_o = {{ a: {}, b: {} }};", v[0], v[1]));
         // Another name for the one object, and a copy of it.
         self.line(&format!("const {n}_p = {n}_o;"));
         self.line(&format!("{n}_p.a {op} {};", v[2]));
@@ -1315,7 +1348,8 @@ impl Body<'_> {
         self.line(&format!("{n}_m.set(1, {n}_o);"));
         self.line(&format!("{n}_m.set(2, {n}_q);"));
         let key = self.rng.below(4);
-        self.line(&format!("const {n}_g = {n}_m.get({key}) ?? {n}_p;"));
+        let g = self.coalesce(&format!("{n}_m.get({key})"), &format!("{n}_p"));
+        self.line(&format!("const {n}_g = {g};"));
         self.line(&format!("{n}_g.a += {};", v[5]));
         self.line(&format!("const {n}_l = [{n}_q, {n}_o, {n}_q];"));
         self.line(&format!("for (const {n}_e of {n}_l) {n}_e.b *= 2;"));
