@@ -1,0 +1,1142 @@
+//! Matching: what a compiled regular expression finds in a string, from where, with which
+//! captures, and what it may use while it looks.
+
+use luna_js::heap::Heap;
+use luna_js::regexp::{Budget, Flags, Input, Program, Stop};
+use luna_js::string::JsString;
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn compile(pattern: &str, flags: &str) -> Program {
+    let parsed =
+        Flags::parse(&units(flags)).and_then(|flags| Program::compile(&units(pattern), flags));
+    parsed.unwrap_or_else(|error| panic!("/{pattern}/{flags}: {error}"))
+}
+
+/// More than any test here needs.
+const AMPLE: Budget = Budget {
+    fuel: 1 << 32,
+    memory: 1 << 30,
+};
+
+/// The index of the match and the code units of each capture, searching `input` from
+/// `start`. An input of one byte a code unit is matched in both storages, which must agree.
+fn exec_units(
+    program: &Program,
+    input: &[u16],
+    start: usize,
+) -> Option<(usize, Vec<Option<Vec<u16>>>)> {
+    let wide = program
+        .exec(Input::Utf16(input), start, &mut AMPLE.clone())
+        .expect("the budget is ample");
+    if let Ok(bytes) = input
+        .iter()
+        .map(|unit| u8::try_from(*unit))
+        .collect::<Result<Vec<u8>, _>>()
+    {
+        let narrow = program
+            .exec(Input::Latin1(&bytes), start, &mut AMPLE.clone())
+            .expect("the budget is ample");
+        assert_eq!(narrow, wide, "the two storages of {input:04X?}");
+    }
+    let found = wide?;
+    let text = |capture: &Option<std::ops::Range<usize>>| {
+        capture.clone().map(|range| input[range].to_vec())
+    };
+    Some((
+        found.captures[0].as_ref().expect("the whole match").start,
+        found.captures.iter().map(text).collect(),
+    ))
+}
+
+/// The captures of the first match of `pattern` in `input`, as text.
+fn exec(pattern: &str, flags: &str, input: &str) -> Option<Vec<Option<String>>> {
+    let (_, captures) = exec_units(&compile(pattern, flags), &units(input), 0)?;
+    let text = |capture: Option<Vec<u16>>| capture.map(|units| String::from_utf16_lossy(&units));
+    Some(captures.into_iter().map(text).collect())
+}
+
+/// The index of the first match of `pattern` in `input` from `start`.
+fn index(pattern: &str, flags: &str, input: &str, start: usize) -> Option<usize> {
+    exec_units(&compile(pattern, flags), &units(input), start).map(|(index, _)| index)
+}
+
+/// The captures a case expects: text, or `-` for a group that did not take part.
+macro_rules! captures {
+    ($($capture:tt),*) => { Some(&[$(captures!(@one $capture)),*][..]) };
+    (@one -) => { None };
+    (@one $text:literal) => { Some($text) };
+}
+
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static [Option<&'static str>]>,
+);
+
+fn check(cases: &[Case]) {
+    let mut wrong = Vec::new();
+    for (pattern, flags, input, expected) in cases {
+        let found = exec(pattern, flags, input);
+        let expected = expected.map(|captures| {
+            captures
+                .iter()
+                .map(|capture| capture.map(String::from))
+                .collect()
+        });
+        if found != expected {
+            wrong.push(format!(
+                "/{pattern}/{flags} on {input:?}: {found:?}, not {expected:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn alternatives_quantifiers_and_groups_match_as_ecmascript_orders_them() {
+    check(&[
+        ("abc", "", "xabcx", captures!["abc"]),
+        ("", "", "abc", captures![""]),
+        ("a|ab", "", "abc", captures!["a"]),
+        ("a||b", "", "b", captures![""]),
+        (
+            "((a)|(ab))((c)|(bc))",
+            "",
+            "abc",
+            captures!["abc", "a", "a", -, "bc", -, "bc"],
+        ),
+        ("a[a-z]{2,4}", "", "abcdefghi", captures!["abcde"]),
+        ("a[a-z]{2,4}?", "", "abcdefghi", captures!["abc"]),
+        ("(aa|aabaac|ba|b|c)*", "", "aabaac", captures!["aaba", "ba"]),
+        (
+            "(z)((a+)?(b+)?(c))*",
+            "",
+            "zaacbbbcac",
+            captures!["zaacbbbcac", "z", "ac", "a", -, "c"],
+        ),
+        ("(a*)*", "", "b", captures!["", -]),
+        ("(a*)+", "", "b", captures!["", ""]),
+        ("(a*)b\\1+", "", "baaaac", captures!["b", ""]),
+        (
+            "(a|ab)(c|bcd)(d*)",
+            "",
+            "abcd",
+            captures!["abcd", "a", "bcd", ""],
+        ),
+        ("(a+)(a+)", "", "aaaa", captures!["aaaa", "aaa", "a"]),
+        ("(a+?)(a+)", "", "aaaa", captures!["aaaa", "a", "aaa"]),
+        ("(a+)(a+?)b", "", "aaaab", captures!["aaaab", "aaa", "a"]),
+        // Counted loops, and loops in loops.
+        ("a{2}", "", "aaa", captures!["aa"]),
+        ("a{2,}", "", "a", None),
+        ("a{2,3}?", "", "aaaa", captures!["aa"]),
+        ("(?:ab){2,3}", "", "abababab", captures!["ababab"]),
+        ("x{0}y", "", "xy", captures!["y"]),
+        ("(a){0}b", "", "ab", captures!["b", -]),
+        ("(a){2}", "", "aa", captures!["aa", "a"]),
+        ("(?:a{2}){2}", "", "aaaaa", captures!["aaaa"]),
+        ("(?:a{1,2}){2}", "", "aaaaa", captures!["aaaa"]),
+        (
+            "((a{1,2}){1,2}b)",
+            "",
+            "aaab",
+            captures!["aaab", "aaab", "a"],
+        ),
+        ("(?:a{0,2}){3}b", "", "aaab", captures!["aaab"]),
+        ("a{3,5}b", "", "aab aaaaaab", captures!["aaaaab"]),
+        // An iteration that is not owed and matches nothing is not taken.
+        ("(a?)*", "", "aa", captures!["aa", "a"]),
+        ("(a{0,1}){2,}", "", "a", captures!["a", ""]),
+        ("(|a)+", "", "aa", captures!["aa", "a"]),
+        ("(a*?)*?b", "", "aab", captures!["aab", "a"]),
+        ("(?:a?)*?b", "", "ab", captures!["ab"]),
+        ("(?:a*)*b", "", "aab", captures!["aab"]),
+        ("(?:a*)+?b", "", "aab", captures!["aab"]),
+        // A group's capture is undefined again at each iteration around it, and when the
+        // way that set it is given up.
+        ("(?:(a)|b)*", "", "ab", captures!["ab", -]),
+        ("(?:(a)|(b))+", "", "ab", captures!["ab", -, "b"]),
+        ("(?:(a)|(b)|(c))+", "", "abc", captures!["abc", -, -, "c"]),
+        ("(a)|(b)", "", "b", captures!["b", -, "b"]),
+        ("(a)x|(a)y", "", "ay", captures!["ay", -, "a"]),
+        ("(?:(a)x)?ay", "", "ay", captures!["ay", -]),
+        ("(a)(b)*", "", "a", captures!["a", "a", -]),
+    ]);
+}
+
+#[test]
+fn back_references_match_what_their_group_matched() {
+    check(&[
+        ("(a)\\1", "", "xaa", captures!["aa", "a"]),
+        ("(a)\\1", "", "ab", None),
+        ("(a+)b\\1", "", "aaabaa", captures!["aabaa", "aa"]),
+        // A group that has not matched yet, or not at all, is the empty string.
+        ("\\1(a)", "", "aa", captures!["a", "a"]),
+        ("(a)|\\1b", "", "b", captures!["b", -]),
+        ("(?:(a)|b)\\1", "", "bx", captures!["b", -]),
+        ("(a\\1)", "", "aa", captures!["a", "a"]),
+        ("(?<n>a)\\k<n>", "", "xaa", captures!["aa", "a"]),
+        ("\\k<n>(?<n>a)", "", "aa", captures!["a", "a"]),
+        ("(a)\\1", "i", "aA", captures!["aA", "a"]),
+        (
+            "(\\u017f)\\1",
+            "iu",
+            "\u{17F}S",
+            captures!["\u{17F}S", "\u{17F}"],
+        ),
+        ("(\\u017f)\\1", "i", "\u{17F}S", None),
+        ("(😀)\\1", "u", "😀😀", captures!["😀😀", "😀"]),
+    ]);
+}
+
+#[test]
+fn duplicate_named_groups_give_the_group_that_participated() {
+    let pattern = "(?:(?<y>\\d{4})-\\d{2}|\\d{2}-(?<y>\\d{4}))";
+    check(&[
+        (pattern, "", "12-1984", captures!["12-1984", -, "1984"]),
+        (pattern, "", "1984-12", captures!["1984-12", "1984", -]),
+        // A reference by the name is to whichever of them matched.
+        (
+            "(?:(?<a>x)|(?<a>y))\\k<a>",
+            "",
+            "xxyy",
+            captures!["xx", "x", -],
+        ),
+        (
+            "(?:(?<a>x)|(?<a>y))\\k<a>",
+            "",
+            "xyyy",
+            captures!["yy", -, "y"],
+        ),
+        (
+            "(?:(?:(?<a>x)|(?<a>y))\\k<a>){2}",
+            "",
+            "xxyy",
+            captures!["xxyy", -, "y"],
+        ),
+        (
+            "(?<=\\k<a>(?:(?<a>x)|(?<a>y)))!",
+            "",
+            "yy!",
+            captures!["!", -, "y"],
+        ),
+    ]);
+    let program = compile(pattern, "");
+    let names: Vec<Option<&str>> = program
+        .group_names()
+        .iter()
+        .map(|name| name.as_deref())
+        .collect();
+    assert_eq!(names, [None, Some("y"), Some("y")]);
+}
+
+#[test]
+fn lookaheads_and_lookbehinds_hold_without_consuming_and_keep_their_captures() {
+    check(&[
+        ("(?=(a+))", "", "baaabac", captures!["", "aaa"]),
+        ("(?=(a+))a*b\\1", "", "baaabac", captures!["aba", "a"]),
+        (
+            "(.*?)a(?!(a+)b\\2c)\\2(.*)",
+            "",
+            "baaabaac",
+            captures!["baaabaac", "ba", -, "abaac"],
+        ),
+        ("a(?=b)", "", "acab", captures!["a"]),
+        ("a(?!b)", "", "abac", captures!["a"]),
+        ("(?!(a))b\\1", "", "b", captures!["b", -]),
+        ("(?=(a))?a", "", "a", captures!["a", -]),
+        ("(?=(a)){1}a", "", "a", captures!["a", "a"]),
+        // A lookbehind matches backwards from where it stands.
+        (
+            "(?<=\\$)\\d+(\\.\\d*)?",
+            "",
+            "cost $10.47",
+            captures!["10.47", ".47"],
+        ),
+        ("(?<!\\$)\\d+(?:\\.\\d*)", "", "x10.53", captures!["10.53"]),
+        ("(?<=(\\d+)(\\d+))$", "", "1053", captures!["", "1", "053"]),
+        ("(?<=\\1(a))b", "", "aab", captures!["b", "a"]),
+        ("(?<=(o)d\\1)r", "", "hodor", None),
+        ("(?<=\\1d(o))r", "", "hodor", captures!["r", "o"]),
+        ("(?<=^abc)def", "", "abcdef", captures!["def"]),
+        ("(?<=a|bc)d", "", "bcd", captures!["d"]),
+        ("(?<![a-z])\\d", "", "a1 2", captures!["2"]),
+        ("(?<=(?<!a)b)c", "", "abc bc", captures!["c"]),
+        ("(?<=ab(?=c)\\wd)\\w", "", "abcde", captures!["e"]),
+        ("(?<=a{2}b?)c", "", "abc aac", captures!["c"]),
+        (
+            "(?<=([ab]+)([bc]+))$",
+            "",
+            "bbbc",
+            captures!["", "b", "bbc"],
+        ),
+    ]);
+    assert_eq!(index("(?=(a+))", "", "baaabac", 0), Some(1));
+    assert_eq!(index("(?<=(?<!a)b)c", "", "abc bc", 0), Some(5));
+    assert_eq!(index("(?<=a{2}b?)c", "", "abc aac", 0), Some(6));
+}
+
+#[test]
+fn case_insensitive_matching_uses_simple_uppercase_outside_unicode_mode() {
+    check(&[
+        ("abc", "i", "xABc", captures!["ABc"]),
+        ("[a-z]+", "i", "Hello", captures!["Hello"]),
+        ("[^a-z]", "i", "K", None),
+        ("é", "i", "É", captures!["É"]),
+        ("[\\u00e0-\\u00e5]", "i", "Ã", captures!["Ã"]),
+        ("ΣΑΣ", "i", "σας", captures!["σας"]),
+        // No mapping to several letters, none from outside ASCII into it, and none by
+        // folding alone.
+        ("ß", "i", "SS", None),
+        ("\\u1e9e", "i", "ß", None),
+        ("\\u212a", "i", "k", None),
+        ("k", "i", "\u{212A}", None),
+        ("\\u017f", "i", "s", None),
+        ("s", "i", "\u{17F}", None),
+        ("i", "i", "\u{131}", None),
+        ("\\u0130", "i", "i", None),
+        ("\\w", "i", "\u{17F}", None),
+        ("\\W", "i", "\u{17F}", captures!["\u{17F}"]),
+        ("\\b", "i", "\u{17F}", None),
+        // A code unit is the unit: half of a pair has no case.
+        ("\\ud801\\udc00", "i", "\u{10428}", None),
+        // Modifiers turn it on and off for what they enclose.
+        ("(?i:a)b", "", "Ab", captures!["Ab"]),
+        ("(?i:a)b", "", "AB", None),
+        ("a(?-i:b)", "i", "Ab", captures!["Ab"]),
+        ("a(?-i:b)", "i", "AB", None),
+        ("(?i:[a-c]+)d", "", "ABcd", captures!["ABcd"]),
+        ("(?i:[a-c]+)d", "", "ABcD", None),
+        ("(a)(?i:\\1)", "", "aA", captures!["aA", "a"]),
+    ]);
+}
+
+#[test]
+fn case_insensitive_matching_uses_simple_case_folding_in_unicode_mode() {
+    check(&[
+        ("abc", "iu", "xABc", captures!["ABc"]),
+        ("ΣΑΣ", "iu", "σας", captures!["σας"]),
+        ("\\u212a", "iu", "k", captures!["k"]),
+        ("\\u212a", "iu", "K", captures!["K"]),
+        ("k", "iu", "\u{212A}", captures!["\u{212A}"]),
+        ("\\u017f", "iu", "S", captures!["S"]),
+        ("[a-z]", "iv", "\u{17F}", captures!["\u{17F}"]),
+        ("\\u1e9e", "iu", "ß", captures!["ß"]),
+        ("ß", "iu", "SS", None),
+        ("i", "iu", "\u{131}", None),
+        ("\\u0130", "iu", "i", None),
+        ("\\u{10400}", "iu", "\u{10428}", captures!["\u{10428}"]),
+        (
+            "[\\u{10400}-\\u{10410}]",
+            "iu",
+            "\u{10430}",
+            captures!["\u{10430}"],
+        ),
+        // The two letters that fold to word characters are word characters.
+        ("\\w", "iu", "\u{17F}", captures!["\u{17F}"]),
+        ("\\W", "iu", "\u{17F}", None),
+        ("\\W", "iu", "S", None),
+        ("[\\W]", "iu", "S", None),
+        ("[^\\W]", "iu", "\u{17F}", captures!["\u{17F}"]),
+        ("\\b", "iu", "\u{17F}", captures![""]),
+        ("\\B", "iu", "\u{212A}", None),
+        // A property's complement is taken before folding with `u` and among the folded
+        // characters with `v`.
+        ("\\p{Lu}", "iu", "a", captures!["a"]),
+        ("\\P{Lu}", "iu", "A", captures!["A"]),
+        ("[^\\p{Lu}]", "iu", "a", None),
+        ("[^\\P{Lu}]", "iu", "aA", None),
+        ("\\P{Lu}", "iv", "aA", None),
+        ("\\P{Lu}", "iv", "aA4", captures!["4"]),
+        ("[^\\P{Lu}]", "iv", "4aA", captures!["a"]),
+        ("[^\\p{Lu}]", "iv", "aA4", captures!["4"]),
+    ]);
+}
+
+#[test]
+fn unicode_mode_matches_code_points_and_the_legacy_mode_code_units() {
+    check(&[
+        (".", "u", "😀", captures!["😀"]),
+        ("^.$", "u", "😀", captures!["😀"]),
+        ("^.$", "", "😀", None),
+        ("^..$", "", "😀", captures!["😀"]),
+        ("[^x]", "u", "😀", captures!["😀"]),
+        ("😀+", "u", "😀😀", captures!["😀😀"]),
+        ("😀+", "", "😀😀", captures!["😀"]),
+        ("\\u{1F600}", "u", "x😀", captures!["😀"]),
+        ("[😀-😂]", "u", "😁", captures!["😁"]),
+        (
+            "[\\ud83d\\ude00-\\ud83d\\ude02]",
+            "u",
+            "😁",
+            captures!["😁"],
+        ),
+        ("\\ud83d\\ude00", "u", "😀", captures!["😀"]),
+        ("\\ud83d", "u", "😀", None),
+        ("\\udf06", "u", "\u{1D306}", None),
+        ("(?<=^.)a", "u", "😀a", captures!["a"]),
+        ("(?<=^.)a", "", "😀a", None),
+        ("(?<=^..)a", "", "😀a", captures!["a"]),
+        ("\\b.", "u", "😀a", captures!["a"]),
+    ]);
+    // A lone surrogate is a character of its own in both modes.
+    let lone = [0x61, 0xD83D, 0x62, 0xDE00];
+    let found = |pattern: &str, flags: &str| exec_units(&compile(pattern, flags), &lone, 0);
+    assert_eq!(found("\\ud83d", "u"), Some((1, vec![Some(vec![0xD83D])])));
+    assert_eq!(
+        found("[\\ud800-\\udfff]b.", "u"),
+        Some((1, vec![Some(vec![0xD83D, 0x62, 0xDE00])]))
+    );
+    assert_eq!(found("\\ude00", ""), Some((3, vec![Some(vec![0xDE00])])));
+    assert_eq!(found(".", ""), Some((0, vec![Some(vec![0x61])])));
+    assert_eq!(index("\\udf06", "", "\u{1D306}", 0), Some(1));
+}
+
+#[test]
+fn classes_properties_and_sets_match_their_characters() {
+    check(&[
+        ("[abc]+", "", "xcabz", captures!["cab"]),
+        ("[^abc]+", "", "abxyc", captures!["xy"]),
+        ("[]", "", "a", None),
+        ("[^]", "", "\n", captures!["\n"]),
+        ("[a-c-e]+", "", "b-e d", captures!["b-e"]),
+        ("\\d+\\D", "", "ab123c", captures!["123c"]),
+        (
+            "\\s+",
+            "",
+            "a \t\n\u{A0}\u{FEFF}\u{2028}b",
+            captures![" \t\n\u{A0}\u{FEFF}\u{2028}"],
+        ),
+        (
+            "\\S+",
+            "",
+            " \u{180E}\u{200B} ",
+            captures!["\u{180E}\u{200B}"],
+        ),
+        ("\\w+", "", "é_aZ09-", captures!["_aZ09"]),
+        ("\\W+", "", "ab é!c", captures![" é!"]),
+        ("\\p{Lu}+", "u", "abcDEFg", captures!["DEF"]),
+        ("\\P{Lu}+", "u", "ABcdE", captures!["cd"]),
+        ("\\p{Script=Greek}+", "u", "abc αβγ", captures!["αβγ"]),
+        ("\\p{scx=Hira}+", "u", "aあーb", captures!["あー"]),
+        ("\\p{sc=Hira}+", "u", "aあーb", captures!["あ"]),
+        ("[\\p{L}--\\p{Lu}]+", "v", "ABcdE", captures!["cd"]),
+        ("[\\p{L}&&\\p{ASCII}]+", "v", "éabcé", captures!["abc"]),
+        ("[[a-z]--[aeiou]]+", "v", "aeixyzo", captures!["xyz"]),
+        ("[^[a-z]--[aeiou]]+", "v", "xaeiy", captures!["aei"]),
+        ("[\\w--\\d&&[a-f]]", "", "]", None),
+        ("[\\d--3]+", "v", "4321", captures!["4"]),
+        ("[\\d&&[^3]&&[1-5]]+", "v", "0123456", captures!["12"]),
+    ]);
+}
+
+#[test]
+fn class_string_disjunctions_match_the_longest_string_first() {
+    check(&[
+        ("[\\q{abc|ab|a}]+", "v", "ababc", captures!["ababc"]),
+        ("[\\q{a|ab|abc}]", "v", "abc", captures!["abc"]),
+        ("[\\q{ab|a}]b", "v", "ab", captures!["ab"]),
+        ("[\\q{ab}c]+", "v", "cabab!", captures!["cabab"]),
+        // Single characters come after the strings, and the empty string last.
+        ("[\\q{}a]", "v", "a", captures!["a"]),
+        ("^[\\q{}]$", "v", "", captures![""]),
+        ("[\\q{|ab|c}]x", "v", "abx cx x", captures!["abx"]),
+        ("[a\\q{ab}]", "v", "ab", captures!["ab"]),
+        // Backwards, a string is read from its end.
+        ("(?<=[\\q{abc}])d", "v", "abcd", captures!["d"]),
+        ("(?<=[\\q{abc|bc}])d", "v", "xbcd", captures!["d"]),
+        ("(?<=^[\\q{bc|abc}])d", "v", "abcd", captures!["d"]),
+    ]);
+}
+
+#[test]
+fn intersection_and_subtraction_apply_to_strings_and_code_points_alike() {
+    check(&[
+        ("[\\q{ab|cd}--\\q{ab}]", "v", "abcd", captures!["cd"]),
+        (
+            "[\\q{ab|cd|e}&&\\q{cd|e|f}]+",
+            "v",
+            "abcdef",
+            captures!["cde"],
+        ),
+        ("[\\q{ab|c}--c]+", "v", "cabc", captures!["ab"]),
+        ("[[\\q{ab}a-c]--[a\\q{ab}]]+", "v", "abcb", captures!["bcb"]),
+        ("[\\q{ab|c}&&[a-c]]+", "v", "abc", captures!["c"]),
+        ("[\\q{ab|cd}--\\q{ab|cd}]", "v", "abcd", None),
+    ]);
+}
+
+#[test]
+fn case_insensitive_v_mode_folds_the_strings_of_a_class() {
+    check(&[
+        (
+            "[\\q{KM|ß}]+",
+            "vi",
+            "km\u{1E9E}Km",
+            captures!["km\u{1E9E}Km"],
+        ),
+        ("[\\q{\\u212Am}]", "vi", "KM", captures!["KM"]),
+        ("[\\q{ab}--\\q{AB}]", "vi", "ab", None),
+        ("[\\q{ab}&&\\q{Ab}]", "vi", "aB", captures!["aB"]),
+        ("[\\q{ab}]", "v", "AB", None),
+    ]);
+}
+
+#[test]
+fn dots_anchors_and_word_boundaries_hold_by_the_flags() {
+    check(&[
+        (".", "", "\n\r\u{2028}\u{2029}", None),
+        (".", "s", "\n", captures!["\n"]),
+        (".+", "", "a\u{85}\u{B}\nb", captures!["a\u{85}\u{B}"]),
+        ("(?s:.).", "", "\n\n", None),
+        ("(?s:.).", "", "\na", captures!["\na"]),
+        ("(?-s:.)", "s", "\n", None),
+        ("^b", "", "a\nb", None),
+        ("^b", "m", "a\nb", captures!["b"]),
+        ("^b", "m", "a\rb", captures!["b"]),
+        ("^b", "m", "a\u{2028}b", captures!["b"]),
+        ("a$", "", "a\nb", None),
+        ("a$", "m", "a\nb", captures!["a"]),
+        ("(?m:^a)", "", "b\na", captures!["a"]),
+        ("(?-m:^a)", "m", "b\na", None),
+        ("\\bfoo\\b", "", "afoo foo b", captures!["foo"]),
+        ("\\Boo", "", "foo", captures!["oo"]),
+        ("\\b", "", "", None),
+        ("\\B", "", "", captures![""]),
+        ("\\b", "", "é", None),
+    ]);
+    assert_eq!(index("^$", "m", "a\n\nb", 0), Some(2));
+    assert_eq!(index("$", "", "a\n", 0), Some(2));
+    assert_eq!(index("$", "m", "a\n", 0), Some(1));
+    assert_eq!(index("\\bfoo\\b", "", "afoo foo b", 0), Some(5));
+    assert_eq!(index("\\B", "", "ab", 0), Some(1));
+}
+
+#[test]
+fn the_legacy_syntax_matches_what_browsers_match() {
+    check(&[
+        ("\\1", "", "\u{1}", captures!["\u{1}"]),
+        ("\\0", "", "\0", captures!["\0"]),
+        ("\\101", "", "A", captures!["A"]),
+        ("\\400", "", " 0", captures![" 0"]),
+        ("\\8", "", "8", captures!["8"]),
+        ("(a)\\2", "", "a\u{2}", captures!["a\u{2}", "a"]),
+        ("[\\b]", "", "\u{8}", captures!["\u{8}"]),
+        ("a{", "", "a{", captures!["a{"]),
+        ("x{1,2", "", "x{1,2", captures!["x{1,2"]),
+        ("\\c", "", "\\c", captures!["\\c"]),
+        ("\\c1", "", "\\c1", captures!["\\c1"]),
+        ("\\cJ", "", "\n", captures!["\n"]),
+        ("[\\c]+", "", "c\\c", captures!["c\\c"]),
+        ("[\\c1]", "", "\u{11}", captures!["\u{11}"]),
+        ("[\\c_]", "", "\u{1F}", captures!["\u{1F}"]),
+        ("\\k", "", "k", captures!["k"]),
+        ("\\k<a>", "", "k<a>", captures!["k<a>"]),
+        ("\\u{2}", "", "uu", captures!["uu"]),
+        ("\\p{L}", "", "p{L}", captures!["p{L}"]),
+        ("\\a\\-\\_", "", "a-_", captures!["a-_"]),
+        ("[\\d-x]+", "", "x-1y", captures!["x-1"]),
+        ("(?=a)*b", "", "b", captures!["b"]),
+        ("(?=a){2}ab", "", "ab", captures!["ab"]),
+        ("(?!a)+b", "", "ab", captures!["b"]),
+    ]);
+}
+
+#[test]
+fn a_search_advances_by_code_point_in_unicode_mode_and_by_code_unit_otherwise() {
+    // From the middle of a surrogate pair: the legacy mode starts there, and Unicode mode at
+    // the pair.
+    assert_eq!(index(".", "", "😀", 1), Some(1));
+    assert_eq!(index(".", "u", "😀", 1), Some(0));
+    assert_eq!(index("", "u", "😀", 1), Some(0));
+    assert_eq!(index("a", "u", "😀a", 1), Some(2));
+    // A search never tries the middle of a pair in Unicode mode, so half of a character is
+    // not found.
+    assert_eq!(index("\\ude00", "", "😀😀", 0), Some(1));
+    assert_eq!(index("\\ude00", "u", "😀😀", 0), None);
+    assert_eq!(index("(?<=\\ud83d)", "", "😀", 0), Some(1));
+    assert_eq!(index("(?<=\\ud83d)", "u", "😀", 0), None);
+    // Any index up to the length is a place to start; none beyond it.
+    assert_eq!(index("", "", "abc", 3), Some(3));
+    assert_eq!(index("", "", "abc", 4), None);
+    assert_eq!(index("$", "u", "a😀", 1), Some(3));
+    assert_eq!(index("a", "g", "aXa", 1), Some(2));
+    assert_eq!(index("^a", "", "aa", 1), None);
+    assert_eq!(index("^a", "m", "a\na", 1), Some(2));
+    assert_eq!(index("(?<=a)a", "", "aa", 1), Some(1));
+}
+
+#[test]
+fn a_sticky_regexp_matches_only_at_last_index() {
+    assert_eq!(index("a", "y", "ba", 0), None);
+    assert_eq!(index("a", "y", "ba", 1), Some(1));
+    assert_eq!(index("a", "", "ba", 0), Some(1));
+    assert_eq!(index("a|^b", "y", "ba", 0), Some(0));
+    assert_eq!(index("", "y", "ba", 2), Some(2));
+    assert_eq!(index("", "y", "ba", 3), None);
+    assert_eq!(index(".", "uy", "😀", 1), Some(0));
+    assert_eq!(index("\\ude00", "uy", "😀", 1), None);
+    assert_eq!(index("\\ude00", "y", "😀", 1), Some(1));
+    assert_eq!(index("(?<=b)a", "y", "ba", 1), Some(1));
+}
+
+#[test]
+fn a_string_is_matched_as_it_is_stored() {
+    let mut heap = Heap::new();
+    let narrow = JsString::from_str(&mut heap, "caf\u{E9} \u{FF}!");
+    let wide = JsString::from_str(&mut heap, "caf\u{E9} \u{20AC}!");
+    assert!(matches!(Input::from(&narrow), Input::Latin1(units) if units.len() == 7));
+    assert!(matches!(Input::from(&wide), Input::Utf16(units) if units.len() == 7));
+    let program = compile("(\\w+)\\S (.)", "i");
+    let found = |string: &JsString| {
+        program
+            .exec(Input::from(string), 0, &mut AMPLE.clone())
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        found(&narrow).captures,
+        [Some(0..6), Some(0..3), Some(5..6)]
+    );
+    assert_eq!(found(&wide).captures, found(&narrow).captures);
+    let empty = JsString::from_str(&mut heap, "");
+    assert!(Input::from(&empty).is_empty());
+    assert_eq!(
+        compile("^$", "").exec(Input::from(&empty), 0, &mut AMPLE.clone()),
+        Ok(Some(luna_js::regexp::Match {
+            captures: vec![Some(0..0)]
+        }))
+    );
+}
+
+/// Runs `program` on `input` under `budget`: the outcome and what the budget has left.
+fn limited(program: &Program, input: &str, mut budget: Budget) -> (Result<bool, Stop>, Budget) {
+    let outcome = program.exec(Input::Utf16(&units(input)), 0, &mut budget);
+    (outcome.map(|found| found.is_some()), budget)
+}
+
+#[test]
+fn a_catastrophic_pattern_ends_out_of_fuel_under_a_small_budget() {
+    let program = compile("(a+)+$", "");
+    let input = format!("{}b", "a".repeat(40));
+    let (outcome, left) = limited(
+        &program,
+        &input,
+        Budget {
+            fuel: 10_000,
+            ..AMPLE
+        },
+    );
+    assert_eq!((outcome, left.fuel), (Err(Stop::Fuel), 0));
+    // The same pattern on less of the same input ends by itself, in work that doubles with
+    // each `a`.
+    let used = |count: usize| {
+        let (outcome, left) = limited(&program, &format!("{}b", "a".repeat(count)), AMPLE);
+        assert_eq!(outcome, Ok(false));
+        AMPLE.fuel - left.fuel
+    };
+    assert!(
+        used(12) > 3 * used(10) && used(12) < 5 * used(10),
+        "{} {}",
+        used(10),
+        used(12)
+    );
+}
+
+#[test]
+fn fuel_is_a_unit_an_instruction_and_a_unit_a_character_or_group_within_one() {
+    let used = |pattern: &str, flags: &str, input: &str| {
+        let program = compile(pattern, flags);
+        let (wide, left) = limited(&program, input, AMPLE);
+        let bytes: Vec<u8> = input.bytes().collect();
+        let mut narrow = AMPLE;
+        if input.is_ascii() {
+            // The storage of the input changes nothing.
+            assert_eq!(
+                program
+                    .exec(Input::Latin1(&bytes), 0, &mut narrow)
+                    .map(|found| found.is_some()),
+                wide
+            );
+            assert_eq!(narrow, left);
+        }
+        assert_eq!(left.memory, AMPLE.memory);
+        AMPLE.fuel - left.fuel
+    };
+    // save_start; three times split, char and goto; a split and a char that fails; then
+    // char, save_end and match.
+    assert_eq!(used("a*b", "", "aaab"), 15);
+    // A failed start costs what ran, and the next start begins again.
+    assert_eq!(used("b", "", "aab"), 2 + 2 + 4);
+    assert_eq!(used("b", "y", "aab"), 2);
+    // A back reference costs its instruction and each character it compares: one more
+    // than the characters written out.
+    assert_eq!(used("(aa)aa", "y", "aaaa"), 9);
+    assert_eq!(used("(aa)\\1", "y", "aaaa"), 10);
+    // A reset costs each group it resets: two here, in ten instructions.
+    assert_eq!(used("(?:(a)|(b))*", "y", ""), 11);
+    // Fuel that is exactly enough is enough, and one unit less is not.
+    let program = compile("a*b", "");
+    assert_eq!(
+        limited(&program, "aaab", Budget { fuel: 15, ..AMPLE }),
+        (Ok(true), Budget { fuel: 0, ..AMPLE })
+    );
+    assert_eq!(
+        limited(&program, "aaab", Budget { fuel: 14, ..AMPLE }).0,
+        Err(Stop::Fuel)
+    );
+    assert_eq!(
+        limited(&program, "aaab", Budget { fuel: 0, ..AMPLE }).0,
+        Err(Stop::Fuel)
+    );
+}
+
+#[test]
+fn the_matcher_backtracks_a_million_alternatives_without_rust_recursion() {
+    let run = || {
+        let program = compile("(?:a|b)*c", "y");
+        let million = "a".repeat(1_000_000);
+        // Each `a` leaves two alternatives: the `b` and the end of the loop. All of them are
+        // tried when the `c` is not there.
+        let (outcome, left) = limited(&program, &format!("{million}d"), AMPLE);
+        assert_eq!(outcome, Ok(false));
+        assert!(AMPLE.fuel - left.fuel > 6_000_000);
+        assert_eq!(limited(&program, &format!("{million}c"), AMPLE).0, Ok(true));
+        // A loop a million deep in nesting of its own making: each iteration inside the
+        // lookahead of the one before.
+        let nested = compile("(?:(?=(a))a)*b", "y");
+        assert_eq!(limited(&nested, &format!("{million}b"), AMPLE).0, Ok(true));
+    };
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_stack_past_its_memory_ends_the_match() {
+    let program = compile("(?:a|b)*c", "y");
+    let input = format!("{}c", "a".repeat(100_000));
+    // Eight bytes for each end of the whole match; sixteen for each alternative, two for
+    // each `a` and two more where the `c` is; eight for the start of the match, saved.
+    let needed = 8 * 2 + 16 * (2 * 100_000 + 2) + 8;
+    assert_eq!(
+        limited(
+            &program,
+            &input,
+            Budget {
+                memory: needed,
+                ..AMPLE
+            }
+        )
+        .0,
+        Ok(true)
+    );
+    let (outcome, left) = limited(
+        &program,
+        &input,
+        Budget {
+            memory: needed - 1,
+            ..AMPLE
+        },
+    );
+    assert_eq!((outcome, left.memory), (Err(Stop::Memory), needed - 1));
+    assert_eq!(
+        limited(&program, &input, Budget { memory: 0, ..AMPLE }).0,
+        Err(Stop::Memory)
+    );
+    // A counted loop without alternatives holds its counter and nothing more, however long
+    // it runs: three slots, each saved once.
+    let counted = compile("^a{100000}c$", "");
+    assert_eq!(
+        limited(
+            &counted,
+            &input,
+            Budget {
+                memory: 8 * 3 + 8 * 3,
+                ..AMPLE
+            }
+        )
+        .0,
+        Ok(true)
+    );
+    assert_eq!(
+        limited(
+            &counted,
+            &input,
+            Budget {
+                memory: 8 * 3 + 8 * 3 - 1,
+                ..AMPLE
+            }
+        )
+        .0,
+        Err(Stop::Memory)
+    );
+    // Captures set again and again between two alternatives are saved once.
+    let captures = compile("(?:(a)(a)(a)(a)){25000}c", "y");
+    assert_eq!(
+        limited(
+            &captures,
+            &input,
+            Budget {
+                memory: 8 * 11 + 8 * 11,
+                ..AMPLE
+            }
+        )
+        .0,
+        Ok(true)
+    );
+}
+
+/// What reads the tests of test262: enough of JavaScript's literals to take a pattern, a
+/// string and an array of strings from a line.
+mod test262 {
+    /// A string literal at the start of `source`: its code units and what follows it.
+    pub fn string(source: &str) -> Option<(Vec<u16>, &str)> {
+        let quote = source
+            .chars()
+            .next()
+            .filter(|quote| *quote == '"' || *quote == '\'')?;
+        let mut units = Vec::new();
+        let mut rest = source[1..].chars();
+        loop {
+            let character = rest.next()?;
+            if character == quote {
+                return Some((units, rest.as_str()));
+            }
+            let hex = |rest: &mut std::str::Chars<'_>, count: usize| {
+                let digits: String = rest.by_ref().take(count).collect();
+                u32::from_str_radix(&digits, 16)
+                    .ok()
+                    .filter(|_| digits.len() == count)
+            };
+            let code = match character {
+                '\\' => match rest.next()? {
+                    'n' => 0x0A,
+                    't' => 0x09,
+                    'r' => 0x0D,
+                    'b' => 0x08,
+                    'f' => 0x0C,
+                    'v' => 0x0B,
+                    '0' => 0x00,
+                    'x' => hex(&mut rest, 2)?,
+                    'u' if rest.as_str().starts_with('{') => {
+                        let digits: String = rest
+                            .by_ref()
+                            .skip(1)
+                            .take_while(|digit| *digit != '}')
+                            .collect();
+                        u32::from_str_radix(&digits, 16).ok()?
+                    }
+                    'u' => hex(&mut rest, 4)?,
+                    other => u32::from(other),
+                },
+                other => u32::from(other),
+            };
+            match char::from_u32(code) {
+                Some(character) => units.extend(character.encode_utf16(&mut [0; 2]).iter()),
+                None => units.push(code as u16),
+            }
+        }
+    }
+
+    /// A regular expression literal at the start of `source`: its pattern, its flags and
+    /// what follows.
+    pub fn regexp(source: &str) -> Option<(&str, &str, &str)> {
+        let body = source.strip_prefix('/')?;
+        let (mut in_class, mut escaped) = (false, false);
+        let end = body.char_indices().find_map(|(index, character)| {
+            match character {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '[' => in_class = true,
+                ']' => in_class = false,
+                '/' if !in_class => return Some(index),
+                _ => {}
+            }
+            None
+        })?;
+        let after = &body[end + 1..];
+        let flags = after
+            .find(|flag: char| !flag.is_ascii_lowercase())
+            .unwrap_or(after.len());
+        (end > 0).then_some((&body[..end], &after[..flags], &after[flags..]))
+    }
+
+    /// An array literal of strings and `undefined` at the start of `source`.
+    pub fn array(source: &str) -> Option<(Vec<Option<Vec<u16>>>, &str)> {
+        let mut rest = source.strip_prefix('[')?.trim_start();
+        let mut items = Vec::new();
+        loop {
+            if let Some(rest) = rest.strip_prefix(']') {
+                return Some((items, rest));
+            }
+            if let Some(after) = rest.strip_prefix("undefined") {
+                items.push(None);
+                rest = after;
+            } else {
+                let (item, after) = string(rest)?;
+                items.push(Some(item));
+                rest = after;
+            }
+            rest = rest.trim_start();
+            rest = rest.strip_prefix(',').unwrap_or(rest).trim_start();
+        }
+    }
+
+    /// Every file under `directory` of the cached test262, in order.
+    pub fn files(directory: &str) -> Vec<std::path::PathBuf> {
+        let home = std::env::var_os("HOME").expect("HOME is set");
+        let root = std::path::Path::new(&home)
+            .join(".cache/luna/test262/test")
+            .join(directory);
+        let (mut files, mut directories) = (Vec::new(), vec![root]);
+        while let Some(directory) = directories.pop() {
+            let entries = std::fs::read_dir(&directory)
+                .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+            for path in entries.map(|entry| entry.unwrap().path()) {
+                match path.is_dir() {
+                    true => directories.push(path),
+                    false => files.push(path),
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+}
+
+/// A match a test of test262 states: the pattern and flags, the input, and the captures it
+/// expects with the index when it gives one, or no match, or only that there is one.
+struct Stated<'a> {
+    pattern: &'a str,
+    flags: &'a str,
+    input: Vec<u16>,
+    captures: Option<Vec<Option<Vec<u16>>>>,
+    index: Option<usize>,
+    only_whether: bool,
+}
+
+/// The matches the lines of a test state, in the forms the tests are written in.
+fn stated(text: &str) -> Vec<Stated<'_>> {
+    // `"input".match(/pattern/flags)` or `/pattern/flags.exec("input")`, and what follows.
+    fn call(source: &str) -> Option<(&str, &str, Vec<u16>, &str)> {
+        if let Some((input, rest)) = test262::string(source) {
+            let (pattern, flags, rest) = test262::regexp(rest.strip_prefix(".match(")?)?;
+            // With `g`, `match` gives every match and not the captures of the first.
+            return (!flags.contains('g')).then_some((
+                pattern,
+                flags,
+                input,
+                rest.strip_prefix(')')?,
+            ));
+        }
+        let (pattern, flags, rest) = test262::regexp(source)?;
+        let (input, rest) = test262::string(rest.strip_prefix(".exec(")?)?;
+        Some((pattern, flags, input, rest.strip_prefix(')')?))
+    }
+    // `/pattern/flags.test("input")`, and what follows.
+    fn test(source: &str) -> Option<(&str, &str, Vec<u16>, &str)> {
+        let (pattern, flags, rest) = test262::regexp(source)?;
+        let (input, rest) = test262::string(rest.strip_prefix(".test(")?)?;
+        Some((pattern, flags, input, rest.strip_prefix(')')?))
+    }
+    fn whether<'a>(
+        (pattern, flags, input, _): (&'a str, &'a str, Vec<u16>, &str),
+        matches: bool,
+    ) -> Stated<'a> {
+        Stated {
+            pattern,
+            flags,
+            input,
+            captures: matches.then(Vec::new),
+            index: None,
+            only_whether: true,
+        }
+    }
+    let mut found = Vec::new();
+    let mut executed: Option<(&str, &str, Vec<u16>)> = None;
+    let mut expected = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("assert.compareArray(") {
+            // The call and the array come in either order.
+            let call_first = call(rest).and_then(|(pattern, flags, input, rest)| {
+                let (captures, _) = test262::array(rest.strip_prefix(',')?.trim_start())?;
+                Some(Stated {
+                    pattern,
+                    flags,
+                    input,
+                    captures: Some(captures),
+                    index: None,
+                    only_whether: false,
+                })
+            });
+            let array_first = || {
+                let (captures, rest) = test262::array(rest)?;
+                let (pattern, flags, input, _) = call(rest.strip_prefix(',')?.trim_start())?;
+                Some(Stated {
+                    pattern,
+                    flags,
+                    input,
+                    captures: Some(captures),
+                    index: None,
+                    only_whether: false,
+                })
+            };
+            found.extend(call_first.or_else(array_first));
+        } else if let Some(rest) = line.strip_prefix("assert.sameValue(") {
+            if let Some((pattern, flags, input, rest)) = call(rest) {
+                if rest.trim_start_matches([',', ' ']).starts_with("null") {
+                    found.push(Stated {
+                        pattern,
+                        flags,
+                        input,
+                        captures: None,
+                        index: None,
+                        only_whether: false,
+                    });
+                }
+            } else if let Some(tested) = test(rest) {
+                let stated = tested.3.trim_start_matches([',', ' ']);
+                let matches = [("true", true), ("false", false)]
+                    .into_iter()
+                    .find(|(text, _)| stated.starts_with(text));
+                found.extend(matches.map(|(_, matches)| whether(tested, matches)));
+            }
+        } else if let Some(rest) = line.strip_prefix("assert(") {
+            let negated = rest.strip_prefix('!');
+            found.extend(
+                test(negated.unwrap_or(rest)).map(|tested| whether(tested, negated.is_none())),
+            );
+        } else if let Some(rest) = line.strip_prefix("var __executed = ") {
+            executed = call(rest)
+                .filter(|call| call.3 == ";")
+                .map(|(pattern, flags, input, _)| (pattern, flags, input));
+        } else if let Some(rest) = line.strip_prefix("var __expected = ") {
+            expected = test262::array(rest)
+                .filter(|(_, rest)| *rest == ";")
+                .map(|(captures, _)| captures);
+        } else if let Some(rest) = line.strip_prefix("__expected.index = ") {
+            let index = rest.trim_end_matches(';').parse().ok();
+            if let (Some((pattern, flags, input)), Some(captures), Some(_)) =
+                (executed.take(), expected.take(), index)
+            {
+                found.push(Stated {
+                    pattern,
+                    flags,
+                    input,
+                    captures: Some(captures),
+                    index,
+                    only_whether: false,
+                });
+            }
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "reads test262 from ~/.cache/luna/test262"]
+fn the_matches_test262_states_are_found() {
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for path in test262::files("built-ins/RegExp")
+        .into_iter()
+        .chain(test262::files("built-ins/String/prototype/match"))
+    {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for case in stated(&text) {
+            let name = format!(
+                "{}: /{}/{}",
+                path.file_name().unwrap().to_string_lossy(),
+                case.pattern,
+                case.flags
+            );
+            let flags = Flags::parse(&units(case.flags)).unwrap();
+            let program = match Program::compile(&units(case.pattern), flags) {
+                Ok(program) => program,
+                Err(error) => {
+                    wrong.push(format!("{name}: {error}"));
+                    continue;
+                }
+            };
+            let found = exec_units(&program, &case.input, 0);
+            let index = found.as_ref().map(|found| found.0);
+            let captures = found.map(|found| {
+                if case.only_whether {
+                    Vec::new()
+                } else {
+                    found.1
+                }
+            });
+            if captures != case.captures || (case.index.is_some() && index != case.index) {
+                let input = String::from_utf16_lossy(&case.input);
+                wrong.push(format!(
+                    "{name} on {input:?}: {captures:04X?} at {index:?}, not {:04X?} at {:?}",
+                    case.captures, case.index
+                ));
+            }
+            checked += 1;
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {checked}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(checked >= 400, "{checked} matches");
+}
+
+#[test]
+#[ignore = "reads test262 from ~/.cache/luna/test262"]
+fn the_classes_of_test262_match_their_strings_and_no_others() {
+    let (mut checked, mut waiting, mut wrong) = (0, 0, Vec::new());
+    for path in test262::files("built-ins/RegExp/unicodeSets/generated") {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let Some(literal) = text.split("regExp: ").nth(1) else {
+            continue;
+        };
+        let (pattern, flags, _) = test262::regexp(literal).expect("a regular expression literal");
+        let program = match Program::compile(&units(pattern), Flags::parse(&units(flags)).unwrap())
+        {
+            Ok(program) => program,
+            // The properties of strings wait for their tables.
+            Err(error) if error.message == "properties of strings are not supported yet" => {
+                waiting += 1;
+                continue;
+            }
+            Err(error) => panic!("/{pattern}/{flags}: {error}"),
+        };
+        for (list, matches) in [("matchStrings: ", true), ("nonMatchStrings: ", false)] {
+            let list = text.split(list).nth(1).expect("a list of strings");
+            let (strings, _) = test262::array(list).expect("an array of strings");
+            for string in strings.into_iter().flatten() {
+                if exec_units(&program, &string, 0).is_some() != matches {
+                    wrong.push(format!(
+                        "/{pattern}/{flags} on {:?} should be {matches}",
+                        String::from_utf16_lossy(&string)
+                    ));
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {checked}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(
+        checked > 500 && waiting > 0,
+        "{checked} strings, {waiting} files waiting"
+    );
+}

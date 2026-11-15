@@ -1,16 +1,20 @@
 //! Regular expressions, modeled on QuickJS's `libregexp`: a parser of ECMAScript 2025's
-//! pattern syntax and a compiler to a program of instructions ([`Program::compile`]).
+//! pattern syntax and a compiler to a program of instructions ([`Program::compile`]), and a
+//! backtracking matcher over the program ([`Program::exec`]) that keeps its own stack,
+//! charges fuel for its work and bounds its memory.
 //!
-//! Patterns are UTF-16 code units; positions are indices of code units.
+//! Patterns and inputs are UTF-16 code units; positions are indices of code units.
 
 #![forbid(unsafe_code)]
 
 mod compile;
+mod exec;
 mod parse;
 mod program;
 
 use std::fmt;
 
+pub use exec::{Budget, Input, Match, Stop};
 pub use program::Program;
 
 /// The flags of a regular expression.
