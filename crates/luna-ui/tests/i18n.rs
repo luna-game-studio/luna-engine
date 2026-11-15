@@ -387,6 +387,23 @@ fn tree_columns_bind_through_text_keys_and_an_edited_cell_loses_its_key() {
 }
 
 #[test]
+fn a_tree_whose_only_binding_is_a_column_title_shows_it_after_a_switch() {
+    let mut ui = ui();
+    let root = ui.root;
+    let t = ui.spawn("tree", root);
+    set_size(ui.registry(), t, [300.0, 200.0], false).unwrap();
+    let c = ui.get_mut::<UiTree>(t);
+    (c.columns, c.column_titles_visible) = (1, true);
+    set_column_title(ui.registry(), t, 0, msg("demo.node")).unwrap();
+    let it = create_tree_item(ui.registry(), t, None, -1).unwrap();
+    set_item_text(ui.registry(), it, 0, "cube").unwrap();
+    ui.step();
+    assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["Node"]);
+    switch(&mut ui, "zh-Hans");
+    assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["节点"]);
+}
+
+#[test]
 fn a_tab_container_page_key_titles_its_tab() {
     let mut ui = ui();
     let c = placed(&mut ui, "tab_container");
