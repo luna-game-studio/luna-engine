@@ -20,11 +20,6 @@
 "test/language/statements/variable/dstr/ary-ptrn-elem-ary-elem-iter.js" = "B1"
 "test/language/statements/variable/dstr/obj-ptrn-prop-obj-value-null.js" = "B1"
 
-["for-in and for-of"]
-"test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "B1"
-"test/built-ins/DataView/dataview.js" = "B1"
-"test/built-ins/String/prototype/includes/includes.js" = "B1"
-
 ["iteration over an object"]
 "test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "B1"
 "test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "B1"
@@ -333,6 +328,7 @@
 
 ["the built-in String"]
 "test/built-ins/String/fromCharCode/touint16-tonumber-throws-valueof.js" = "C3"
+"test/built-ins/String/prototype/includes/includes.js" = "C3"
 "test/built-ins/String/prototype/replaceAll/searchValue-replacer-method-abrupt.js" = "C3"
 "test/built-ins/String/prototype/slice/this-value-not-obj-coercible.js" = "C3"
 "test/built-ins/String/prototype/split/cstm-split-on-string-primitive.js" = "C3"
@@ -365,6 +361,7 @@
 "test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js" = "C5"
 
 ["the global DataView"]
+"test/built-ins/DataView/dataview.js" = "C5"
 "test/built-ins/DataView/prototype/setFloat32/index-check-before-value-conversion.js" = "C5"
 "test/built-ins/DataView/prototype/setInt32/this-is-not-object.js" = "C5"
 
@@ -468,6 +465,9 @@
 
 ["the global Atomics"]
 "test/built-ins/Atomics/notify/name.js" = "M3"
+
+["the built-in function trimRight"]
+"test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "R1"
 
 ["a regular expression"]
 "test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
