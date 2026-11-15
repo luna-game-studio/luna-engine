@@ -485,6 +485,10 @@ pub(crate) fn link(
             Some((file.as_str(), found.into_iter().find(same)?))
         })
         .collect();
+    let reasons = description["interpreted"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let mut used = std::collections::BTreeSet::new();
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
@@ -502,7 +506,23 @@ pub(crate) fn link(
         };
         let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
         let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
-        listed.push(json!({ "key": f.key, "at": at, "form": form, "reason": null }));
+        // Why the build left it interpreted; a function the library does not know was added
+        // or renamed since.
+        let why = reasons.iter().find(|w| w[0] == f.key.as_str());
+        let (reason, detail) = match (form, why) {
+            ("interpreted", Some(w)) => (w[1].clone(), w[2].clone()),
+            ("interpreted", None) if ours.is_none() => {
+                (Value::Null, json!("the library was built without it"))
+            }
+            ("stale", _) => (
+                Value::Null,
+                json!("compiled, but it or something it uses changed since the library was built"),
+            ),
+            _ => (Value::Null, Value::Null),
+        };
+        listed.push(
+            json!({ "key": f.key, "at": at, "form": form, "reason": reason, "detail": detail }),
+        );
         compiled += usize::from(form == "compiled");
         stale += usize::from(form == "stale");
         let Some(d) = ours.filter(|d| form == "compiled" || d.kind == "script") else {

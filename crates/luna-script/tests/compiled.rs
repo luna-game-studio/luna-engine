@@ -1552,3 +1552,136 @@ export function load(): void {
     assert_eq!(r[1], json!([3.5f32.to_bits(), 10.0f32.to_bits()]));
     assert_eq!(r[2], json!({ "told": "9.5 left" }));
 }
+
+/// A module with a function of every form once `EDITED` is loaded with the library of `FORMS`:
+/// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
+/// new, and the parallel `tally` writes a cell.
+const FORMS: &str = r#"import { capability, component, f64, system } from "luna";
+import type { CapabilityContext, Chunk } from "luna";
+
+export const P = component("t.forms::P", { x: f64 });
+let seen = 0;
+
+export function load(): void {
+  const names = ["a", "b"];
+  system({ name: "t.forms.step", stage: "fixed", query: { write: [P] },
+    run(chunk: Chunk) {
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) + 1);
+    },
+  });
+  system({ name: "t.forms.tally", stage: "fixed", parallel: true, query: { read: [P] },
+    run(chunk: Chunk) {
+      seen += chunk.len;
+    },
+  });
+  capability({ id: "t.forms.count", effects: "read_only", summary: "A count." },
+    (cx: CapabilityContext) => ({ count: 1 }));
+  capability({ id: "t.forms.label", effects: "read_only", summary: "A label." },
+    (cx: CapabilityContext) => ({ label: `${seen}` }));
+  capability({ id: "t.forms.words", effects: "read_only", summary: "How many names." },
+    (cx: CapabilityContext) => ({ words: names.length }));
+}
+"#;
+
+/// `FORMS` with `count` edited and `fresh` added.
+fn edited_forms() -> String {
+    let edited = FORMS.replace("({ count: 1 })", "({ count: 2 })");
+    assert_ne!(edited, FORMS);
+    edited + "\nexport function fresh(x: number): number {\n  return x + 1;\n}\n"
+}
+
+/// An App with the edited module `t.forms` and the library of the one not edited.
+fn forms_app() -> App {
+    let built = build_ts("t.forms", FORMS);
+    let mut app = app();
+    luna_script::add_library(&mut app, "t.forms", Library::File(built.library));
+    ts(&mut app, "t.forms", "", &edited_forms()).unwrap();
+    app
+}
+
+#[test]
+fn script_describe_lists_every_function_with_its_form_and_reason() {
+    let mut app = forms_app();
+    let d = app.invoke("script.describe", json!({ "module": "t.forms" }));
+    let functions = d.unwrap()["functions"].clone();
+    let listed: Vec<Value> = (functions.as_array().unwrap().iter())
+        .map(|f| json!([f["key"], f["at"], f["form"], f["reason"], f["detail"]]))
+        .collect();
+    let at = |key: &str, at: &str, form: &str, reason: Value, detail: Value| {
+        json!([
+            format!("main.ts#{key}"),
+            format!("main.ts:{at}"),
+            form,
+            reason,
+            detail
+        ])
+    };
+    let null = Value::Null;
+    assert_eq!(
+        json!(listed),
+        json!([
+            at(
+                "load",
+                "7:8",
+                "interpreted",
+                json!("construct"),
+                json!("registers the module, which runs interpreted")
+            ),
+            at(
+                "load/system[t.forms.step].run",
+                "10:8",
+                "compiled",
+                null.clone(),
+                null.clone()
+            ),
+            at(
+                "load/system[t.forms.tally].run",
+                "16:8",
+                "interpreted",
+                json!("parallel_cell"),
+                json!("a parallel system writes module cell 'seen'")
+            ),
+            at(
+                "load/capability[t.forms.count]",
+                "21:5",
+                "stale",
+                null.clone(),
+                json!("compiled, but it or something it uses changed since the library was built")
+            ),
+            at(
+                "load/capability[t.forms.label]",
+                "23:5",
+                "interpreted",
+                json!("construct"),
+                json!("uses a string outside a message (strings compile later)")
+            ),
+            at(
+                "load/capability[t.forms.words]",
+                "25:5",
+                "interpreted",
+                json!("capture"),
+                json!("captures 'names', an array")
+            ),
+            at(
+                "fresh",
+                "28:8",
+                "interpreted",
+                null,
+                json!("the library was built without it")
+            ),
+        ])
+    );
+}
+
+#[test]
+fn script_list_counts_compiled_interpreted_and_stale() {
+    let mut app = forms_app();
+    let listed = listed(&mut app, "t.forms");
+    assert_eq!(listed["form"], "compiled");
+    let counts = ["compiled", "interpreted", "stale"].map(|k| listed[k].clone());
+    assert_eq!(counts, [json!(1), json!(5), json!(1)], "{listed}");
+    // The stale function runs as its source says now.
+    let count = app.invoke("t.forms.count", json!({})).unwrap();
+    assert_eq!(count, json!({ "count": 2 }));
+}

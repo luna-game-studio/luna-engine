@@ -38,6 +38,8 @@ pub(crate) struct Module<'a> {
     /// The module's cells: each one's name where it is declared, the key of the function that
     /// declares it (none for the top level of its file), and that file.
     pub(crate) cells: Vec<(String, Option<String>, String)>,
+    /// The functions that run interpreted: key, reason and detail.
+    pub(crate) interpreted: Vec<(String, &'static str, String)>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -1423,8 +1425,12 @@ impl Em<'_, '_> {
         let cells: Vec<Value> = (self.m.cells.iter())
             .map(|(name, function, file)| json!({ "name": name, "function": function, "file": file }))
             .collect();
+        let interpreted: Vec<Value> = (self.m.interpreted.iter())
+            .map(|(key, reason, detail)| json!([key, reason, detail]))
+            .collect();
         let d = json!({
             "luna_tsc": 0, "build": "", "module": self.m.name, "functions": functions,
+            "interpreted": interpreted,
             "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
         });
         serde_json::to_string(&d).expect("JSON serializes")

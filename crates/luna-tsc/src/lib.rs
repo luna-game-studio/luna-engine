@@ -130,6 +130,12 @@ pub fn compile(module: &Module) -> Result<Output, String> {
         scripts,
         sites: &typed.sites,
         fingerprints: &fingerprints,
+        interpreted: (cx.funs.iter().enumerate())
+            .filter_map(|(k, fun)| {
+                let w = typed.why.get(&k)?;
+                Some((fun.key.clone(), w.reason.name(), w.detail.clone()))
+            })
+            .collect(),
         cells: (cx.cells.iter())
             .map(|(file, _, name, function)| {
                 (name.clone(), function.clone(), cx.files[*file].path.clone())
