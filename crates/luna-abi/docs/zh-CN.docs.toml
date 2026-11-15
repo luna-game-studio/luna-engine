@@ -363,7 +363,7 @@ source = "6da0e65ec88b511f"
 
 [luna_clipboard_get]
 summary = "把剪贴板的文本（`primary` 为 1：Linux 主选区）写入 `out`。"
-keywords = ["剪贴板", "读取剪贴板", "粘贴"]
+keywords = ["粘贴文本", "读取文本", "主选区"]
 deprecated = "改用 luna_platform_clipboard_get"
 params.app = "目标 App。"
 params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
@@ -372,7 +372,7 @@ source = "751d0fb7b9dea7f0"
 
 [luna_clipboard_get_image]
 summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时全部为空和 0。"
-keywords = ["剪贴板图片", "粘贴图片", "剪贴板"]
+keywords = ["剪贴板图片", "粘贴图片"]
 deprecated = "改用 luna_platform_clipboard_get_image"
 params.app = "目标 App。"
 params.out = "接收结果。"
@@ -382,7 +382,7 @@ source = "e301bdaad968858a"
 
 [luna_clipboard_set]
 summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
-keywords = ["复制文本", "写入剪贴板", "剪贴板"]
+keywords = ["复制文本", "写入文本", "主选区"]
 deprecated = "改用 luna_platform_clipboard_set"
 params.app = "目标 App。"
 params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
@@ -392,7 +392,7 @@ source = "badff95b9d35347e"
 
 [luna_clipboard_set_image]
 summary = "把一张 `width` x `height` 的 RGBA8 图片放到剪贴板上，替换其中的文本。"
-keywords = ["复制图片", "剪贴板图片", "剪贴板"]
+keywords = ["复制图片", "剪贴板图片"]
 deprecated = "改用 luna_platform_clipboard_set_image"
 params.app = "目标 App。"
 params.rgba = "RGBA8 像素，逐行排列。"
@@ -1287,7 +1287,7 @@ source = "32db0c68ea03f177"
 
 [luna_platform_clipboard_get]
 summary = "把剪贴板的文本（`primary` 为 1：Linux 主选区）写入 `out`。"
-keywords = ["剪贴板", "读取剪贴板", "粘贴"]
+keywords = ["粘贴文本", "读取文本", "主选区"]
 params.app = "目标 App。"
 params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
 params.out = "接收结果。"
@@ -1295,7 +1295,7 @@ source = "0e6f34f354aa5cc1"
 
 [luna_platform_clipboard_get_image]
 summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时全部为空和 0。"
-keywords = ["剪贴板图片", "粘贴图片", "剪贴板"]
+keywords = ["剪贴板图片", "粘贴图片"]
 params.app = "目标 App。"
 params.out = "接收结果。"
 params.width = "宽度，以像素计。"
@@ -1304,7 +1304,7 @@ source = "6fd27bf46d35ff09"
 
 [luna_platform_clipboard_set]
 summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
-keywords = ["复制文本", "写入剪贴板", "剪贴板"]
+keywords = ["复制文本", "写入文本", "主选区"]
 params.app = "目标 App。"
 params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
 params.text = "UTF-8 文本。"
@@ -1313,7 +1313,7 @@ source = "990393d66b74911f"
 
 [luna_platform_clipboard_set_image]
 summary = "把一张 `width` x `height` 的 RGBA8 图片放到剪贴板上，替换其中的文本。"
-keywords = ["复制图片", "剪贴板图片", "剪贴板"]
+keywords = ["复制图片", "剪贴板图片"]
 params.app = "目标 App。"
 params.rgba = "RGBA8 像素，逐行排列。"
 params.width = "宽度，以像素计。"
