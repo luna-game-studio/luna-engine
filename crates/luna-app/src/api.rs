@@ -66,8 +66,6 @@ struct Function {
     thread: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deprecated: Option<String>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    doc: String,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -100,7 +98,7 @@ struct LayoutField {
 }
 
 /// A parsed API table description: `{api: {name, minor}, functions: [{name, since, thread,
-/// input, output, status, doc}]}` with `input` and `output` as layout descriptors. An entry's
+/// input, output, status, deprecated?}]}` with `input` and `output` as layout descriptors. An entry's
 /// index in `functions` is its id.
 #[derive(Clone, Debug)]
 pub struct ApiDesc {
@@ -268,7 +266,7 @@ impl Api {
         &self.0.desc.name
     }
 
-    /// The table's JSON description, with each entry's input and output layouts and doc.
+    /// The table's JSON description, with each entry's input and output layouts.
     pub fn description(&self) -> &Value {
         &self.0.desc.description
     }

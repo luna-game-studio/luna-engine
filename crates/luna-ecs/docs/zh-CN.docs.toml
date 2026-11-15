@@ -1,0 +1,32 @@
+["luna-ecs::Disabled"]
+summary = "标记一个已关闭的实体：查询会跳过它，除非查询中写明了 `Disabled`。"
+keywords = ["禁用实体", "关闭实体", "查询过滤"]
+source = "ab19ec9b7f7ad4bc"
+
+["luna-ecs::FixedTime"]
+summary = "`luna.core` 单例上的固定步时钟。"
+keywords = ["固定步", "时钟", "步长", "回滚"]
+details = '''
+`luna.core` 单例上的固定步时钟。每次运行把 `Time.delta` 加到 `accumulator` 上，并运行 `Fixed` 阶段 `floor(accumulator / dt)` 次，至多 `max_steps_per_frame` 次；超出的步被丢弃，计入 `dropped`。没有 `Time` 组件时，每次运行恰好运行一次 `Fixed` 阶段。`step` 是已运行的步数（在 `Fixed` 阶段中则是正在运行的那一步），`alpha` 是 `Fixed` 阶段运行后的 `accumulator / dt`，`resimulating` 在回滚重新运行若干步时置位（期间发送的事件带有它），`paused` 让步进和累积都停下。
+'''
+source = "53d59387891f66fb"
+
+["luna-ecs::Hierarchy"]
+summary = "实体在层级中的链接。"
+keywords = ["层级", "父子关系", "子实体", "父实体"]
+details = '''
+实体在层级中的链接。只有 `Registry::attach`、`Registry::detach`、`Registry::move_before` 和销毁实体会改变它们，查询不能写入它们。
+'''
+examples.1.title = "让一个实体成为另一个实体的最后一个子实体，再把它移出来"
+examples.2.title = "沿 Hierarchy 遍历，按顺序列出实体的子实体"
+source = "077f9fa2dfc5830a"
+
+["luna-ecs::Prefab"]
+summary = "标记预制体中的实体：查询会跳过它，除非查询中写明了 `Prefab`。"
+keywords = ["预制体", "查询过滤"]
+source = "25315e55784c96f9"
+
+["luna-ecs::Time"]
+summary = "`luna.core` 单例上的帧时钟，由运行器每帧写入；单位为秒。"
+keywords = ["帧时间", "时钟", "时间增量"]
+source = "c91beffe4dfe33ce"

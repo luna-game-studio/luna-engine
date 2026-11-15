@@ -1,15 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "luna structured doc file",
-  "description": "One file of a module's docs/ directory (kind docs): [docs], then an [entry <id> kind=…] section per entry, each followed by its [example lang=… title=…] sections. Operations are Markdown files (docs/<name>.md, front matter between +++ lines) read into the same entry shape. The schema gives the fields as JSON sees them, the shape docs.get returns. The engine loads a module's files with the module and serves them through docs.search, docs.get and luna_docs_get.",
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "entry": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/entry" }
-    }
-  },
+  "title": "luna doc entry",
+  "description": "One doc entry as docs.get, docs.search's listing and luna_docs_get return it, and as a pack's docs/<module>.json lists them. Entries are read from a module's docs directory (operations as docs/<name>.md, reference docs as docs/<kind>/<name>.md and docs/api/<table>/<entry>.md, Markdown with TOML front matter between +++ lines) joined with their declarations, or generated from capability descriptors and singletons; lang and stale say what was served.",
+  "$ref": "#/$defs/entry",
   "$defs": {
     "entry": {
       "type": "object",
@@ -18,18 +11,19 @@
       "properties": {
         "id": { "type": "string", "description": "The code id: a capability id, a component, channel, blob or singleton name, <API table>.<entry>, a host or C function name, a symbol namespace, or a free id for an operation." },
         "kind": { "enum": ["api", "component", "singleton", "channel", "blob", "symbols", "capability", "c_function", "host_function", "operation"] },
+        "title": { "type": "string", "description": "A capability's title." },
         "summary": { "type": "string", "maxLength": 160, "description": "One line." },
         "details": { "type": "string", "description": "Markdown." },
         "keywords": { "type": "array", "items": { "type": "string" }, "description": "Extra search terms." },
         "params": { "type": "array", "items": { "$ref": "#/$defs/field" }, "description": "Arguments or inputs." },
         "fields": { "type": "array", "items": { "$ref": "#/$defs/field" }, "description": "A component's, record's or singleton's fields." },
-        "returns": { "type": "string" },
+        "returns": { "type": "string", "description": "An API entry's output record, or a host or C function's result: its type, or a paragraph on it." },
         "errors": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["status", "when"],
+            "required": ["status"],
             "properties": {
               "status": { "enum": ["INVALID", "NOT_FOUND", "WRONG_PHASE", "DENIED", "CONFLICT", "LIMIT", "FAILED", "PANIC"] },
               "when": { "type": "string" }

@@ -1,0 +1,6 @@
+# game.spin 文档的简体中文译文。
+["game.spin::Spin"]
+summary = "绕实体 Y 轴每秒转过的弧度；`game.spin.rotate` 系统每个固定步转动它的 `Transform`。"
+keywords = ["旋转", "自转速度"]
+examples.1.title = "让实体每秒转半圈"
+source = "9491f1fe1110c944"

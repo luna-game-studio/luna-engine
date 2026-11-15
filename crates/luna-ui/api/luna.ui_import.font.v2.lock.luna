@@ -1,7 +1,6 @@
 [api luna.ui_import.font.v2 minor=0]
 
 [function import since=0 thread=exclusive]
-doc = "Checks that blob `luna-scene::source` of `source` is a font file (TTF, OTF, TTC, OTC, WOFF or WOFF2) and makes `asset` a font entity: the file as blob `luna-ui::font_data`, and the component `luna-ui::UiFont` with its defaults unless it has one. It has no settings. `INVALID` for bytes that are not a font."
 status = [OK, INVALID]
 input.name = luna-scene::Import
 input.size = 24

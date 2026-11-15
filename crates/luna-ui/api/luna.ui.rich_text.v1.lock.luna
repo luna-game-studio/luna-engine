@@ -1,7 +1,6 @@
 [api luna.ui.rich_text.v1 minor=0]
 
 [function append_text since=0 thread=exclusive]
-doc = "Appends the `luna-ui::rich_append` blob of rich text label `node` to its document (Godot's `append_text` with `bbcode`, else `add_text`); tags left open stay open for the next append. The `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::RichTextNode
 input.size = 8
@@ -13,7 +12,6 @@ output.align = 1
 output.fields = []
 
 [function clear since=0 thread=exclusive]
-doc = "Empties the document of rich text label `node` and closes its tags (Godot's `clear`); the `text` blob is left as it is. Emits nothing. `NOT_FOUND` if `node` is no rich text label."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::RichTextNode
 input.size = 8
@@ -25,7 +23,6 @@ output.align = 1
 output.fields = []
 
 [function pop since=0 thread=exclusive]
-doc = "Closes tags of rich text label `node`'s document: with `mode` 0 the innermost one (Godot's `pop`), 1 those up to and including the innermost context (`pop_context`), 2 all of them (`pop_all`). Emits nothing. `NOT_FOUND` if `node` is no rich text label."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::RichTextPop
 input.size = 16
@@ -40,7 +37,6 @@ output.align = 1
 output.fields = []
 
 [function scroll_to since=0 thread=exclusive]
-doc = "Scrolls rich text label `node` to wrapped line `index` (Godot's `scroll_to_line`), or with `paragraph` 1 to paragraph `index` (`scroll_to_paragraph`): 0 and below to the top, past the last to the end. Emits `value_changed` of its scroll bar when it moves. `NOT_FOUND` if `node` is no rich text label."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::RichTextScrollTo
 input.size = 16

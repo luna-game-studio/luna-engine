@@ -477,10 +477,15 @@ pub struct I18nModule {
 impl Module for I18nModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(I18N, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-i18n/docs")
             .provides_label(SWITCH)
             .contract_components(&["I18nSettings", "I18nState"])
             .contract_channels(&["LanguageChanged"])
             .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB])
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        luna_app::doc_files!("crates/luna-i18n/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

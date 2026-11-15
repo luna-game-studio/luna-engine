@@ -115,7 +115,7 @@ impl HotModule for GpuCounter {
             id: "gpu_counter.create",
             title: "Create the GPU counter",
             summary: "Adds the counting buffer, its compute pass in the simulate slot and its readback.",
-            description: "Every frame the pass adds i + 1 to word i of a 16-word GPU buffer.",
+            description: "Spawns on the module's singleton a 16-word `luna-renderer::GpuBuffer`, a compute `luna-renderer::RenderPass` whose WGSL adds i + 1 to word i every frame, and a `luna-renderer::GpuReadback` of the buffer. Needs the grant `gpu`.",
             keywords: &["gpu", "compute", "simulate", "readback"],
             effects: "mutating",
             idempotent: true,
@@ -128,7 +128,7 @@ impl HotModule for GpuCounter {
             id: "gpu_counter.read",
             title: "Read the GPU counter",
             summary: "The words of the newest readback of the counting buffer.",
-            description: "Null until the first readback arrived, a few frames after create.",
+            description: "Null until the first readback arrived, a few frames after `gpu_counter.create`. Returns `{words: [u32; 16] | null}`.",
             keywords: &["gpu", "readback"],
             effects: "read_only",
             idempotent: true,
@@ -152,8 +152,4 @@ impl HotModule for GpuCounter {
     }
 }
 
-luna_abi::luna_module!(
-    GpuCounter,
-    manifest = "gpu_counter.luna",
-    docs = ["docs/gpu_counter.luna"]
-);
+luna_abi::luna_module!(GpuCounter, manifest = "gpu_counter.luna");
