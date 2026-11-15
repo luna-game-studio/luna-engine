@@ -30,6 +30,9 @@ pub(crate) struct BlockFunctions {
     pub inner: HashMap<ScopeId, SymbolId>,
     /// The twin of each such binding that has one.
     pub twins: HashMap<SymbolId, SymbolId>,
+    /// The twins this pass made, where no other declaration binds the name: in global code
+    /// such a twin is made only where the realm lets it be.
+    pub made: HashSet<SymbolId>,
 }
 
 /// Gives the block functions of `program` their bindings in their blocks and their twins.
@@ -140,6 +143,7 @@ pub(crate) fn block_functions(scoping: &mut Scoping, program: &Program) -> Block
                     NodeId::DUMMY,
                 );
                 scoping.add_binding(var_scope, name.as_str().into(), twin);
+                made.made.insert(twin);
                 Some(twin)
             }
             Some(bound) => {

@@ -590,6 +590,8 @@ impl<'a> Compiler<'a, '_> {
                     .push((name, flags.contains(SymbolFlags::ConstVariable)));
             } else if declared.contains(&symbol) {
                 globals.functions.push(name);
+            } else if self.blocks.made.contains(&symbol) {
+                globals.twins.push(name);
             } else {
                 globals.vars.push(name);
             }

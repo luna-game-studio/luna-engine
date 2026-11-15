@@ -1145,6 +1145,7 @@ impl Runtime {
                     return Ok(jump(a[1]));
                 }
             }
+            Op::SetGlobalTwin => self.set_global_twin(code.name(a[0]), get!(1))?,
             Op::SetLiteralProto => {
                 let proto = get!(1);
                 if proto.is_null() || proto.is::<JsObject>() {

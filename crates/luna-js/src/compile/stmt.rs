@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
-use super::{Compiled, Compiler, Control, Loc, utf16};
+use super::{Compiled, Compiler, Control, Loc, Var, utf16};
 use crate::bytecode::{Builder, CodeKind, Label, Op, Reg};
 
 impl<'a> Compiler<'a, '_> {
@@ -44,7 +44,12 @@ impl<'a> Compiler<'a, '_> {
         let inner = self.symbol(symbol);
         self.read(inner, value);
         let outer = self.symbol(twin);
-        self.write(outer, value);
+        match outer.var {
+            Var::Global(name) if self.blocks.made.contains(&twin) => {
+                self.emit(Op::SetGlobalTwin, &[name, value]);
+            }
+            _ => self.write(outer, value),
+        }
         self.f().b.top = mark;
     }
 

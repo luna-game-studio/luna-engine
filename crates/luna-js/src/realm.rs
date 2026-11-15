@@ -358,6 +358,18 @@ impl Runtime {
 
     /// Assigns the global binding `name`. Without one, sloppy code makes a property of the
     /// global object and strict code throws.
+    /// Gives a function declared in a block its global twin's value, when the twin was
+    /// made: no lexical binding has the name and the global object has the property.
+    pub(crate) fn set_global_twin(&mut self, name: &Name, value: Value) -> Result<(), Exception> {
+        let global = self.global();
+        if self.lexical(name.atom()).is_some()
+            || self.get_own_property(&global, name.atom())?.is_none()
+        {
+            return Ok(());
+        }
+        self.set_global(name, value, false)
+    }
+
     pub(crate) fn set_global(
         &mut self,
         name: &Name,
@@ -490,6 +502,12 @@ impl Runtime {
                 return Err(cannot(self, name));
             }
             if !has {
+                self.define_own_property(&global, name, &binding)?;
+            }
+        }
+        for name in &globals.twins {
+            let has = self.get_own_property(&global, name.atom())?.is_some();
+            if self.lexical(name.atom()).is_none() && !has && extensible {
                 self.define_own_property(&global, name, &binding)?;
             }
         }

@@ -384,6 +384,9 @@ ops! {
     /// `__proto__: value` in an object literal: the prototype of the new object in the first
     /// register becomes the second's value when that is an object or `null`.
     SetLiteralProto(Reg, Reg);
+    /// Gives the global `var` twin of a function declared in a block the value in the
+    /// register, when the script's instantiation made the twin.
+    SetGlobalTwin(Const, Reg);
 }
 
 impl Op {
@@ -579,10 +582,14 @@ pub struct Globals {
     pub functions: Vec<Name>,
     /// The `let`, `const` and class names, and whether each is a constant.
     pub lexicals: Vec<(Name, bool)>,
+    /// The names of the `var` twins of functions declared in blocks (ECMA-262 B.3.2.2):
+    /// each made only where no global lexical binding has the name and the global object
+    /// can take it, and skipped, with no error, otherwise.
+    pub twins: Vec<Name>,
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 240;
+    const SIZE: u64 = 264;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
