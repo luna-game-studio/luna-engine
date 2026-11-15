@@ -495,6 +495,26 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 
 ### 19.4 Slices
 
+A slice is a section of this design's work: its file under `js-engine-slices/` says what it contains, its tests and when it is done. Slices are built in thirteen **packages**. A package is one issue, one branch, one review and one merge into the map's integration branch; it is done when every slice in it is, and its slices are built in the order of the table below. (Decided 2026-11-15: an issue, a review and a merge for each of 53 slices cost more in hand-offs than they bought.)
+
+| Package | Slices | Issue | Lines | Starts after |
+|---|---|---|---:|---|
+| 1. The core | A1–A4 | #463 | 15k | E0 |
+| 2. The global object, the oracle and the limits | A5, A6, H1 | #467 | 8k | package 1 |
+| 3. The language | B1–B5 | #469 | 15k | package 2 |
+| 4. Numbers and text | C1, C2, C3, C8, C11 | #474 | 12.5k | package 2 |
+| 5. Collections, iteration and reflection | C4, C7, C9, C10, C12 | #477 | 11.5k | package 3 |
+| 6. Binary data and shared memory | C5, C6, M3 | #478 | 8k | packages 4 and 5 |
+| 7. Unicode and regular expressions | R1–R4 | #486 | 11k | package 1 for the ports; package 4 for `String`'s methods |
+| 8. Modules, realms and the conformance sweep | M1, M2, M4 | #490 | 9k | packages 3 to 7 |
+| 9. The embedding and the switch | H2, H3, H4, Q1, Q2 | #495 | 8k | package 8 |
+| 10. Intl | I1–I7 | #500 | 19.5k | packages 4 and 7; I6 after package 9 |
+| 11. Speed | P1–P3 | #507 | 7k | package 9 |
+| 12. The typed tier | J1–J5 | #510 | 13k | T3; J3 and J5 after T4 |
+| 13. The compiler reads JavaScript | K1, K2 | #515 | 5.5k | T3; K2 after package 9 and T4 |
+
+Packages 2 to 7 widen once the core runs: 3 and 4 beside each other after 2, then 5 and 6; package 7's ports of `libunicode` and `libregexp` need only the core's strings and start beside package 2. Packages 12 and 13 start at once, beside the core. A slice's "Depends on" in the table below still says what it needs inside and across packages.
+
 | Slice | Title | Depends on | Lines |
 |---|---|---|---:|
 | [E0](js-engine-slices/E0.md) | V8 removed | — | −1.6k |
