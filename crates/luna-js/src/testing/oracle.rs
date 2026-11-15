@@ -184,9 +184,9 @@ fn numbers_in(line: &str) -> (Vec<&str>, Vec<&str>) {
 
 /// Whether two lines differ only where `ours` writes a Number in fewer digits that read
 /// back as the same Number: a power of two such as `2 ** -24`, where `luna-js` writes the
-/// fewest digits ECMA-262 asks for and official QuickJS more. Each such number is how
-/// `luna-js` writes it, and QuickJS's is the same Number rounded to nearest at its count of
-/// digits, in ECMA-262's layout.
+/// fewest digits ECMA-262 asks for and official QuickJS 17. Each such number is how
+/// `luna-js` writes it, and QuickJS's is the same Number rounded to nearest at 17 digits,
+/// in ECMA-262's layout.
 pub fn fewer_digits_only(ours: &str, theirs: &str) -> bool {
     let ((our_numbers, our_text), (their_numbers, their_text)) =
         (numbers_in(ours), numbers_in(theirs));
@@ -198,7 +198,7 @@ pub fn fewer_digits_only(ours: &str, theirs: &str) -> bool {
             .all(|(a, b)| a == b || longer_form(a, b))
 }
 
-/// Whether `theirs` is the form QuickJS writes with more digits of the Number `ours` is
+/// Whether `theirs` is the form QuickJS writes with 17 digits of the Number `ours` is
 /// `luna-js`'s text of.
 fn longer_form(ours: &str, theirs: &str) -> bool {
     let Ok(x) = ours.parse::<f64>() else {
@@ -209,7 +209,7 @@ fn longer_form(ours: &str, theirs: &str) -> bool {
         .take_while(|c| *c != b'e')
         .filter(u8::is_ascii_digit);
     let count = digits.skip_while(|c| *c == b'0').count();
-    if luna_js_num::number_to_string(x) != ours || count <= 1 {
+    if luna_js_num::number_to_string(x) != ours || count != 17 {
         return false;
     }
     // `x` rounded to nearest at `count` significant digits.

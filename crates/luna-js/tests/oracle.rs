@@ -103,8 +103,8 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
         limit: None,
     };
     let (ours, theirs) = (
-        outcome("[5.960464477539063e-8, \"x\"] -1.1641532182693481e-10\n"),
-        outcome("[5.9604644775390625e-8, \"x\"] -1.16415321826934814e-10\n"),
+        outcome("[5.960464477539063e-8, \"x\"] -5.960464477539063e-8\n"),
+        outcome("[5.9604644775390625e-8, \"x\"] -5.9604644775390625e-8\n"),
     );
     assert_eq!(difference("power.js", &ours, &theirs), None);
     // A digit more on luna-js's side, another Number, or other text is a difference.
@@ -123,6 +123,10 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
         ("1.5\n", "1.50\n"),
         ("Thu, 1 Jan 1970\n", "Thu, 01 Jan 1970\n"),
         ("1970-01-01T1:05:00\n", "1970-01-01T01:05:00\n"),
+        // The same Number rounded at other counts of digits than QuickJS's 17.
+        ("0.1\n", "0.100000000000000006\n"),
+        ("0.1\n", "0.10000000000000000555\n"),
+        ("0.3\n", "0.299999999999999988898\n"),
     ] {
         let differs = difference("power.js", &outcome(ours), &outcome(theirs)).is_some();
         assert!(differs, "{ours:?} and {theirs:?}");
