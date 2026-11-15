@@ -212,6 +212,8 @@ fn v_flag_set_operations_parse_and_mixing_union_with_intersection_is_an_error() 
             true,
         ),
         ("[[^a]--b]", "v", true),
+        ("[😀][😀-😁][👨\u{200D}👩][\\q{😀}--😀][😀&&😀]", "v", true),
+        ("[😁-😀]", "v", false),
         ("[\\q{abc}--\\q{abc}]", "v", true),
         // One operator a class, between operands, not ranges.
         ("[a&&b--c]", "v", false),

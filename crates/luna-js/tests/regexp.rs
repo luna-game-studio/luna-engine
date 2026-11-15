@@ -430,6 +430,13 @@ fn classes_properties_and_sets_match_their_characters() {
         ("[^[a-z]--[aeiou]]+", "v", "xaeiy", captures!["aei"]),
         ("[\\w--\\d&&[a-f]]", "", "]", None),
         ("[\\d--3]+", "v", "4321", captures!["4"]),
+        (
+            "[👨\u{200D}👩]+",
+            "v",
+            "a👩\u{200D}👨b",
+            captures!["👩\u{200D}👨"],
+        ),
+        ("[[😀-😂]--😁]+", "v", "😁😀😂😁", captures!["😀😂"]),
         ("[\\d&&[^3]&&[1-5]]+", "v", "0123456", captures!["12"]),
     ]);
 }

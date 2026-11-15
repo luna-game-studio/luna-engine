@@ -1055,10 +1055,12 @@ impl Parser<'_> {
     /// Reads one operand of a `v` class: a nested class, a set escape, strings, or a
     /// character.
     fn class_set_operand(&mut self) -> Result<Atom, Error> {
-        match (
-            self.unit(0).and_then(char::from_u32),
-            self.unit(1).and_then(char::from_u32),
-        ) {
+        // Half of a surrogate pair is no character of the syntax.
+        let unit = |offset: usize| {
+            self.unit(offset)
+                .map(|unit| char::from_u32(unit).unwrap_or('\u{FFFD}'))
+        };
+        match (unit(0), unit(1)) {
             (None, _) => self.fail("unterminated character class"),
             (Some('['), _) => Ok(Atom::Set(self.class()?)),
             (Some('\\'), Some('q')) => Ok(Atom::Set(self.class_strings()?)),
