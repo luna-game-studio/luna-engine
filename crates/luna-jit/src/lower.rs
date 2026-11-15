@@ -25,9 +25,6 @@ use crate::rt::Cx;
 
 type R<V> = Result<V, String>;
 
-/// Begins the error of a construct the tier does not lower yet: the function keeps its
-/// interpreted body, and the rest of the module is lowered.
-const REFUSED: &str = "refused: ";
 
 /// Whether a value of `ty` is a reference to an object, an array or a map of the call's heap.
 fn heap(ty: &Ty) -> bool {
@@ -135,32 +132,13 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
     let mut frames = Vec::new();
     let mut calls = Vec::new();
     let mut faults = Vec::new();
-    let mut refusals = Vec::new();
     let mut slots = 0;
-    for (k, f) in m.functions.iter().enumerate() {
+    for f in &m.functions {
         let mut fx = Fx::new(m, f, pointer, ids, &mut texts, &mut slots);
-        match fx.function() {
-            Ok(func) => {
-                funcs.push(func);
-                frames.push(fx.frame);
-                calls.push(std::mem::take(&mut fx.callees));
-                faults.push(fx.faults);
-            }
-            // Its interpreted body runs; the stub keeps the signature its callers take.
-            Err(why) if why.starts_with(REFUSED) => {
-                refusals.push((k, why[REFUSED.len()..].to_string()));
-                funcs.push(Func {
-                    params: fx.params,
-                    locals: fx.locals[..fx.params].to_vec(),
-                    result: fx.result_type(),
-                    body: vec![St::Return(fx.zero_result())],
-                });
-                frames.push(0);
-                calls.push(Vec::new());
-                faults.push(false);
-            }
-            Err(why) => return Err(why),
-        }
+        funcs.push(fx.function()?);
+        frames.push(fx.frame);
+        calls.push(std::mem::take(&mut fx.callees));
+        faults.push(fx.faults);
     }
     // A function may fault when it does itself or calls one that may; one that cannot needs
     // no check after its calls.
@@ -201,9 +179,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
             captures,
             site: f.entry_site,
         };
-        if refusals.iter().any(|(r, _)| *r == k) {
-            // Not entered: the host runs its interpreted body.
-        } else if f.kind == Kind::System {
+        if f.kind == Kind::System {
             entry.func = Some(k);
         } else if let Some(w) = wrapper(m, k, pointer)? {
             entry.func = Some(funcs.len());
@@ -217,7 +193,6 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
         funcs,
         entries,
         texts,
-        refused: refusals,
     })
 }
 
@@ -1467,26 +1442,33 @@ impl<'a> Fx<'a> {
                 thrown,
                 message,
             } => {
+                // The values first: a call among them may throw and catch, which takes the
+                // message being put together.
+                let mut pieces = Vec::new();
                 for part in message {
-                    match part {
+                    pieces.push(match part {
                         Part::Text(t) => {
                             let texts = &mut *self.texts;
                             let n = texts.iter().position(|x| x == t).unwrap_or_else(|| {
                                 texts.push(t.clone());
                                 texts.len() - 1
                             });
-                            let n = X::I32(n as i32);
-                            self.rt("msg_text", vec![cx(), n], None)?;
-                        }
-                        Part::Value(v) if v.ty == Ty::Bool => {
-                            let b = self.scalar(v)?;
-                            self.rt("msg_bool", vec![cx(), b], None)?;
+                            ("msg_text", X::I32(n as i32))
                         }
                         Part::Value(v) => {
-                            let x = self.num(v)?;
-                            self.rt("msg_num", vec![cx(), x], None)?;
+                            let (name, t, x) = match v.ty == Ty::Bool {
+                                true => ("msg_bool", T::I32, self.scalar(v)?),
+                                false => ("msg_num", T::F64, self.num(v)?),
+                            };
+                            // A local of its own: a later part may change what this one read.
+                            let l = self.local(t);
+                            self.out.push(St::Set(l, x));
+                            (name, X::Local(l))
                         }
-                    }
+                    });
+                }
+                for (name, x) in pieces {
+                    self.rt(name, vec![cx(), x], None)?;
                 }
                 match thrown {
                     Thrown::Error(kind) => {

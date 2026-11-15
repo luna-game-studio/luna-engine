@@ -865,7 +865,16 @@ function risky(mode: number): number {
   if (mode === 1) throw new RangeError(`mode ${mode}`);
   if (mode === 2) throw new Status("NOT_FOUND", "nothing there");
   if (mode === 4) throw new Error("boom");
+  if (mode === 5) throw new Error(`mode ${quiet(mode)}`);
   return mode * 2;
+}
+
+function quiet(mode: number): number {
+  try {
+    throw new Error("swallowed");
+  } catch {
+    return mode + 2;
+  }
 }
 
 function last(k: number): number {
@@ -936,7 +945,7 @@ pub fn try_paths() {
     let run = "main.ts#load/capability[t.try.run]";
     let mut finals = vec![0.0];
     let mut out = Vec::new();
-    for mode in [0.0, 1.0, 3.0, 2.0, 4.0] {
+    for mode in [0.0, 1.0, 3.0, 2.0, 4.0, 5.0] {
         let ran = both(|form| {
             let mut world = World {
                 cells: finals.clone(),
@@ -966,6 +975,11 @@ pub fn try_paths() {
     let description: serde_json::Value = serde_json::from_str(&forms.typed.description).unwrap();
     let site = out[4].1.as_ref().unwrap().1 as usize;
     assert_eq!(description["sites"][site][0], "main.ts#risky");
+    // A message's values are computed before its text is put together: a throw caught while
+    // computing one leaves the text whole.
+    assert_eq!(out[5].0, Err(panic));
+    assert_eq!(out[5].1.as_ref().map(|f| f.2.as_str()), Some("Error: mode 7"));
+    assert_eq!(out[5].2, 8.0);
 }
 
 /// Callbacks that capture `load`'s locals of every kind, and a helper they call with captures
