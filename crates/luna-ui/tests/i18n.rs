@@ -229,6 +229,38 @@ fn bound_text_follows_tables_that_arrive_or_change_while_the_language_stays() {
 }
 
 #[test]
+fn a_removed_binding_shows_the_element_s_own_text_again() {
+    let mut ui = ui();
+    let root = ui.root;
+    let l = ui.spawn("label", root);
+    text::set_text(ui.registry(), l, "own");
+    ui.step();
+    let own = ui.size(l);
+    text::set_text(ui.registry(), l, msg("demo.start"));
+    ui.step();
+    assert_eq!(text::shown(ui.registry(), l), "Start");
+    ui.registry().remove::<text::UiText>(l);
+    ui.step();
+    assert_eq!(text::shown(ui.registry(), l), "own");
+    assert_eq!(ui.size(l), own, "measured again");
+}
+
+#[test]
+fn a_despawned_bound_entity_leaves_no_text_behind() {
+    let mut ui = ui();
+    let root = ui.root;
+    let gone = ui.spawn("label", root);
+    text::set_text(ui.registry(), gone, msg("demo.start"));
+    ui.step();
+    ui.registry().despawn(gone);
+    let next = ui.spawn("label", root);
+    text::set_text(ui.registry(), next, "fresh");
+    ui.step();
+    assert_eq!(text::shown(ui.registry(), gone), "");
+    assert_eq!(text::shown(ui.registry(), next), "fresh");
+}
+
+#[test]
 fn a_key_english_lacks_shows_the_key() {
     let mut ui = ui();
     let root = ui.root;
