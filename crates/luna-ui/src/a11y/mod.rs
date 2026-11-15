@@ -101,7 +101,9 @@ pub fn announce(registry: &mut Registry, text: &str, assertive: bool) {
 /// Sets node `e`'s name for a reader: plain text into [`A11Y_NAME`], clearing its `UiText`
 /// name, or a message as that name and `text_args`.
 pub fn set_name(registry: &mut Registry, e: Entity, name: impl Into<luna_i18n::Text>) {
-    text::bind(registry, e, name.into(), A11Y_NAME, |t| &mut t.name);
+    text::bind(registry, e, name.into(), A11Y_NAME, "@name", |t| {
+        &mut t.name
+    });
 }
 
 /// Sets node `e`'s relations (`REL_*`, other node).

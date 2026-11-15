@@ -32,8 +32,9 @@ use crate::*;
 
 /// A node's text, UTF-8.
 pub const TEXT_BLOB: &str = "luna-ui::text";
-/// The arguments of a [`UiText`]'s messages and of `text_keys`: a JSON object
-/// (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`).
+/// The arguments of a [`UiText`]'s messages and of `text_keys`, a JSON object: the key's at the
+/// top level (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`), each other binding's
+/// under its slot, `@tooltip`, `@name` or `@<column>` (`{"@tooltip": {"count": 1}}`).
 pub const TEXT_ARGS_BLOB: &str = "luna-ui::text_args";
 /// A tree item's message per column of its cells, or a tree's per column title, separated by
 /// NUL; an empty key leaves that column as written.
@@ -314,7 +315,7 @@ const BLOBS: [&str; 12] = [
 /// Sets what `e` shows: plain text into its `text` blob, clearing its key, or a message as its
 /// [`UiText`] key and `text_args`. False when `e` does not exist.
 pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bool {
-    bind(registry, e, text.into(), TEXT_BLOB, |t| &mut t.key)
+    bind(registry, e, text.into(), TEXT_BLOB, "", |t| &mut t.key)
 }
 
 /// `e`'s text blob, what code wrote; empty when it has none.
@@ -337,12 +338,14 @@ pub(crate) fn blob_string(registry: &Registry, e: Entity, name: &str) -> String 
 }
 
 /// Writes `text` as what `field` of `e`'s [`UiText`] binds: plain text into blob `blob`,
-/// clearing the key, or a message as the key and `text_args`. False when `e` does not exist.
+/// clearing the key, or a message as the key and its arguments in `text_args` at `slot`. False
+/// when `e` does not exist.
 pub(crate) fn bind(
     registry: &mut Registry,
     e: Entity,
     text: Text,
     blob: &str,
+    slot: &str,
     field: fn(&mut UiText) -> &mut u32,
 ) -> bool {
     if !registry.contains(e) {
@@ -360,7 +363,7 @@ pub(crate) fn bind(
             return registry.set_blob(e, id, s.into_bytes());
         }
         Text::Message(m) => {
-            set_args(registry, e, &m.args);
+            set_args(registry, e, slot, &m.args);
             registry.intern(&m.key).0
         }
     };
@@ -370,16 +373,48 @@ pub(crate) fn bind(
     registry.insert(e, (t,))
 }
 
-/// Writes `args` as `e`'s `text_args`; none removes the blob.
-pub(crate) fn set_args(registry: &mut Registry, e: Entity, args: &Args) {
+/// Writes `args` as the arguments of binding `slot` in `e`'s `text_args` ("" for the key's),
+/// keeping the other bindings'; the blob goes when no binding has any.
+pub(crate) fn set_args(registry: &mut Registry, e: Entity, slot: &str, args: &Args) {
     let id = registry.register_blob(TEXT_ARGS_BLOB);
-    match args.is_empty() {
-        true => {
-            registry.remove_blob(e, id);
+    let mut all = args_object(registry.blob(e, id));
+    let serde_json::Value::Object(own) = args.to_json() else {
+        unreachable!("arguments are a JSON object")
+    };
+    match slot {
+        "" => {
+            all.retain(|k, _| k.starts_with('@'));
+            all.extend(own);
         }
-        false => {
-            registry.set_blob(e, id, args.to_json().to_string().into_bytes());
+        _ if own.is_empty() => {
+            all.remove(slot);
         }
+        _ => {
+            all.insert(slot.to_string(), own.into());
+        }
+    }
+    match all.is_empty() {
+        true => registry.remove_blob(e, id),
+        false => registry.set_blob(e, id, serde_json::Value::from(all).to_string().into_bytes()),
+    };
+}
+
+/// The JSON object a `text_args` blob holds; empty when there is none.
+fn args_object(bytes: Option<&[u8]>) -> serde_json::Map<String, serde_json::Value> {
+    match bytes.and_then(|b| serde_json::from_slice(b).ok()) {
+        Some(serde_json::Value::Object(o)) => o,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// The arguments of binding `slot` in `all` ("" for the key's).
+fn slot_args(all: &serde_json::Map<String, serde_json::Value>, slot: &str) -> Args {
+    match slot {
+        "" => {
+            let own = all.iter().filter(|(k, _)| !k.starts_with('@'));
+            Args::from_json(&own.map(|(k, v)| (k.clone(), v.clone())).collect())
+        }
+        _ => all.get(slot).map_or_else(Args::default, Args::from_json),
     }
 }
 
@@ -911,28 +946,26 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
 /// `e`'s bindings resolved in the active language.
 fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
     let ui = registry.get::<UiText>(e).copied().unwrap_or_default();
-    let args = registry
-        .blob(e, b.text_args)
-        .map_or_else(Args::default, |bytes| {
-            Args::from_json(&serde_json::from_slice(bytes).unwrap_or_default())
-        });
-    let text = |key: &str| luna_i18n::text(registry, key, args.clone());
-    let symbol = |s: u32| {
+    let all = args_object(registry.blob(e, b.text_args));
+    let text = |key: &str, slot: &str| luna_i18n::text(registry, key, slot_args(&all, slot));
+    let symbol = |s: u32, slot: &str| {
         let name = registry.symbol_name(Symbol(s)).filter(|k| !k.is_empty());
-        name.filter(|_| s != 0).map(text)
+        name.filter(|_| s != 0).map(|k| text(k, slot))
     };
     let keys = registry.blob(e, b.text_keys).unwrap_or_default();
     let columns = match keys.is_empty() {
         true => vec![],
-        false => keys
-            .split(|&c| c == 0)
-            .map(|k| (!k.is_empty()).then(|| text(&String::from_utf8_lossy(k))))
+        false => (keys.split(|&c| c == 0).enumerate())
+            .map(|(c, k)| {
+                let slot = format!("@{c}");
+                (!k.is_empty()).then(|| text(&String::from_utf8_lossy(k), &slot))
+            })
             .collect(),
     };
     Resolved {
-        key: symbol(ui.key),
-        tooltip: symbol(ui.tooltip),
-        name: symbol(ui.name),
+        key: symbol(ui.key, ""),
+        tooltip: symbol(ui.tooltip, "@tooltip"),
+        name: symbol(ui.name, "@name"),
         columns,
     }
 }

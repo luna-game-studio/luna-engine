@@ -154,6 +154,39 @@ fn text_args_fill_placeholders_and_a_changed_argument_resolves_again() {
 }
 
 #[test]
+fn each_binding_keeps_the_arguments_it_was_bound_with() {
+    let mut ui = ui();
+    let b = placed(&mut ui, "button");
+    let keys = |count: i64| msg("demo.keys").with(args! { count: count });
+    let w = ui.registry();
+    text::set_text(w, b, keys(3));
+    set_tooltip(w, b, msg("demo.tip"));
+    a11y::set_name(w, b, keys(1));
+    ui.step();
+    let n = ui.a11y_tree().node(b).clone();
+    assert_eq!(text::shown(ui.registry(), b), "You found 3 keys.");
+    assert_eq!(n.label(), Some("You found 1 key."));
+    assert_eq!(n.tooltip(), Some("Starts the game"));
+
+    text::set_text(ui.registry(), b, msg("demo.start"));
+    ui.step();
+    assert_eq!(ui.a11y_tree().node(b).label(), Some("You found 1 key."));
+
+    let t = placed(&mut ui, "tree");
+    let w = ui.registry();
+    set_tree_columns(w, t, 2).unwrap();
+    let it = create_tree_item(w, t, None, -1).unwrap();
+    set_item_text(w, it, 0, keys(2)).unwrap();
+    set_item_text(w, it, 1, keys(5)).unwrap();
+    ui.step();
+    let both = ["You found 2 keys.", "You found 5 keys."];
+    assert_eq!(item_texts(ui.registry(), it), both);
+    set_item_text(ui.registry(), it, 1, msg("demo.cube")).unwrap();
+    ui.step();
+    assert_eq!(item_texts(ui.registry(), it), ["You found 2 keys.", "Cube"]);
+}
+
+#[test]
 fn a_key_english_lacks_shows_the_key() {
     let mut ui = ui();
     let root = ui.root;

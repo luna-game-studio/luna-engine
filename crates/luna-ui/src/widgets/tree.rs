@@ -599,7 +599,8 @@ fn shown_strings(registry: &Registry, e: Entity, name: &str, n: usize) -> Vec<St
 }
 
 /// Writes `text` as column `c` of `e`'s blob `name`: plain text there, clearing the column's
-/// key in `text_keys`, or a message as that key and `text_args`. Returns what the column shows.
+/// key in `text_keys`, or a message as that key and its arguments in `text_args`. Returns what
+/// the column shows.
 fn set_column_text(
     registry: &mut Registry,
     e: Entity,
@@ -615,7 +616,7 @@ fn set_column_text(
             (String::new(), s)
         }
         luna_i18n::Text::Message(m) => {
-            text::set_args(registry, e, &m.args);
+            text::set_args(registry, e, &format!("@{c}"), &m.args);
             let shown = luna_i18n::text(registry, &m.key, m.args);
             (m.key, shown)
         }

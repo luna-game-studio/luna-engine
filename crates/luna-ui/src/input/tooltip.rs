@@ -23,7 +23,9 @@ pub const TOOLTIP_BLOB: &str = "luna-ui::tooltip";
 /// Sets node `e`'s tooltip: plain text into its `tooltip` blob, clearing its `UiText` tooltip,
 /// or a message as that tooltip and `text_args`. False when `e` does not exist.
 pub fn set_tooltip(registry: &mut Registry, e: Entity, text: impl Into<luna_i18n::Text>) -> bool {
-    text::bind(registry, e, text.into(), TOOLTIP_BLOB, |t| &mut t.tooltip)
+    text::bind(registry, e, text.into(), TOOLTIP_BLOB, "@tooltip", |t| {
+        &mut t.tooltip
+    })
 }
 
 /// Node `e`'s tooltip: its bound message resolved, else its `tooltip` blob.
