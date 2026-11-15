@@ -21,3 +21,8 @@ oxc_syntax = "0.158"
 luna-js-oracle = { path = "../luna-js-oracle" }
 # The Unicode data the rest of the engine links, which the tables of `unicode` are compared with.
 icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+
+[[example]]
+# The counts of the limits, as a wasm32 module that `tests/cross_target.rs` runs under Node.
+name = "limits_probe"
+crate-type = ["cdylib"]

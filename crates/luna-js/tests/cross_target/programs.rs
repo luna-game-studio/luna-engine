@@ -1,0 +1,120 @@
+//! Fixed programs and what running them counts: the fuel each used, the depth a recursion
+//! reached, the accounted size and the cycle passes, and where memory ran out. Compiled into
+//! the native test and into the wasm32 module, so the two counts can be compared.
+
+use luna_js::Completion;
+use luna_js::heap::Value;
+use luna_js::limits::{Limits, Terminated};
+use luna_js::object::{Call, Descriptor, Flags};
+use luna_js::testing::Host;
+
+/// Programs that loop, call, close over, build strings, objects and lists of keys, throw,
+/// and convert numbers.
+pub const PROGRAMS: [&str; 7] = [
+    "var s = 0; for (var i = 0; i < 10000; i++) { for (var j = 0; j < 10; j++) s += j; }",
+    "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(18);",
+    "var add = function (a) { return function (b) { return a + b; }; };
+     var n = 0; for (var i = 0; i < 5000; i++) n = add(i)(n);",
+    "var s = ''; for (var i = 0; i < 3000; i++) s += i + ','; var t = s + s; t.length;",
+    "var o = {}; for (var i = 0; i < 3000; i++) o['k' + i] = { i: i };
+     var keys = Object.keys(o); var a = []; for (var k in o) a.push(k); a.join();",
+    "var lines = 0; function f(d) { if (d) return f(d - 1); try { null.x; } catch (e) { lines += e.stack.length; } }
+     for (var i = 0; i < 200; i++) f(20);",
+    "var n = 0; for (var i = 0; i < 3000; i++) n += parseFloat('1.5e' + (i % 300)) + +('' + i) + parseInt('ff', 16);",
+];
+
+/// The fuel each of [`PROGRAMS`] used.
+pub fn fuel_used() -> Vec<u64> {
+    let used = |source: &str| {
+        let mut host = Host::new();
+        host.run("program.js", source).unwrap();
+        host.rt.fuel_used()
+    };
+    PROGRAMS.into_iter().map(used).collect()
+}
+
+/// The global `name` as an integer.
+fn global(host: &mut Host, name: &str) -> u64 {
+    let (global, key) = (host.rt.global(), host.rt.name(name));
+    let value = host.rt.get(&global, key.atom(), &global.clone().into());
+    value.unwrap().as_number().unwrap() as u64
+}
+
+/// How deep a recursion went before the stack overflowed: of calls from bytecode with the
+/// default stack and with 10,000 slots, and of re-entries from native code.
+pub fn recursion_depths() -> Vec<u64> {
+    let calls = "var depth = 0; function down(a, b) { depth++; down(a, b); }
+        try { down(); } catch (e) {}";
+    let reentries = "var depth = 0; var o = { get x() { depth++; return this.x; } };
+        try { o.x; } catch (e) {}";
+    let mut depths = Vec::new();
+    for (source, stack_slots) in [
+        (calls, Limits::default().stack_slots),
+        (calls, 10_000),
+        (reentries, Limits::default().stack_slots),
+    ] {
+        let mut host = Host::with_limits(Limits {
+            stack_slots,
+            ..Limits::default()
+        });
+        host.run("program.js", source).unwrap();
+        depths.push(global(&mut host, "depth"));
+    }
+    depths
+}
+
+/// The accounted size after a program that leaves cycles behind, the cycle passes that ran,
+/// and the size once a pass is asked for.
+pub fn accounted_and_passes() -> Vec<u64> {
+    let mut host = Host::new();
+    let source = "var kept = [];
+        for (var i = 0; i < 20000; i++) {
+            var a = { i: i }; var b = { a: a, s: 'x' + i }; a.b = b;
+            if (i % 100 == 0) kept.push(b);
+        }";
+    host.run("program.js", source).unwrap();
+    let (size, passes) = (host.rt.heap.accounted(), host.rt.heap.passes());
+    host.rt.collect();
+    vec![size, passes, host.rt.heap.accounted()]
+}
+
+/// Where a program that keeps what it makes ran out of a 1 MiB cap: the round it was in,
+/// and the accounted size then.
+pub fn out_of_memory() -> Vec<u64> {
+    let mut host = Host::with_limits(Limits {
+        memory: Some(1 << 20),
+        ..Limits::default()
+    });
+    let source = "var kept = []; var i = 0; for (;; i++) kept.push({ i: i, s: 'item ' + i });";
+    let thrown = host.run("program.js", source).unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    vec![global(&mut host, "i"), host.rt.heap.accounted()]
+}
+
+/// The address of a local of this native function: where the Rust stack is.
+fn stack_pointer(_: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
+    let here = 0u8;
+    Ok(Value::number(
+        std::hint::black_box(&here) as *const u8 as usize as f64,
+    ))
+}
+
+/// The bytes of the Rust stack a re-entry takes, over 200 re-entries through a getter.
+pub fn reentry_stack() -> u64 {
+    let mut host = Host::new();
+    let function = host
+        .rt
+        .native_function("sp", 0, stack_pointer, Value::UNDEFINED);
+    let (global, key) = (host.rt.global(), host.rt.name("sp"));
+    let value = Descriptor::data(function.into(), Flags::ALL);
+    host.rt.define_own_property(&global, &key, &value).unwrap();
+    let source = "var at = [];
+        var o = { get x() { at.push(sp()); if (at.length < 201) return this.x; } };
+        o.x; var bytes = at[0] - at[200];";
+    host.run("program.js", source).unwrap();
+    global_of(&mut host, "bytes") / 200
+}
+
+fn global_of(host: &mut Host, name: &str) -> u64 {
+    global(host, name)
+}
