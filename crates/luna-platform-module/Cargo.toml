@@ -18,6 +18,8 @@ luna-ecs = { path = "../luna-ecs" }
 luna-app = { path = "../luna-app" }
 luna-platform = { path = "../luna-platform" }
 luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
+# The window title as a message, resolved in the active language.
+luna-i18n = { path = "../luna-i18n", default-features = false, features = ["contract"] }
 serde = "1"
 serde_json = "1"
 
@@ -25,5 +27,6 @@ serde_json = "1"
 luna-abi = { path = "../luna-abi" }
 
 [dev-dependencies]
+luna-i18n = { path = "../luna-i18n" }
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 luna-example-hot-jump = { path = "../../examples/hot-jump", features = ["linked"] }

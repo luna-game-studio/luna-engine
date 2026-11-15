@@ -42,8 +42,10 @@ pub struct PlatformHost {
     services: Services,
     frame: Mutex<Option<PlatformFrame>>,
     exit: AtomicBool,
-    /// The main window's title as last set, kept while headless too.
+    /// The main window's title as shown, kept while headless too.
     title: Mutex<String>,
+    /// The message the title shows, resolved again when its text in the active language changes.
+    title_message: Mutex<Option<luna_i18n::Message>>,
 }
 
 impl PlatformHost {
@@ -54,6 +56,7 @@ impl PlatformHost {
             frame: Mutex::new(None),
             exit: AtomicBool::new(false),
             title: Mutex::new(luna_platform::DEFAULT_TITLE.into()),
+            title_message: Mutex::new(None),
         })
     }
 }
@@ -216,18 +219,62 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
     }))
 }
 
-fn set_title(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid("`title` must be a string"))?;
-    if let Some(window) = main_window(&app.registry) {
-        luna_platform::set_title(&window, title);
+/// Shows `title` on the main window (and as the page title in the browser): plain text as
+/// written, or a message in the active language, shown again in each language it switches to.
+pub fn set_title(registry: &Registry, title: impl Into<luna_i18n::Text>) {
+    let Some(h) = host(registry) else { return };
+    let title = title.into();
+    *h.title_message.lock().unwrap() = match &title {
+        luna_i18n::Text::Message(m) => Some(m.clone()),
+        luna_i18n::Text::Plain(_) => None,
+    };
+    show_title(&h, &luna_i18n::resolve(registry, &title));
+}
+
+fn show_title(h: &PlatformHost, title: &str) {
+    if let Some(window) = &h.window {
+        luna_platform::set_title(window, title);
     }
-    if let Some(h) = host(&app.registry) {
-        *h.title.lock().unwrap() = title.into();
+    *h.title.lock().unwrap() = title.into();
+}
+
+/// Shows a message title again when its text in the active language changed: a switch, or its
+/// table read again.
+fn retitle(registry: &Registry) {
+    let Some(h) = host(registry) else { return };
+    let Some(m) = h.title_message.lock().unwrap().clone() else {
+        return;
+    };
+    let text = luna_i18n::resolve(registry, &luna_i18n::Text::Message(m));
+    if *h.title.lock().unwrap() != text {
+        show_title(&h, &text);
     }
-    Ok(json!({ "title": title }))
+}
+
+/// The message key the window title binds, for `i18n.check`.
+fn title_key(registry: &mut Registry) -> Vec<(String, String)> {
+    let m = host(registry).and_then(|h| h.title_message.lock().unwrap().clone());
+    m.map(|m| ("window title".to_string(), m.key))
+        .into_iter()
+        .collect()
+}
+
+fn set_title_capability(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let title: luna_i18n::Text = match (args.get("title"), args.get("key")) {
+        (Some(Value::String(t)), None) => t.as_str().into(),
+        (None, Some(Value::String(k))) => {
+            let args = luna_i18n::Args::from_json(args.get("args").unwrap_or(&Value::Null));
+            luna_i18n::msg(k).with(args).into()
+        }
+        _ => {
+            return Err(invalid(
+                "give `title`, a string, or `key`, a message id, with its `args`",
+            ));
+        }
+    };
+    set_title(&app.registry, title);
+    let shown = host(&app.registry).map(|h| h.title.lock().unwrap().clone());
+    Ok(json!({ "title": shown }))
 }
 
 fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
@@ -617,8 +664,10 @@ impl Module for PlatformModule {
             ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
         });
         ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
-            windows::request(w, &mut asked)
+            windows::request(w, &mut asked);
+            retitle(w);
         });
+        luna_i18n::check_bound_keys(PLATFORM, title_key);
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],
             before: vec![FIXED_ANCHOR.into()],
@@ -1000,20 +1049,27 @@ impl Module for PlatformModule {
             CapabilityDesc {
                 title: "Set window title".into(),
                 summary: "Renames the main window (the page title in the browser).".into(),
+                description: "Give `title`, shown as written, or `key`, a message id with its \
+                              `args`, shown in the active language and again after each switch. \
+                              Returns the title shown."
+                    .into(),
                 keywords: vec!["window".into(), "title".into(), "caption".into()],
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "title": { "type": "string" } },
-                    "required": ["title"]
+                    "properties": {
+                        "title": { "type": "string", "description": "The title as written." },
+                        "key": { "type": "string", "description": "A message id: the title in the active language." },
+                        "args": { "type": "object", "description": "The message's arguments: numbers, strings and `{ \"key\": id }`." }
+                    }
                 }),
                 idempotent: true,
-                examples: vec![Example::new(
-                    json!({ "title": "luna demo" }),
-                    "show the scene name in the title bar",
-                )],
+                examples: vec![
+                    Example::new(json!({ "title": "luna demo" }), "show the scene name in the title bar"),
+                    Example::new(json!({ "key": "ui.dialog.ok" }), "title the window with a message"),
+                ],
                 ..CapabilityDesc::new("platform.title.set", Effects::Mutating)
             },
-            set_title,
+            set_title_capability,
         )?;
         ctx.capability(
             CapabilityDesc {
