@@ -120,3 +120,35 @@ fn a_promise_cycle_with_its_reactions_is_freed_by_the_cycle_pass() {
     let after = host.rt.heap.accounted();
     assert!(after <= before + 1024, "{before} then {after}");
 }
+
+#[test]
+fn an_async_generator_that_cannot_be_resumed_at_the_re_entry_limit_rejects_and_keeps_its_queue_in_step()
+ {
+    // The getter re-enters until `next` is called at the limit: then the generator cannot
+    // be resumed, and `next` returns a rejected promise instead of throwing.
+    let source = "
+        async function* inner() { print('body start'); yield 'a'; yield 'b'; }
+        var g, depth, p1, threw, last;
+        var o = { get x() {
+            if (depth-- > 0) return o.x;
+            try { p1 = g.next('first'); } catch (e) { threw = e; }
+            return 'reached';
+        } };
+        for (var d = 200; d < 300; d++) {
+            depth = d; g = inner(); p1 = undefined; threw = undefined;
+            try { o.x; } catch (e) { break; }
+            if (threw) { print('next threw', threw.constructor.name); break; }
+            last = { g: g, p1: p1 };
+        }
+        last.p1.then(function (r) { print('p1', r.value); },
+                     function (e) { print('p1 rejected', e.constructor.name); });
+        last.g.next('second').then(function (r) { print('p2', r.value); });
+        last.g.next('third').then(function (r) { print('p3', r.value); });";
+    let mut host = Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    let printed = host.take_output();
+    assert!(printed.contains("p1 rejected RangeError"), "{printed}");
+    assert!(printed.ends_with("p2 a\np3 b\n"), "{printed}");
+}

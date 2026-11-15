@@ -131,7 +131,14 @@ fn request(rt: &mut Runtime, generator: Value, how: Resume, value: Value) -> Com
             rt.await_return(&generator)?;
         }
         (Resume::Next, GeneratorState::SuspendedStart) | (_, GeneratorState::SuspendedYield) => {
-            rt.resume(&generator, how, value)?;
+            match rt.resume(&generator, how, value) {
+                Err(exception) if exception.terminated.is_none() => {
+                    // Not resumed (the stack or the re-entries are at their limit): the
+                    // request, the only one, leaves the queue rejected.
+                    rt.complete_step(&generator, Err(exception.value), false)?;
+                }
+                resumed => drop(resumed?),
+            }
         }
         _ => {}
     }
