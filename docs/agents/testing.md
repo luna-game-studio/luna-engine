@@ -1,28 +1,29 @@
 # Testing and merging
 
-How much is tested at each stage of a change, how slices reach `main`, and what has gone wrong before. `AGENTS.md` states the three stages; this file is for whoever merges.
+How much is tested at each stage of a change, how slices reach `main`, and what has gone wrong before. `AGENTS.md` states the stages; this file is for whoever merges.
 
 ## The stages
 
-A change pays only for the tests it can break, so testing widens in three stages.
+Work moves slice → integration branch → `dev` → `main`. A change pays only for the tests it can break, so testing widens on the way.
 
 | Stage | What runs | When |
 |---|---|---|
 | **Slice**: one ticket's branch in its worktree | the tests of the crates it touches and of the crates that use them; `cargo clippy-all -- -D warnings`; `cargo fmt --all --check`; the wasm32 build when the change reaches the web; the timing gates it owns, in release | while the slice is built, by whoever builds it |
 | **Integration branch**: `map-<issue>`, one per map | the tests of everything its slices touched, together | once the work that belongs together is all merged in: a phase, or a group of slices that only make sense together |
-| **Merge to `main`** | everything: `cargo test-all` (the renderer's GPU tests included), `cargo clippy-all -- -D warnings`, `cargo fmt --all --check`, the release wasm32 build of the demo | at each merge of an integration branch into `main` |
+| **`dev`** | nothing more | an integration branch merges into `dev` after its test above |
+| **`main`** | everything: `cargo test-all` (the renderer's GPU tests included), `cargo clippy-all -- -D warnings`, `cargo fmt --all --check`, the release wasm32 build of the demo | only when `main` itself is needed: `dev` merges into it after this run passes on `dev` |
 
 A slice merges into its integration branch on its own tests and its review. Nothing is run on the integration branch at that moment.
 
-**Occasional checks** are outside all three: software rendering, and race or memory detection (Miri, sanitizers). They run when a change touches what they check, such as rendering code, `unsafe` code or threading, and then at the stage where that change is: a slice that adds `unsafe` runs Miri on it itself.
+**Occasional checks** are outside these stages: software rendering, and race or memory detection (Miri, sanitizers). They run when a change touches what they check, such as rendering code, `unsafe` code or threading, and then at the stage where that change is: a slice that adds `unsafe` runs Miri on it itself.
 
-## Integration branches
+## Branches
 
-- One per map, named `map-<map's issue number>`, started from `main`.
-- A slice's branch starts from its map's integration branch and merges back into it with `--no-ff`. Check the integration branch out only for the merge, then start the next slice's branch, so another worktree of the same map can merge too.
-- A slice's issue is closed when the slice is merged into the integration branch, and its closing comment names that branch. The map's issue records each time the integration branch lands on `main`.
-- An integration branch merges to `main` at a milestone: a phase is done, another map needs what it holds, or a batch of slices is ready. When another map lands on `main`, merge `main` into the integration branches so they stay close.
-- Integration branches stay local. Only `main` is pushed, after its run passes.
+- **`dev`** is the trunk work is built on. Integration branches start from it and merge back into it; `main` moves only by a merge of `dev`.
+- **Integration branches**: one per map, named `map-<map's issue number>`. A slice's branch starts from its map's integration branch and merges back into it with `--no-ff`. Check the integration branch out only for the merge, then start the next slice's branch, so another worktree of the same map can merge too.
+- When an integration branch lands on `dev`, merge `dev` into the other integration branches so they stay close.
+- A slice's issue is closed when the slice is merged into its integration branch, and its closing comment names that branch. The map's issue records each time the integration branch lands on `dev`, and when `dev` lands on `main`.
+- Integration branches stay local. `main` is pushed after its run passes.
 
 ## Before a slice merges
 
