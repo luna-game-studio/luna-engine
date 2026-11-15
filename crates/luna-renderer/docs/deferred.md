@@ -34,7 +34,7 @@ Know what the renderer draws each frame and which switches change it.
    `luna-renderer::PostFxVolume` boxes holding the groups they change, which blend in where the
    camera stands.
 4. Switch what the output shows (`debug_view`: 0 lit, 1 albedo, 2 normal, 3 clusters, 4 lod, 5
-   motion, where grey is still, 6 reflections, what each surface reflects on its own: the
+   velocity, where grey is still, 6 reflections, what each surface reflects on its own: the
    environment, with what screen-space reflections put in its place, and black on the sky, 7
    cascades, where red rises with the directional-shadow cascade a pixel falls in, 8 depth,
    brightest nearest the eye and black where nothing was drawn, 9 sky, where the left half is its

@@ -277,12 +277,7 @@ impl Module for SceneModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-scene/docs");
-        files.push((
-            "crates/luna-scene/docs/scene.luna",
-            include_str!("../docs/scene.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-scene/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

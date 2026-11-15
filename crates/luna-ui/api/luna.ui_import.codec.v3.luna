@@ -1,7 +1,6 @@
 [api luna.ui_import.codec.v3 minor=0]
 
 [function decode since=0 thread=exclusive]
-doc = "Reads the JSON in blob `luna-scene::value` of `entity` into blob `blob` there. `luna-ui::text_args` takes a message's arguments as an object (`{\"count\": 3, \"title\": {\"key\": \"demo.layout.physics\"}}`) and holds it as that JSON. `INVALID` for JSON that is no object, `NOT_FOUND` for another blob."
 status = [OK, INVALID, NOT_FOUND]
 input.name = luna-scene::BlobRef
 input.size = 16
@@ -16,7 +15,6 @@ output.align = 1
 output.fields = []
 
 [function encode since=0 thread=exclusive]
-doc = "Writes blob `blob` of `entity` as JSON into its blob `luna-scene::value`, in the form `decode` reads; for bytes that are no JSON object it writes nothing, and files hold them as they are (a string, or `{\"base64\": \"…\"}`, read without the codec). `NOT_FOUND` for another blob."
 status = [OK, NOT_FOUND]
 input.name = luna-scene::BlobRef
 input.size = 16

@@ -1,6 +1,0 @@
-// luna.docs_http: the engine's own HTTP server for browsing the docs.
-[docs]
-
-[entry docs_http.get kind=capability]
-summary = "Returns the URL where people browse the loaded modules' docs."
-details = "The server listens on 127.0.0.1 only and serves GET requests; a request whose `Host` or `Origin` is not a loopback name is refused with 403."

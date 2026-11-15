@@ -1,6 +1,0 @@
-// luna.logic: timers, state machines, app states, tags and randomness as POD data.
-[docs]
-
-[entry luna.logic kind=singleton]
-summary = "The `luna.logic` singleton: holds `luna-logic::StateMachine`, `luna-logic::Rng` and the state machines' channel positions."
-details = "The `luna.logic` singleton: holds the app state's `luna-logic::StateMachine`, the shared `luna-logic::Rng`, and the blobs `luna-logic::state_cursors` and `luna-logic::app_state_cursors`: where `luna.logic.states` and `luna.logic.app_state` read each channel, as pairs of little-endian u64s (the symbol of the channel's record name, the sequence number of the next event to read). Being Registry data, a restored snapshot rewinds them with the machines, so a rolled-back step sees its events again."

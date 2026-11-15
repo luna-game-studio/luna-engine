@@ -679,7 +679,8 @@ fn entry_page(at: &At, v: &Value) -> String {
         }
         b.push_str("</table>");
     }
-    // A capability's descriptor is code-facing, in English.
+    // A capability's descriptor is code-facing, in English; its description and examples are
+    // the entry's details and examples above and below.
     if let Some(cap) = v.get("capability") {
         let title = cap["title"].as_str().unwrap_or("");
         let _ = write!(
@@ -688,8 +689,6 @@ fn entry_page(at: &At, v: &Value) -> String {
             tr(lang, "Capability: "),
             esc(title)
         );
-        let description = markdown(cap["description"].as_str().unwrap_or(""));
-        let _ = write!(b, "<div{en}>{description}</div>");
         let schema = serde_json::to_string_pretty(&cap["input_schema"]).unwrap_or_default();
         let _ = write!(
             b,
@@ -697,12 +696,6 @@ fn entry_page(at: &At, v: &Value) -> String {
             tr(lang, "Input"),
             esc(&schema)
         );
-        if let Some(examples) = cap["examples"].as_array().filter(|x| !x.is_empty()) {
-            let _ = write!(b, "<h3>{}</h3>", tr(lang, "Examples"));
-            for x in examples {
-                let _ = write!(b, "<pre>{}</pre>", esc(&x.to_string()));
-            }
-        }
     }
     if let Some(examples) = e["examples"].as_array() {
         let _ = write!(b, "<h2>{}</h2>", tr(lang, "Examples"));

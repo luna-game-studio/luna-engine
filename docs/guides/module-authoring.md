@@ -212,7 +212,6 @@ impl HotModule for Spin {
 luna_abi::luna_module!(
     Spin,
     manifest = "spin.luna",
-    docs = [],
     doc_files = luna_abi::embedded_docs!()
 );
 ```
@@ -288,7 +287,7 @@ pub fn mitigate(armor: Armor, amount: f32) -> f32 {
 
 Use capabilities for agents and tools (JSON, between frames). Use API tables for per-frame calls.
 
-- **Provide**: describe the table in `api/<name>.luna` (`[api <name> minor=<n>]`, then a `[function <name> since=<n> thread=<class>]` section per entry with `doc`, `status` and the `input` and `output` component layouts as `input.name`, `input.size`, `input.align` and `input.fields` lines; thread class `chunk`, `exclusive` or `any`; an entry's index is its id, so sections are in id order) with a copy as `api/<name>.lock.luna`, add it to `provides.apis`, and implement the entries against your cache. Entries are append-only: `crates/luna-abi/tests/abi_append_only.rs` checks the description against its lock.
+- **Provide**: describe the table in `api/<name>.luna` (`[api <name> minor=<n>]`, then a `[function <name> since=<n> thread=<class>]` section per entry with `status` and the `input` and `output` component layouts as `input.name`, `input.size`, `input.align` and `input.fields` lines; thread class `chunk`, `exclusive` or `any`; an entry's index is its id, so sections are in id order) with a copy as `api/<name>.lock.luna`, add it to `provides.apis`, and implement the entries against your cache. Entries are append-only: `crates/luna-abi/tests/abi_append_only.rs` checks the description against its lock. Each entry's docs are `docs/api/<name>/<entry>.md` in your docs directory: front matter (`id = "<name>.<entry>"`, `summary`), its details and examples, and, where they help, `## Params` and `## Returns` items for the input and output records' fields and `## Errors` items for its statuses. The fields, their types, the statuses, `since` and the deprecation come from the description; `check_docs` names the file a missing entry needs.
 
 ```rust
 ctx.provide_api(include_str!("../api/game.nav.v1.luna"), |call: &mut ApiCall| match call.entry {
@@ -320,8 +319,8 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 ## 7. Capabilities
 
 - Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
-- Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
-- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Give your components and channels doc files, and your API entries doc entries, with `eval` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
+- Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. The descriptor is the capability's doc entry: its `title`, `summary`, `description`, English `keywords`, input schema, examples (their notes as titles) and `docs` are what `docs.get` serves, and its translation goes in the table of the docs directory your manifest names. Read-only capabilities must not block on the GPU.
+- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Give your components, channels and API entries doc files, with `eval` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
 - Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
 
 ## 8. Extension points

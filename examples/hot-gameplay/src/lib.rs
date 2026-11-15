@@ -331,6 +331,5 @@ impl HotModule for CombatModule {
 luna_abi::luna_module!(
     CombatModule,
     manifest = "combat.luna",
-    docs = [],
     doc_files = luna_abi::embedded_docs!()
 );

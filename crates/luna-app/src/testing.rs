@@ -3,6 +3,8 @@
 use serde_json::Value;
 
 mod docs;
+#[cfg(not(target_arch = "wasm32"))]
+pub use docs::translatable;
 pub use docs::{DocsReport, TranslationState, check_docs};
 
 use crate::{App, CapabilityDesc};
