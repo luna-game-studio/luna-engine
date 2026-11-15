@@ -1,6 +1,6 @@
 +++
 id = "luna-ui::UiNode"
-summary = "Marks a UI node and holds its `NODE_*` flags; its links are the Registry's `Hierarchy`."
+summary = "Marks a UI node and holds its `flags` (1 top level, 2 part); its links are the Registry's `Hierarchy`."
 +++
 
 ## Example: Move a node under another one, in front of its first child; detach takes it out

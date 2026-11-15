@@ -1,0 +1,26 @@
+# game.turret 文档的简体中文译文。
+["game.turret.v1.reload"]
+summary = "设置炮塔再次开火前的秒数（在调用返回时生效），并返回它已开火的次数；实体不是炮塔时返回 `NOT_FOUND`。"
+keywords = ["炮塔装填", "冷却时间"]
+source = "9d4d6b3633135a5b"
+
+["game.turret.v1.state"]
+summary = "炮塔最近的目标（0 表示没有）、已开火的次数和再次开火前的秒数；实体不是炮塔时返回 `NOT_FOUND`。"
+keywords = ["炮塔状态", "炮塔目标"]
+details = '''
+一个 `chunk` 条目：它读取 `game.turret::Turret`，调用它的系统要在读取项中列出这个组件。
+'''
+source = "68828c46025e745f"
+
+["game.turret::Fired"]
+summary = "炮塔开火时发送，带有它的射线击中的刚体。"
+keywords = ["开火事件", "炮塔开火"]
+source = "331bdb17821af34f"
+
+["game.turret::Turret"]
+summary = "每个固定步沿 +Z 投射一条最长 `range` 的射线、向第一个击中的刚体开火然后冷却的炮塔。"
+keywords = ["炮塔", "自动射击"]
+details = '''
+`game.turret.aim` 系统从炮塔的 `Transform` 经 `luna.physics.query.v1` 投射射线，发送 `game.turret::Fired`，把刚体记为 `target`，累计 `shots`，并等待 `cooldown` 秒（开火后为 1）再次投射。
+'''
+source = "92391cbf995e5be1"
