@@ -23,8 +23,8 @@ use std::ptr::{self, NonNull};
 
 pub use value::{Value, layout};
 
-/// The accounted size a heap may reach before its first cycle pass, and the least it may
-/// reach between two: QuickJS's first threshold.
+/// The accounted size past which the first cycle pass runs, and the least the threshold is
+/// set to after one: QuickJS's first threshold.
 const FIRST_THRESHOLD: u64 = 256 * 1024;
 
 /// What a cell is, for code that does not know the type of its payload.
