@@ -1,9 +1,96 @@
+["luna-logic::Rng"]
+summary = "一个 xoshiro128** 生成器。"
+keywords = ["随机数", "随机数生成器", "种子"]
+details = '''
+一个 xoshiro128** 生成器。`luna.logic` 单例持有一个（种子为 0，除非游戏写入别的种子）；实体可以持有自己的生成器，由 `Rng::for_entity` 得到。
+'''
+source = "7e24143e5c8fa597"
+
+["luna-logic::StateChanged"]
+summary = "当 `entity` 的状态机离开 `from`（没有状态时为 `NONE`）进入 `to` 时，发送到 `luna-logic::StateChanged` 通道。"
+keywords = ["状态变化", "状态切换", "状态机事件"]
+source = "6b12c78b12a956c7"
+
+["luna-logic::StateMachine"]
+summary = "一个状态机实例。"
+keywords = ["状态机", "当前状态", "应用状态"]
+details = '''
+一个状态机实例。`def` 指向持有其 `StateMachineDef` 的实体；`state` 和 `previous` 是状态符号，`entered_step` 是它进入 `state` 时的固定步。向 `next` 写入一个状态符号即请求该状态：它在下一次求值时进入，先于任何转换。没有状态的状态机进入其定义的初始状态。
+
+`luna.logic` 单例：持有应用状态的 `luna-logic::StateMachine`、共享的 `luna-logic::Rng`，以及 blob `luna-logic::state_cursors` 和 `luna-logic::app_state_cursors`，即 `luna.logic.states` 和 `luna.logic.app_state` 读取各通道读到的位置，存为成对的小端 u64（通道记录名的符号、下一个要读取的事件的序号）。它们是 Registry 数据，所以恢复快照时会随状态机一起倒回，回滚的步会再次看到它的事件。
+'''
+source = "3bb23e9be1466e41"
+
+["luna-logic::StateMachineDef"]
+summary = "状态机定义：初始状态的符号。"
+keywords = ["状态机定义", "初始状态", "状态转换"]
+details = '''
+状态机定义：初始状态的符号。它的转换是它的子实体上的 `Transition` 组件，按兄弟顺序排列。
+'''
+source = "bf39549c5a15bd5e"
+
+["luna-logic::StateScoped"]
+summary = "离开应用状态 `state` 时被销毁（连同其子树）。"
+keywords = ["状态作用域", "自动销毁", "应用状态"]
+source = "b550b28af3825c0e"
+
+["luna-logic::Tags"]
+summary = "实体的标签：带点名称的符号（`status.burning`），即 `ids` 的前 `count` 个，已排序。"
+keywords = ["标签", "游戏标签", "标签集"]
+details = '''
+实体的标签：带点名称的符号（`status.burning`），即 `ids` 的前 `count` 个，已排序。添加或移除标签会写入这个组件，从不让实体在表之间移动。15 个位置都占满时，更多的标签溢出到实体上的 blob `luna-logic::tags` 中（它们的符号，存为排好序的小端 u32）；移除一个内联标签时，会把一个溢出的标签移到它的位置上。在 Rust 中，`add_tag`、`remove_tag`、`has_tag`、`tags_of` 和 `TagQuery::matches_entity` 能看到两者；`Tags::insert`、`remove`、`has` 和 `TagQuery::matches` 只看到内联的标签。
+'''
+source = "8219211ecbd8d48b"
+
+["luna-logic::Timer"]
+summary = "倒计时器，由 `luna.logic.timers` 每个固定步用 `FixedTime.dt` 推进一次（设置了 `TIMER_STEPS` 时每步减一）。"
+keywords = ["计时器", "倒计时", "定时", "冷却"]
+details = '''
+倒计时器，由 `luna.logic.timers` 每个固定步用 `FixedTime.dt` 推进一次（设置了 `TIMER_STEPS` 时每步减一）。`remaining` 耗尽时计时器触发：`fired` 增加，并发送一条 `TimerFired` 记录。重复计时器把 `period` 加回 `remaining`（本步中每结束一个周期触发一次；`period` 为 0 或更小时每步触发一次）；一次性计时器设置 `TIMER_DONE`。
+'''
+source = "4eaedd6e0cd8d849"
+
+["luna-logic::TimerFired"]
+summary = "`entity` 的计时器触发时，发送到 `luna-logic::TimerFired` 通道：`count` 是本步中结束的周期数，`fired` 是此后计时器的触发总数。"
+keywords = ["计时器触发", "定时事件"]
+source = "875482c6a433a192"
+
+["luna-logic::Transition"]
+summary = "定义的一条转换，位于定义实体的子实体上。"
+keywords = ["状态转换", "转换条件", "状态机"]
+details = '''
+定义的一条转换，位于定义实体的子实体上：当条件 `on` 成立时，从 `from`（为 `NONE`，即 4294967295 时表示任何状态）转到 `to`。条件为：0 `ON_TIMER`（自上次求值以来，有一条针对状态机所在实体的 `TimerFired`），1 `ON_EVENT`（在记录名为符号 `channel` 的通道上，有一个以该状态机为目标的事件），2 `ON_TAG` 和 3 `ON_NO_TAG`（状态机所在实体持有或不持有符号 `tag` 子树中的标签，包括溢出的标签），4 `ON_FIELD`（状态机所在实体上，由符号 `component` 命名的组件中由符号 `field` 命名的字段，按 `op` 与 `value` 比较：0 ==，1 !=，2 <，3 <=，4 >，5 >=；没有该组件，或没有该名称的数值标量字段时为假）。在成立的转换中，`priority` 最高的胜出，其次是兄弟顺序中的第一个。修改从下一次求值起生效。
+'''
+source = "6ac0e45dcf555e1e"
+
+["luna.logic"]
+summary = "`luna.logic` 的单例，持有 `StateMachine`、`Rng`。"
+keywords = ["逻辑单例", "应用状态"]
+source = "c5f9325d8027624f"
+
 ["op.logic.state_machine"]
 summary = "用数据定义的状态机驱动实体在各个状态间切换，并读取它的变化。"
-keywords = ["状态机"]
+keywords = ["状态机", "状态切换", "有限状态机", "状态转换"]
+goal = '''
+实体的状态按组件中保存的规则变化，每次变化都是一个事件。
+'''
+steps = [
+    "生成一个 `luna-logic::StateMachineDef` 实体及其 `luna-logic::Transition` 子实体（起点、终点、条件：计时器触发、事件、存在或不存在某个标签、字段比较）。",
+    "给实体一个 `luna-logic::StateMachine`，指明定义和它的起始状态。",
+    "读取 `luna-logic::StateChanged` 通道（在 `script.eval` 中用 `luna.registry.events(StateChanged, since)`）；带有 `luna-logic::StateScoped` 的实体在应用离开它们的状态时被销毁。",
+]
 source = "5045c1c7d2dc19a4"
 
 ["op.logic.timer"]
 summary = "按计时器执行某件事：生成一个 `Timer`，再读取它的 `TimerFired` 事件。"
-keywords = ["计时器"]
+keywords = ["计时器", "定时", "延迟", "冷却", "每隔几秒"]
+goal = '''
+游戏玩法系统每个周期作出反应，每次运行都落在相同的固定步上。
+'''
+steps = [
+    "生成一个带 `luna-logic::Timer` 的实体（在 `script.eval` 中用 `luna.registry.spawn`）：`remaining`、`period` 和 `flags`（1 重复，2 暂停，4 按步而不是按秒计数）。",
+    "让固定步运行；`luna.logic.timers` 在 `fixed.gameplay` 之前推进每个计时器。",
+    "读取 `luna-logic::TimerFired` 通道（`luna.registry.events(TimerFired, since)`）：每次触发一条记录，带有实体和它触发的次数。",
+]
+examples.1.title = "每两个固定步触发一次的计时器；在之后的 eval 中读取它的触发"
 source = "b14c107e95f2010f"
