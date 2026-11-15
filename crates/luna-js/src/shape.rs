@@ -237,6 +237,15 @@ impl Shape {
         self.reindex();
     }
 
+    /// Takes out the properties whose slots `gone` marks, in one pass.
+    pub(crate) fn remove_all(&mut self, gone: &[bool]) {
+        self.own();
+        let mut slots = gone.iter();
+        self.props
+            .retain(|_| !slots.next().expect("a mark for each property"));
+        self.reindex();
+    }
+
     pub(crate) fn reflag(&mut self, slot: u32, flags: Flags) {
         self.own();
         self.props[slot as usize].flags = flags;

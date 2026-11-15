@@ -436,6 +436,36 @@ impl Runtime {
         self.heap.reaccount(object);
     }
 
+    /// Deletes the properties `keys` of `object`, in their order, up to the first that is
+    /// not configurable, and returns how many went. The object's properties are moved
+    /// once, however many go.
+    pub(crate) fn delete_while_configurable(&mut self, object: &Object, keys: &[Name]) -> usize {
+        let mut gone = vec![false; self.heap.get(object).slots.len()];
+        let mut count = 0;
+        for key in keys {
+            match self.own(object, key.atom()) {
+                Some(Own::Slot(slot, flags)) if flags.has(Flags::CONFIGURABLE) => {
+                    gone[slot as usize] = true;
+                }
+                Some(_) => break,
+                None => {}
+            }
+            count += 1;
+        }
+        if gone.contains(&true) {
+            let shape = self.own_shape(object);
+            self.heap.get_mut(&shape).remove_all(&gone);
+            self.heap.reaccount(&shape);
+            let mut slots = gone.iter();
+            let payload = self.heap.get_mut(object);
+            payload
+                .slots
+                .retain(|_| !slots.next().expect("a mark for each slot"));
+            self.heap.reaccount(object);
+        }
+        count
+    }
+
     fn reflag_property(&mut self, object: &Object, slot: u32, flags: Flags) {
         match self.shape_to_change(object) {
             Some(own) => self.heap.get_mut(&own).reflag(slot, flags),

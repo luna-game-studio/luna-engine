@@ -178,11 +178,11 @@ impl Runtime {
                     _ => {}
                 }
             }
-            for (index, key) in above.into_iter().rev() {
-                if !self.delete(array, key.atom())? {
-                    reached = index + 1;
-                    break;
-                }
+            above.reverse();
+            let keys: Vec<Name> = above.iter().map(|(_, key)| key.clone()).collect();
+            let deleted = self.delete_while_configurable(array, &keys);
+            if let Some((index, _)) = above.get(deleted) {
+                reached = index + 1;
             }
             self.set_array_length(array, reached);
         }
