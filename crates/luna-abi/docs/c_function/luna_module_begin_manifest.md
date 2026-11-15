@@ -8,5 +8,5 @@ Opens the C module the manifest JSON describes, creating and enabling it if it d
 ## Params
 
 - `app`: The App.
-- `manifest`: The `manifest` argument.
-- `manifest_len`: The `manifest_len` argument.
+- `manifest`: The manifest as JSON.
+- `manifest_len`: Length of `manifest` in bytes.

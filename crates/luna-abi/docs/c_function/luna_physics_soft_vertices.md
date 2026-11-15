@@ -10,5 +10,5 @@ Copies up to `capacity` world space vertex positions (3 floats each) of a soft b
 - `app`: The App.
 - `entity`: The entity id.
 - `out_xyz`: Receives x, y, z per vertex.
-- `capacity`: Events the channel keeps.
+- `capacity`: How many vertices `out_xyz` has room for (3 floats each); 0 to get only the count.
 - `out_count`: Receives the count.

@@ -10,4 +10,4 @@ Provides the API table described by `json` (`{api: {name, minor}, functions: [{n
 - `ctx`: The load context handle passed to `luna_module_load`.
 - `json`: JSON text.
 - `len`: Length in bytes of the preceding pointer's data.
-- `api`: The API table (name or handle).
+- `api`: A number of the module's choosing, passed back as `api` to `luna_module_api_call` for this table's entries.

@@ -7,7 +7,7 @@ summary = "Sets the driver input: `forward` -1..1 (throttle, negative reverses),
 
 - `app`: The App.
 - `entity`: The entity id.
-- `forward`: The `forward` argument.
-- `right`: The `right` argument.
-- `brake`: The `brake` argument.
-- `hand_brake`: The `hand_brake` argument.
+- `forward`: Throttle, -1 to 1; negative reverses.
+- `right`: Steering, -1 to 1; a tank turns its tracks.
+- `brake`: Brake, 0 to 1.
+- `hand_brake`: Hand brake, 0 to 1.

@@ -9,5 +9,5 @@ Sets the character's desired horizontal `velocity` (3 floats, m/s) and a `jump` 
 
 - `app`: The App.
 - `entity`: The entity id.
-- `velocity`: The `velocity` argument.
-- `jump`: The `jump` argument.
+- `velocity`: The desired horizontal velocity: 3 floats (m/s).
+- `jump`: The jump speed (m/s); 0 for none.

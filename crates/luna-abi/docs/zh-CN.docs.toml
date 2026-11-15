@@ -7,13 +7,13 @@ details = '''
 调用句柄 `api` 背后的 API 表中的条目 `entry`：`input_len` 必须等于条目的输入大小，`output_cap` 至少等于它的输出大小，否则返回 `INVALID`；输出写入 `output` 的开头几个字节。在 `run_chunk` 中只能调用 `chunk` 和 `any` 条目（`exclusive` 条目返回 `WRONG_PHASE`）；在 `invoke` 中可以调用任何条目。返回提供方的状态码；句柄或条目未知时返回 `NOT_FOUND`。
 '''
 params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
-params.api = "API 表（名称或句柄）。"
+params.api = "`use_api` 返回的 API 句柄。"
 params.entry = "条目在表中的下标。"
 params.input = "条目的输入字节。"
 params.input_len = "`input` 的长度：恰好等于条目的输入大小。"
 params.output = "条目输出写入的位置。"
 params.output_cap = "`output` 的容量：至少等于条目的输出大小。"
-source = "4acfb30293b7bac7"
+source = "89cf589846f80ef0"
 
 [attach]
 summary = "与 `insert` 一样延迟执行：把 `child`（连同它的子树）设为 `parent` 的子实体，放在 `before`（`parent` 的另一个子实体）前面；`before` 为 0 时放在最后。"
@@ -48,14 +48,14 @@ params.out_id = "接收 id。"
 source = "400c082a81ffcbd8"
 
 [blob_set]
-summary = "与 `insert` 一样延迟执行。"
+summary = "把 `entity` 的 blob `blob` 设为 `ptr` 处的 `len` 个字节，替换它原有的内容；与 `insert` 一样延迟执行。"
 keywords = ["写入 blob", "设置 blob", "二进制数据"]
 params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
 params.entity = "实体 id。"
 params.blob = "blob id。"
 params.ptr = "字节数据。"
 params.len = "前一个指针所指数据的字节长度。"
-source = "084eae164fc19c4b"
+source = "cc51dbde964839f5"
 
 [call_script]
 summary = "从脚本模块的编译代码中调用它的一个解释执行的函数，嵌套在这次调用中。"
@@ -223,13 +223,16 @@ params.out = "接收结果。"
 source = "08d7ce4ea01435fe"
 
 [luna_actions_set]
-summary = "添加、替换或移除输入动作：`json` 把名称映射到 `{bindings, deadzone}` 或 null，还可带可选的动作集 `set` 和 `reset`。"
+summary = "从 `json`（`{actions, set, reset}`）添加、替换或移除输入动作：`actions` 把名称映射到 `{bindings, deadzone}` 或 null。"
 keywords = ["设置动作", "按键绑定", "输入动作"]
 deprecated = "改用 luna_platform_actions_set"
+details = '''
+添加、替换或移除输入动作。`json` 是 `{actions, set, reset}`：`actions` 把名称映射到 `{bindings, deadzone}`（`deadzone` 默认为 0.2），映射到 null 则移除该动作；新动作加入动作集 `set`（默认为 `gameplay`）；`reset: true` 先恢复内置的 `ui` 和 `gameplay` 动作集。
+'''
 params.app = "目标 App。"
 params.json = "JSON 文本。"
 params.len = "前一个指针所指数据的字节长度。"
-source = "130ec87e65e5380d"
+source = "30c4745375553127"
 
 [luna_agent_link_add_module]
 summary = "添加并启用 `luna.agent_link` 模块，它连接到位于 `ws://127.0.0.1:<port>` 的 MCP 桥接器。"
@@ -248,14 +251,14 @@ details = '''
 调用名为 `api`（`api_len` 字节的 UTF-8）的 API 表中的条目 `entry`，由它的已启用提供方以整个 Registry 提供服务。`input_len` 必须等于条目的输入大小，`output_cap` 至少等于它的输出大小（否则返回 `LUNA_ERR_INVALID`）；输出写入 `output` 的开头几个字节。没有模块提供该表或表中没有该条目时返回 `LUNA_ERR_NOT_FOUND`；否则返回提供方的状态码。
 '''
 params.app = "目标 App。"
-params.api = "API 表（名称或句柄）。"
+params.api = "API 表的名称，UTF-8（`luna.physics.query.v1`）。"
 params.api_len = "`api` 的字节长度。"
 params.entry = "条目在表中的下标。"
 params.input = "条目的输入字节。"
 params.input_len = "`input` 的长度：恰好等于条目的输入大小。"
 params.output = "条目输出写入的位置。"
 params.output_cap = "`output` 的容量：至少等于条目的输出大小。"
-source = "4dec7919af145494"
+source = "80e79c00f11132b0"
 
 [luna_app_add_module]
 summary = "按名称添加并启用一个链接进库的模块，或在它被禁用时重新启用它：`luna.scene`、`luna.logic`、`luna.platform`。"
@@ -376,9 +379,9 @@ keywords = ["剪贴板图片", "粘贴图片"]
 deprecated = "改用 luna_platform_clipboard_get_image"
 params.app = "目标 App。"
 params.out = "接收结果。"
-params.width = "宽度，以像素计。"
-params.height = "高度，以像素计。"
-source = "e301bdaad968858a"
+params.width = "接收宽度，以像素计。"
+params.height = "接收高度，以像素计。"
+source = "96c0eb57a782f6b6"
 
 [luna_clipboard_set]
 summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
@@ -528,8 +531,8 @@ summary = "在窗口上方显示一种 `LUNA_CURSOR_*` 光标形状。"
 keywords = ["光标形状", "鼠标光标", "指针样式"]
 deprecated = "改用 luna_platform_cursor_set_shape"
 params.app = "目标 App。"
-params.shape = "`shape` 参数。"
-source = "c61fb068b7abacd2"
+params.shape = "一个 `LUNA_CURSOR_*` 形状。"
+source = "50f55c97d37eb29c"
 
 [luna_cursor_set_shape_image]
 summary = "在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
@@ -539,13 +542,13 @@ details = '''
 在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点；`rgba` 为 null 时恢复系统光标。
 '''
 params.app = "目标 App。"
-params.shape = "`shape` 参数。"
+params.shape = "这张图片所代替的 `LUNA_CURSOR_*` 形状。"
 params.rgba = "RGBA8 像素，逐行排列。"
 params.width = "宽度，以像素计。"
 params.height = "高度，以像素计。"
 params.hotspot_x = "热点的 x 坐标，以像素计。"
 params.hotspot_y = "热点的 y 坐标，以像素计。"
-source = "70028a9511f3fdb9"
+source = "b3a7e9518e0e3665"
 
 [luna_docs_get]
 summary = "把已加载模块的文档条目 `id` 以 JSON 写入 `out`，与 `docs.get` 能力返回的相同。"
@@ -763,9 +766,9 @@ details = '''
 params.app = "目标 App。"
 params.text = "UTF-8 文本。"
 params.len = "前一个指针所指数据的字节长度。"
-params.cursor = "读取位置；移到已读事件之后。"
-params.anchor = "`anchor` 参数。"
-source = "8ef1264b758ac039"
+params.cursor = "文本光标在 `text` 中的字节偏移。"
+params.anchor = "选区另一端在 `text` 中的字节偏移；没有选中内容时等于 `cursor`。"
+source = "04f88fba199fb8c4"
 
 [luna_ime_update]
 summary = "文本光标移到了 `area`。"
@@ -814,9 +817,9 @@ details = '''
 打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是 JSON 形式的热模块 `<stem>.luna` 清单（`name`、`version`、写成 `[{name, version}]` 的 `requires`、`provides`、`uses`、`contract`、`grants` 等；未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
 '''
 params.app = "目标 App。"
-params.manifest = "`manifest` 参数。"
-params.manifest_len = "`manifest_len` 参数。"
-source = "d65819e3f9d00d1f"
+params.manifest = "JSON 形式的清单。"
+params.manifest_len = "`manifest` 的字节长度。"
+source = "d8afa291bb087ed0"
 
 [luna_module_disable]
 summary = "禁用一个模块：移除它的系统和能力，保留 Registry 数据。"
@@ -891,11 +894,11 @@ details = '''
 注册一个碰撞组过滤器：它有 `sub_groups` 个子组，彼此都会碰撞，`disabled_pairs` 处的 `pair_count` 对（每对 2 个下标）除外，并写入它的句柄；把句柄加一作为 `LunaPhysicsBodyDesc::group_filter` 传入。
 '''
 params.app = "目标 App。"
-params.sub_groups = "`sub_groups` 参数。"
-params.disabled_pairs = "`disabled_pairs` 参数。"
-params.pair_count = "`pair_count` 参数。"
+params.sub_groups = "过滤器的子组数。"
+params.disabled_pairs = "不发生碰撞的子组下标对，每对 2 个下标。"
+params.pair_count = "`disabled_pairs` 中的对数。"
 params.out_handle = "接收句柄。"
-source = "36181090adfe159f"
+source = "1ee03c0912afb0f8"
 
 [luna_physics_add_module]
 summary = "添加并启用 `luna.physics` 模块（App 缺少它所用的 `luna.scene` 时一并添加）；模块已被禁用时重新启用它。"
@@ -911,10 +914,10 @@ details = '''
 '''
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.x = "`x` 参数。"
-params.y = "`y` 参数。"
-params.z = "`z` 参数。"
-source = "5096cd2c89004f28"
+params.x = "沿 x 轴的冲量（N·s）。"
+params.y = "沿 y 轴的冲量（N·s）。"
+params.z = "沿 z 轴的冲量（N·s）。"
+source = "741a6c28b850c180"
 
 [luna_physics_character_create]
 summary = "从 JSON 设置生成一个角色（为空时是位于原点的虚拟胶囊体角色），并写入它的实体。"
@@ -936,9 +939,9 @@ details = '''
 '''
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.velocity = "`velocity` 参数。"
-params.jump = "`jump` 参数。"
-source = "685ec25567d6ad8d"
+params.velocity = "期望的水平速度：3 个浮点数（m/s）。"
+params.jump = "跳跃速度（m/s）；0 表示不跳。"
+source = "0124246373793683"
 
 [luna_physics_character_state]
 summary = "写入上一次更新中角色的地面状态、位置、速度和接触数。"
@@ -957,12 +960,12 @@ details = '''
 params.app = "目标 App。"
 params.type = "类型名。"
 params.type_len = "`type` 的字节长度。"
-params.body1 = "`body1` 参数。"
-params.body2 = "`body2` 参数。"
+params.body1 = "第一个刚体的实体；0 表示世界。"
+params.body2 = "第二个刚体的实体。"
 params.settings = "设置 JSON。"
 params.settings_len = "`settings` 的字节长度。"
 params.out_entity = "接收实体 id。"
-source = "f7e0de2b0c5f55c6"
+source = "bb9e466d061c6abe"
 
 [luna_physics_constraint_get]
 summary = "把约束的类型、刚体、启用状态、马达状态以及上一步的冲量（lambda）以 JSON 写入 `out`。"
@@ -984,8 +987,8 @@ summary = "打开（1）或关闭（0）一个约束。"
 keywords = ["启用约束", "禁用约束", "关节开关"]
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.enabled = "`enabled` 参数。"
-source = "a69f56705ab89536"
+params.enabled = "1 启用约束，0 禁用约束。"
+source = "8c782b9f3c8416ba"
 
 [luna_physics_constraint_set_motor]
 summary = "从 JSON 对象设置约束的马达状态和目标：`state`（`off`、`velocity`、`position`、`position_and_velocity`）和 `target_*` 字段。"
@@ -995,9 +998,9 @@ details = '''
 '''
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.motor = "`motor` 参数。"
-params.motor_len = "`motor_len` 参数。"
-source = "16a31d651558fd84"
+params.motor = "马达状态和目标，一个 JSON 对象。"
+params.motor_len = "`motor` 的字节长度。"
+source = "de47490db2234978"
 
 [luna_physics_create_body]
 summary = "生成一个带刚体的实体，并把它的 id 写入 `out_entity`。"
@@ -1086,19 +1089,19 @@ summary = "设置布娃娃的姿态，或把它驱动到某个姿态：不含 `e
 keywords = ["布娃娃姿态", "驱动布娃娃", "姿态"]
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.pose = "`pose` 参数。"
-params.pose_len = "`pose_len` 参数。"
-source = "1b07f922e759be1c"
+params.pose = "姿态 JSON：不含 `entity` 的 `physics.ragdoll_pose.set` 参数。"
+params.pose_len = "`pose` 的字节长度。"
+source = "9f43da6f7dd53ccd"
 
 [luna_physics_raycast]
 summary = "从 `origin` 沿 `direction`（各 3 个浮点数；`direction` 的长度无关紧要）投射一条射线，最远到 `max_distance`，并把第一个命中写入 `out`。"
 keywords = ["射线检测", "射线", "命中检测"]
 params.app = "目标 App。"
-params.origin = "`origin` 参数。"
-params.direction = "`direction` 参数。"
-params.max_distance = "`max_distance` 参数。"
+params.origin = "射线的起点：3 个浮点数，世界空间（m）。"
+params.direction = "射线的方向：3 个浮点数，不能全为零。"
+params.max_distance = "射线能到达的距离（m），至少为 0。"
 params.out = "接收结果。"
-source = "281e318fb555e68e"
+source = "0386ded9336b8c94"
 
 [luna_physics_remove]
 summary = "移除一个物理对象并销毁它的实体：刚体、约束、角色、载具、软体或布娃娃（它的根或任一部件）。"
@@ -1159,10 +1162,10 @@ details = '''
 设置世界的重力（m/s²；默认为 0, -9.81, 0）：即 `luna.physics` 单例上 `luna-physics-module::PhysicsSettings` 组件的 `gravity`。
 '''
 params.app = "目标 App。"
-params.x = "`x` 参数。"
-params.y = "`y` 参数。"
-params.z = "`z` 参数。"
-source = "420064176ca48e1f"
+params.x = "沿 x 轴的重力加速度（m/s²）。"
+params.y = "沿 y 轴的重力加速度（m/s²）。"
+params.z = "沿 z 轴的重力加速度（m/s²）。"
+source = "3d2d7e1b32a19955"
 
 [luna_physics_set_layers]
 summary = "从 JSON 替换对象层以及哪些层对会碰撞：`layers`、`collide`、`enable` 和 `disable`；缺省的字段保持原值。"
@@ -1171,9 +1174,9 @@ details = '''
 从 JSON 替换对象层以及哪些层对会碰撞：`layers`（`[{broad_phase, static_only}]`，第 i 层就是第 i 项）、`collide`（每个会碰撞的 `[layer, layer]` 对）、`enable` 和 `disable`（各一对）；缺省的字段保持原值。世界会重建，保留每个刚体。
 '''
 params.app = "目标 App。"
-params.layers = "`layers` 参数。"
-params.layers_len = "`layers_len` 参数。"
-source = "6000a2379c82a724"
+params.layers = "层和层对的 JSON 对象。"
+params.layers_len = "`layers` 的字节长度。"
+source = "2fa67e12258808aa"
 
 [luna_physics_shape_cast]
 summary = "沿 `cast` 的方向扫掠它的形状，并把它碰到的第一个刚体写入 `out`。"
@@ -1182,9 +1185,9 @@ details = '''
 沿 `cast` 的方向扫掠它的形状，并把它碰到的第一个刚体写入 `out`。形状有误，或扫掠为零或不是有限值时，返回 `LUNA_ERR_INVALID`。
 '''
 params.app = "目标 App。"
-params.cast = "`cast` 参数。"
+params.cast = "形状（`shape`、`size`）、它的起点（`position`、`rotation`）和扫掠（`direction`，以米计）。"
 params.out = "接收结果。"
-source = "2052cbfe2d3aeb3b"
+source = "90a6c3253bf89218"
 
 [luna_physics_soft_create]
 summary = "用 `physics.soft.create` 的设置（带 `preset` 的 JSON：cloth、rope、sphere、cube 或 mesh）生成一个软体，并写入它的实体。"
@@ -1208,11 +1211,11 @@ summary = "固定（`pinned` 为 1）或解除固定（0）软体的 `count` 个
 keywords = ["固定顶点", "钉住顶点", "软体"]
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.vertices = "`vertices` 参数。"
+params.vertices = "要固定或解除固定的顶点下标。"
 params.count = "数组中的元素个数。"
-params.pinned = "`pinned` 参数。"
-params.out_pinned = "接收被固定的顶点数。"
-source = "72d4e40de02a1a68"
+params.pinned = "1 固定这些顶点，0 解除固定；0 以外的任何值都会固定。"
+params.out_pinned = "接收软体现在被固定的顶点数；可以为 null。"
+source = "ee591206335798c1"
 
 [luna_physics_soft_vertices]
 summary = "把软体最多 `capacity` 个世界空间顶点位置（各 3 个浮点数）复制到 `out_xyz`，并把顶点数写入 `out_count`。"
@@ -1223,9 +1226,9 @@ details = '''
 params.app = "目标 App。"
 params.entity = "实体 id。"
 params.out_xyz = "接收每个顶点的 x、y、z。"
-params.capacity = "通道保留的事件数。"
+params.capacity = "`out_xyz` 能容纳的顶点数（每个 3 个浮点数）；为 0 时只取数量。"
 params.out_count = "接收数量。"
-source = "15fca924c0877710"
+source = "48168e99fa8ec71a"
 
 [luna_physics_stats]
 summary = "把刚体数、未休眠的刚体数、岛数、接触数和上一步的耗时写入 `out`。"
@@ -1248,11 +1251,11 @@ summary = "设置驾驶输入：`forward` -1..1（油门，负值倒车）、`ri
 keywords = ["驾驶", "油门", "转向", "刹车"]
 params.app = "目标 App。"
 params.entity = "实体 id。"
-params.forward = "`forward` 参数。"
-params.right = "`right` 参数。"
-params.brake = "`brake` 参数。"
-params.hand_brake = "`hand_brake` 参数。"
-source = "5c1b938ad457882c"
+params.forward = "油门，-1 到 1；负值倒车。"
+params.right = "转向，-1 到 1；坦克转动它的履带。"
+params.brake = "刹车，0 到 1。"
+params.hand_brake = "手刹，0 到 1。"
+source = "468f605a2f895616"
 
 [luna_physics_vehicle_state]
 summary = "写入发动机转速、挡位、前进速度以及接触地面的车轮。"
@@ -1272,12 +1275,15 @@ params.out = "接收结果。"
 source = "ce85014d5a5dde75"
 
 [luna_platform_actions_set]
-summary = "添加、替换或移除输入动作：`json` 把名称映射到 `{bindings, deadzone}` 或 null，还可带可选的动作集 `set` 和 `reset`。"
+summary = "从 `json`（`{actions, set, reset}`）添加、替换或移除输入动作：`actions` 把名称映射到 `{bindings, deadzone}` 或 null。"
 keywords = ["设置动作", "按键绑定", "输入动作"]
+details = '''
+添加、替换或移除输入动作。`json` 是 `{actions, set, reset}`：`actions` 把名称映射到 `{bindings, deadzone}`（`deadzone` 默认为 0.2），映射到 null 则移除该动作；新动作加入动作集 `set`（默认为 `gameplay`）；`reset: true` 先恢复内置的 `ui` 和 `gameplay` 动作集。
+'''
 params.app = "目标 App。"
 params.json = "JSON 文本。"
 params.len = "前一个指针所指数据的字节长度。"
-source = "666abf7ae278d30b"
+source = "9580744a9ef3d163"
 
 [luna_platform_add_module]
 summary = "添加 `luna.platform` 模块（或重新启用它）：平台能力、内存中的服务以及 `ui_*` 输入动作。"
@@ -1298,9 +1304,9 @@ summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `
 keywords = ["剪贴板图片", "粘贴图片"]
 params.app = "目标 App。"
 params.out = "接收结果。"
-params.width = "宽度，以像素计。"
-params.height = "高度，以像素计。"
-source = "6fd27bf46d35ff09"
+params.width = "接收宽度，以像素计。"
+params.height = "接收高度，以像素计。"
+source = "a84c1d27717c29a9"
 
 [luna_platform_clipboard_set]
 summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
@@ -1335,8 +1341,8 @@ source = "9025fb3156a36b34"
 summary = "在窗口上方显示一种 `LUNA_CURSOR_*` 光标形状。"
 keywords = ["光标形状", "鼠标光标", "指针样式"]
 params.app = "目标 App。"
-params.shape = "`shape` 参数。"
-source = "a80d89678d0db9b8"
+params.shape = "一个 `LUNA_CURSOR_*` 形状。"
+source = "227735cb005b511e"
 
 [luna_platform_cursor_set_shape_image]
 summary = "在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
@@ -1345,13 +1351,13 @@ details = '''
 在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点；`rgba` 为 null 时恢复系统光标。
 '''
 params.app = "目标 App。"
-params.shape = "`shape` 参数。"
+params.shape = "这张图片所代替的 `LUNA_CURSOR_*` 形状。"
 params.rgba = "RGBA8 像素，逐行排列。"
 params.width = "宽度，以像素计。"
 params.height = "高度，以像素计。"
 params.hotspot_x = "热点的 x 坐标，以像素计。"
 params.hotspot_y = "热点的 y 坐标，以像素计。"
-source = "8ffd1c45dc57a0bf"
+source = "466f4bee5f4bbf1b"
 
 [luna_platform_dropped_file_read]
 summary = "把拖放到窗口上的文件（`files_dropped` 事件中的名称）的字节写入 `out`。"
@@ -1388,9 +1394,9 @@ details = '''
 params.app = "目标 App。"
 params.text = "UTF-8 文本。"
 params.len = "前一个指针所指数据的字节长度。"
-params.cursor = "读取位置；移到已读事件之后。"
-params.anchor = "`anchor` 参数。"
-source = "7eb07bded1d3d23c"
+params.cursor = "文本光标在 `text` 中的字节偏移。"
+params.anchor = "选区另一端在 `text` 中的字节偏移；没有选中内容时等于 `cursor`。"
+source = "e3d2747a839bde01"
 
 [luna_platform_ime_update]
 summary = "文本光标移到了 `area`。"
@@ -1662,8 +1668,8 @@ details = '''
 params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
 params.json = "JSON 文本。"
 params.len = "前一个指针所指数据的字节长度。"
-params.api = "API 表（名称或句柄）。"
-source = "0ba5fe2db4cde9fd"
+params.api = "由模块自选的一个数，宿主为这个表的条目调用 `luna_module_api_call` 时作为 `api` 传回。"
+source = "5608d91596ab2377"
 
 [query]
 summary = "立即运行查询 `{terms, with, without}`，并对每个匹配的块依次调用 `luna_module_run_chunk(system, ..)`。"
@@ -1724,13 +1730,16 @@ params.capability = "模块自己的能力编号，回传给 `luna_module_invoke
 source = "18e5b622ee18ded9"
 
 [register_channel]
-summary = "`{record: <layout descriptor>, capacity, payload_bytes}`；再次注册相同的记录布局会返回已有的通道。"
+summary = "注册 `json` 描述的事件通道，并把它的 id 写入 `out_id`。"
 keywords = ["注册通道", "事件通道", "通道容量"]
+details = '''
+注册 `json` 描述的事件通道，即 `{record: <layout descriptor>, capacity, payload_bytes}`（保留 `capacity` 个事件，负载至多 `payload_bytes` 个字节），并把它的 id 写入 `out_id`。通道以它的记录命名；再次注册相同的记录布局会返回已有的通道。
+'''
 params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
 params.json = "JSON 文本。"
 params.len = "前一个指针所指数据的字节长度。"
 params.out_id = "接收 id。"
-source = "48b710c5d87cee4e"
+source = "66a0b185ddeaa6a4"
 
 [register_component]
 summary = "在加载期间从布局描述符 `{name, size, align, fields: [{name, offset, kind, count, hint}]}` 注册一个组件。"

@@ -1,6 +1,6 @@
 +++
 id = "blob_set"
-summary = "Deferred like `insert`."
+summary = "Sets blob `blob` of `entity` to the `len` bytes at `ptr`, replacing what it held; deferred like `insert`."
 +++
 
 ## Params

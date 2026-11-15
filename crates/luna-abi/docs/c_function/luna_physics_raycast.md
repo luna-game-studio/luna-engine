@@ -6,7 +6,7 @@ summary = "Casts a ray from `origin` along `direction` (3 floats each; the lengt
 ## Params
 
 - `app`: The App.
-- `origin`: The `origin` argument.
-- `direction`: The `direction` argument.
-- `max_distance`: The `max_distance` argument.
+- `origin`: Where the ray starts: 3 floats, world space (m).
+- `direction`: The ray's direction: 3 floats, not all zero.
+- `max_distance`: How far the ray reaches (m), at least 0.
 - `out`: Receives the result.

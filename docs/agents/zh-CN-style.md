@@ -89,6 +89,20 @@ One Chinese term per luna term, in every entry. Luna's terms are defined in `GLO
 | ragdoll, soft body, vehicle | 布娃娃，软体，载具 | hair, groom | 毛发，发束 |
 | sweep (a shape cast) | 扫掠 | world space | 世界空间 |
 | debug draw, debug overlay | 调试绘制，调试叠加层 | widget, UI node, rect | 控件，UI 节点，矩形 |
+| entity file, binary scene | 实体文件，二进制场景 | codec | 编解码器 |
+| data model, data kind | 数据模型，数据类型 | kind table (of an entity file) | 类型表 |
+| part (of an asset), variant | 部件，变体 | path hint, referrer | 路径提示，引用方 |
+| source (of an import), description (`.import.toml`) | 源文件，描述文件 | preset | 预设 |
+| cook, mount (a pack) | 烘焙，挂载 | feature tag | 特性标签 |
+| residency, resident | 驻留，常驻 | warm (an import), stub | 保温，存根 |
+| propagation (of transforms) | 传播 | sync-in (of the physics world) | 同步入 |
+| static, kinematic, dynamic (motion type) | 静态，运动学，动态 | sensor, sub shape | 传感器，子形状 |
+| broad phase, island | 宽相，岛 | solver iterations | 求解器迭代次数 |
+| sleep, wake (a body) | 休眠，唤醒 | contact cache, warm starting | 接触缓存，热启动 |
+| degrees of freedom | 自由度 | spring: frequency, stiffness, damping | 弹簧：频率，刚度，阻尼 |
+| ray cast, shape cast, overlap | 射线投射，形状投射，重叠 | rest pose | 静止姿态 |
+| chassis, suspension, axle, track | 底盘，悬架，车轴，履带 | gear box, clutch, differential, anti-roll bar | 变速箱，离合器，差速器，防侧倾杆 |
+| bit for bit | 逐位一致 | slot (a saved state), checkpoint | 槽，检查点 |
 
 A word with a common Chinese rendering that the table lacks takes that rendering (着色器, 纹理, 网格, 碰撞体); add it here when a second entry needs it.
 
@@ -123,7 +137,7 @@ Their params and summaries repeat the same sentences across many functions; each
 | The deferred commands of the chunk. | 块的延迟命令。 |
 | The load context handle passed to `luna_module_load`. | 传给 `luna_module_load` 的加载上下文句柄。 |
 | Passed to the callback unchanged. | 原样传给回调。 |
-| The `x` argument. | `x` 参数。 |
+| Receives the width in pixels. | 接收宽度，以像素计。 |
 | Deferred like `insert`: … | 与 `insert` 一样延迟执行：… |
 | … if it fits in `cap` | 能放进 `cap` 时 … |
 | `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's. | 不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。 |
@@ -131,3 +145,17 @@ Their params and summaries repeat the same sentences across many functions; each
 | use read_blob (a `deprecated` text) | 改用 read_blob |
 
 A C function and its `luna_platform_*` twin have the same English and take the same Chinese.
+
+## Physics and asset entries
+
+The components, API entries and capabilities of `luna.physics` and `luna.assets` repeat sentences of their own, translated the same way wherever they appear:
+
+| English | 中文 |
+|---|---|
+| Settings of a hinge joint. | 铰链关节的设置。 |
+| Written by `luna.physics`: whether the entity's `Ragdoll` exists (`LIVE`) or could not be made (`INVALID`, reason logged). | 由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。 |
+| `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. | `layers` 中每一位对应一个要报告的对象层（0 报告所有层）；`flags` 的第 1 位排除传感器。 |
+| `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body. | 刚体不是动态的或向量不是有限值时返回 `INVALID`，没有刚体时返回 `NOT_FOUND`。 |
+| `NOT_FOUND` if a symbol is not interned. | 某个符号未驻留时返回 `NOT_FOUND`。 |
+| FAILED in the browser, which has no project files. | 在浏览器中返回 FAILED，因为那里没有项目文件。 |
+| Ragdoll entity from physics.ragdoll.create. | 来自 physics.ragdoll.create 的布娃娃实体。 |

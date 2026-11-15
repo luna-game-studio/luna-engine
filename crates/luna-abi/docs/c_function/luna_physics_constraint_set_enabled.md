@@ -7,4 +7,4 @@ summary = "Turns a constraint on (1) or off (0)."
 
 - `app`: The App.
 - `entity`: The entity id.
-- `enabled`: The `enabled` argument.
+- `enabled`: 1 turns the constraint on, 0 off.

@@ -608,6 +608,9 @@ const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
     ("释放缓冲区", "luna_buf_free"),
     ("标记变更", "mark_changed"),
     ("碰撞组", "luna_physics_add_group_filter"),
+    ("刚体组件", "luna-physics-module::RigidBody"),
+    ("射线检测", "luna.physics.query.v1.raycast"),
+    ("加载场景", "scene.load"),
 ];
 
 #[test]

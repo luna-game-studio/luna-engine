@@ -9,5 +9,5 @@ Sets a constraint's motor state and targets from a JSON object: `state` (`off`, 
 
 - `app`: The App.
 - `entity`: The entity id.
-- `motor`: The `motor` argument.
-- `motor_len`: The `motor_len` argument.
+- `motor`: The motor state and targets as a JSON object.
+- `motor_len`: Length of `motor` in bytes.

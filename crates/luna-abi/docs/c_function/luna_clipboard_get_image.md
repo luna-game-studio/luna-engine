@@ -7,5 +7,5 @@ summary = "Writes the clipboard's RGBA8 picture to `out` and its size to `width`
 
 - `app`: The App.
 - `out`: Receives the result.
-- `width`: Width in pixels.
-- `height`: Height in pixels.
+- `width`: Receives the width in pixels.
+- `height`: Receives the height in pixels.
