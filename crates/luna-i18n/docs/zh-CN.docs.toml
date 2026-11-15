@@ -3,9 +3,9 @@
 summary = "位于 `luna.i18n` 单例上：要求游戏显示的语言，一个 BCP 47 标签；为空时使用玩家的语言。"
 keywords = ["语言", "语言设置", "本地化"]
 details = '''
-`language` 是一个符号：所要求的标签，可以是任意 BCP 47 写法（`zh-Hans` 会落到 `zh-CN`），为空时按玩家的语言偏好顺序选择。`luna.i18n.switch` 在 `First` 阶段应用变更，并写入 `I18nState`。项目可以在它的单例配置段中固定语言；`luna_i18n::set_language`、脚本的 `i18n.setLanguage` 以及能力 `i18n.language.set` 都会写入它。
+`language` 是一个符号：所要求的标签，可以是任意 BCP 47 写法（`zh-Hans` 会落到 `zh-CN`），为空时按玩家的语言偏好顺序选择。项目可以在它的单例配置段中固定语言。有三处会写入它：`luna_i18n::set_language`，由 `luna.i18n.switch` 在下一次 `First` 中应用；脚本的 `i18n.setLanguage`，需要打开 `luna.i18n` 的授权或系统的 `writes` 声明，在系统中调用时推迟到该阶段结束；以及能力 `i18n.language.set`，在调用期间立即应用。每次应用的变更都会写入 `I18nState` 并发送 `LanguageChanged`。
 '''
-source = "777ea6d45faf5ef5"
+source = "6c424bf8e5a5ffd4"
 
 ["luna-i18n::I18nState"]
 summary = "位于 `luna.i18n` 单例上：当前显示的语言，是游戏列出的语言之一，或 `en-XA`。"
@@ -19,7 +19,7 @@ source = "c5fdfe72899b5a77"
 summary = "当前语言的一次变更；当前语言的字符串表被重新读取时，`from` 与 `to` 相同。"
 keywords = ["语言", "切换语言", "翻译"]
 details = '''
-由 `luna.i18n.switch` 在 `First` 阶段、界面布局之前发送，因此同一帧就会显示新的文本。`from` 和 `to` 都是符号。用 `UiText` 绑定的文本会自动跟随；代码自行构建的文本要在收到新事件时重新构建，脚本从 `luna.i18n` 契约模块读取该事件。
+有三处会发送它。`luna.i18n.switch` 在 `First` 阶段、界面布局之前发送：`I18nSettings` 被写入、语言列表改变，或监视重新读取了字符串表时，因此同一帧就会显示新的文本。能力 `i18n.language.set` 在调用期间立即应用语言，并在调用中发送它。游戏运行时启用的模块，若其字符串表改变了当前语言所显示的内容，也会发送它。`from` 和 `to` 都是符号。用 `UiText` 绑定的文本会自动跟随；代码自行构建的文本要在收到新事件时重新构建，脚本从 `luna.i18n` 契约模块读取该事件。
 '''
-source = "d5234d7493d368d5"
+source = "8c58ec4109de4877"
 
