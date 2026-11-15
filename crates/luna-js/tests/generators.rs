@@ -125,3 +125,28 @@ fn a_generator_frame_keeps_its_closure_variables_across_suspensions() {
         print(m.g.next().value);";
     assert_eq!(printed(source), "12 14\n116\n");
 }
+
+/// The fuel `steps` resumes of a generator and of an async function take, each of whose
+/// frames holds `arguments` arguments.
+fn fuel_of_resumes(arguments: usize, steps: usize) -> u64 {
+    let mut host = Host::new();
+    let setup = format!(
+        "var a = []; a.length = {arguments};
+         var g = (function* () {{ for (;;) yield arguments.length; }}).apply(null, a); g.next();
+         var waits = 0;
+         (async function () {{ for (;;) {{ await arguments.length; if (++waits === {steps}) return; }} }}).apply(null, a);"
+    );
+    host.run("setup.js", &setup).unwrap();
+    let before = host.rt.fuel_used();
+    let work = format!("for (var i = 0; i < {steps}; i++) g.next();");
+    host.run("work.js", &work).unwrap();
+    host.rt.fuel_used() - before
+}
+
+#[test]
+fn suspending_and_resuming_a_frame_take_fuel_for_its_size() {
+    // A frame of 60,000 slots moves out and in again at each step: about 1,900 units more a
+    // step than a small frame, at a unit for each 64 slots moved each way.
+    let (small, large) = (fuel_of_resumes(0, 100), fuel_of_resumes(60_000, 100));
+    assert!(large - small > 100 * 1_500, "{small} and {large}");
+}

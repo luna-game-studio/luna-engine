@@ -17,7 +17,7 @@ use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
-    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
+    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, SLOTS_PER_UNIT, STACK_FRAMES, STACK_NAME_LENGTH,
 };
 use crate::object::{
     Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
@@ -365,6 +365,10 @@ impl Runtime {
             {
                 // A loop went round.
                 step = self.charge(1).map(|()| Step::Goto(target));
+            } else if let Ok(Step::Suspend(..)) = step {
+                // The frame moves out of the stack: a unit for each 64 of its slots.
+                let slots = (self.stack.len() - base) as u64;
+                step = self.charge(slots / SLOTS_PER_UNIT).and(step);
             } else if step.is_ok() && self.owes() {
                 // What the instruction owes is paid before the next one runs.
                 step = self.charge(0).and(step);

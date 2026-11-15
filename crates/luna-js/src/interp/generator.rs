@@ -10,7 +10,7 @@ use crate::atom::Atom;
 use crate::builtins::promise::{Capability, Handler};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
-use crate::limits::MAX_REENTRIES;
+use crate::limits::{MAX_REENTRIES, SLOTS_PER_UNIT};
 use crate::object::{Class, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
@@ -277,6 +277,11 @@ impl Runtime {
         if base + saved.slots.len() > self.stack_limit() {
             self.generator_data(generator).frame = Some(saved);
             return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        // The frame moves back onto the stack: a unit for each 64 of its slots.
+        if let Err(exception) = self.charge(saved.slots.len() as u64 / SLOTS_PER_UNIT) {
+            self.generator_data(generator).frame = Some(saved);
+            return Err(exception);
         }
         self.stack.append(&mut saved.slots);
         if let Some(register) = saved.resume {

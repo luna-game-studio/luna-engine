@@ -149,6 +149,10 @@ pub const CELLS_PER_UNIT: u64 = 16;
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
 
+/// How many slots of a generator's or an async function's frame moved out of the stack or
+/// back a unit of fuel pays for.
+pub const SLOTS_PER_UNIT: u64 = 64;
+
 /// The limb operations of the big numbers writing a Number takes that a unit of fuel pays
 /// for: a unit takes about as long as one of a loop's.
 pub const LIMB_OPS_PER_UNIT: u64 = 128;
