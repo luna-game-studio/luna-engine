@@ -2,6 +2,7 @@
 //! operators on two BigInts, and their comparisons with Numbers and strings. Work that grows
 //! with a BigInt's limbs is charged a unit of fuel per limb operation before it is done.
 
+use luna_js_num::Form;
 use std::cmp::Ordering;
 
 use crate::bigint::{self, BIGINT_SIZE, BigInt, Bitwise, Limbs, TooLarge};
@@ -97,7 +98,7 @@ impl Runtime {
     /// NumberToBigInt: a `RangeError` for a Number that is not an integer.
     pub(crate) fn number_to_bigint(&mut self, x: f64) -> Result<Value, Exception> {
         if !luna_js_num::is_integer(x) {
-            let shown = luna_js_num::number_to_string(x);
+            let shown = self.number_text(x, Form::Shortest)?;
             return Err(self.range_error(&format!("{shown} is not an integer")));
         }
         self.bigint(Ok(bigint::from_f64(x)))

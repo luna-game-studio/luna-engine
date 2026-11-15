@@ -2,6 +2,7 @@
 //! property list, and a gap. All three walks keep the values they are inside on a stack of
 //! their own, not on the Rust stack, so that any nesting the heap holds parses and prints.
 
+use luna_js_num::Form;
 use std::collections::HashSet;
 
 use super::annex_b::hex;
@@ -600,7 +601,7 @@ impl Stringify {
             self.quote(rt, &string)?;
         } else if let Some(number) = value.as_number() {
             match number.is_finite() {
-                true => self.out.push_str(&luna_js_num::number_to_string(number)),
+                true => self.out.push_str(&rt.number_text(number, Form::Shortest)?),
                 false => self.out.push_str("null"),
             }
         } else if let Some(object) = value.to_ref::<JsObject>() {

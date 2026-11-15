@@ -7,6 +7,7 @@ use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, Flags, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
+use luna_js_num::Form;
 
 pub(super) fn install(rt: &mut Runtime) {
     let object_prototype = rt.intrinsic(Intrinsic::ObjectPrototype);
@@ -124,8 +125,10 @@ fn digits(rt: &mut Runtime, count: f64, from_one: bool) -> Result<u32, Exception
     }
 }
 
-/// The digits a conversion wrote, as a string; charged a unit of fuel per 64 of them.
-fn text(rt: &mut Runtime, text: String) -> Completion {
+/// `x` written in `form`, as a string; charged for the work and a unit of fuel per 64 of
+/// its digits.
+fn text(rt: &mut Runtime, x: f64, form: Form) -> Completion {
+    let text = rt.number_text(x, form)?;
     rt.charge(text.len() as u64 / BYTES_PER_UNIT)?;
     Ok(rt.string(&text).into())
 }
@@ -136,13 +139,13 @@ fn to_exponential(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completio
     let fraction = arg(args, 0);
     let f = rt.to_integer_or_infinity(&fraction)?;
     if !x.is_finite() {
-        return text(rt, luna_js_num::number_to_string(x));
+        return text(rt, x, Form::Shortest);
     }
     let f = match fraction.is_undefined() {
         true => None,
         false => Some(digits(rt, f, false)?),
     };
-    text(rt, luna_js_num::to_exponential(x, f))
+    text(rt, x, Form::Exponential(f))
 }
 
 fn to_fixed(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
@@ -150,7 +153,7 @@ fn to_fixed(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let x = this_number(rt, &this, "toFixed")?;
     let f = rt.to_integer_or_infinity(&arg(args, 0))?;
     let f = digits(rt, f, false)?;
-    text(rt, luna_js_num::to_fixed(x, f))
+    text(rt, x, Form::Fixed(f))
 }
 
 fn to_precision(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
@@ -158,14 +161,14 @@ fn to_precision(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion 
     let x = this_number(rt, &this, "toPrecision")?;
     let precision = arg(args, 0);
     if precision.is_undefined() {
-        return text(rt, luna_js_num::number_to_string(x));
+        return text(rt, x, Form::Shortest);
     }
     let p = rt.to_integer_or_infinity(&precision)?;
     if !x.is_finite() {
-        return text(rt, luna_js_num::number_to_string(x));
+        return text(rt, x, Form::Shortest);
     }
     let p = digits(rt, p, true)?;
-    text(rt, luna_js_num::to_precision(x, p))
+    text(rt, x, Form::Precision(p))
 }
 
 fn to_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
@@ -178,13 +181,13 @@ fn to_string(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if !(2.0..=36.0).contains(&radix) {
         return Err(rt.range_error("the radix must be from 2 to 36"));
     }
-    text(rt, luna_js_num::to_radix_string(x, radix as u32))
+    text(rt, x, Form::Radix(radix as u32))
 }
 
 /// Without Intl: as `toString()`.
 fn to_locale_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let x = this_number(call.rt, &this, "toLocaleString")?;
-    text(call.rt, luna_js_num::number_to_string(x))
+    text(call.rt, x, Form::Shortest)
 }
 
 fn value_of(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

@@ -22,6 +22,8 @@ type DLimb = u64;
 struct Mpb {
     len: usize,
     tab: [Limb; LIMBS],
+    /// The limb operations done on it by multiplying, dividing and writing digits.
+    ops: u64,
 }
 
 impl Mpb {
@@ -29,6 +31,7 @@ impl Mpb {
         Mpb {
             len: 1,
             tab: [0; LIMBS],
+            ops: 0,
         }
     }
 
@@ -414,6 +417,7 @@ fn output_digits(out: &mut Vec<u8>, a: &mut Mpb, radix: u32, n_digits: usize, do
             let n = left.min(per_limb);
             left -= n;
             let len = a.len;
+            a.ops += len as u64;
             let r = mp_div1(&mut a.tab[..len], RADIX_BASE[radix as usize - 2], 0);
             a.renorm();
             limb_to_a(&mut buf[left..left + n], u64::from(r), radix);
@@ -441,6 +445,7 @@ fn mul_pow(a: &mut Mpb, radix1: u32, radix_shift: i32, mut f: i32, is_int: bool,
                 n0 = n;
             }
             let len = a.len;
+            a.ops += len as u64;
             let h = mp_mul1(&mut a.tab[..len], b, 0);
             if h != 0 {
                 a.tab[a.len] = h;
@@ -467,6 +472,7 @@ fn mul_pow(a: &mut Mpb, radix1: u32, radix_shift: i32, mut f: i32, is_int: bool,
                 n0 = n;
             }
             let len = a.len;
+            a.ops += len as u64;
             rem |= mp_div1norm(&mut a.tab[..len], b, 0, b_inv, shift);
             a.renorm();
             f -= n;
@@ -535,8 +541,9 @@ enum Exponent {
     Never,
 }
 
-/// The digits of `d` in `radix`, in `format`.
-fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
+/// The digits of `d` in `radix`, in `format`, and the limb operations writing them took.
+fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> (String, u64) {
+    let mut work = 0;
     let mut q: Vec<u8> = Vec::new();
     let radix_shift = radix.trailing_zeros() as i32;
     let radix1 = radix >> radix_shift;
@@ -548,9 +555,9 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
     let (mut big_e, p);
     if e == 0x7ff {
         if m != 0 {
-            return "NaN".into();
+            return ("NaN".into(), work);
         }
-        return if negative { "-Infinity" } else { "Infinity" }.into();
+        return (if negative { "-Infinity" } else { "Infinity" }.into(), work);
     }
     if e == 0 && m == 0 {
         big_e = 1;
@@ -579,7 +586,7 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
             && exponent != Exponent::Always
         {
             u64_to_radix(&mut q, m >> (53 - e), radix);
-            return String::from_utf8(q).expect("ASCII");
+            return (String::from_utf8(q).expect("ASCII"), work);
         }
         let mut ee = 1 + mul_log2_radix(e - 1, radix);
         match format {
@@ -587,38 +594,51 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                 let p_max = i32::from(DTOA_MAX_DIGITS[radix as usize - 2]);
                 let e0 = ee;
                 let (mut e_found, mut p_found, mut mant_found) = (0, 0, 0);
-                let mut pp = p_max;
+                // In radix 10 the search starts at the fewest digits that read back, which
+                // Rust's shortest form has: no fewer read back, and with as many or more
+                // digits one of the two neighbours does.
+                let mut pp = match radix {
+                    10 => shortest_digits(d).min(p_max),
+                    _ => p_max,
+                };
                 loop {
                     let mant_max = pow_ui(radix, pp as u32);
                     ee = e0;
                     let mut mant;
                     loop {
-                        mant = mul_pow_round(
+                        let digits = mul_pow_round(
                             m,
                             e - 53,
                             radix1,
                             radix_shift,
                             pp - ee,
                             Round::NearestEven,
-                        )
-                        .get_u64();
+                        );
+                        work += digits.ops;
+                        mant = digits.get_u64();
                         if mant < mant_max {
                             break;
                         }
                         ee += 1;
                     }
+                    // Whether `mant` reads back, and the work that took.
                     let reads_back = |mant: u64, pp: i32| {
                         let mut tmp = Mpb::new();
                         tmp.set_u64(mant);
-                        mul_pow_round_to_d(
+                        let read = mul_pow_round_to_d(
                             &mut tmp,
                             radix1,
                             radix_shift,
                             ee - pp,
                             Round::NearestEven,
-                        ) == (m, e)
+                        );
+                        (read == (m, e), tmp.ops)
                     };
-                    let mut found = p_found == 0 || reads_back(mant, pp);
+                    let mut found = p_found == 0 && pp == p_max;
+                    if !found {
+                        let (read, ops) = reads_back(mant, pp);
+                        (found, work) = (read, work + ops);
+                    }
                     if !found && radix == 10 {
                         // The neighbour on the other side of the exact value.
                         let floor = mul_pow_round(
@@ -628,12 +648,22 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                             radix_shift,
                             pp - ee,
                             Round::TowardZero,
-                        )
-                        .get_u64();
+                        );
+                        work += floor.ops;
+                        let floor = floor.get_u64();
                         let other = if floor == mant { mant + 1 } else { floor };
-                        if other < mant_max && reads_back(other, pp) {
-                            (mant, found) = (other, true);
+                        if other < mant_max {
+                            let (read, ops) = reads_back(other, pp);
+                            work += ops;
+                            if read {
+                                (mant, found) = (other, true);
+                            }
                         }
+                    }
+                    if !found && p_found == 0 {
+                        // Fewer digits than read back: the search starts again at the most.
+                        pp = p_max;
+                        continue;
                     }
                     if !found {
                         break;
@@ -669,7 +699,8 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                 if q[start] == b'0' && q.len() - start >= 2 && q[start + 1] != b'.' {
                     q.remove(start);
                 }
-                return String::from_utf8(q).expect("ASCII");
+                work += digits.ops;
+                return (String::from_utf8(q).expect("ASCII"), work);
             }
             Format::Fixed(n) => {
                 p = n as i32;
@@ -677,9 +708,11 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                 mant_max.tab[0] = 1;
                 let shift = mul_pow(&mut mant_max, radix1, radix_shift, p, false, 0);
                 mant_max.shr_round(shift, Round::TowardZero);
+                work += mant_max.ops;
                 loop {
                     tmp1 =
                         mul_pow_round(m, e - 53, radix1, radix_shift, p - ee, Round::NearestAway);
+                    work += tmp1.ops;
                     if tmp1.cmp(&mant_max).is_lt() {
                         break;
                     }
@@ -690,6 +723,7 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
         big_e = ee;
     }
     // Zero lands here too, with its digits in `tmp1`.
+    let counted = tmp1.ops;
     let e_max = match format {
         Format::Fixed(n) => n as i32,
         _ => i32::from(DTOA_MAX_DIGITS[radix as usize - 2]) + 4,
@@ -717,7 +751,15 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
         output_digits(&mut q, &mut tmp1, radix, p as usize, p.min(big_e) as usize);
         q.extend(std::iter::repeat_n(b'0', (big_e - p).max(0) as usize));
     }
-    String::from_utf8(q).expect("ASCII")
+    work += tmp1.ops - counted;
+    (String::from_utf8(q).expect("ASCII"), work)
+}
+
+/// How many significant digits the shortest decimal form of `d` that reads back has.
+fn shortest_digits(d: f64) -> i32 {
+    let text = format!("{:e}", d.abs());
+    let mantissa = text.split('e').next().expect("a mantissa");
+    mantissa.bytes().filter(u8::is_ascii_digit).count() as i32
 }
 
 fn to_digit(c: u8) -> u32 {
@@ -1153,45 +1195,71 @@ pub fn parse_literal(text: &str) -> f64 {
     }
 }
 
-/// A Number as a string: ECMA-262's Number::toString in radix 10, the fewest digits that
-/// read back as it in ECMA-262's layout.
+/// How [`number_text`] writes a Number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    /// ECMA-262's Number::toString in radix 10: the fewest digits that read back, in its
+    /// layout.
+    Shortest,
+    /// `Number.prototype.toString(radix)` for a radix from 2 to 36: radix 10 as
+    /// [`Form::Shortest`]; any other with the digits official QuickJS writes, never with an
+    /// exponent.
+    Radix(u32),
+    /// `Number.prototype.toFixed(digits)`, with `digits` from 0 to 100: a value of 10^21 or
+    /// more as [`Form::Shortest`].
+    Fixed(u32),
+    /// `Number.prototype.toExponential(digits)`, with `digits` from 0 to 100, or as many as
+    /// it takes when `None`.
+    Exponential(Option<u32>),
+    /// `Number.prototype.toPrecision(precision)`, with `precision` from 1 to 100.
+    Precision(u32),
+}
+
+/// `x` written in `form`, and the work that took: the limb operations of the big numbers
+/// it multiplied, divided and wrote out, 0 for most Numbers, about 4,000 at most.
+pub fn number_text(x: f64, form: Form) -> (String, u64) {
+    match form {
+        Form::Shortest | Form::Radix(10) => dtoa(x, 10, Format::Free, Exponent::Auto),
+        Form::Radix(radix) => {
+            assert!((2..=RADIX_MAX).contains(&radix), "a radix from 2 to 36");
+            dtoa(x, radix, Format::Free, Exponent::Never)
+        }
+        Form::Fixed(_) if x.abs() >= 1e21 || !x.is_finite() => number_text(x, Form::Shortest),
+        Form::Fixed(digits) => dtoa(x, 10, Format::Frac(digits), Exponent::Auto),
+        Form::Exponential(digits) => {
+            let format = match digits {
+                Some(digits) => Format::Fixed(digits + 1),
+                None => Format::Free,
+            };
+            dtoa(x, 10, format, Exponent::Always)
+        }
+        Form::Precision(precision) => dtoa(x, 10, Format::Fixed(precision), Exponent::Auto),
+    }
+}
+
+/// A Number as a string: [`Form::Shortest`].
 pub fn number_to_string(x: f64) -> String {
-    dtoa(x, 10, Format::Free, Exponent::Auto)
+    number_text(x, Form::Shortest).0
 }
 
-/// `Number.prototype.toString(radix)` for a radix from 2 to 36: radix 10 as
-/// [`number_to_string`]; any other with the digits official QuickJS writes, never with an
-/// exponent.
+/// [`Form::Radix`].
 pub fn to_radix_string(x: f64, radix: u32) -> String {
-    assert!((2..=RADIX_MAX).contains(&radix), "a radix from 2 to 36");
-    match radix {
-        10 => number_to_string(x),
-        _ => dtoa(x, radix, Format::Free, Exponent::Never),
-    }
+    number_text(x, Form::Radix(radix)).0
 }
 
-/// `Number.prototype.toFixed(digits)`, with `digits` from 0 to 100: a value of 10^21 or
-/// more as [`number_to_string`].
+/// [`Form::Fixed`].
 pub fn to_fixed(x: f64, digits: u32) -> String {
-    if x.abs() >= 1e21 || !x.is_finite() {
-        return number_to_string(x);
-    }
-    dtoa(x, 10, Format::Frac(digits), Exponent::Auto)
+    number_text(x, Form::Fixed(digits)).0
 }
 
-/// `Number.prototype.toExponential(digits)`, with `digits` from 0 to 100, or as many as
-/// it takes when `None`.
+/// [`Form::Exponential`].
 pub fn to_exponential(x: f64, digits: Option<u32>) -> String {
-    let format = match digits {
-        Some(digits) => Format::Fixed(digits + 1),
-        None => Format::Free,
-    };
-    dtoa(x, 10, format, Exponent::Always)
+    number_text(x, Form::Exponential(digits)).0
 }
 
-/// `Number.prototype.toPrecision(precision)`, with `precision` from 1 to 100.
+/// [`Form::Precision`].
 pub fn to_precision(x: f64, precision: u32) -> String {
-    dtoa(x, 10, Format::Fixed(precision), Exponent::Auto)
+    number_text(x, Form::Precision(precision)).0
 }
 
 /// The decimal digits of a BigInt's text, or of its literal: StringToBigInt's reading

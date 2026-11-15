@@ -909,3 +909,47 @@ fn an_error_message_names_a_long_bigint_or_string_without_writing_it_out() {
         assert!(took.as_secs_f64() < 0.1, "{work}: {took:?}");
     }
 }
+
+/// The time a unit of fuel takes for `work` done 2,000 times in a loop; the least of three
+/// runs.
+fn time_per_unit_of(work: &str) -> f64 {
+    let source = format!("var x; for (var i = 0; i < 2000; i++) x = {work};");
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", &source).unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_unit_of_fuel_spent_writing_a_number_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    for work in [
+        "String(5e-324)",
+        "String(1.5e-323)",
+        "String(1.7976931348623157e308)",
+        "'' + 2.2250738585072014e-308",
+        "(1.5e-323).toString(3)",
+        "(5e-324).toString(7)",
+        "(1.7976931348623157e308).toString(36)",
+        "(1.5e-323).toExponential()",
+        "(1.5e-323).toPrecision(100)",
+        "(1.7976931348623157e308).toPrecision(100)",
+        "(1e20 + 1).toFixed(100)",
+        "JSON.stringify(5e-324)",
+        "({})[5e-324]",
+    ] {
+        let unit = time_per_unit_of(work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.24 to 1.2
+        // times as long; 22 times for the text of 5e-324 before the work was charged.
+        assert!(
+            unit < 4.0 * plain,
+            "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
+        );
+    }
+}

@@ -11,6 +11,7 @@ use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::string::{CodeUnits, JsString, StringBuilder};
 use crate::unicode;
+use luna_js_num::Form;
 
 pub(super) fn install(rt: &mut Runtime) {
     let object_prototype = rt.intrinsic(Intrinsic::ObjectPrototype);
@@ -545,7 +546,7 @@ fn from_code_point(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion 
         rt.charge(1)?;
         let code = rt.to_number(value)?;
         if !luna_js_num::is_integer(code) || !(0.0..=1_114_111.0).contains(&code) {
-            let shown = luna_js_num::number_to_string(code);
+            let shown = rt.number_text(code, Form::Shortest)?;
             return Err(rt.range_error(&format!("{shown} is not a code point")));
         }
         let character = char::from_u32(code as u32);

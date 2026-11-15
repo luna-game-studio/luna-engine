@@ -9,8 +9,8 @@ mod dtoa;
 pub use libm;
 
 pub use dtoa::{
-    integer_text, is_white_space, number_to_string, parse_float, parse_int, parse_literal,
-    string_to_number, to_exponential, to_fixed, to_precision, to_radix_string,
+    Form, integer_text, is_white_space, number_text, number_to_string, parse_float, parse_int,
+    parse_literal, string_to_number, to_exponential, to_fixed, to_precision, to_radix_string,
 };
 
 /// `x` modulo 2^32 after truncation; NaN and the infinities are 0 (ECMA-262 ToUint32).

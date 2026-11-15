@@ -7,11 +7,12 @@ use super::bigint::{Numeric, bigint_equal};
 use crate::atom::{Atom, Key, Name, Symbol};
 use crate::bigint::BigInt;
 use crate::heap::Value;
-use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::string::{JsString, STRING_SIZE, StringBuilder};
+use luna_js_num::Form;
 
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,13 +192,22 @@ impl Runtime {
         }
     }
 
+    /// `x` written in `form`, charged a unit for each 128 limb operations of the big numbers
+    /// that took: nothing for most Numbers.
+    pub(crate) fn number_text(&mut self, x: f64, form: Form) -> Result<String, Exception> {
+        let (text, work) = luna_js_num::number_text(x, form);
+        self.charge(work / LIMB_OPS_PER_UNIT)?;
+        Ok(text)
+    }
+
     /// ToString.
     pub fn to_string(&mut self, value: &Value) -> Result<JsString, Exception> {
         if let Some(string) = JsString::from_value(value) {
             return Ok(string);
         }
         if let Some(number) = value.as_number() {
-            return Ok(self.string(&number_to_string(number)));
+            let text = self.number_text(number, Form::Shortest)?;
+            return Ok(self.string(&text));
         }
         let fixed = match type_of(value) {
             Type::Undefined => Atom::UNDEFINED,
