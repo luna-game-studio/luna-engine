@@ -289,9 +289,10 @@ impl Scan<'_> {
                     self.line_break = true;
                 }
                 self.at = end;
-            } else if self.goal == Goal::Script && self.bytes[at..].starts_with(b"<!--") {
-                self.skip_line();
-            } else if at == 0 && self.bytes.starts_with(b"#!") {
+            } else if (self.goal == Goal::Script && self.bytes[at..].starts_with(b"<!--"))
+                || (at == 0 && self.bytes.starts_with(b"#!"))
+            {
+                // An HTML-like opening comment in a script, or a hashbang.
                 self.skip_line();
             } else if let Some(c) = self.wide_char(at).filter(|c| is_space(*c)) {
                 self.at += c.len_utf8();
