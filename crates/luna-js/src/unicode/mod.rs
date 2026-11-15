@@ -53,10 +53,14 @@ impl CharSet {
 
     /// Adds the code points from `first` to `last`.
     pub fn add(&mut self, first: u32, last: u32) {
-        let in_order = self.0.last().is_none_or(|range| range.1 + 1 < first);
-        self.0.push((first, last));
-        if !in_order {
-            self.tidy();
+        match self.0.last_mut() {
+            // What starts in the last range or right after it makes that range longer.
+            Some(range) if range.0 <= first && first <= range.1 + 1 => range.1 = range.1.max(last),
+            Some(range) if first <= range.1 => {
+                self.0.push((first, last));
+                self.tidy();
+            }
+            _ => self.0.push((first, last)),
         }
     }
 
@@ -251,14 +255,26 @@ pub fn binary_property(name: &str) -> Option<CharSet> {
 
 /// The code points a regular expression's `\p{name}` or `\p{name=value}` stands for: a
 /// general category, a script or a script's extensions by value, or alone a general
-/// category's value or a binary property. Names are exact.
-pub fn property(name: &str, value: Option<&str>) -> Option<CharSet> {
+/// category's value or a binary property. Names are exact. With the set comes how many
+/// bytes of the tables of general categories and of scripts were read for it: what the work
+/// grows with beyond the set's ranges.
+pub fn property(name: &str, value: Option<&str>) -> Option<(CharSet, usize)> {
+    let categories = tables::CATEGORY_RUNS.len();
+    let scripts = tables::SCRIPT_RUNS.len();
     match (name, value) {
-        ("General_Category" | "gc", Some(value)) => general_category(value),
-        ("Script" | "sc", Some(value)) => script(value),
-        ("Script_Extensions" | "scx", Some(value)) => script_extensions(value),
+        ("General_Category" | "gc", Some(value)) => Some((general_category(value)?, categories)),
+        ("Script" | "sc", Some(value)) => Some((script(value)?, scripts)),
+        ("Script_Extensions" | "scx", Some(value)) => Some((
+            script_extensions(value)?,
+            scripts + tables::SCRIPT_EXTENSION_RUNS.len(),
+        )),
         (_, Some(_)) => None,
-        (name, None) => general_category(name).or_else(|| binary_property(name)),
+        // Of the binary properties only `Assigned` is read from the general categories.
+        (name, None) => match general_category(name) {
+            Some(set) => Some((set, categories)),
+            None if name == "Assigned" => Some((binary_property(name)?, categories)),
+            None => Some((binary_property(name)?, 0)),
+        },
     }
 }
 
@@ -281,23 +297,25 @@ fn has_property(index: usize, code: u32) -> bool {
     false
 }
 
+/// ECMAScript's WhiteSpace and LineTerminator: ranges in order, both ends inside.
+pub const WHITE_SPACE: [(u32, u32); 10] = [
+    (0x09, 0x0D),
+    (0x20, 0x20),
+    (0xA0, 0xA0),
+    (0x1680, 0x1680),
+    (0x2000, 0x200A),
+    (0x2028, 0x2029),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x3000, 0x3000),
+    (0xFEFF, 0xFEFF),
+];
+
 /// Whether `code` is ECMAScript's WhiteSpace or LineTerminator: what `trim` removes and `\s`
 /// matches.
 pub fn is_white_space(code: u32) -> bool {
-    matches!(
-        code,
-        0x09..=0x0D
-            | 0x20
-            | 0xA0
-            | 0x1680
-            | 0x2000..=0x200A
-            | 0x2028
-            | 0x2029
-            | 0x202F
-            | 0x205F
-            | 0x3000
-            | 0xFEFF
-    )
+    let inside = |range: &(u32, u32)| range.0 <= code && code <= range.1;
+    WHITE_SPACE.iter().any(inside)
 }
 
 /// `units` without the white space at its start, at its end, or both.

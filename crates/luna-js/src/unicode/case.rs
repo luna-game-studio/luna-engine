@@ -42,14 +42,6 @@ fn mapped(table: &[[u32; 2]], code: u32) -> u32 {
     }
 }
 
-/// The code points a table of runs maps to something else.
-fn mapped_codes(table: &[[u32; 2]]) -> impl Iterator<Item = u32> + '_ {
-    table.iter().flat_map(|&[run, _]| {
-        let (start, count, step) = (run & 0x1F_FFFF, run >> 21 & 0x3FF, (run >> 31) + 1);
-        (0..count).map(move |index| start + index * step)
-    })
-}
-
 /// The several code units `code` maps to, when a table of such mappings lists it.
 fn special(table: &'static [[u16; 4]], code: u32) -> Option<&'static [u16]> {
     let unit = u16::try_from(code).ok()?;
@@ -146,22 +138,39 @@ pub fn canonicalize(code: u32, unicode: bool) -> u32 {
 }
 
 impl CharSet {
-    /// Replaces each code point of the set by what `canonicalize` gives for it.
-    pub fn canonicalize(&mut self, unicode: bool) {
+    /// Replaces each code point of the set by what `canonicalize` gives for it, and gives
+    /// how many it replaced. The work grows with the set's ranges and that number, not with
+    /// the tables.
+    pub fn canonicalize(&mut self, unicode: bool) -> usize {
         let table = if unicode {
             &tables::FOLD[..]
         } else {
             &tables::UPPER[..]
         };
         let (mut changed, mut images) = (Vec::new(), Vec::new());
-        for code in mapped_codes(table).filter(|code| self.contains(*code)) {
-            let image = canonicalize(code, unicode);
-            if image != code {
-                changed.push((code, code));
-                images.push((image, image));
+        for &(first, last) in self.ranges() {
+            // The runs from the last one that starts at or before the range.
+            let before = table.partition_point(|run| run[0] & 0x1F_FFFF <= first);
+            for &[run, _] in &table[before.saturating_sub(1)..] {
+                let (start, count, step) = (run & 0x1F_FFFF, run >> 21 & 0x3FF, (run >> 31) + 1);
+                if start > last {
+                    break;
+                }
+                // The run's code points that are in the range.
+                let skipped = first.saturating_sub(start).div_ceil(step);
+                for index in skipped..count.min((last - start) / step + 1) {
+                    let code = start + index * step;
+                    let image = canonicalize(code, unicode);
+                    if image != code {
+                        changed.push((code, code));
+                        images.push((image, image));
+                    }
+                }
             }
         }
+        let replaced = changed.len();
         self.subtract(&CharSet::from_ranges(changed));
         self.union(&CharSet::from_ranges(images));
+        replaced
     }
 }

@@ -525,6 +525,165 @@ fn compiling_costs_a_unit_of_fuel_for_each_code_unit_of_the_pattern() {
 }
 
 #[test]
+fn compiling_costs_a_unit_of_fuel_for_each_range_a_set_gains() {
+    // Beyond the pattern's code units, which `fuel` takes off here.
+    let gains = |pattern: &str, flags: &str| fuel(pattern, flags) - units(pattern).len() as u64;
+    // A character or a range written in a class is one range.
+    assert_eq!(gains("[a]", ""), 1);
+    assert_eq!(gains("[a-c]", ""), 1);
+    assert_eq!(gains("[abc]", ""), 3);
+    assert_eq!(gains("[^a-cx]", "u"), 2);
+    // A class escape is the ranges it stands for, in a class or alone.
+    for (escape, ranges) in [("d", 1), ("D", 2), ("w", 4), ("W", 5), ("s", 10), ("S", 11)] {
+        assert_eq!(gains(&format!("\\{escape}"), ""), ranges, "{escape}");
+        assert_eq!(gains(&format!("[\\{escape}]"), "u"), ranges, "{escape}");
+        assert_eq!(
+            gains(&format!("[x\\{escape}]"), "v"),
+            1 + ranges,
+            "{escape}"
+        );
+    }
+    assert_eq!(gains("[\\d-a]", ""), 1 + 1 + 1);
+    // Under `i` each character that its canonical form replaces is one more: the upper case
+    // outside Unicode mode, the folded case inside.
+    assert_eq!(gains("[k]", "i"), 1 + 1);
+    assert_eq!(gains("[K]", "i"), 1);
+    assert_eq!(gains("[k]", "iu"), 1);
+    assert_eq!(gains("[K]", "iu"), 1 + 1);
+    assert_eq!(gains("[a-z]", "i"), 1 + 26);
+    assert_eq!(gains("[A-Z_a-z]", "i"), 1 + 1 + 1 + 26);
+    assert_eq!(gains("(?i:[k])[k]", ""), 1 + 1 + 1);
+    // A character outside a class is no set.
+    assert_eq!(gains("k", "i"), 0);
+    // A property is the bytes of the table of general categories or of scripts read for
+    // it, and its ranges.
+    let (categories, scripts, extensions) = (8378, 3525, 1278);
+    let ranges = |set: Option<unicode::CharSet>| set.unwrap().ranges().len() as u64;
+    assert_eq!(gains("\\p{Zl}", "u"), categories + 1);
+    assert_eq!(gains("\\P{Zl}", "u"), categories + 2);
+    assert_eq!(gains("[\\p{gc=Zl}]", "v"), categories + 1);
+    let letters = ranges(unicode::general_category("L"));
+    assert_eq!(gains("\\p{L}", "u"), categories + letters);
+    assert_eq!(gains("\\p{L}\\p{L}", "u"), 2 * (categories + letters));
+    let greek = ranges(unicode::script("Greek"));
+    assert_eq!(gains("\\p{sc=Greek}", "u"), scripts + greek);
+    let greek = ranges(unicode::script_extensions("Greek"));
+    assert_eq!(gains("\\p{scx=Greek}", "u"), scripts + extensions + greek);
+    // A binary property is read from a table of its own, a range at a time.
+    assert_eq!(gains("\\p{ASCII}", "u"), 1);
+    assert_eq!(gains("\\p{Any}", "v"), 1);
+    assert_eq!(
+        gains("\\p{Assigned}", "u"),
+        categories + ranges(unicode::binary_property("Assigned"))
+    );
+    let hex = ranges(unicode::binary_property("ASCII_Hex_Digit"));
+    assert_eq!(hex, 3);
+    assert_eq!(gains("\\p{AHex}", "u"), hex);
+    // Under `i` the characters of a property that their folded case replaces: here the
+    // six capital letters.
+    assert_eq!(gains("\\p{AHex}", "iu"), 2 + 6);
+    assert_eq!(gains("\\P{AHex}", "iv"), 3 + 6);
+    // With `v` a class used as an operand is the ranges and the strings it holds, a string
+    // of one character is a range, and the result of each `&&` and `--` is what it holds.
+    assert_eq!(gains("[a[b]]", "v"), 1 + 1 + 1);
+    assert_eq!(gains("[a[bd][^e]]", "v"), 1 + 2 + 2 + 1 + 2);
+    assert_eq!(gains("[\\q{a|bc|d|}]", "v"), 2);
+    assert_eq!(gains("[x[\\q{a|bc|d|}]]", "v"), 1 + 2 + (2 + 2));
+    assert_eq!(gains("[[a-z]--m]", "v"), (1 + 1) + 1 + 2);
+    assert_eq!(gains("[[a-z]--m--q]", "v"), (1 + 1) + 1 + 2 + 1 + 3);
+    assert_eq!(gains("[[ab]&&[bc]]", "v"), (2 + 1) + (2 + 1) + 1);
+    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + 0 + (1 + 1));
+    // The count is exact: a unit less ends the compile with nothing left.
+    let short = Budget {
+        fuel: 5 + 1 + 26 - 1,
+        ..AMPLE
+    };
+    assert_eq!(
+        limited("[a-z]", "i", short),
+        (Err(Stop::Fuel), Budget { fuel: 0, ..AMPLE })
+    );
+    // A compile that ends for memory has taken no fuel for the sets after the one that
+    // did not fit.
+    let one = Budget {
+        memory: 16 + 24,
+        ..AMPLE
+    };
+    let (outcome, left) = limited(&"[a][b][c][d]".repeat(1000), "", one);
+    assert_eq!(outcome, Err(Stop::Memory));
+    assert_eq!(AMPLE.fuel - left.fuel, 12_000 + 2);
+}
+
+/// The nanoseconds compiling takes for each unit of fuel it costs: the least of three runs.
+fn nanoseconds_a_unit(pattern: &str, flags: &str) -> f64 {
+    let pattern = units(pattern);
+    let flags = Flags::parse(&units(flags)).unwrap();
+    let run = |_| {
+        let mut budget = AMPLE;
+        let start = std::time::Instant::now();
+        let outcome = Program::compile(&pattern, flags, &mut budget);
+        let elapsed = start.elapsed();
+        assert!(matches!(outcome, Ok(Ok(_))));
+        elapsed.as_nanos() as f64 / (AMPLE.fuel - budget.fuel) as f64
+    };
+    (0..3).map(run).fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn no_pattern_takes_ten_times_the_time_of_a_plain_one_for_a_unit_of_fuel() {
+    let plain = nanoseconds_a_unit(&"a".repeat(1_000_000), "");
+    let astral = |count: u32| -> String {
+        let character = |index| char::from_u32(0x10000 + 2 * index).unwrap();
+        (0..count).map(character).collect()
+    };
+    let rows = [
+        (
+            "a class of characters apart",
+            format!("[{}]", astral(200_000)),
+            "u",
+        ),
+        ("the same with v", format!("[{}]", astral(200_000)), "v"),
+        (
+            "the same in strings",
+            format!("[\\q{{{}}}]", astral(100_000).replace("", "|")),
+            "v",
+        ),
+        ("white space", "\\s".repeat(100_000), ""),
+        ("a general category", "\\p{L}".repeat(4000), "u"),
+        ("a small general category", "\\p{Zl}".repeat(4000), "u"),
+        ("a script's extensions", "\\p{scx=Latin}".repeat(4000), "u"),
+        ("a category ignoring case", "\\P{Lu}".repeat(4000), "iu"),
+        (
+            "a character ignoring case",
+            format!("[{}]", "a".repeat(200_000)),
+            "i",
+        ),
+        ("classes ignoring case", "[a]".repeat(100_000), "iu"),
+        (
+            "a wide class ignoring case",
+            "[\\0-\\uffff]".repeat(2000),
+            "i",
+        ),
+        (
+            "a category less characters",
+            format!("[\\p{{L}}{}]", "--a".repeat(50_000)),
+            "v",
+        ),
+        (
+            "nested classes",
+            format!("{}\\p{{L}}{}", "[a".repeat(250), "]".repeat(250)).repeat(40),
+            "v",
+        ),
+    ];
+    for (name, pattern, flags) in &rows {
+        let found = nanoseconds_a_unit(pattern, flags);
+        assert!(
+            found < 10.0 * plain,
+            "{name}: {found:.0} ns a unit, a plain pattern {plain:.0}"
+        );
+    }
+}
+
+#[test]
 fn equal_sets_of_a_pattern_are_one_set_of_its_program() {
     let letters = unicode::general_category("L").unwrap().ranges().len() as u64;
     // The whole match's name; save_start, set, save_end and match; the set.

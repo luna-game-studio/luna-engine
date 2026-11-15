@@ -124,6 +124,11 @@ impl ClassSet {
             ..ClassSet::default()
         }
     }
+
+    /// How many ranges and strings the class holds: what reading all of it costs.
+    fn held(&self) -> usize {
+        self.set.ranges().len() + self.strings.len()
+    }
 }
 
 /// One element of a class or one escape: a character, or a set.
@@ -814,12 +819,19 @@ impl Parser<'_> {
         self.at += 2;
         let invalid = fail_at("invalid escape", start);
         let code = match char::from_u32(unit).unwrap_or('\u{FFFD}') {
-            'd' => return Ok(Atom::Set(ClassSet::of(digits()))),
-            'D' => return Ok(Atom::Set(ClassSet::of(inverse(digits())))),
-            's' => return Ok(Atom::Set(ClassSet::of(white_space()))),
-            'S' => return Ok(Atom::Set(ClassSet::of(inverse(white_space())))),
-            'w' => return Ok(Atom::Set(ClassSet::of(word_characters()))),
-            'W' => return Ok(Atom::Set(ClassSet::of(inverse(word_characters())))),
+            letter @ ('d' | 'D' | 's' | 'S' | 'w' | 'W') => {
+                let ranges = match letter.to_ascii_lowercase() {
+                    'd' => &DIGITS[..],
+                    's' => &unicode::WHITE_SPACE[..],
+                    _ => &WORD_CHARACTERS[..],
+                };
+                let mut set = CharSet::from_ranges(ranges.iter().copied());
+                if letter.is_ascii_uppercase() {
+                    set.invert();
+                }
+                self.gain(set.ranges().len())?;
+                return Ok(Atom::Set(ClassSet::of(set)));
+            }
             'p' | 'P' if self.unicode => {
                 return Ok(Atom::Set(ClassSet::of(self.property(unit == 0x50)?)));
             }
@@ -910,7 +922,7 @@ impl Parser<'_> {
         if !self.eat('}') {
             return self.fail("invalid property name");
         }
-        let Some(mut set) = unicode::property(&name, value.as_deref()) else {
+        let Some((mut set, read)) = unicode::property(&name, value.as_deref()) else {
             let of_strings = value.is_none() && STRING_PROPERTIES.contains(&name.as_str());
             let message = match of_strings {
                 true if self.unicode_sets && !negate => {
@@ -923,25 +935,44 @@ impl Parser<'_> {
         };
         // With `v` the complement is taken among the canonical characters; without it the
         // complement is canonicalized.
+        let mut replaced = 0;
         if self.ignore_case && self.unicode_sets {
-            set.canonicalize(true);
+            replaced = set.canonicalize(true);
         }
         if negate {
             set.invert();
         }
         if self.ignore_case && !self.unicode_sets {
-            set.canonicalize(true);
+            replaced = set.canonicalize(true);
         }
+        self.gain(read + set.ranges().len() + replaced)?;
         Ok(set)
     }
 
-    /// The set of one character, or of a range, canonicalized when case is ignored.
-    fn range(&self, first: u32, last: u32) -> CharSet {
+    /// Takes the fuel of `count` ranges a set gained, or of as much other work.
+    fn gain(&mut self, count: usize) -> Result<(), Failure> {
+        Ok(self.budget.charge(count as u64)?)
+    }
+
+    /// The set of one character, or of a range, canonicalized when case is ignored. It costs
+    /// a unit, and one more for each character its canonical form replaces.
+    fn range(&mut self, first: u32, last: u32) -> Result<CharSet, Failure> {
         let mut set = CharSet::from_ranges([(first, last)]);
-        if self.ignore_case {
-            set.canonicalize(self.unicode);
+        let replaced = match self.ignore_case {
+            true => set.canonicalize(self.unicode),
+            false => 0,
+        };
+        self.gain(1 + replaced)?;
+        Ok(set)
+    }
+
+    /// Adds what an atom stands for to the ranges a class is collected in.
+    fn collect(&mut self, ranges: &mut Vec<(u32, u32)>, atom: Atom) -> Result<(), Failure> {
+        match atom {
+            Atom::Char(code) => ranges.extend_from_slice(self.range(code, code)?.ranges()),
+            Atom::Set(class) => ranges.extend_from_slice(class.set.ranges()),
         }
-        set
+        Ok(())
     }
 
     /// Reads a class, at its `[`.
@@ -968,9 +999,10 @@ impl Parser<'_> {
         Ok(class)
     }
 
-    /// Reads the contents of a class without `v`: characters, ranges and escapes.
+    /// Reads the contents of a class without `v`: characters, ranges and escapes. Their
+    /// ranges are collected as they are read and put in order once.
     fn class_ranges(&mut self) -> Result<ClassSet, Failure> {
-        let mut set = CharSet::new();
+        let mut ranges = Vec::new();
         let atom = |parser: &mut Self| match parser.is('\\') {
             true => parser.escape(true),
             false => Ok(Atom::Char(parser.character(parser.unicode))),
@@ -985,8 +1017,7 @@ impl Parser<'_> {
                         if *low > high {
                             return fail_at("range out of order in character class", dash);
                         }
-                        set.union(&self.range(*low, high));
-                        continue;
+                        ranges.extend_from_slice(self.range(*low, high)?.ranges());
                     }
                     _ if self.unicode => {
                         return fail_at("invalid character class range", dash);
@@ -995,21 +1026,15 @@ impl Parser<'_> {
                     // hyphen are in the class, and what follows them starts anew.
                     (_, second) => {
                         for atom in [first, Atom::Char(u32::from('-')), second] {
-                            match atom {
-                                Atom::Char(code) => set.union(&self.range(code, code)),
-                                Atom::Set(class) => set.union(&class.set),
-                            }
+                            self.collect(&mut ranges, atom)?;
                         }
-                        continue;
                     }
                 }
+                continue;
             }
-            match first {
-                Atom::Char(code) => set.union(&self.range(code, code)),
-                Atom::Set(class) => set.union(&class.set),
-            }
+            self.collect(&mut ranges, first)?;
         }
-        Ok(ClassSet::of(set))
+        Ok(ClassSet::of(CharSet::from_ranges(ranges)))
     }
 
     /// Reads the contents of a class with `v`: a union of operands and ranges, or operands
@@ -1025,15 +1050,18 @@ impl Parser<'_> {
             .into_iter()
             .find(|operator| ahead(self, *operator));
         let Some(operator) = operator else {
+            // A union: the ranges are collected as they are read and put in order once.
+            let mut ranges = class.set.ranges().to_vec();
             while self.at < self.pattern.len() && !self.is(']') {
                 if ahead(self, '&') || ahead(self, '-') {
                     return self.fail("invalid set operation in character class");
                 }
                 let (item, _) = self.class_set_item()?;
-                class.set.union(&item.set);
+                ranges.extend_from_slice(item.set.ranges());
                 class.strings.extend(item.strings);
                 class.may_contain_strings |= item.may_contain_strings;
             }
+            class.set = CharSet::from_ranges(ranges);
             return Ok(class);
         };
         if is_range {
@@ -1045,7 +1073,7 @@ impl Parser<'_> {
             }
             self.at += 2;
             let operand = match self.class_set_operand()? {
-                Atom::Char(code) => ClassSet::of(self.range(code, code)),
+                Atom::Char(code) => ClassSet::of(self.range(code, code)?),
                 Atom::Set(operand) => operand,
             };
             if operator == '&' {
@@ -1060,6 +1088,8 @@ impl Parser<'_> {
                     .strings
                     .retain(|string| !operand.strings.contains(string));
             }
+            // The next operation reads the whole result again.
+            self.gain(class.held())?;
         }
         Ok(class)
     }
@@ -1072,12 +1102,12 @@ impl Parser<'_> {
             Atom::Char(low) => low,
         };
         if !self.is('-') || self.is_at(1, '-') {
-            return Ok((ClassSet::of(self.range(low, low)), false));
+            return Ok((ClassSet::of(self.range(low, low)?), false));
         }
         let dash = self.at;
         self.at += 1;
         match self.class_set_operand()? {
-            Atom::Char(high) if low <= high => Ok((ClassSet::of(self.range(low, high)), true)),
+            Atom::Char(high) if low <= high => Ok((ClassSet::of(self.range(low, high)?), true)),
             Atom::Char(_) => fail_at("range out of order in character class", dash),
             Atom::Set(_) => fail_at("invalid character class range", dash),
         }
@@ -1093,7 +1123,12 @@ impl Parser<'_> {
         };
         match (unit(0), unit(1)) {
             (None, _) => self.fail("unterminated character class"),
-            (Some('['), _) => Ok(Atom::Set(self.class()?)),
+            (Some('['), _) => {
+                // The class this one is an operand of reads all it holds.
+                let class = self.class()?;
+                self.gain(class.held())?;
+                Ok(Atom::Set(class))
+            }
             (Some('\\'), Some('q')) => Ok(Atom::Set(self.class_strings()?)),
             (Some('\\'), Some('d' | 'D' | 's' | 'S' | 'w' | 'W' | 'p' | 'P')) => self.escape(true),
             _ => Ok(Atom::Char(self.class_set_character()?)),
@@ -1135,6 +1170,7 @@ impl Parser<'_> {
             return self.fail("invalid escape");
         }
         let mut class = ClassSet::default();
+        let mut characters = Vec::new();
         loop {
             let mut string = Vec::new();
             while !self.is('|') && !self.is('}') {
@@ -1146,12 +1182,14 @@ impl Parser<'_> {
                 });
             }
             if string.len() == 1 {
-                class.set.add(string[0], string[0]);
+                self.gain(1)?;
+                characters.push((string[0], string[0]));
             } else {
                 class.strings.insert(string);
                 class.may_contain_strings = true;
             }
             if self.eat('}') {
+                class.set = CharSet::from_ranges(characters);
                 return Ok(class);
             }
             self.at += 1;
@@ -1159,20 +1197,6 @@ impl Parser<'_> {
     }
 }
 
-fn digits() -> CharSet {
-    CharSet::from_ranges([(0x30, 0x39)])
-}
-
-fn word_characters() -> CharSet {
-    CharSet::from_ranges([(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)])
-}
-
-fn white_space() -> CharSet {
-    let spaces = (0..=0xFFFF).filter(|code| unicode::is_white_space(*code));
-    CharSet::from_ranges(spaces.map(|code| (code, code)))
-}
-
-fn inverse(mut set: CharSet) -> CharSet {
-    set.invert();
-    set
-}
+/// What `\\d` and `\\w` stand for: ranges in order, both ends inside.
+const DIGITS: [(u32, u32); 1] = [(0x30, 0x39)];
+const WORD_CHARACTERS: [(u32, u32); 4] = [(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)];

@@ -171,6 +171,18 @@ fn a_set_of_code_points_unites_intersects_subtracts_and_inverts() {
     either.union(&other);
     assert_eq!(either.ranges(), [(0x10, 0x80)]);
 
+    // What is added at the end of the last range, inside it or after it keeps the order.
+    let mut grown = set.clone();
+    grown.add(0x7B, 0x80);
+    grown.add(0x70, 0x90);
+    grown.add(0x65, 0x66);
+    grown.add(0xA0, 0xA1);
+    grown.add(0xA2, 0xA2);
+    assert_eq!(
+        grown.ranges(),
+        [(0x20, 0x20), (0x30, 0x45), (0x61, 0x90), (0xA0, 0xA2)]
+    );
+
     let mut all = CharSet::new();
     assert!(all.is_empty());
     all.invert();
@@ -389,6 +401,19 @@ fn case_insensitive_matching_canonicalizes_by_upper_case_or_by_simple_folding() 
         canonical(&[(0x30, 0x39), (0x5F, 0x61)], false).ranges(),
         [(0x30, 0x39), (0x41, 0x41), (0x5F, 0x60)]
     );
+    // Ranges that fall anywhere among the tables' runs, and how many code points were
+    // replaced.
+    for unicode_mode in [false, true] {
+        let ranges = (0..0x2_0000).step_by(7).map(|first| (first, first + 3));
+        let mut set = CharSet::from_ranges(ranges.clone());
+        let members: Vec<u32> = ranges.flat_map(|(first, last)| first..=last).collect();
+        let image = |code: &u32| unicode::canonicalize(*code, unicode_mode);
+        let images = CharSet::from_ranges(members.iter().map(|code| (image(code), image(code))));
+        let replaced = members.iter().filter(|code| image(code) != **code).count();
+        assert!(replaced > 500);
+        assert_eq!(set.canonicalize(unicode_mode), replaced);
+        assert_eq!(set, images);
+    }
     for unicode_mode in [false, true] {
         let everything = canonical(&[(0, 0x10FFFF)], unicode_mode);
         for code in [
@@ -779,7 +804,7 @@ fn property_escapes_stand_for_the_code_points_test262_lists_for_them() {
                 Some((name, value)) => (name, Some(value)),
                 None => (escape, None),
             };
-            let set = unicode::property(name, value)
+            let (set, _) = unicode::property(name, value)
                 .unwrap_or_else(|| panic!("\\p{{{escape}}} is unknown"));
             if let Some(code) = difference(&set, &expected)
                 .ranges()
