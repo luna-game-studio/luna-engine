@@ -146,7 +146,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 15] = [
+pub const CHARGES: [Charge; 16] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -206,5 +206,9 @@ pub const CHARGES: [Charge; 15] = [
     Charge {
         work: "BigInt arithmetic and conversions",
         per: "limb operation (the product of the operands' limbs for *, / and %, the square of the result's for **, the square of the limbs for converting to and from text)",
+    },
+    Charge {
+        work: "String's methods, the URI functions, escape and unescape",
+        per: "64 bytes of the string made, and 64 code units searched, compared or read",
     },
 ];

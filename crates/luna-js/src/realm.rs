@@ -237,6 +237,11 @@ impl Runtime {
     pub fn range_error(&mut self, message: &str) -> Exception {
         Exception::new(self.error(Intrinsic::RangeErrorPrototype, message))
     }
+
+    /// A `URIError` to throw.
+    pub fn uri_error(&mut self, message: &str) -> Exception {
+        Exception::new(self.error(Intrinsic::UriErrorPrototype, message))
+    }
 }
 
 // The global environment: the declarative record of `let`, `const` and class bindings, then

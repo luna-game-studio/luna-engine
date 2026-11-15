@@ -409,6 +409,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "for (var i = 0; i < 3000; i++) x.toString(2);",
         ),
         ("BigInt arithmetic and conversions", "", "2n ** 1000000n;"),
+        (
+            "String's methods, the URI functions, escape and unescape",
+            "",
+            "'ab'.repeat(2 ** 25);",
+        ),
     ];
     cases
         .into_iter()
@@ -455,6 +460,33 @@ fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
         ("var big = 7n ** 20000n;", "big.toString();"),
         ("var big = 7n ** 20000n;", "big.toString(3);"),
         ("var text = String(7n ** 20000n);", "BigInt(text);"),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn string_methods_on_long_strings_stop_on_a_small_budget() {
+    let setup = "var long = 'a'.repeat(1 << 22), wide = long + '€';";
+    for work in [
+        "long.indexOf('b');",
+        "long.lastIndexOf('b');",
+        "long.includes('b');",
+        "long.indexOf('a'.repeat(4096) + 'b');",
+        "wide.indexOf('€x');",
+        "long.concat(long);",
+        "'x'.padStart(1 << 22);",
+        "'x'.padEnd(1 << 22, 'yz');",
+        "long.slice(1);",
+        "encodeURIComponent(long);",
+        "decodeURI(long);",
+        "escape(long);",
+        "unescape(long);",
+        "String.raw({ raw: { length: 1e6 } });",
     ] {
         let mut host = Host::new();
         host.run("setup.js", setup).unwrap();

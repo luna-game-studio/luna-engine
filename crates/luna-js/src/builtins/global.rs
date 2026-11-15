@@ -43,6 +43,7 @@ pub(super) fn install(rt: &mut Runtime) {
         ],
     );
     rt.methods(&global, &[("isNaN", 1, is_nan), ("isFinite", 1, is_finite)]);
+    super::uri::install(rt, &global);
     let values = [
         (Atom::INFINITY, Value::number(f64::INFINITY)),
         (Atom::NAN, Value::number(f64::NAN)),

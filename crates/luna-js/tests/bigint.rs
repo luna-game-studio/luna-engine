@@ -56,7 +56,11 @@ fn small_bigints_stay_one_word_and_overflow_into_limbs_without_changing_results(
         ("wrapped", true, 1),
     ] {
         let value = cell(name);
-        assert_eq!((value.is_small(), value.len()), (small, limbs), "{name}");
+        assert_eq!(
+            (value.is_small(), value.limb_count()),
+            (small, limbs),
+            "{name}"
+        );
     }
     assert_eq!(cell("back").as_i64(), Some(i64::MAX));
     assert_eq!(cell("negative").as_i64(), Some(i64::MIN));

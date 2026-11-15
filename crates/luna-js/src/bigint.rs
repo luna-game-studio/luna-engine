@@ -100,7 +100,7 @@ impl BigInt {
     }
 
     /// How many limbs the value takes.
-    pub fn len(&self) -> usize {
+    pub fn limb_count(&self) -> usize {
         match &self.repr {
             Repr::Small(_) => 1,
             Repr::Big(limbs) => limbs.len(),

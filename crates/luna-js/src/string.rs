@@ -18,6 +18,13 @@ enum Units {
     Utf16(Box<[u16]>),
 }
 
+/// A string's code units as they are stored: a byte each, or two.
+#[derive(Clone, Copy)]
+pub enum CodeUnits<'a> {
+    Latin1(&'a [u8]),
+    Utf16(&'a [u16]),
+}
+
 /// The payload of a string's cell.
 struct StringData {
     units: Units,
@@ -66,6 +73,28 @@ impl JsString {
         let mut builder = StringBuilder::new();
         units.iter().for_each(|unit| builder.push(*unit));
         builder.finish(heap)
+    }
+
+    /// The string of `units`, each one a Latin-1 character.
+    pub fn from_latin1(heap: &mut Heap, units: &[u8]) -> JsString {
+        let (units, hash) = (Units::Latin1(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
+    /// The code units from `start` to `end`, not included.
+    pub fn slice(&self, heap: &mut Heap, start: usize, end: usize) -> JsString {
+        match &self.0.units {
+            Units::Latin1(units) => JsString::from_latin1(heap, &units[start..end]),
+            Units::Utf16(units) => JsString::from_utf16(heap, &units[start..end]),
+        }
+    }
+
+    /// The code units where they are stored.
+    pub fn code_units(&self) -> CodeUnits<'_> {
+        match &self.0.units {
+            Units::Latin1(units) => CodeUnits::Latin1(units),
+            Units::Utf16(units) => CodeUnits::Utf16(units),
+        }
     }
 
     /// The string `value` refers to, when it refers to one.

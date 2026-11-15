@@ -9,7 +9,9 @@
 //! a message or `stack`, never recurses or grows a value without bound, never lists the
 //! keys of an intrinsic or of the global object, and uses `**` only where ECMA-262 gives
 //! the result exactly: the other powers are the math library's, as are `Math`'s
-//! transcendental functions, which it never calls.
+//! transcendental functions, which it never calls. An HTML method of `String.prototype`
+//! is given a string: official QuickJS throws for `null` and `undefined`, where ECMA-262
+//! writes them.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -73,6 +75,9 @@ pub const EDGES: &[&str] = &[
     "-1n",
     "(2n ** 64n)",
     "(-(2n ** 63n) - 1n)",
+    "\"\\u00e9a\\u00ff\"",
+    "\"\\u20ac\\uD83D\\uDE00b\"",
+    "\"\\t a%41\\u3000\"",
 ];
 
 /// How an operator is written around its operands.
@@ -193,11 +198,11 @@ const CALLS: &[&str] = &[
     "isFinite(@)",
     "Object.is(@, @)",
     "Array.isArray(@)",
-    "Object.keys(keyed(@))",
-    "Object.values(keyed(@))",
-    "Object.entries(keyed(@))",
-    "Object.getOwnPropertyNames(keyed(@))",
-    "Object.assign({}, keyed(@), keyed(@))",
+    "Object.keys(@)",
+    "Object.values(@)",
+    "Object.entries(@)",
+    "Object.getOwnPropertyNames(@)",
+    "Object.assign({}, @, @)",
     "Object.isFrozen(@)",
     "Object.isExtensible(@)",
     "Number(@)",
@@ -238,6 +243,42 @@ const CALLS: &[&str] = &[
     "Object(@) + 1n",
     "-(@) * (@ - 3n)",
     "(@) ** 3n",
+    "String(@).at(@)",
+    "String(@).charAt(@)",
+    "String(@).charCodeAt(@)",
+    "String(@).codePointAt(@)",
+    "String(@).concat(@, @)",
+    "String(@).indexOf(@, @)",
+    "String(@).lastIndexOf(@, @)",
+    "String(@).includes(@, @)",
+    "String(@).startsWith(@, @)",
+    "String(@).endsWith(@, @)",
+    "String(@).slice(@, @)",
+    "String(@).substring(@, @)",
+    "String(@).substr(@, @)",
+    "String(@).repeat(@)",
+    "String(@).repeat(3)",
+    "String(@).padStart(@, @)",
+    "String(@).padEnd(9, @)",
+    "String(@).trim()",
+    "String(@).trimStart()",
+    "String(@).trimEnd()",
+    "String(@).isWellFormed()",
+    "String(@).toWellFormed()",
+    "String(@).anchor(String(@))",
+    "String.prototype.at.call(@, @)",
+    "String.prototype.concat.call(@, @)",
+    "String.fromCharCode(@, @)",
+    "String.fromCodePoint(@)",
+    "String.raw({ raw: [@, @] }, @)",
+    "new String(@).length",
+    "Object.getOwnPropertyNames(new String(@))",
+    "encodeURIComponent(@)",
+    "encodeURI(@)",
+    "decodeURIComponent(@)",
+    "decodeURI(@)",
+    "escape(@)",
+    "unescape(@)",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
@@ -247,14 +288,12 @@ const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
 /// stored string short. `flat` keeps an array out of an array, so that no array holds
 /// itself, and `near` keeps a key of an array a small index or no index, so that no array
 /// is long: converting an array to a string visits every index below its length, and
-/// itself again when it holds itself. `keyed` keeps a string from what lists an object's
-/// keys, until a String object has its indices and `length` as keys.
+/// itself again when it holds itself.
 const START: &[&str] = &[
     "var t;",
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
     "function flat(x) { return Array.isArray(x) ? x.length : x; }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
-    "function keyed(x) { return typeof x === \"string\" ? x.length : x; }",
 ];
 
 fn form(operator: usize) -> Form {
@@ -498,10 +537,7 @@ impl Generator {
             ),
             9 => format!("for (var k in {object}) out(k);"),
             10 => format!("out(Object.getOwnPropertyDescriptor({object}, \"{property}\"));"),
-            11 => format!(
-                "out(Object.assign({{}}, {object}, keyed({})));",
-                self.expr(2)
-            ),
+            11 => format!("out(Object.assign({{}}, {object}, {}));", self.expr(2)),
             _ => format!(
                 "out({object}, Object.keys({object}), Object.getOwnPropertyNames({object}));"
             ),

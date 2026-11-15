@@ -109,7 +109,7 @@ impl Runtime {
         big: &BigInt,
         radix: u32,
     ) -> Result<JsString, Exception> {
-        self.charge(bigint::conversion_cost(big.len()))?;
+        self.charge(bigint::conversion_cost(big.limb_count()))?;
         let text = bigint::to_string(&big.limbs(), radix);
         self.string_room(text.len(), true)?;
         Ok(self.string(&text))

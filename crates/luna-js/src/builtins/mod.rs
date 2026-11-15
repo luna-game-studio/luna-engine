@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod annex_b;
 mod array;
 mod bigint;
 mod boolean;
@@ -14,6 +15,7 @@ mod number;
 mod object;
 mod string;
 mod symbol;
+mod uri;
 
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
