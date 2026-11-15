@@ -14,10 +14,10 @@ pub use crate::backend::Backend;
 use crate::backend::CHOSEN;
 use crate::source::Source;
 
-/// The backends this build runs trusted script modules on: QuickJS-NG, V8 with the feature
-/// `v8`, and the browser's JS engine in the web build.
+/// The backends this build runs trusted script modules on: QuickJS-NG, and the browser's JS
+/// engine in the web build.
 pub fn backends() -> Vec<Backend> {
-    [Backend::QuickJs, Backend::V8, Backend::Browser]
+    [Backend::QuickJs, Backend::Browser]
         .into_iter()
         .filter(|b| b.built())
         .collect()

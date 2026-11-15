@@ -1047,31 +1047,10 @@ pub(crate) struct RawFn {
     pub(crate) name: &'static str,
     pub(crate) raw: Raw,
     pub(crate) args: &'static [Kind],
-    /// It may run other modules' code (an API call, an invoked capability), so an engine that
-    /// keeps its context entered on the thread leaves it for the call.
-    #[cfg_attr(
-        not(all(feature = "v8", not(target_arch = "wasm32"))),
-        allow(dead_code)
-    )]
-    pub(crate) calls_out: bool,
 }
 
 const fn f(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
-    RawFn {
-        name,
-        raw,
-        args,
-        calls_out: false,
-    }
-}
-
-const fn out(name: &'static str, raw: Raw, args: &'static [Kind]) -> RawFn {
-    RawFn {
-        name,
-        raw,
-        args,
-        calls_out: true,
-    }
+    RawFn { name, raw, args }
 }
 
 use Kind::{Bytes, Ids, Num, Text};
@@ -1091,9 +1070,9 @@ pub(crate) const RAW: &[RawFn] = &[
     f("register_capability", Raw::RegisterCapability, &[Text, Num]),
     f("provide_api", Raw::ProvideApi, &[Text, Num, Text]),
     f("use_api", Raw::UseApi, &[Text]),
-    out("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
-    out("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
-    out("step", Raw::Step, &[Num, Num]),
+    f("api_call", Raw::ApiCall, &[Num, Num, Bytes, Bytes]),
+    f("invoke_capability", Raw::InvokeCapability, &[Text, Text]),
+    f("step", Raw::Step, &[Num, Num]),
     f("violation", Raw::Violation, &[Text]),
     f("read_component", Raw::ReadComponent, &[Num, Num, Bytes]),
     f("read_events", Raw::ReadEvents, &[Num, Num]),

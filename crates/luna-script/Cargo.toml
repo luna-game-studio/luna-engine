@@ -3,7 +3,7 @@ name = "luna-script"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "luna.script: the script host that runs TypeScript and JavaScript script modules on QuickJS-NG, V8 or the browser's JS engine"
+description = "luna.script: the script host that runs TypeScript and JavaScript script modules on QuickJS-NG or the browser's JS engine"
 
 [features]
 default = ["module"]
@@ -11,9 +11,6 @@ default = ["module"]
 contract = []
 # The running module: the script host's `Module` impl.
 module = ["contract"]
-# Trusted script modules run on V8 natively (+47.7 MB stripped; the `v8` crate downloads a
-# prebuilt static library when it builds). Off by default.
-v8 = ["dep:v8"]
 
 [dependencies]
 luna-abi = { path = "../luna-abi" }
@@ -38,7 +35,6 @@ serde_json = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Parallel systems run their chunks on the job pool, one replica per pool thread.
 rayon.workspace = true
-v8 = { version = "152.2.0", optional = true }
 
 # The browser backend: the engine module's exports and its script realm's page-side code.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

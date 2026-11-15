@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use luna_app::{App, ModuleState};
-use luna_script::testing::{Backend, backends, with_backend};
+use luna_script::testing::{Backend, backends, check_script_module, with_backend};
 use serde_json::json;
 
 /// Counts in its system and doubles numbers through a capability.
@@ -28,19 +28,75 @@ fn counter(app: &mut App, name: &str) -> luna_ecs::Entity {
 }
 
 #[test]
-#[cfg(not(feature = "v8"))]
-fn the_default_build_has_no_v8() {
-    assert_eq!(backends(), [Backend::QuickJs]);
+fn a_trusted_module_runs_on_quickjs_ng_natively() {
     let mut app = app();
     counter(&mut app, "t.plain");
     assert_eq!(listed(&mut app, "t.plain")["backend"], "quickjs");
+}
 
-    let r = with_backend(Backend::V8, || {
-        script(&mut app, "t.fast", "", "export function load() {}")
-    });
+#[test]
+fn the_backends_are_quickjs_ng_and_the_browsers() {
+    assert_eq!(backends(), [Backend::QuickJs]);
+    for backend in [Backend::QuickJs, Backend::Browser] {
+        // The match names every backend there is.
+        let name = match backend {
+            Backend::QuickJs => "quickjs",
+            Backend::Browser => "browser",
+        };
+        assert_eq!(backend.name(), name);
+    }
+    // In a process of its own, so the variable reaches no other test.
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_trusted_module_runs_on_quickjs_ng_natively"])
+        .env("LUNA_SCRIPT_BACKEND", "v8")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "the module loaded: {text}");
+    let why = "LUNA_SCRIPT_BACKEND is `v8`; it is `quickjs` or `browser`";
+    assert!(text.contains(why), "{text}");
+}
 
-    let why = r.unwrap_err().to_string();
-    assert!(why.contains("feature `v8`"), "{why}");
+#[test]
+fn check_script_module_runs_every_example_interpreted_and_compiled() {
+    type Setup = fn(&mut App);
+    let examples: [(&str, Setup); 4] = [
+        (
+            "../../examples/demo/assets/modules/counter/counter.luna",
+            |_| {},
+        ),
+        ("examples/orbit/orbit.luna", |_| {}),
+        ("examples/guide/spin.luna", |app| {
+            enable_eval(app);
+            app.add_module(luna_scene::SceneModule).unwrap();
+        }),
+        ("examples/turret/turret.luna", |app| {
+            app.add_module(luna_scene::SceneModule).unwrap();
+            let physics = luna_physics_module::PhysicsModule::default();
+            app.add_module(physics).unwrap();
+        }),
+    ];
+    for (manifest, setup) in examples {
+        // The form and backend of the module in every App the check runs it in.
+        let runs = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let make = || {
+            let mut app = app();
+            setup(&mut app);
+            let name = luna_script::load(&mut app, manifest).unwrap();
+            let listed = listed(&mut app, &name);
+            let text = |key: &str| listed[key].as_str().unwrap().to_string();
+            runs.borrow_mut()
+                .insert(format!("{} on {}", text("form"), text("backend")));
+            app
+        };
+
+        let dir = std::path::Path::new(manifest).parent().unwrap();
+        check_script_module(make, dir).unwrap_or_else(|p| panic!("{manifest}: {p:#?}"));
+
+        let runs: Vec<String> = runs.into_inner().into_iter().collect();
+        let both = ["compiled on quickjs", "interpreted on quickjs"];
+        assert_eq!(runs, both, "{manifest}");
+    }
 }
 
 #[test]
@@ -54,31 +110,6 @@ fn the_browser_backend_runs_only_in_the_web_build() {
     let why = r.unwrap_err().to_string();
     assert!(why.contains("only in the web build"), "{why}");
     assert!(!backends().contains(&Backend::Browser));
-}
-
-#[test]
-#[cfg(feature = "v8")]
-fn a_trusted_module_runs_on_v8_and_a_sandboxed_one_on_quickjs() {
-    assert_eq!(backends(), [Backend::QuickJs, Backend::V8]);
-    let mut app = app();
-    let fast = counter(&mut app, "t.fast");
-    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-    let settings = app
-        .registry
-        .get_mut::<luna_script::ScriptSettings>(host)
-        .unwrap();
-    settings.trust = luna_script::TRUST_NONE;
-    let boxed = counter(&mut app, "t.boxed");
-
-    app.update();
-    app.update();
-
-    assert_eq!(listed(&mut app, "t.fast")["backend"], "v8");
-    assert_eq!(listed(&mut app, "t.boxed")["backend"], "quickjs");
-    assert_eq!(u32_of(&app, fast, "t.fast::N"), Some(2));
-    assert_eq!(u32_of(&app, boxed, "t.boxed::N"), Some(2));
-    let doubled = app.invoke("t.fast.double.get", json!({ "value": 21 }));
-    assert_eq!(doubled, Ok(json!({ "value": 42 })));
 }
 
 #[test]
@@ -206,37 +237,6 @@ fn scripts_call_each_others_apis_on_every_pair_of_backends() {
             script_to_script(provider, user);
         }
     }
-}
-
-#[test]
-#[cfg(feature = "v8")]
-fn a_runaway_allocation_on_v8_faults_the_module_with_limit() {
-    let mut app = app();
-    with_backend(Backend::V8, || {
-        script(
-            &mut app,
-            "t.hog",
-            "",
-            r#"
-            import { component, system, u32 } from "luna";
-            const A = component("t.hog::A", { value: u32 });
-            export function load() {
-              system({ name: "t.hog.grow", query: { read: [A] }, run(chunk) {
-                const all = [];
-                for (;;) all.push(new Array(1 << 16).fill(chunk.len));
-              }});
-            }
-            "#,
-        )
-        .unwrap();
-    });
-    spawn(&mut app, &[("t.hog::A", &[0; 4])]);
-
-    app.update();
-
-    assert_eq!(state(&app, "t.hog"), Some(ModuleState::Faulted));
-    let error = error(&mut app, "t.hog");
-    assert!(error.starts_with("LIMIT: out of memory"), "{error}");
 }
 
 /// Per entity, after one frame: which call of `run` saw it, that call's `len`, and its row.
