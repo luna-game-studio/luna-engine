@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::check::PTy;
+use crate::rust::{Export, RustFn, RustTy};
 use crate::decl::{Kind as FieldKind, Layout};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
@@ -43,6 +44,14 @@ pub(crate) struct Module<'a> {
     pub(crate) cells: Vec<(String, Option<String>, String)>,
     /// The functions that run interpreted: key, reason and detail.
     pub(crate) interpreted: Vec<(String, &'static str, String)>,
+    /// The module's own Rust part, in a module crate of Rust and TypeScript.
+    pub(crate) rust: Option<&'a crate::Contract>,
+    /// The public functions of its Rust part, as `E::Rust` numbers them.
+    pub(crate) rust_fns: Vec<RustFn>,
+    /// The components the module's files declare.
+    pub(crate) ts: Vec<Layout>,
+    /// The functions its entry file exports that the Rust part may call, with their keys.
+    pub(crate) exports: Vec<(String, Export)>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -102,6 +111,8 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     lib.push_str(&em.captures());
     lib.push_str(&out);
     lib.push_str(&em.dispatch());
+    let parts = em.parts();
+    lib.push_str(&parts.0);
     let description = description(m, IDS);
     let build = fnv(&format!("{description}{lib}"));
     let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build:016x}\""));
@@ -119,8 +130,9 @@ pub(crate) fn emit(m: &Module) -> Emitted {
          const DESCRIPTION: &str = r{hashes}\"{description}\"{hashes};\n\n\
          {lib}}}\n\n\
          /// The functions `luna.script` links from this library.\n\
-         pub const COMPILED: luna_abi::Compiled = luna_compiled::COMPILED;\n",
+         pub const COMPILED: luna_abi::Compiled = luna_compiled::COMPILED;\n{ts}",
         name = m.name,
+        ts = parts.1,
     );
     Emitted {
         rust,
@@ -259,7 +271,12 @@ fn block(lets: String, call: String) -> String {
 /// spawns.
 fn uses_cx(e: &Expr) -> bool {
     match &e.e {
-        E::Call { .. } | E::Script { .. } | E::Get { .. } | E::Api { .. } | E::Spawn { .. } => true,
+        E::Call { .. }
+        | E::Script { .. }
+        | E::Rust { .. }
+        | E::Get { .. }
+        | E::Api { .. }
+        | E::Spawn { .. } => true,
         E::Num(_)
         | E::Bool(_)
         | E::Undefined
@@ -1027,6 +1044,27 @@ impl Em<'_, '_> {
                 call.push_str(")?");
                 block(lets, call)
             }
+            E::Rust { f, args, site } => {
+                let rf = self.m.rust_fns[*f].clone();
+                let mut values: Vec<(bool, String)> =
+                    args.iter().map(|a| (uses_cx(a), self.expr(a))).collect();
+                let lets = self.hoist(&mut values);
+                let mut call = Vec::new();
+                if rf.host {
+                    call.push("cx.host()".to_string());
+                }
+                for ((_, v), (_, t)) in values.into_iter().zip(&rf.params) {
+                    call.push(match t {
+                        RustTy::Layout { rust, .. } => self.layout_value(rust, &v),
+                        _ => v,
+                    });
+                }
+                let mut call = format!("crate::script::{}({})", rf.name, call.join(", "));
+                if rf.fallible {
+                    let _ = write!(call, ".map_err(|s| rt::Fault::rust({site}, {:?}, s))?", rf.name);
+                }
+                block(lets, call)
+            }
             E::Script { id, args, site } => {
                 let params = self.m.scripts[*id as usize].1.clone();
                 let mut values = args.iter();
@@ -1252,6 +1290,7 @@ impl Em<'_, '_> {
                 decode.join("\n            ")
             );
         }
+        calls.push_str(&self.rust_calls());
         let run_chunk = if chunks.is_empty() {
             "fn run_chunk(_: u32, _: luna_abi::Chunk<'_>) -> Result<(), i32> {\n    Err(status::NOT_FOUND)\n}\n".to_string()
         } else {
@@ -1279,6 +1318,214 @@ impl Em<'_, '_> {
             )
         };
         format!("{run_chunk}\n{call}")
+    }
+
+    /// The id of the trampoline of exported function `e`.
+    fn export_id(&self, e: usize) -> u32 {
+        self.script_id((self.m.scripts.len() + e) as u32)
+    }
+
+    /// The id of public function `r` of the Rust part.
+    fn rust_id(&self, r: usize) -> u32 {
+        self.export_id(self.m.exports.len() + r)
+    }
+
+    /// `layout!` struct `rust` built field by field from `v`, a record of its layout.
+    fn layout_value(&self, rust: &str, v: &str) -> String {
+        let all = self.m.rust.iter().flat_map(|c| &c.components);
+        let desc = all.map(|(_, d)| d).find(|d| d["rust"] == rust);
+        let layout = desc.and_then(Layout::from_json);
+        let fields = layout.iter().flat_map(|l| &l.fields).map(|f| {
+            format!("{}: __l.{}", f.name, crate::check::ident(&f.name))
+        });
+        format!("{{ let __l = {v}; {rust} {{ {} }} }}", fields.collect::<Vec<_>>().join(", "))
+    }
+
+    /// The dispatch's arms of the Rust part's public functions, which interpreted code calls
+    /// through their bindings.
+    fn rust_calls(&self) -> String {
+        let mut out = String::new();
+        for (r, f) in self.m.rust_fns.iter().enumerate() {
+            let id = self.rust_id(r);
+            let mut decode = Vec::new();
+            let mut args = Vec::new();
+            if f.host {
+                args.push("host".to_string());
+            }
+            for (j, (_, t)) in f.params.iter().enumerate() {
+                let read = match t {
+                    RustTy::Num("f64") => "args.number()?".to_string(),
+                    RustTy::Num("f32") => "(args.number()? as f32)".to_string(),
+                    RustTy::Num("i32") => "rt::to_int32(args.number()?)".to_string(),
+                    RustTy::Num(_) => "rt::to_uint32(args.number()?)".to_string(),
+                    RustTy::Bool => "args.boolean()?".to_string(),
+                    RustTy::Layout { rust, .. } => format!("args.record::<{rust}>()?"),
+                    RustTy::Unit => "()".to_string(),
+                };
+                decode.push(format!("let __p{j} = {read};"));
+                args.push(format!("__p{j}"));
+            }
+            let mut call = format!("crate::script::{}({})", f.name, args.join(", "));
+            if f.fallible {
+                let _ = write!(call, ".map_err(|s| rt::rust_failed(host, {:?}, s))?", f.name);
+            }
+            let encode = match f.result {
+                RustTy::Num("f64") => "out.number(v)?;",
+                RustTy::Num(_) => "out.number(f64::from(v))?;",
+                RustTy::Bool => "out.boolean(v)?;",
+                _ => "let _ = v;",
+            };
+            let _ = write!(
+                out,
+                "        {id} => {{\n            {}\n            let v = {call};\n            {encode}\n        }}\n",
+                decode.join("\n            ")
+            );
+        }
+        out
+    }
+
+    /// For a module crate of Rust and TypeScript: what the library adds inside its module
+    /// (the records of the Rust part's layouts, the compiled bodies the Rust part calls) and
+    /// the module `ts` beside it (the TypeScript part's components and exported functions).
+    fn parts(&self) -> (String, String) {
+        let Some(rust) = self.m.rust else {
+            return Default::default();
+        };
+        let mut inner = String::new();
+        for (_, d) in &rust.components {
+            let path = d["rust"].as_str().unwrap_or_default();
+            let _ = writeln!(
+                inner,
+                "// SAFETY: a `layout!` struct is numbers laid out without padding.\n\
+                 unsafe impl rt::Plain for {path} {{}}"
+            );
+        }
+        let mut ts = String::from(
+            "\n/// The TypeScript part as the Rust part uses it: its components as structs and its\n\
+             /// exported functions as functions.\n\
+             #[allow(clippy::all, unused_mut, unused_imports)]\npub mod ts {\n    use luna_script_rt as rt;\n",
+        );
+        for l in &self.m.ts {
+            if rust.components.iter().any(|(_, d)| d["name"] == l.name.as_str()) {
+                continue;
+            }
+            let name = l.name.rsplit("::").next().unwrap_or(&l.name);
+            let fields: Vec<String> = (l.fields.iter())
+                .map(|f| {
+                    let t = f.kind.rust();
+                    let t = if f.count == 1 { t.to_string() } else { format!("[{t}; {}]", f.count) };
+                    format!("        pub {}: {t},", crate::check::ident(&f.name))
+                })
+                .collect();
+            let _ = write!(
+                ts,
+                "\n    /// Component `{full}` of the TypeScript part.\n    #[repr(C)]\n    \
+                 #[derive(Clone, Copy, Debug, PartialEq)]\n    pub struct {name} {{\n{}\n    }}\n\n    \
+                 impl {name} {{\n        pub const NAME: &'static str = {full:?};\n    }}\n",
+                fields.join("\n"),
+                full = l.name,
+            );
+        }
+        let rust_ty = |c: char| match c {
+            'b' => "bool",
+            'e' => "u64",
+            'v' => "()",
+            _ => "f64",
+        };
+        for (e, (key, x)) in self.m.exports.iter().enumerate() {
+            let params: Vec<String> = (x.params.iter())
+                .map(|(n, c)| format!("{}: {}", crate::check::ident(n), rust_ty(*c)))
+                .collect();
+            let names: Vec<String> = x.params.iter().map(|(n, _)| crate::check::ident(n)).collect();
+            let result = rust_ty(x.result);
+            let sig = format!(
+                "host: luna_abi::Host{}",
+                params.iter().map(|p| format!(", {p}")).collect::<String>()
+            );
+            // The compiled body, called directly when the App runs this source compiled and
+            // the body needs nothing a call into the library sets up.
+            let direct = self.m.functions.iter().enumerate().find(|(_, (_, f))| {
+                let crossing = |t: &Ty, c: char| match c {
+                    'b' => *t == Ty::Bool,
+                    'v' => *t == Ty::Void,
+                    _ => matches!(t.real(), Ty::Num(_)),
+                };
+                f.key == *key
+                    && f.captures.is_empty()
+                    && f.enums.is_empty()
+                    && f.cells.is_none()
+                    && f.params.len() == x.params.len()
+                    && (f.params.iter().zip(&x.params))
+                        .all(|(p, (_, c))| matches!(p, Param::Value(_, t) if crossing(t, *c)))
+                    && crossing(&f.result, x.result)
+            });
+            if let Some((k, (_, f))) = direct {
+                let args: Vec<String> = (f.params.iter().zip(&x.params))
+                    .map(|(p, (n, c))| {
+                        let v = crate::check::ident(n);
+                        match (p, c) {
+                            (Param::Value(_, t), 'e') => cv(format!("({v} as f64)"), &Ty::NUM, t),
+                            (Param::Value(_, t), 'n') => cv(v, &Ty::NUM, t),
+                            _ => v,
+                        }
+                    })
+                    .collect();
+                let back = match x.result {
+                    'e' => format!("({} as u64)", cv("v".into(), &f.result, &Ty::NUM)),
+                    'n' => cv("v".into(), &f.result, &Ty::NUM),
+                    _ => "v".into(),
+                };
+                let _ = write!(
+                    inner,
+                    "\n/// `{key}` compiled, as the Rust part calls it.\n\
+                     pub(crate) fn ts_{e}({sig}) -> Result<{result}, i32> {{\n    \
+                     let mut cx = rt::Call::new(host);\n    let hp = rt::Heap::new();\n    \
+                     let r = Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &hp, &cap{args}));\n    \
+                     rt::finish(&cx, r).map(|v| {back})\n}}\n",
+                    site = f.entry_site,
+                    name = self.names[k],
+                    args = args.iter().map(|a| format!(", {a}")).collect::<String>(),
+                );
+            }
+            let puts: String = (x.params.iter())
+                .map(|(n, c)| {
+                    let v = crate::check::ident(n);
+                    match c {
+                        'b' => format!("__a.push(u8::from({v})); "),
+                        'e' => format!("__a.extend_from_slice(&({v} as f64).to_le_bytes()); "),
+                        _ => format!("__a.extend_from_slice(&{v}.to_le_bytes()); "),
+                    }
+                })
+                .collect();
+            let take = match x.result {
+                'b' => "Ok(__o[0] != 0)",
+                'e' => "Ok(f64::from_le_bytes(__o) as u64)",
+                'v' => "Ok(())",
+                _ => "Ok(f64::from_le_bytes(__o))",
+            };
+            let first = match direct {
+                Some(_) => format!(
+                    "        if host.script_compiled() {{\n            \
+                     return super::luna_compiled::ts_{e}(host{});\n        }}\n",
+                    names.iter().map(|n| format!(", {n}")).collect::<String>()
+                ),
+                None => String::new(),
+            };
+            let _ = write!(
+                ts,
+                "\n    /// The TypeScript part's exported function `{name}`: its compiled body when the \
+                 App runs\n    /// the module compiled, else the interpreted one through the trampoline.\n    \
+                 pub fn {name}({sig}) -> Result<{result}, i32> {{\n{first}        \
+                 let mut __a: Vec<u8> = Vec::new();\n        {puts}\n        \
+                 let mut __o = [0u8; 8];\n        \
+                 host.call_script({id}, &__a, &mut __o)?;\n        {take}\n    }}\n",
+                name = crate::check::ident(&x.name),
+                id = self.export_id(e),
+            );
+            let _ = rust_ty;
+        }
+        ts.push_str("}\n");
+        (inner, ts)
     }
 
     /// A parameter of type `t` read from the arguments: a number, a boolean, a handler's
@@ -1446,13 +1693,47 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
     let enums: Vec<Value> = (enums.iter())
         .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
         .collect();
-    let d = json!({
+    let mut d = json!({
         "luna_tsc": 0, "build": "", "module": m.name,
         "fingerprint": format!("{:016x}", m.fingerprint), "contracts": m.contracts,
         "functions": functions, "interpreted": interpreted,
         "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
         "enums": enums,
     });
+    if let Some(rust) = m.rust {
+        let first = ids + (m.functions.len() + m.scripts.len()) as u32;
+        let exports = m.exports.iter().enumerate().map(|(e, (key, x))| {
+            let params: String = x.params.iter().map(|(_, c)| *c).collect();
+            json!({
+                "key": key, "name": x.name, "id": first + e as u32,
+                "sig": format!("{params}:{}", x.result),
+            })
+        });
+        let first = first + m.exports.len() as u32;
+        let ty = |t: &RustTy| match t {
+            RustTy::Layout { rust: path, .. } => {
+                let all = rust.components.iter().map(|(_, d)| d);
+                json!({ "layout": all.clone().find(|d| d["rust"] == path.as_str()) })
+            }
+            RustTy::Num(n) => json!(n),
+            RustTy::Bool => json!("bool"),
+            RustTy::Unit => json!("void"),
+        };
+        let functions = m.rust_fns.iter().enumerate().map(|(r, f)| {
+            let doc = rust.functions.iter().find(|(n, _)| *n == f.name);
+            let params: Vec<Value> = f.params.iter().map(|(n, t)| json!([n, ty(t)])).collect();
+            json!({
+                "name": f.name, "id": first + r as u32, "params": params,
+                "result": ty(&f.result), "fallible": f.fallible,
+                "doc": doc.map_or(&Value::Null, |(_, v)| &v["doc"]),
+            })
+        });
+        d["exports"] = Value::Array(exports.collect());
+        d["rust"] = json!({
+            "components": rust.components.iter().map(|(_, d)| d).collect::<Vec<_>>(),
+            "functions": functions.collect::<Vec<_>>(),
+        });
+    }
     serde_json::to_string(&d).expect("JSON serializes")
 }
 

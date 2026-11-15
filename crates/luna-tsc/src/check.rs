@@ -425,6 +425,8 @@ enum Obj {
     /// An API table constant of a contract module.
     Table(usize),
     Fn(usize),
+    /// A public function of the module's Rust part, by its index among the module's.
+    Rust(usize),
     /// A TypeScript enum as tools write it: its members' values by name.
     Enum(Vec<(String, f64)>),
     /// A name imported from `luna`.
@@ -457,7 +459,7 @@ enum Bind {
 
 /// A helper's signature as its compiled callers give it.
 #[derive(Clone, Debug, PartialEq)]
-struct Sig {
+pub(crate) struct Sig {
     params: Vec<PTy>,
     /// Where the first call that gave it is.
     at: String,
@@ -505,6 +507,11 @@ pub(crate) struct Ctx<'a> {
     /// declares it.
     pub(crate) cells: Vec<(usize, SymbolId, String, Option<String>)>,
     enums: Enums,
+    /// The public functions of the module's Rust part, with the contract module of each.
+    rust: Vec<(String, crate::rust::RustFn)>,
+    /// The parameters the Rust part calls each function the entry file exports with: what
+    /// a compiled caller gives a helper.
+    pub(crate) seeds: HashMap<usize, Sig>,
 }
 
 /// A module's enums as tools write them, by the file and symbol of the variable each fills:
@@ -573,6 +580,8 @@ impl<'a> Ctx<'a> {
         Ctx {
             cells,
             enums: enums(&files),
+            rust: crate::rust::functions(contracts),
+            seeds: HashMap::new(),
             files,
             funs,
             by_start,
@@ -581,6 +590,53 @@ impl<'a> Ctx<'a> {
             shapes: Vec::new(),
             recursive: HashSet::new(),
         }
+    }
+
+    /// Types function `key` with parameters of `params` (`n` a number or entity, `b` a
+    /// boolean), as a compiled caller would.
+    pub(crate) fn seed(&mut self, key: &str, params: &[char]) {
+        let Some(g) = self.funs.iter().position(|f| f.key == key) else {
+            return;
+        };
+        let params = (params.iter())
+            .map(|c| PTy::Val(if *c == 'b' { Ty::Bool } else { Ty::NUM }))
+            .collect();
+        let at = "the Rust part".to_string();
+        self.seeds.insert(g, Sig { params, at, poly: None });
+    }
+
+    /// The layouts of the components the module's files declare at their top level with
+    /// `component(…)` literals.
+    pub(crate) fn components(&self) -> Vec<Layout> {
+        if self.funs.is_empty() {
+            return Vec::new();
+        }
+        let (state, mut round) = (State::default(), Round::default());
+        let mut fx = Fx::new(self, &state, &mut round, 0);
+        let mut out = Vec::new();
+        for (file, f) in self.files.iter().enumerate() {
+            for s in &f.semantic.nodes().program().body {
+                let d = match s {
+                    Statement::VariableDeclaration(d) => &**d,
+                    Statement::ExportDeclaration(e) => match &e.declaration {
+                        Declaration::VariableDeclaration(d) => &**d,
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                for v in &d.declarations {
+                    let Some(Expression::CallExpression(c)) = v.init.as_ref().map(strip) else {
+                        continue;
+                    };
+                    if fx.luna_call(file, &c.callee).as_deref() == Some("component")
+                        && let Ok(layout) = fx.literal_layout(file, &**c)
+                    {
+                        out.push(layout);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Types every function, round after round until nothing changes.
@@ -615,7 +671,10 @@ impl<'a> Ctx<'a> {
     /// Types every function, round after round until nothing changes: each one's result and
     /// the last round.
     fn settle(&mut self) -> (Vec<Typing>, Round) {
-        let mut state = State::default();
+        let mut state = State {
+            sigs: self.seeds.clone(),
+            ..State::default()
+        };
         let mut last = None;
         for _ in 0..self.funs.len() + 4 {
             let mut round = Round::default();
@@ -3378,6 +3437,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                 cap: Some(cap),
             }));
         }
+        let mut rust = self.cx.rust.iter();
+        if let Some(k) = rust.position(|(m, f)| *m == source && f.name == imported) {
+            return Ok(V::Obj(Obj::Rust(k)));
+        }
         if let Some(d) = find(&contract.apis) {
             let name = d["api"]["name"].as_str().unwrap_or_default();
             if let Some(t) = self.cx.tables.iter().position(|t| t.name == name) {
@@ -3984,6 +4047,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         match &c.callee {
             Expression::Identifier(id) => match self.identifier(id)? {
                 V::Obj(Obj::Fn(g)) => self.call_function(g, &args, used, c.span),
+                V::Obj(Obj::Rust(k)) => self.call_rust(k, &args, c.span),
                 V::Obj(Obj::Luna(name)) => construct(format!("calls `{name}`")),
                 V::Obj(Obj::Global(name)) => construct(format!("calls `{name}`")),
                 _ => construct(format!(
@@ -4303,6 +4367,72 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     /// A call of module function `g`: its typed entry when it compiled, else the trampoline
     /// when its result is not used.
+    /// A call of public function `k` of the module's Rust part: numbers convert as the Rust
+    /// parameter's type takes them (`f32` rounds as `Math.fround`, `i32` and `u32` wrap), a
+    /// `layout!` struct is built from a record of its component.
+    fn call_rust(&mut self, k: usize, args: &[&'a Expression<'a>], span: Span) -> R<Expr> {
+        use crate::rust::RustTy;
+        let f = self.cx.rust[k].1.clone();
+        if args.len() != f.params.len() {
+            return construct(format!(
+                "calls Rust function `{}` with {} arguments, where it takes {}",
+                f.name,
+                args.len(),
+                f.params.len()
+            ));
+        }
+        let number = |t: &str| match t {
+            "f32" => Ty::Num(N::F32),
+            "i32" => Ty::Num(N::I32),
+            "u32" => Ty::Num(N::U32),
+            _ => Ty::NUM,
+        };
+        let mut values = Vec::new();
+        for (a, (name, t)) in args.iter().zip(&f.params) {
+            let v = match t {
+                RustTy::Num(n) => {
+                    let v = self.number(a)?;
+                    self.convert(v, &number(n))
+                }
+                RustTy::Bool => {
+                    let v = self.expr(a)?;
+                    if v.ty.real() != Ty::Bool {
+                        return construct(format!(
+                            "passes Rust function `{}` a value that is not a boolean as `{name}`",
+                            f.name
+                        ));
+                    }
+                    v
+                }
+                RustTy::Layout { name: layout, .. } => {
+                    let all = self.cx.contracts.iter().flat_map(|c| &c.components);
+                    let found = all.clone().find(|(n, _)| n == layout);
+                    let Some(layout) = found.and_then(|(_, d)| Layout::from_json(d)) else {
+                        return construct(format!("passes `{layout}`, whose layout luna cannot read"));
+                    };
+                    let shape = self.layout_shape(&layout);
+                    self.record_of(a, shape, Base::Default)?
+                }
+                RustTy::Unit => return construct("passes a value of no type"),
+            };
+            values.push(v);
+        }
+        let ty = match f.result {
+            RustTy::Num(n) => number(n),
+            RustTy::Bool => Ty::Bool,
+            _ => Ty::Void,
+        };
+        let site = self.site(span.start);
+        Ok(Expr::new(
+            ty,
+            E::Rust {
+                f: k,
+                args: values,
+                site,
+            },
+        ))
+    }
+
     fn call_function(
         &mut self,
         g: usize,
@@ -4745,6 +4875,7 @@ fn obj_name(o: &Obj) -> String {
         Obj::Handle { layout, .. } => format!("handle `{}`", layout.name),
         Obj::Table(_) => "an API table".into(),
         Obj::Fn(_) => "a function".into(),
+        Obj::Rust(_) => "a Rust function".into(),
         Obj::Enum(_) => "an enum".into(),
         Obj::Luna(n) => format!("`{n}`"),
         Obj::Global(n) => format!("`{n}`"),

@@ -1200,6 +1200,7 @@ impl<'a> Fx<'a> {
                 return Err(refused("does not lower a channel's events yet"));
             }
             E::Cell(_) => return Err(refused("does not lower module cells yet")),
+            E::Rust { .. } => return Err(refused("does not lower calls of the module's Rust yet")),
             E::Num(v) => V::S(X::f64(*v)),
             E::Bool(b) => V::S(X::I32(i32::from(*b))),
             E::Undefined => self.zero(&x.ty),

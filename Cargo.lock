@@ -3201,6 +3201,7 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "serde_json",
+ "syn 2.0.119",
  "toml 1.1.4+spec-1.1.0",
 ]
 

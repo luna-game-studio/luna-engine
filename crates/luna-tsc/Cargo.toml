@@ -14,6 +14,8 @@ oxc_semantic = "0.158"
 oxc_span = "0.158"
 oxc_syntax = "0.158"
 serde_json = "1"
+# Reads the Rust part of a module crate of Rust and TypeScript.
+syn = { version = "2", features = ["full"] }
 
 [dev-dependencies]
 # The interpreted form compiled code must equal: luna.script on QuickJS-NG with luna.math.
