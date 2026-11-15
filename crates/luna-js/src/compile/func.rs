@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::{ScopeFlags, ScopeId, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, Span};
 
-use super::{Compiled, Compiler, Control, Func, Loc, Outer, Var};
+use super::{Compiled, Compiler, Control, Func, Loc, Outer, Var, utf16};
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Op, Reg};
 use crate::string::JsString;
 
@@ -23,7 +23,8 @@ pub(super) struct Definition<'a, 'b> {
     pub(super) body: Body<'a, 'b>,
     /// The source `toString` gives.
     pub(super) span: Span,
-    pub(super) name: &'b str,
+    /// The function's name, in UTF-16 code units: a string key gives it as it is.
+    pub(super) name: &'b [u16],
     /// The name a function expression binds inside itself.
     pub(super) id: Option<&'b BindingIdentifier<'a>>,
 }
@@ -223,8 +224,8 @@ impl<'a> Compiler<'a, '_> {
                 if let Some(initializer) = &item.initializer {
                     let given = self.label();
                     self.jump(Op::JumpIfNotUndefined, Some(register), given);
-                    let name = self.scoping().symbol_name(*symbol);
-                    self.named(initializer, name, register)?;
+                    let name = utf16(self.scoping().symbol_name(*symbol));
+                    self.named(initializer, &name, register)?;
                     self.bind(given);
                 }
                 let binding = self.symbol(*symbol);
@@ -254,7 +255,7 @@ impl<'a> Compiler<'a, '_> {
 
         let Func { b, captures, .. } = self.funcs.pop().expect("the function");
         let assembled = b.assemble(span.start);
-        let name = JsString::from_str(&mut self.rt.heap, definition.name);
+        let name = JsString::from_utf16(&mut self.rt.heap, definition.name);
         let is_plain = |item: &FormalParameter| item.initializer.is_none();
         let code = self.rt.heap.alloc(Code {
             bytes: assembled.bytes,
@@ -330,7 +331,7 @@ impl<'a> Compiler<'a, '_> {
         &mut self,
         function: &Function<'a>,
         kind: CodeKind,
-        name: &str,
+        name: &[u16],
         span: Span,
         dst: Reg,
     ) -> Compiled {
@@ -344,6 +345,7 @@ impl<'a> Compiler<'a, '_> {
             return self.unsupported("TypeScript", function.span);
         };
         let id = function.id.as_ref();
+        let own = id.map(|id| utf16(id.name.as_str()));
         let definition = Definition {
             kind,
             scope: function
@@ -353,7 +355,7 @@ impl<'a> Compiler<'a, '_> {
             params: &function.params,
             body: Body::Statements(body),
             span,
-            name: id.map_or(name, |id| id.name.as_str()),
+            name: own.as_deref().unwrap_or(name),
             id: id.filter(|_| function.is_expression()),
         };
         self.closure(definition, dst)
@@ -362,7 +364,7 @@ impl<'a> Compiler<'a, '_> {
     pub(super) fn arrow(
         &mut self,
         arrow: &ArrowFunctionExpression<'a>,
-        name: &str,
+        name: &[u16],
         dst: Reg,
     ) -> Compiled {
         if arrow.r#async {
@@ -389,7 +391,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// Compiles `e` into `dst`; a function or an arrow without a name of its own is called
     /// `name`.
-    pub(super) fn named(&mut self, e: &Expression<'a>, name: &str, dst: Reg) -> Compiled {
+    pub(super) fn named(&mut self, e: &Expression<'a>, name: &[u16], dst: Reg) -> Compiled {
         match e {
             Expression::FunctionExpression(function) if function.id.is_none() => {
                 self.function_object(function, CodeKind::Function, name, function.span, dst)
@@ -412,7 +414,7 @@ impl<'a> Compiler<'a, '_> {
                 Var::Reg(register) => register,
                 _ => self.temp(),
             };
-            self.function_object(function, CodeKind::Function, "", function.span, object)?;
+            self.function_object(function, CodeKind::Function, &[], function.span, object)?;
             match (global, binding.var) {
                 (true, Var::Global(name)) => self.emit(Op::DefineGlobalFunction, &[name, object]),
                 _ => self.initialize(symbol, binding, object),

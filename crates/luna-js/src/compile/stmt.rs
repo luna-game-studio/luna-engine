@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
-use super::{Compiled, Compiler, Control, Loc};
+use super::{Compiled, Compiler, Control, Loc, utf16};
 use crate::bytecode::{Label, Op};
 
 impl<'a> Compiler<'a, '_> {
@@ -163,7 +163,7 @@ impl<'a> Compiler<'a, '_> {
                 }
                 (Some(init), _) => {
                     let value = self.temp();
-                    self.named(init, identifier.name.as_str(), value)?;
+                    self.named(init, &utf16(identifier.name.as_str()), value)?;
                     self.initialize(symbol, binding, value);
                 }
                 // `var x;` assigns nothing; `let x;` makes it undefined.

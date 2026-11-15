@@ -6,7 +6,7 @@ use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
 
-use super::{Compiled, Compiler, Var};
+use super::{Compiled, Compiler, Var, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
 use crate::interp::number_to_string;
 
@@ -142,7 +142,7 @@ impl<'a> Compiler<'a, '_> {
         dst: Reg,
     ) -> Compiled {
         if writes_result_last(e) {
-            return self.named(e, name, dst);
+            return self.named(e, &utf16(name), dst);
         }
         let value = self.value(e)?;
         self.emit(Op::Move, &[dst, value]);
@@ -261,9 +261,9 @@ impl<'a> Compiler<'a, '_> {
             }
             Expression::NewTarget(_) => self.emit(Op::LoadNewTarget, &[dst]),
             Expression::FunctionExpression(function) => {
-                self.function_object(function, CodeKind::Function, "", function.span, dst)?;
+                self.function_object(function, CodeKind::Function, &[], function.span, dst)?;
             }
-            Expression::ArrowFunctionExpression(arrow) => self.arrow(arrow, "", dst)?,
+            Expression::ArrowFunctionExpression(arrow) => self.arrow(arrow, &[], dst)?,
             other => return self.unsupported(expression_name(other), other.span()),
         }
         Ok(())
@@ -451,13 +451,14 @@ impl<'a> Compiler<'a, '_> {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return self.unsupported("spread", property.span());
             };
-            let name = match &property.key {
+            // The key in UTF-16: a string literal's may have half a surrogate pair.
+            let name: Option<Vec<u16>> = match &property.key {
                 _ if property.computed => None,
-                PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-                PropertyKey::StringLiteral(literal) => Some(String::from_utf16_lossy(
-                    &literal.value.encode_utf16().collect::<Vec<_>>(),
-                )),
-                PropertyKey::NumericLiteral(literal) => Some(number_to_string(literal.value)),
+                PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name.as_str())),
+                PropertyKey::StringLiteral(literal) => Some(literal.value.encode_utf16().collect()),
+                PropertyKey::NumericLiteral(literal) => {
+                    Some(utf16(&number_to_string(literal.value)))
+                }
                 key => return self.unsupported("this property key", key.span()),
             };
             // A key that is computed is evaluated before the value.
@@ -475,11 +476,12 @@ impl<'a> Compiler<'a, '_> {
                 (Expression::FunctionExpression(function), kind)
                     if property.method || kind != PropertyKind::Init =>
                 {
-                    let called = match kind {
-                        PropertyKind::Init => called.to_string(),
-                        PropertyKind::Get => format!("get {called}"),
-                        PropertyKind::Set => format!("set {called}"),
+                    let prefix = match kind {
+                        PropertyKind::Init => "",
+                        PropertyKind::Get => "get ",
+                        PropertyKind::Set => "set ",
                     };
+                    let called = [&utf16(prefix), called].concat();
                     let (method, span) = (CodeKind::Method, property.span);
                     self.function_object(function, method, &called, span, value)?;
                 }
@@ -487,7 +489,7 @@ impl<'a> Compiler<'a, '_> {
             }
             match (property.kind, name, key) {
                 (PropertyKind::Init, Some(name), _) => {
-                    let name = self.name_const(&name);
+                    let name = self.name_const_utf16(&name);
                     self.emit(Op::DefineField, &[literal, name, value]);
                 }
                 (PropertyKind::Init, None, Some(key)) => {
@@ -497,8 +499,7 @@ impl<'a> Compiler<'a, '_> {
                     let key = match (name, key) {
                         (Some(name), _) => {
                             let key = self.temp();
-                            let units: Vec<u16> = name.encode_utf16().collect();
-                            self.load_string(&units, key);
+                            self.load_string(&name, key);
                             key
                         }
                         (None, key) => key.expect("a computed key"),
@@ -656,6 +657,7 @@ impl<'a> Compiler<'a, '_> {
             AssignmentTarget::AssignmentTargetIdentifier(identifier) => identifier.name.as_str(),
             _ => "",
         };
+        let name = utf16(name);
         if let (Ok(binding), AssignmentOperator::Assign) = (&target, operator)
             && let (Var::Global(global), true) = (binding.var, self.f().strict)
         {
@@ -677,7 +679,7 @@ impl<'a> Compiler<'a, '_> {
                 // The right side is evaluated, and assigned, only when the operator asks.
                 let end = self.label();
                 self.short_circuit(logical, dst, end);
-                self.named(&assignment.right, name, dst)?;
+                self.named(&assignment.right, &name, dst)?;
                 self.position(assignment.span);
                 self.store(target, dst);
                 self.bind(end);
@@ -689,7 +691,7 @@ impl<'a> Compiler<'a, '_> {
                 .expect("an arithmetic assignment");
             self.emit(binary_op(operator), &[dst, current, right]);
         } else {
-            self.named(&assignment.right, name, dst)?;
+            self.named(&assignment.right, &name, dst)?;
         }
         // The store fails where the assignment is, not where its right side ends.
         self.position(assignment.span);

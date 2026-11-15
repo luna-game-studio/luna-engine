@@ -26,6 +26,11 @@ use crate::string::JsString;
 
 type Compiled<T = ()> = Result<T, SyntaxError>;
 
+/// The UTF-16 code units of `text`.
+fn utf16(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
 /// How deep the compiler follows nested expressions and statements.
 const MAX_DEPTH: u32 = 4 * front::MAX_NESTING;
 
@@ -244,7 +249,13 @@ impl<'a> Compiler<'a, '_> {
     // Constants.
 
     fn name_const(&mut self, text: &str) -> u32 {
-        let name = self.rt.name(text);
+        self.name_const_utf16(&utf16(text))
+    }
+
+    /// The constant of the property key that is the string of these code units.
+    fn name_const_utf16(&mut self, units: &[u16]) -> u32 {
+        let string = JsString::from_utf16(&mut self.rt.heap, units);
+        let name = self.rt.intern(&string);
         let atom = name.atom();
         let same =
             |constant: &Constant| matches!(constant, Constant::Name(other) if other.atom() == atom);
