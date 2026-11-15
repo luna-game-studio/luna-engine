@@ -736,14 +736,14 @@ fn load_remapped(
     into: Option<Entity>,
 ) -> Result<Entity, String> {
     let pack = lock(db).mounted(from);
-    let (scene, asset) = match pack.as_ref().and_then(|p| p.get(from)) {
-        Some(entry) => (entry.data.to_vec(), None),
+    let (scene, asset, watched) = match pack.as_ref().and_then(|p| p.get(from)) {
+        Some(entry) => (entry.data.to_vec(), None, None),
         None => {
             let path = lock(db).path_of(from).map(str::to_string);
             let path = path.ok_or_else(|| format!("no file has the id {}", id_text(from)))?;
-            let (scene, asset) =
+            let (scene, asset, watched) =
                 crate::import::remapped(registry, db, &path).map_err(|e| e.to_string())?;
-            (scene, Some(asset))
+            (scene, Some(asset), Some(watched))
         }
     };
     let target = into.unwrap_or_else(|| registry.spawn((AssetId { id },)));
@@ -769,8 +769,30 @@ fn load_remapped(
     asset.state = Asset::READY;
     registry.insert(target, (AssetId { id }, asset));
     residency::loaded(registry, db, target, &brought);
-    lock(db).remapped.insert(id, from);
+    let mut d = lock(db);
+    d.remapped.insert(id, from);
+    // While it shows the remap's payload, the files watched are the remap's: a change of its
+    // own source shows when it loads its own payload again.
+    match watched {
+        Some(w) => d.watched.insert(id, w),
+        None => d.watched.remove(&id),
+    };
     Ok(target)
+}
+
+/// Writes the payload of asset `id`'s remap into its entity `e` again, after the remap's files
+/// changed; nothing when the active language no longer remaps it, which the reload list does.
+pub(crate) fn reload_remap(
+    registry: &mut Registry,
+    db: &Shared,
+    id: u64,
+    e: Entity,
+) -> Result<(), String> {
+    let from = remap_of(registry, id);
+    if from != id {
+        load_remapped(registry, db, id, from, Some(e))?;
+    }
+    Ok(())
 }
 
 /// Writes the payload of asset `id` back into its entity `e`, a stub or one whose remap changed:

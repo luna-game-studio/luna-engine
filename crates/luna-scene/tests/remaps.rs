@@ -504,3 +504,36 @@ fn asset_list_shows_remapped_from_and_asset_stats_counts_remap_reloads() {
         (Some(2), Some(2))
     );
 }
+
+#[test]
+fn a_change_of_the_remap_target_s_source_reloads_the_remapped_asset() {
+    let root = title_project("watch-target");
+    let mut app = app(&root);
+    switch(&mut app, "zh-CN");
+    let title = load(&mut app, "textures/title.png");
+    // Another size, so the watch sees the change whatever the file system's time resolution.
+    std::fs::write(root.join("textures/title.zh-CN.png"), "新的标题").unwrap();
+    settings(&mut app).watch_ms = 1;
+    app.update();
+    assert_eq!(pixels(&app, title).as_deref(), Some("新的标题"));
+}
+
+#[test]
+fn a_change_of_its_own_source_while_remapped_shows_with_its_own_language() {
+    let root = title_project("watch-own");
+    let mut app = app(&root);
+    let title = load(&mut app, "textures/title.png");
+    switch(&mut app, "zh-CN");
+    assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
+    std::fs::write(root.join("textures/title.png"), "A new title").unwrap();
+    settings(&mut app).watch_ms = 1;
+    app.update();
+    assert_eq!(
+        pixels(&app, title).as_deref(),
+        Some("标题"),
+        "the remap's payload stays"
+    );
+
+    switch(&mut app, "en");
+    assert_eq!(pixels(&app, title).as_deref(), Some("A new title"));
+}

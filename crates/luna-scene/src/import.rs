@@ -529,6 +529,8 @@ struct Planned {
     output: Result<Vec<u8>, CapError>,
     from_cache: bool,
     current: bool,
+    /// The files the import reads: the source, its description, its preset and dependencies.
+    files: Vec<String>,
 }
 
 /// The key an importer's output is cached under: the hash of everything that output depends
@@ -611,6 +613,7 @@ pub(crate) fn import(
         output,
         from_cache,
         current,
+        ..
     } = planned;
     if let (true, Some(e)) = (current, existing) {
         return Ok((e, true));
@@ -689,26 +692,27 @@ pub(crate) fn cook(
     path: &str,
     keep: Option<&str>,
 ) -> Result<(Vec<u8>, bool), CapError> {
-    scene(registry, db, path, keep).map(|(scene, _, ran)| (scene, ran))
+    scene(registry, db, path, keep).map(|(scene, _, ran, _)| (scene, ran))
 }
 
 /// The binary scene of source `path` as [`cook`] gives it, for another asset to load with (a
-/// remap), and the `Asset` record of that import, which the other asset takes.
+/// remap), the `Asset` record of that import, which the other asset takes, and the files it
+/// was read from with their size and time, which the other asset is watched by.
 pub(crate) fn remapped(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
-) -> Result<(Vec<u8>, Asset), CapError> {
-    scene(registry, db, path, None).map(|(scene, asset, _)| (scene, asset))
+) -> Result<(Vec<u8>, Asset, Watched), CapError> {
+    scene(registry, db, path, None).map(|(scene, asset, _, watched)| (scene, asset, watched))
 }
 
-/// [`cook`]'s scene, the import's `Asset` record, and whether an importer ran.
+/// [`cook`]'s scene, the import's `Asset` record, whether an importer ran, and the files read.
 fn scene(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
     keep: Option<&str>,
-) -> Result<(Vec<u8>, Asset, bool), CapError> {
+) -> Result<(Vec<u8>, Asset, bool, Watched), CapError> {
     let planned = plan(registry, db, path, None, None, false, Wanted::Scene, keep)?;
     let Planned {
         id,
@@ -717,6 +721,7 @@ fn scene(
         asset,
         output,
         from_cache,
+        files,
         ..
     } = planned;
     let replaced = used(registry, &entries);
@@ -725,7 +730,16 @@ fn scene(
         true => Ok(output),
         false => apply_parts(registry, id, &output, &entries, &file),
     })?;
-    Ok((scene, asset, !from_cache))
+    let root = lock(db).root.clone();
+    let watched = Watched {
+        path: path.to_string(),
+        files: files
+            .into_iter()
+            .map(|f| (f.clone(), stat_of(&root, &f)))
+            .collect(),
+        cached: None,
+    };
+    Ok((scene, asset, !from_cache, watched))
 }
 
 /// The name of the importer of source `path`: its description's, else its extension's.
@@ -935,6 +949,7 @@ fn plan(
                 output,
                 from_cache,
                 current,
+                files: files.clone(),
             }
         });
     scratch.drop(registry);
@@ -978,7 +993,14 @@ pub(crate) fn watch(registry: &mut Registry, db: &Shared) {
         if stub == Some(Asset::UNLOADED) {
             continue;
         }
+        let remapped = lock(db).remapped.contains_key(&id);
         let done = match (is_source(&path), found) {
+            // Its files are its remap's: it shows that payload again.
+            (_, Some(e)) if remapped => database::reload_remap(registry, db, id, e),
+            (_, None) if remapped => {
+                lock(db).watched.remove(&id);
+                Ok(())
+            }
             (true, _) => import(registry, db, &path, None, None, false)
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
