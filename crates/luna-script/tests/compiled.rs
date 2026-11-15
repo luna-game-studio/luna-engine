@@ -294,7 +294,8 @@ fn outcome(
 }
 
 /// Builds module `name` of `code`, checks that the functions `keys` compiled, and runs `run`
-/// on it interpreted and compiled; the two outcomes must be equal. Returns the outcome.
+/// on it interpreted, compiled and, in a build that carries it, through the typed tier; the
+/// outcomes must be equal. Returns the outcome.
 fn same_in_both_forms(
     name: &str,
     code: &str,
@@ -312,6 +313,15 @@ fn same_in_both_forms(
     let compiled = outcome(name, code, Some(&built.library), &run);
     assert!(compiled_calls() > before, "nothing ran compiled");
     assert_eq!(compiled, interpreted);
+    // In a build that carries it, the typed tier compiles the functions without the library.
+    #[cfg(feature = "jit")]
+    {
+        use luna_script::testing::{Jit, with_jit};
+        let before = compiled_calls();
+        let tier = with_jit(Jit::Wait, || outcome(name, code, None, &run));
+        assert!(compiled_calls() > before, "nothing ran the typed tier's code");
+        assert_eq!(tier, interpreted, "the typed tier");
+    }
     interpreted
 }
 
