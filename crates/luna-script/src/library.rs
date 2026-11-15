@@ -517,6 +517,7 @@ fn named(registry: &Registry, module: &str) -> Option<Value> {
 }
 
 /// The library file the `LIBRARIES` blob names for script module `module`, if it names one.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn file(registry: &Registry, module: &str) -> Option<String> {
     named(registry, module)?["file"]
         .as_str()
