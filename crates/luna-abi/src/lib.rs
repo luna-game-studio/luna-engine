@@ -105,12 +105,17 @@ pub mod docs {
         "operation",
     ];
 
+    /// The kinds whose entries are Markdown files in a directory named for the kind below a docs
+    /// directory (`component/<Name>.md`). A directory below a docs directory named otherwise is
+    /// another module's docs directory.
+    pub const FILE_KINDS: [&str; 2] = ["component", "channel"];
+
     /// The doc files of a crate's docs directories `dirs` (each relative to `crate_dir`), one
     /// list per directory: the directory's path under the docs root, then the paths under that
-    /// root of its `*.md` files, of the `*.md` files of its kind directories (`component/`,
-    /// `channel/`, …) and of its translation tables (`<lang>.docs.toml`), sorted. Files are
-    /// picked by name and never opened, and a directory below it that is not named for a kind
-    /// (another module's docs directory) is not entered.
+    /// root of its `*.md` files, of the `*.md` files of its kind directories ([`FILE_KINDS`]:
+    /// `component/`, `channel/`) and of its translation tables (`<lang>.docs.toml`), sorted.
+    /// Files are picked by name and never opened, and another directory below it (another
+    /// module's docs directory) is not entered.
     // shortcut: the docs root is two directories above the crate, where every module crate of
     // the workspace sits (`crates/<name>`, `examples/<name>`); take the root as an argument when
     // a module crate sits elsewhere.
@@ -133,7 +138,7 @@ pub mod docs {
             let mut paths: Vec<String> = own
                 .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
                 .collect();
-            for kind in KINDS {
+            for kind in FILE_KINDS {
                 let files = names(&at.join(kind)).into_iter();
                 let files = files.filter(|n| n.ends_with(".md"));
                 paths.extend(files.map(|n| format!("{kind}/{n}")));

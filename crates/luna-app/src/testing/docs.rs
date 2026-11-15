@@ -376,7 +376,7 @@ fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(
         .into_iter()
         .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
         .collect();
-    for kind in luna_abi::docs::KINDS {
+    for kind in luna_abi::docs::FILE_KINDS {
         let md = listed(&format!("{kind}/")).into_iter();
         names.extend(md.filter(|n| n.ends_with(".md")));
     }

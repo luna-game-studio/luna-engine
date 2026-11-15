@@ -390,11 +390,12 @@ fn parse_reference(
 }
 
 /// The kind of reference doc file `path`, from the kind directory it is in
-/// (`docs/component/Wheel.md`), else `None`: an operation's.
+/// (`docs/component/Wheel.md`, one of `luna_abi::docs::FILE_KINDS`), else `None`: an
+/// operation's.
 pub(crate) fn reference_kind(path: &str) -> Option<&'static str> {
     let (dir, _) = split_dir(path);
     let kind = split_dir(dir).1;
-    luna_abi::docs::KINDS.into_iter().find(|k| *k == kind)
+    luna_abi::docs::FILE_KINDS.into_iter().find(|k| *k == kind)
 }
 
 /// The docs directory doc file `path` is read from: its directory, above its kind directory.
@@ -1324,7 +1325,7 @@ pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
         .into_iter()
         .filter(|p| name(p).ends_with(".luna") || markdown_or_table(&name(p)))
         .collect();
-    for kind in luna_abi::docs::KINDS {
+    for kind in luna_abi::docs::FILE_KINDS {
         let md = listed(&dir.join(kind)).into_iter();
         paths.extend(md.filter(|p| name(p).ends_with(".md")));
     }

@@ -1203,6 +1203,35 @@ fn a_hot_module_s_component_files_are_read_from_its_docs_directory_at_load() {
     assert_eq!(e["kind"], "channel");
 }
 
+/// The docs of `game.nested`: the operation of the module whose docs directory below it is
+/// named like a kind with no files of its own.
+struct Nested;
+
+impl Module for Nested {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.nested", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        let op = "+++\nid = \"op.nested.check\"\nsummary = \"Check it.\"\n+++\n\n\
+                  Know it.\n\n1. Look.\n";
+        vec![("crates/game-nested/docs/singleton/check.md", op)]
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn only_component_and_channel_directories_hold_reference_files() {
+    let mut app = App::new();
+    app.add_module(Nested).unwrap();
+    let e = &get(&mut app, "op.nested.check").unwrap()["entry"];
+    assert_eq!(
+        (&e["kind"], &e["goal"]),
+        (&json!("operation"), &json!("Know it."))
+    );
+}
+
 /// A module enabled empty, as a C module is, whose wheel is registered afterwards.
 struct Late;
 
@@ -1434,6 +1463,7 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
         "docs/component/A.md",
         "docs/component/zh-CN.docs.toml",
         "docs/notes/skipped.md",
+        "docs/singleton/skipped.md",
         "docs/assets/b.md",
         "docs/assets/fr.docs.toml",
         "docs/assets/channel/B.md",
