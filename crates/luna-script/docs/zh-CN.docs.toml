@@ -1,9 +1,90 @@
+["luna-script::ScriptSettings"]
+summary = "`luna.script` 如何运行脚本模块：`trust` 为 0（受信任）或 1（每个脚本模块都在沙箱中），`eval` 为 0（关闭）或 1。"
+keywords = ["脚本设置", "沙箱", "信任级别", "脚本权限"]
+details = '''
+位于 `luna.script` 单例上。`trust` 在添加脚本模块时读取：0 不加限制地运行它，就像游戏自己的脚本；1 把它放进沙箱，于是它的清单中的 `limits` 生效（每帧和每次能力调用 `fuel_per_frame` 个解释器检查点、`memory_mb` 的堆、512 KiB 的栈），它也得不到 `modules` 和 `io_write` 授权。任何一项限制用尽，都会让模块以 `LIMIT` 故障。
+
+在 `luna.script` 单例上，blob `luna-script::scripts` 是一个以脚本模块名为键的 JSON 对象，含每个模块的入口文件、后端、信任级别和最近的错误，`script.list` 显示的就是它。blob `luna-script::eval_grants` 由 App 设置，保存任何 `script.eval` 最多能得到的授权，形式为 JSON，形状与清单的 `grants` 相同（`{"registry_write": ["game"], "send": [], "invoke": ["physics"]}`），列表中的 `*` 指所有模块、通道或能力领域（`invoke` 的 `*` 不包括领域 `module`，它必须写明）。没有它时，eval 可以写入每个模块的输入、向每个通道发送，并调用除 `module` 外每个领域的只读能力；会改变引擎的能力需要写明它的领域，不能通过 `*` 获得。eval 从不改变这个单例。blob `luna-script::libraries` 由 `luna_script::add_library` 在模块加载前写入，以模块名为键给出每个脚本模块的库（它的 TypeScript 编译成的 Rust），形式为 `{"file": path}` 或 `{"linked": n}`。
+'''
+source = "5eb82ee0b55f755a"
+
+["luna.script"]
+summary = "`luna.script` 的单例，持有 `ScriptSettings`。"
+keywords = ["脚本单例", "脚本设置"]
+source = "18b81b7401e99693"
+
 ["op.script.agent"]
 summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行代码。"
-keywords = ["脚本"]
+keywords = ["脚本", "自动化", "脚本驱动", "智能体"]
+goal = '''
+用几行 TypeScript 读取和修改运行中的引擎，而不是每一步调用一次能力。
+'''
+steps = [
+    "用 `docs.search`（桥接器的 `luna_search`）找到需要的模块、组件或 API 表。",
+    "用它的 `module`、`component`、`channel` 或 `api` 调用 `script.describe`，获取它的 TypeScript 声明、文档摘要和 eval 示例；不带参数时给出 `luna` 运行时（`EvalLuna` 就是你的代码中的 `luna`）。",
+    '用代码调用 `script.eval`：从契约模块导入句柄（`import { Transform } from "luna.scene"`），通过 `luna.registry` 读写，用 `luna.api(name)` 调用 API 表，用 `luna.invoke(id, args)` 调用能力，并用 `return` 返回你想看到的内容。写入立即生效；两次 eval 之间会运行帧。',
+    "出错时，消息给出状态码和你的代码所在的行；`console.log` 输出的行在 `logs` 中返回。",
+]
 source = "27f97e895388e92d"
 
+["script.describe"]
+title = "描述脚本 API"
+summary = "返回模块、API 表、组件或通道供 script.eval 使用的 TypeScript 声明，或 `luna` 本身的声明。"
+keywords = ["脚本接口", "类型声明", "函数签名"]
+details = '''
+给出 `module`（已启用模块的契约模块：它的组件、通道和 API 表）、`api`（按名称指定一个表）、`component` 或 `channel`（按全名）之一。结果中的 `declarations` 是 TypeScript，开头说明 `script.eval` 代码如何导入该项；`docs` 列出每个声明项的文档条目 id、摘要和 `eval` 示例。不带参数时返回 `luna.d.ts`，即 `luna` 模块的声明，其中的 `EvalLuna` 就是 `script.eval` 代码中的 `luna`。对于带库加载的脚本模块，`functions` 列出它的每个函数，带有 `key`、`at`（file:line:column）、`form`（`compiled`、`interpreted` 或 `stale`）和 `reason`。错误：`NOT_FOUND`：没有已启用的模块拥有所指定的模块、表、组件或通道；`INVALID`：给出了 `module`、`api`、`component` 和 `channel` 中的多个。
+'''
+examples.1.title = "luna 运行时"
+examples.2.title = "脚本宿主的契约模块"
+examples.3.title = "一个组件"
+source = "1d3cf99a538e5dea"
+
 ["script.eval"]
+title = "运行脚本"
 summary = "立即对引擎运行 TypeScript（在沙箱中），返回它的值和控制台输出行。"
-keywords = ["执行脚本"]
+keywords = ["执行脚本", "运行代码", "脚本", "沙箱"]
+details = '''
+在 `luna.script` 单例上 `luna-script::ScriptSettings` 的 `eval` 为 1 之前，一律拒绝（`DENIED`）。`code` 是一个异步函数的函数体：`return` 给出值，调用中可以使用 `await`。它在帧与帧之间、在新的上下文中运行于 QuickJS-NG 上，原生和浏览器中都一样，带有脚本模块的全局对象（没有 `Date`、`Math.random` 或 `eval`）。
+
+它可以导入 `luna` 以及 App 中任何模块的契约模块（已启用、已禁用或已故障的都可以，这样 agent 可以在重新启用模块之前修复它的数据），契约模块以模块命名（`import { Transform } from "luna.scene"`），并得到 `luna`：
+
+- `luna.registry`：`get(e, C)`（字段，或 undefined）、`query(C, ...)`（拥有所有这些组件的实体；一个都不给时为每个实体）、`events(ch, since)`、`blob(e, b)`、`singleton(name)`、`symbol(name)`、`symbolName(id)`，以及立即生效的写入：`spawn([[C, values], ...])`、`insert(e, C, values)`、`set(e, C, values)`（实体已有的组件中给出的字段）、`remove`、`despawn`、`attach`、`detach`、`setBlob`、`send(ch, record)`。
+- `luna.api(table)`：任何已启用模块提供的 API 表的包装（用它的名称或契约模块中的常量），包括 exclusive 条目：`luna.api("luna.physics.query.v1").raycast({ ... })`。
+- `luna.invoke(id, args)`：运行一个能力并返回其结果。授权开放的任何领域的只读能力都可以调用；修改性或破坏性的能力，只有在授权的 `invoke` 中写明了它的领域时才可以（`"grants": {"invoke": ["physics"]}`；`*` 不算）；`script.eval` 自己永远不行。`ecs.snapshot.restore` 被拒绝，因为它替换的 Registry 数据是授权无法检查的。
+- `luna.Status`：失败的宿主调用的错误类型。
+
+授权：`grants`（清单的 `grants`：`registry_write` 和 `send` 按所有者模块和通道，`invoke` 按能力领域，`*` 表示全部）与策略的 eval 授权（即 blob `luna-script::eval_grants`）的交集；不带 `grants` 时，使用策略的授权。对输出组件和托管组件的写入会被拒绝，与每个模块相同。
+
+限制：`fuel` 个解释器检查点（默认 50,000,000）和 `memory_mb`（默认 64）；任何一项用尽时以 `LIMIT` 结束，之前的写入保留。结果是 `{ value, logs }`：`value` 是代码返回值的 `JSON.stringify`（实体是数字，BigInt 是字符串，`undefined` 是 null）；`logs` 保存前 1,000 行 `console` 输出（`warn: ` 和 `error: ` 行带前缀）。异常会让调用失败，并给出异常消息和代码的行号；抛出的 `luna.Status` 让调用以该状态码失败。
+
+错误：`DENIED`：eval 已关闭，或代码在授权之外写入、发送或调用；`INVALID`：语法错误、导入了未启用的模块，或宿主调用的参数错误；`LIMIT`：燃料或内存耗尽；`PANIC`：代码抛出了异常。
+'''
+params.code = "异步函数的函数体。"
+params.fuel = "它可以消耗的解释器检查点数。"
+params.grants = "它请求的授权，不超出策略的授权。"
+params.lang = "`ts`（默认）或 `js`。"
+params.memory_mb = "它的堆限制。"
+examples.1.title = "统计实体数量"
+examples.2.title = "通过契约模块读取组件"
+examples.3.title = "生成一个实体并读回"
 source = "f3af3096686866a4"
+
+["script.list"]
+title = "列出脚本模块"
+summary = "列出脚本模块及其状态、后端、信任级别、入口文件、最近的错误和形式（编译或解释）。"
+keywords = ["脚本模块", "脚本错误", "故障"]
+details = '''
+每一项：`name`、`state`（enabled、disabled、faulted、suspended）、`entry`、`backend`（`quickjs`；web 构建中受信任的模块为 `browser`）、`trust`（`own` 或 `none`）、`error`：上次加载失败或模块故障的原因，带有脚本的文件、行、列和调用栈，或为 null；`form`（库链接了某个函数时为 `compiled`，否则为 `interpreted`）以及 `library`（库的路径；库链接进二进制文件时为模块名；没有库时为 null）。有库时还给出 `shadow`（打开的副本）、`build`，`compiled`、`interpreted` 和 `stale`（已编译，但之后被编辑过）的函数各有多少，以及 `library_error`：库为什么什么都没有链接（App 启用了沙箱、是另一个模块的库、布局已改变）。
+'''
+examples.1.title = "列出脚本模块"
+source = "335497d6f132d667"
+
+["script.load"]
+title = "加载脚本模块"
+summary = "添加清单为 `path` 的脚本模块并启用它。"
+keywords = ["加载脚本", "脚本模块"]
+details = '''
+`path` 是模块的 `.luna` 清单（kind 为 `module`）；入口文件是旁边与它同名、扩展名为 `.ts`（或 `.js`）的文件。TypeScript 在模块加载时转换为 JavaScript，从不做类型检查；错误给出 TypeScript 中的位置。可导入的有 `luna`、模块目录内的相对路径（`.ts` 和 `.js` 文件可以互相导入），以及它所依赖模块的契约模块（`[requires]` 节，或 `uses.apis` 中某个 API 表的提供者），以那些模块命名：`import { Transform } from "luna.scene"` 给出该模块的组件和通道的句柄以及它的 API 表。模块依赖 `luna.script`，所以禁用宿主会挂起它。加载失败的模块保持已注册、已禁用，`script.list` 显示错误及其文件、行和列。它运行在 QuickJS-NG 上，或者在 web 构建中以受信任方式运行在浏览器的 JS 引擎上；`ScriptSettings.trust` 为 1 时在沙箱中运行。错误：`NOT_FOUND`：`luna.script` 未启用；`FAILED`：文件无法读取或模块加载失败。
+'''
+examples.1.title = "加载示例 orbit 脚本"
+source = "63a8ba0fa6268c0e"

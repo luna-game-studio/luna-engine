@@ -1,9 +1,79 @@
+["luna-resource::ResourceSettings"]
+summary = "引擎唯一的 VRAM 缓存的 VRAM 预算和空闲时间。"
+keywords = ["显存预算", "资源缓存", "空闲时间", "显存"]
+details = '''
+位于 `luna.resource` 单例上。`vram_budget_mb` 限制所有使用方的条目合计占用的字节数，0 表示不限：渲染器的材质纹理和调色表、UI 的纹理，以及模块通过 `luna.resources.v1` 注册的内容。网格、渲染目标和帧自己的图像不在其中。`idle_ms` 是无人使用的条目在被一次清扫逐出之前保留的时间，0 表示不按空闲时间逐出。默认值是 512 MiB 和 10 s，只是占位值，背后没有测量依据；没有 `luna.resource` 模块时，缓存就按这些值运行，且无法更改。超出预算时，缓存逐出任意使用方中最久未使用的未固定条目，从不逐出固定的条目：渲染器固定一帧绘制的纹理，以及该帧的批次采样的 UI 纹理，所以只要该帧用到的内容放得下，`vram_budget_mb` 就能守住。
+
+像写入任何实体的组件一样写入它，可以用 `script.eval`、C 调用或 Rust 写入；VRAM 缓存在下一次清扫时应用它。
+'''
+examples.1.title = "128 MiB VRAM，5 秒后释放"
+source = "29ee1dabfabe5b1c"
+
+["luna.resource"]
+summary = "`luna.resource` 的单例，持有 `ResourceSettings`。"
+keywords = ["资源单例", "显存设置"]
+source = "d5adfadc9deea48d"
+
+["luna.resources.v1.evicted"]
+summary = "某个使用方被预算或空闲时间逐出的下一个条目，交给它去释放。"
+keywords = ["逐出", "释放显存"]
+details = '''
+交回由符号 `consumer` 命名的使用方中被一次清扫逐出的下一个条目，最旧的在前，每个只交回一次；使用方释放它持有的内容。没有时返回 `NOT_FOUND`。使用方每帧不断询问，直到得到 `NOT_FOUND`。
+'''
+source = "0798799c72aa3b77"
+
+["luna.resources.v1.register"]
+summary = "在所有使用方共享的同一个预算下，记录某个使用方的一个条目在 VRAM 中占用的字节数。"
+keywords = ["注册条目", "显存记账"]
+details = '''
+为由符号 `consumer` 命名的使用方的条目 `id` 记下 `bytes` 字节 VRAM，并记为刚刚使用；该键已有存活条目时，取新的大小。使条目越过 `luna-resource::ResourceSettings` 预算时，立即逐出任意使用方中最久未使用的未固定条目，这个条目放在最后；每个使用方用 `evicted` 取回自己的条目，并释放它们持有的内容。可从任何线程调用。
+'''
+source = "520d065828bce0d9"
+
+["luna.resources.v1.remove"]
+summary = "把一个条目移出缓存，因为它的使用方已经释放了它持有的内容。"
+keywords = ["移除条目", "缓存"]
+details = '''
+把由符号 `consumer` 命名的使用方的条目 `id` 移出缓存。不在缓存中时返回 `NOT_FOUND`。
+'''
+source = "12f0caf6183693c1"
+
+["luna.resources.v1.touch"]
+summary = "把一个条目标记为刚刚使用；它被逐出后返回 `NOT_FOUND`。"
+keywords = ["标记使用", "最近使用"]
+details = '''
+把由符号 `consumer` 命名的使用方的条目 `id` 标记为刚刚使用，这样空闲时间和预算会在之前使用过的条目之后才处理它。使用方每帧标记它正在使用的条目。被逐出或移除后返回 `NOT_FOUND`：使用方再次上传它时重新注册。
+'''
+source = "358a8d4ac752705e"
+
+["luna.resources.v1.usage"]
+summary = "VRAM 预算、所有使用方占用的字节数，以及一个使用方占用的字节数。"
+keywords = ["显存用量", "预算"]
+details = '''
+`budget_bytes`（0 表示没有预算）、所有使用方条目的 `bytes`，以及由符号 `consumer` 命名的使用方条目的 `consumer_bytes`。
+'''
+source = "a5498bdec2495ef8"
+
 ["op.resource.budget"]
-summary = "限制引擎在显存中保留的内容，并在空闲一段时间后释放无人使用的部分。"
-keywords = ["资源", "缓存", "显存"]
+summary = "限制引擎在 VRAM 中保留的内容，并在空闲一段时间后释放无人使用的部分。"
+keywords = ["资源", "缓存", "显存", "预算", "逐出"]
+goal = '''
+引擎从资产派生的 GPU 形式（材质纹理、调色表、UI 纹理）以及模块注册的任何内容，都处于同一个预算之下，并释放已闲置不用的部分。
+'''
+steps = [
+    "用 `script.eval` 和 `luna.registry.set` 设置 `luna.resource` 单例上的 `luna-resource::ResourceSettings`：`vram_budget_mb` 和 `idle_ms`。0 关闭对应的限制。",
+    "读取 `resource.stats` 获取策略，以及 VRAM 缓存中所有使用方和每个使用方的条目、字节数、固定数与逐出数；读取 `render.stats` 获取渲染器的上传和重载。",
+    "正在使用的条目被固定，永不逐出。材质纹理在绘制它的帧中处于使用状态，UI 纹理在其 UI 批次采样它的帧中处于使用状态。没有任何东西使用一个条目时，它会一直保留，直到空闲时间或预算把它带走，最久之前使用的最先，无论哪个模块持有它；再次使用它的那一帧会从它的 blob 重新上传它。",
+    "脚本或原生模块用 `luna.resources.v1` 记录它在 GPU 上持有的内容：`register` 一个条目及其字节数，在使用它的每一帧 `touch` 它，用 `evicted` 取出预算逐出的条目并释放它们，`remove` 它自己释放的内容。",
+]
 source = "b22d4fd58f8ed29a"
 
 ["resource.stats"]
+title = "资源缓存统计"
 summary = "资源策略，以及 VRAM 缓存中所有使用方和每个使用方的条目、字节数、固定数与逐出数。"
-keywords = ["资源"]
+keywords = ["资源", "显存", "缓存统计", "逐出"]
+details = '''
+VRAM 缓存在同一个预算下记录每个使用方在 GPU 上持有的内容：渲染器的材质纹理（`luna-renderer.textures`）和调色表（`luna-renderer.grading_luts`）、UI 的纹理（`luna-ui.textures`），以及脚本和原生模块通过 `luna.resources.v1` 注册的任何内容。`vram.consumers` 给出每个使用方的条目数和字节数。渲染器的上传、重载及其自身的逐出在 `render.stats` 中。策略是 `luna.resource` 单例上的 `luna-resource::ResourceSettings`；在 `script.eval` 中用 `luna.registry.set` 修改它。预算为 0、空闲时间为 0 分别关闭相应的限制。返回来自 `luna-resource::ResourceSettings` 的 `vram_budget_bytes` 和 `idle_ms`，以及 `vram`：缓存的 `entries`、`bytes`、`pinned`、`inserted`、`evicted`、`evicted_idle`、`evicted_budget` 和 `evicted_bytes`，还有 `consumers`：每个使用方的名称及其 `entries` 和 `bytes`。从不等待 GPU，也从不清扫。
+'''
+examples.1.title = "策略和 VRAM 缓存的计数器"
 source = "fb121170665bad67"

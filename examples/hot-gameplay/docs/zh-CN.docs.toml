@@ -1,4 +1,33 @@
+["luna-example-gameplay::DamageZone"]
+summary = "把传感器变成伤害区域：区域的计时器每触发一次，造成 `damage` 点伤害。"
+keywords = ["伤害区域", "陷阱", "危险区域"]
+source = "b03e64e18d590715"
+
+["luna-example-gameplay::Health"]
+summary = "可受伤实体的生命值，不会低于零。"
+keywords = ["生命值", "血量"]
+source = "84a53cdb7ceb71c5"
+
+["luna-example-gameplay::HitEvent"]
+summary = "区域对 `target` 造成了 `amount` 点伤害，使它剩下 `health` 点生命值。"
+keywords = ["命中事件", "伤害事件"]
+source = "e1e7125ea01021f6"
+
+["luna-example-gameplay::Inside"]
+summary = "区域内的可受伤实体，即 `entities` 的前 `count` 个；`missed` 统计在它已满时进入、因而未被记录的实体。"
+keywords = ["区域内实体", "范围检测"]
+source = "9fdbb41d14e32861"
+
 ["op.combat.damage_zone"]
 summary = "放置一个伤害区域：每当它的计时器触发，站在区域内的可受伤实体就会受到伤害。"
-keywords = ["伤害区域"]
+keywords = ["伤害区域", "伤害", "陷阱", "危险区域", "生命值"]
+goal = '''
+带有 `Health` 且标记为 `combat.damageable` 的实体站在某个区域内时会损失生命值，每次命中都会被记录。
+'''
+steps = [
+    "加载一个场景：它的根是一个传感器 `RigidBody`，带有 `DamageZone`（每次命中的伤害）和一个重复触发的 `luna-logic::Timer`（它的周期就是命中间隔），还有一个持有区域形状 blob 的子实体。",
+    '给每个目标一个 `Health`、一个刚体，并在它的 `luna-logic::Tags` 中加上 `combat.damageable` 标签（即 `script.eval` 中 `luna.registry.symbol("combat.damageable")` 返回的符号）。',
+    "推进模拟：计时器每次触发时，区域内的目标损失 `damage` 点生命值，`luna-example-gameplay::HitEvent` 记录每次命中（在 `script.eval` 中用 `luna.registry.events(HitEvent, since)` 读取）。",
+]
+examples.1.title = "4 x 2 x 4 的区域，每半秒造成 5 点伤害"
 source = "8c54cbf4c62bde99"

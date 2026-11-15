@@ -1,0 +1,12 @@
+["demo.ui"]
+summary = "`demo.ui` 的单例，持有 `DemoUi`。"
+keywords = ["演示界面", "单例"]
+source = "a896c97afba4955e"
+
+["luna-demo::DemoUi"]
+summary = "演示程序 UI 面板的控件，位于 `demo.ui` 单例上；agent 在这里找到要点击和输入的地方。"
+keywords = ["演示界面", "界面控件", "面板"]
+details = '''
+`demo.ui` 在屏幕右侧生成一次面板：一个面板容器，里面是一个选项卡容器（`tabs`，它的选项卡栏为 `tab_bar`；点击选项卡栏的一个 `tab` 子节点即可切换页面，沿其 `Hierarchy` 遍历即可找到它），容器的各页在一个流式布局的带标题分区上滚动，面板较宽时分区并排排列。控件：`buttons`（按钮、复选框、复选按钮、链接按钮、按钮组、纹理按钮），`ranges`（滑块、进度条、滚动条、纹理进度条），`inputs`（数字输入框、单行文本框），`menus`（菜单栏、选项按钮、带复选项、单选项和子菜单项的菜单按钮、颜色选择按钮）。静态：`visuals`（颜色矩形、参考矩形、面板、分隔线、纹理矩形、九宫格矩形），`labels`（带描边和阴影的自动换行、省略号），`containers`（边距、面板容器、网格、流式、宽高比）。布局：`scroll`、`split`、`foldables`（可折叠组）、`tab_strip`（选项卡栏）。列表：项目列表、带复选单元格的两列树。文本：显示导入的 `checker.png` 和 `fonts/Inter_Regular.woff2` 的 BBCode 富文本，`rich_table`（表格和特效），带一个选区和三个文本光标的文本编辑框，以及 `code_edit`，一个高亮显示类 Rust 代码的代码编辑框。图：三个相连的图节点，一个位于框架中，一个被选中。视图：`sub_viewport`（第二个相机拍到的场景画面）、`video`（循环播放的 Ogg Theora 片段）、`joystick`。颜色：一个颜色选择器。`dialog`（确认对话框）和 `file_dialog` 是隐藏的窗口；在 `script.eval` 中设置其 `luna-ui::UiCanvas` 的 `visible` 即可显示一个（先让它居中：`luna-ui::UiWindow` 的 `initial_position` 设为 1）。在 `script.eval` 中用 `luna.registry.get(luna.registry.singleton("demo.ui"), DemoUi)` 读取它，用 `ui.input.click` 点击控件，用 `platform.input.simulate` 输入文字，从 `luna-ui::UiEvent` 记录（`luna.registry.events(UiEvent, since)`）中读取发生了什么。重载模块会保留面板。
+'''
+source = "6b096a57413b04af"
