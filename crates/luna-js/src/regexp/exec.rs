@@ -65,6 +65,12 @@ impl Budget {
         self.fuel = left.unwrap_or(0);
         left.map(|_| ()).ok_or(Stop::Fuel)
     }
+
+    /// Counts `bytes` more against the memory, or fails when they pass it.
+    pub(super) fn grow(&mut self, bytes: u64) -> Result<(), Stop> {
+        self.memory = self.memory.checked_sub(bytes).ok_or(Stop::Memory)?;
+        Ok(())
+    }
 }
 
 /// Why a match ended without an answer.

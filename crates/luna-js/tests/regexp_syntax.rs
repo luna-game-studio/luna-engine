@@ -2,6 +2,7 @@
 //! the others are wrong, and the programs patterns compile to.
 
 use luna_js::regexp::{Budget, Error, Flags, Program, Stop};
+use luna_js::unicode;
 
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -509,12 +510,98 @@ fn compiling_costs_a_unit_of_fuel_for_each_code_unit_of_the_pattern() {
         limited("a*b", "", short),
         (Err(Stop::Fuel), Budget { fuel: 0, ..AMPLE })
     );
-    assert_eq!(limited("a*b", "", Budget { fuel: 0, ..AMPLE }).0, Err(Stop::Fuel));
+    assert_eq!(
+        limited("a*b", "", Budget { fuel: 0, ..AMPLE }).0,
+        Err(Stop::Fuel)
+    );
     // A pattern that is wrong costs the same, and says what is wrong when the fuel lasts.
     let (outcome, left) = limited("a(b", "", enough);
-    assert_eq!(outcome.unwrap().unwrap_err().to_string(), "unterminated group at 3");
+    assert_eq!(
+        outcome.unwrap().unwrap_err().to_string(),
+        "unterminated group at 3"
+    );
     assert_eq!(left.fuel, 0);
     assert_eq!(limited("a(b", "", short).0, Err(Stop::Fuel));
+}
+
+#[test]
+fn equal_sets_of_a_pattern_are_one_set_of_its_program() {
+    let letters = unicode::general_category("L").unwrap().ranges().len() as u64;
+    // The whole match's name; save_start, set, save_end and match; the set.
+    let once = compile("\\p{L}", "u").unwrap().accounted_size();
+    assert_eq!(once, 16 + 16 * 4 + (16 + 8 * letters));
+    let many = compile(&"\\p{L}".repeat(4000), "u").unwrap();
+    assert_eq!(many.accounted_size(), once + 16 * 3999);
+    // A set is the characters it holds, however they were written.
+    let same = compile("[a-c][cba][^\\0-`d-\\u{10FFFF}](?i:[A-C])", "u").unwrap();
+    assert_eq!(same.accounted_size(), 16 + 16 * 7 + (16 + 8));
+    assert_eq!(
+        same.to_string().lines().skip(2).take(4).collect::<Vec<_>>(),
+        [
+            "   1: set 'a'-'c'",
+            "   2: set 'a'-'c'",
+            "   3: set 'a'-'c'",
+            "   4: set_i 'a'-'c'"
+        ]
+    );
+}
+
+#[test]
+fn a_program_that_would_pass_the_memory_bound_ends_the_compile() {
+    let more = [
+        ("", ""),
+        ("(?<year>\\d+)-(\\d+)|(?<year>x)\\k<year>\\2\\k<year>", ""),
+        ("[a-c]+\\p{L}[\\q{ab|c}][\\p{L}--[a-z]]", "v"),
+        ("(?<=a{2,3}?)\\w{0,}(?!\\W)", "i"),
+    ];
+    let corpus = CORPUS.iter().map(|(_, pattern, flags)| (*pattern, *flags));
+    for (pattern, flags) in corpus.chain(more) {
+        let size = compile(pattern, flags).unwrap().accounted_size();
+        // The bound is not spent: the program is the caller's to count.
+        let (outcome, left) = limited(
+            pattern,
+            flags,
+            Budget {
+                memory: size,
+                ..AMPLE
+            },
+        );
+        assert!(matches!(outcome, Ok(Ok(_))), "/{pattern}/{flags}");
+        assert_eq!(left.memory, size);
+        let (outcome, left) = limited(
+            pattern,
+            flags,
+            Budget {
+                memory: size - 1,
+                ..AMPLE
+            },
+        );
+        assert_eq!(outcome, Err(Stop::Memory), "/{pattern}/{flags}");
+        assert_eq!(left.memory, size - 1);
+        let none = Budget { memory: 0, ..AMPLE };
+        assert_eq!(limited(pattern, flags, none).0, Err(Stop::Memory));
+    }
+    // A pattern that is wrong is reported as wrong when what was made of it fits: here the
+    // names of three groups and a set.
+    let made = 16 + 17 + 16 + 24;
+    let (outcome, _) = limited(
+        "(?<a>b)[c](",
+        "",
+        Budget {
+            memory: made,
+            ..AMPLE
+        },
+    );
+    assert_eq!(outcome.unwrap().unwrap_err().message, "unterminated group");
+    let (outcome, _) = limited(
+        "(?<a>b)[c](",
+        "",
+        Budget {
+            memory: made - 1,
+            ..AMPLE
+        },
+    );
+    assert_eq!(outcome, Err(Stop::Memory));
 }
 
 #[test]

@@ -15,6 +15,7 @@ mod program;
 use std::fmt;
 
 pub use exec::{Budget, Input, Match, Stop};
+use parse::Failure;
 pub use program::Program;
 
 /// The flags of a regular expression.
@@ -125,13 +126,32 @@ impl std::error::Error for Error {}
 
 impl Program {
     /// Compiles `pattern` with `flags` within `budget`: the program, or why the pattern is
-    /// none. It takes a unit of fuel for each code unit of the pattern.
+    /// none. It takes a unit of fuel for each code unit of the pattern, and the program's
+    /// accounted size may not pass the budget's memory, which is checked as the program
+    /// grows.
     pub fn compile(
         pattern: &[u16],
         flags: Flags,
         budget: &mut Budget,
     ) -> Result<Result<Program, Error>, Stop> {
-        budget.charge(pattern.len() as u64)?;
-        Ok(parse::parse(pattern, flags).map(|parsed| compile::compile(parsed, flags)))
+        // The memory is a bound the caller keeps: the program is the caller's to count.
+        let mut left = *budget;
+        let compiled = Program::compile_within(pattern, flags, &mut left);
+        budget.fuel = left.fuel;
+        match compiled {
+            Ok(program) => Ok(Ok(program)),
+            Err(Failure::Syntax(error)) => Ok(Err(error)),
+            Err(Failure::Stop(stop)) => Err(stop),
+        }
+    }
+
+    fn compile_within(
+        pattern: &[u16],
+        flags: Flags,
+        left: &mut Budget,
+    ) -> Result<Program, Failure> {
+        left.charge(pattern.len() as u64)?;
+        let parsed = parse::parse(pattern, flags, left)?;
+        Ok(compile::compile(parsed, flags, left)?)
     }
 }

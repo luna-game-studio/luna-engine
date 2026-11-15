@@ -698,7 +698,14 @@ fn fuel_is_a_unit_an_instruction_and_a_unit_a_character_or_group_within_one() {
     let many = compile(&format!("a|{}", "()".repeat(2000)), "y");
     assert_eq!(limited(&many, "a", AMPLE).1.fuel, AMPLE.fuel - 2001 - 6);
     assert_eq!(
-        limited(&many, "a", Budget { fuel: 2000, ..AMPLE }),
+        limited(
+            &many,
+            "a",
+            Budget {
+                fuel: 2000,
+                ..AMPLE
+            }
+        ),
         (Err(Stop::Fuel), Budget { fuel: 0, ..AMPLE })
     );
     let mut past = AMPLE;

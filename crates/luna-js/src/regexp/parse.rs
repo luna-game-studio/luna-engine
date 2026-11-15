@@ -3,10 +3,10 @@
 //! `v`) the pattern is read as code points; outside it the legacy syntax of web browsers is
 //! accepted.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::program::UNBOUNDED;
-use super::{Error, Flags};
+use super::{Budget, Error, Flags, Stop};
 use crate::unicode::{self, CharSet};
 
 /// How deep groups and classes may nest: what keeps the parser, the compiler and the tree's
@@ -35,8 +35,9 @@ pub(super) enum Node {
         code: u32,
         ignore_case: bool,
     },
+    /// A character of the set at `set` of the parsed pattern's sets.
     Set {
-        set: CharSet,
+        set: u32,
         ignore_case: bool,
     },
     /// `.` with the flag `s`.
@@ -86,6 +87,25 @@ pub(super) struct Parsed {
     pub names: Vec<Option<Box<str>>>,
     /// The groups each back reference names.
     pub lists: Vec<Box<[u32]>>,
+    /// The sets of the tree, each once: ranges in order, both ends inside.
+    pub sets: Vec<Box<[(u32, u32)]>>,
+}
+
+/// Why parsing or compiling ended without a program: the pattern is wrong, or the budget ran
+/// out.
+pub(super) enum Failure {
+    Syntax(Error),
+    Stop(Stop),
+}
+
+impl From<Stop> for Failure {
+    fn from(stop: Stop) -> Failure {
+        Failure::Stop(stop)
+    }
+}
+
+fn fail_at<T>(message: &'static str, position: usize) -> Result<T, Failure> {
+    Err(Failure::Syntax(Error { message, position }))
 }
 
 /// What a class holds: characters and, with `v`, strings of none or several characters.
@@ -115,6 +135,9 @@ enum Atom {
 struct Parser<'a> {
     pattern: &'a [u16],
     at: usize,
+    /// What is left of the fuel, and of the memory once the program's parts made so far are
+    /// counted: the names, the lists and the sets.
+    budget: &'a mut Budget,
     /// `u` or `v`.
     unicode: bool,
     /// `v`.
@@ -137,14 +160,24 @@ struct Parser<'a> {
     lists: Vec<Box<[u32]>>,
     /// The references by name: the list to fill, the name, and where it is written.
     named_references: Vec<(usize, Box<str>, usize)>,
+    /// Each set of the tree and its place among the parsed pattern's sets.
+    sets: BTreeMap<Box<[(u32, u32)]>, u32>,
 }
 
-/// Parses `pattern`.
-pub(super) fn parse(pattern: &[u16], flags: Flags) -> Result<Parsed, Error> {
+/// The accounted sizes of a program's parts: a name without its text, and a list or a set
+/// without its entries.
+const HEADER_SIZE: u64 = 16;
+
+/// Parses `pattern`, taking from `budget` the fuel of the work that grows faster than the
+/// pattern and the memory of the names, lists and sets the program will hold.
+pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Result<Parsed, Failure> {
     let (group_count, has_named_groups) = count_groups(pattern);
+    // The whole match is a group without a name.
+    budget.grow(HEADER_SIZE)?;
     let mut parser = Parser {
         pattern,
         at: 0,
+        budget,
         unicode: flags.contains(Flags::UNICODE) || flags.contains(Flags::UNICODE_SETS),
         unicode_sets: flags.contains(Flags::UNICODE_SETS),
         ignore_case: flags.contains(Flags::IGNORE_CASE),
@@ -158,6 +191,7 @@ pub(super) fn parse(pattern: &[u16], flags: Flags) -> Result<Parsed, Error> {
         taken: BTreeSet::new(),
         lists: Vec::new(),
         named_references: Vec::new(),
+        sets: BTreeMap::new(),
     };
     let node = parser.disjunction()?;
     if parser.at < pattern.len() {
@@ -169,17 +203,20 @@ pub(super) fn parse(pattern: &[u16], flags: Flags) -> Result<Parsed, Error> {
         };
         let groups: Box<[u32]> = parser.names.iter().enumerate().filter_map(named).collect();
         if groups.is_empty() {
-            return Err(Error {
-                message: "reference to a group name that is not defined",
-                position,
-            });
+            return fail_at("reference to a group name that is not defined", position);
         }
+        parser.budget.grow(HEADER_SIZE + 4 * groups.len() as u64)?;
         parser.lists[list] = groups;
+    }
+    let mut sets = vec![Box::default(); parser.sets.len()];
+    for (set, index) in parser.sets {
+        sets[index as usize] = set;
     }
     Ok(Parsed {
         node,
         names: parser.names,
         lists: parser.lists,
+        sets,
     })
 }
 
@@ -215,11 +252,8 @@ fn is_syntax_character(unit: u32) -> bool {
 }
 
 impl Parser<'_> {
-    fn fail<T>(&self, message: &'static str) -> Result<T, Error> {
-        Err(Error {
-            message,
-            position: self.at,
-        })
+    fn fail<T>(&self, message: &'static str) -> Result<T, Failure> {
+        fail_at(message, self.at)
     }
 
     /// The code unit `offset` units ahead.
@@ -243,7 +277,7 @@ impl Parser<'_> {
         found
     }
 
-    fn expect(&mut self, unit: char, message: &'static str) -> Result<(), Error> {
+    fn expect(&mut self, unit: char, message: &'static str) -> Result<(), Failure> {
         if self.eat(unit) {
             Ok(())
         } else {
@@ -327,7 +361,7 @@ impl Parser<'_> {
         Some(unit)
     }
 
-    fn enter(&mut self) -> Result<(), Error> {
+    fn enter(&mut self) -> Result<(), Failure> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             self.fail("regular expression nested too deeply")
@@ -336,7 +370,7 @@ impl Parser<'_> {
         }
     }
 
-    fn disjunction(&mut self) -> Result<Node, Error> {
+    fn disjunction(&mut self) -> Result<Node, Failure> {
         self.enter()?;
         // A name may be given again in another alternative of the same disjunction: names
         // of an alternative are free in the next, and all are taken after the last.
@@ -361,7 +395,7 @@ impl Parser<'_> {
         })
     }
 
-    fn alternative(&mut self) -> Result<Node, Error> {
+    fn alternative(&mut self) -> Result<Node, Failure> {
         let mut terms = Vec::new();
         while self.at < self.pattern.len() && !self.is('|') && !self.is(')') {
             terms.push(self.term()?);
@@ -387,7 +421,7 @@ impl Parser<'_> {
 
     /// A class as a tree: its strings from the longest, then its characters, then the empty
     /// string when it holds it.
-    fn class_node(&self, class: ClassSet) -> Node {
+    fn class_node(&mut self, class: ClassSet) -> Result<Node, Failure> {
         let ignore_case = self.ignore_case;
         let mut strings: Vec<&Vec<u32>> = class
             .strings
@@ -409,31 +443,40 @@ impl Parser<'_> {
         let mut alternatives: Vec<Node> = strings.into_iter().map(string).collect();
         let has_empty = class.strings.contains(&Vec::new());
         if alternatives.is_empty() && !has_empty {
-            return Node::Set {
-                set: class.set,
-                ignore_case,
-            };
+            let set = self.set(&class.set)?;
+            return Ok(Node::Set { set, ignore_case });
         }
         if !class.set.is_empty() {
-            alternatives.push(Node::Set {
-                set: class.set,
-                ignore_case,
-            });
+            let set = self.set(&class.set)?;
+            alternatives.push(Node::Set { set, ignore_case });
         }
         if has_empty {
             alternatives.push(Node::Empty);
         }
-        Node::Alternation(alternatives)
+        Ok(Node::Alternation(alternatives))
     }
 
-    fn atom_node(&self, atom: Atom) -> Node {
+    /// The place of `set` among the parsed pattern's sets: a new one when no set of the
+    /// pattern so far is equal to it.
+    fn set(&mut self, set: &CharSet) -> Result<u32, Failure> {
+        let next = self.sets.len() as u32;
+        if let Some(index) = self.sets.get(set.ranges()) {
+            return Ok(*index);
+        }
+        self.budget
+            .grow(HEADER_SIZE + 8 * set.ranges().len() as u64)?;
+        self.sets.insert(set.ranges().into(), next);
+        Ok(next)
+    }
+
+    fn atom_node(&mut self, atom: Atom) -> Result<Node, Failure> {
         match atom {
-            Atom::Char(code) => self.char_node(code),
+            Atom::Char(code) => Ok(self.char_node(code)),
             Atom::Set(class) => self.class_node(class),
         }
     }
 
-    fn term(&mut self) -> Result<Node, Error> {
+    fn term(&mut self) -> Result<Node, Failure> {
         let first_group = self.names.len() as u32;
         let unit = self.unit(0).expect("a term starts before the end");
         let (node, quantifiable) = match char::from_u32(unit).unwrap_or('\u{FFFD}') {
@@ -475,7 +518,7 @@ impl Parser<'_> {
             '(' => self.group()?,
             '[' => {
                 let class = self.class()?;
-                (self.class_node(class), true)
+                (self.class_node(class)?, true)
             }
             '\\' => self.atom_escape()?,
             _ => {
@@ -516,7 +559,7 @@ impl Parser<'_> {
 
     /// Reads `{n}`, `{n,}` or `{n,m}` at the position: the bounds, or nothing read when the
     /// braces are not a quantifier, which Unicode mode does not allow.
-    fn braces(&mut self) -> Result<Option<(u32, u32)>, Error> {
+    fn braces(&mut self) -> Result<Option<(u32, u32)>, Failure> {
         let start = self.at;
         let pattern = self.pattern;
         // A number with the digits it is written with, the zeros before it left out.
@@ -544,17 +587,17 @@ impl Parser<'_> {
         };
         // The numbers are compared as written: the values stop at the largest a `u64` holds.
         if (max_written.len(), max_written) < (min_written.len(), min_written) {
-            return Err(Error {
-                message: "numbers out of order in a quantifier",
-                position: start,
-            });
+            return fail_at("numbers out of order in a quantifier", start);
         }
         let bound = |count: u64| count.min(u64::from(UNBOUNDED)) as u32;
-        Ok(Some((bound(min), if open { UNBOUNDED } else { bound(max) })))
+        Ok(Some((
+            bound(min),
+            if open { UNBOUNDED } else { bound(max) },
+        )))
     }
 
     /// Reads a group, at its `(`: the tree and whether a quantifier may follow.
-    fn group(&mut self) -> Result<(Node, bool), Error> {
+    fn group(&mut self) -> Result<(Node, bool), Failure> {
         let start = self.at;
         if !self.is_at(1, '?') {
             self.at += 1;
@@ -582,10 +625,7 @@ impl Parser<'_> {
                 self.at += 3;
                 let name = self.group_name()?;
                 if !self.taken.insert(name.clone()) {
-                    return Err(Error {
-                        message: "duplicate group name",
-                        position: start,
-                    });
+                    return fail_at("duplicate group name", start);
                 }
                 self.declared.push(name.clone());
                 self.capture(Some(name))
@@ -600,10 +640,7 @@ impl Parser<'_> {
                 };
                 let none = !add.contains(&true) && !remove.contains(&true);
                 if none || (0..3).any(|flag| add[flag] && remove[flag]) || !self.eat(':') {
-                    return Err(Error {
-                        message: "invalid modifiers",
-                        position: start,
-                    });
+                    return fail_at("invalid modifiers", start);
                 }
                 let outer = [self.ignore_case, self.multiline, self.dot_all];
                 let inner: Vec<bool> = (0..3)
@@ -615,15 +652,12 @@ impl Parser<'_> {
                 [self.ignore_case, self.multiline, self.dot_all] = outer;
                 Ok((node, true))
             }
-            _ => Err(Error {
-                message: "invalid group",
-                position: start,
-            }),
+            _ => fail_at("invalid group", start),
         }
     }
 
     /// Reads a run of the modifiers `i`, `m` and `s`: which of them, in that order.
-    fn modifiers(&mut self) -> Result<[bool; 3], Error> {
+    fn modifiers(&mut self) -> Result<[bool; 3], Failure> {
         let mut found = [false; 3];
         while let Some(flag) = self
             .unit(0)
@@ -639,11 +673,13 @@ impl Parser<'_> {
         Ok(found)
     }
 
-    fn capture(&mut self, name: Option<Box<str>>) -> Result<(Node, bool), Error> {
+    fn capture(&mut self, name: Option<Box<str>>) -> Result<(Node, bool), Failure> {
         if self.names.len() > MAX_GROUPS {
             return self.fail("too many groups");
         }
         let group = self.names.len() as u32;
+        let name_size = name.as_ref().map_or(0, |name| name.len());
+        self.budget.grow(HEADER_SIZE + name_size as u64)?;
         self.names.push(name);
         let node = self.disjunction()?;
         self.expect(')', "unterminated group")?;
@@ -656,7 +692,7 @@ impl Parser<'_> {
         ))
     }
 
-    fn look(&mut self, behind: bool, negate: bool) -> Result<Node, Error> {
+    fn look(&mut self, behind: bool, negate: bool) -> Result<Node, Failure> {
         let node = self.disjunction()?;
         self.expect(')', "unterminated group")?;
         Ok(Node::Look {
@@ -668,7 +704,7 @@ impl Parser<'_> {
 
     /// Reads a group's name up to its `>`, after the `<`: an identifier, whose characters
     /// may be written as `\u` escapes.
-    fn group_name(&mut self) -> Result<Box<str>, Error> {
+    fn group_name(&mut self) -> Result<Box<str>, Failure> {
         let mut name = String::new();
         while !self.eat('>') {
             let code = match self.unit(0) {
@@ -708,7 +744,7 @@ impl Parser<'_> {
 
     /// Reads an escape that is a term, at its `\`: an assertion, a back reference, or what
     /// an escape is in a class too.
-    fn atom_escape(&mut self) -> Result<(Node, bool), Error> {
+    fn atom_escape(&mut self) -> Result<(Node, bool), Failure> {
         let start = self.at;
         let ignore_case = self.ignore_case;
         match self.unit(1).and_then(char::from_u32) {
@@ -744,6 +780,7 @@ impl Parser<'_> {
                 self.at += 1;
                 let group = self.digits().unwrap_or(0);
                 if group <= self.group_count {
+                    self.budget.grow(HEADER_SIZE + 4)?;
                     self.lists.push(Box::new([group as u32]));
                     return Ok((
                         Node::BackReference {
@@ -759,26 +796,23 @@ impl Parser<'_> {
                 }
                 // Outside Unicode mode it is an octal escape or the digit.
                 let atom = self.escape(false)?;
-                Ok((self.atom_node(atom), true))
+                Ok((self.atom_node(atom)?, true))
             }
             _ => {
                 let atom = self.escape(false)?;
-                Ok((self.atom_node(atom), true))
+                Ok((self.atom_node(atom)?, true))
             }
         }
     }
 
     /// Reads an escape, at its `\`: a character, or a set of them.
-    fn escape(&mut self, in_class: bool) -> Result<Atom, Error> {
+    fn escape(&mut self, in_class: bool) -> Result<Atom, Failure> {
         let start = self.at;
         let Some(unit) = self.unit(1) else {
             return self.fail("\\ at end of pattern");
         };
         self.at += 2;
-        let invalid = Err(Error {
-            message: "invalid escape",
-            position: start,
-        });
+        let invalid = fail_at("invalid escape", start);
         let code = match char::from_u32(unit).unwrap_or('\u{FFFD}') {
             'd' => return Ok(Atom::Set(ClassSet::of(digits()))),
             'D' => return Ok(Atom::Set(ClassSet::of(inverse(digits())))),
@@ -856,7 +890,7 @@ impl Parser<'_> {
     }
 
     /// Reads the braces of `\p` or `\P`: the code points of the property they name.
-    fn property(&mut self, negate: bool) -> Result<CharSet, Error> {
+    fn property(&mut self, negate: bool) -> Result<CharSet, Failure> {
         let start = self.at;
         let word = |parser: &mut Self| {
             let from = parser.at;
@@ -885,10 +919,7 @@ impl Parser<'_> {
                 true => "a property of strings needs the flag v and cannot be negated",
                 false => "unknown property name or value",
             };
-            return Err(Error {
-                message,
-                position: start,
-            });
+            return fail_at(message, start);
         };
         // With `v` the complement is taken among the canonical characters; without it the
         // complement is canonicalized.
@@ -914,7 +945,7 @@ impl Parser<'_> {
     }
 
     /// Reads a class, at its `[`.
-    fn class(&mut self) -> Result<ClassSet, Error> {
+    fn class(&mut self) -> Result<ClassSet, Failure> {
         let start = self.at;
         self.enter()?;
         self.at += 1;
@@ -925,17 +956,11 @@ impl Parser<'_> {
             self.class_ranges()?
         };
         if !self.eat(']') {
-            return Err(Error {
-                message: "unterminated character class",
-                position: start,
-            });
+            return fail_at("unterminated character class", start);
         }
         if negate {
             if class.may_contain_strings {
-                return Err(Error {
-                    message: "a negated character class may not contain strings",
-                    position: start,
-                });
+                return fail_at("a negated character class may not contain strings", start);
             }
             class.set.invert();
         }
@@ -944,7 +969,7 @@ impl Parser<'_> {
     }
 
     /// Reads the contents of a class without `v`: characters, ranges and escapes.
-    fn class_ranges(&mut self) -> Result<ClassSet, Error> {
+    fn class_ranges(&mut self) -> Result<ClassSet, Failure> {
         let mut set = CharSet::new();
         let atom = |parser: &mut Self| match parser.is('\\') {
             true => parser.escape(true),
@@ -958,19 +983,13 @@ impl Parser<'_> {
                 match (&first, atom(self)?) {
                     (Atom::Char(low), Atom::Char(high)) => {
                         if *low > high {
-                            return Err(Error {
-                                message: "range out of order in character class",
-                                position: dash,
-                            });
+                            return fail_at("range out of order in character class", dash);
                         }
                         set.union(&self.range(*low, high));
                         continue;
                     }
                     _ if self.unicode => {
-                        return Err(Error {
-                            message: "invalid character class range",
-                            position: dash,
-                        });
+                        return fail_at("invalid character class range", dash);
                     }
                     // Outside Unicode mode a set is no end of a range: the two atoms and the
                     // hyphen are in the class, and what follows them starts anew.
@@ -995,7 +1014,7 @@ impl Parser<'_> {
 
     /// Reads the contents of a class with `v`: a union of operands and ranges, or operands
     /// joined by `&&`, or by `--`.
-    fn class_set(&mut self) -> Result<ClassSet, Error> {
+    fn class_set(&mut self) -> Result<ClassSet, Failure> {
         if self.is(']') {
             return Ok(ClassSet::default());
         }
@@ -1047,7 +1066,7 @@ impl Parser<'_> {
 
     /// Reads an operand of a `v` class or a range of two characters: what it holds, and
     /// whether it was a range.
-    fn class_set_item(&mut self) -> Result<(ClassSet, bool), Error> {
+    fn class_set_item(&mut self) -> Result<(ClassSet, bool), Failure> {
         let low = match self.class_set_operand()? {
             Atom::Set(class) => return Ok((class, false)),
             Atom::Char(low) => low,
@@ -1059,20 +1078,14 @@ impl Parser<'_> {
         self.at += 1;
         match self.class_set_operand()? {
             Atom::Char(high) if low <= high => Ok((ClassSet::of(self.range(low, high)), true)),
-            Atom::Char(_) => Err(Error {
-                message: "range out of order in character class",
-                position: dash,
-            }),
-            Atom::Set(_) => Err(Error {
-                message: "invalid character class range",
-                position: dash,
-            }),
+            Atom::Char(_) => fail_at("range out of order in character class", dash),
+            Atom::Set(_) => fail_at("invalid character class range", dash),
         }
     }
 
     /// Reads one operand of a `v` class: a nested class, a set escape, strings, or a
     /// character.
-    fn class_set_operand(&mut self) -> Result<Atom, Error> {
+    fn class_set_operand(&mut self) -> Result<Atom, Failure> {
         // Half of a surrogate pair is no character of the syntax.
         let unit = |offset: usize| {
             self.unit(offset)
@@ -1089,7 +1102,7 @@ impl Parser<'_> {
 
     /// Reads one character of a `v` class, where the characters of the class's syntax and
     /// the doubled punctuators kept for operators must be escaped.
-    fn class_set_character(&mut self) -> Result<u32, Error> {
+    fn class_set_character(&mut self) -> Result<u32, Failure> {
         let Some(unit) = self.unit(0) else {
             return self.fail("unterminated character class");
         };
@@ -1102,10 +1115,7 @@ impl Parser<'_> {
                 }
                 _ => match self.escape(true)? {
                     Atom::Char(code) => Ok(code),
-                    Atom::Set(_) => Err(Error {
-                        message: "invalid escape",
-                        position: self.at,
-                    }),
+                    Atom::Set(_) => fail_at("invalid escape", self.at),
                 },
             };
         }
@@ -1119,7 +1129,7 @@ impl Parser<'_> {
     }
 
     /// Reads `\q{…}`, at its `\`: the strings between the bars.
-    fn class_strings(&mut self) -> Result<ClassSet, Error> {
+    fn class_strings(&mut self) -> Result<ClassSet, Failure> {
         self.at += 2;
         if !self.eat('{') {
             return self.fail("invalid escape");
