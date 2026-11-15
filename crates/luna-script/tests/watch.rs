@@ -171,6 +171,22 @@ fn a_file_written_in_two_steps_reloads_once_it_is_whole() {
     assert_eq!(scaled(&mut app), 43);
 }
 
+#[test]
+fn a_save_whose_load_throws_leaves_the_module_watched_and_the_next_good_save_loads_it() {
+    let (mut app, manifest) = watched("watch-throws");
+    let path = manifest.with_extension("ts");
+    let good = std::fs::read_to_string(&path).unwrap();
+    let load = "export function load(): void {";
+    let throws = good.replacen(load, &format!("{load}\n  throw new Error(\"no\");"), 1);
+    std::fs::write(&path, &throws).unwrap();
+    reloaded(&mut app);
+    assert_ne!(state(&app, MODULE), Some(ModuleState::Enabled));
+    std::fs::write(&path, good.replacen("value * gain;", "value * gain + 1;", 1)).unwrap();
+    reloaded(&mut app);
+    assert_eq!(state(&app, MODULE), Some(ModuleState::Enabled));
+    assert_eq!(scaled(&mut app), 43);
+}
+
 #[cfg(feature = "jit")]
 mod tier {
     use luna_script::testing::{Jit, compiled_calls, jit_compiles, jit_modules, with_jit};
