@@ -47,6 +47,8 @@ pub(crate) struct File {
     pub path: String,
     pub language: String,
     pub messages: Vec<Msg>,
+    /// `[assets]`: the assets the language shows in place of others.
+    pub assets: Vec<crate::remap::Remap>,
 }
 
 /// The language of a table file named `<lang>.strings.toml` or `<lang>.strings.json`; `None`
@@ -118,9 +120,10 @@ pub(crate) fn read(
         path: path.to_string(),
         language: language.to_string(),
         messages: Vec::new(),
+        assets: Vec::new(),
     };
     if let Some(root) = item.as_table() {
-        // The top-level `assets` table remaps assets in the table's language.
+        file.assets = crate::remap::read(path, root, &mut problems);
         let mut ids = root.clone();
         ids.remove("assets");
         walk(&mut file, owner, "", &ids, &mut problems);

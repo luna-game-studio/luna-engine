@@ -635,6 +635,7 @@ pub(crate) fn import(
     registry.insert(target, (AssetId { id }, asset));
     let (_, brought) = loaded?;
     crate::residency::loaded(registry, db, target, &brought);
+    lock(db).remapped.remove(&id);
     Ok((target, from_cache))
 }
 
@@ -659,8 +660,8 @@ pub(crate) fn reload(
         )
     };
     let cached =
-        unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key, false)?, parts)));
-    let Some((output, entries)) = cached else {
+        unchanged.and_then(|(key, parts)| Some((key, cache::read(&root, id, key, false)?, parts)));
+    let Some((key, output, entries)) = cached else {
         return import(registry, db, path, None, None, false).map(drop);
     };
     let scene = match entries.is_empty() {
@@ -671,6 +672,8 @@ pub(crate) fn reload(
         .map_err(|e| CapError::Failed(format!("{path}: {e}")))?;
     if let Some(a) = registry.get_mut::<Asset>(target) {
         a.state = Asset::READY;
+        // It may have held a remap's payload, under that import's key.
+        a.key = asset_key(key, &entries);
     }
     crate::residency::loaded(registry, db, target, &brought);
     Ok(())
@@ -686,11 +689,32 @@ pub(crate) fn cook(
     path: &str,
     keep: Option<&str>,
 ) -> Result<(Vec<u8>, bool), CapError> {
+    scene(registry, db, path, keep).map(|(scene, _, ran)| (scene, ran))
+}
+
+/// The binary scene of source `path` as [`cook`] gives it, for another asset to load with (a
+/// remap), and the `Asset` record of that import, which the other asset takes.
+pub(crate) fn remapped(
+    registry: &mut Registry,
+    db: &Shared,
+    path: &str,
+) -> Result<(Vec<u8>, Asset), CapError> {
+    scene(registry, db, path, None).map(|(scene, asset, _)| (scene, asset))
+}
+
+/// [`cook`]'s scene, the import's `Asset` record, and whether an importer ran.
+fn scene(
+    registry: &mut Registry,
+    db: &Shared,
+    path: &str,
+    keep: Option<&str>,
+) -> Result<(Vec<u8>, Asset, bool), CapError> {
     let planned = plan(registry, db, path, None, None, false, Wanted::Scene, keep)?;
     let Planned {
         id,
         file,
         entries,
+        asset,
         output,
         from_cache,
         ..
@@ -701,7 +725,21 @@ pub(crate) fn cook(
         true => Ok(output),
         false => apply_parts(registry, id, &output, &entries, &file),
     })?;
-    Ok((scene, !from_cache))
+    Ok((scene, asset, !from_cache))
+}
+
+/// The name of the importer of source `path`: its description's, else its extension's.
+pub(crate) fn importer_name(registry: &Registry, db: &Shared, path: &str) -> Option<String> {
+    let file = description_path(path);
+    let root = lock(db).root.clone();
+    let named = read(&root, &file).ok().and_then(|bytes| {
+        let ids = |p: &str| database::id_by_path(registry, p);
+        let text = String::from_utf8_lossy(&bytes);
+        description(&file, &text, &luna_app::tags(registry), &ids)
+            .ok()?
+            .importer
+    });
+    named.or_else(|| Some(lock(db).importer_of(&extension(path))?.name().to_string()))
 }
 
 /// Plans the import of `path` unless it is being imported already: `asset` dependencies that

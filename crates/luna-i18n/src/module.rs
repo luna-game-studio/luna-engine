@@ -371,6 +371,8 @@ fn apply(registry: &mut Registry, c: &mut Cache) {
     };
     let first = c.chain.is_empty();
     c.show(&to);
+    let files = c.sources.iter().flat_map(|s| &s.files);
+    crate::remap::write(registry, files, &c.chain);
     let e = registry.singleton(I18N);
     let to_symbol = registry.intern(&to).0;
     registry.insert(

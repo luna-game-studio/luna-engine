@@ -49,6 +49,10 @@ pub const WATCH: &str = "luna.assets.watch";
 /// Blob on the `luna.assets` singleton holding the text of the project file (`project.luna`),
 /// whose `[importer]` and `[singleton]` sections `luna.assets` applies.
 pub const PROJECT_BLOB: &str = "luna-scene::project";
+/// Blob on the `luna.assets` singleton, written by `luna.i18n` on every switch: the active
+/// language's remaps, 16-byte records sorted by the first, an asset's id (`u64`) and the id of
+/// the asset whose payload it loads with instead (`u64`). The asset keeps its entity and id.
+pub const REMAPS_BLOB: &str = "luna-scene::asset_remaps";
 
 component! {
     /// An asset: an entity loaded from a file of the project, or imported from a source. `kind`
@@ -323,6 +327,7 @@ impl Module for AssetsModule {
                 KEEP_CHARS_BLOB,
                 LACKING_CHARS_BLOB,
                 IMPORT_ERROR_BLOB,
+                REMAPS_BLOB,
             ])
             .provides_label(WATCH)
             .provides_label(RESIDENCY)
@@ -352,6 +357,7 @@ impl Module for AssetsModule {
         registry.register_blob(KEEP_CHARS_BLOB);
         registry.register_blob(LACKING_CHARS_BLOB);
         registry.register_blob(IMPORT_ERROR_BLOB);
+        registry.register_blob(REMAPS_BLOB);
         let db = Shared::default();
         lock(&db).root.clone_from(&self.root);
         registry.register_blob(CONTRACTS_BLOB);
@@ -1031,9 +1037,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           `warm` (an import loaded and unused, kept for the idle time), \
                           `unloaded` (a stub: its entities stay, its payload went; loading it \
                           brings it back), `failed` or `not_loaded` (no entity yet); an import \
-                          with an entity also gets `bytes`, its payload's size. `kind` keeps \
-                          only that kind; `under` only paths below that directory. Sorted by \
-                          path."
+                          with an entity also gets `bytes`, its payload's size, and one that \
+                          holds the active language's remap of it (`[assets]` in a string \
+                          table) `remapped_from`, the path of the asset whose payload it shows \
+                          in place of its own. `kind` keeps only that kind; `under` only paths \
+                          below that directory. Sorted by path."
                 .into(),
             keywords: ["asset", "list", "file", "project", "id", "path"]
                 .map(String::from)
@@ -1093,6 +1101,13 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 if e.is_some() && kind == "import" {
                     v["bytes"] = json!(held.map_or(0, |r| r.bytes));
                 }
+                let from = d
+                    .remapped
+                    .get(&id)
+                    .filter(|_| matches!(state, "ready" | "warm"));
+                if let Some(from) = from {
+                    v["remapped_from"] = json!(d.path_of(*from));
+                }
                 v
             };
             let list: Vec<Value> = assets
@@ -1132,8 +1147,10 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           asset holds; the counters since the module loaded: `unloads` \
                           (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes`, \
                           `reloads_deferred` (stubs found in use that waited for a later frame \
-                          under `reload_mb`) and `warm_hits` (a warm import found in use \
-                          again); and the last mark's \
+                          under `reload_mb`), `remap_reloads` (resident imports written over \
+                          in place with another payload when a language switch changed their \
+                          remap, counted among `reloads` too) and `warm_hits` (a warm import \
+                          found in use again); and the last mark's \
                           `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
                           not counted. Change the policy with `luna.registry.set` in \
                           `script.eval`."

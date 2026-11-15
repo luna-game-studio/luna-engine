@@ -147,6 +147,17 @@ pub fn check_strings(
     }
 }
 
+/// Checks the `[assets]` of every table loaded in `registry` against its project: a pair in
+/// English, a reference that names no asset, an asset that is no import, and two imports by
+/// different importers, each at its `path:line:col`.
+pub fn check_remaps(registry: &luna_ecs::Registry) -> Vec<String> {
+    let mut out = Vec::new();
+    crate::module::each_source(registry, |_, files| {
+        out.extend(crate::remap::check(registry, files.iter()));
+    });
+    out
+}
+
 /// The placeholders and tags of a message, each as often as the form that holds it most.
 fn marks(m: &Msg) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -191,6 +202,9 @@ fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
         names.join(", ")
     };
     let mut out = Vec::new();
+    if lang == "en" {
+        out.extend(f.assets.iter().map(|r| crate::remap::english(&f.path, r)));
+    }
     for m in &f.messages {
         let mut problem = |why: String| out.push(table::located(&f.path, m.at, why));
         let id = &m.id;
