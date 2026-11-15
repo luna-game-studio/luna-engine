@@ -46,6 +46,8 @@ luna-abi = { path = "../luna-abi" }
 [dev-dependencies]
 # The Rust functions `luna.math` gives the same bits as.
 libm = "0.2"
+# The modules the example script modules import.
+luna-logic = { path = "../luna-logic" }
 luna-physics-module = { path = "../luna-physics-module" }
 luna-scene = { path = "../luna-scene" }
 # A module library linked into the test binary, as on the web.

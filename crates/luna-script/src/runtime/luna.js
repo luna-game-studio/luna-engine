@@ -706,6 +706,31 @@ const tags = new WeakMap();
 const scripts = new Map();
 /** The compiled helpers whose captures the host has. */
 const captured = new Set();
+/** Whether every file of the module has run its top level: the host then calls `load`. */
+let evaluated = false;
+/** The enums the module's library was compiled against: each one's number, how to read its
+ *  variable, and its members' compiled values, `[name, value]` each. */
+const enums = [];
+
+/** Keeps enum `id` of the library for the check when the module's top level has run. */
+function enumOf(id, get, members) {
+  enums.push({ id, get, members });
+}
+
+/** Why an enum's object is not the constants compiled code holds for it; null when it is:
+ *  every member is a data property of the object's own, of exactly the compiled value. */
+function enumDiffers({ get, members }) {
+  let object;
+  try { object = get(); } catch (e) { return `its variable cannot be read: ${e}`; }
+  if (object === null || typeof object !== "object") return `its variable holds ${object === null ? "null" : typeof object}`;
+  for (const [name, value] of members) {
+    const own = Object.getOwnPropertyDescriptor(object, name);
+    if (!own) return `it has no member \`${name}\` of its own`;
+    if (!("value" in own)) return `its member \`${name}\` is an accessor`;
+    if (!Object.is(own.value, value)) return `its member \`${name}\` is ${String(own.value)}, compiled as ${value}`;
+  }
+  return null;
+}
 // The arguments and result of a checked entry, by the boundary encoding (little-endian): the
 // transform writes them in place.
 const ARGS = new ArrayBuffer(4096), OUT = new ArrayBuffer(4096);
@@ -791,11 +816,18 @@ function failure(code, text) {
 
 /** A checked entry's call of compiled function `id` with the first `len` bytes of the argument
  *  buffer, reading what `caps` returns (at its first entry, or at every entry when `fresh`):
- *  its result's length in the result buffer, or -1 when it is not linked and the interpreted
- *  body runs. A failure throws as the interpreted body would. */
+ *  its result's length in the result buffer, or -1 when the interpreted body runs: it is not
+ *  linked, the module's top level has not finished, or its captures cannot be read or are not
+ *  what it was compiled for. A failure throws as the interpreted body would. */
 function enter(id, len, caps, fresh) {
+  // While a file's top level still runs, what a compiled body reads may not be there yet.
+  if (!evaluated) return -1;
   if (caps && (fresh || !captured.has(id))) {
-    const r = raw.capture(id, JSON.stringify(captureValues(caps)));
+    // A capture still in its temporal dead zone throws; the host takes what was thrown as a
+    // capture that is not what the body was compiled for.
+    let values;
+    try { values = captureValues(caps); } catch (e) { values = String(e); }
+    const r = raw.capture(id, JSON.stringify(values));
     if (r === undefined) return -1;
     check(r);
     captured.add(id);
@@ -834,6 +866,9 @@ raw.call_script = function (id, args) {
 // Entry points the host calls. `handle` makes the handles of contract modules.
 raw.handle = handle;
 raw.load = function (ns) {
+  evaluated = true;
+  // Before any compiled reader runs: what the module's top level made of each enum.
+  if (enums.length) raw.enums(JSON.stringify(enums.map((e) => [e.id, enumDiffers(e)])));
   loading = true;
   try {
     return typeof ns.load === "function" ? ns.load() : undefined;
@@ -893,7 +928,7 @@ const registry = Object.freeze({ get });
 const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
-  compiled, methods, enter, script, cx, f64: argsF64, view: argsView, out: outF64, outView,
+  compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
 });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));
