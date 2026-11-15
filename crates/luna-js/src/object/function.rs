@@ -4,7 +4,7 @@ use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
-use crate::limits::{BYTES_PER_UNIT, MAX_REENTRIES};
+use crate::limits::{BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES};
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -60,6 +60,8 @@ pub(crate) enum FunctionKind {
 /// first arguments it calls it with.
 pub struct Bound {
     pub(crate) target: Value,
+    /// The function at the end of the chain of bound functions: `target`, or its `end`.
+    pub(crate) end: Value,
     pub(crate) this: Value,
     pub(crate) args: Vec<Value>,
 }
@@ -172,11 +174,10 @@ impl Runtime {
     /// The function a call of `value` ends in: `value` itself unless it is a bound function,
     /// whose target it is, or its target's.
     fn bound_target(&self, value: &Value) -> Value {
-        let mut function = value.clone();
-        while let Some(bound) = self.bound(&function) {
-            function = bound.target.clone();
+        match self.bound(value) {
+            Some(bound) => bound.end.clone(),
+            None => value.clone(),
         }
-        function
     }
 
     /// Whether `value` is a function.
@@ -213,24 +214,61 @@ impl Runtime {
             Some(object) => self.proto(&object),
             None => Value::NULL,
         };
+        let end = self.bound_target(target);
         let target = target.clone();
-        let bound = Bound { target, this, args };
+        let bound = Bound {
+            target,
+            end,
+            this,
+            args,
+        };
         let class = Class::BoundFunction(Box::new(bound));
         self.alloc_object(&proto, Vec::new(), Vec::new(), class)
     }
 
-    /// The function a call of the bound function `function` runs in the end, with the
-    /// receiver and the arguments it gets when the call passes `args`.
-    fn unbind(&self, function: &Value, args: &[Value]) -> Option<(Value, Value, Vec<Value>)> {
-        let mut bound = self.bound(function)?;
-        let mut args = args.to_vec();
-        loop {
-            args.splice(0..0, bound.args.iter().cloned());
-            match self.bound(&bound.target) {
-                Some(inner) => bound = inner,
-                None => return Some((bound.target.clone(), bound.this.clone(), args)),
-            }
+    /// What a call of the bound function `function` runs in the end: the function, the
+    /// receiver and the arguments it gets when the call passes `args`, and the `new.target`
+    /// a construction naming `new_target` passes on, which is the target of the bound
+    /// function it names when that is one of the chain. A step along the chain is a unit of
+    /// fuel, and each argument one.
+    #[allow(clippy::type_complexity)]
+    fn unbind(
+        &mut self,
+        function: &Value,
+        args: &[Value],
+        new_target: &Value,
+    ) -> Result<Option<(Value, Value, Vec<Value>, Value)>, Exception> {
+        if self.bound(function).is_none() {
+            return Ok(None);
         }
+        let (mut chain, mut new_target, mut count) = (Vec::new(), new_target.clone(), args.len());
+        let mut current = function.clone();
+        while let Some(bound) = self.bound(&current) {
+            if new_target.bits() == current.bits() {
+                new_target = bound.target.clone();
+            }
+            count += bound.args.len();
+            let target = bound.target.clone();
+            chain.push(std::mem::replace(&mut current, target));
+        }
+        self.charge((chain.len() + count) as u64)?;
+        if count > MAX_ARGUMENTS {
+            return Err(self.range_error("too many arguments in a function call"));
+        }
+        // The innermost bound function's arguments come first.
+        let mut merged = Vec::with_capacity(count);
+        for function in chain.iter().rev() {
+            let bound = self.bound(function).expect("a bound function");
+            merged.extend(bound.args.iter().cloned());
+        }
+        merged.extend_from_slice(args);
+        let innermost = chain.last().expect("a bound function");
+        let this = self
+            .bound(innermost)
+            .expect("a bound function")
+            .this
+            .clone();
+        Ok(Some((current, this, merged, new_target)))
     }
 
     /// A function object of `realm` whose prototype is `proto`, with its `length` and
@@ -407,8 +445,7 @@ impl Runtime {
 
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
-        if let Some((target, this, args)) = self.unbind(function, args) {
-            self.charge(args.len() as u64)?;
+        if let Some((target, this, args, _)) = self.unbind(function, args, &Value::UNDEFINED)? {
             return self.call(&target, &this, &args);
         }
         match self.callee(function) {
@@ -433,14 +470,9 @@ impl Runtime {
         if !self.is_constructor(function) {
             return Err(self.type_error("the value constructed is not a constructor"));
         }
-        if let Some((target, _, args)) = self.unbind(function, args) {
-            self.charge(args.len() as u64)?;
-            // `new` on a bound function constructs its target, which is also what
-            // `new.target` is unless a subclass was named.
-            let new_target = match new_target.bits() == function.bits() {
-                true => target.clone(),
-                false => new_target.clone(),
-            };
+        // `new` on a bound function constructs its target, which is also what `new.target`
+        // is unless a subclass was named.
+        if let Some((target, _, args, new_target)) = self.unbind(function, args, new_target)? {
             return self.construct(&target, &args, &new_target);
         }
         let callee = self.function(function).expect("a constructor");

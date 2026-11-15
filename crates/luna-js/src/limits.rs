@@ -136,6 +136,10 @@ pub const STACK_FRAMES: usize = 64;
 /// there and ends in `...`.
 pub const STACK_NAME_LENGTH: usize = 256;
 
+/// How many arguments a call may pass, a bound function's included: official QuickJS's
+/// bound, which a program meets through `apply` or `bind`.
+pub const MAX_ARGUMENTS: usize = 65_535;
+
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 

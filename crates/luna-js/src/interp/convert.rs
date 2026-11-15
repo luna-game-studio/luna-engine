@@ -522,6 +522,7 @@ impl Runtime {
             ));
         }
         loop {
+            self.charge(1)?;
             let proto = self.get_prototype_of(&object)?;
             if proto.bits() == prototype.bits() {
                 return Ok(true);

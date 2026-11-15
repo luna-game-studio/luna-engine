@@ -3,16 +3,13 @@
 use super::arg;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::MAX_ARGUMENTS;
 use crate::object::{
     Call, Completion, Descriptor, Flags, JsObject, function_to_string, length_value,
 };
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
-
-/// How many arguments a call may pass: official QuickJS's bound, which a program meets
-/// through `apply`.
-const MAX_ARGUMENTS: usize = 65_535;
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::FunctionPrototype);

@@ -491,6 +491,7 @@ fn is_prototype_of(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completi
     };
     let ancestor: Value = rt.to_object(&this)?.into();
     loop {
+        rt.charge(1)?;
         let proto = rt.get_prototype_of(&object)?;
         if proto.bits() == ancestor.bits() {
             return Ok(Value::boolean(true));

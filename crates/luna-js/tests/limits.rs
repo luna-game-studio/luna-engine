@@ -501,6 +501,64 @@ fn long_work() -> Vec<(&'static str, String, String)> {
         .collect()
 }
 
+/// The fuel `work` takes after `setup` makes a chain of `length`, compiling it aside. What
+/// a call owes when it ends is charged by the next, an empty one here.
+fn fuel_of(setup: &str, work: &str, length: u32) -> u64 {
+    let mut host = with_fuel(1 << 40);
+    let setup = setup.replace("LENGTH", &length.to_string());
+    host.run("setup.js", &setup).unwrap();
+    host.run("empty.js", "").unwrap();
+    let before = host.rt.fuel_used();
+    host.run("work.js", work).unwrap();
+    host.run("empty.js", "").unwrap();
+    host.rt.fuel_used() - before - work.len() as u64
+}
+
+#[test]
+fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step() {
+    let prototypes = "var o = {}; for (var i = 0; i < LENGTH; i++) o = Object.create(o);
+        var F = function () {};";
+    let bound = "var f = function () {}; for (var i = 0; i < LENGTH; i++) f = f.bind();
+        var o = {};";
+    let cases = [
+        (prototypes, "for (var k in o) {}"),
+        (prototypes, "o.missing;"),
+        (prototypes, "'missing' in o;"),
+        (prototypes, "o.x = 1;"),
+        (prototypes, "({}).isPrototypeOf(o);"),
+        (prototypes, "o instanceof F;"),
+        (prototypes, "Object.setPrototypeOf({}, o);"),
+        (bound, "f();"),
+        (bound, "new f();"),
+        (bound, "o instanceof f;"),
+    ];
+    for (setup, work) in cases {
+        let (short, long) = (fuel_of(setup, work, 1000), fuel_of(setup, work, 2000));
+        assert!(long - short >= 1000, "{work}: {short} then {long}");
+    }
+}
+
+#[test]
+fn a_bound_function_passes_at_most_65535_arguments_in_all() {
+    let mut host = Host::new();
+    let source = "
+        var args = [null]; for (var i = 0; i < 40000; i++) args.push(i);
+        var f = function () { return arguments.length; };
+        var g = Function.prototype.bind.apply(f, args);
+        args.length = 25536;
+        print(Function.prototype.bind.apply(g, args)());
+        args.push(0);
+        var h = Function.prototype.bind.apply(g, args);
+        try { h(); } catch (e) { print(e.constructor.name, e.message); }
+        try { new h(); } catch (e) { print(e.constructor.name, e.message); }";
+    host.run("test.js", source).unwrap();
+    let too_many = "RangeError too many arguments in a function call";
+    assert_eq!(
+        host.take_output(),
+        format!("65535\n{too_many}\n{too_many}\n")
+    );
+}
+
 #[test]
 fn every_long_built_in_stops_on_a_small_budget() {
     let cases = long_work();
