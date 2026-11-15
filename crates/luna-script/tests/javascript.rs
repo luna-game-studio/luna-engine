@@ -878,3 +878,83 @@ fn a_library_is_stale_once_code_outside_its_functions_changes() {
     let edited = adder(name, "", before, "K").replace("\n}\n", "\n  }\n}\n");
     assert_eq!(edit(&from, &edited), (json!(3.0), (1, 0), (0, 1)));
 }
+
+#[test]
+fn a_helper_called_before_what_it_captures_is_declared_runs_its_interpreted_body() {
+    let name = "t.js.dead";
+    let pick = "function pick(flag) { if (flag > 0) return K; return 0; }";
+    let never = "function pick() { return 1 < 0 ? K : 0; }";
+    // At the top level, above the `const` the helper never reads on that path.
+    for (top, add, expected) in [
+        (
+            format!("{pick}\nvar early = pick(0);\nconst K = 2;"),
+            "pick(1)",
+            3.0,
+        ),
+        (
+            format!("{never}\nvar early = pick();\nconst K = 2;"),
+            "pick() + 1",
+            2.0,
+        ),
+    ] {
+        let main = adder(name, &top, "", add);
+        let built = library(name, &[("main.js", &main)]);
+        assert_eq!(built.output.form("main.js#pick"), Some(Form::Compiled));
+        let before = compiled_calls();
+        let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!((x, forms.1), (json!(expected), 0), "{top}");
+        assert!(compiled_calls() > before, "{top}: nothing ran compiled");
+    }
+    // In `load`, where the helper is hoisted above the `const`.
+    let main = adder(
+        name,
+        "",
+        &format!("  pick(0);\n  const K = 2;\n  {pick}"),
+        "pick(1)",
+    );
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form("main.js#load/pick"), Some(Form::Compiled));
+    let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!(x, json!(3.0));
+    // `script.list` names the helper whose captures a call could not take, and why.
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let missed = listed(&mut app, name)["capture_mismatches"].clone();
+    assert_eq!(missed[0]["key"], "main.js#load/pick", "{missed}");
+    assert_eq!(missed[0]["calls"], 1, "{missed}");
+    let why = missed[0]["reason"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("ReferenceError") && why.contains('K'),
+        "{missed}"
+    );
+    assert_eq!(missed.as_array().map(Vec::len), Some(1), "{missed}");
+}
+
+#[test]
+fn script_list_counts_the_calls_of_a_helper_whose_captures_are_never_there() {
+    // `load` returns above the `const`, which stays in its temporal dead zone; the system
+    // calls the helper on the path that does not read it.
+    let name = "t.js.never";
+    let pick = "function pick(flag) { if (flag > 0) return K; return 0; }";
+    let main = adder(name, "", "", "pick(0)");
+    let main = main.replace(
+        "\n}\n",
+        &format!("\n  return;\n  const K = 2;\n  {pick}\n}}\n"),
+    );
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form("main.js#load/pick"), Some(Form::Compiled));
+    let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 2);
+    assert_eq!(x, json!(1.0));
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    assert_eq!(listed(&mut app, name)["capture_mismatches"], Value::Null);
+    spawn(&mut app, &[(&format!("{name}::A"), &1f64.to_ne_bytes())]);
+    app.run_fixed(2);
+    let missed = listed(&mut app, name)["capture_mismatches"].clone();
+    assert_eq!(missed[0]["key"], "main.js#load/pick", "{missed}");
+    assert_eq!(missed[0]["calls"], 2, "{missed}");
+}

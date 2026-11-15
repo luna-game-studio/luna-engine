@@ -987,12 +987,6 @@ impl<'c, 'a> Fx<'c, 'a> {
         if kind == Kind::System && result != Ty::Void {
             return construct("returns a value from a system");
         }
-        // A callback is registered in `load`, after every file's top level has run and filled
-        // its enums: only a helper, which the module may call before that, has to find its
-        // enums filled.
-        if self.fun().kind != FunKind::Helper {
-            self.caps.retain(|c| c.ty != Capture::Enum);
-        }
         let mut seen = std::collections::HashSet::new();
         let fun = self.fun();
         if let Some((what, _)) = self.api_calls.iter().find(|(_, n)| **n > 1) {
@@ -2582,11 +2576,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             (AstKind::VariableDeclarator(d), _) => {
                 if let Some(members) = self.cx.enums.get(&(file, sym)) {
-                    let members = members.clone()?;
-                    // Its object must be there when the function runs: before the call that
-                    // fills it, reading a member throws.
-                    self.capture(cap(Capture::Enum, None));
-                    return Ok(V::Obj(Obj::Enum(members)));
+                    return members.clone().map(|m| V::Obj(Obj::Enum(m)));
                 }
                 if let Some(what) = f.unfit(sym) {
                     return why(Reason::Capture, format!("captures '{name}', {what}"));
@@ -2880,13 +2870,6 @@ impl<'c, 'a> Fx<'c, 'a> {
                     cap: Some(cap),
                 })),
                 V::Obj(Obj::Api { table, .. }) => Ok(V::Obj(Obj::Api { cap, table })),
-                V::Obj(Obj::Enum(members)) => {
-                    // The other file's capture is replaced by this file's binding.
-                    self.caps.retain(|c| !(c.file == j && c.sym == sym));
-                    let ty = Capture::Enum;
-                    self.capture(Cap { ty, ..cap });
-                    Ok(V::Obj(Obj::Enum(members)))
-                }
                 V::Obj(o) => Ok(V::Obj(o)),
                 V::Val(v) => {
                     // The other file's capture is replaced by this file's binding.
@@ -3914,13 +3897,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                 }
             }
-            // The callee's captures are this function's too; an enum's object is only checked
-            // where they are taken, and is in no capture record.
             let mut names = Vec::new();
             for c in caps.clone() {
-                let crosses = c.ty != Capture::Enum;
-                let name = self.capture(c);
-                names.extend(crosses.then_some(name));
+                names.push(self.capture(c));
             }
             return Ok(Expr::new(
                 result.clone(),

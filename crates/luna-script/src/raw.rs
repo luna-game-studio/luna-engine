@@ -1307,17 +1307,25 @@ impl Shared {
         let Some(f) = library.function(id, scope.reader()) else {
             return Ret::Undefined;
         };
-        match parse(json).map(|v| f.captures(&v)) {
-            Ok(Ok(r)) => {
+        // A capture that could not be read (what reading it threw comes as text) or is not
+        // of its type (a local before its declaration has run): this call runs the
+        // interpreted body, and `script.list` counts it.
+        let record = match parse(json) {
+            Ok(Json::String(thrown)) => Err(format!("reading its captures threw {thrown}")),
+            Ok(values) => f.captures(&values),
+            Err((s, why)) => {
+                *self.error.lock().unwrap() = why;
+                return Ret::Num(f64::from(s));
+            }
+        };
+        match record {
+            Ok(r) => {
                 self.captures.lock().unwrap().insert(id, r);
                 Ret::Num(0.0)
             }
-            // A capture that is not of its type yet (a `var` before its declaration has run,
-            // an enum before the call that fills it): this call runs the interpreted body.
-            Ok(Err(_)) => Ret::Undefined,
-            Err((s, why)) => {
-                *self.error.lock().unwrap() = why;
-                Ret::Num(f64::from(s))
+            Err(why) => {
+                library.mismatch(&f.key, why);
+                Ret::Undefined
             }
         }
     }

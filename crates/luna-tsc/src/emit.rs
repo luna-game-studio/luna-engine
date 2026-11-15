@@ -295,7 +295,6 @@ fn capture_type(c: Capture) -> &'static str {
         Capture::Entity => "entity",
         Capture::Bool => "bool",
         Capture::Handle => "handle",
-        Capture::Enum => "enum",
     }
 }
 
@@ -436,25 +435,34 @@ impl Em<'_, '_> {
     fn captures(&self) -> String {
         let mut out = String::new();
         for (k, (_, f)) in self.m.functions.iter().enumerate() {
-            // Each capture's field type and how it is read. An enum's object is checked where
-            // the captures are taken, and none of it crosses.
-            let crossing = f.captures.iter().filter_map(|(n, c)| {
-                let (t, r) = match c {
-                    Capture::Num | Capture::Entity => ("f64", "number"),
-                    Capture::Bool => ("bool", "boolean"),
-                    Capture::Handle => ("u32", "id"),
-                    Capture::Enum => return None,
-                };
-                Some((crate::check::ident(n), t, r))
-            });
-            let crossing: Vec<_> = crossing.collect();
-            let fields: Vec<String> = (crossing.iter())
-                .map(|(n, t, _)| format!("    {n}: {t},"))
+            let fields: Vec<String> = f
+                .captures
+                .iter()
+                .map(|(n, c)| {
+                    let t = match c {
+                        Capture::Num | Capture::Entity => "f64",
+                        Capture::Bool => "bool",
+                        Capture::Handle => "u32",
+                    };
+                    format!("    {}: {t},", crate::check::ident(n))
+                })
                 .collect();
-            let reads: Vec<String> = (crossing.iter())
-                .map(|(n, _, r)| format!("            {n}: r.{r}().map_err(fail)?,"))
+            let reads: Vec<String> = f
+                .captures
+                .iter()
+                .map(|(n, c)| {
+                    let r = match c {
+                        Capture::Num | Capture::Entity => "number",
+                        Capture::Bool => "boolean",
+                        Capture::Handle => "id",
+                    };
+                    format!(
+                        "            {}: r.{r}().map_err(fail)?,",
+                        crate::check::ident(n)
+                    )
+                })
                 .collect();
-            let read = if fields.is_empty() {
+            let read = if f.captures.is_empty() {
                 format!(
                     "    fn read(_: &rt::Call, _: u32) -> Result<Cap{k}, rt::Fault> {{\n        Ok(Cap{k} {{}})\n    }}"
                 )

@@ -364,8 +364,6 @@ pub(crate) enum Capture {
     Bool,
     /// A component, channel or API handle: its id.
     Handle,
-    /// An enum's object, which only has to be there: nothing of it crosses.
-    Enum,
 }
 
 #[derive(Clone, Debug)]

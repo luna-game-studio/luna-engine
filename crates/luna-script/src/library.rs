@@ -5,9 +5,10 @@
 //! code reaches the host through `luna-app`'s host table, whose handle names a [`Call`]: it acts
 //! on the scope of the call in progress with the checks interpreted calls get.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::{LinkedModule, status};
 use luna_app::{App, HostScope, NativeLibrary, with_handle};
@@ -78,8 +79,6 @@ enum Type {
     Bool,
     /// A component or channel handle: its `u32` id.
     Handle,
-    /// A capture only: an enum's object, which has to be there and of which nothing crosses.
-    Enum,
     /// The current call's context: its `u32` slot, 0.
     Cx,
     Void,
@@ -95,7 +94,6 @@ impl Type {
                 "entity" => Type::Entity,
                 "bool" => Type::Bool,
                 "handle" => Type::Handle,
-                "enum" => Type::Enum,
                 "cx" => Type::Cx,
                 "void" => Type::Void,
                 other => return Err(format!("unknown type `{other}`")),
@@ -122,7 +120,7 @@ impl Type {
             Type::Handle => 'h',
             Type::Cx => 'c',
             Type::Void => 'v',
-            Type::Enum | Type::Record(_) => return None,
+            Type::Record(_) => return None,
         })
     }
 
@@ -131,7 +129,7 @@ impl Type {
             Type::Num | Type::Entity => 8,
             Type::Bool => 1,
             Type::Handle | Type::Cx => 4,
-            Type::Void | Type::Enum => 0,
+            Type::Void => 0,
             Type::Record(fields) => fields.iter().map(|(_, t)| t.size()).sum(),
         }
     }
@@ -158,8 +156,6 @@ impl Type {
                 out.extend(0u32.to_le_bytes());
                 true
             }
-            // Before the call that fills it, an enum's variable holds `undefined`.
-            (Type::Enum, v) => !v.is_null(),
             (Type::Record(fields), Value::Object(o)) => fields
                 .iter()
                 .all(|(name, t)| o.get(name).is_some_and(|v| t.encode(v, out))),
@@ -202,7 +198,7 @@ impl Type {
                 }
                 out.push('}');
             }
-            Type::Handle | Type::Cx | Type::Enum => return None,
+            Type::Handle | Type::Cx => return None,
         }
         Some(())
     }
@@ -314,6 +310,31 @@ pub(crate) struct Linked {
     layouts: Value,
     /// Why the layouts differ from the Registry's, once compared.
     differs: OnceLock<Option<String>>,
+    /// The compiled helpers a call could not take the captures of, by key: how many calls ran
+    /// the interpreted body for that, and why the last one did.
+    mismatches: Mutex<BTreeMap<String, (u64, String)>>,
+    /// Its number among the libraries linked in this process, which `script.list`'s stored
+    /// entry holds as `link`.
+    link: u64,
+}
+
+/// The libraries modules run with now, by number: what changes while a module runs is read
+/// from them when `script.list` is asked, since a system may not write the host's blob.
+static LIVE: Mutex<Vec<(u64, Weak<Linked>)>> = Mutex::new(Vec::new());
+
+/// Lets `script.list` read `linked` for as long as its module keeps it.
+pub(crate) fn watch(linked: &Arc<Linked>) {
+    let mut live = LIVE.lock().unwrap();
+    live.retain(|(_, l)| l.strong_count() > 0);
+    live.push((linked.link, Arc::downgrade(linked)));
+}
+
+/// The helpers of the library numbered `link` whose captures a call could not take, if a
+/// module still runs with it and there are any.
+pub(crate) fn mismatches(link: u64) -> Option<Value> {
+    let live = LIVE.lock().unwrap();
+    let found = live.iter().find(|(n, _)| *n == link);
+    found.and_then(|(_, l)| l.upgrade())?.mismatches()
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -515,7 +536,10 @@ pub(crate) fn link(
             frame_name(key)
         ))
     });
+    static LINKS: AtomicU64 = AtomicU64::new(0);
+    let link = LINKS.fetch_add(1, Ordering::Relaxed);
     let report = json!({
+        "link": link,
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
         "shadow": lib.shadow(),
@@ -533,6 +557,8 @@ pub(crate) fn link(
         sites: sites.collect(),
         layouts: description["layouts"].clone(),
         differs: OnceLock::new(),
+        mismatches: Mutex::default(),
+        link,
     };
     (Some(linked), plans, report)
 }
@@ -553,6 +579,23 @@ impl Linked {
         self.layout_error(registry)
             .is_none()
             .then(|| self.functions.get(&id))?
+    }
+
+    /// Counts a call of compiled helper `key` that ran the interpreted body because its
+    /// captures could not be read or were not what it was compiled for, `why`.
+    pub(crate) fn mismatch(&self, key: &str, why: String) {
+        let mut all = self.mismatches.lock().unwrap();
+        let entry = all.entry(key.to_string()).or_default();
+        *entry = (entry.0 + 1, why);
+    }
+
+    /// The helpers whose captures a call could not take, as `script.list` shows them.
+    pub(crate) fn mismatches(&self) -> Option<Value> {
+        let all = self.mismatches.lock().unwrap();
+        let listed = all
+            .iter()
+            .map(|(key, (calls, why))| json!({ "key": key, "calls": calls, "reason": why }));
+        (!all.is_empty()).then(|| listed.collect())
     }
 
     /// Linked function `key`, as [`Linked::function`].

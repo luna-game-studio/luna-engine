@@ -80,7 +80,9 @@ impl ScriptModule {
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
-        Host::adopt(&host, library.map(Arc::new));
+        let library = library.map(Arc::new);
+        library.iter().for_each(crate::library::watch);
+        Host::adopt(&host, library);
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
@@ -149,6 +151,10 @@ impl Module for ScriptModule {
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
         host.unload();
+        // The library goes with the host: what `script.list` read from it is kept.
+        if let Some(missed) = host.library.get().and_then(|l| l.mismatches()) {
+            self.report["capture_mismatches"] = missed;
+        }
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {
             crate::record(registry, &self.manifest.name, self.status(fault));

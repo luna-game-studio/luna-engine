@@ -575,14 +575,16 @@ fn a_tsc_enum_and_an_esbuild_enum_become_numeric_constants() {
 }
 
 #[test]
-fn a_system_calls_a_reader_of_an_enum_of_another_file() {
-    // The enum is not in scope where the system is registered, and need not be: every
-    // file's top level has run by then.
+fn a_function_calls_a_reader_of_an_enum_of_another_file() {
+    // The enum is not in scope where the caller is, and need not be: a reader captures
+    // nothing of its enum.
     let util = format!("{TSC_ENUM}\nexport function run(x) {{ return x + Mode.Run; }}");
-    let main = system("import { run } from \"./util.js\";", &adds("run(1)"));
+    let top = "import { run } from \"./util.js\";\nfunction twice(x) { return run(x) + run(x); }";
+    let main = system(top, &adds("run(1) + twice(1)"));
     let out = compile_files(&main, &[("util.js", &util)]);
-    compiled(&out, STEP);
-    compiled(&out, "util.js#run");
+    for key in [STEP, "main.js#twice", "util.js#run"] {
+        compiled(&out, key);
+    }
 }
 
 #[test]
