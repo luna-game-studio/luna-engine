@@ -253,15 +253,62 @@ fn void_0_is_undefined() {
     let emitted = compile(&system("", &body("void 0")));
     let written = compile(&system("", &body("undefined")));
     let rust = compiled(&emitted, STEP);
-    // The same Rust but for the comments that quote the source's lines.
-    let code = |rust: &str| -> Vec<String> {
-        let lines = rust.lines().filter(|l| !l.trim_start().starts_with("//"));
-        lines.map(str::to_string).collect()
-    };
     assert_eq!(code(&rust), code(&compiled(&written, STEP)));
     assert!(rust.contains("is_none()"), "{rust}");
     // It is a value like `undefined`, which no variable keeps.
     let out = compile(&system("", "      let u = void 0;"));
     let kept = "keeps `undefined` in a variable".to_string();
     assert_eq!(interpreted(&out, STEP), (Reason::Construct, kept));
+}
+
+/// Emitted Rust without the comments that quote the source's lines.
+fn code(rust: &str) -> Vec<String> {
+    let lines = rust.lines().filter(|l| !l.trim_start().starts_with("//"));
+    lines.map(str::to_string).collect()
+}
+
+#[test]
+fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() {
+    let rows = "      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) * gain + w);";
+    // What the author wrote, and what `tsc --target es2019` and `esbuild --target=es2019`
+    // write of it.
+    let operators = "      const p = chunk.write(P);
+      const gain = chunk.get(input, G)?.value ?? 1;
+      const g = chunk.get(input, G);
+      const v = g?.value;
+      const w = v ?? 2;";
+    let tsc = "      var _a;
+      var _b;
+      const p = chunk.write(P);
+      const gain = (_b = (_a = chunk.get(input, G)) === null || _a === void 0 ? void 0 : _a.value) !== null && _b !== void 0 ? _b : 1;
+      const g = chunk.get(input, G);
+      const v = g === null || g === void 0 ? void 0 : g.value;
+      const w = v !== null && v !== void 0 ? v : 2;";
+    let esbuild = "      var _a, _b;
+      const p = chunk.write(P);
+      const gain = (_b = (_a = chunk.get(input, G)) == null ? void 0 : _a.value) != null ? _b : 1;
+      const g = chunk.get(input, G);
+      const v = g == null ? void 0 : g.value;
+      const w = v != null ? v : 2;";
+    let build = |body: &str| compile(&system("", &format!("{body}\n{rows}")));
+    let expected = build(operators);
+    let rust = compiled(&expected, STEP);
+    assert!(rust.contains("None => 2.0_f64"), "{rust}");
+    for (tool, body) in [("tsc", tsc), ("esbuild", esbuild)] {
+        let out = build(body);
+        assert_eq!(code(&compiled(&out, STEP)), code(&rust), "{tool}");
+        for local in ["gain", "v", "w"] {
+            let ty = out.type_of(STEP, local);
+            assert_eq!(ty, expected.type_of(STEP, local), "{tool}: {local}");
+        }
+    }
+    // A temporary holds a value only inside the operator written out with it.
+    let out = build(
+        "      var _a;
+      const p = chunk.write(P);
+      const gain = (_a = chunk.get(input, G)) == null ? void 0 : _a.value;
+      const w = _a == null ? 2 : 1;",
+    );
+    let unset = "uses `_a`, which is declared without a value".to_string();
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, unset));
 }

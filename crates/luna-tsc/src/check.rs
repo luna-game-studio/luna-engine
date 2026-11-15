@@ -574,6 +574,7 @@ impl<'a> Ctx<'a> {
             cx_kind: None,
             new_shapes: Vec::new(),
             handles: Vec::new(),
+            unset: HashSet::new(),
         };
         let r = fx.run();
         let new_shapes = std::mem::take(&mut fx.new_shapes);
@@ -730,6 +731,9 @@ struct Fx<'c, 'a> {
     /// Shapes made while typing, added to the module's when the function is done.
     new_shapes: Vec<Shape>,
     handles: Vec<(Layout, bool)>,
+    /// Variables declared without a value, as tools declare their temporaries: one holds a
+    /// value only inside the `?.` or `??` a tool wrote out with it.
+    unset: HashSet<SymbolId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1513,7 +1517,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.var_is_local(decl, sym)?;
             }
             let Some(init) = &decl.init else {
-                return construct("declares a variable without a value");
+                self.unset.insert(sym);
+                continue;
             };
             let mutable = self.mutated(sym);
             let rust = local(&id.name);
@@ -1642,6 +1647,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 ty,
                 mutable: true,
             }) => Ok((rust.clone(), ty.clone())),
+            _ if sym.is_some_and(|s| self.unset.contains(&s)) => unset(&id.name),
             _ => construct(format!(
                 "assigns to `{}`, which is not a local variable",
                 id.name
@@ -2829,6 +2835,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             Expression::BinaryExpression(b) => V::Val(self.binary_expr(b)?),
             Expression::LogicalExpression(l) => V::Val(self.logical(l)?),
             Expression::ConditionalExpression(c) => {
+                if let Some(v) = self.written_out(c)? {
+                    return Ok(V::Val(v));
+                }
                 let test = self.expr(&c.test)?;
                 let test = self.truthy(test)?;
                 let a = self.expr(&c.consequent)?;
@@ -2890,6 +2899,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     Bind::Obj(o) => V::Obj(o.clone()),
                 });
+            }
+            if self.unset.contains(&sym) {
+                return unset(&id.name);
             }
             let fun = self.fun();
             let declared = self.file.scoping().symbol_span(sym).start;
@@ -3142,7 +3154,10 @@ impl<'c, 'a> Fx<'c, 'a> {
         );
         // `x === undefined` of an optional value.
         if eq {
-            let undefined = |e: &Expression| void_0(e) || matches!(strip(e), Expression::Identifier(id) if id.name == "undefined" && id.reference_id.get().and_then(|r| self.file.scoping().get_reference(r).symbol_id()).is_none());
+            let undefined = |e: &Expression| {
+                void_0(e)
+                    || matches!(strip(e), Expression::Identifier(id) if id.name == "undefined" && id.reference_id.get().and_then(|r| self.file.scoping().get_reference(r).symbol_id()).is_none())
+            };
             let other = if undefined(&b.right) {
                 Some(&b.left)
             } else if undefined(&b.left) {
@@ -3250,16 +3265,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     fn logical(&mut self, l: &'a LogicalExpression<'a>) -> R<Expr> {
         let a = self.expr(&l.left)?;
         if l.operator == LogicalOperator::Coalesce {
-            let Ty::Opt(inner) = a.ty.clone() else {
-                // Never undefined: the right side never runs.
-                return Ok(a);
-            };
-            let b = self.expr(&l.right)?;
-            let Some(ty) = join(&inner, &b.ty) else {
-                return construct("defaults with `??` to a value of another type");
-            };
-            let b = self.convert(b, &ty);
-            return Ok(Expr::new(ty, E::Coalesce(Box::new(a), Box::new(b))));
+            return self.coalesce(a, &l.right);
         }
         let b = self.expr(&l.right)?;
         let and = l.operator == LogicalOperator::And;
@@ -3278,6 +3284,98 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.ts_name(&b.ty)
             )),
         }
+    }
+
+    /// `a ?? right`.
+    fn coalesce(&mut self, a: Expr, right: &'a Expression<'a>) -> R<Expr> {
+        let Ty::Opt(inner) = a.ty.clone() else {
+            // Never undefined: the right side never runs.
+            return Ok(a);
+        };
+        let b = self.expr(right)?;
+        let Some(ty) = join(&inner, &b.ty) else {
+            return construct("defaults with `??` to a value of another type");
+        };
+        let b = self.convert(b, &ty);
+        Ok(Expr::new(ty, E::Coalesce(Box::new(a), Box::new(b))))
+    }
+
+    /// A `?.` or `??` as tools write it out for targets that lack the operators:
+    /// `x == null ? void 0 : x.f` is `x?.f` and `x != null ? x : d` is `x ?? d`, where `tsc`
+    /// tests `x === null || x === void 0`, and `x` is a variable or a temporary the test
+    /// assigns, `(_a = e)`. `None` for any other conditional.
+    fn written_out(&mut self, c: &'a ConditionalExpression<'a>) -> R<Option<Expr>> {
+        let null = |e: &Expression| matches!(strip(e), Expression::NullLiteral(_));
+        // The operand compared with `null` or `void 0` by `op`.
+        let compared = |e: &'a Expression<'a>, op: BinaryOperator, with_null: bool| match strip(e) {
+            Expression::BinaryExpression(b)
+                if b.operator == op
+                    && if with_null {
+                        null(&b.right)
+                    } else {
+                        void_0(&b.right)
+                    } =>
+            {
+                Some(&b.left)
+            }
+            _ => None,
+        };
+        use BinaryOperator as B;
+        let both = |l: &'a LogicalExpression<'a>, op: B| {
+            Some((
+                compared(&l.left, op, true)?,
+                Some(compared(&l.right, op, false)?),
+            ))
+        };
+        let tested = match strip(&c.test) {
+            Expression::LogicalExpression(l) if l.operator == LogicalOperator::Or => {
+                both(l, B::StrictEquality).map(|t| (t, true))
+            }
+            Expression::LogicalExpression(l) if l.operator == LogicalOperator::And => {
+                both(l, B::StrictInequality).map(|t| (t, false))
+            }
+            test => (compared(test, B::Equality, true).map(|x| ((x, None), true)))
+                .or_else(|| compared(test, B::Inequality, true).map(|x| ((x, None), false))),
+        };
+        let Some(((first, again), nullish)) = tested else {
+            return Ok(None);
+        };
+        // The variable tested, and the value a temporary is given first.
+        let (id, given) = match strip(first) {
+            Expression::Identifier(id) => (self.symbol(id), None),
+            Expression::AssignmentExpression(a) if a.operator == AssignmentOperator::Assign => {
+                match &a.left {
+                    AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                        let sym = self.symbol(id).filter(|s| self.unset.contains(s));
+                        (sym, Some(&a.right))
+                    }
+                    _ => (None, None),
+                }
+            }
+            _ => (None, None),
+        };
+        let is = |e: &Expression| matches!(strip(e), Expression::Identifier(x) if id.is_some() && self.symbol(x) == id);
+        if !again.is_none_or(is) {
+            return Ok(None);
+        }
+        // `x?.f` reads `f` of the variable; `x ?? d` gives the variable.
+        let field = match strip(&c.alternate) {
+            Expression::StaticMemberExpression(m) if !m.optional && is(&m.object) => Some(m),
+            _ => None,
+        };
+        let undefined = |e: &Expression| {
+            void_0(e)
+                || matches!(strip(e), Expression::Identifier(x) if x.name == "undefined" && self.symbol(x).is_none())
+        };
+        let chain = nullish && undefined(&c.consequent) && field.is_some();
+        if !chain && (nullish || !is(&c.consequent)) {
+            return Ok(None);
+        }
+        let v = self.expr(given.unwrap_or(first))?;
+        Ok(Some(match field {
+            Some(m) if chain => self.field_of(v, m.property.name.as_str(), true, m.span)?,
+            _ => self.coalesce(v, &c.alternate)?,
+        }))
     }
 
     // ---- calls ----
@@ -3770,6 +3868,10 @@ const STATUSES: &[&str] = &[
     "FAILED",
     "PANIC",
 ];
+
+fn unset<T>(name: &str) -> R<T> {
+    construct(format!("uses `{name}`, which is declared without a value"))
+}
 
 fn calls_itself<T>() -> R<T> {
     construct(
