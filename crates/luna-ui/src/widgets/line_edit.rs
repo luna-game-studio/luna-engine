@@ -541,7 +541,7 @@ fn edit_te(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiTextEdit)) 
 
 /// Field `e`'s placeholder: its `UiText` key resolved, else its `placeholder` blob.
 pub(crate) fn placeholder(registry: &Registry, e: Entity) -> String {
-    let bound = text::resolved(registry, e).and_then(|r| r.key);
+    let bound = text::resolved(registry, e, |r| r.key.clone()).flatten();
     bound.unwrap_or_else(|| text::blob_string(registry, e, PLACEHOLDER_BLOB))
 }
 

@@ -30,7 +30,7 @@ pub fn set_tooltip(registry: &mut Registry, e: Entity, text: impl Into<luna_i18n
 
 /// Node `e`'s tooltip: its bound message resolved, else its `tooltip` blob.
 pub(crate) fn tooltip_of(registry: &Registry, e: Entity) -> String {
-    let bound = text::resolved(registry, e).and_then(|r| r.tooltip);
+    let bound = text::resolved(registry, e, |r| r.tooltip.clone()).flatten();
     bound.unwrap_or_else(|| text::blob_string(registry, e, TOOLTIP_BLOB))
 }
 

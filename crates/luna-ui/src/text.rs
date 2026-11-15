@@ -335,7 +335,9 @@ pub fn text(registry: &mut Registry, e: Entity) -> String {
 /// line edit's or a text edit's key binds its placeholder, so it shows its text blob.
 pub fn shown(registry: &Registry, e: Entity) -> String {
     let field = registry.get::<crate::UiTextEdit>(e).is_some();
-    let bound = resolved(registry, e).and_then(|r| r.key).filter(|_| !field);
+    let bound = resolved(registry, e, |r| r.key.clone())
+        .flatten()
+        .filter(|_| !field);
     bound.unwrap_or_else(|| blob_string(registry, e, TEXT_BLOB))
 }
 
@@ -890,9 +892,13 @@ impl Resolved {
     }
 }
 
-/// What `e`'s bindings show, when it has any and the text cache exists.
-pub(crate) fn resolved(registry: &Registry, e: Entity) -> Option<Resolved> {
-    read(registry)?.resolved.get(&e).cloned()
+/// `f` of what `e`'s bindings show, when it has any and the text cache exists.
+pub(crate) fn resolved<T>(
+    registry: &Registry,
+    e: Entity,
+    f: impl FnOnce(&Resolved) -> T,
+) -> Option<T> {
+    read(registry)?.resolved.get(&e).map(f)
 }
 
 /// Resolves the bindings that changed, and every binding when the language changed or its

@@ -588,13 +588,13 @@ fn strings(registry: &Registry, e: Entity, name: &str, n: usize) -> Vec<String> 
 /// blob's.
 fn shown_strings(registry: &Registry, e: Entity, name: &str, n: usize) -> Vec<String> {
     let mut s = strings(registry, e, name, n);
-    if let Some(r) = text::resolved(registry, e) {
-        for (s, k) in s.iter_mut().zip(r.columns) {
+    text::resolved(registry, e, |r| {
+        for (s, k) in s.iter_mut().zip(&r.columns) {
             if let Some(k) = k {
-                *s = k;
+                *s = k.clone();
             }
         }
-    }
+    });
     s
 }
 

@@ -187,7 +187,7 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
         LIVE_ASSERTIVE => n.set_live(Live::Assertive),
         _ => {}
     }
-    let bound = text::resolved(registry, e).and_then(|r| r.name);
+    let bound = text::resolved(registry, e, |r| r.name.clone()).flatten();
     let name = bound.unwrap_or_else(|| roles::blob_text(registry, e, A11Y_NAME));
     if !name.is_empty() {
         n.set_label(name);
