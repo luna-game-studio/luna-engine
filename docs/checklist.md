@@ -380,7 +380,7 @@
 - [x] T1 宿主一侧：ABI 2.6 与 `HostScope`（一张宿主表同时服务热模块和脚本模块的库），`luna-script-rt` 的数值语义与故障，`luna-tsc::front`（函数键与指纹），`luna.script` 打开并按指纹链接模块库（测试里用手写的库）：编译的系统、检查入口、跳板、捕获、故障位置、并行分块、网页按模块名链接 — #411
 - [x] T2 编译器核心：`luna-tsc` 定型、生成 IR 并输出第一批子集的 Rust，`build()` 与构建报告，随编译形式发布的模块在解释执行时用 `luna.math`，`check_script_module` 两种形式都跑并比较快照哈希，`counter`、`orbit`、`spin`、`turret` 的系统和辅助函数编译通过；补上 `luna.d.ts` 的缺口；门槛在 i5-14490F 上标定 — #412
 - [ ] T3 差分模糊测试与 test262 子集（覆盖 T2 的子集，之后每个扩大子集的切片一起扩展） — #413
-- [ ] 设计修订：只用 V8 和 luna 自己的编译器（去掉 QuickJS-NG，原生全部跑在 V8 上，iOS 用 jitless；编译到 Rust 是可选的最高性能方案，输入是其他工具产出的 JavaScript）；T4 之后的切片随之重排 — #458
+- [-] 设计修订：只用 V8 和 luna 自己的编译器（去掉 QuickJS-NG，原生全部跑在 V8 上，iOS 用 jitless；编译到 Rust 是可选的最高性能方案，输入是其他工具产出的 JavaScript）；T4 之后的切片随之重排（不做：用户决定直接做参考官方 QuickJS 的自研引擎，不要 V8 过渡期，见 #396） — #458
 - [ ] T4 记录（每次调用的 arena）、对象展开、数组、`Map`、闭包与模块单元、`try`；示例模块的每个回调和辅助函数都编译；回退在 `script.describe`、`script.list`、构建警告和报告里都有 — #414
 - [ ] T5 混合模块：`layout!`、`luna_module!(…, script = …)`、`src/script.rs`、`"<module>/rust"`，双向调用、模块内重入、一个契约和一个故障范围、两部分一起重载；示例 `examples/mixed/armor` — #415
 - [ ] T6 工程：`[module]` 节与每个构建的形式，契约文件加上通道和 API 描述，`luna-module build`，生成的 crate，去掉被裁掉全局量的 `lib`，`Project::run` 的加载顺序，打包带上库，网页演示在 Chrome 里跑编译的模块 — #416
