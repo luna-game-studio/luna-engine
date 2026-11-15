@@ -25,8 +25,12 @@ pub struct Cx<'a> {
     /// The message of the throw in progress.
     message: String,
     texts: &'a [String],
-    /// The objects, arrays and maps the call made, freed when it returns.
+    /// The arrays and maps the call made, freed when it returns.
     heap: rt::Heap,
+    /// The words of the objects the call made, in blocks that never move, and how many of the
+    /// last block's are taken.
+    objects: Vec<Box<[std::cell::Cell<u64>]>>,
+    taken: usize,
     /// The events the call read, by handle.
     events: Vec<rt::Events<Vec<u8>>>,
     /// The fault each `try` caught, by the `try`'s slot.
@@ -68,6 +72,8 @@ impl<'a> Cx<'a> {
             message: String::new(),
             texts,
             heap: rt::Heap::new(),
+            objects: Vec::new(),
+            taken: 0,
             events: Vec::new(),
             caught: Vec::new(),
             result: Vec::new(),
@@ -458,12 +464,6 @@ impl rt::JsValue for P {
     }
 }
 
-/// An object: a word per field, which generated code reads and writes in place.
-struct Obj(Box<[std::cell::Cell<u64>]>);
-
-// SAFETY: words, which dropping does not read.
-unsafe impl rt::Held for Obj {}
-
 /// A value in a slot.
 trait Word: Copy {
     /// The value in the slot at `p`.
@@ -605,9 +605,20 @@ fn addr<T>(r: &T) -> *const u8 {
 // and maps of its heap of the kinds it names, and slots in its frame.
 
 unsafe extern "C" fn obj_new(cx: *mut Cx, words: u32) -> *const u8 {
-    let words = (0..words.max(1)).map(|_| std::cell::Cell::new(0)).collect();
-    let o = unsafe { (*cx).heap.alloc(Obj(words)) };
-    o.0.as_ptr().cast()
+    let cx = unsafe { &mut *cx };
+    // An object without fields still has an address of its own.
+    let n = words.max(1) as usize;
+    let room = cx.objects.last().map_or(0, |b| b.len() - cx.taken);
+    if room < n {
+        // Blocks double from 64 words to 4,096, so a call that makes one object takes little.
+        let size = cx.objects.last().map_or(64, |b| (b.len() * 2).min(4096)).max(n);
+        cx.objects.push((0..size).map(|_| std::cell::Cell::new(0)).collect());
+        cx.taken = 0;
+    }
+    let block = cx.objects.last().expect("a block with room");
+    let at = block[cx.taken..].as_ptr().cast();
+    cx.taken += n;
+    at
 }
 
 unsafe extern "C" fn arr_new(cx: *mut Cx, kind: u32) -> *const u8 {
