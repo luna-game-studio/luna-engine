@@ -61,6 +61,38 @@ fn luna_asset_check_reports_errors_with_positions_and_exits_nonzero() {
 }
 
 #[test]
+fn luna_asset_check_runs_i18n_check_when_the_project_enables_luna_i18n() {
+    let en = b"[menu.start]\ntext = \"Start\"\n";
+    let zh = "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n\n[menu.strat]\ntext = \"x\"\nsource = \"87e8621085cbb69a\"\n";
+    let files: [(&str, &[u8]); 3] = [
+        ("project.luna", PROJECT),
+        ("strings/en.strings.toml", en),
+        ("strings/zh-CN.strings.toml", zh.as_bytes()),
+    ];
+    // Without luna.i18n the tables are no concern of the check.
+    let root = project("check-i18n", &files);
+    let out = tool(&root, &["check"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let with_i18n = b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.i18n]\n";
+    std::fs::write(root.join("project.luna"), with_i18n).unwrap();
+    let out = tool(&root, &["check"]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(
+            "strings/zh-CN.strings.toml:5:1: English has no menu.strat; nearest: menu.start"
+        ),
+        "{err}"
+    );
+
+    let fixed = "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n";
+    std::fs::write(root.join("strings/zh-CN.strings.toml"), fixed).unwrap();
+    let out = tool(&root, &["check"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
 fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
     let checker = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
