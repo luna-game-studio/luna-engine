@@ -3,8 +3,9 @@
 
 Builds the wasm demo (`build_web.sh`) and `luna-mcp`, serves `examples/demo/web` on a free
 localhost port, starts the bridge, opens the page in Chrome through `agent-browser` (hardware
-Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome finds no
-hardware adapter; `--headless` forces it) and reports the page's WebGPU adapter, then speaks MCP
+Vulkan, not SwiftShader; in a window when there is a display, since headless Chrome draws no
+WebGPU canvas into a screenshot; `--headless` forces it, and runs every check before the first
+screenshot) and reports the page's WebGPU adapter, then speaks MCP
 over the bridge's stdio: waits for frames on
 the WebGPU backend, drops a box and follows it down with raycasts (`script.eval` spawning a
 `RigidBody` and calling `luna.physics.query.v1`), reads `physics.stats` and `render.stats`
@@ -592,8 +593,9 @@ REALM_GLOBALS = """(() => {
   });
 })()"""
 
-# 100k rows, two columns, in Chrome: 0.195 ms measured for the bench's pass, with a 2x margin.
-GATE_MS = 0.4
+# 100k rows, two columns, in Chrome: twice the 0.40 ms median measured on an Intel Core i5-14490F
+# (headless Chrome 155; 21 runs gave 0.39 to 0.43 ms).
+GATE_MS = 0.8
 GATE = "import('./pkg/luna_demo.js').then((m) => m.script_gate())"
 GROWTH = "import('./pkg/luna_demo.js').then((m) => m.script_memory_growth())"
 PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
@@ -872,8 +874,13 @@ def main():
     server = serve(WEB)
     bridge = Bridge(str(ROOT / "target" / "release" / "luna-mcp"))
     # Headless Chrome hands this page no hardware adapter on some Linux desktops (none, or
-    # SwiftShader whose device request fails); a window on the session display gets the GPU's.
+    # SwiftShader whose device request fails), and draws no WebGPU canvas into a screenshot; a
+    # window on the session display gets the GPU's adapter and shows the canvas.
     headed = not args.headless and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    if not headed:
+        # Without a Vulkan surface headless Chrome finds the GPU's adapter, and every check up
+        # to the screenshots runs; a screenshot of the WebGPU canvas is black there.
+        args.chrome_args += ",--disable-vulkan-surface"
     browser = Browser("webgpu", args.chrome_args, headed)
     # A page whose WebGPU adapter request never finishes, as on browsers that never yield a GPU.
     hang = out / "hang-request-adapter.js"
