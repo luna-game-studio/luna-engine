@@ -639,11 +639,11 @@ The test262 tests of the built-ins the subset admits (`Math`, Number conversions
   4. **NaN bits.** A NaN's sign and payload are whatever the last operation left. `Math.max` passes on `luna.math`'s negative NaN, where `rt::max` gives a positive one, and an `f32` store copies the payload. Every float store now leaves the NaN literal's bits, and a NaN that is not stored keeps its own:
      - **Compiled code** writes the literal at each store (`rt::store_f64`, `rt::store_f32`).
      - **A record** (a send, a command, an API call's input) is written by setters that check in JavaScript (`v === v ? v : NaN`).
-     - **A chunk's columns** are made right by the host, in Rust. The script stores floats as they are: the inlined setters are plain indexed stores. Nothing but the script reads those rows before the call of `run` returns, and a script cannot tell one NaN from another. When the call returns, `luna.script` makes every NaN in the columns the system writes the literal (`storing_nan_literals` in `host.rs`).
+     - **A chunk's columns** are made right by the host, in Rust. The script stores floats as they are: the inlined setters are plain indexed stores. Nothing but the script reads those rows before the call of `run` returns, and a script cannot tell one NaN from another. When the call returns, `luna.script` makes every NaN in the columns the system writes the literal (`storing_nan_literals` in `host.rs`). *Amended by §11.5:* only for a module that is `platform` or ships compiled.
      - **A column that holds another NaN before the call** (only Rust code can have put it there) is left alone by the host, which could not tell that NaN from one the script stored. The host passes `nans` to `run_chunk` instead, and the runtime binds that call's float arrays behind a `Proxy` whose stores write the literal.
-     - **Why not a check in JavaScript at every store.** The inlined check (`(t = v) === t ? t : NaN`) cost QuickJS-NG 3.8 ms of the 100k-row gate's frame, 13 ns a store (§14). The host looks through the columns once before the call and once after, which costs 0.2 ms.
+     - **Why not a check in JavaScript at every store.** The inlined check (`(t = v) === t ? t : NaN`) cost QuickJS-NG 3.8 ms of the 100k-row gate's frame, 13 ns a store (§14). The host looks through the columns once before the call and once after, which costs QuickJS-NG's frame 0.2 ms (§11.5 has what the passes cost on each target).
      - **Why not overwrite every NaN after the call.** The fuzzer's rows hold NaNs with payloads in fields a system does not store. Compiled code keeps them, so the forms differed at seed 0.
-     - Tests: `a_stored_nan_is_the_nan_literal_in_both_forms` and `a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms` in `compiled.rs`; `a_stored_nan_is_the_nan_literal_whatever_sign_and_payload_it_had` and `a_nan_a_system_does_not_store_keeps_its_sign_and_payload` in `chunks.rs`, on every built backend, for a call of rows copied together and a call over a chunk; `a_nan_stored_in_a_parallel_chunk_is_the_nan_literal` in `parallel.rs`; `a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal` in `numbers.rs`.
+     - Tests: `a_stored_nan_is_the_nan_literal_in_both_forms` and `a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms` in `compiled.rs`; `a_nan_a_platform_module_stores_is_the_nan_literal_whatever_sign_and_payload_it_had` and `a_nan_a_platform_module_does_not_store_keeps_its_sign_and_payload` in `chunks.rs`, on every built backend, for a call of rows copied together and a call over a chunk; `a_nan_a_platform_module_stores_in_a_parallel_chunk_is_the_nan_literal` in `parallel.rs`; `a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal` in `numbers.rs`.
   5. **A miscompile: `Math.hypot(Infinity, -0)` gave 0 compiled.**
      - Cause: libm's `hypot` is small enough to be copied into the caller's crate. There it is built at the module's opt-level 1. In a codegen unit where every call passes −0 as `y`, rustc 1.99.1 compiled the copy to `return -y`. The optimized IR is right (`umax` of the two magnitudes' bits); machine code generation gets it wrong.
      - Fix: `rt::hypot` is never inlined, so libm's code is built once, in `luna-script-rt`, for any arguments.
@@ -681,6 +681,51 @@ The test262 tests of the built-ins the subset admits (`Math`, Number conversions
   - **No difference.**
 - **Not checked.** `S15.8.2.10_A3` declares `var x` twice, so with `let` QuickJS-NG refuses the module at load. `luna-tsc`'s front does not run oxc's syntax checks and compiles such a module. That is not a difference between the forms, since a module that does not load never runs; the runner skips the test.
 
+### 11.5 As built (#518): which modules store the NaN literal, and what it costs
+
+Measured on the i5-14490F, release, pinned to cores 0–11. Chrome is headless Chrome 155 on the same machine, running `script_gate`: a trusted module on the browser's engine, the host's passes in the engine's WebAssembly. The web build sets no `simd128`.
+
+- **The cause of the Chrome number.** The 100k-row two-column system took 0.40 ms per frame at the commit before T3 (`18c0b904`) and 0.85–0.87 ms with T3's two host passes. With the pass before the call switched off it took 0.62 ms, with the pass after switched off 0.64 ms, with both off 0.40 ms. Each pass cost 0.23 ms, 0.77 ns a float: WebAssembly without `simd128` compares one float at a time. The pass alone, over the same rows: 0.229 ms under node's V8, 0.051 ms with `+simd128`, 0.027 ms natively, where four are compared at a time.
+- **Which modules: a changed promise.** The host's passes run only for a module whose bits must be the same somewhere else:
+  - a module whose manifest says `determinism = "platform"`;
+  - a module that ships compiled: a library is named for it, whether a function runs from it or interpreted, so a development run stores what the shipped library stores.
+
+  A module that is neither already gets its engine's bits from `Math`'s transcendentals and is at most `threads`-deterministic (scripting §6.6). A NaN it stores in a column keeps the sign and payload its engine left: QuickJS-NG copies a NaN with its payload and flips its sign on negation. Its records still hold the literal, since a record's setters check in every module. `ScriptSystem` keeps no float offsets for such a module, so its chunk calls look at nothing.
+- **The pass looks at exponents first** (`exponents_set` in `host.rs`). A NaN has every exponent bit set, as only an infinity has besides. For a word of one `f64` or two `f32`s, `(word & exponent) + the exponent's lowest bit` carries into the sign's place when they are all set: an and, an add and an or per word, and no compare. Only a column that holds such a float is compared float by float, as before. Rows that are not runs of floats are read at their offsets, the same three operations per float.
+
+  | One pass over 100k rows | T3 | now |
+  |---|---|---|
+  | three `f32`s a row, native | 0.027 ms | 0.020 ms |
+  | three `f32`s a row, WebAssembly (node 24) | 0.229 ms | 0.040 ms |
+  | three `f32`s a row, WebAssembly with `+simd128` | 0.051 ms | 0.051 ms |
+  | two `f32`s and four other bytes a row, native | 0.201 ms | 0.106 ms |
+  | two `f32`s and four other bytes a row, WebAssembly | 0.248 ms | 0.122 ms |
+
+- **Frames after.**
+
+  | 100k-row two-column system, per frame | before T3 | T3 | neither `platform` nor compiled | `platform` |
+  |---|---|---|---|---|
+  | Chrome | 0.40 ms | 0.85–0.87 ms | 0.39–0.41 ms | 0.48–0.52 ms |
+  | QuickJS-NG | 21.9–22.0 ms | 22.1–22.3 ms | 21.9–22.0 ms | 22.2–22.3 ms |
+
+  On QuickJS-NG the two passes still add 0.2 ms to the frame, though alone they take 0.04 ms; a `platform` module's frame without them is 22.0 ms. Why is not known.
+- **Compiled stores are as T3 left them**, and the compiled frame is still 0.290–0.293 ms against T2's 0.230 ms. No store that keeps what is promised came within 10% of T2 on baseline x86-64. The system's loop alone (100k rows in calls of 4,096; the gate's frame adds 0.03 ms), in a bench outside the tree:
+
+  | The loop, with each `f32` store written as | x86-64 baseline (SSE2) | x86-64-v3 (AVX2) | wasm32 (node 24) | Every stored NaN the literal |
+  |---|---|---|---|---|
+  | the value as it is (T2) | 0.201 ms | 0.119 ms | 0.241 ms | no |
+  | a branch, the literal through `black_box` (T3, kept) | 0.250 ms | 0.251 ms | 0.263 ms | yes |
+  | a select on the bits, by an integer compare | 0.257 ms | 0.126 ms | 0.288 ms | yes |
+  | a select on the bits, by `is_nan` | 0.235 ms | 0.144 ms | 0.283 ms | no: LLVM makes it a float select and folds it away for a square root (item 7 of §11.4), at opt-levels 1 to 3 |
+  | the value as it is, `is_nan` or-ed into a flag | 0.209 ms | — | 0.271 ms | the flag says only that the call stored a NaN |
+  | the flag, and the host's pass before the call | 0.235 ms | — | — | yes, with a second copy of each system that stores the literal |
+  | the value as it is, and the host's passes before and after | 0.247 ms | — | 0.323 ms | yes, with the same second copy |
+
+  - The branch stops the loop from being vectorized (0.232 ms unvectorized with plain stores). The integer select is vectorized, but on SSE2 it is five operations for each four floats and LLVM lays the loop out four rows wide with more shuffles: no faster. In the gate it measured 0.287 ms.
+  - A pass over the column costs 10% of the loop by itself and the flag 4%. Making a stored NaN the literal while a NaN the call does not store keeps its bits takes two facts: whether the column held another NaN before, and whether the call stored one. So no exact arrangement of passes and flags fits in 10% either.
+  - What would: module libraries built for x86-64-v3, or with a second version of each function chosen at load, where the integer select costs 6% and the loop is 1.7 times as fast; or a narrower promise for a NaN the call does not store. Neither is decided here.
+- **Tests.** `a_nan_stored_in_a_column_has_the_engine_s_bits_in_a_module_neither_platform_nor_compiled` and `a_nan_a_platform_module_stores_among_numbers_and_infinities_is_the_only_float_changed` (rows of three `f32`s, of two `f64`s, and of an `f32`, a `u32` holding a NaN's bits and an `f64`; one row and 301) in `chunks.rs`. The both-forms tests of `compiled.rs` now run their interpreted form as a module that ships compiled, with a library named that does not open, as the fuzzer does. The fuzzer's 20 seeds agree.
+
 ## 12. Agents
 
 - **`script.describe`** of a module adds `functions`: `[{ key, at, form, reason }]` (`form` is `compiled`, `interpreted` or `stale`), so an agent sees which functions run at interpreter speed and why. Declarations are unchanged by the form.
@@ -708,8 +753,9 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | What | Known now | Gate, owned by |
 |---|---|---|
 | per-row kernel, 100k rows, emitted Rust | 0.209 ms on the i5-14490F (QuickJS-NG 16.3 ms, V8's JIT 0.261 ms, Rust in `f32` 0.137 ms; backends §4.1) | — |
-| `gate.rs`'s 100k-row two-column system, compiled | T2: 0.230 ms per frame against the same system in Rust 0.153 ms in the same run (1.50×); the frame's median of 50, the same in three runs; i5-14490F, release, pinned to cores 0–11, no other test running. T3, whose float stores write the NaN literal: 0.280–0.298 ms against 0.153–0.157 ms (1.82–1.93×) in eighteen runs, at a load average of 8 to 11 while other worktrees built | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 (`a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms`) |
-| `gate.rs`'s 100k-row two-column system, interpreted on QuickJS-NG | 22.1–22.3 ms per frame with T3 (fourteen runs; the frame's median of 20), against 21.9–22.0 ms before it and 25.8–26.1 ms while every float store checked for a NaN in JavaScript (§11.4, item 4); i5-14490F, release, at a load average of 8 to 14 while other worktrees built, the same pinned to cores 0–11 and not | ≤ 25 ms on the i5-14490F, set with T3: above the 22.1–22.3 ms measured and below the 25.8 ms of a NaN check per store. It was ≤ 20 ms on the Ryzen 9 9950X, where the system took 17.1 ms (scripting §6.9), which the i5-14490F never met — scripting S13 (`a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs`) |
+| `gate.rs`'s 100k-row two-column system, compiled | T2: 0.230 ms per frame against the same system in Rust 0.153 ms in the same run (1.50×); the frame's median of 50, the same in three runs; i5-14490F, release, pinned to cores 0–11, no other test running. T3, whose float stores write the NaN literal: 0.280–0.298 ms against 0.153–0.157 ms (1.82–1.93×) in eighteen runs, at a load average of 8 to 11 while other worktrees built. Unchanged by #518 (0.290–0.293 ms against 0.153–0.154 ms): no exact store came within 10% of T2 on baseline x86-64 (§11.5) | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 (`a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms`) |
+| `gate.rs`'s 100k-row two-column system, interpreted on QuickJS-NG | 22.1–22.3 ms per frame with T3 (fourteen runs; the frame's median of 20), against 21.9–22.0 ms before it and 25.8–26.1 ms while every float store checked for a NaN in JavaScript (§11.4, item 4); i5-14490F, release, at a load average of 8 to 14 while other worktrees built, the same pinned to cores 0–11 and not. Since #518 the gate's module, neither `platform` nor shipped compiled, has no host pass: 21.9–22.0 ms in four runs; as a `platform` module 22.2–22.3 ms in three (§11.5) | ≤ 25 ms on the i5-14490F, set with T3: above the 22.1–22.3 ms measured and below the 25.8 ms of a NaN check per store. It was ≤ 20 ms on the Ryzen 9 9950X, where the system took 17.1 ms (scripting §6.9), which the i5-14490F never met — scripting S13 (`a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs`) |
+| `script_gate`'s 100k-row two-column system in Chrome, a trusted module on the browser's engine | 0.39–0.41 ms per frame (median of 20 batches of 10 frames; 21 runs of the page alone, and in the smoke) for a module that is neither `platform` nor shipped compiled, as at the commit before T3; 0.85–0.87 ms with T3's two host passes; 0.48–0.52 ms for a `platform` module since #518 (§11.5). Headless Chrome 155, i5-14490F. While other worktrees' builds load the machine past a load average of 12 the smoke's page measures 0.70–0.77 ms, and a `platform` module's page 0.91–0.95 ms | ≤ 0.8 ms, twice the median on the i5-14490F — #518 (`GATE_MS` in `browser_smoke.py`). It was ≤ 0.4 ms, twice the 0.195 ms of the Ryzen 9 9950X (scripting §11.4) |
 | `counter`'s `scale` over 100k counters, compiled against interpreted | compiled 0.115 ms per frame, QuickJS-NG 8.62 ms (75×), the system alone in the update stage; the frame's median of 20, three runs; i5-14490F, release, pinned to cores 0–11, no other test running | compiled ≥ 20× faster than QuickJS-NG — T2 (`the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs`) |
 | `game.combat`'s two systems, 1,000 zones and 10,000 hits a step, compiled | not measured | ≥ 10× faster than QuickJS-NG; recorded — T4 |
 | a checked entry from QuickJS-NG, scalar arguments | 0.59 µs for `scaled(e, value, gain)` of the test library's `counter.ts`, three numbers in and one out, buffers copied in and out (median of 5 × 1M calls; the interpreted call 0.09 µs), i5-14490F | ≤ 1 µs — T1 (`a_checked_entry_with_scalar_arguments_costs_at_most_1_us`) |

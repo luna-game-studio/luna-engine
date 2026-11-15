@@ -266,7 +266,7 @@ version = "0.1.0"
 determinism = platform
 ```
 
-Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic.
+Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic. A NaN a `platform` module stores in a component is always the NaN literal's bits; in a module without `platform` it keeps the sign and payload the engine left, unless the module ships compiled.
 
 **No async callbacks on the web.** QuickJS-NG settles a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
 
@@ -345,7 +345,7 @@ shop.ts:90:1 'describe' runs interpreted: builds a string with + (strings compil
 
 A function stays compiled where it compiled; the others run at interpreter speed. Two habits keep systems compiled: write `f32` arithmetic with `Math.fround` (it compiles to `f32` with the same bits), and keep per-row work on views and records rather than strings.
 
-**Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`.
+**Math.** A module that ships compiled gets `luna.math`'s transcendental functions in every interpreted run, as a `platform` module does, so its two forms agree; its `**` is `Math.pow`, and a NaN it stores is the NaN literal in both forms.
 
 **The project** names each of the game's modules and its form per build, and `luna-module build` builds the libraries (T6):
 

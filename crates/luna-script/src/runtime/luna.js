@@ -141,8 +141,9 @@ const LITERAL = { set(a, k, v) { a[k] = v === v ? v : NaN; return true; } };
  *  last buffer are kept, so binding the same buffer again makes no new ones.
  *
  *  A float store writes a NaN as the NaN literal in a `record`'s view and in a column bound
- *  with `nans`. Any other column's NaNs the host makes the literal when the call returns, so
- *  the stores of a chunk's rows, which the transform inlines, take no check. */
+ *  with `nans`. The stores of a chunk's rows, which the transform inlines, take no check: the
+ *  host makes those NaNs the literal when the call returns, in a module that is `platform` or
+ *  shipped compiled; in any other they keep the bits the engine gave them. */
 function makeView(desc, mode, what, record) {
   const view = {};
   const binders = [];
