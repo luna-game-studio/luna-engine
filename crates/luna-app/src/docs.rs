@@ -465,6 +465,8 @@ pub(crate) fn docs_dir(path: &str) -> &str {
 }
 
 /// What a module's reference docs are joined with, and its generated entries.
+// The browser joins nothing: its entries come from the pack.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct Declared {
     /// The descriptors of its components and channels, as [`data`] finds them.
@@ -512,6 +514,7 @@ pub(crate) fn data(files: &[Text], registry: &Registry) -> Vec<(&'static str, Co
 }
 
 /// A field's type as an entry shows it: its kind, with `[count]` when the count is not 1.
+#[cfg(not(target_arch = "wasm32"))]
 fn field_type(kind: &str, count: u64) -> String {
     match count {
         1 => kind.to_string(),
@@ -590,6 +593,7 @@ fn refuse_section(
 }
 
 /// `fields` named and typed as a layout's or descriptor's JSON fields, described in order.
+#[cfg(not(target_arch = "wasm32"))]
 fn typed(fields: &[Value], described: Vec<String>) -> Vec<DocField> {
     let fields = fields.iter().zip(
         described
@@ -613,6 +617,7 @@ fn typed(fields: &[Value], described: Vec<String>) -> Vec<DocField> {
 }
 
 /// The names of a layout's or descriptor's JSON fields.
+#[cfg(not(target_arch = "wasm32"))]
 fn names(fields: &[Value]) -> Vec<&str> {
     fields.iter().filter_map(|f| f["name"].as_str()).collect()
 }
