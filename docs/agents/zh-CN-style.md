@@ -18,7 +18,7 @@ These stay exactly as the English has them, byte for byte:
 
 One Chinese term per luna term, in every entry. Luna's terms are defined in `GLOSSARY.md`.
 
-**Kept in English** (written as the English writes them, with spaces around them): Registry, blob, ECS, API, ABI, GPU, CPU, VRAM, POD, LRU, agent, id, UTF-8, wasm, schema (输入 schema), front matter.
+**Kept in English** (written as the English writes them, with spaces around them): Registry, blob, ECS, API, ABI, GPU, CPU, POD, LRU, VRAM in prose (keywords may add 显存), agent, id, UTF-8, wasm, schema (输入 schema), front matter.
 
 **Fixed Chinese terms:**
 
@@ -63,6 +63,11 @@ One Chinese term per luna term, in every entry. Luna's terms are defined in `GLO
 | intern (a name) | 驻留 | capability catalog | 能力目录 |
 | capability area | 能力领域 | contract module | 契约模块 |
 | marker component ("tag" on a singleton) | 标记组件 | consumer (of a cache) | 使用方 |
+| pin, sweep (a cache) | 固定，清扫 | gameplay | 游戏玩法 |
+| transition, evaluation (a state machine) | 转换，求值 | app state | 应用状态 |
+| mouse cursor | 光标 | caret (in text) | 文本光标 |
+| label (text, not an order point) | 文本标签 | an entity's bits | 实体的位表示 |
+| screen reader, accessibility | 屏幕阅读器，无障碍 | MCP bridge | MCP 桥接器 |
 
 A word with a common Chinese rendering that the table lacks takes that rendering (着色器, 纹理, 网格, 碰撞体); add it here when a second entry needs it.
 
@@ -76,7 +81,7 @@ A word with a common Chinese rendering that the table lacks takes that rendering
 ## Keys
 
 - **`summary`**: one sentence or two, at most 160 characters; about half the English's length is usual. It ends with 。.
-- **`keywords`**: two to five Chinese words a reader would type to find the entry, chosen for Chinese rather than translated from the English keywords (`刚体`, `射线检测`). Search splits Chinese into two-character pieces, so a short exact word ranks well.
+- **`keywords`**: two to five Chinese words a reader would type to find the entry, chosen for Chinese rather than translated from the English keywords (`刚体`, `射线检测`). Search splits Chinese into two-character pieces, so a short exact word ranks well, and a keyword shared with a nearby entry can outrank it: an operation's keywords name the task, a capability's or component's name the thing.
 - **`details`, `goal`**: multi-line literal strings between `'''` lines, the English's paragraphs as Chinese paragraphs, a blank line between them.
 - **`steps`**: as many strings as the English has steps, in its order; one that holds `"` is a literal string `'…'`.
 - **`fields.<name>`, `params.<name>`, `errors.<STATUS>`, `returns`, `examples.<n>.title`, `title`, `deprecated`**: each written where its English has text, and only there.
