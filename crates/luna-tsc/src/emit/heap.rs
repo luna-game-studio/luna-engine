@@ -433,7 +433,7 @@ impl Em<'_, '_> {
                 };
                 let _ = writeln!(
                     out,
-                    "{i}match {r} {{ Ok(None) => {on} Ok(Some(__v)) => return Ok({some}), Err(__e) => return Err(__e) }}"
+                    "{i}match {r} {{ Ok(None) => {on}, Ok(Some(__v)) => return Ok({some}), Err(__e) => return Err(__e) }}"
                 );
                 out
             }

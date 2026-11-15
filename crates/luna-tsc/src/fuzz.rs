@@ -1294,9 +1294,41 @@ impl Body<'_> {
         }
         if !caught || self.rng.chance(60) {
             self.line("} finally {");
-            self.line(&format!("  {n} += 0.5;"));
+            // In a loop, at times a `finally` that leaves for whatever was on its way out.
+            if !self.loops.is_empty() && self.rng.chance(20) {
+                self.line(&format!("  {n} += 0.5; continue;"));
+            } else {
+                self.line(&format!("  {n} += 0.5;"));
+            }
         }
         self.line("}");
+    }
+
+    /// A function's last statement, `ret`: at times in a `try` that always leaves, by `ret`
+    /// or by `other` from its `catch`.
+    fn leave(&mut self, ret: &str, other: &str) {
+        if !self.rng.chance(30) {
+            self.line(ret);
+            return;
+        }
+        let c = self.boolean(1);
+        let throws = self.throw_text();
+        self.line("try {");
+        self.line(&format!("  if ({c}) {throws}"));
+        self.line(&format!("  {ret}"));
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        let caught = self.kind == Role::Helper || self.rng.chance(70);
+        let caught = if caught {
+            format!("}} catch {{ {other} }}")
+        } else {
+            "}".into()
+        };
+        if caught == "}" || self.rng.chance(30) {
+            let acc = self.acc.clone().expect("a function that returns gathers");
+            self.line(&format!("{caught} finally {{ {acc} += 0.5; }}"));
+        } else {
+            self.line(&caught);
+        }
     }
 
     fn nest(&mut self, n: usize) {
@@ -1668,12 +1700,15 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             body.stmts(n);
             let result = if h.boolean {
                 body.line("if (acc % 2 > 1) return acc % 4 > 3;");
-                body.boolean(3)
+                (body.boolean(3), "acc % 4 > 1")
             } else {
                 body.line("if (acc % 2 > 1) return acc;");
-                body.num(3)
+                (body.num(3), "acc")
             };
-            body.line(&format!("return {result};"));
+            body.leave(
+                &format!("return {};", result.0),
+                &format!("return {};", result.1),
+            );
             let params: Vec<String> = (0..h.params).map(|p| format!("p{p}: number")).collect();
             let ret = if h.boolean { "boolean" } else { "number" };
             let text = format!(
@@ -1890,13 +1925,19 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                             body.line("return found;");
                         } else {
                             let r = body.num(2);
-                            body.line(&format!("return {{ r: {r}, t: acc{k} }};"));
+                            body.leave(
+                                &format!("return {{ r: {r}, t: acc{k} }};"),
+                                &format!("return {{ r: 3, t: acc{k} }};"),
+                            );
                         }
                     }
                     None => {
                         let r = body.num(3);
                         let s = body.boolean(2);
-                        body.line(&format!("return {{ r: {r}, s: {s}, t: acc{k} }};"));
+                        body.leave(
+                            &format!("return {{ r: {r}, s: {s}, t: acc{k} }};"),
+                            &format!("return {{ r: 3, s: {s}, t: acc{k} }};"),
+                        );
                     }
                 }
                 let text = registration(module, &tag, &body.out);

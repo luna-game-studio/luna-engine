@@ -1498,6 +1498,81 @@ export function load(): void {
 }
 
 #[test]
+fn a_try_that_always_leaves_is_built_and_leaves_the_same_way_in_both_forms() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+let finals = 0;
+
+function pick(k: number): number {
+  try {
+    if (k > 0) throw new RangeError("x");
+    return 1;
+  } catch {
+    return 2;
+  }
+}
+
+function last(k: number): number {
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    try {
+      if (i === k) throw new RangeError("y");
+      n += 1;
+    } finally {
+      n += 10;
+      continue;
+    }
+  }
+  return n;
+}
+
+export function load(): void {
+  capability({ id: "t.leaves.pick", effects: "read_only", summary: "Leaves a try by both ways.",
+    args: { k: "integer" } },
+    (cx: CapabilityContext, { k }: { k: number }) => {
+    try {
+      if (k > 1) throw new RangeError("z");
+      return { r: pick(k), n: last(k) };
+    } catch {
+      return { r: 3, n: last(k) };
+    }
+  });
+  capability({ id: "t.leaves.twice", effects: "read_only", summary: "Returns through finally.",
+    args: { k: "integer" } },
+    (cx: CapabilityContext, { k }: { k: number }) => {
+    try {
+      return { v: k * 2, finals };
+    } finally {
+      finals++;
+    }
+  });
+}
+"#;
+    let keys = [
+        "main.ts#pick",
+        "main.ts#last",
+        "main.ts#load/capability[t.leaves.pick]",
+        "main.ts#load/capability[t.leaves.twice]",
+    ];
+    let (r, state, _) = same_in_both_forms("t.leaves", code, &keys, |app| {
+        let mut out = Vec::new();
+        for k in [0, 1, 2] {
+            out.push(app.invoke("t.leaves.pick", json!({ "k": k })).unwrap());
+            out.push(app.invoke("t.leaves.twice", json!({ "k": k })).unwrap());
+        }
+        json!(out)
+    });
+    assert_eq!(state, Some(ModuleState::Enabled));
+    assert_eq!(r[0], json!({ "r": 1, "n": 32 }));
+    assert_eq!(r[1], json!({ "v": 0, "finals": 0 }));
+    assert_eq!(r[2], json!({ "r": 2, "n": 32 }));
+    assert_eq!(r[3], json!({ "v": 2, "finals": 1 }));
+    assert_eq!(r[4], json!({ "r": 3, "n": 32 }));
+    assert_eq!(r[5], json!({ "v": 4, "finals": 2 }));
+}
+
+#[test]
 fn a_function_that_mutates_a_record_it_received_has_no_checked_entry() {
     // `hit` writes through the record it is given: compiled code calls it with the one object,
     // and nothing crosses to it from interpreted code, which runs its interpreted body.
