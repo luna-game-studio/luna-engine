@@ -13,7 +13,10 @@ use luna_data::{Diagnostic, Item, Pos, Table, Value as Model};
 use luna_ecs::{Entity, Registry, SNAPSHOT_FORMAT};
 
 use crate::asset_ref::AssetRef;
-use crate::assets::{ASSETS, Asset, AssetSettings, DEPS_BLOB, Import, SOURCE_BLOB};
+use crate::assets::{
+    ASSETS, Asset, AssetSettings, DEPS_BLOB, IMPORT_ERROR_BLOB, Import, KEEP_CHARS_BLOB,
+    SOURCE_BLOB,
+};
 use crate::database::{
     self, Importer, Shared, Watched, find, held, load_asset, load_file, load_path, lock, normalize,
     read, stat_of,
@@ -531,12 +534,14 @@ struct Planned {
 /// The key an importer's output is cached under: the hash of everything that output depends
 /// on. That is the source's bytes, the importer's table and version, its settings component
 /// with the resolved settings' bytes, each dependency (the line the scan wrote, and what it
-/// named held: a file's hash, an asset's key) and the binary scene format.
+/// named held: a file's hash, an asset's key), the characters a cook cuts it to, and the binary
+/// scene format.
 fn cache_key(
     source: &[u8],
     importer: &Importer,
     settings: Option<&[u8]>,
     deps: &[(String, Vec<u8>)],
+    keep: Option<&str>,
 ) -> u128 {
     let mut key = fnv1a_128(source).to_le_bytes().to_vec();
     key.extend_from_slice(importer.table.as_bytes());
@@ -551,6 +556,12 @@ fn cache_key(
         key.extend_from_slice(line.as_bytes());
         key.push(0);
         key.extend_from_slice(held);
+    }
+    if let Some(keep) = keep {
+        key.extend_from_slice(KEEP_CHARS_BLOB.as_bytes());
+        key.push(0);
+        key.extend_from_slice(keep.as_bytes());
+        key.push(0);
     }
     key.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
     fnv1a_128(&key)
@@ -590,7 +601,7 @@ pub(crate) fn import(
     id: Option<u64>,
     force: bool,
 ) -> Result<(Entity, bool), CapError> {
-    let planned = plan(registry, db, path, bytes, id, force, Wanted::Asset)?;
+    let planned = plan(registry, db, path, bytes, id, force, Wanted::Asset, None)?;
     let Planned {
         id,
         file,
@@ -647,7 +658,8 @@ pub(crate) fn reload(
             w.and_then(|w| w.cached.clone()).filter(|_| same),
         )
     };
-    let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
+    let cached =
+        unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key, false)?, parts)));
     let Some((output, entries)) = cached else {
         return import(registry, db, path, None, None, false).map(drop);
     };
@@ -666,13 +678,15 @@ pub(crate) fn reload(
 
 /// The binary scene of source `path` imported as [`import`] does with the App's tags (the
 /// import cache's entry when it holds the key), its entries applied, without touching
-/// its asset entity; and whether an importer ran.
+/// its asset entity; and whether an importer ran. With `keep`, the importer is handed those
+/// characters in blob [`KEEP_CHARS_BLOB`] on the settings entity, to cut a font to.
 pub(crate) fn cook(
     registry: &mut Registry,
     db: &Shared,
     path: &str,
+    keep: Option<&str>,
 ) -> Result<(Vec<u8>, bool), CapError> {
-    let planned = plan(registry, db, path, None, None, false, Wanted::Scene)?;
+    let planned = plan(registry, db, path, None, None, false, Wanted::Scene, keep)?;
     let Planned {
         id,
         file,
@@ -692,6 +706,7 @@ pub(crate) fn cook(
 
 /// Plans the import of `path` unless it is being imported already: `asset` dependencies that
 /// form a cycle are an error naming its files.
+#[allow(clippy::too_many_arguments)]
 fn plan(
     registry: &mut Registry,
     db: &Shared,
@@ -700,6 +715,7 @@ fn plan(
     id: Option<u64>,
     force: bool,
     wanted: Wanted,
+    keep: Option<&str>,
 ) -> Result<Planned, CapError> {
     let _importing = database::enter_import(db, path)?;
     let file = description_path(path);
@@ -798,6 +814,13 @@ fn plan(
         settings: settings.as_ref().map(|s| s.0),
         assets: Vec::new(),
     };
+    if let Some(keep) = keep {
+        let on = *scratch
+            .settings
+            .get_or_insert_with(|| registry.spawn_empty());
+        let blob = registry.register_blob(KEEP_CHARS_BLOB);
+        registry.set_blob(on, blob, keep.as_bytes().to_vec());
+    }
     let mut dep = Vec::new();
     let mut files = vec![path.to_string(), file.clone()];
     files.extend(preset);
@@ -805,7 +828,7 @@ fn plan(
     let result =
         dependencies(registry, db, &api, path, &mut scratch, &mut dep, &mut files).map(|()| {
             let row = settings.as_ref().map(|s| s.1.as_slice());
-            let key = cache_key(&bytes, &importer, row, &dep);
+            let key = cache_key(&bytes, &importer, row, &dep, keep);
             // A cook leaves the record alone: the asset stays loaded under its own key.
             if wanted == Wanted::Asset {
                 let files = files.iter().map(|f| (f.clone(), stat_of(&root, f)));
@@ -827,7 +850,7 @@ fn plan(
             let now = existing.and_then(|e| registry.get::<Asset>(e));
             let current = is_current(now, &asset, force, wanted);
             let cached = (!force && !current)
-                .then(|| cache::read(&root, id, key))
+                .then(|| cache::read(&root, id, key, keep.is_some()))
                 .flatten();
             let from_cache = cached.is_some();
             let output = match cached {
@@ -844,16 +867,23 @@ fn plan(
                         api.call::<Import, Empty>(0, ApiRegistry::Exclusive(registry), &input);
                     let output = match ran {
                         Ok(_) => save(registry, fresh).map_err(|e| CapError::Failed(e.to_string())),
-                        Err(s) => Err(CapError::from_status(
-                            s,
-                            format!("the importer `{}` failed on `{path}`", importer.name()),
-                        )),
+                        Err(s) => {
+                            let why = registry.blob_id(IMPORT_ERROR_BLOB);
+                            let why = why.and_then(|b| registry.blob(fresh, b));
+                            let message = match why {
+                                Some(why) => format!("{path}: {}", String::from_utf8_lossy(why)),
+                                None => {
+                                    format!("the importer `{}` failed on `{path}`", importer.name())
+                                }
+                            };
+                            Err(CapError::from_status(s, message))
+                        }
                     };
                     registry.despawn(fresh);
                     if let Ok(o) = &output
                         && has_files
                     {
-                        cache::write(&root, id, key, o);
+                        cache::write(&root, id, key, keep.is_some(), o);
                     }
                     output
                 }
@@ -959,7 +989,7 @@ mod tests {
         bytes.extend_from_slice(b"asset b.txt\0");
         bytes.extend_from_slice(&[2; 16]);
         bytes.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
-        let key = cache_key(b"source", &importer, Some(&[7, 8]), &deps);
+        let key = cache_key(b"source", &importer, Some(&[7, 8]), &deps, None);
         assert_eq!(key, fnv1a_128(&bytes));
 
         let plain = Importer {
@@ -970,8 +1000,16 @@ mod tests {
         bytes.extend_from_slice(b"test.text.v2\0");
         bytes.extend_from_slice(&3u32.to_le_bytes());
         bytes.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
-        let key = cache_key(b"source", &plain, None, &[]);
+        let key = cache_key(b"source", &plain, None, &[], None);
         assert_eq!(key, fnv1a_128(&bytes), "no settings and no dependencies");
+
+        let mut bytes = fnv1a_128(b"source").to_le_bytes().to_vec();
+        bytes.extend_from_slice(b"test.text.v2\0");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"luna-scene::keep_chars\0ab\0");
+        bytes.extend_from_slice(&SNAPSHOT_FORMAT.to_le_bytes());
+        let key = cache_key(b"source", &plain, None, &[], Some("ab"));
+        assert_eq!(key, fnv1a_128(&bytes), "the characters a cook keeps");
     }
 
     #[test]

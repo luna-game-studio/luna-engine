@@ -111,3 +111,131 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
     let id = text(&id.stdout);
     assert!(luna_data::AssetId::parse(id.trim()).is_ok(), "{id}");
 }
+
+#[test]
+fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its_fonts() {
+    // `世你好界` and nothing else.
+    let cjk = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
+    let root = project(
+        "pack-languages",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.ui, \
+                 luna.ui_import]\nlanguages = [en, zh-CN, fr]\n\n[fonts]\n\
+                 zh-CN = [@fonts/cjk.ttf]\nHani = { fonts = [@fonts/whole.ttf], full = true }\n"
+                    .as_bytes(),
+            ),
+            ("fonts/cjk.ttf", cjk),
+            ("fonts/whole.ttf", cjk),
+            (
+                "strings/en.strings.toml",
+                b"[menu.start]\ntext = \"Start\"\n\n[menu.render]\ntext = \"Rendering\"\n",
+            ),
+            (
+                "strings/zh-CN.strings.toml",
+                "[menu.start]\ntext = \"你好\"\n\n[menu.render]\ntext = \"渲染\"\n".as_bytes(),
+            ),
+            (
+                "strings/fr.strings.toml",
+                "[menu.start]\ntext = \"Départ\"\n".as_bytes(),
+            ),
+            (
+                "packages/web.luna",
+                b"[package web]\nplatform = web\nprofile = release\nlanguages = [en, zh-CN]\n\
+                  output = \"out/web.lpk\"\n",
+            ),
+        ],
+    );
+    let packed = tool(&root, &["pack", "web"]);
+    assert!(packed.status.success(), "{}", text(&packed.stderr));
+    let out = text(&packed.stdout);
+    let lines: Vec<&str> = out.lines().collect();
+    for line in [
+        "en: 2 messages",
+        "zh-CN: 2 messages",
+        "Hani fonts/whole.ttf: whole",
+        "zh-CN: 渲染 (menu.render) is in no font",
+    ] {
+        assert!(lines.contains(&line), "no line `{line}` in:\n{out}");
+    }
+    let cut = lines
+        .iter()
+        .find(|l| l.starts_with("zh-CN fonts/cjk.ttf: "));
+    let cut = cut.unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        cut.starts_with("zh-CN fonts/cjk.ttf: 2 characters kept, ") && cut.ends_with(" lacking"),
+        "{cut}"
+    );
+    assert!(!out.contains("fr:"), "{out}");
+
+    // The game on the pack: the package's languages, and the font held, cut.
+    let project = luna::Project::open(root.join("out/web.lpk")).unwrap();
+    assert_eq!(project.languages, ["en", "zh-CN"]);
+    let mut app = project.app(&[]).unwrap();
+    let font = luna::luna_scene::load_path(&mut app.registry, "fonts/cjk.ttf").unwrap();
+    let data = app.registry.blob_id("luna-ui::font_data").unwrap();
+    let data = app.registry.blob(font, data).unwrap();
+    assert!(data.len() < cjk.len(), "{} bytes", data.len());
+}
+
+#[test]
+fn the_packed_game_offers_only_the_package_s_languages() {
+    let table = b"[menu.start]\ntext = \"Start\"\n";
+    let root = project(
+        "pack-offers",
+        &[
+            (
+                "project.luna",
+                b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.i18n]\n\
+                  languages = [en, zh-CN, fr]\n\n[when native]\nlanguages = [en, fr, zh-CN]\n",
+            ),
+            ("strings/en.strings.toml", table),
+            ("strings/zh-CN.strings.toml", table),
+            ("strings/fr.strings.toml", table),
+            (
+                "packages/web.luna",
+                b"[package web]\nplatform = web\nprofile = release\nlanguages = [en, zh-CN]\n\
+                  output = \"out/web.lpk\"\n",
+            ),
+        ],
+    );
+    let packed = tool(&root, &["pack", "web"]);
+    assert!(packed.status.success(), "{}", text(&packed.stderr));
+
+    // This build is native, and the pack's languages are the package's all the same.
+    let project = luna::Project::open(root.join("out/web.lpk")).unwrap();
+    let app = project.app(&[]).unwrap();
+    assert_eq!(luna::luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
+}
+
+#[test]
+fn luna_asset_pack_fails_on_a_project_the_packed_game_could_not_open() {
+    let root = project(
+        "pack-unopenable",
+        &[
+            (
+                "project.luna",
+                b"[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.ui, \
+                  luna.ui_import]\nlanguages = [en, zh-CN]\n",
+            ),
+            (
+                "fonts/cjk.ttf",
+                include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf"),
+            ),
+            (
+                "packages/web.luna",
+                b"[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\n\
+                  [fonts]\nHans = [@fonts/cjk.ttf]\n",
+            ),
+        ],
+    );
+    let packed = tool(&root, &["pack", "web"]);
+    assert!(!packed.status.success());
+    let err = text(&packed.stderr);
+    assert!(
+        err.contains("the packed project.luna would not open: ") && err.contains("`Hani`"),
+        "{err}"
+    );
+    assert!(!root.join("out/web.lpk").exists());
+}

@@ -62,6 +62,17 @@ impl Format {
     }
 }
 
+/// The characters `language` is drawn with that no table's text holds: those its numbers are
+/// written with (every digit, the sign and the grouping and decimal separators) and, for
+/// `en-XA`, those the pseudo-locale writes English in. A cook keeps them in the fonts it cuts.
+pub fn drawn_characters(language: &str) -> String {
+    let mut out = Format::new(language).number(&Arg::Number(-1234567890.5));
+    if language == "en-XA" {
+        out.push_str(crate::pseudo::WRITTEN);
+    }
+    out
+}
+
 /// The [`crate::table::FORMS`] index of `c`.
 fn index(c: PluralCategory) -> usize {
     match c {

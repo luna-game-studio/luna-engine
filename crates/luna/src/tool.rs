@@ -15,7 +15,8 @@ const USAGE: &str = "usage: luna-asset [--project <project.luna>] <command>
 commands:
   check [fix]      check every file of the project; `fix` rewrites stale path hints
   import           import every asset whose import cache entry is stale
-  pack <package>   cook the package `[package <package>]` into its pack
+  pack <package>   cook the package `[package <package>]` into its pack; prints the messages
+                   packed per language, the fonts cut, and the characters no font has
   id               print a new asset id";
 
 /// Runs the asset tool's command `args` (`--project <file>` picks another project than
@@ -121,6 +122,26 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
             let out = invoke("asset.pack", json!({ "package": package }))?;
             for p in out["imported"].as_array().into_iter().flatten() {
                 println!("imported {}", p.as_str().unwrap_or_default());
+            }
+            let list = |key: &str| out[key].as_array().cloned().unwrap_or_default();
+            let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
+            for l in list("languages") {
+                println!("{}: {} messages", text(&l, "language"), l["messages"]);
+            }
+            for f in list("fonts") {
+                let (key, font) = (text(&f, "key"), text(&f, "font"));
+                let (kept, lacking) = (&f["kept"], &f["lacking"]);
+                match f["whole"] == true {
+                    true => println!("{key} {font}: whole"),
+                    false => println!("{key} {font}: {kept} characters kept, {lacking} lacking"),
+                }
+            }
+            for l in list("lacking") {
+                let (language, message) = (text(&l, "language"), text(&l, "message"));
+                println!(
+                    "{language}: {} ({message}) is in no font",
+                    text(&l, "characters")
+                );
             }
             let output = out["output"].as_str().unwrap_or_default();
             println!("{output}: {} entries", out["entries"]);

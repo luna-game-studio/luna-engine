@@ -11,7 +11,7 @@
 //!   (the listed languages) and [`FONTS_BLOB`].
 //! - **Rust**: [`text`], [`args!`], [`msg`], [`Text`] and [`resolve`], [`language`],
 //!   [`languages`], [`set_language`], [`set_languages`], [`set_fonts`] and [`font_key`],
-//!   [`is_rtl`]; [`strings!`] embeds a static module's tables.
+//!   [`is_rtl`], [`drawn_characters`]; [`strings!`] embeds a static module's tables.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -23,7 +23,7 @@ mod pseudo;
 mod table;
 pub mod testing;
 
-pub use format::is_rtl;
+pub use format::{drawn_characters, is_rtl};
 pub use luna_app::StringsFile;
 pub use luna_app::lang::LangError;
 pub use message::{Arg, Args, Message, Text, msg};
