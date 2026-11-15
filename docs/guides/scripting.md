@@ -229,7 +229,7 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 | grants | what the manifest asks for | the same, except `modules` and `io_write` |
 | checks | every call against the declaration, grants and ownership | the same |
 | limits | none: a module that loops hangs the frame, as native code would | the manifest's `limits`: `fuel_per_frame` interpreter checkpoints per frame, `memory_mb`, a 512 KiB stack; out of any is `LIMIT` |
-| backend | the browser's JS engine on the web, V8 natively with `luna-script`'s feature `v8`, else QuickJS-NG | QuickJS-NG, natively and in the web build |
+| backend | the browser's JS engine on the web, QuickJS-NG natively | QuickJS-NG, natively and in the web build |
 
 `script.eval` always runs sandboxed on QuickJS-NG. The same source runs on every backend, and a module's tests run it on each one built (§13).
 
@@ -237,11 +237,10 @@ Trust is the App's policy, never something a module declares. `luna-script::Scri
 
 | Backend | 100k rows per frame | other costs |
 |---|---|---|
-| V8 (native, feature `v8`) | 0.15 ms | `chunk.get` 27 ns; an API call 0.08 µs |
-| the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, so `chunk.get` and API calls cost more than on V8 |
+| the browser's engine (web) | 0.19 ms in Chrome | text and bytes crossing into the engine are copied, which `chunk.get` and API calls pay |
 | QuickJS-NG (native default, sandbox, eval) | 17.1 ms | an API call 0.74 µs; `script.eval` about 0.8 ms; a parallel system over 1M rows 4.9 to 7.1 times faster on 8 threads than on one |
 
-V8 is removed by T8 (ADR 0044): the compiled form (§16) is the fast native path, and natively every interpreted module runs on QuickJS-NG. Until then: V8 adds 47.7 MB to a stripped native binary, so it is off by default; a game whose script systems carry real per-frame work natively turns it on. QuickJS-NG gives every build the whole feature set. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
+Natively every interpreted module runs on QuickJS-NG, which gives every build the whole feature set; a game whose script systems carry real per-frame work natively ships them compiled (§16), the fast native path. Per-frame work belongs in a few systems over many rows: a host call per row (`chunk.get`, an API entry) costs far more than a view's indexed load.
 
 ## 11. Determinism
 
@@ -257,7 +256,7 @@ determinism = platform
 
 Its `Math` functions are then `luna.math`'s (importable as `math` from `luna` by any module): the Rust `libm` the physics module uses, ported to JavaScript arithmetic, so they agree on every engine and with Rust. `**` and `**=` fail the load of a `platform` module with their position, since they are the engine's own `pow`; write `Math.pow`. A module without `platform` is at most `threads`-deterministic.
 
-**No async callbacks on the web.** QuickJS-NG and V8 settle a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
+**No async callbacks on the web.** QuickJS-NG settles a promise a callback returns within the call, but the browser runs promises only after the whole frame, so on the browser backend a `load`, `run`, capability or API entry that returns a promise faults (`PANIC: a promise was still pending…`). Write callbacks as plain functions; `async` code does not finish within a call there.
 
 ## 12. Static declarations
 
@@ -286,7 +285,7 @@ export function test_a_half_turn_per_second_turns_half_way_in_a_second(t: Test):
 }
 ```
 
-The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (QuickJS-NG, V8 with the feature, the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
+The Rust side runs them with `luna_script::testing::check_script_module(make_app, dir)`: on every backend this build has (QuickJS-NG, and the browser's engine in the web build) it runs `check_module`, `check_docs`, `check_capabilities` when the module has capabilities, and every test; a failure names the backend, file and test, with the TypeScript position of the throw. `make_app` builds an App with what the module requires and adds it:
 
 ```rust
 fn spin_app() -> App {
@@ -302,7 +301,7 @@ fn the_guide_module_keeps_the_module_contract_and_passes_its_tests() {
 }
 ```
 
-Test files themselves run on QuickJS-NG with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers QuickJS-NG; `cargo test -p <crate> --features luna-script/v8` adds V8; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
+Test files themselves run on QuickJS-NG with every grant; the module under test runs on each backend in turn. `cargo test --workspace` covers QuickJS-NG; the web demo's `script_tests` export runs the examples' tests on the browser backend in `browser_smoke.py`. A parallel system is checked at 1 and 8 threads by comparing snapshot hashes, a `platform` module by comparing them across backends.
 
 ## 14. Editor setup
 

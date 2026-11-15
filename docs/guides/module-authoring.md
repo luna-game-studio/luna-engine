@@ -246,7 +246,7 @@ export function load(): void {
     parallel: true,
 ```
 
-- `luna_script::load(&mut app, "spin.luna")` (or the capability `script.load`) adds it, and so does the runner when the files are below one of the project's `module_dirs`; `module.reload` reloads its code live. Trusted script modules run on V8 natively (feature `v8`, removed by T8) or the browser's engine on the web, else on QuickJS-NG; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under the manifest's `limits`.
+- `luna_script::load(&mut app, "spin.luna")` (or the capability `script.load`) adds it, and so does the runner when the files are below one of the project's `module_dirs`; `module.reload` reloads its code live. Trusted script modules run on the browser's engine on the web and on QuickJS-NG natively; an App that loads third-party modules sets `ScriptSettings.trust` to sandbox them on QuickJS-NG under the manifest's `limits`.
 - Declarations are literal values (contracts, system descriptors, tables, capabilities) and callbacks touch data only through views and API wrappers (scripting §12).
 - **Determinism.** Time, randomness and the collector are gone from a script's globals (`Date`, `Math.random`, … throw). The transcendental `Math` functions differ between engines; a manifest with `determinism = platform` gets `luna.math`'s for `Math` (the Rust `libm`, the same bits everywhere) and its `**` and `**=` fail the load (use `Math.pow`).
 - **No async callbacks on the web.** The browser runs promises only after the frame, so there a `load`, `run`, capability or API entry that returns a promise faults the module. Write callbacks as plain functions.
