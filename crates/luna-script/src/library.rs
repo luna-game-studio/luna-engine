@@ -737,14 +737,10 @@ pub(crate) fn link(
         link_library(registry, module, sandboxed, program, contract);
     #[cfg(feature = "jit")]
     if linked.as_ref().is_none_or(|l| !l.ts)
-        && let Some(mut typed) = tier
+        && let Some(typed) = tier
     {
-        // A module crate's script part is typed against its Rust part.
-        if let Some(rust) = linked.as_ref().and_then(|l| l.rust.as_ref()) {
-            typed
-                .contracts
-                .push(luna_tsc::rust::from_description(module, rust));
-        }
+        // Typed without the Rust part of a module crate, whose calls the tier does not lower:
+        // the functions that make one keep their interpreted bodies.
         crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
     }
     #[cfg(not(feature = "jit"))]
