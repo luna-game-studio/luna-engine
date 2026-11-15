@@ -1,7 +1,8 @@
-//! `luna-tsc`, the compiler of script modules' TypeScript to Rust. [`front`] names a module's
-//! functions and fingerprints them; `luna.script` uses it at load to link the functions a
-//! module library compiled. [`compile`] types every function it can type completely and writes
-//! the module library's Rust; every other function runs interpreted, reported with its reason.
+//! `luna-tsc`, the compiler of script modules' TypeScript to Rust. [`compile`] types every
+//! function it can type completely and writes the module library's Rust; every other function
+//! runs interpreted, reported with its reason. [`front`] names a module's functions, and
+//! [`fingerprint`] is of everything a library is built from: `luna.script` links a library at
+//! load only when the module it loads has the library's fingerprint.
 
 mod check;
 mod decl;
@@ -12,7 +13,7 @@ mod ir;
 mod report;
 pub mod testing;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
@@ -80,14 +81,44 @@ impl Output {
     }
 }
 
+/// The fingerprint of a module as the compiler takes it: the 64-bit FNV-1a of this compiler's
+/// version, the module's `name`, every byte of its `files` (path and text, in the order of
+/// their paths) and the `contracts` it is typed against, in the order given. What a library
+/// holds of a module is true of exactly this, so a library is used only for a module with its
+/// fingerprint: a changed comment is another module. The API tables a module provides are
+/// what its own files register, so the files stand for them.
+pub fn fingerprint(name: &str, files: &[(&str, &str)], contracts: &[Contract]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    // Each part with its length, so no two lists of parts are the same bytes.
+    let mut part = |bytes: &[u8]| {
+        let length = (bytes.len() as u64).to_le_bytes();
+        for &b in length.iter().chain(bytes) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    part(env!("CARGO_PKG_VERSION").as_bytes());
+    part(name.as_bytes());
+    let mut files = files.to_vec();
+    files.sort();
+    part(&(files.len() as u64).to_le_bytes());
+    for (path, text) in files {
+        part(path.as_bytes());
+        part(text.as_bytes());
+    }
+    for c in contracts {
+        let typed = serde_json::json!([c.module, c.components, c.channels, c.apis]);
+        part(typed.to_string().as_bytes());
+    }
+    h
+}
+
 /// Compiles `module`. A file that does not parse, and `eval` of a string, `new Function` or
 /// `Function`, are errors naming their position.
 pub fn compile(module: &Module) -> Result<Output, String> {
-    let paths: Vec<&str> = module.files.iter().map(|(p, _)| p.as_str()).collect();
     let texts: Vec<(&str, &str)> = (module.files.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let front = front::functions(&texts, |base, name| check::resolve(&paths, base, name))?;
+    let front = front::functions(&texts)?;
     let allocator = Allocator::default();
     let mut files = Vec::new();
     for (path, text) in &texts {
@@ -97,15 +128,6 @@ pub fn compile(module: &Module) -> Result<Output, String> {
     }
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
     let typed = cx.check();
-    // A compiled function's fingerprint holds the code around it, which is everything but
-    // the compiled functions.
-    let compiled: std::collections::HashSet<&str> = (typed.functions.iter())
-        .map(|(_, f)| f.key.as_str())
-        .collect();
-    let mut linked = front.clone();
-    front::link(&mut linked, &texts, |key| compiled.contains(key));
-    let fingerprints: HashMap<String, u64> =
-        linked.into_iter().map(|f| (f.key, f.fingerprint)).collect();
     let scripts = (typed.scripts.iter())
         .map(|(g, p)| (cx.funs[*g].key.clone(), p.clone()))
         .collect();
@@ -115,7 +137,8 @@ pub fn compile(module: &Module) -> Result<Output, String> {
         functions: &typed.functions,
         scripts,
         sites: &typed.sites,
-        fingerprints: &fingerprints,
+        fingerprint: fingerprint(&module.name, &texts, &module.contracts),
+        contracts: module.contracts.iter().map(|c| c.module.as_str()).collect(),
     });
     let mut entries = Vec::new();
     let mut warnings = typed.warnings.clone();

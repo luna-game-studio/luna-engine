@@ -857,6 +857,90 @@ fn a_system_registered_by_a_function_called_above_a_captured_declaration_loads_i
 }
 
 #[test]
+fn any_edit_of_any_file_of_a_module_makes_its_library_stale_and_an_unchanged_module_links_every_function()
+ {
+    let name = "t.js.whole";
+    let top = |from: &str| format!("import {{ twice }} from \"./{from}.js\";");
+    let main = adder(name, &top("util"), "", "twice(1)");
+    let util = "export function twice(x) { return x * 2; }";
+    let files = [("main.js", main.as_str()), ("util.js", util)];
+    let built = library(name, &files);
+    // The module the library was built from: the system and the helper run compiled.
+    let (x, forms) = both_forms(name, &files, &built.library, 1);
+    assert_eq!((x, forms), (json!(3.0), (2, 0)));
+    // The fingerprint is of bytes: a comment or a space is an edit like any other.
+    let commented = format!("{main}// A note.\n");
+    let spaced = util.replace("x * 2", "x  * 2");
+    let tripled = util.replace("x * 2", "x * 3");
+    let more = format!("import \"./more.js\";\n{main}");
+    let other = adder(name, &top("other"), "", "twice(1)");
+    let edits = [
+        (
+            "a comment",
+            vec![("main.js", commented.as_str()), files[1]],
+            3.0,
+        ),
+        (
+            "a space in another file",
+            vec![files[0], ("util.js", spaced.as_str())],
+            3.0,
+        ),
+        (
+            "another file's code",
+            vec![files[0], ("util.js", tripled.as_str())],
+            4.0,
+        ),
+        (
+            "a file more",
+            vec![
+                ("main.js", more.as_str()),
+                files[1],
+                ("more.js", "export {};"),
+            ],
+            3.0,
+        ),
+        (
+            "an import of another file",
+            vec![("main.js", other.as_str()), ("other.js", util)],
+            3.0,
+        ),
+        (
+            "a file under another path",
+            vec![("main.js", other.as_str()), ("other.js", util), files[1]],
+            3.0,
+        ),
+    ];
+    for (what, edited, expected) in &edits {
+        let (x, forms) = both_forms(name, edited, &built.library, 1);
+        assert_eq!((x, forms), (json!(expected), (0, 2)), "{what}");
+    }
+    // A file less: the library was built when the module still imported it.
+    let with = [
+        ("main.js", more.as_str()),
+        files[1],
+        ("more.js", "export {};"),
+    ];
+    let built = library(name, &with);
+    assert_eq!(
+        both_forms(name, &with, &built.library, 1),
+        (json!(3.0), (2, 0))
+    );
+    assert_eq!(
+        both_forms(name, &files, &built.library, 1),
+        (json!(3.0), (0, 2))
+    );
+    // `script.list` says why nothing of the library runs.
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied()).unwrap();
+    let listed = listed(&mut app, name);
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("the library is stale"), "{listed}");
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+}
+
+#[test]
 fn a_library_is_stale_once_code_outside_its_functions_changes() {
     let name = "t.js.around";
     // Runs `edited` with the library built from `from`: `x` after one step, the same in both

@@ -3,7 +3,7 @@ name = "luna-tsc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The TypeScript compiler of script modules: it compiles every function of a module it can type completely to Rust and reports why each other one runs interpreted; its front, which names a module's functions and fingerprints them, is what luna.script links compiled functions by"
+description = "The TypeScript compiler of script modules: it compiles every function of a module it can type completely to Rust and reports why each other one runs interpreted; its front, which names a module's functions, and a module's fingerprint are what luna.script links a module library by"
 
 [dependencies]
 oxc_allocator = "0.158"

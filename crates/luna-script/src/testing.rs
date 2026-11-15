@@ -258,14 +258,7 @@ fn gather(
     })?;
     let contracts = imported.iter().filter_map(|name| {
         let exports = app.exports(name)?;
-        let c = crate::contract::ContractModule::new(&app.registry, &exports);
-        let pair = |(n, _, d): &(String, u32, Value)| (n.clone(), d.clone());
-        Some(luna_tsc::Contract {
-            module: name.clone(),
-            components: c.components.iter().map(pair).collect(),
-            channels: c.channels.iter().map(pair).collect(),
-            apis: c.apis.clone(),
-        })
+        Some(crate::contract::ContractModule::new(&app.registry, &exports).typed(name))
     });
     let provides = app
         .exports(&found.module)

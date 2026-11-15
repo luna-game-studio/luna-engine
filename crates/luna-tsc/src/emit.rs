@@ -31,8 +31,11 @@ pub(crate) struct Module<'a> {
     /// key.
     pub(crate) scripts: Vec<(String, Vec<PTy>)>,
     pub(crate) sites: &'a [(String, u32)],
-    /// Fingerprints by key.
-    pub(crate) fingerprints: &'a HashMap<String, u64>,
+    /// The module's fingerprint.
+    pub(crate) fingerprint: u64,
+    /// The contract modules it was typed against, by module name, in the order the
+    /// fingerprint holds them.
+    pub(crate) contracts: Vec<&'a str>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -1275,9 +1278,8 @@ impl Em<'_, '_> {
                 .iter()
                 .map(|(n, c)| json!([n, capture_type(*c)]))
                 .collect();
-            let fp = self.m.fingerprints.get(&f.key).copied().unwrap_or(0);
             let mut d = json!({
-                "key": f.key, "fingerprint": format!("{fp:016x}"), "kind": f.kind.name(),
+                "key": f.key, "kind": f.kind.name(),
                 "id": self.id(k), "captures": caps, "enums": read,
             });
             match f.kind {
@@ -1333,7 +1335,9 @@ impl Em<'_, '_> {
             .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
             .collect();
         let d = json!({
-            "luna_tsc": 0, "build": "", "module": self.m.name, "functions": functions,
+            "luna_tsc": 0, "build": "", "module": self.m.name,
+            "fingerprint": format!("{:016x}", self.m.fingerprint), "contracts": self.m.contracts,
+            "functions": functions,
             "sites": sites, "cells": [], "layouts": { "components": components, "channels": channels },
             "enums": enums,
         });

@@ -56,6 +56,9 @@ impl ScriptModule {
         let failed = |why: String| ModuleError::Failed(format!("script module `{name}`: {why}"));
         let platform = self.manifest.determinism == Determinism::Platform;
         let compiled = crate::library::ships(ctx.registry(), name);
+        // The contract modules the files import, as a library of the module was typed
+        // against them.
+        let mut typed: Vec<luna_tsc::Contract> = Vec::new();
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
             let exports = ctx.dependency(import).ok_or_else(|| {
                 format!(
@@ -65,11 +68,14 @@ impl ScriptModule {
                      `uses.apis`)"
                 )
             })?;
-            Ok(ContractModule::new(ctx.registry(), &exports).js())
+            let contract = ContractModule::new(ctx.registry(), &exports);
+            typed.push(contract.typed(import));
+            Ok(contract.js())
         });
         let mut program = program.map_err(failed)?;
+        let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
         let (library, plans, report) =
-            crate::library::link(ctx.registry(), name, self.sandboxed, &program);
+            crate::library::link(ctx.registry(), name, self.sandboxed, &program, &contract);
         self.report = report;
         if let Some(why) = &program.map_error {
             self.report["source_map_error"] = json!(why);

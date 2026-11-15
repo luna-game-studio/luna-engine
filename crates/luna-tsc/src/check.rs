@@ -115,8 +115,6 @@ pub(crate) struct File<'a> {
     bound: HashMap<SymbolId, u32>,
     /// Exported names to local names.
     pub(crate) exports: HashMap<String, String>,
-    /// The modules it imports or exports from, as written.
-    pub(crate) requested: Vec<String>,
     /// The calls that make enums as tools write them, by the variable each fills; `None` for
     /// a variable two calls fill.
     enums: HashMap<SymbolId, Option<(NodeId, &'a CallExpression<'a>)>>,
@@ -148,8 +146,6 @@ impl<'a> File<'a> {
                 exports.insert(n.name.to_string(), l.name.to_string());
             }
         }
-        let requested = record.requested_modules.keys();
-        let requested = requested.map(|spec| spec.to_string()).collect();
         let program = allocator.alloc(parsed.program);
         let semantic = SemanticBuilder::new()
             .with_build_nodes(true)
@@ -163,7 +159,6 @@ impl<'a> File<'a> {
             regs: HashMap::new(),
             bound: HashMap::new(),
             exports,
-            requested,
             enums: HashMap::new(),
         };
         file.collect();
@@ -345,17 +340,6 @@ impl<'a> File<'a> {
     /// The semantics of the file's program.
     pub(crate) fn semantic(&self) -> &Semantic<'a> {
         &self.semantic
-    }
-}
-
-/// What the typer decides of variable `sym` of file `file` from more than its declaration's
-/// text: an enum's members, or why its readers run interpreted; for another variable, why no
-/// function captures it. A function that reads the variable was compiled against this, so its
-/// fingerprint holds it.
-pub(crate) fn decided(files: &[File], enums: &Enums, file: usize, sym: SymbolId) -> String {
-    match enums.get(&(file, sym)) {
-        Some(members) => format!("{members:?}"),
-        None => files[file].unfit(sym).unwrap_or_default().to_string(),
     }
 }
 

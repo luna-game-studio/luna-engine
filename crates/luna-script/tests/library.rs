@@ -23,6 +23,16 @@ const EDGES: &str = "counter.ts#load/system[example.counter_js.edges].run";
 const GAIN_SET: &str = "counter.ts#load/capability[counter_js.gain.set]";
 const SCALED: &str = "counter.ts#scaled";
 const SPAWN_COUNTER: &str = "counter.ts#spawnCounter";
+/// Some of the functions the test library compiled, of every kind.
+const COMPILED: [&str; 7] = [
+    INCREMENT,
+    SCALE,
+    CLOCK,
+    EDGES,
+    GAIN_SET,
+    SCALED,
+    SPAWN_COUNTER,
+];
 /// Above the row count at which a parallel system goes to the pool.
 const ROWS: usize = 40_000;
 
@@ -121,10 +131,20 @@ fn play(app: &mut App) {
 }
 
 #[test]
-fn a_system_whose_fingerprint_matches_runs_from_the_library() {
+fn a_library_built_from_the_module_as_it_is_loaded_runs_every_function_it_compiled() {
     let (manifest, lib) = install("runs");
     let mut compiled = counter(&manifest, Some(Library::File(lib)));
-    assert_eq!(function(&mut compiled, INCREMENT)["form"], "compiled");
+    // The test library is written by hand: its description holds the fingerprint this names
+    // as the module's when `counter.ts`, `lib/memory.ts` or the compiler's version changed.
+    let listed = listed(&mut compiled, MODULE);
+    assert_eq!(listed["library_error"], Value::Null, "{listed}");
+    for key in COMPILED {
+        assert_eq!(function(&mut compiled, key)["form"], "compiled", "{key}");
+    }
+    assert_eq!(
+        (listed["compiled"].clone(), listed["stale"].clone()),
+        (json!(11), json!(0))
+    );
     let before = compiled_calls();
     play(&mut compiled);
     assert!(compiled_calls() >= before + 10);
@@ -171,21 +191,33 @@ fn first_two_lines(fault: &str) -> String {
     fault.lines().take(2).collect::<Vec<_>>().join("\n")
 }
 
+/// Every function the library compiled is stale, and `script.list` says the library is.
+fn all_stale(app: &mut App) {
+    for key in COMPILED {
+        assert_eq!(function(app, key)["form"], "stale", "{key}");
+    }
+    let listed = listed(app, MODULE);
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+    assert_eq!(
+        (listed["compiled"].clone(), listed["stale"].clone()),
+        (json!(0), json!(11)),
+        "{listed}"
+    );
+    let why = listed["library_error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("the library is stale"), "{listed}");
+}
+
 #[test]
-fn an_edited_function_and_its_callers_run_interpreted_and_the_rest_stays_compiled() {
+fn an_edit_of_one_function_makes_the_whole_library_stale() {
     let (manifest, lib) = install("edited");
     edit(
         &manifest,
         "const v = value * gain;",
         "const v = value * gain + 1;",
     );
+    let before = compiled_calls();
     let mut app = counter(&manifest, Some(Library::File(lib)));
-    for key in [SCALED, SCALE] {
-        assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
-    }
-    for key in [INCREMENT, GAIN_SET, SPAWN_COUNTER] {
-        assert_eq!(function(&mut app, key)["form"], "compiled", "{key}");
-    }
+    all_stale(&mut app);
     let e = spawned(&mut app);
     app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
         .unwrap();
@@ -197,6 +229,35 @@ fn an_edited_function_and_its_callers_run_interpreted_and_the_rest_stays_compile
         u32_of(&app, e, "example.counter_js::Scaled"),
         Some(10 * 3 + 1)
     );
+    assert_eq!(compiled_calls(), before);
+}
+
+#[test]
+fn a_comment_a_space_or_an_edit_of_another_file_makes_the_whole_library_stale() {
+    // The fingerprint is of the files' bytes: what an edit means is not looked at.
+    let body = "const v = value * gain;";
+    let edits = [
+        (
+            "comment",
+            "counter.ts",
+            body,
+            "const v = value * gain; // scaled",
+        ),
+        ("space", "counter.ts", body, "const v = value  * gain;"),
+        ("other", "lib/memory.ts", "export", "/* kept */ export"),
+    ];
+    for (name, file, from, to) in edits {
+        let (manifest, lib) = install(name);
+        let path = manifest.with_file_name(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file} has no {from:?}");
+        std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        let before = compiled_calls();
+        let mut app = counter(&manifest, Some(Library::File(lib)));
+        all_stale(&mut app);
+        play(&mut app);
+        assert_eq!(compiled_calls(), before, "{name}");
+    }
 }
 
 /// A counter the spawn capability makes.
@@ -210,13 +271,13 @@ fn spawned(app: &mut App) -> luna_ecs::Entity {
 }
 
 #[test]
-fn a_system_whose_query_changed_but_whose_run_did_not_runs_interpreted() {
+fn a_system_whose_query_changed_but_whose_run_did_not_makes_the_library_stale() {
     let (manifest, lib) = install("query");
     let clock = "name: \"example.counter_js.clock\",\n    query: { write: [Clock] },";
     let both = "name: \"example.counter_js.clock\",\n    query: { write: [Counter, Clock] },";
     edit(&manifest, clock, both);
     let mut app = counter(&manifest, Some(Library::File(lib)));
-    assert_eq!(function(&mut app, CLOCK)["form"], "stale");
+    all_stale(&mut app);
     let parts: [(&str, &[u8]); 2] = [
         ("example.counter_js::Counter", &[0; 4]),
         ("example.counter_js::Clock", &[0; 32]),
@@ -244,14 +305,7 @@ fn a_function_moved_among_other_code_makes_the_library_stale() {
     let (manifest, lib) = install("moved");
     move_scaled_down(&manifest);
     let mut app = counter(&manifest, Some(Library::File(lib.clone())));
-    for key in [SCALED, SCALE, INCREMENT, GAIN_SET, SPAWN_COUNTER] {
-        assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
-    }
-    let listed = listed(&mut app, MODULE);
-    assert_eq!(
-        (listed["compiled"].clone(), listed["stale"].clone()),
-        (json!(0), json!(11))
-    );
+    all_stale(&mut app);
     let before = compiled_calls();
     let linked = overflow(&manifest, Some(Library::File(lib)));
     assert_eq!(compiled_calls(), before);

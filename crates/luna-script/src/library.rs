@@ -1,11 +1,12 @@
 //! Module libraries: a script module's TypeScript compiled to Rust function by function, opened
-//! when the module loads and linked by function key and fingerprint. Linked systems and
+//! when the module loads and linked, every function of it by its key, when the module loaded
+//! has the fingerprint of the one the library was built from. Linked systems and
 //! capability handlers run from the library; interpreted code enters linked helpers through
 //! checked entries, and the library calls interpreted functions through the trampoline. Compiled
 //! code reaches the host through `luna-app`'s host table, whose handle names a [`Call`]: it acts
 //! on the scope of the call in progress with the checks interpreted calls get.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -208,9 +209,8 @@ impl Type {
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
     pub(crate) key: String,
-    /// `None` for an interpreted function the library calls through the trampoline.
-    fingerprint: Option<u64>,
-    /// `system`, `handler`, `api_entry`, `helper` or `script`.
+    /// `system`, `handler`, `api_entry`, `helper`, or `script` for an interpreted function
+    /// the library calls through the trampoline.
     kind: String,
     pub(crate) id: u32,
     captures: Vec<(String, Type)>,
@@ -224,13 +224,6 @@ impl Function {
     fn parse(v: &Value) -> Result<Function, String> {
         let text = |k: &str| v[k].as_str().map(str::to_string);
         let key = text("key").ok_or("a function without a key")?;
-        let fingerprint = match v.get("fingerprint") {
-            Some(f) => Some(f.as_str().and_then(|f| u64::from_str_radix(f, 16).ok()))
-                .flatten()
-                .map(Some)
-                .ok_or_else(|| format!("`{key}`: a fingerprint is 16 hex digits"))?,
-            None => None,
-        };
         let id = v["id"].as_u64().and_then(|id| u32::try_from(id).ok());
         let types = |k: &str| {
             v.get(k)
@@ -246,7 +239,6 @@ impl Function {
             Ok((name.to_string(), Type::parse(&c[1])?))
         });
         Ok(Function {
-            fingerprint,
             kind: text("kind").unwrap_or_default(),
             id: id.ok_or_else(|| format!("`{key}`: no id"))?,
             captures: captures.collect::<Result<_, String>>()?,
@@ -382,13 +374,16 @@ fn frame_name(key: &str) -> &str {
 }
 
 /// Opens and links module `module`'s library when the App names one: the library (none for a
-/// sandboxed module, whose code stays interpreted), the rewrites of the files whose functions
-/// it links, and what `script.list` and `script.describe` show of it.
+/// sandboxed module, whose code stays interpreted, and none for a library built from another
+/// module than `program` is), the rewrites of the files whose functions it links, and what
+/// `script.list` and `script.describe` show of it. `contract` gives the contract of a module
+/// this one requires, as the compiler takes it.
 pub(crate) fn link(
     registry: &Registry,
     module: &str,
     sandboxed: bool,
     program: &Program,
+    contract: &dyn Fn(&str) -> Option<luna_tsc::Contract>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let Some(entry) = named(registry, module) else {
         return (
@@ -453,29 +448,10 @@ pub(crate) fn link(
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let relative = |name: &str| name.starts_with("./") || name.starts_with("../");
-    let resolve = |base: &str, name: &str| {
-        let file = relative(name).then(|| program.link(base, name)).flatten();
-        file.map(str::to_string)
-    };
-    let mut source = match luna_tsc::front::functions(&files, resolve) {
+    let source = match luna_tsc::front::functions(&files) {
         Ok(f) => f,
         Err(why) => return unlinked(library, format!("reading the source: {why}")),
     };
-    // What the library compiled is cut out of the code its fingerprints hold.
-    let compiled: HashSet<&str> = (functions.iter())
-        .filter(|f| f.kind != "script")
-        .map(|f| f.key.as_str())
-        .collect();
-    luna_tsc::front::link(&mut source, &files, |key| compiled.contains(key));
-    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
-    struct Refuse;
-    impl HostScope for Refuse {}
-    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
-    if loaded < 0 {
-        return unlinked(library, format!("the library's load returned {loaded}"));
-    }
-
     let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
     let text = |file: &str| {
         program
@@ -484,24 +460,82 @@ pub(crate) fn link(
             .find(|(p, _)| p == file)
             .map(|(_, t)| t)
     };
+    // The module's functions as `script.describe` lists them, each in the form `form` gives
+    // the library's function of its key.
+    let list = |form: &dyn Fn(&Function) -> &'static str| -> Vec<Value> {
+        let listed = source.iter().map(|f| {
+            let form = by_key
+                .get(f.key.as_str())
+                .map_or("interpreted", |d| form(d));
+            let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
+            let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
+            json!({ "key": f.key, "at": at, "form": form, "reason": null })
+        });
+        listed.collect()
+    };
+    let count = |listed: &[Value], form: &str| listed.iter().filter(|f| f["form"] == form).count();
+    // What the library holds of the module is true of the module it was built from, and of
+    // no other: the same name, files and contracts, byte for byte.
+    let typed = description["contracts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let typed: Option<Vec<luna_tsc::Contract>> =
+        typed.iter().map(|m| contract(m.as_str()?)).collect();
+    let ours = typed.map(|typed| luna_tsc::fingerprint(module, &files, &typed));
+    let theirs = description["fingerprint"].as_str();
+    let theirs = theirs.and_then(|f| u64::from_str_radix(f, 16).ok());
+    if theirs.is_none() || ours != theirs {
+        let listed = list(&|d| {
+            if d.kind == "script" {
+                "interpreted"
+            } else {
+                "stale"
+            }
+        });
+        let hex = |f: Option<u64>| f.map_or("none".into(), |f| format!("{f:016x}"));
+        let why = format!(
+            "the library is stale: it was built from another module than the one loaded, which \
+             differs in a file, a contract it is typed against or the compiler (the library's \
+             fingerprint is {}, the module's {}); every function runs interpreted until the \
+             library is built again",
+            hex(theirs),
+            hex(ours)
+        );
+        let report = json!({
+            "form": "interpreted",
+            "library": library,
+            "shadow": lib.shadow(),
+            "build": build,
+            "compiled": 0,
+            // Every function the library compiled, in the source still or not.
+            "stale": functions.iter().filter(|f| f.kind != "script").count(),
+            "interpreted": count(&listed, "interpreted"),
+            "functions": listed,
+            "library_error": why,
+        });
+        return (None, HashMap::new(), report);
+    }
+    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
+    struct Refuse;
+    impl HostScope for Refuse {}
+    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
+    if loaded < 0 {
+        return unlinked(library, format!("the library's load returned {loaded}"));
+    }
+
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
-    let mut listed = Vec::new();
-    let (mut compiled, mut stale) = (0, 0);
+    let listed = list(&|d| {
+        if d.kind == "script" {
+            "interpreted"
+        } else {
+            "compiled"
+        }
+    });
+    let compiled = count(&listed, "compiled");
     for f in &source {
-        let ours = by_key.get(f.key.as_str());
-        let form = match ours {
-            Some(d) if d.kind == "script" => "interpreted",
-            Some(d) if d.fingerprint == Some(f.fingerprint) => "compiled",
-            Some(_) => "stale",
-            None => "interpreted",
-        };
-        let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
-        let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
-        listed.push(json!({ "key": f.key, "at": at, "form": form, "reason": null }));
-        compiled += usize::from(form == "compiled");
-        stale += usize::from(form == "stale");
-        let Some(d) = ours.filter(|d| form == "compiled" || d.kind == "script") else {
+        let Some(d) = by_key.get(f.key.as_str()) else {
             continue;
         };
         let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
@@ -568,8 +602,8 @@ pub(crate) fn link(
         "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
-        "stale": stale,
-        "interpreted": source.len() - compiled - stale,
+        "stale": 0,
+        "interpreted": source.len() - compiled,
         "functions": listed,
     });
     let linked = Linked {
