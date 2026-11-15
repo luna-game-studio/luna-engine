@@ -313,7 +313,7 @@ fn skipped(tests: &[Test], classes: &[Result<String, String>]) -> BTreeMap<Strin
 }
 
 #[test]
-fn the_admitted_test262_tests_pass_in_both_forms() {
+fn the_test262_subset_passes_in_every_form() {
     let tests = tests();
     let classes = classify(&tests);
     let admitted: Vec<(&Test, &str)> = tests
@@ -347,8 +347,8 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
             "{helper}: {form:?}"
         );
     }
-    let run = |library: Option<&Path>| {
-        let mut app = app(MODULE, &source, library);
+    let run = |form: Run| {
+        let mut app = app_in(MODULE, &source, form);
         let mut results = Vec::new();
         for (k, name) in names.iter().enumerate() {
             let r = result(app.invoke(&format!("{MODULE}.t{k}"), json!({})));
@@ -358,11 +358,13 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
         }
         results
     };
-    let mut interpreted = run(None);
-    let before = luna_script::testing::compiled_calls();
-    assert_eq!(run(Some(&built.library)), interpreted);
-    let calls = luna_script::testing::compiled_calls() - before;
-    assert_eq!(calls, names.len() as u64, "calls that ran compiled");
+    let mut interpreted = run(Run::Interpreted);
+    for form in [Run::Library(&built.library), Run::Tier] {
+        let before = luna_script::testing::compiled_calls();
+        assert_eq!(run(form), interpreted, "{}", form.name());
+        let calls = luna_script::testing::compiled_calls() - before;
+        assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name());
+    }
     let last = interpreted.pop().expect("the wrong value");
     assert!(
         last.contains("Expected SameValue(«0», «0») to be true"),
