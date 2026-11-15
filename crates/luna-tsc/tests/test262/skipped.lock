@@ -1,15 +1,13 @@
 built-ins/Array/prototype/fill/call-with-boolean.js: construct: reads `.prototype` of `Array`
-built-ins/Array/prototype/fill/coerced-indexes.js: includes `compareArray.js`
-built-ins/Array/prototype/fill/fill-values-custom-start-and-end.js: includes `compareArray.js`
-built-ins/Array/prototype/fill/fill-values-relative-end.js: includes `compareArray.js`
-built-ins/Array/prototype/fill/fill-values-relative-start.js: includes `compareArray.js`
-built-ins/Array/prototype/fill/fill-values.js: includes `compareArray.js`
+built-ins/Array/prototype/fill/coerced-indexes.js: construct: passes undefined where a number is needed
+built-ins/Array/prototype/fill/fill-values-custom-start-and-end.js: construct: builds an array with holes or spreads
+built-ins/Array/prototype/fill/fill-values.js: construct: passes a function a value whose type is not known yet
 built-ins/Array/prototype/fill/length-near-integer-limit.js: construct: reads `.prototype` of `Array`
 built-ins/Array/prototype/fill/length.js: includes `propertyHelper.js`
 built-ins/Array/prototype/fill/name.js: includes `propertyHelper.js`
 built-ins/Array/prototype/fill/not-a-constructor.js: includes `isConstructor.js`
 built-ins/Array/prototype/fill/prop-desc.js: includes `propertyHelper.js`
-built-ins/Array/prototype/fill/resizable-buffer.js: includes `compareArray.js`
+built-ins/Array/prototype/fill/resizable-buffer.js: includes `resizableArrayBufferUtils.js`
 built-ins/Array/prototype/fill/return-abrupt-from-end-as-symbol.js: construct: calls `Symbol`
 built-ins/Array/prototype/fill/return-abrupt-from-end.js: construct: declares a function inside it (closures compile later)
 built-ins/Array/prototype/fill/return-abrupt-from-setting-property-value.js: construct: calls `.freeze` of `Object`
@@ -19,10 +17,10 @@ built-ins/Array/prototype/fill/return-abrupt-from-this-length-as-symbol.js: cons
 built-ins/Array/prototype/fill/return-abrupt-from-this-length.js: construct: calls `.defineProperty` of `Object`
 built-ins/Array/prototype/fill/return-abrupt-from-this.js: construct: calls `.throws` of `assert`
 built-ins/Array/prototype/fill/return-this.js: construct: passes 'sameValue', which runs interpreted, a value that does not cross
-built-ins/Array/prototype/fill/typed-array-resize.js: includes `compareArray.js`
+built-ins/Array/prototype/fill/typed-array-resize.js: includes `resizableArrayBufferUtils.js`
 built-ins/Array/prototype/includes/call-with-boolean.js: construct: reads `.prototype` of `Array`
 built-ins/Array/prototype/includes/coerced-searchelement-fromindex-resize.js: includes `resizableArrayBufferUtils.js`
-built-ins/Array/prototype/includes/get-prop.js: includes `compareArray.js`
+built-ins/Array/prototype/includes/get-prop.js: construct: declares a variable without a value
 built-ins/Array/prototype/includes/length-boundaries.js: construct: uses a string outside a message (strings compile later)
 built-ins/Array/prototype/includes/length-zero-returns-false.js: construct: declares a function inside it (closures compile later)
 built-ins/Array/prototype/includes/length.js: includes `propertyHelper.js`
@@ -121,9 +119,9 @@ built-ins/Array/prototype/indexOf/15.4.4.14-4-9.js: construct: builds an object 
 built-ins/Array/prototype/indexOf/15.4.4.14-5-1.js: construct: uses a string outside a message (strings compile later)
 built-ins/Array/prototype/indexOf/15.4.4.14-5-10.js: construct: builds an array of values of different types
 built-ins/Array/prototype/indexOf/15.4.4.14-5-11.js: construct: builds an array of values of different types
-built-ins/Array/prototype/indexOf/15.4.4.14-5-12.js: unsound: writes an array element at main.ts:47:1 where luna cannot prove the index is below the array's length (`if (i < a.length) a[i] = …` proves it)
+built-ins/Array/prototype/indexOf/15.4.4.14-5-12.js: unsound: writes an array element at main.ts:60:1 where luna cannot prove the index is below the array's length (`if (i < a.length) a[i] = …` proves it)
 built-ins/Array/prototype/indexOf/15.4.4.14-5-15.js: construct: builds an array of values of different types
-built-ins/Array/prototype/indexOf/15.4.4.14-5-16.js: unsound: writes an array element at main.ts:47:1 where luna cannot prove the index is below the array's length (`if (i < a.length) a[i] = …` proves it)
+built-ins/Array/prototype/indexOf/15.4.4.14-5-16.js: unsound: writes an array element at main.ts:60:1 where luna cannot prove the index is below the array's length (`if (i < a.length) a[i] = …` proves it)
 built-ins/Array/prototype/indexOf/15.4.4.14-5-17.js: construct: uses a string outside a message (strings compile later)
 built-ins/Array/prototype/indexOf/15.4.4.14-5-18.js: construct: builds an array of values of different types
 built-ins/Array/prototype/indexOf/15.4.4.14-5-19.js: construct: builds an array of values of different types
@@ -310,9 +308,9 @@ built-ins/Array/prototype/slice/S15.4.4.10_A3_T1.js: construct: calls `.throws` 
 built-ins/Array/prototype/slice/S15.4.4.10_A3_T2.js: construct: calls `.throws` of `assert`
 built-ins/Array/prototype/slice/S15.4.4.10_A3_T3.js: construct: reads `.prototype` of `Array`
 built-ins/Array/prototype/slice/S15.4.4.10_A4_T1.js: construct: reads `.prototype` of `Array`
-built-ins/Array/prototype/slice/call-with-boolean.js: includes `compareArray.js`
-built-ins/Array/prototype/slice/coerced-start-end-grow.js: includes `compareArray.js`
-built-ins/Array/prototype/slice/coerced-start-end-shrink.js: includes `compareArray.js`
+built-ins/Array/prototype/slice/call-with-boolean.js: construct: reads `.prototype` of `Array`
+built-ins/Array/prototype/slice/coerced-start-end-grow.js: includes `resizableArrayBufferUtils.js`
+built-ins/Array/prototype/slice/coerced-start-end-shrink.js: includes `resizableArrayBufferUtils.js`
 built-ins/Array/prototype/slice/create-ctor-non-object.js: construct: uses `null`
 built-ins/Array/prototype/slice/create-ctor-poisoned.js: construct: calls `.defineProperty` of `Object`
 built-ins/Array/prototype/slice/create-non-array-invalid-len.js: construct: calls `.defineProperty` of `Object`
@@ -329,13 +327,13 @@ built-ins/Array/prototype/slice/create-species-null.js: construct: declares a va
 built-ins/Array/prototype/slice/create-species-poisoned.js: construct: writes `.constructor` of a value of no type yet[], which is no object luna holds in the heap
 built-ins/Array/prototype/slice/create-species-undef.js: construct: declares a variable without a value
 built-ins/Array/prototype/slice/create-species.js: construct: declares a variable without a value
-built-ins/Array/prototype/slice/length-exceeding-integer-limit-proxied-array.js: includes `compareArray.js`
-built-ins/Array/prototype/slice/length-exceeding-integer-limit.js: includes `compareArray.js`
+built-ins/Array/prototype/slice/length-exceeding-integer-limit-proxied-array.js: does not load with `let` for `var`: Identifier `result` has already been declared
+built-ins/Array/prototype/slice/length-exceeding-integer-limit.js: does not load with `let` for `var`: Identifier `result` has already been declared
 built-ins/Array/prototype/slice/length.js: includes `propertyHelper.js`
 built-ins/Array/prototype/slice/name.js: includes `propertyHelper.js`
 built-ins/Array/prototype/slice/not-a-constructor.js: includes `isConstructor.js`
 built-ins/Array/prototype/slice/prop-desc.js: includes `propertyHelper.js`
-built-ins/Array/prototype/slice/resizable-buffer.js: includes `compareArray.js`
+built-ins/Array/prototype/slice/resizable-buffer.js: includes `resizableArrayBufferUtils.js`
 built-ins/Array/prototype/slice/target-array-non-extensible.js: construct: declares a function inside it (closures compile later)
 built-ins/Array/prototype/slice/target-array-with-non-configurable-property.js: construct: declares a function inside it (closures compile later)
 built-ins/Array/prototype/slice/target-array-with-non-writable-property.js: includes `propertyHelper.js`
@@ -387,7 +385,7 @@ built-ins/Array/prototype/splice/S15.4.4.12_A4_T3.js: does not load with `let` f
 built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T1.js: construct: throws a message that is not a literal
 built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T2.js: construct: calls `.defineProperty` of `Object`
 built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T3.js: construct: declares a function inside it (closures compile later)
-built-ins/Array/prototype/splice/call-with-boolean.js: includes `compareArray.js`
+built-ins/Array/prototype/splice/call-with-boolean.js: construct: reads `.prototype` of `Array`
 built-ins/Array/prototype/splice/called_with_one_argument.js: construct: uses a string outside a message (strings compile later)
 built-ins/Array/prototype/splice/clamps-length-to-integer-limit.js: construct: writes `.length`, which `{  }` does not have
 built-ins/Array/prototype/splice/create-ctor-non-object.js: construct: uses `null`
@@ -399,7 +397,7 @@ built-ins/Array/prototype/splice/create-proto-from-ctor-realm-non-array.js: cons
 built-ins/Array/prototype/splice/create-proxy.js: construct: constructs `Proxy`
 built-ins/Array/prototype/splice/create-revoked-proxy.js: construct: calls `.revocable` of `Proxy`
 built-ins/Array/prototype/splice/create-species-abrupt.js: construct: declares a function inside it (closures compile later)
-built-ins/Array/prototype/splice/create-species-length-exceeding-integer-limit.js: includes `compareArray.js`
+built-ins/Array/prototype/splice/create-species-length-exceeding-integer-limit.js: includes `proxyTrapsHelper.js`
 built-ins/Array/prototype/splice/create-species-neg-zero.js: construct: declares a variable without a value
 built-ins/Array/prototype/splice/create-species-non-ctor.js: includes `isConstructor.js`
 built-ins/Array/prototype/splice/create-species-null.js: construct: declares a variable without a value
@@ -407,14 +405,14 @@ built-ins/Array/prototype/splice/create-species-poisoned.js: construct: writes `
 built-ins/Array/prototype/splice/create-species-undef-invalid-len.js: construct: constructs `Proxy`
 built-ins/Array/prototype/splice/create-species-undef.js: construct: declares a variable without a value
 built-ins/Array/prototype/splice/create-species.js: construct: declares a variable without a value
-built-ins/Array/prototype/splice/length-and-deleteCount-exceeding-integer-limit.js: includes `compareArray.js`
-built-ins/Array/prototype/splice/length-exceeding-integer-limit-shrink-array.js: includes `compareArray.js`
-built-ins/Array/prototype/splice/length-near-integer-limit-grow-array.js: includes `compareArray.js`
+built-ins/Array/prototype/splice/length-and-deleteCount-exceeding-integer-limit.js: construct: uses a string outside a message (strings compile later)
+built-ins/Array/prototype/splice/length-exceeding-integer-limit-shrink-array.js: construct: uses a string outside a message (strings compile later)
+built-ins/Array/prototype/splice/length-near-integer-limit-grow-array.js: construct: uses a string outside a message (strings compile later)
 built-ins/Array/prototype/splice/length.js: includes `propertyHelper.js`
 built-ins/Array/prototype/splice/name.js: includes `propertyHelper.js`
 built-ins/Array/prototype/splice/not-a-constructor.js: includes `isConstructor.js`
 built-ins/Array/prototype/splice/prop-desc.js: includes `propertyHelper.js`
-built-ins/Array/prototype/splice/property-traps-order-with-species.js: includes `compareArray.js`
+built-ins/Array/prototype/splice/property-traps-order-with-species.js: construct: writes `.constructor` of number[], which is no object luna holds in the heap
 built-ins/Array/prototype/splice/set_length_no_args.js: construct: declares a variable without a value
 built-ins/Array/prototype/splice/target-array-non-extensible.js: construct: declares a function inside it (closures compile later)
 built-ins/Array/prototype/splice/target-array-with-non-configurable-property.js: construct: declares a function inside it (closures compile later)
