@@ -1,11 +1,39 @@
 //! The syntax of regular expressions: which patterns are patterns under which flags, where
 //! the others are wrong, and the programs patterns compile to.
 
-use luna_js::regexp::{Error, Flags, Program};
+use luna_js::regexp::{Budget, Error, Flags, Program, Stop};
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// More than any test here needs.
+const AMPLE: Budget = Budget {
+    fuel: 1 << 32,
+    memory: 1 << 30,
+};
 
 fn compile(pattern: &str, flags: &str) -> Result<Program, Error> {
-    let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-    Program::compile(&units(pattern), Flags::parse(&units(flags))?)
+    let flags = Flags::parse(&units(flags))?;
+    Program::compile(&units(pattern), flags, &mut AMPLE.clone()).expect("the budget is ample")
+}
+
+/// Compiles within `budget`: the program or why there is none, and what the budget has left.
+fn limited(
+    pattern: &str,
+    flags: &str,
+    mut budget: Budget,
+) -> (Result<Result<Program, Error>, Stop>, Budget) {
+    let flags = Flags::parse(&units(flags)).unwrap();
+    let outcome = Program::compile(&units(pattern), flags, &mut budget);
+    (outcome, budget)
+}
+
+/// The fuel compiling a pattern takes.
+fn fuel(pattern: &str, flags: &str) -> u64 {
+    let (outcome, left) = limited(pattern, flags, AMPLE);
+    assert!(matches!(outcome, Ok(Ok(_))), "/{pattern}/{flags}");
+    AMPLE.fuel - left.fuel
 }
 
 /// Checks that each pattern, with its flags, is a pattern or is not.
@@ -462,6 +490,31 @@ fn a_quantifiers_bounds_are_compared_as_they_are_written_however_large() {
         (error.message, error.position),
         ("numbers out of order in a quantifier", 2)
     );
+}
+
+#[test]
+fn compiling_costs_a_unit_of_fuel_for_each_code_unit_of_the_pattern() {
+    assert_eq!(fuel("", ""), 0);
+    assert_eq!(fuel("a*b", ""), 3);
+    assert_eq!(fuel("(?<a>x)|\\k<a>{2,3}?(?=.)$", "u"), 25);
+    // A character outside the basic plane is two code units.
+    assert_eq!(fuel("😀", "u"), 2);
+    // Fuel that is exactly enough is enough, and a unit less is not; nothing is left.
+    let enough = Budget { fuel: 3, ..AMPLE };
+    let (outcome, left) = limited("a*b", "", enough);
+    assert!(outcome.is_ok_and(|program| program.is_ok()));
+    assert_eq!(left, Budget { fuel: 0, ..AMPLE });
+    let short = Budget { fuel: 2, ..AMPLE };
+    assert_eq!(
+        limited("a*b", "", short),
+        (Err(Stop::Fuel), Budget { fuel: 0, ..AMPLE })
+    );
+    assert_eq!(limited("a*b", "", Budget { fuel: 0, ..AMPLE }).0, Err(Stop::Fuel));
+    // A pattern that is wrong costs the same, and says what is wrong when the fuel lasts.
+    let (outcome, left) = limited("a(b", "", enough);
+    assert_eq!(outcome.unwrap().unwrap_err().to_string(), "unterminated group at 3");
+    assert_eq!(left.fuel, 0);
+    assert_eq!(limited("a(b", "", short).0, Err(Stop::Fuel));
 }
 
 #[test]

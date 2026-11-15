@@ -9,17 +9,18 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-fn compile(pattern: &str, flags: &str) -> Program {
-    let parsed =
-        Flags::parse(&units(flags)).and_then(|flags| Program::compile(&units(pattern), flags));
-    parsed.unwrap_or_else(|error| panic!("/{pattern}/{flags}: {error}"))
-}
-
 /// More than any test here needs.
 const AMPLE: Budget = Budget {
     fuel: 1 << 32,
     memory: 1 << 30,
 };
+
+fn compile(pattern: &str, flags: &str) -> Program {
+    let parsed = Flags::parse(&units(flags)).and_then(|flags| {
+        Program::compile(&units(pattern), flags, &mut AMPLE.clone()).expect("the budget is ample")
+    });
+    parsed.unwrap_or_else(|error| panic!("/{pattern}/{flags}: {error}"))
+}
 
 /// The index of the match and the code units of each capture, searching `input` from
 /// `start`. An input of one byte a code unit is matched in both storages, which must agree.
@@ -1114,7 +1115,8 @@ fn the_matches_test262_states_are_found() {
                 case.flags
             );
             let flags = Flags::parse(&units(case.flags)).unwrap();
-            let program = match Program::compile(&units(case.pattern), flags) {
+            let compiled = Program::compile(&units(case.pattern), flags, &mut AMPLE.clone());
+            let program = match compiled.expect("the budget is ample") {
                 Ok(program) => program,
                 Err(error) => {
                     wrong.push(format!("{name}: {error}"));
@@ -1159,8 +1161,9 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
             continue;
         };
         let (pattern, flags, _) = test262::regexp(literal).expect("a regular expression literal");
-        let program = match Program::compile(&units(pattern), Flags::parse(&units(flags)).unwrap())
-        {
+        let flags_set = Flags::parse(&units(flags)).unwrap();
+        let compiled = Program::compile(&units(pattern), flags_set, &mut AMPLE.clone());
+        let program = match compiled.expect("the budget is ample") {
             Ok(program) => program,
             // The properties of strings wait for their tables.
             Err(error) if error.message == "properties of strings are not supported yet" => {

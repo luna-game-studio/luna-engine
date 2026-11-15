@@ -58,6 +58,15 @@ pub struct Budget {
     pub memory: u64,
 }
 
+impl Budget {
+    /// Takes `units` of fuel, or fails and takes what is left when that is less.
+    pub(super) fn charge(&mut self, units: u64) -> Result<(), Stop> {
+        let left = self.fuel.checked_sub(units);
+        self.fuel = left.unwrap_or(0);
+        left.map(|_| ()).ok_or(Stop::Fuel)
+    }
+}
+
 /// Why a match ended without an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -133,11 +142,7 @@ impl Program {
         budget: &mut Budget,
     ) -> Result<Option<Match>, Stop> {
         // The slots and the result hold every group, whatever the match then reads.
-        let Some(fuel) = budget.fuel.checked_sub(self.names.len() as u64) else {
-            budget.fuel = 0;
-            return Err(Stop::Fuel);
-        };
-        budget.fuel = fuel;
+        budget.charge(self.names.len() as u64)?;
         // Positions are 32 bits, the largest of them kept for a capture that holds nothing.
         if u32::try_from(input.len()).is_ok_and(|length| length == NONE)
             || input.len() > NONE as usize

@@ -124,10 +124,14 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Program {
-    /// Compiles `pattern` with `flags`. The work grows with the pattern's length, which the
-    /// caller charges for.
-    pub fn compile(pattern: &[u16], flags: Flags) -> Result<Program, Error> {
-        let parsed = parse::parse(pattern, flags)?;
-        Ok(compile::compile(parsed, flags))
+    /// Compiles `pattern` with `flags` within `budget`: the program, or why the pattern is
+    /// none. It takes a unit of fuel for each code unit of the pattern.
+    pub fn compile(
+        pattern: &[u16],
+        flags: Flags,
+        budget: &mut Budget,
+    ) -> Result<Result<Program, Error>, Stop> {
+        budget.charge(pattern.len() as u64)?;
+        Ok(parse::parse(pattern, flags).map(|parsed| compile::compile(parsed, flags)))
     }
 }
