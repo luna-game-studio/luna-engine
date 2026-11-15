@@ -328,7 +328,7 @@ fn the_panel_in_en_xa_shows_no_unbound_text() {
 }
 
 /// The demo's Chinese font, cut to GB 2312 and the tables' characters.
-const CHINESE_FONT: &str = "fonts/NotoSansSC-Regular.woff2";
+const CHINESE_FONT: &str = "fonts/NotoSansCJKsc-Regular-subset.woff2";
 
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -411,14 +411,14 @@ fn the_web_pack_carries_both_languages_and_the_cut_chinese_font() {
         ("strings/en.strings.json", "strings"),
         ("strings/zh-CN.strings.json", "strings"),
         (CHINESE_FONT, "import"),
-        ("fonts/LICENSE.NotoSansSC.txt", "raw"),
+        ("fonts/LICENSE.NotoSansCJK.txt", "raw"),
     ] {
         assert!(entries.contains(&entry), "{entry:?} in {entries:?}");
     }
     // Cut: a character of GB 2312 that no table says is not packed.
     let source = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/assets/fonts/NotoSansSC-Regular.woff2"
+        "/assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
     ));
     assert_eq!(has(&source.unwrap(), "鼎"), "鼎");
     assert_eq!(has(&packed_font(&pack, CHINESE_FONT), "鼎"), "");

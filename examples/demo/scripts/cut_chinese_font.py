@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Makes `assets/fonts/NotoSansSC-Regular.woff2`, the demo's Chinese font, from the Simplified
-Chinese face of the system's Noto Sans CJK collection (Debian's fonts-noto-cjk):
+"""Makes `assets/fonts/NotoSansCJKsc-Regular-subset.woff2`, the demo's Chinese font, from the
+Simplified Chinese face of the system's Noto Sans CJK collection (made from Noto CJK 2.004 in
+Debian's fonts-noto-cjk 1:20240730+repack1-1build1):
 
     python3 examples/demo/scripts/cut_chinese_font.py \
         /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+
+It reads the string tables when it runs, so it is run again whenever a table gains a character
+GB 2312 lacks; the demo's test `every_chinese_character_of_the_tables_is_in_the_packed_font`
+fails until it is.
 
 It keeps GB 2312 (6,763 hanzi and 682 symbols), the base set a packed font keeps (ASCII, CJK
 punctuation, full-width forms, quotes, dashes and the bullet) and every character of the demo's
@@ -23,7 +28,7 @@ from fontTools.ttLib import TTCollection, newTable
 
 DEMO = Path(__file__).resolve().parent.parent
 REPO = DEMO.parent.parent
-OUT = DEMO / "assets/fonts/NotoSansSC-Regular.woff2"
+OUT = DEMO / "assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
 TABLES = [
     DEMO / "assets/strings/en.strings.toml",
     DEMO / "assets/strings/zh-CN.strings.toml",

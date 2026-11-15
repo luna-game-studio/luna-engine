@@ -26,7 +26,7 @@ languages = [en, zh-CN]
 
 // The face Chinese text draws in, held from the start; a package cuts it to its tables.
 [fonts]
-zh-CN = [@fonts/NotoSansSC-Regular.woff2#kzxwez5rts]
+zh-CN = [@fonts/NotoSansCJKsc-Regular-subset.woff2#kzxwez5rts]
 
 [singleton luna.script]
 // Agents drive the demo, so they may run code in it.

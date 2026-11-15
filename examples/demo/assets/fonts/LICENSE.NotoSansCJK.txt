@@ -1,7 +1,7 @@
-Copyright © 2014-2021 Adobe (http://www.adobe.com/).
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
-NotoSansSC-Regular.woff2 is Noto Sans CJK SC Regular cut to GB 2312 and the demo's characters,
-its outlines converted to TrueType.
+NotoSansCJKsc-Regular-subset.woff2 is Noto Sans CJK SC Regular (Noto CJK 2.004) cut to GB 2312
+and the demo's characters, its outlines converted to TrueType.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
