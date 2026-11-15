@@ -321,9 +321,8 @@ impl Module for AssetsModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-scene/docs/assets/edit_files.md",
-            "crates/luna-scene/docs/assets/edit_files.zh-Hans.md",
             "crates/luna-scene/docs/assets/residency.md",
-            "crates/luna-scene/docs/assets/residency.zh-Hans.md",
+            "crates/luna-scene/docs/assets/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-scene/docs/assets/assets.luna",
@@ -831,7 +830,7 @@ fn references(path: &str, text: &str) -> Vec<(u64, String)> {
 /// The files of the project whose references name asset `id`.
 fn referencing(db: &Database, id: u64) -> Vec<String> {
     let needle = format!("#{}", id_text(id));
-    let files = db.index.files().keys().filter(|p| !is_source(p));
+    let files = (db.index.files().keys()).filter(|p| !is_source(p) && !index::is_table(p));
     files
         .filter(|p| {
             let text = database::read(&db.root, p).unwrap_or_default();
@@ -1374,6 +1373,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let fix = args["fix"].as_bool() == Some(true);
             let path = string(&args, "path")?.map(normalize).transpose()?;
             let empty = json!({ "errors": [], "fixed": [], "repairs": [], "hashed": 0 });
+            // A string or translation table is no entity file: `check_strings` and `check_docs`
+            // check it.
+            if path.as_deref().is_some_and(index::is_table) {
+                return Ok(empty);
+            }
             if args["data"].is_object() {
                 let mut out = empty;
                 let at = path.as_deref().unwrap_or("data");
@@ -1405,7 +1409,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 Some(p) => (vec![p], vec![], 0),
                 None => {
                     let scan = lock(&d).scan();
-                    let files = scan.index.files().keys().filter(|p| !is_source(p)).cloned().collect();
+                    let files = scan.index.files().keys().filter(|p| !is_source(p) && !index::is_table(p)).cloned().collect();
                     (files, scan.repairs, scan.hashed)
                 }
             };
@@ -1570,7 +1574,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
                           the modules below the project's `module_dirs`, and, when the package's \
-                          `docs` lists languages (`[en, zh-Hans]`), their docs, every enabled \
+                          `docs` lists languages (`[en, zh-CN]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
                           each other language listed (`docs/<module>.<lang>.json`). \
                           `exclude_paths` globs win. Sources, import descriptions, \

@@ -103,7 +103,7 @@ pub(crate) fn read(
     let Some(language) = language_of(path) else {
         return (None, Vec::new());
     };
-    match luna_app::lang::parse(language) {
+    match luna_app::lang::spelling(language) {
         Ok(tag) if tag == language => {}
         Ok(tag) => return (None, vec![format!("{path}: write the language as {tag}")]),
         Err(e) => return (None, vec![format!("{path}: {e}")]),

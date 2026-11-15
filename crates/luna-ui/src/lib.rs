@@ -334,7 +334,7 @@ impl Module for UiModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-ui/docs/build.md",
-            "crates/luna-ui/docs/build.zh-Hans.md",
+            "crates/luna-ui/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-ui/docs/ui.luna",

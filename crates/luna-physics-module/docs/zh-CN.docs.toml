@@ -1,0 +1,9 @@
+["op.physics.drop_body"]
+summary = "向场景中投下一个刚体，推进模拟，再读取它落到了哪里。"
+keywords = ["刚体", "物理"]
+source = "ba8b144b5a21b588"
+
+["op.physics.query"]
+summary = "询问物理世界里什么东西在哪里：射线投射、形状投射与重叠检测。"
+keywords = ["射线"]
+source = "89dc2e0cbb4f258d"

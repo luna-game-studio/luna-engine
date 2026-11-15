@@ -166,13 +166,10 @@ impl Module for CoreModule {
             "crates/luna-app/docs/disable_enable.md",
             "crates/luna-app/docs/edit_entities.md",
             "crates/luna-app/docs/find.md",
-            "crates/luna-app/docs/find.zh-Hans.md",
             "crates/luna-app/docs/hot_reload.md",
-            "crates/luna-app/docs/hot_reload.zh-Hans.md",
             "crates/luna-app/docs/save_restore.md",
-            "crates/luna-app/docs/save_restore.zh-Hans.md",
             "crates/luna-app/docs/write.md",
-            "crates/luna-app/docs/write.zh-Hans.md",
+            "crates/luna-app/docs/zh-CN.docs.toml",
         );
         files.extend([luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat());
         files
@@ -381,7 +378,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     },
                     "since": { "type": "string", "description": "Only entries added in this version or later" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 8 },
-                    "lang": { "type": "string", "description": "BCP 47 language tag the hits are served in (`zh-Hans`); English by default" },
+                    "lang": { "type": "string", "description": "BCP 47 language tag the hits are served in (`zh-CN`); English by default" },
                 },
                 "required": ["query"],
             }),
@@ -391,7 +388,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             examples: vec![
                 Example::new(json!({ "query": "spawn entity" }), "find how to create entities"),
                 Example::new(json!({ "query": "load", "kind": "operation" }), "guides about loading"),
-                Example::new(json!({ "query": "文档", "lang": "zh-Hans" }), "a Chinese query, hits in Chinese"),
+                Example::new(json!({ "query": "文档", "lang": "zh-CN" }), "a Chinese query, hits in Chinese"),
             ],
             ..CapabilityDesc::new("docs.search", Effects::ReadOnly)
         },
@@ -418,7 +415,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Entry id from docs.search" },
-                    "lang": { "type": "string", "description": "BCP 47 language tag the entry is served in (`zh-Hans`); English by default" },
+                    "lang": { "type": "string", "description": "BCP 47 language tag the entry is served in (`zh-CN`); English by default" },
                 },
                 "required": ["id"],
             }),
@@ -428,7 +425,7 @@ fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
             idempotent: true,
             examples: vec![
                 Example::new(json!({ "id": "op.ecs.edit_entities" }), "how to edit entities"),
-                Example::new(json!({ "id": "op.docs.find", "lang": "zh-Hans" }), "a guide in Chinese"),
+                Example::new(json!({ "id": "op.docs.find", "lang": "zh-CN" }), "a guide in Chinese"),
             ],
             ..CapabilityDesc::new("docs.get", Effects::ReadOnly)
         },

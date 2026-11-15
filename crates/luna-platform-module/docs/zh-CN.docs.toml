@@ -1,0 +1,9 @@
+["op.platform.simulate_input"]
+summary = "用模拟的按键、指针与手柄事件驱动游戏，并以动作的形式读取结果。"
+keywords = ["输入"]
+source = "3a1a339141bf1ede"
+
+["op.platform.text_input"]
+summary = "接收文本输入：输入法、虚拟键盘与剪贴板。"
+keywords = ["输入法"]
+source = "3478b4342b348f94"

@@ -30,3 +30,5 @@ We chose this because:
 ## Status
 
 Accepted 2026-11-14. Supersedes the translation catalogs of `docs/design/ui.md` §8.2 and the "no localization remaps" non-goal of `docs/design/assets.md` §14. Design: `docs/design/localization.md`.
+
+Amended 2026-11-14, by the user's decision (#457): Simplified Chinese is named `zh-CN` and Traditional `zh-TW`, which replaced `zh-Hans` and `zh-Hant`. A table's name, a list and a key spell Chinese by its region (`strings/zh-CN.strings.toml`), and `zh`, `zh-Hans` or `zh_CN` there fails naming `zh-CN`. A tag someone asks for still takes any BCP 47 form: after CLDR's chain, it reaches a listed language of its language and script after likely subtags, so `zh`, `zh-Hans` and `zh-SG` reach `zh-CN`, and `zh-TW`, `zh-HK` and `zh-Hant` never do.

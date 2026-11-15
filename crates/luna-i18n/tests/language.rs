@@ -17,7 +17,7 @@ const FILES: [(&str, &str); 2] = [
         "[menu.start]\ntext = \"Start\"\n",
     ),
     (
-        "strings/zh-Hans.strings.toml",
+        "strings/zh-CN.strings.toml",
         "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n",
     ),
 ];
@@ -74,12 +74,12 @@ fn cursor(registry: &Registry) -> luna_ecs::EventCursor {
 #[test]
 fn the_first_system_language_that_reaches_a_listed_one_is_chosen_at_load() {
     let mut app = app_for("system", &["fr-FR", "zh-CN"]);
-    assert_eq!(language(&app.registry), "zh-Hans");
+    assert_eq!(language(&app.registry), "zh-CN");
     let seen = Arc::new(Mutex::new(Vec::new()));
     app.add_module(Witness(seen.clone())).unwrap();
     assert_eq!(
         *seen.lock().unwrap(),
-        ["zh-Hans"],
+        ["zh-CN"],
         "a later module loads in it"
     );
 
@@ -101,12 +101,12 @@ fn without_a_project_list_the_languages_are_english_and_every_table_language() {
         files,
     })
     .unwrap();
-    assert_eq!(languages(&app.registry), ["en", "ja", "zh-Hans"]);
+    assert_eq!(languages(&app.registry), ["en", "ja", "zh-CN"]);
     assert_eq!(language(&app.registry), "ja");
 
-    luna_i18n::set_languages(&mut app.registry, &["en", "zh-Hans"]);
+    luna_i18n::set_languages(&mut app.registry, &["en", "zh-CN"]);
     app.update();
-    assert_eq!(languages(&app.registry), ["en", "zh-Hans"]);
+    assert_eq!(languages(&app.registry), ["en", "zh-CN"]);
     assert_eq!(language(&app.registry), "en", "ja is no longer listed");
 }
 
@@ -120,14 +120,10 @@ fn a_written_setting_switches_in_first_and_sends_language_changed() {
     assert_eq!(language(&app.registry), "en", "until the next First");
     assert_eq!(text(&app.registry, "menu.start"), "Start");
     app.update();
-    assert_eq!(
-        *seen.lock().unwrap(),
-        ["en", "zh-Hans"],
-        "PreUpdate sees it"
-    );
+    assert_eq!(*seen.lock().unwrap(), ["en", "zh-CN"], "PreUpdate sees it");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
     let changed = changes(&app.registry, &mut events);
-    assert_eq!(changed, [("en".to_string(), "zh-Hans".to_string())]);
+    assert_eq!(changed, [("en".to_string(), "zh-CN".to_string())]);
     app.update();
     assert!(changes(&app.registry, &mut events).is_empty(), "once");
 }
@@ -160,16 +156,16 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
         .get_mut::<luna_scene::AssetSettings>(assets)
         .unwrap()
         .watch_ms = 1;
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     let mut events = cursor(&app.registry);
     let saved = "[menu.start]\ntext = \"开始游戏\"\nsource = \"87e8621085cbb69a\"\n";
-    write(&root, &[("strings/zh-Hans.strings.toml", saved)]);
+    write(&root, &[("strings/zh-CN.strings.toml", saved)]);
     std::thread::sleep(std::time::Duration::from_millis(5));
     app.update();
     app.update();
     assert_eq!(text(&app.registry, "menu.start"), "开始游戏");
     let changed = changes(&app.registry, &mut events);
-    assert_eq!(changed, [("zh-Hans".to_string(), "zh-Hans".to_string())]);
+    assert_eq!(changed, [("zh-CN".to_string(), "zh-CN".to_string())]);
 
     // A table outside the chain is read without an event.
     let ja = "[menu.start]\ntext = \"スタート\"\nsource = \"87e8621085cbb69a\"\n";
@@ -186,11 +182,11 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
 fn fonts_are_named_for_a_language_or_a_script_and_a_key_that_is_neither_is_refused() {
     let mut w = Registry::new();
     let [a, b, c] = [(); 3].map(|_| w.spawn_empty());
-    luna_i18n::set_languages(&mut w, &["en", "zh-Hans", "zh-Hant"]);
-    luna_i18n::set_fonts(&mut w, "zh-hans", &[a, b]).unwrap();
+    luna_i18n::set_languages(&mut w, &["en", "zh-CN", "zh-TW"]);
+    luna_i18n::set_fonts(&mut w, "zh-cn", &[a, b]).unwrap();
     luna_i18n::set_fonts(&mut w, "Hani", &[c]).unwrap();
     // Naming a key again replaces its fonts.
-    luna_i18n::set_fonts(&mut w, "zh-Hans", &[b]).unwrap();
+    luna_i18n::set_fonts(&mut w, "zh-CN", &[b]).unwrap();
     let blob = luna_app::state_blob(&w, I18N, luna_i18n::FONTS_BLOB).unwrap();
     let records: Vec<(u64, &str, [u8; 4])> = (blob.as_chunks::<16>().0.iter())
         .map(|r| {
@@ -205,46 +201,43 @@ fn fonts_are_named_for_a_language_or_a_script_and_a_key_that_is_neither_is_refus
         .collect();
     assert_eq!(
         records,
-        [
-            (c.to_bits(), "", *b"Hani"),
-            (b.to_bits(), "zh-Hans", [0; 4])
-        ]
+        [(c.to_bits(), "", *b"Hani"), (b.to_bits(), "zh-CN", [0; 4])]
     );
     let refused = luna_i18n::set_fonts(&mut w, "zh_CN", &[a]).unwrap_err();
     assert_eq!(refused.0, "write the language as a BCP 47 tag: zh-CN");
     let refused = luna_i18n::set_fonts(&mut w, "Hans", &[a]).unwrap_err();
-    assert!(refused.0.contains("`zh-Hans`"), "{refused}");
+    assert!(refused.0.contains("`zh-CN`"), "{refused}");
 }
 
 #[test]
 fn a_font_key_is_a_script_text_is_found_in_or_a_listed_language() {
     use luna_i18n::{FontKey, font_key};
-    let listed = ["en", "zh-Hans", "zh-Hant"];
+    let listed = ["en", "zh-CN", "zh-TW"];
     assert_eq!(font_key("Hani", &listed), Ok(FontKey::Script(*b"Hani")));
     assert_eq!(font_key("thai", &listed), Ok(FontKey::Script(*b"Thai")));
     assert_eq!(
-        font_key("zh-hant", &listed),
-        Ok(FontKey::Language("zh-Hant".into()))
+        font_key("zh-tw", &listed),
+        Ok(FontKey::Language("zh-TW".into()))
     );
     // ISO 15924 codes for a writing system, which no character's script is.
     let refused = |key: &str| font_key(key, &listed).unwrap_err().0;
     assert_eq!(
         refused("Hans"),
         "`Hans` is not a script text is found in; write the script `Hani`, or the language \
-         `zh-Hans`"
+         `zh-CN`"
     );
-    assert!(refused("Hant").ends_with("`Hani`, or the language `zh-Hant`"));
+    assert!(refused("Hant").ends_with("`Hani`, or the language `zh-TW`"));
     assert!(refused("Jpan").ends_with("`Hani`, `Hira` and `Kana`, or the language `ja`"));
     assert!(refused("Kore").ends_with("`Hang` and `Hani`, or the language `ko`"));
     assert!(refused("Qaac").ends_with("write `Copt`"), "an alias");
     assert!(refused("Abcd").contains("such as `Hani`"));
     // A language must be one the game lists, so it is ordered by the list.
     assert_eq!(
-        refused("zh-CN"),
-        "`zh-CN` is not a language the game lists; write `zh-Hans`, which it falls back to"
+        refused("zh-Hans"),
+        "`zh-Hans` is not a language the game lists; write `zh-CN`, which it falls back to"
     );
     assert_eq!(
         refused("fr"),
-        "`fr` is not a language the game lists (en, zh-Hans, zh-Hant)"
+        "`fr` is not a language the game lists (en, zh-CN, zh-TW)"
     );
 }

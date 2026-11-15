@@ -107,11 +107,11 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
   "kind":{"type":"string","enum":["any","capability","doc"],"default":"any"},
   "module":{"type":"string","description":"Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
   "limit":{"type":"integer","minimum":1,"maximum":25,"default":8},
-  "lang":{"type":"string","description":"Language to read hits in, a BCP 47 tag: 'en' or 'zh-Hans' ('zh', 'zh-CN' reach 'zh-Hans'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
+  "lang":{"type":"string","description":"Language to read hits in, a BCP 47 tag: 'en' or 'zh-CN' ('zh', 'zh-Hans', 'zh-SG' reach 'zh-CN'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
 ```
 
 - Runs `docs.search` on the engine (`kind: "capability"` asks for capability entries, `"doc"` for every other kind), with `lang`.
-- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score, lang, stale?}], total}`. A capability hit's id is the capability id; any other entry's id is `doc:<entry id>` (`doc:luna-scene::Transform`). `lang` is the language the hit's summary is in (`zh-Hans` or `en`), `stale` is true when that translation was made from an older English. `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`, with ` [stale]` after a stale one.
+- Output (`outputSchema` declared): `{hits: [{id, kind: "capability"|"doc", title, summary, score, lang, stale?}], total}`. A capability hit's id is the capability id; any other entry's id is `doc:<entry id>` (`doc:luna-scene::Transform`). `lang` is the language the hit's summary is in (`zh-CN` or `en`), `stale` is true when that translation was made from an older English. `total` counts matches before `limit`. Hits never carry schemas. The text block has one line per hit: `<id> [<kind>] <title> — <summary>`, with ` [stale]` after a stale one.
 - A query matches English and Chinese text whatever `lang` is, so `延迟渲染` finds the deferred-rendering operation in English hits too ("Docs" below).
 - Without an engine: an `isError` result with the no-engine message.
 
@@ -144,16 +144,16 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
   "id":{"type":"string","description":"Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
   "offset":{"type":"integer","minimum":0,"default":0},
   "max_chars":{"type":"integer","minimum":100,"maximum":50000,"default":8000},
-  "lang":{"type":"string","description":"Language to read the entry in, a BCP 47 tag: 'en' or 'zh-Hans'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
+  "lang":{"type":"string","description":"Language to read the entry in, a BCP 47 tag: 'en' or 'zh-CN'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}}}
 ```
 
-- Runs `docs.get` with the id (the `doc:` prefix may be omitted) and `lang`, and renders the entry as markdown: `# <id> (<kind>, module <module>)`, the summary, details, goal, numbered steps, parameters, fields, returns, errors, examples, since, deprecation and see-also; an operation ends with `## Uses`, one line per entry it references, each in the language asked for. A translated entry's heading ends with its language (`(component, module game.combat, zh-Hans)`); a stale one has the line `> Translated from an older English text; read it with lang "en" for the current one.` under it. The headings and that note stay English: they are the page's structure, not the entry's text.
+- Runs `docs.get` with the id (the `doc:` prefix may be omitted) and `lang`, and renders the entry as markdown: `# <id> (<kind>, module <module>)`, the summary, details, goal, numbered steps, parameters, fields, returns, errors, examples, since, deprecation and see-also; an operation ends with `## Uses`, one line per entry it references, each in the language asked for. A translated entry's heading ends with its language (`(component, module game.combat, zh-CN)`); a stale one has the line `> Translated from an older English text; read it with lang "en" for the current one.` under it. The headings and that note stay English: they are the page's structure, not the entry's text.
 - Offsets count characters. A cut page ends with `[truncated: chars A..B of N; call luna_read_doc with offset=B to continue]`.
 - Unknown id: `isError` with the engine's message naming the three closest ids.
 
 ### The docs' language
 
-*Designed by #439* ([`luna-files.md`](luna-files.md) §8.7.7; slice F15): `luna_search` and `luna_read_doc` take `lang`, English by default. The bridge reads `LUNA_DOCS_LANG` when it starts (`luna-mcp`'s `main` hands it to `Bridge::with_lang`) and passes it as the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment (`"env": {"LUNA_DOCS_LANG": "zh-Hans"}`); a value the engine refuses fails each such call with the engine's message and the variable's name (`write the language as a BCP 47 tag: zh-CN (from LUNA_DOCS_LANG=zh_CN)`), and a call's own `lang` still wins. An empty `LUNA_DOCS_LANG=` is no default. `luna_describe` passes none. Nothing else chooses the language: agents' clients send none, MCP has no language field (SEP-2792, which proposes one, is open; when clients send it, it would sit between `lang` and the variable), and Chinese changes what a model reads, so it is opt-in. `script.describe`, `luna_describe` and every schema stay English.
+*Designed by #439* ([`luna-files.md`](luna-files.md) §8.7.7; slice F15): `luna_search` and `luna_read_doc` take `lang`, English by default. The bridge reads `LUNA_DOCS_LANG` when it starts (`luna-mcp`'s `main` hands it to `Bridge::with_lang`) and passes it as the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment (`"env": {"LUNA_DOCS_LANG": "zh-CN"}`); a value the engine refuses fails each such call with the engine's message and the variable's name (`write the language as a BCP 47 tag: zh-CN (from LUNA_DOCS_LANG=zh_CN)`), and a call's own `lang` still wins. An empty `LUNA_DOCS_LANG=` is no default. `luna_describe` passes none. Nothing else chooses the language: agents' clients send none, MCP has no language field (SEP-2792, which proposes one, is open; when clients send it, it would sit between `lang` and the variable), and Chinese changes what a model reads, so it is opt-in. `script.describe`, `luna_describe` and every schema stay English.
 
 ### The agent loop: scripting the engine
 

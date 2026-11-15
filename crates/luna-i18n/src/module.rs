@@ -673,8 +673,8 @@ pub fn font_key<S: AsRef<str>>(key: &str, languages: &[S]) -> Result<FontKey, La
                     "`{key}` names a script by an alias; write `{s}`"
                 )));
             }
-            (None, "Hans") => "write the script `Hani`, or the language `zh-Hans`",
-            (None, "Hant") => "write the script `Hani`, or the language `zh-Hant`",
+            (None, "Hans") => "write the script `Hani`, or the language `zh-CN`",
+            (None, "Hant") => "write the script `Hani`, or the language `zh-TW`",
             (None, "Jpan") => "write the scripts `Hani`, `Hira` and `Kana`, or the language `ja`",
             (None, "Kore") => "write the scripts `Hang` and `Hani`, or the language `ko`",
             (None, _) => "write a Unicode script's code, such as `Hani`, `Arab` or `Thai`",

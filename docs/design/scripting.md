@@ -3,6 +3,8 @@
 Resolves the design ticket of map #166 (#175). Requirements R12.0–R12.4 and, through them, R1.2, R3, R6, R7 and R11.1a. Evidence: [scripting research](../research/scripting.md) (RES §n; §8 is the recommendation, §9 the sketch this document starts from) and the measurements of §11 (harness `research/scripting-bench/`, `scripts/design_run.sh`, summarised by `scripts/design_report.py`). Written against the as-built [paradigm](paradigm.md), [modules](modules.md), ADR 0022 and ABI 2.5 (`crates/luna-abi/abi.json`). Decision record: [ADR 0023](../adr/0023-native-modules-are-shared-libraries-and-scripts-are-the-cross-platform-extension-path.md). Implementation slices: [scripting-slices/](scripting-slices/) (S1–S12, §13).
 
 > **Compiled scripts (ADR 0042–0044).** [`compiled-scripts.md`](compiled-scripts.md) adds a second form of every script module: its TypeScript compiled to Rust per function at build time, linked into one crate with any Rust the module holds, and run beside the interpreter, which keeps running registration code and whatever did not compile. V8 is removed: natively trusted modules run on QuickJS-NG and their compiled functions from the module's library. In development, `luna.script` watches files and rebuilds the library on save. The sections this changes say so where they stand; slices T1–T9 build it.
+>
+> **`luna-js` (ADR 0050–0052).** [`js-engine.md`](js-engine.md) replaces QuickJS-NG and V8 with `luna-js`, luna's own JavaScript engine in Rust modeled on official QuickJS, conforming to ECMAScript 2026 and ECMA-402. Natively it runs every interpreted script; on the web it runs sandboxed modules and `script.eval` in the engine's wasm module, while trusted modules keep the browser's engine. V8 leaves in that design's first slice (E0), QuickJS-NG at the switch (Q2). Its limits replace QuickJS-NG's (fuel charged by long built-ins too, memory counted as an accounted size, a stack counted in slots, each equal natively and in wasm32), and a typed tier compiles what the compiler types at load in place of compile on save. Where this document says QuickJS-NG, read `luna-js` from the switch on; the sections it changes most say so.
 
 **Scope.** luna has three ways to add a module (ADR 0023):
 
@@ -23,7 +25,7 @@ Where this document says "today", it describes the code at the commit of this de
 3. **`luna.script` is a static module, the script host.** It loads each script module as a child module (`App::add_module` of a `ScriptModule`, as `luna_module_begin` adds a C module) whose manifest requires `luna.script` and whose `build` is the new value `script` (§4).
 4. **The host's checks are shared, not copied.** The three checks the hot host applies to hot modules (a declaration against grants and ownership, call-time grant checks, the per-system access table) become public in `luna-app`, and `luna.script` applies them to every script call (§4.5).
 5. **Per-frame work is chunk callbacks over typed views.** `run(chunk)` once per chunk; `chunk.read(Transform)` returns a view whose accessors read the POD columns in place (§5.4).
-6. **Three JS backends, chosen by target and trust.** Trusted script modules run on the browser's JS engine on the web and on V8 natively when the `v8` feature is on; sandboxed ones, `script.eval`, and every module on a build without V8 run on QuickJS-NG, natively and compiled into the web module, with deterministic fuel, a memory cap and a stack limit (§6). *Amended by ADR 0044:* V8 is removed; natively every interpreted module runs on QuickJS-NG, and a compiled module's typed functions run from its library (`compiled-scripts.md`).
+6. **Three JS backends, chosen by target and trust.** Trusted script modules run on the browser's JS engine on the web and on V8 natively when the `v8` feature is on; sandboxed ones, `script.eval`, and every module on a build without V8 run on QuickJS-NG, natively and compiled into the web module, with deterministic fuel, a memory cap and a stack limit (§6). *Amended by ADR 0044:* V8 is removed; natively every interpreted module runs on QuickJS-NG, and a compiled module's typed functions run from its library (`compiled-scripts.md`). *Amended by ADR 0050 and ADR 0052:* `luna-js` takes QuickJS-NG's place natively and in the web module; trusted modules on the web keep the browser's engine (`js-engine.md` §15).
 7. **TypeScript is transformed by oxc.** It is the smaller and faster of the two Rust transformers in the web module (§11.1); source maps carry error positions back to the TypeScript.
 8. **Determinism.** Script globals that read time, randomness or the collector are removed. Arithmetic, `Math.sqrt`, `Math.fround` and typed-array rounding agree bit for bit across engines and targets; the transcendental `Math` functions do not, even between QuickJS-NG natively and QuickJS-NG in the web module (§11.3), so a `platform` script module gets `luna.math`, which computes them from basic arithmetic (§6.6).
 9. **Reload keeps state in the Registry.** Module-level variables are a cache rebuilt by `load`; reload drops the contexts, transforms and evaluates the new source, runs `load`, and migrates changed layouts by field name (§7).
@@ -140,6 +142,8 @@ The manifest is `ModuleManifest` in the text format, kind `module` (`modules.md`
 Trust is a property of the App's policy, never something a module declares. A per-module trust list is not part of this design; it is added when an App mixes its own and third-party script modules.
 
 With wasm hot modules gone, sandboxed script modules are luna's only sandbox: paradigm §10.4's "wasm modules are sandboxed" (fuel per frame, memory cap, stack limit, `LIMIT` faults, a looping module no longer hangs the frame) becomes "sandboxed script modules are", with `limits` keeping its meaning and QuickJS-NG's fuel unit (§6.2). The check of paradigm §18 "wasm limits" becomes a looping sandboxed script module that faults with `LIMIT` while the frame finishes (S1).
+
+*Amended by ADR 0050:* on `luna-js` the limits are `js-engine.md` §12's: fuel in units charged at back-edges, calls and by long built-ins, exact per context; memory as accounted size; the stack in slots and native re-entries; out of fuel or memory ends the call uncatchably with `LIMIT`, natively and on the web at the same point.
 
 ### 4.5 The host's checks, shared
 
@@ -330,6 +334,8 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 ### 6.2 QuickJS-NG
 
+*Replaced by `luna-js` at the switch* (ADR 0050; `js-engine.md` §12, §13). What follows describes QuickJS-NG until slice Q2 removes it.
+
 - rquickjs (with `disable-assertions`), natively and compiled into the web engine module (+1.11 MB, +406 KB gzipped, §11.1).
 - One `Runtime` and `Context` per script module (and per replica). Globals are pruned before the module is evaluated (§6.6).
 - **Columns**: an external `ArrayBuffer` over each chunk column (`JS_NewArrayBuffer` with no free function), detached after `run` returns.
@@ -339,7 +345,7 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 ### 6.3 V8 (feature `v8`)
 
-*Removed by ADR 0044* (`compiled-scripts.md` §9, slice T8): the compiled form is the fast native path. What follows describes it until T8 lands.
+*Removed by slice E0 of [`js-engine.md`](js-engine.md)* (ADR 0050; ADR 0044 planned it as T8). What follows describes it until E0 lands.
 
 - The `v8` crate, one platform per process, one isolate per script module and per replica, columns as external backing stores detached after the call, raw functions as function templates.
 - Trusted only: no fuel or memory cap (a module that loops hangs the frame, as a native module would); heap limits are set so runaway allocation fails loudly.
@@ -374,6 +380,15 @@ All three backends run the same `luna` runtime (JavaScript embedded in `luna-scr
 
 `LUNA_SCRIPT_BACKEND` keeps `quickjs`. Module tests run each module interpreted and compiled.
 
+*Amended by ADR 0050–0052* (`js-engine.md` §15, §16), from the switch:
+
+| Build | Trusted | Sandboxed and `script.eval` |
+|---|---|---|
+| web | browser JS in the script realm; a compiled module's linked functions; typed functions as WebAssembly the typed tier emits | `luna-js` in the engine module |
+| native | `luna-js` without limits; a compiled module's linked functions; typed functions through the typed tier in builds that carry it | `luna-js` with limits; no library, no typed tier |
+
+`LUNA_SCRIPT_BACKEND` is `luna` or `browser` (and `quickjs` until Q2). Module tests run each module interpreted, compiled and through the typed tier.
+
 ### 6.6 Determinism rules for script globals
 
 Every backend's context, before any module code runs:
@@ -383,6 +398,7 @@ Every backend's context, before any module code runs:
 - **`Math` transcendentals** (`sin`, `cos`, `tan`, `asin`, `atan`, `atan2`, `exp`, `expm1`, `log`, `log2`, `pow`, `cbrt`, `hypot`, `sinh`, `tanh`, …) are "implementation-approximated": QuickJS-NG natively, QuickJS-NG in the web module and V8 each disagree with the others on most of them (§11.3). In a module whose manifest says `determinism = "platform"`, the runtime replaces them with `luna.math`: the same functions written in JavaScript from basic arithmetic (a port of the libm the Rust side uses), which therefore agree across engines. Other modules keep the engine's faster functions and are at most `threads`-deterministic; `luna.math` is importable by any module.
 - **Determinism class** of a script module: `none` or `threads` on any backend; `platform` only with `luna.math` (enforced) and no NaN payloads in the Registry.
 - As built: §6.10 (`asinh`, `acosh` and `atanh` are replaced too, and `**` is refused in a `platform` module, since it is the engine's `pow` and no `Math` function to replace).
+- *Amended by ADR 0050:* on `luna-js`, `Math`'s transcendentals are the `libm` functions `luna.math` ports, so there `luna.math` changes no bits and is not compiled; it stays for the browser's engine, and a `platform` module still refuses `**` because it also runs there (`js-engine.md` §7, §13.2).
 
 ### 6.7 As built (S6)
 
@@ -485,7 +501,7 @@ Natively, a script system declared `parallel` runs its query's row ranges on the
 
 `script.eval { code, lang?: "ts" | "js", fuel?, memory_mb?, grants? } -> { value, logs }`, `destructive`, refused (`DENIED`) unless `ScriptSettings.eval` is 1.
 
-- Runs at the invoke boundary in a fresh QuickJS-NG context on every target, so the sandbox is the same natively and on the web (context creation ≈ 0.7–0.8 ms, RES §8.3; transforming a 3.5 KB script 0.02 ms natively, 0.05 ms in the browser, §11.1).
+- Runs at the invoke boundary in a fresh QuickJS-NG context on every target (*amended by ADR 0050:* a fresh `luna-js` runtime copied from the context template, `js-engine.md` §13.3), so the sandbox is the same natively and on the web (context creation ≈ 0.7–0.8 ms, RES §8.3; transforming a 3.5 KB script 0.02 ms natively, 0.05 ms in the browser, §11.1).
 - The code is the body of an async function: `return` gives the value, `await` is allowed within the call. It sees the `luna` runtime in its exclusive form: `luna.registry` (read any reflected data: `get`, `query`, `events`, `blob`, `singleton`, `symbol`; write through `spawn`, `insert`, `set`, `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send`, applied at once, since nothing else runs at the boundary), every API table through `luna.api(name)` (exclusive class), the contract modules of every module of the App (S10: disabled and faulted ones too, so an agent can repair their data before enabling them again), and `luna.invoke(id, args)` for capabilities (not `script.eval` itself).
 - Grants: the requested `grants` intersected with the policy's eval grants (default: `registry_write` on every module's inputs, `send` to every channel, `invoke` of the read-only capabilities of every area except `module`, no `modules`, no `io_write`). Writes to outputs and managed components are `DENIED` as everywhere.
 - Invokes: a capability runs with its own rights, so the host checks the call against the eval's grants before it runs. A read-only capability needs its area opened (`*` does); a mutating or destructive one needs its area named in the effective `invoke` list (`*` never counts), so by default an eval changes the engine only through `luna.registry`, whose writes its `Boundary` checks. A changing core capability (`ecs.snapshot.restore`, which replaces Registry data the grants cannot check) is `DENIED` even with `ecs` named (S10: the core's Registry capabilities, which needed per-component checks, are gone).
@@ -592,7 +608,7 @@ The sample is `scripts/turret.ts`, a 3.5 KB script module in the shape of §5.2 
 
 V8 adds 47.7 MB to a stripped native binary (RES §3.3) against 46.0 MB for the whole native demo today (`luna-demo`, release, stripped; 58.5 MB unstripped), so it would double the binary, and the `v8` crate links a prebuilt static library downloaded at build time. QuickJS-NG gives every native build the full script feature set (trusted and sandboxed modules, eval) at 15.8 ms per 100k rows where V8 needs 0.17 ms (RES §3.1).
 
-*Superseded by ADR 0044:* V8 is removed (`compiled-scripts.md` §9).
+*Superseded by ADR 0044 and ADR 0050:* V8 is removed, by slice E0 of `js-engine.md`.
 
 **Answer: behind the feature `v8`, off by default.** A game that runs heavy per-frame script systems natively turns it on; the default build, the tests of `cargo test --workspace` and C embedders do not carry it. Every slice that touches a backend also runs its tests with `--features v8` (§9).
 
@@ -658,4 +674,4 @@ Each slice is a ticket draft in [scripting-slices/](scripting-slices/). Order: `
 | [S11](scripting-slices/S11.md) | Gameplay in TypeScript, guides and paradigm text | S8 |
 | [S12](scripting-slices/S12.md) | Web: link source modules statically into the wasm build | #176 |
 
-The compiled form, mixed modules, projects, compile on save, V8's removal and hot updates are slices T1–T9 of [`compiled-scripts.md`](compiled-scripts.md) §17.
+The compiled form, mixed modules, projects, compile on save, V8's removal and hot updates are slices T1–T9 of [`compiled-scripts.md`](compiled-scripts.md) §17. `luna-js`, which replaces QuickJS-NG and V8, the typed tier and the compiler's JavaScript input are the slices of [`js-engine.md`](js-engine.md) §19; V8's removal is its E0, and compile on save and hot updates are not built.
