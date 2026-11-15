@@ -578,7 +578,9 @@ fn a_captured_let_a_callback_writes_is_a_cell_of_the_module() {
     let (reason, detail) = interpreted(&out, STEP);
     assert_eq!(reason, Reason::Capture, "{detail}");
     assert!(
-        detail.contains("captures 'count', which is assigned after it is initialised and is no module cell"),
+        detail.contains(
+            "captures 'count', which is assigned after it is initialised and is no module cell"
+        ),
         "{detail}"
     );
     // A use outside the module's functions is not a use of the cell: the binding stays one.
@@ -600,11 +602,17 @@ fn a_binding_an_interpreted_function_assigns_a_non_number_is_no_cell() {
 export function noted(): string {{ return `${{count}}`; }}"#
         )
     };
-    let out = compile(&counting("", &note("(s.length > 5) as any"), "      count++;"));
+    let out = compile(&counting(
+        "",
+        &note("(s.length > 5) as any"),
+        "      count++;",
+    ));
     let (reason, detail) = interpreted(&out, STEP);
     assert_eq!(reason, Reason::Capture, "{detail}");
     assert!(
-        detail.contains("captures 'count', which is assigned after it is initialised and is no module cell"),
+        detail.contains(
+            "captures 'count', which is assigned after it is initialised and is no module cell"
+        ),
         "{detail}"
     );
     assert!(!out.rust.contains(r#""name":"count""#), "{}", out.rust);
@@ -612,13 +620,61 @@ export function noted(): string {{ return `${{count}}`; }}"#
     for value in ["7", "-count * 2", "Math.max(count, 3)"] {
         let out = compile(&counting("", &note(value), "      count++;"));
         compiled(&out, STEP);
-        assert!(out.rust.contains(r#""name":"count""#), "{value}: {}", out.rust);
+        assert!(
+            out.rust.contains(r#""name":"count""#),
+            "{value}: {}",
+            out.rust
+        );
     }
     // So do increments anywhere; a destructuring write is no assignment luna types.
-    let out = compile(&counting("", "export function up(): void { count--; }", "      count++;"));
+    let out = compile(&counting(
+        "",
+        "export function up(): void { count--; }",
+        "      count++;",
+    ));
     compiled(&out, STEP);
-    let out = compile(&counting("", "export function set(a: number[]): void { [count] = a; }", "      count++;"));
+    let out = compile(&counting(
+        "",
+        "export function set(a: number[]): void { [count] = a; }",
+        "      count++;",
+    ));
     assert_eq!(interpreted(&out, STEP).0, Reason::Capture);
+}
+
+#[test]
+fn a_let_of_load_after_a_registration_or_a_return_is_no_cell() {
+    // `load` may end before the declaration runs, and the interpreter's reads then throw.
+    let module = |before: &str, after: &str| {
+        format!(
+            r#"import {{ capability }} from "luna";
+import type {{ CapabilityContext }} from "luna";
+export function load(): void {{
+{before}
+  capability({{ id: "t.typing.bump", effects: "mutating", summary: "Adds one." }},
+    (cx: CapabilityContext) => {{
+    n += 1;
+    return {{ n }};
+  }});
+{after}
+}}
+"#
+        )
+    };
+    const BUMP: &str = "main.ts#load/capability[t.typing.bump]";
+    let out = compile(&module("  let n = 0;", ""));
+    compiled(&out, BUMP);
+    for (before, after) in [
+        ("", "  let n = 0;"),
+        (
+            "  const early = true;\n  if (early) return;\n  let n = 0;",
+            "",
+        ),
+    ] {
+        let out = compile(&module(before, after));
+        let (reason, detail) = interpreted(&out, BUMP);
+        assert_eq!(reason, Reason::Capture, "{before}{after}: {detail}");
+        assert!(!out.rust.contains(r#""name":"n""#), "{}", out.rust);
+    }
 }
 
 #[test]

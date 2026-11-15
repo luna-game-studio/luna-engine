@@ -241,7 +241,8 @@ pub struct Cell {
 /// The module cells of the file at `path`, whose keyed functions are among `functions`, in
 /// source order. A binding is a cell when it is a `let` of one name initialised to a number
 /// literal, it is assigned somewhere, there is one of it per load of the module (it is
-/// declared at the top level or directly in `load`), and every use of it is inside a keyed
+/// declared at the top level, or directly in `load` before it registers a callback or
+/// returns), and every use of it is inside a keyed
 /// function, so that every use can become a use of the cell. A file that does not parse has
 /// none.
 pub fn cells(path: &str, text: &str, functions: &[Function]) -> Vec<Cell> {
@@ -298,7 +299,11 @@ pub fn cells(path: &str, text: &str, functions: &[Function]) -> Vec<Cell> {
         } else {
             let start = nodes.get_node(scoping.get_node_id(scope)).span().start;
             match load {
-                Some(l) if scoping.scope_flags(scope).is_function() && l.start == start => {
+                Some(l)
+                    if scoping.scope_flags(scope).is_function()
+                        && l.start == start
+                        && !early(nodes, l.start, id.span.start) =>
+                {
                     Some(l.key.clone())
                 }
                 _ => continue,
@@ -331,6 +336,36 @@ pub fn cells(path: &str, text: &str, functions: &[Function]) -> Vec<Cell> {
     }
     out.sort_by_key(|c| c.declared);
     out
+}
+
+/// Whether the `load` starting at `load` registers a callback or returns before `at`: a
+/// callback may then run once `load` has ended without declaring what is declared at `at`.
+fn early(nodes: &oxc_semantic::AstNodes, load: u32, at: u32) -> bool {
+    nodes.iter().any(|n| {
+        let start = n.span().start;
+        if start < load || start >= at {
+            return false;
+        }
+        match n.kind() {
+            AstKind::CallExpression(c) => match &c.callee {
+                Expression::Identifier(id) => id.name == "system" || id.name == "capability",
+                Expression::StaticMemberExpression(m) => m.property.name == "provide",
+                _ => false,
+            },
+            // A return of `load` itself, not of a function inside it.
+            AstKind::ReturnStatement(_) => {
+                let mut up = nodes.ancestors(n.id()).map(|a| (a.kind(), a.span().start));
+                let around = up.find(|(k, _)| {
+                    matches!(
+                        k,
+                        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                    )
+                });
+                around.is_some_and(|(_, s)| s == load)
+            }
+            _ => false,
+        }
+    })
 }
 
 /// The hash of a function's own text and the declarations it reads.

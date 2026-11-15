@@ -499,7 +499,9 @@ impl<'a> Ctx<'a> {
             // typed, so a function that stops compiling takes no other cell with it.
             numbers.extend(round.cell_writes.iter().copied());
             let before = self.cells.len();
-            let keep: Vec<bool> = (0..before).map(|k| self.numbers_only(k, &numbers)).collect();
+            let keep: Vec<bool> = (0..before)
+                .map(|k| self.numbers_only(k, &numbers))
+                .collect();
             let mut keep = keep.into_iter();
             self.cells.retain(|_| keep.next().unwrap_or(true));
             if self.cells.len() < before {

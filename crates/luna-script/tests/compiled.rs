@@ -1473,6 +1473,35 @@ export function load(): void {
 }
 
 #[test]
+fn a_let_that_load_returns_before_declaring_is_uninitialised_in_both_forms() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+export function load(): void {
+  capability({ id: "t.early.bump", effects: "mutating", summary: "Adds one." },
+    (cx: CapabilityContext) => {
+    n += 1;
+    return { n };
+  });
+  const early = true;
+  if (early) return;
+  let n = 0;
+}
+"#;
+    let built = build_ts("t.early", code);
+    let bump = built.output.entry("main.ts#load/capability[t.early.bump]");
+    assert_eq!(bump.map(|e| e.form), Some(Form::Interpreted));
+    let run = |app: &mut App| json!(app.invoke("t.early.bump", json!({})).is_ok());
+    let interpreted = outcome("t.early", code, None, &run);
+    assert_eq!(interpreted.0, json!(false));
+    assert!(interpreted.2.contains("ReferenceError"), "{interpreted:?}");
+    assert_eq!(
+        outcome("t.early", code, Some(&built.library), &run),
+        interpreted
+    );
+}
+
+#[test]
 fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
     let code = r#"import { capability, Status } from "luna";
 import type { CapabilityContext } from "luna";
