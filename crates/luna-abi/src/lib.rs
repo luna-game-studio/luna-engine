@@ -82,10 +82,12 @@ pub mod status {
 
 /// Structured docs: entries kept inside each module (its docs directory, beside its crate or its
 /// manifest file) that the engine loads with the module and serves to agents and C. An
-/// operation, a component and a channel are each a Markdown file with TOML front matter, the
-/// last two in the directory named for their kind (`component/<Name>.md`); the other kinds are
-/// entries of `docs/*.luna`, each file `[docs]`, then an `[entry <id> kind=…]` section per
-/// entry. `docs.schema.json` beside `abi.json` gives every field of an entry as it is served.
+/// operation is a Markdown file with TOML front matter; a component, channel, API entry, host
+/// function and C function is one in the directory named for its kind (`component/<Name>.md`,
+/// `api/<table>/<entry>.md`), its structure read from its declaration. Capabilities' and
+/// singletons' entries are generated from their declarations, and translations are entries of
+/// `<lang>.docs.toml` tables. `docs.schema.json` beside `abi.json` gives every field of an entry
+/// as it is served.
 pub mod docs {
     use std::path::Path;
 
