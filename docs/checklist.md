@@ -445,66 +445,25 @@
 
 ### C28 luna 自己的 JavaScript 引擎（地图 #396）
 
-脚本跑在 luna 自己的 JavaScript 引擎 `luna-js` 上：用 Rust 写，参考 Fabrice Bellard 的官方 QuickJS（固定在 master 的一个提交上）的对象模型、atom、8/16 位字符串、NaN-boxing、引用计数加环回收，移植它的正则、Unicode 和数字转换库；与 QuickJS 不同的地方各有理由：用 oxc 解析（与编译器共用），寄存器字节码带反馈槽和内联缓存，fuel、内存、栈的限额由 luna 计量、原生与 wasm32 一致，`Math` 的超越函数用编译代码同一份 `libm`。目标是完整的 ECMAScript 2025（ECMA-262 第 16 版，含 Annex B、`with`、直接 `eval`、realm、`SharedArrayBuffer`、`Atomics`、尾调用）加 ECMA-402 第 12 版（复用 `luna-i18n` 的 ICU4X）；用固定提交的 test262（按 ES2025 特性过滤）和官方 QuickJS（差分对照）检验。基准原定 ES2026，2026-11-15 改为 ES2025，因为 test262 对 ES2026 的覆盖还不完整（ADR 0054）；ES2026 新增的七项（`Array.fromAsync`、`Error.isError`、`Math.sumPrecise`、`Uint8Array` 的 base64 与 hex、`Iterator.concat`、`JSON.parse` 取源文本、`Map`/`WeakMap` 的 upsert）等基准上移时再做。第一个切片移除 V8，`luna-js` 接管后移除 QuickJS-NG。网页上受信任模块仍用浏览器的引擎，沙箱模块和 `script.eval` 跑在 wasm 模块里的 `luna-js` 上。JIT 先做类型层：把编译器的类型化 IR 在加载时降到 Cranelift（原生）或 WebAssembly（网页），开发和编辑器构建默认开，发布构建按工程设置；iOS 和主机没有 JIT；沙箱代码只解释执行。编译器的输入是各种工具产出的 JavaScript（ADR 0050–0054）。设计见 `docs/design/js-engine.md`，切片见 `docs/design/js-engine-slices/`。
+脚本跑在 luna 自己的 JavaScript 引擎 `luna-js` 上：用 Rust 写，参考 Fabrice Bellard 的官方 QuickJS（固定在 master 的一个提交上）的对象模型、atom、8/16 位字符串、NaN-boxing、引用计数加环回收，移植它的正则、Unicode 和数字转换库；与 QuickJS 不同的地方各有理由：用 oxc 解析（与编译器共用），寄存器字节码带反馈槽和内联缓存，fuel、内存、栈的限额由 luna 计量、原生与 wasm32 一致，`Math` 的超越函数用编译代码同一份 `libm`。目标是完整的 ECMAScript 2025（ECMA-262 第 16 版，含 Annex B、`with`、直接 `eval`、realm、`SharedArrayBuffer`、`Atomics`、尾调用）加 ECMA-402 第 12 版（复用 `luna-i18n` 的 ICU4X）；用固定提交的 test262（按 ES2025 特性过滤）和官方 QuickJS（差分对照）检验。基准原定 ES2026，2026-11-15 改为 ES2025，因为 test262 对 ES2026 的覆盖还不完整（ADR 0054）；ES2026 新增的七项（`Array.fromAsync`、`Error.isError`、`Math.sumPrecise`、`Uint8Array` 的 base64 与 hex、`Iterator.concat`、`JSON.parse` 取源文本、`Map`/`WeakMap` 的 upsert）等基准上移时再做。第一个切片移除 V8，`luna-js` 接管后移除 QuickJS-NG。网页上受信任模块仍用浏览器的引擎，沙箱模块和 `script.eval` 跑在 wasm 模块里的 `luna-js` 上。JIT 先做类型层：把编译器的类型化 IR 在加载时降到 Cranelift（原生）或 WebAssembly（网页），开发和编辑器构建默认开，发布构建按工程设置；iOS 和主机没有 JIT；沙箱代码只解释执行。编译器的输入是各种工具产出的 JavaScript（ADR 0050–0054）。设计见 `docs/design/js-engine.md`，切片见 `docs/design/js-engine-slices/`。2026-11-15 起 53 个切片合并成 13 个工作包来做：一个包一个 issue、一个分支、一次审查、一次合并，包内的每个切片都做完才算完成（设计 §19.4）。
 
 - [x] 调研：自研 JavaScript 引擎（参考官方 QuickJS，ES2026） — #459
 - [x] 调研：引擎的 JIT（先做类型层） — #460
 - [x] 设计：`luna-js`、类型层 JIT、网页分工、编译器输入为 JavaScript，ADR 0050–0053，切片 E0、A1–K2 共 55 个 — #461
 - [x] E0 移除 V8：特性、依赖、后端、测试、门槛和文档 — #462
-- [ ] A1 `luna-js` 的值、堆（引用计数、环回收、与目标无关的计量大小）、atom、字符串；`luna-js-num` — #463
-- [ ] A2 对象、shape、属性描述符、快速数组、原生函数 — #464
-- [ ] A3 第一束光：oxc 前端、寄存器字节码、全局代码的解释执行；test262 运行器（固定提交、特性过滤、已知失败只减不增） — #465
-- [ ] A4 函数、闭包、调用、异常与尾调用 — #466
-- [ ] A5 全局对象与基础对象（第 19–20 章：Object、Function、Boolean、Symbol、Error） — #467
-- [ ] A6 对照：测试专用的官方 QuickJS、实现自定行为的语料、程序生成器 — #468
-- [ ] B1 解构、展开、迭代协议、模板字面量与计算属性名 — #469
-- [ ] B2 类与私有名 — #470
-- [ ] B3 生成器 — #471
-- [ ] B4 Promise、任务队列、async 函数与异步迭代 — #472
-- [ ] B5 Annex B 的语法与非严格模式语义 — #473
-- [ ] C1 `Number` 与 `Math`；把 QuickJS 的 dtoa 移植进 `luna-js-num` — #474
-- [ ] C2 `BigInt` — #475
-- [ ] C3 `String`（不含正则方法）与 URI 函数 — #476
-- [ ] C4 `Array` — #477
-- [ ] C5 `ArrayBuffer`（可变长、transfer、分离、宿主外部缓冲）、`SharedArrayBuffer`、`DataView` — #478
-- [ ] C6 类型化数组与 `Float16Array` — #479
-- [ ] C7 `Map`、`Set`（集合方法）、`WeakMap`、`WeakSet`、`groupBy` — #480
-- [ ] C8 `JSON` — #481
-- [ ] C9 `Iterator` 与迭代器辅助方法 — #482
-- [ ] C10 `Reflect` 与 `Proxy` — #483
-- [ ] C11 `Date` — #484
-- [ ] C12 `WeakRef` 与 `FinalizationRegistry` — #485
-- [ ] R1 移植 libunicode：大小写、规范化、属性表与生成器 — #486
-- [ ] R2 移植 libregexp（一）：解析器与编译器 — #487
-- [ ] R3 移植 libregexp（二）：匹配器、`RegExp` 与 `String` 的正则方法 — #488
-- [ ] R4 字符串属性、`v` 标志的集合运算与 Annex B 的正则 — #489
-- [ ] M1 模块：记录、链接、顶层 `await`、导入属性与 JSON 模块、`import()` — #490
-- [ ] M2 realm、`eval`、`with` 与动态函数 — #491
-- [ ] M3 agent、`SharedArrayBuffer` 与 `Atomics` — #492
-- [ ] M4 一致性收尾：ES2025 范围内 test262 通过率达到 99.0% — #493
-- [ ] H1 限额：fuel、计量内存、栈，原生与 wasm32 计数一致 — #494
-- [ ] H2 嵌入接口与上下文模板 — #495
-- [ ] H3 `luna.script` 的 `Backend::Luna`（原生）：全部 luna-script 测试在 `luna-js` 上通过 — #496
-- [ ] H4 `luna-js` 进网页的引擎 wasm 模块 — #497
-- [ ] Q1 切换：默认用 `luna-js`，编译器的参照改为 `luna-js`；test262 达到 99.2% — #498
-- [ ] Q2 移除 QuickJS-NG 与 rquickjs — #499
-- [ ] I1 `Intl`、语言标签、协商与 `Intl.Locale` — #500
-- [ ] I2 `NumberFormat` 与 `PluralRules` — #501
-- [ ] I3 `Collator`、`Segmenter` 与按语言的大小写转换 — #502
-- [ ] I4 `DateTimeFormat` — #503
-- [ ] I5 `ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat` — #504
-- [ ] I6 各构建里的 Intl 数据（网页按构建的语言打包），`luna.script` 里的 Intl 跟随 `luna.i18n` 的当前语言 — #505
-- [ ] I7 Intl 一致性收尾：范围内的 intl402 达到 95% — #506
-- [ ] P1 内联缓存与反馈（i5-14490F 上与官方 QuickJS 同次对比的门槛） — #507
-- [ ] P2 快速路径与分派 — #508
-- [ ] P3 非类型化脚本的每帧耗时（基线 JIT 的 2 ms 触发线）与 V8-v7 门槛 — #509
-- [ ] J1 原生类型层：Cranelift 降级、内存中的模块库 `Library::Jit`、按指纹链接 — #510
-- [ ] J2 类型层上的编辑循环，以及哪些构建带 JIT — #511
-- [ ] J3 T4 的构造进 Cranelift 降级 — #512
-- [ ] J4 网页上的类型层：运行时生成 WebAssembly — #513
-- [ ] J5 T4 的构造进 WebAssembly 降级 — #514
-- [ ] K1 JavaScript 输入：工具产出的写法、合成的 source map — #515
-- [ ] K2 `luna-js` 上的编译形式：共用数字语义、原生检查入口、递归可编译 — #516
+- [ ] 包 1 核心（A1–A4）：`luna-js` 的值、堆、atom、字符串与 `luna-js-num`；对象、shape、属性、原生函数；oxc 前端、寄存器字节码、全局代码与 test262 运行器；函数、闭包、调用、异常与尾调用 — #463
+- [ ] 包 2 全局对象、对照与限额（A5、A6、H1）：全局对象与基础对象（第 19–20 章）；测试专用的官方 QuickJS、语料与程序生成器；fuel、计量内存、栈，原生与 wasm32 一致 — #467
+- [ ] 包 3 语言（B1–B5）：解构、展开、迭代、模板与计算键；类与私有名；生成器；Promise、任务队列、async 函数与异步迭代；Annex B 的语言部分与非严格模式 — #469
+- [ ] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
+- [ ] 包 5 集合、迭代与反射（C4、C7、C9、C10、C12）：`Array`；`Map`、`Set`、`WeakMap`、`WeakSet` 与 `groupBy`；`Iterator` 及其辅助方法；`Reflect` 与 `Proxy`；`WeakRef` 与 `FinalizationRegistry` — #477
+- [ ] 包 6 二进制数据与共享内存（C5、C6、M3）：`ArrayBuffer`、`SharedArrayBuffer` 与 `DataView`；类型化数组与 `Float16Array`；agent 与 `Atomics` — #478
+- [ ] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486
+- [ ] 包 8 模块、realm 与符合度收尾（M1、M2、M4）：模块记录、链接、顶层 `await`、attributes、JSON 模块、`import()`；realm、`eval`、`with` 与动态函数；符合度扫尾到 ES2025 范围的 99.0% — #490
+- [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
+- [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
+- [ ] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
+- [ ] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
+- [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9 和 T4 之后） — #515
 
 ## D. 遗留缺口
 
