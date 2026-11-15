@@ -709,6 +709,36 @@ fn fuel_is_a_unit_an_instruction_and_a_unit_a_character_or_group_within_one() {
 }
 
 #[test]
+fn a_reference_by_name_costs_a_unit_for_each_group_of_the_name_it_looks_at() {
+    let used = |pattern: &str, input: &str| {
+        let (outcome, left) = limited(&compile(pattern, "y"), input, AMPLE);
+        assert_eq!(outcome, Ok(true), "/{pattern}/ on {input:?}");
+        AMPLE.fuel - left.fuel
+    };
+    let named = "(?:(?<a>x)|(?<a>y)|(?<a>z))\\k<a>";
+    let numbered = |group: u32| format!("(?:(?<a>x)|(?<a>y)|(?<a>z))\\{group}");
+    // The first group of the name that took part ends the look: one, two or three groups.
+    assert_eq!(used(named, "xx"), used(&numbered(1), "xx"));
+    assert_eq!(used(named, "yy"), used(&numbered(2), "yy") + 1);
+    assert_eq!(used(named, "zz"), used(&numbered(3), "zz") + 2);
+    // save_start; the reference, which looks at both groups and finds neither; save_end and
+    // match.
+    assert_eq!(used("(?:(?<a>x)|(?<a>y)){0}\\k<a>", ""), 1 + 2 + 1 + 1);
+    // A name that many groups have is paid for each time it is read.
+    let groups = vec!["(?<a>x)"; 2000].join("|");
+    let program = compile(&format!("(?:{groups}){{0}}(?:\\k<a>b)*"), "y");
+    let input = "b".repeat(1000);
+    let budget = Budget {
+        fuel: 100_000,
+        ..AMPLE
+    };
+    assert_eq!(limited(&program, &input, budget).0, Err(Stop::Fuel));
+    let (outcome, left) = limited(&program, &input, AMPLE);
+    assert_eq!(outcome, Ok(true));
+    assert!(AMPLE.fuel - left.fuel > 2000 * 1000);
+}
+
+#[test]
 fn the_matcher_backtracks_a_million_alternatives_without_rust_recursion() {
     let run = || {
         let program = compile("(?:a|b)*c", "y");

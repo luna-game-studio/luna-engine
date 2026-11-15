@@ -479,7 +479,7 @@ impl Matcher<'_> {
 
     /// Matches what the first defined group of a list matched, at `position`: the position
     /// after it (before it, backwards), or nothing when the input differs. An undefined
-    /// group matches the empty string.
+    /// group matches the empty string. Each group looked at after the first costs a unit.
     fn back_reference(
         &mut self,
         list: u32,
@@ -487,13 +487,19 @@ impl Matcher<'_> {
         ignore_case: bool,
         position: u32,
     ) -> Result<Option<u32>, Stop> {
-        let defined = self.program.lists[list as usize].iter().find_map(|group| {
+        let program = self.program;
+        let mut defined = None;
+        for (index, group) in program.lists[list as usize].iter().enumerate() {
+            self.charge(u64::from(index > 0))?;
             let (start, end) = (
                 self.slots[2 * *group as usize],
                 self.slots[2 * *group as usize + 1],
             );
-            (start != NONE && end != NONE).then_some((start, end))
-        });
+            if start != NONE && end != NONE {
+                defined = Some((start, end));
+                break;
+            }
+        }
         let Some((start, end)) = defined else {
             return Ok(Some(position));
         };
