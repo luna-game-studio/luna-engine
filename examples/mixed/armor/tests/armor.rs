@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use luna_app::{App, ModuleState};
 use luna_example_armor::{Armor, ts};
 use luna_script::testing::{compiled_calls, libraries_opened, trampolines};
-use luna_script::{Form, Library, ScriptHost};
+use luna_script::{Form, Library, ScriptHost, ScriptSettings};
 use serde_json::{Value, json};
 
 const MODULE: &str = "game.armor";
@@ -47,6 +47,9 @@ fn edit(dir: &Path, file: &str, from: &str, to: &str) {
 fn armor_in(dir: &Path, form: Form, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
+    // The interpreted form is the script on its engine, not the typed tier a build may turn on.
+    let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry.get_mut::<ScriptSettings>(host).unwrap().jit = luna_script::JIT_OFF;
     before(&mut app);
     let library = Library::Linked(luna_example_armor::linked());
     luna_script::add_library(&mut app, MODULE, library);

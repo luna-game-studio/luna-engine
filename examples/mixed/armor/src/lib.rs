@@ -4,7 +4,7 @@
 //! - The Rust part declares the component [`Armor`] and, in [`script`], the function the
 //!   TypeScript part calls for each hit, [`script::mitigate`].
 //! - The TypeScript part (`armor.ts`) declares `Health` and `Hit` (in Rust [`ts::Health`] and
-//!   [`ts::Hit`]), runs the system `game.armor.damage` and the capability `armor.mitigate`, and
+//!   [`ts::Hit`]), runs the system `game.armor.damage` and the capability `armor.damage.get`, and
 //!   exports `absorbed`, which the Rust part calls as [`ts::absorbed`].
 //!
 //! The build script compiles the TypeScript part into this crate; `luna.script` runs both parts
