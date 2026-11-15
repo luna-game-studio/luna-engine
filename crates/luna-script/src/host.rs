@@ -426,6 +426,44 @@ fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
     }
 }
 
+/// Whether an `N`-byte float at `offsets` of a `size`-byte row of `column` has every exponent
+/// bit set, as a NaN and an infinity have; `run`: the rows are nothing but these floats.
+fn exponents_set<const N: usize>(column: &[u8], size: usize, offsets: &[usize], run: bool) -> bool {
+    // A word holds one f64 or two f32s. Adding the exponent's lowest bit to an exponent of all
+    // ones carries into the sign's place: three operations per word, and no compare.
+    let both = |half: u64| {
+        if N == 4 {
+            half << 32 | half
+        } else {
+            half << 32
+        }
+    };
+    let exponent = both(if N == 4 { 0x7f80_0000 } else { 0x7ff0_0000 });
+    let lowest = both(if N == 4 { 0x0080_0000 } else { 0x0010_0000 });
+    let carry = |word: u64| (word & exponent).wrapping_add(lowest);
+    let word = |float: &[u8]| {
+        let mut word = [0; 8];
+        word[..N].copy_from_slice(float);
+        u64::from_ne_bytes(word)
+    };
+    let mut seen = 0;
+    if run {
+        let (words, last) = column.as_chunks::<8>();
+        words
+            .iter()
+            .for_each(|w| seen |= carry(u64::from_ne_bytes(*w)));
+        let last = last.as_chunks::<N>().0.iter();
+        last.for_each(|f| seen |= carry(word(f)));
+    } else {
+        for &at in offsets {
+            for float in (at..column.len()).step_by(size) {
+                seen |= carry(word(&column[float..float + N]));
+            }
+        }
+    }
+    seen & both(0x8000_0000) != 0
+}
+
 /// Whether the `N`-byte floats at `offsets` of each `size`-byte row of `column` hold a NaN other
 /// than `nan`, the literal; with `FIX`, each becomes the literal.
 fn other_nans<const N: usize, const FIX: bool>(
@@ -435,8 +473,13 @@ fn other_nans<const N: usize, const FIX: bool>(
     nan: [u8; N],
     is_nan: impl Fn([u8; N]) -> bool,
 ) -> bool {
+    let run = offsets.len() * N == size && offsets.iter().enumerate().all(|(k, &at)| at == k * N);
+    // Most columns hold no NaN and no infinity, which takes less to see than a compare of each
+    // float: a fifth of the time in a browser's WebAssembly, where nothing checks several at once.
+    if !exponents_set::<N>(column, size, offsets, run) {
+        return false;
+    }
     let mut found = false;
-    // Looking alone takes no branch, so a run of floats is checked several at a time.
     let mut check = |float: &mut [u8; N]| {
         let other = is_nan(*float) & (*float != nan);
         found |= other;
@@ -444,8 +487,7 @@ fn other_nans<const N: usize, const FIX: bool>(
             *float = nan;
         }
     };
-    if offsets.len() * N == size && offsets.iter().enumerate().all(|(k, &at)| at == k * N) {
-        // Rows of nothing but these floats: the column is one run of them.
+    if run {
         column.as_chunks_mut().0.iter_mut().for_each(check);
     } else {
         for row in column.chunks_exact_mut(size) {
