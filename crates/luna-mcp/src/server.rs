@@ -58,9 +58,10 @@ impl Bridge {
         Bridge { link, lang: None }
     }
 
-    /// Serves docs in `lang` to calls that set none (`LUNA_DOCS_LANG`); English without it.
+    /// Serves docs in `lang` to calls that set none (`LUNA_DOCS_LANG`); English without it, or
+    /// when it is empty, as `LUNA_DOCS_LANG=` is.
     pub fn with_lang(mut self, lang: Option<String>) -> Self {
-        self.lang = lang;
+        self.lang = lang.filter(|l| !l.is_empty());
         self
     }
 

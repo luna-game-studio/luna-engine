@@ -446,3 +446,20 @@ async fn luna_read_doc_marks_a_stale_translation() {
     .await;
     assert!(!text(&fresh).contains("older English"), "{}", text(&fresh));
 }
+
+#[tokio::test]
+async fn an_empty_luna_docs_lang_leaves_the_bridge_in_english() {
+    let link = bind_link(Duration::from_millis(300)).await;
+    let b = Bridge::new(link).with_lang(Some(String::new()));
+    let _engine = FakeEngine::connect(b.link().local_addr(), catalog_json()).await;
+    wait_for_catalog(b.link(), |_| true).await;
+    let r = call(&b, "luna_search", json!({"query": "hot reload module"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let s = r.structured_content.unwrap();
+    let hits = s["hits"].as_array().unwrap();
+    let reload = hits
+        .iter()
+        .find(|h| h["id"] == "doc:op.module.hot_reload")
+        .unwrap();
+    assert_eq!(reload["lang"], "en");
+}
