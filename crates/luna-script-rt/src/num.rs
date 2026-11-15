@@ -1,5 +1,5 @@
 //! What compiled code needs of JavaScript's numbers beyond the conversions the engine shares:
-//! float stores, `Math.hypot` and Number-to-string.
+//! float stores and Number-to-string.
 
 /// `x` as a script's store into an `f64` field writes it: every NaN as the NaN literal's bits
 /// (a NaN's sign and payload are whatever the last operation left, which differs between
@@ -21,13 +21,6 @@ pub fn store_f32(x: f32) -> f32 {
     } else {
         x
     }
-}
-
-/// `Math.hypot(x, y)`. Compiled here, never into a module's crate: copied there, where every
-/// call of a codegen unit passes -0 as `y`, libm's `hypot` compiles to a function that returns 0.
-#[inline(never)]
-pub fn hypot(x: f64, y: f64) -> f64 {
-    libm::hypot(x, y)
 }
 
 /// `String(x)`: Number::toString as the interpreter writes it, laid out as ECMA-262 lays it out
