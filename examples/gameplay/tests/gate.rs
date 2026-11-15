@@ -111,6 +111,7 @@ fn spawn(app: &mut App, parts: &[(&str, &[u8])]) -> Entity {
 /// The median time of a fixed step in milliseconds over `steps` steps, after three, with
 /// `game.combat` from `library`, interpreted (`None`), or absent (`combat` false); and the
 /// health the first creature is left with.
+#[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn step_ms(combat: bool, library: Option<&Path>, steps: usize) -> (f64, f32) {
     let mut app = engine();
     let pairs = Pairs::default();

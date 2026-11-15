@@ -22,12 +22,15 @@ unsafe impl<T: Copy> Held for JsArray<T> {}
 // SAFETY: as above.
 unsafe impl<K: Copy, V: Copy> Held for JsMap<K, V> {}
 
+/// A value the heap holds, with the function that drops and frees it.
+type Slot = (*mut u8, unsafe fn(*mut u8));
+
 /// The arena of one outermost call: every value allocated in it lives until it is dropped.
 #[derive(Default)]
 pub struct Heap {
     /// Each value that needs dropping, with the function that drops and frees it; a value that
     /// needs none is freed by `free` alone.
-    held: RefCell<Vec<(*mut u8, unsafe fn(*mut u8))>>,
+    held: RefCell<Vec<Slot>>,
 }
 
 /// A reference to a value of the call's heap.

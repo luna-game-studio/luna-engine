@@ -938,10 +938,8 @@ export function load(): void {
 /// The `f32`s of component `name` of `e`, as bits.
 fn f32s(app: &App, e: luna_ecs::Entity, name: &str) -> Vec<u32> {
     let bytes = read(app, e, name).unwrap_or_default();
-    bytes
-        .chunks_exact(4)
-        .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
-        .collect()
+    let (fours, _) = bytes.as_chunks::<4>();
+    fours.iter().map(|b| u32::from_ne_bytes(*b)).collect()
 }
 
 #[test]

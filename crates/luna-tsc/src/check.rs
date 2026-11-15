@@ -1206,7 +1206,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     let ty = match ty {
                         Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
                             let held = Expr::new(Ty::Rec(s), E::Local(name.clone()));
-                            let held = self.to_obj(held)?;
+                            let held = self.on_heap(held)?;
                             let ty = held.ty.clone();
                             prologue.push(S::Let {
                                 name: name.clone(),
@@ -1218,7 +1218,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         }
                         ty => ty,
                     };
-                    self.local_types.insert(ts.to_string(), (&ty).clone());
+                    self.local_types.insert(ts.to_string(), ty.clone());
                     self.env.insert(
                         sym,
                         Bind::Val {
@@ -1284,7 +1284,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     let sym = id.symbol_id.get().expect("a bound identifier");
                     let rust = local(&id.name);
                     self.local_types
-                        .insert(id.name.to_string(), (&value.ty).clone());
+                        .insert(id.name.to_string(), value.ty.clone());
                     self.env.insert(
                         sym,
                         Bind::Val {
@@ -1593,11 +1593,11 @@ impl<'c, 'a> Fx<'c, 'a> {
                     // is an object of the heap.
                     let e = match e.ty.real() {
                         Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
-                            self.to_obj(e)?
+                            self.on_heap(e)?
                         }
                         Ty::Opt(t) => match *t {
                             Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
-                                self.to_obj(e)?
+                                self.on_heap(e)?
                             }
                             _ => e,
                         },
@@ -1625,7 +1625,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         &id.name,
                         decl.span,
                     );
-                    self.local_types.insert(id.name.to_string(), (&ty).clone());
+                    self.local_types.insert(id.name.to_string(), ty.clone());
                     let init = if mutable { self.convert(e, &ty) } else { e };
                     out.push(S::Let {
                         name: rust.clone(),

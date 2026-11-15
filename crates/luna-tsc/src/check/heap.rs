@@ -103,7 +103,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     /// A record by value, or an optional one, as an object of the heap.
-    pub(super) fn to_obj(&mut self, e: Expr) -> R<Expr> {
+    pub(super) fn on_heap(&mut self, e: Expr) -> R<Expr> {
         let ty = match e.ty.real() {
             Ty::Rec(s) => Ty::Obj(self.object_of(s)?),
             Ty::Opt(t) => match *t {
@@ -920,7 +920,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return construct("iterates values whose type is not known yet");
             }
             let rust = local(&id.name);
-            fx.local_types.insert(id.name.to_string(), (&ty).clone());
+            fx.local_types.insert(id.name.to_string(), ty.clone());
             fx.env.insert(
                 sym,
                 Bind::Val {

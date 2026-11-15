@@ -873,12 +873,18 @@ impl HostScope for Call<'_> {
             u32::from_ne_bytes(b.try_into().expect("four bytes")) as usize
         };
         let size = e.size as usize;
-        let events = e.headers.chunks_exact(24).enumerate().map(|(k, h)| {
-            let (seq, step) = (number(&h[..8]) as u64, number(&h[8..16]) as u64);
-            let record = &e.records[k * size..(k + 1) * size];
-            let payload = &e.payloads[offset(k)..offset(k + 1)];
-            (seq, step, number(&h[16..]) != 0.0, record, payload)
-        });
+        let events = e
+            .headers
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(k, h)| {
+                let (seq, step) = (number(&h[..8]) as u64, number(&h[8..16]) as u64);
+                let record = &e.records[k * size..(k + 1) * size];
+                let payload = &e.payloads[offset(k)..offset(k + 1)];
+                (seq, step, number(&h[16..]) != 0.0, record, payload)
+            });
         Ok((luna_abi::pack_read_events(events), e.next as u64))
     }
 
