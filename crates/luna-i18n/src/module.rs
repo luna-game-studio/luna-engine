@@ -465,6 +465,19 @@ fn project_tables(registry: &Registry) -> Vec<Read> {
     .collect()
 }
 
+/// A script module's tables in the packs, under `strings/<module>/`, where the cook puts what
+/// is in `strings/` beside its manifest.
+fn script_tables(registry: &Registry, module: &str) -> Vec<Read> {
+    let dir = format!("{PROJECT_DIR}{module}/");
+    let files = luna_scene::project_files(registry, &dir).into_iter();
+    let own = files.filter(|(p, _)| !p[dir.len()..].contains('/'));
+    own.map(|(p, b)| {
+        let json = p.ends_with(".json");
+        (p, b, json)
+    })
+    .collect()
+}
+
 /// The `luna.i18n` module.
 #[derive(Default)]
 pub struct I18nModule {
@@ -524,7 +537,13 @@ impl Module for I18nModule {
             let mut c = hooked.write();
             let c = c.as_mut().expect("the cache is full");
             let name = &exports.manifest.name;
-            let (tables, paths) = module_tables(exports);
+            let (mut tables, paths) = module_tables(exports);
+            if exports.manifest.build == luna_app::Build::Script
+                && tables.is_empty()
+                && paths.is_empty()
+            {
+                tables = script_tables(registry, name);
+            }
             if name == luna_scene::ASSETS {
                 luna_scene::keep_characters(registry, I18N, crate::drawn_characters);
                 c.set_tables(PROJECT, project_tables(registry), Vec::new());

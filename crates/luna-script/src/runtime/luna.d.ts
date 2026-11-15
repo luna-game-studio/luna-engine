@@ -44,6 +44,27 @@ export declare const math: {
   readonly atanh: (x: number) => number;
 };
 
+/** A message argument: a number (formatted for the language), a string (inserted as given) or
+ *  another message, resolved in the same language without arguments. */
+export type MessageArg = number | string | { key: string };
+
+/** The game's text in the active language, resolved by the engine's Rust on every target, so a
+ *  script gets the plurals and numbers Rust code gets. Code that builds text with it builds it
+ *  again when `LanguageChanged` (from the `luna.i18n` contract module) has a new event. */
+export declare const i18n: {
+  /** Message `key` with `args`; the key when no language has it. Any other argument throws
+   *  `INVALID`. */
+  readonly text: (key: string, args?: Record<string, MessageArg>) => string;
+  /** The active language (`"zh-CN"`). */
+  readonly language: () => string;
+  /** The languages the game lists, English first (`["en", "zh-CN"]`). */
+  readonly languages: () => string[];
+  /** Asks for language `tag`, any BCP 47 form (`"zh-Hans"` reaches `zh-CN`), empty for the
+   *  player's, from the next frame. Throws `INVALID` for a tag that is not BCP 47 (`"zh_CN"`),
+   *  naming the form to write. Valid while the module loads and in capabilities. */
+  readonly setLanguage: (tag: string) => void;
+};
+
 /** A field type: one scalar of `kind`, or `count` of them. */
 export interface FieldType<K extends string = string, N extends number = number> {
   readonly kind: K;

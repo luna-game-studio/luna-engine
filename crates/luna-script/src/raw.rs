@@ -993,6 +993,41 @@ impl Arg<'_> {
     }
 }
 
+impl Scope<'_, '_> {
+    /// Message `key` in the active language with the arguments of JSON object `args`: numbers,
+    /// strings and `{"key": id}`; anything else is `INVALID`.
+    fn i18n_text(&mut self, key: &str, args: &str) -> Result<String, Fail> {
+        let args = parse(args)?;
+        let Some(fields) = args.as_object() else {
+            return Err(invalid("a message's arguments are an object"));
+        };
+        let message = |v: &Json| {
+            v.as_object()
+                .is_some_and(|o| o.len() == 1 && o["key"].is_string())
+        };
+        if let Some((name, v)) =
+            (fields.iter()).find(|(_, v)| !(v.is_number() || v.is_string() || message(v)))
+        {
+            return Err(invalid(format!(
+                "argument `{name}` is {v}; a message's arguments are numbers, strings and {{ key }}"
+            )));
+        }
+        Ok(luna_i18n::text(
+            self.reader(),
+            key,
+            luna_i18n::Args::from_json(&args),
+        ))
+    }
+
+    /// Asks for language `tag` (empty for the player's) from the next frame; `INVALID` for a tag
+    /// that is not BCP 47, naming the form to write.
+    fn i18n_set_language(&mut self, tag: &str) -> Result<f64, Fail> {
+        let registry = self.registry("i18n.setLanguage()")?;
+        luna_i18n::set_language(registry, tag).map_err(|e| invalid(e.0))?;
+        Ok(0.0)
+    }
+}
+
 /// A raw function's result for the runtime: a value, or a negative status as a number.
 #[derive(Clone)]
 pub(crate) enum Ret {
@@ -1040,6 +1075,10 @@ pub(crate) enum Raw {
     SendEvents,
     CallCompiled,
     Capture,
+    I18nText,
+    I18nLanguage,
+    I18nLanguages,
+    I18nSetLanguage,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1093,6 +1132,10 @@ pub(crate) const RAW: &[RawFn] = &[
         &[Num, Num, Bytes, Bytes],
     ),
     f("capture", Raw::Capture, &[Num, Text]),
+    f("i18n_text", Raw::I18nText, &[Text, Text]),
+    f("i18n_language", Raw::I18nLanguage, &[]),
+    f("i18n_languages", Raw::I18nLanguages, &[]),
+    f("i18n_set_language", Raw::I18nSetLanguage, &[Text]),
 ];
 
 impl Shared {
@@ -1270,6 +1313,13 @@ impl Shared {
                 r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
+            Raw::I18nText => self.ret(|sc| sc.i18n_text(a[0].text(), a[1].text()), Ret::Text),
+            Raw::I18nLanguage => self.ret(|sc| Ok(luna_i18n::language(sc.reader())), Ret::Text),
+            Raw::I18nLanguages => self.ret(
+                |sc| Ok(json!(luna_i18n::languages(sc.reader())).to_string()),
+                Ret::Text,
+            ),
+            Raw::I18nSetLanguage => num(&|sc| sc.i18n_set_language(a[0].text())),
         }
     }
 

@@ -1,0 +1,257 @@
+//! Scripts and `luna.i18n`: `i18n.text`, `language`, `languages` and `setLanguage` give what
+//! the Rust functions give, `LanguageChanged` comes through the `luna.i18n` contract module, and
+//! a script module's own `strings/` loads with it.
+
+use std::path::{Path, PathBuf};
+
+use luna_abi::status;
+use luna_app::App;
+use luna_i18n::{Args, I18nModule};
+use luna_script::ScriptHost;
+use serde_json::{Value, json};
+
+const EN: &str = r#"
+[game.hud.keys]
+one = "{count} key"
+other = "{count} keys"
+description = "The keys the player holds."
+
+[game.hud.score]
+text = "Score: {points}"
+
+[game.hud.settings]
+text = "{title} settings"
+
+[game.hud.physics]
+text = "Physics"
+"#;
+
+const ZH: &str = r#"
+[game.hud.keys]
+other = "{count} 把钥匙"
+
+[game.hud.score]
+text = "得分：{points}"
+
+[game.hud.settings]
+text = "{title}设置"
+
+[game.hud.physics]
+text = "物理"
+"#;
+
+const MANIFEST: &str =
+    "[module game.hud]\nversion = \"0.1.0\"\n\n[requires luna.i18n version=\"*\"]\n";
+
+const SCRIPT: &str = r#"
+import { blob, capability, component, f64, i18n, system, u32, utf8 } from "luna";
+import { LanguageChanged } from "luna.i18n";
+
+const Seen = component("game.hud::Seen", { next: f64, count: u32, to: u32 });
+const LINE = blob("game.hud::line");
+
+export function load() {
+  capability({ id: "hud.text.get", effects: "read_only", summary: "A message in the active language." },
+    (cx, a) => ({ text: i18n.text(a.key, a.args), language: i18n.language(), languages: i18n.languages() }));
+  capability({ id: "hud.language.set", effects: "mutating", summary: "Asks for a language." },
+    (cx, a) => { i18n.setLanguage(a.tag); return {}; });
+  // The HUD line is built in code, so it is built again on each LanguageChanged.
+  system({ name: "game.hud.rebuild", query: { write: [Seen] }, readsEvents: [LanguageChanged],
+    blobWrites: [LINE], run(chunk) {
+      const s = chunk.write(Seen);
+      for (let i = 0; i < chunk.len; i++) {
+        const ev = chunk.events(LanguageChanged, s.next(i));
+        for (let k = 0; k < ev.len; k++) s.setTo(i, ev.to(k));
+        if (ev.len > 0) {
+          chunk.commands.setBlob(chunk.entity(i), LINE, utf8(i18n.text("game.hud.keys", { count: 3 })));
+        }
+        s.setCount(i, s.count(i) + ev.len);
+        s.setNext(i, ev.next);
+      }
+    } });
+}
+"#;
+
+/// The script module `game.hud` on disk, with its tables in `strings/` beside its manifest.
+fn module_dir(test: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-i18n-{test}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("strings")).unwrap();
+    std::fs::write(dir.join("hud.luna"), MANIFEST).unwrap();
+    std::fs::write(dir.join("hud.js"), SCRIPT).unwrap();
+    std::fs::write(dir.join("strings/en.strings.toml"), EN).unwrap();
+    std::fs::write(dir.join("strings/zh-CN.strings.toml"), ZH).unwrap();
+    dir
+}
+
+/// An App with `luna.i18n`, the script host and `game.hud`, in English.
+fn app(test: &str) -> App {
+    luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut app = App::new();
+    app.add_module(I18nModule::default()).unwrap();
+    app.add_module(ScriptHost).unwrap();
+    luna_script::load(&mut app, module_dir(test).join("hud.luna")).unwrap();
+    app
+}
+
+fn switch(app: &mut App, tag: &str) {
+    luna_i18n::set_language(&mut app.registry, tag).unwrap();
+    app.update();
+}
+
+/// What the script's `i18n.text(key, args)` gives, with its language and languages.
+fn script_text(app: &mut App, key: &str, args: Value) -> Value {
+    app.invoke("hud.text.get", json!({ "key": key, "args": args }))
+        .unwrap()
+}
+
+/// What the script gives and what Rust gives for `key` with `args`, the script's first.
+fn both(app: &mut App, key: &str, args: Value) -> (String, String) {
+    let script = script_text(app, key, args.clone())["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rust = luna_i18n::text(&app.registry, key, Args::from_json(&args));
+    (script, rust)
+}
+
+#[test]
+fn a_script_gets_the_rust_result_for_plain_plural_and_number_messages() {
+    let mut app = app("rust-result");
+    let cases = [
+        ("game.hud.physics", json!({})),
+        ("game.hud.keys", json!({ "count": 1 })),
+        ("game.hud.keys", json!({ "count": 12345 })),
+        ("game.hud.keys", json!({ "count": 1.5 })),
+        ("game.hud.score", json!({ "points": 1234.5 })),
+        ("game.hud.nothing", json!({})),
+    ];
+    let english = [
+        "Physics",
+        "1 key",
+        "12,345 keys",
+        "1.5 keys",
+        "Score: 1,234.5",
+        "game.hud.nothing",
+    ];
+    for ((key, args), want) in cases.iter().zip(english) {
+        let (script, rust) = both(&mut app, key, args.clone());
+        assert_eq!(script, rust, "{key} {args}");
+        assert_eq!(script, want, "{key} {args}");
+    }
+    let got = script_text(&mut app, "game.hud.physics", json!({}));
+    assert_eq!(got["language"], "en");
+    assert_eq!(got["languages"], json!(["en", "zh-CN"]));
+
+    switch(&mut app, "zh-CN");
+    let chinese = [
+        "物理",
+        "1 把钥匙",
+        "12,345 把钥匙",
+        "1.5 把钥匙",
+        "得分：1,234.5",
+        "game.hud.nothing",
+    ];
+    for ((key, args), want) in cases.iter().zip(chinese) {
+        let (script, rust) = both(&mut app, key, args.clone());
+        assert_eq!(script, rust, "{key} {args}");
+        assert_eq!(script, want, "{key} {args}");
+    }
+    assert_eq!(
+        script_text(&mut app, "game.hud.physics", json!({}))["language"],
+        "zh-CN"
+    );
+}
+
+#[test]
+fn a_script_passes_a_message_argument_as_an_object_with_a_key() {
+    let mut app = app("message-argument");
+    let title = json!({ "title": { "key": "game.hud.physics" } });
+    let (script, rust) = both(&mut app, "game.hud.settings", title.clone());
+    assert_eq!(
+        (script.as_str(), rust.as_str()),
+        ("Physics settings", "Physics settings")
+    );
+    switch(&mut app, "zh-CN");
+    let (script, rust) = both(&mut app, "game.hud.settings", title);
+    assert_eq!((script.as_str(), rust.as_str()), ("物理设置", "物理设置"));
+
+    for bad in [
+        json!({ "title": true }),
+        json!({ "title": null }),
+        json!({ "title": [1] }),
+        json!({ "title": { "key": "game.hud.physics", "args": {} } }),
+        json!({ "title": { "key": 3 } }),
+        json!(5),
+    ] {
+        let args = json!({ "key": "game.hud.settings", "args": bad });
+        let err = app.invoke("hud.text.get", args).unwrap_err();
+        assert_eq!(err.status(), status::INVALID, "{bad}: {err:?}");
+    }
+}
+
+#[test]
+fn set_language_with_a_posix_tag_throws_invalid() {
+    let mut app = app("posix");
+    let err = app
+        .invoke("hud.language.set", json!({ "tag": "zh_CN" }))
+        .unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err:?}");
+    assert!(err.message().contains("zh-CN"), "{err:?}");
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "en");
+
+    // Any BCP 47 form is asked for, and applied from the next frame.
+    app.invoke("hud.language.set", json!({ "tag": "zh-Hans" }))
+        .unwrap();
+    assert_eq!(luna_i18n::language(&app.registry), "en");
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "zh-CN");
+}
+
+#[test]
+fn a_script_reads_language_changed_through_the_luna_i18n_contract_module() {
+    let mut app = app("language-changed");
+    let seen = app.registry.component_id_by_name("game.hud::Seen").unwrap();
+    let e = app.registry.spawn_raw(&[(seen, &[0; 16])]).unwrap();
+    let line = app.registry.blob_id("game.hud::line").unwrap();
+    let row = |app: &App| {
+        let p = app.registry.get_raw(e, seen).unwrap();
+        // SAFETY: the row holds the component's 16 bytes.
+        let b = unsafe { std::slice::from_raw_parts(p, 16) };
+        let count = u32::from_ne_bytes(b[8..12].try_into().unwrap());
+        let to = u32::from_ne_bytes(b[12..16].try_into().unwrap());
+        let to = app.registry.symbol_name(luna_ecs::Symbol(to)).unwrap_or("");
+        (count, to.to_string())
+    };
+    let built =
+        |app: &App| String::from_utf8(app.registry.blob(e, line).unwrap().to_vec()).unwrap();
+    // The module's tables arriving in the active language was the first change.
+    app.update();
+    assert_eq!(row(&app), (1, "en".to_string()));
+    assert_eq!(built(&app), "3 keys");
+    app.update();
+    assert_eq!(row(&app).0, 1, "no change in a frame without one");
+
+    switch(&mut app, "zh-CN");
+    assert_eq!(row(&app), (2, "zh-CN".to_string()));
+    assert_eq!(built(&app), "3 把钥匙");
+}
+
+#[test]
+fn a_script_module_s_strings_directory_loads_with_the_module() {
+    let mut app = app("strings-dir");
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
+    let text = |app: &App| luna_i18n::text(&app.registry, "game.hud.physics", Args::default());
+    assert_eq!(text(&app), "Physics");
+    switch(&mut app, "zh-CN");
+    assert_eq!(text(&app), "物理");
+
+    // Reloading the module reads its tables again.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-strings-dir");
+    let zh = ZH.replace("text = \"物理\"", "text = \"物理学\"");
+    std::fs::write(dir.join("strings/zh-CN.strings.toml"), zh).unwrap();
+    app.reload_module("game.hud").unwrap();
+    app.update();
+    assert_eq!(text(&app), "物理学");
+}
