@@ -17,13 +17,14 @@ use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{
-    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, SLOTS_PER_UNIT, STACK_FRAMES, STACK_NAME_LENGTH,
+    BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES, REENTRY_SLOTS, SLOTS_PER_UNIT, STACK_FRAMES,
+    STACK_NAME_LENGTH,
 };
 use crate::object::{
     Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
-use crate::runtime::{Exception, Position, Runtime};
+use crate::runtime::{Exception, Position, Room, Runtime};
 use crate::shape::Prop;
 use crate::string::STRING_SIZE;
 use generator::GeneratorState;
@@ -1200,23 +1201,33 @@ impl Runtime {
             return Err(self.type_error(&message));
         }
         let this = this.map(|this| self.stack[register(this)].clone());
-        // The elements of an array the compiler made for a call with spread arguments.
-        let spread: Option<Vec<Value>> = match list {
+        // The elements of an array the compiler made for a call with spread arguments: as
+        // many as `apply` takes, in a list with room under the cap.
+        let (mut spread, _room) = match list {
             List::Array(array) => {
-                let array = &self.stack[register(array)];
-                let elements = self.heap.payload::<JsObject>(array);
-                let elements = elements.and_then(JsObject::fast_elements);
-                Some(elements.expect("the arguments' array is dense").to_vec())
+                fn elements(rt: &Runtime, array: usize) -> &[Value] {
+                    let elements = rt.heap.payload::<JsObject>(&rt.stack[array]);
+                    let elements = elements.and_then(JsObject::fast_elements);
+                    elements.expect("the arguments' array is dense")
+                }
+                let array = register(array);
+                let length = elements(self, array).len();
+                if length > MAX_ARGUMENTS {
+                    return Err(self.range_error("too many arguments in a function call"));
+                }
+                let room = self.room(length as u64 * Room::VALUE)?;
+                (Some(elements(self, array).to_vec()), Some(room))
             }
-            List::Regs(..) => None,
+            List::Regs(..) => (None, None),
         };
         let (first, count) = match (&list, &spread) {
             (List::Regs(first, count), _) => (register(*first), *count as usize),
             (_, spread) => (0, spread.as_ref().map_or(0, Vec::len)),
         };
-        let args = |rt: &Runtime| match &spread {
-            Some(spread) => spread.clone(),
-            None => rt.stack[first..first + count].to_vec(),
+        let args = |rt: &Runtime, spread: &mut Option<Vec<Value>>| {
+            spread
+                .take()
+                .unwrap_or_else(|| rt.stack[first..first + count].to_vec())
         };
         let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
         let tail = op == Op::TailCall;
@@ -1239,7 +1250,7 @@ impl Runtime {
                 Ok(Step::Enter)
             }
             (false, Some(this)) if !tail => {
-                let value = self.call(&function, &this, &args(self))?;
+                let value = self.call(&function, &this, &args(self, &mut spread))?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
@@ -1256,7 +1267,7 @@ impl Runtime {
                 Ok(Step::Enter)
             }
             (true, _) => {
-                let value = self.construct(&function, &args(self), &function)?;
+                let value = self.construct(&function, &args(self, &mut spread), &function)?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
@@ -1268,7 +1279,7 @@ impl Runtime {
                     && !self.is_class_constructor(&function) =>
             {
                 self.charge(1)?;
-                let args = args(self);
+                let args = args(self, &mut spread);
                 let callee = self.function(&function).expect("a closure");
                 let FunctionKind::Closure { code, .. } = &callee.kind else {
                     unreachable!("a closure");
@@ -1285,7 +1296,11 @@ impl Runtime {
             }
             (_, this) => {
                 let this = this.expect("a call has a receiver");
-                Ok(Step::Return(self.call(&function, &this, &args(self))?))
+                Ok(Step::Return(self.call(
+                    &function,
+                    &this,
+                    &args(self, &mut spread),
+                )?))
             }
         }
     }

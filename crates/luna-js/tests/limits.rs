@@ -1208,3 +1208,39 @@ fn a_compile_that_owes_more_than_the_fuel_left_stops_out_of_fuel() {
     // debug build here (Intel Core i5-14490F), before the fuel was checked.
     assert!(took.as_secs_f64() < 0.5, "{took:?}");
 }
+
+#[test]
+fn a_spread_call_takes_at_most_as_many_arguments_as_apply() {
+    let mut host = Host::new();
+    let source = "var at = []; at.length = 65535; var over = []; over.length = 65536;
+        function count() { return arguments.length; }
+        print(Object.is(...at), count(...at), new Array(...at).length);
+        for (var call of [() => Object.is(...over), () => count(...over), () => new Array(...over),
+                          () => Math.max.apply(null, over)]) {
+            try { call(); print('called'); } catch (error) { print(error.constructor.name); }
+        }";
+    host.run("test.js", source).unwrap();
+    assert_eq!(
+        host.take_output(),
+        "true 65535 65535\nRangeError\nRangeError\nRangeError\nRangeError\n"
+    );
+}
+
+#[test]
+fn a_spread_call_s_list_of_arguments_takes_room_under_the_cap() {
+    // The compiler's array of 65,535 arguments is 512 KiB, and so is the list copied from it.
+    for (room, ended) in [(768, Some(Terminated::Memory)), (2048, None)] {
+        let mut host = Host::new();
+        host.run("setup.js", "var at = []; at.length = 65535;")
+            .unwrap();
+        host.rt.collect();
+        let cap = host.rt.heap.accounted() + room * 1024;
+        host.rt.heap.set_cap(Some(cap));
+        let result = host.run("work.js", "Object.is(...at);");
+        assert_eq!(
+            result.err().and_then(|thrown| thrown.terminated),
+            ended,
+            "{room} KiB"
+        );
+    }
+}
