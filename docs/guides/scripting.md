@@ -347,6 +347,4 @@ form = interpreted
 
 **Rust in the same module.** A module may hold Rust beside its TypeScript in one crate, and the parts call each other (`import { mitigate } from "game.armor/rust"`); see the module-authoring guide (T5).
 
-**The edit loop.** With `ScriptSettings.watch_ms` set (the example projects set 250 under `[when debug]`), a saved file runs at the next frame, its edited functions interpreted, and the library rebuilt in the background is linked when it lands; a build error shows in `script.list` and the module keeps running (T7). On the web the browser's engine runs the source.
-
-**Hot updates.** A shipped compiled module can take a signed update of its source for the build it patches; the changed functions run interpreted. Layouts, the API tables and the manifest may not change (T9).
+**The edit loop.** With `ScriptSettings.watch_ms` set (the example projects set 250 under `[when debug]`), a saved file runs at the next frame; in a build that carries the typed tier (development and editor builds by default), the module's typed functions are compiled again in the background and run as machine code once they land, with no rustc involved (J2). On the web the browser's engine runs the source, and the typed tier emits WebAssembly (J4).
