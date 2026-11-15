@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
-    BinaryOperator, Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    Program, Statement, ThrowStatement,
+    BinaryOperator, Expression, Function, NewExpression, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, Program, Statement, ThrowStatement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -28,7 +28,7 @@ pub struct Transformed {
     pub imports: Vec<String>,
     /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
-    /// The source's `throw` statements.
+    /// The source's `throw` statements and `new Array(…)` expressions.
     pub(crate) throws: Vec<Throw>,
     /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
     /// not use: engines round it differently and it is no `Math` function to replace.
@@ -123,7 +123,8 @@ impl<'a> Visit<'a> for Power {
 
 /// A `throw` statement, by line and column (from 1): where it starts and ends, and where the
 /// value it throws starts. An error built while it runs names that position, in both forms,
-/// whatever position the engine records last within the statement.
+/// whatever position the engine records last within the statement. A `new Array(…)`, which
+/// throws for a length that is none, is one too, named by its start.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Throw {
     from: (usize, usize),
@@ -139,6 +140,13 @@ impl<'a> Visit<'a> for Throws {
         self.0
             .push((it.span.start, it.span.end, it.argument.span().start));
         walk::walk_throw_statement(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if matches!(&it.callee, Expression::Identifier(id) if id.name == "Array") {
+            self.0.push((it.span.start, it.span.end, it.span.start));
+        }
+        walk::walk_new_expression(self, it);
     }
 }
 

@@ -83,6 +83,10 @@ enum Type {
     Void,
     /// Its fields in order.
     Record(Vec<(String, Type)>),
+    /// Its `u32` length, then its elements.
+    Array(Box<Type>),
+    /// A `Map`, which compiled code keeps to itself.
+    Map,
 }
 
 impl Type {
@@ -97,6 +101,10 @@ impl Type {
                 "void" => Type::Void,
                 other => return Err(format!("unknown type `{other}`")),
             },
+            Value::Object(o) if o.contains_key("array") => {
+                Type::Array(Box::new(Type::parse(&o["array"])?))
+            }
+            Value::Object(o) if o.contains_key("map") => Type::Map,
             Value::Object(o) => {
                 let fields = o.get("record").and_then(Value::as_array);
                 let fields = fields.ok_or_else(|| format!("unknown type {v}"))?;
@@ -119,7 +127,7 @@ impl Type {
             Type::Handle => 'h',
             Type::Cx => 'c',
             Type::Void => 'v',
-            Type::Record(_) => return None,
+            Type::Record(_) | Type::Array(_) | Type::Map => return None,
         })
     }
 
@@ -128,8 +136,10 @@ impl Type {
             Type::Num | Type::Entity => 8,
             Type::Bool => 1,
             Type::Handle | Type::Cx => 4,
-            Type::Void => 0,
+            Type::Void | Type::Map => 0,
             Type::Record(fields) => fields.iter().map(|(_, t)| t.size()).sum(),
+            // At least its length: a longer result is taken with a second call.
+            Type::Array(_) => 4,
         }
     }
 
@@ -197,7 +207,18 @@ impl Type {
                 }
                 out.push('}');
             }
-            Type::Handle | Type::Cx => return None,
+            Type::Array(of) => {
+                let n = u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?);
+                out.push('[');
+                for k in 0..n {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    of.json(bytes, out)?;
+                }
+                out.push(']');
+            }
+            Type::Handle | Type::Cx | Type::Map => return None,
         }
         Some(())
     }
@@ -641,6 +662,15 @@ impl Linked {
         }
         let mut out = vec![0; f.result.size()];
         let r = self.call(host, scope, f.id, captures, &bytes, &mut out);
+        // A result longer than the buffer was kept by the library: taken with one that fits.
+        let r = r.and_then(|n| {
+            if n <= out.len() {
+                return Ok(n);
+            }
+            out.resize(n, 0);
+            let pending = luna_script_rt::Writer::PENDING;
+            self.call(host, scope, pending, captures, &[], &mut out)
+        });
         Some(r.map(|n| {
             let mut text = String::new();
             match f.result.json(&mut &out[..n], &mut text) {

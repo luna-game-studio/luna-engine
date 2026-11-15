@@ -82,55 +82,28 @@ fn counter_orbit_spin_and_turret_pass_their_tests_in_both_forms_with_equal_hashe
 }
 
 #[test]
-fn their_systems_and_helpers_compile() {
-    let form = |make: fn() -> App, dir: &str, key: &str| {
+fn every_callback_and_helper_of_the_example_modules_compiles() {
+    // Registration (`load`) runs interpreted by rule; nothing else does.
+    let modules: [(MakeApp, &str, usize); 4] = [
+        (counter_app, COUNTER, 5),
+        (orbit_app, "examples/orbit", 2),
+        (spin_app, "examples/guide", 1),
+        (turret_app, "examples/turret", 4),
+    ];
+    for (make, dir, compiled) in modules {
         let built = build_library(make, dir).unwrap();
-        let e = built
-            .output
-            .entry(key)
-            .unwrap_or_else(|| panic!("no {key}"))
-            .clone();
-        (e.form, e.reason, e.detail)
-    };
-    let compiled = (Form::Compiled, None, String::new());
-    for key in [
-        "counter.ts#load/system[example.counter_js.increment].run",
-        "counter.ts#load/system[example.counter_js.scale].run",
-        "counter.ts#load/capability[counter_js.gain.set]",
-        "counter.ts#load/capability[counter_js.gain.get]",
-    ] {
-        assert_eq!(form(counter_app, COUNTER, key), compiled, "{key}");
-    }
-    let orbit = "orbit.ts#load/system[example.orbit.step].run";
-    assert_eq!(form(orbit_app, "examples/orbit", orbit), compiled);
-    let spin = "spin.ts#load/system[game.spin.rotate].run";
-    assert_eq!(form(spin_app, "examples/guide", spin), compiled);
-    for key in [
-        "turret.ts#load/system[game.turret.aim].run",
-        "turret.ts#turret",
-        "turret.ts#load/api[game.turret.v1].state",
-    ] {
-        assert_eq!(form(turret_app, "examples/turret", key), compiled, "{key}");
-    }
-    for (make, dir, key) in [
-        (
-            counter_app as fn() -> App,
-            COUNTER,
-            "counter.ts#load/capability[counter_js.spawn]",
-        ),
-        (
-            orbit_app,
-            "examples/orbit",
-            "orbit.ts#load/capability[orbit.spawn]",
-        ),
-    ] {
-        let (f, reason, detail) = form(make, dir, key);
-        assert_eq!(
-            (f, reason),
-            (Form::Interpreted, Some(Reason::Construct)),
-            "{key}"
+        let report = built.output.report.json();
+        let fallbacks: Vec<&Value> = (report["functions"].as_array().unwrap().iter())
+            .filter(|f| f["form"] != "compiled" && !f["key"].as_str().unwrap().ends_with("#load"))
+            .collect();
+        assert!(fallbacks.is_empty(), "{dir}: {fallbacks:#?}");
+        assert_eq!(report["compiled"], compiled, "{dir}: {report:#}");
+        assert_eq!(report["interpreted"], 1, "{dir}: {report:#}");
+        assert!(
+            built.output.warnings.is_empty(),
+            "{dir}: {:#?}",
+            built.output.warnings
         );
-        assert!(detail.contains("array"), "{key}: {detail}");
     }
 }
 
@@ -266,22 +239,37 @@ fn the_build_report_lists_every_function_with_its_form_and_reason() {
     }
     assert_eq!(
         (report["compiled"].clone(), report["interpreted"].clone()),
-        (json!(4), json!(2))
+        (json!(5), json!(1))
     );
-    assert_eq!(functions[3]["reason"], "construct");
+    assert_eq!(functions[0]["reason"], "construct");
 }
 
 #[test]
 fn the_build_warns_once_per_fallback() {
-    let built = build_library(counter_app, COUNTER).unwrap();
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+function label(n: number): number {
+  return `${n}`.length;
+}
+
+export function load(): void {
+  capability({ id: "t.warns.size", effects: "read_only", summary: "The digits of 7." },
+    (cx: CapabilityContext) => ({ size: label(7) }));
+}
+"#;
+    let built = build_ts("t.warns", code);
     let warnings = &built.output.warnings;
-    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
     assert!(
-        warnings[0].starts_with(
-            "counter.ts:56:6 'load/capability[counter_js.spawn]' runs interpreted: uses an array"
-        ),
+        warnings[0].starts_with("main.ts:4:1 'label' runs interpreted: uses a string"),
         "{}",
         warnings[0]
+    );
+    assert!(
+        warnings[1].starts_with("main.ts:10:5 'load/capability[t.warns.size]' runs interpreted"),
+        "{}",
+        warnings[1]
     );
 }
 
@@ -944,5 +932,314 @@ export function load(): void {
     assert_eq!(
         r[1],
         json!(["000000000000f87f00000000000008400000c07f00008040"])
+    );
+}
+
+/// The `f32`s of component `name` of `e`, as bits.
+fn f32s(app: &App, e: luna_ecs::Entity, name: &str) -> Vec<u32> {
+    let bytes = read(app, e, name).unwrap_or_default();
+    bytes
+        .chunks_exact(4)
+        .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map() {
+    let code = r#"import { capability, component, f32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Health = component("t.alias::Health", { current: f32, max: f32 });
+
+export function load(): void {
+  capability({ id: "t.alias.hit", effects: "mutating", summary: "Hits `a`, `b` and `a` again.",
+    args: { a: "entity", b: "entity", amount: "number" } },
+    (cx: CapabilityContext, { a, b, amount }: { a: Entity; b: Entity; amount: number }) => {
+    const hurt = new Map<Entity, { current: number; max: number }>();
+    let hits = 0;
+    for (const target of [a, b, a]) {
+      const h = hurt.get(target) ?? cx.registry.get(target, Health);
+      if (!h) continue;
+      hurt.set(target, h);
+      h.current = Math.max(0, Math.fround(h.current - amount));
+      hits++;
+    }
+    for (const [target, h] of hurt) cx.commands.insert(target, Health, h);
+    return { hits, hurt: hurt.size };
+  });
+}
+"#;
+    let keys = ["main.ts#load/capability[t.alias.hit]"];
+    let (r, ..) = same_in_both_forms("t.alias", code, &keys, |app| {
+        let health = |c: f32, m: f32| [c.to_ne_bytes(), m.to_ne_bytes()].concat();
+        let a = spawn(app, &[("t.alias::Health", &health(10.0, 10.0))]);
+        let b = spawn(app, &[("t.alias::Health", &health(2.5, 10.0))]);
+        let none = spawn(app, &[]);
+        let hit = |app: &mut App, a: luna_ecs::Entity, b: luna_ecs::Entity| {
+            let args = json!({ "a": a.to_bits(), "b": b.to_bits(), "amount": 3.1 });
+            app.invoke("t.alias.hit", args).unwrap()
+        };
+        let results = [hit(app, a, b), hit(app, none, b)];
+        app.update();
+        json!([
+            results,
+            f32s(app, a, "t.alias::Health"),
+            f32s(app, b, "t.alias::Health")
+        ])
+    });
+    // `a` is hit twice through the one record the map and the local both hold.
+    let bits = |x: f32| x.to_bits();
+    let twice = 10.0f32 - 3.1 - 3.1;
+    assert_eq!(
+        r,
+        json!([
+            [{ "hits": 3, "hurt": 2 }, { "hits": 1, "hurt": 1 }],
+            [bits(twice), bits(10.0)],
+            [bits(0.0), bits(10.0)],
+        ])
+    );
+}
+
+#[test]
+fn object_spread_of_a_known_shape_compiles() {
+    let code = r#"import { array, bool, capability, component, entity, f32, u32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Gun = component("t.spread::Gun", {
+  range: f32, cooldown: f32, target: entity, shots: u32, on: bool, ids: array(u32, 3),
+}, { default: { range: 20 } });
+
+export function load(): void {
+  capability({ id: "t.spread.reload", effects: "mutating", summary: "Sets the cooldown of `e`.",
+    args: { e: "entity", cooldown: "number" } },
+    (cx: CapabilityContext, { e, cooldown }: { e: Entity; cooldown: number }) => {
+    const t = cx.registry.get(e, Gun);
+    if (!t) return { shots: -1, range: 0 };
+    cx.commands.insert(e, Gun, { ...t, cooldown });
+    const copy = { ...t, shots: t.shots + 1 };
+    return { shots: copy.shots, range: copy.range };
+  });
+}
+"#;
+    let keys = ["main.ts#load/capability[t.spread.reload]"];
+    let (r, ..) = same_in_both_forms("t.spread", code, &keys, |app| {
+        let mut gun = Vec::new();
+        gun.extend(7.5f32.to_ne_bytes());
+        gun.extend(f32::from_bits(0x7fc1_2345).to_ne_bytes());
+        gun.extend(0x0000_0003_0000_0009u64.to_ne_bytes());
+        gun.extend(41u32.to_ne_bytes());
+        // A boolean byte that is neither 0 nor 1 reads true and is written back as 1.
+        gun.extend([7, 0, 0, 0]);
+        for id in [5u32, 6, 7, 0] {
+            gun.extend(id.to_ne_bytes());
+        }
+        let e = spawn(app, &[("t.spread::Gun", &gun)]);
+        let none = spawn(app, &[]);
+        let ask = |app: &mut App, e: luna_ecs::Entity| {
+            let args = json!({ "e": e.to_bits(), "cooldown": 0.25 });
+            app.invoke("t.spread.reload", args).unwrap()
+        };
+        let results = [ask(app, e), ask(app, none)];
+        app.update();
+        json!([results, read(app, e, "t.spread::Gun")])
+    });
+    assert_eq!(
+        r[0],
+        json!([{ "shots": 42, "range": 7.5 }, { "shots": -1, "range": 0 }])
+    );
+    let bytes: Vec<u8> = serde_json::from_value(r[1].clone()).unwrap();
+    assert_eq!(bytes[4..8], 0.25f32.to_ne_bytes());
+    assert_eq!(bytes[20], 1, "{bytes:?}");
+}
+
+#[test]
+fn array_methods_match_the_interpreter_at_edge_indices() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+/** The elements of `a` in order, as one number: NaN counts as 77 and -0 as 0.5. */
+function sum(a: number[]): number {
+  let s = 0;
+  for (const v of a) s = s * 31 + (v === v ? (v === 0 && 1 / v < 0 ? 0.5 : v) : 77);
+  return s;
+}
+
+export function load(): void {
+  capability({ id: "t.arrays.edges", effects: "read_only", summary: "Array methods at edge `i` and `j`.",
+    args: { i: "integer", j: "integer" } },
+    (cx: CapabilityContext, { i: ki, j: kj }: { i: number; j: number }) => {
+    const edges = [0, -0, 1, 2, 3, -1, -2, 2.5, -7.5, 99, -99, NaN, Infinity, -Infinity];
+    const i = edges[ki] ?? 0, j = edges[kj] ?? 0;
+    const a = [1, NaN, -0, 2, 2];
+    const sliced = a.slice(i, j), tail = a.slice(i);
+    const index = a.indexOf(2, i), nan = a.indexOf(NaN), has = a.includes(NaN, i) ? 1 : 0;
+    const zero = a.includes(0) ? 1 : 0;
+    const removed = a.splice(i, j, 9, 8);
+    const b = new Array(4).fill(i);
+    const length = b.push(7);
+    const popped = b.pop() ?? -1;
+    b.fill(5, i, j);
+    const c = [1, 2, 3];
+    const cut = c.splice(i);
+    const empty: number[] = [];
+    const none = empty.pop() ?? -5;
+    empty.push(i);
+    let n = 0;
+    if (n < c.length) c[n++] = 6;
+    return {
+      sliced: sum(sliced), tail: sum(tail), index, nan, has, zero, removed: sum(removed),
+      a: sum(a), b: sum(b), length, popped, c: sum(c), cut: sum(cut), none, n,
+      first: a[0] ?? -1, at: a[i] ?? -1, empty: sum(empty),
+    };
+  });
+  capability({ id: "t.arrays.past", effects: "read_only", summary: "Writes past the end.",
+    args: { i: "integer" } }, (cx: CapabilityContext, { i }: { i: number }) => {
+    const known = new Map<number, number>();
+    known.set(1, 5);
+    const a = [known.get(1), known.get(2)];
+    a[i] = 3;
+    a[i + 2] = 4;
+    let seen = 0, holes = 0;
+    for (const v of a) {
+      if (v === undefined) {
+        holes++;
+        continue;
+      }
+      seen += v;
+    }
+    return { length: a.length, seen, holes, last: a[a.length - 1] ?? -1, at: a.indexOf(4),
+      has: a.includes(3) ? 1 : 0, popped: a.pop() ?? -1 };
+  });
+  capability({ id: "t.arrays.length", effects: "read_only", summary: "An array of `n` zeros.",
+    args: { n: "number" } }, (cx: CapabilityContext, { n }: { n: number }) => {
+    return { length: new Array(n).fill(0).length };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#sum",
+        "main.ts#load/capability[t.arrays.edges]",
+        "main.ts#load/capability[t.arrays.past]",
+        "main.ts#load/capability[t.arrays.length]",
+    ];
+    let (r, ..) = same_in_both_forms("t.arrays", code, &keys, |app| {
+        let mut out = Vec::new();
+        for i in 0..14 {
+            for j in 0..14 {
+                out.push(
+                    app.invoke("t.arrays.edges", json!({ "i": i, "j": j }))
+                        .unwrap(),
+                );
+            }
+        }
+        for i in [0, 1, 2, 3, 7] {
+            out.push(app.invoke("t.arrays.past", json!({ "i": i })).unwrap());
+        }
+        for n in [
+            json!(3),
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(4294967296.0),
+        ] {
+            let r = app.invoke("t.arrays.length", json!({ "n": n }));
+            // A fault: its message, the frame of `Array` and the first position. The
+            // interpreter's stack goes on into the runtime.
+            out.push(r.unwrap_or_else(|e| {
+                let text = format!("{e:?}").replace("\\n", "\n");
+                let lines = text.lines().take(3).map(|l| l.trim_end_matches("\")"));
+                json!(lines.collect::<Vec<_>>())
+            }));
+        }
+        json!(out)
+    });
+    // `[1, NaN, -0, 2, 2]` with `i = 1`, `j = 2`.
+    let one = &r[2 * 14 + 3];
+    assert_eq!(one["index"], 3);
+    assert_eq!(
+        (one["nan"].clone(), one["has"].clone(), one["zero"].clone()),
+        (json!(-1), json!(1), json!(1))
+    );
+    assert_eq!(one["length"], 5);
+    assert_eq!(
+        r[14 * 14 + 2],
+        json!({ "length": 5, "seen": 12, "holes": 2, "last": 4, "at": 4, "has": 1, "popped": 4 })
+    );
+    assert_eq!(r[14 * 14 + 5], json!({ "length": 3 }));
+    let fault = &r[14 * 14 + 7];
+    assert!(
+        fault[0]
+            .as_str()
+            .is_some_and(|e| e.contains("invalid array length")),
+        "{fault}"
+    );
+    assert!(
+        fault[2]
+            .as_str()
+            .is_some_and(|e| e.contains("main.ts:59:22")),
+        "{fault}"
+    );
+}
+
+#[test]
+fn map_iterates_in_insertion_order_and_skips_entries_deleted_during_iteration() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+export function load(): void {
+  capability({ id: "t.maps.walk", effects: "read_only", summary: "Walks a map that changes.",
+    args: { gone: "integer", added: "integer" } },
+    (cx: CapabilityContext, { gone, added }: { gone: number; added: number }) => {
+    const m = new Map<number, number>();
+    for (let k = 0; k < 5; k++) m.set(k, k * k);
+    m.set(NaN, 50);
+    m.set(-0, 60);
+    let order = 0, steps = 0;
+    for (const [k, v] of m) {
+      order = order * 13 + (k === k ? k : 11) + v;
+      if (steps === 1) {
+        m.delete(gone);
+        m.set(added, 7);
+      }
+      steps++;
+      if (steps > 20) break;
+    }
+    const flags = new Map<boolean, number>();
+    flags.set(true, 1);
+    flags.set(false, 2);
+    flags.set(true, 3);
+    return {
+      order, steps, size: m.size, zero: m.get(0) ?? -1, nan: m.get(NaN) ?? -1,
+      has: m.has(gone) ? 1 : 0, missing: m.get(77) ?? -1, deleted: m.delete(77) ? 1 : 0,
+      flag: flags.get(true) ?? -1, flags: flags.size,
+    };
+  });
+}
+"#;
+    let keys = ["main.ts#load/capability[t.maps.walk]"];
+    let (r, ..) = same_in_both_forms("t.maps", code, &keys, |app| {
+        let mut out = Vec::new();
+        for gone in 0..6 {
+            for added in [0, 2, 4, 9] {
+                let args = json!({ "gone": gone, "added": added });
+                out.push(app.invoke("t.maps.walk", args).unwrap());
+            }
+        }
+        json!(out)
+    });
+    // Deleting 3 at the second step and adding 9: 0, 1, 2, 4, NaN, 9 are visited, 0 being
+    // the key -0 was set as.
+    let one = &r[3 * 4 + 3];
+    assert_eq!(
+        (one["steps"].clone(), one["size"].clone()),
+        (json!(6), json!(6))
+    );
+    assert_eq!(
+        (one["zero"].clone(), one["nan"].clone()),
+        (json!(60), json!(50))
+    );
+    assert_eq!(
+        (one["flag"].clone(), one["flags"].clone()),
+        (json!(3), json!(2))
     );
 }
