@@ -48,7 +48,7 @@ Today luna-ui translates a label by looking its exact English text up in catalog
 | A hot or script module | `strings/` beside its manifest | the host, when the module loads |
 | A pack | `strings/<lang>.strings.json` (the project's), `strings/<module>/<lang>.strings.json` (script and hot modules') | the same readers, from the mounted pack |
 
-- **The name gives the kind and the language.** `<lang>` is a canonical BCP 47 tag (`zh-Hans`, never `zh-hans`, `zh-CN` or `zh_CN`); a file whose tag is not canonical is an error naming the canonical form. As for `docs/<lang>.docs.toml` (luna-files §8.7.1), there is no kind table and no `when`: every top-level table is an id or the remap table `assets` (§8). The scan lists these files as luna's and not as assets, and opens neither (luna-files §3.1).
+- **The name gives the kind and the language.** `<lang>` is a canonical BCP 47 tag (`zh-Hans`, never `zh-hans`, `zh-CN` or `zh_CN`); a file whose tag is not canonical is an error naming the canonical form. There is no kind table and no `when`: every top-level table is an id or the remap table `assets` (§8). The scan lists these files as luna's and not as assets, and does not open them (luna-files §3.1). (The engine docs' `docs/<lang>.docs.toml`, which this rule once matched, is not built: since 2026-11-14 their translations are Markdown files, luna-files §8.7.1.)
 - **Not assets.** They have no id, nothing references them, and they are not imported: `luna.i18n` reads them from directories as the docs store reads docs (decision 1).
 
 ### 2.2 A message
