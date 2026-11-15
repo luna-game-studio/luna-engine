@@ -1,12 +1,13 @@
-//! The timing gate of `game.combat` as a script module, run in release and pinned:
-//! `taskset -c 0-11 cargo test --release -p luna-example-gameplay --test gate -- --ignored --nocapture`.
+//! The timing gates of `game.combat` as a script module, run in release and pinned:
+//! `taskset -c 0-11 cargo test --release -p luna-example-gameplay --features luna-script/jit --test gate -- --ignored --nocapture`.
 //!
 //! 1,000 damage zones hold five damageable creatures each. Every fixed step a Rust system sends
 //! what physics and timers would: one creature leaves each zone and enters it again (2,000
 //! trigger events, which `game.combat.track` turns into 1,000 written `Inside`s), and each
 //! zone's timer fires twice (2,000 events, which `game.combat.apply_damage` turns into 10,000
-//! hits on 5,000 creatures). The step is timed with the module compiled, with it interpreted on
-//! QuickJS-NG, and without it; the two systems' time is the step's less the step without them.
+//! hits on 5,000 creatures). The step is timed with the module compiled, through the typed
+//! tier, interpreted on QuickJS-NG, and without it; the two systems' time is the step's less the
+//! step without them.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -209,4 +210,34 @@ fn game_combat_s_two_systems_with_1000_zones_and_10000_hits_a_step_run_at_least_
         i / c
     );
     assert!(i >= 10.0 * c, "compiled {c:.3} ms, QuickJS-NG {i:.3} ms");
+}
+
+#[test]
+#[ignore = "timing gate: release build, pinned, with --features luna-script/jit"]
+fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_form() {
+    use luna_script::testing::{Jit, compiled_calls, with_jit};
+    assert!(
+        luna_script::testing::TIER,
+        "a build without the typed tier: --features luna-script/jit"
+    );
+    let built = luna_script::testing::build_library(script_app, "scripts/combat").unwrap();
+    const STEPS: usize = 30;
+    let (compiled, left) = step_ms(true, Some(&built.library), STEPS);
+    let hit = 1.0e6 - (STEPS + 3) as f32 * FIRES as f32 * DAMAGE;
+    assert_eq!(left, hit);
+    let calls = compiled_calls();
+    let (tier, left) = with_jit(Jit::Wait, || step_ms(true, None, STEPS));
+    let ran = compiled_calls() - calls;
+    assert_eq!(ran, 2 * (STEPS as u64 + 3), "calls that ran the typed tier's code");
+    assert_eq!(left, hit);
+    let (without, _) = step_ms(false, None, STEPS);
+    let (c, t) = (compiled - without, tier - without);
+    println!(
+        "game.combat, {ZONES} zones and {} hits a step: typed tier {tier:.3} ms a step, \
+         compiled {compiled:.3} ms, without the module {without:.3} ms; its two systems \
+         {t:.3} ms through the typed tier, {c:.3} ms compiled ({:.2}x)",
+        ZONES * INSIDE * FIRES,
+        t / c
+    );
+    assert!(t <= 1.5 * c, "typed tier {t:.3} ms, compiled {c:.3} ms");
 }
