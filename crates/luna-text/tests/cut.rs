@@ -10,6 +10,9 @@ const INTER_WOFF: &[u8] = include_bytes!("fonts/inter_subset.woff");
 const INTER_CFF: &[u8] = include_bytes!("fonts/inter_subset.otf");
 const VARIABLE: &[u8] = include_bytes!("fonts/variable.ttf");
 const PAIR: &[u8] = include_bytes!("fonts/pair.ttc");
+const EMOJI: &[u8] = include_bytes!("fonts/emoji_subset.ttf");
+const SVG: &[u8] = include_bytes!("fonts/svg.ttf");
+const INTER_TTF: &[u8] = include_bytes!("fonts/inter_subset.ttf");
 
 fn load(bytes: &[u8]) -> (FontDb, FontId) {
     let mut db = FontDb::new();
@@ -128,4 +131,125 @@ fn a_cff_font_is_refused_with_a_message_naming_the_way_out() {
     assert!(matches!(refused, CutError::Malformed(_)), "{refused}");
     let refused = cut(CJK, 3, "你").unwrap_err();
     assert!(matches!(refused, CutError::Malformed(_)), "{refused}");
+}
+
+/// The outline of `c` in font file `data` at `wght`, as the pen calls that draw it.
+fn outline(data: &[u8], c: char, wght: f32) -> Vec<i32> {
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    use skrifa::{FontRef, MetadataProvider};
+    #[derive(Default)]
+    struct Pen(Vec<i32>);
+    impl OutlinePen for Pen {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.extend([0, x as i32, y as i32]);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.extend([1, x as i32, y as i32]);
+        }
+        fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+            self.0.extend([2, a as i32, b as i32, x as i32, y as i32]);
+        }
+        fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+            self.0.extend([
+                3, a as i32, b as i32, c as i32, d as i32, x as i32, y as i32,
+            ]);
+        }
+        fn close(&mut self) {
+            self.0.push(9);
+        }
+    }
+    let data = match data.get(..4) {
+        Some(b"wOF2") => wuff::decompress_woff2(data).unwrap(),
+        _ => data.to_vec(),
+    };
+    let font = FontRef::new(&data).unwrap();
+    let location = font.axes().location([("wght", wght)]);
+    let glyph = font.charmap().map(c).unwrap();
+    let glyph = font.outline_glyphs().get(glyph).unwrap();
+    let mut pen = Pen::default();
+    let unscaled = skrifa::instance::Size::unscaled();
+    glyph
+        .draw(DrawSettings::unhinted(unscaled, &location), &mut pen)
+        .unwrap();
+    pen.0
+}
+
+#[test]
+fn a_cut_font_draws_composite_glyphs_and_characters_beyond_the_basic_plane_as_the_whole_font() {
+    // `Ä` and `é` are a letter and a mark put together; U+1F130 is a squared `A`.
+    let line = "Äé\u{1f130}";
+    let made = cut(INTER, 0, line).unwrap();
+    assert_eq!(made.lacking, "");
+    for c in line.chars() {
+        let drawn = outline(&made.data, c, 400.0);
+        assert!(drawn.len() > 20, "{c}: {drawn:?}");
+        assert_eq!(drawn, outline(INTER, c, 400.0), "{c}");
+    }
+    let (whole, a) = load(INTER);
+    let (part, b) = load(&made.data);
+    assert_eq!(shaped(&part, b, line, &[]), shaped(&whole, a, line, &[]));
+
+    // The Chinese test font builds `你` and `好` from parts.
+    let made = cut(CJK, 0, "你好").unwrap();
+    for c in ['你', '好'] {
+        assert_eq!(outline(&made.data, c, 400.0), outline(CJK, c, 400.0), "{c}");
+    }
+    // A colour bitmap glyph beyond the basic plane stays with its strike.
+    let made = cut(EMOJI, 0, "\u{1f600}").unwrap();
+    assert_eq!(made.lacking, "");
+    let (part, b) = load(&made.data);
+    assert_ne!(part.glyph_index(b, '\u{1f600}'), 0);
+    use skrifa::raw::TableProvider;
+    let font = skrifa::FontRef::new(&made.data).unwrap();
+    assert!(font.cblc().is_ok() && font.cbdt().is_ok());
+}
+
+#[test]
+fn characters_a_font_need_not_have_are_never_lacking() {
+    // A joiner, a variation selector, an isolate and a line break beside a character it has.
+    let made = cut(CJK, 0, "你\u{200d}\u{fe0f}\u{2068}\u{2069}\n\u{e0100}").unwrap();
+    assert_eq!(made.lacking, "");
+}
+
+/// `font` with table `from` named `to` in its directory, which stays sorted by tag.
+fn renamed(font: &[u8], from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
+    let mut out = font.to_vec();
+    let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let mut records: Vec<[u8; 16]> = (0..tables)
+        .map(|i| font[12 + 16 * i..28 + 16 * i].try_into().unwrap())
+        .collect();
+    let record = records.iter_mut().find(|r| &r[..4] == from).unwrap();
+    record[..4].copy_from_slice(to);
+    records.sort();
+    out[12..12 + 16 * tables].copy_from_slice(&records.concat());
+    out
+}
+
+#[test]
+fn a_font_that_would_lose_what_it_draws_with_is_refused_with_the_way_out() {
+    // Kerning in a `kern` table alone is not cut, so the font would stop kerning.
+    let kerned = renamed(INTER_TTF, b"GPOS", b"kern");
+    let refused = cut(&kerned, 0, "AB").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "its kerning is in a `kern` table, which cutting drops; keep the font whole \
+         (full = true)"
+    );
+    // The same table beside GPOS is not what a shaper kerns with.
+    let both = renamed(INTER_TTF, b"GDEF", b"kern");
+    assert!(cut(&both, 0, "AB").is_ok());
+    let aat = renamed(INTER_TTF, b"GSUB", b"morx");
+    let refused = cut(&aat, 0, "AB").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "its glyph substitutions are in a `morx` table, which cutting drops; keep the font \
+         whole (full = true)"
+    );
+    let refused = cut(SVG, 0, "A").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "it has glyphs in an `SVG ` table, which cutting drops; keep the font whole \
+         (full = true)"
+    );
+    assert!(matches!(refused, CutError::Lossy(_)), "{refused:?}");
 }

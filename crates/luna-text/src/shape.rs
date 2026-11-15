@@ -721,7 +721,7 @@ fn is_upright(c: char) -> bool {
 }
 
 /// Characters a font need not have: controls, joiners, isolates and variation selectors.
-fn ignorable(c: char) -> bool {
+pub(crate) fn ignorable(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200c}' | '\u{200d}' | '\u{2066}'..='\u{2069}' | '\u{fe00}'..='\u{fe0f}'
             | '\u{e0100}'..='\u{e01ef}')
