@@ -83,12 +83,7 @@ impl Module for AgentLink {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-agent-link/docs");
-        files.push((
-            "crates/luna-agent-link/docs/agent_link.luna",
-            include_str!("../docs/agent_link.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-agent-link/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

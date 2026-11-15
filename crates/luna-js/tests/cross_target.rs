@@ -1,6 +1,7 @@
 //! The limits count the same natively and as wasm32 under Node: fuel, the depth of a
 //! recursion, the accounted size and the cycle passes, where memory runs out, and what
-//! generators and the job queue count. Skipped when Node or the wasm32 target is missing.
+//! generators and the job queue count; and the tests of a value's layout pass on wasm32's
+//! 32-bit pointers. Skipped when Node or the wasm32 target is missing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,38 +24,40 @@ WebAssembly.instantiate(require('fs').readFileSync(file), {}).then(({ instance }
 });
 "#;
 
+/// Runs `cargo` with `args` for wasm32 in a target directory of its own, and returns that
+/// directory and what cargo wrote on its error output; `None` when Node or the target is
+/// missing.
+fn for_wasm32(args: &[&str]) -> Option<(PathBuf, String)> {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("skipped: node is not installed");
+        return None;
+    }
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limits-wasm");
+    let out = Command::new(env!("CARGO"))
+        .args(args)
+        .args(["-p", "luna-js", "--target", WASM_TARGET, "--target-dir"])
+        .arg(&target_dir)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo runs");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() {
+        if stderr.contains("target may not be installed") {
+            eprintln!("skipped: the {WASM_TARGET} target is not installed");
+            return None;
+        }
+        panic!("building for wasm32 failed:\n{stderr}");
+    }
+    Some((target_dir, stderr))
+}
+
 /// The probe built for wasm32, once; `None` when Node or the target is missing.
 fn module() -> Option<&'static Path> {
     static MODULE: OnceLock<Option<PathBuf>> = OnceLock::new();
     MODULE
         .get_or_init(|| {
-            if Command::new("node").arg("--version").output().is_err() {
-                eprintln!("skipped: node is not installed");
-                return None;
-            }
-            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limits-wasm");
-            let out = Command::new(env!("CARGO"))
-                .args([
-                    "build",
-                    "--release",
-                    "-p",
-                    "luna-js",
-                    "--example",
-                    "limits_probe",
-                ])
-                .args(["--target", WASM_TARGET, "--target-dir"])
-                .arg(&target_dir)
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .output()
-                .expect("cargo runs");
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if !out.status.success() {
-                if stderr.contains("target may not be installed") {
-                    eprintln!("skipped: the {WASM_TARGET} target is not installed");
-                    return None;
-                }
-                panic!("building the wasm32 module failed:\n{stderr}");
-            }
+            let args = ["build", "--release", "--example", "limits_probe"];
+            let (target_dir, _) = for_wasm32(&args)?;
             Some(
                 target_dir
                     .join(WASM_TARGET)
@@ -138,5 +141,35 @@ fn the_rust_stack_of_a_re_entry_in_wasm32() {
         "a re-entry takes {} bytes of wasm32's stack in linear memory, {} natively",
         bytes[0],
         programs::reentry_stack()
+    );
+}
+
+/// Calls `main` of a test binary built for wasm32 with no arguments: it returns once every
+/// test passed, and a test that fails traps, wasm32 aborting on a panic.
+const NODE_TESTS: &str = r#"
+const file = process.argv[1];
+const module = new WebAssembly.Module(require('fs').readFileSync(file));
+new WebAssembly.Instance(module, {}).exports.main(0, 0);
+"#;
+
+#[test]
+fn the_tests_of_a_value_s_layout_pass_in_wasm32() {
+    let Some((_, built)) = for_wasm32(&["test", "--no-run", "--test", "values"]) else {
+        return;
+    };
+    let tests = built
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Executable tests/values.rs ("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .expect("cargo names the test binary it built");
+    let out = Command::new("node")
+        .args(["-e", NODE_TESTS, "--"])
+        .arg(tests)
+        .output()
+        .expect("node runs");
+    assert!(
+        out.status.success(),
+        "a test of tests/values.rs failed in wasm32:\n{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

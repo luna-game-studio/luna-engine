@@ -1,0 +1,7 @@
+["raycast::Probe"]
+summary = "射线探针：每次更新都从 `origin` 向下投射，保存命中的实体（没有时为 0）和距离。"
+keywords = ["射线探针", "射线检测", "向下检测"]
+details = '''
+模块的并行系统 `raycast.probe` 从它的块中为每个探针调用 `luna.physics.query.v1` 的 `raycast`，竖直向下，最远 1000 m，并写入 `hit` 和 `distance`。
+'''
+source = "0d0e9a27afed274d"

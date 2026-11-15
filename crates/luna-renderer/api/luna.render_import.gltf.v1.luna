@@ -1,7 +1,6 @@
 [api luna.render_import.gltf.v1 minor=0]
 
 [function import since=0 thread=exclusive]
-doc = "Reads the glTF or GLB file in blob `luna-scene::source` of `source`, with `luna-renderer::GltfImport` on `settings`, and spawns the parts below `asset`, each named after the file's item (made a word and unique, `<kind>_<index>` when unnamed): `textures/<name>` (`luna-renderer::Texture`, an image embedded in a buffer or data URI, scaled down to `max_texture_size`), `materials/<name>` (`luna-renderer::Material` from the metallic-roughness factors, base colour, metallic-roughness and normal textures and emissive), `meshes/<name>` (`luna-renderer::Mesh`, the triangles of every primitive built into virtual geometry, each material a cluster slot; a mesh with several materials also holds `luna-renderer::MaterialSlots` naming them) and `scene` (the default scene's node tree, every entity tagged `Prefab`, with `luna-scene::Transform`, `luna-renderer::MeshInstance`, inactive perspective `luna-renderer::Camera`s, and `luna-renderer::DirectionalLight` and `PointLight` from `KHR_lights_punctual`). Buffers and images outside the file are the source's dependencies, children in the order `scan` named them: an external image is its own asset, which materials name. `INVALID` for a file that is not glTF or names a missing buffer; `FAILED` in the browser, which has no mesh builder."
 status = [OK, INVALID, FAILED]
 input.name = luna-scene::Import
 input.size = 24
@@ -17,7 +16,6 @@ output.align = 1
 output.fields = []
 
 [function scan since=0 thread=exclusive]
-doc = "Writes into blob `luna-scene::deps` of `source` what the glTF or GLB file in its blob `luna-scene::source` names outside itself, each once and percent-decoded: `file <path>` for each buffer and `asset <path>` for each image (data URIs are inside). `INVALID` for a file that is not glTF; `FAILED` in the browser."
 status = [OK, INVALID, FAILED]
 input.name = luna-scene::Import
 input.size = 24

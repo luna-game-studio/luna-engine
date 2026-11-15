@@ -129,8 +129,22 @@ pub const REENTRY_SLOTS: u32 = 256;
 /// most), with room to spare. It fits the 2 MiB of Rust's spawned threads and of rayon's.
 pub const NATIVE_STACK: usize = 1792 << 10;
 
+/// How many frames an error's `stack` names: the innermost.
+pub const STACK_FRAMES: usize = 64;
+
+/// The most characters of a function's name an error's `stack` keeps; a longer name is cut
+/// there and ends in `...`.
+pub const STACK_NAME_LENGTH: usize = 256;
+
+/// How many arguments a call may pass, a bound function's included: official QuickJS's
+/// bound, which a program meets through `apply` or `bind`.
+pub const MAX_ARGUMENTS: usize = 65_535;
+
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
+
+/// How many cells a cycle pass walks for a unit of fuel.
+pub const CELLS_PER_UNIT: u64 = 16;
 
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
@@ -146,7 +160,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 16] = [
+pub const CHARGES: [Charge; 17] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -188,10 +202,6 @@ pub const CHARGES: [Charge; 16] = [
         per: "code unit",
     },
     Charge {
-        work: "an error's stack",
-        per: "frame",
-    },
-    Charge {
         work: "Function.prototype.toString",
         per: "64 bytes of the source",
     },
@@ -210,5 +220,13 @@ pub const CHARGES: [Charge; 16] = [
     Charge {
         work: "Promise.all, allSettled, any and race",
         per: "value of the iterable, as a step of an iterator",
+    },
+    Charge {
+        work: "a walk along a prototype chain",
+        per: "object stepped to (a lookup, in, an assignment, for-in, instanceof, isPrototypeOf, setPrototypeOf)",
+    },
+    Charge {
+        work: "a walk along a chain of bound functions",
+        per: "bound function of the chain (a call, new and instanceof)",
     },
 ];

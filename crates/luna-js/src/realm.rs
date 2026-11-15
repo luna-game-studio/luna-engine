@@ -31,6 +31,8 @@ pub enum Intrinsic {
     UriErrorPrototype,
     /// The function that throws a `TypeError` whatever it is called with.
     ThrowTypeError,
+    /// `Function.prototype[Symbol.hasInstance]`.
+    FunctionHasInstance,
     Object,
     Function,
     Boolean,
@@ -175,6 +177,8 @@ impl Runtime {
     /// A new realm with its intrinsic objects. The first one made is the current realm
     /// until a function of another runs.
     pub fn new_realm(&mut self) -> Ref<Realm> {
+        // Making the intrinsics costs a script no fuel, and cannot fail for want of it.
+        self.charging = false;
         let realm = self.heap.alloc(Realm {
             intrinsics: [const { Value::UNDEFINED }; Intrinsic::COUNT],
             global: Value::UNDEFINED,
@@ -194,7 +198,17 @@ impl Runtime {
         let array_prototype = self.array_with_proto(&object_prototype, Vec::new());
         self.set_intrinsic(Intrinsic::ArrayPrototype, array_prototype.into());
 
+        // %ThrowTypeError%: its `length` and `name` are fixed, and it takes no property.
         let thrower = self.native_function("", 0, throw_type_error, Value::UNDEFINED);
+        for key in [Atom::LENGTH, Atom::NAME] {
+            let fixed = Descriptor {
+                configurable: Some(false),
+                ..Descriptor::default()
+            };
+            self.ordinary_define_own_property(&thrower, &Name::fixed(key), &fixed);
+        }
+        self.prevent_extensions(&thrower)
+            .expect("an ordinary object stops taking properties");
         self.set_intrinsic(Intrinsic::ThrowTypeError, thrower.into());
 
         let mut error_prototype = object_prototype;
@@ -209,10 +223,8 @@ impl Runtime {
         let global = self.new_object();
         self.heap.get_mut(&realm).global = global.into();
         crate::builtins::install(self);
-        // Making the built-ins is not the work of the code that runs after: what their
-        // lookups probed is not charged to it.
-        self.atoms.take_excess();
-        self.shapes.take_excess();
+        self.charging = true;
+        self.forgive();
 
         if outer.is_some() {
             self.leave(outer);

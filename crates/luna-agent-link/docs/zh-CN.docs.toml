@@ -1,0 +1,19 @@
+["agent_link.get"]
+title = "Agent 链接状态"
+summary = "报告引擎是否已连接到 MCP 桥接器，以及它的 URL。"
+keywords = ["连接状态", "桥接器", "智能体"]
+examples.1.title = "引擎连上了吗？"
+source = "ad7dfa8e28ce1656"
+
+["op.agent_link.connect"]
+summary = "把运行中的引擎连接到 MCP 桥接器，让 agent 能搜索它的文档并调用它的能力。"
+keywords = ["连接引擎", "桥接器", "智能体"]
+goal = '''
+agent 的 `luna_search`、`luna_describe`、`luna_invoke` 和 `luna_read_doc` 能到达这个引擎。
+'''
+steps = [
+    "启动 `luna-mcp`（它监听 ws://127.0.0.1:7710，或用 `--port <n>` 指定端口）。",
+    "添加 `luna.agent_link` 模块（Rust 中用 `AgentLink { port }`，C 中用 `luna_agent_link_add_module`；web 构建读取 `?luna_mcp=<port>`）；之后每次 `App::update` 都为桥接器提供服务。",
+    "用 `agent_link.get` 检查连接。",
+]
+source = "ddd77e6b5572e01b"

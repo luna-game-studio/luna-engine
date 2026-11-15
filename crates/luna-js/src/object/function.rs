@@ -4,9 +4,9 @@ use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
-use crate::limits::BYTES_PER_UNIT;
+use crate::limits::{BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES};
 use crate::realm::{Intrinsic, Realm};
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::string::JsString;
 
 /// What a call gives: a value, or the exception it threw.
@@ -66,8 +66,20 @@ pub(crate) enum FunctionKind {
 /// first arguments it calls it with.
 pub struct Bound {
     pub(crate) target: Value,
+    /// The function at the end of the chain of bound functions: `target`, or its `end`.
+    pub(crate) end: Value,
     pub(crate) this: Value,
     pub(crate) args: Vec<Value>,
+}
+
+/// What a call of a bound function runs in the end.
+struct Unbound {
+    target: Value,
+    this: Value,
+    args: Vec<Value>,
+    new_target: Value,
+    /// The room the arguments take under the memory cap, held while the call runs.
+    _room: Ref<Room>,
 }
 
 /// What a call runs.
@@ -85,15 +97,19 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
             let (start, end) = code.span;
             Some(code.source.text[start as usize..end as usize].to_string())
         }
-        Some(FunctionKind::Native { .. }) => None,
-        None if rt.is_callable(&this) => None,
-        None => {
+        Some(FunctionKind::Native { .. }) | None if rt.is_callable(&this) => None,
+        _ => {
             return Err(rt.type_error("Function.prototype.toString needs a function as its this"));
         }
     };
     let Some(source) = source else {
-        // The text QuickJS gives a function that has no source, around its current name.
-        let name = rt.get_v(&this, Atom::NAME)?;
+        // The text QuickJS gives a function that has no source, around its current name; a
+        // bound function's name, `bound` and its target's, is no property name, so it has
+        // none there.
+        let name = match rt.bound(&this) {
+            Some(_) => Value::UNDEFINED,
+            None => rt.get_v(&this, Atom::NAME)?,
+        };
         let name = match name.is_undefined() {
             true => rt.string(""),
             false => rt.to_string(&name)?,
@@ -182,11 +198,10 @@ impl Runtime {
     /// The function a call of `value` ends in: `value` itself unless it is a bound function,
     /// whose target it is, or its target's.
     fn bound_target(&self, value: &Value) -> Value {
-        let mut function = value.clone();
-        while let Some(bound) = self.bound(&function) {
-            function = bound.target.clone();
+        match self.bound(value) {
+            Some(bound) => bound.end.clone(),
+            None => value.clone(),
         }
-        function
     }
 
     /// Whether `value` is a function.
@@ -231,24 +246,69 @@ impl Runtime {
             Some(object) => self.proto(&object),
             None => Value::NULL,
         };
+        let end = self.bound_target(target);
         let target = target.clone();
-        let bound = Bound { target, this, args };
+        let bound = Bound {
+            target,
+            end,
+            this,
+            args,
+        };
         let class = Class::BoundFunction(Box::new(bound));
         self.alloc_object(&proto, Vec::new(), Vec::new(), class)
     }
 
-    /// The function a call of the bound function `function` runs in the end, with the
-    /// receiver and the arguments it gets when the call passes `args`.
-    fn unbind(&self, function: &Value, args: &[Value]) -> Option<(Value, Value, Vec<Value>)> {
-        let mut bound = self.bound(function)?;
-        let mut args = args.to_vec();
-        loop {
-            args.splice(0..0, bound.args.iter().cloned());
-            match self.bound(&bound.target) {
-                Some(inner) => bound = inner,
-                None => return Some((bound.target.clone(), bound.this.clone(), args)),
+    /// What a call of the bound function `function` runs in the end, when it passes `args`
+    /// and, for a construction, names `new_target`. Each step along the chain is a unit of
+    /// fuel, taken as it is walked, and each argument one; the merged arguments are counted
+    /// against the memory cap before they are made.
+    fn unbind(
+        &mut self,
+        function: &Value,
+        args: &[Value],
+        new_target: &Value,
+    ) -> Result<Option<Unbound>, Exception> {
+        if self.bound(function).is_none() {
+            return Ok(None);
+        }
+        self.charge(args.len() as u64)?;
+        let (mut new_target, mut count, mut this) =
+            (new_target.clone(), args.len(), Value::UNDEFINED);
+        let mut current = function.clone();
+        while let Some(bound) = self.bound(&current) {
+            let (target, added) = (bound.target.clone(), bound.args.len());
+            this = bound.this.clone();
+            if new_target.bits() == current.bits() {
+                new_target = target.clone();
+            }
+            current = target;
+            count += added;
+            self.charge(1 + added as u64)?;
+            if count > MAX_ARGUMENTS {
+                return Err(self.range_error("too many arguments in a function call"));
             }
         }
+        let room = self.room(count as u64 * Room::VALUE)?;
+        // The list is filled from its end: the call's arguments, then each bound function's
+        // before those of the one that bound it.
+        let mut merged = vec![Value::UNDEFINED; count];
+        let mut end = count - args.len();
+        merged[end..].clone_from_slice(args);
+        let mut outer = function.clone();
+        while let Some(bound) = self.bound(&outer) {
+            let start = end - bound.args.len();
+            merged[start..end].clone_from_slice(&bound.args);
+            end = start;
+            let next = bound.target.clone();
+            outer = next;
+        }
+        Ok(Some(Unbound {
+            target: current,
+            this,
+            args: merged,
+            new_target,
+            _room: room,
+        }))
     }
 
     /// A function object of `realm` whose prototype is `proto`, with its `length` and
@@ -329,6 +389,14 @@ impl Runtime {
         this: Value,
         args: &[Value],
     ) -> Completion {
+        // Native code calling native code nests on the Rust stack: a re-entry.
+        let nested = self.in_native;
+        if nested && self.reentries == MAX_REENTRIES {
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        self.charge(1)?;
+        self.reentries += u32::from(nested);
+        self.in_native = true;
         let caller = self.realm.replace(realm.clone());
         let mut call = Call {
             rt: self,
@@ -338,6 +406,8 @@ impl Runtime {
         };
         let completion = function(&mut call, this, args);
         self.realm = caller;
+        self.in_native = nested;
+        self.reentries -= u32::from(nested);
         completion
     }
 
@@ -454,9 +524,8 @@ impl Runtime {
 
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
-        if let Some((target, this, args)) = self.unbind(function, args) {
-            self.charge(args.len() as u64)?;
-            return self.call(&target, &this, &args);
+        if let Some(unbound) = self.unbind(function, args, &Value::UNDEFINED)? {
+            return self.call(&unbound.target, &unbound.this, &unbound.args);
         }
         match self.callee(function) {
             None => Err(self.type_error("the value called is not a function")),
@@ -480,15 +549,10 @@ impl Runtime {
         if !self.is_constructor(function) {
             return Err(self.type_error("the value constructed is not a constructor"));
         }
-        if let Some((target, _, args)) = self.unbind(function, args) {
-            self.charge(args.len() as u64)?;
-            // `new` on a bound function constructs its target, which is also what
-            // `new.target` is unless a subclass was named.
-            let new_target = match new_target.bits() == function.bits() {
-                true => target.clone(),
-                false => new_target.clone(),
-            };
-            return self.construct(&target, &args, &new_target);
+        // `new` on a bound function constructs its target, which is also what `new.target`
+        // is unless a subclass was named.
+        if let Some(unbound) = self.unbind(function, args, new_target)? {
+            return self.construct(&unbound.target, &unbound.args, &unbound.new_target);
         }
         let callee = self.function(function).expect("a constructor");
         let realm = callee.realm.clone();

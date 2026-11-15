@@ -4,8 +4,13 @@
 use std::collections::VecDeque;
 
 use crate::builtins::promise::Reaction;
-use crate::heap::Value;
-use crate::runtime::{Exception, Runtime};
+use crate::heap::{Ref, Value};
+use crate::runtime::{Exception, Room, Runtime};
+
+/// The bytes a queued job is counted as, the same on every target.
+const JOB_BYTES: u64 = 64;
+/// How many more jobs the queue's room is made for each time it grows.
+const JOBS_PER_ROOM: u64 = 1024;
 
 /// A job waiting in the queue.
 pub(crate) enum Job {
@@ -36,6 +41,8 @@ type RejectionHook = Box<dyn FnMut(&Value, Rejection)>;
 #[derive(Default)]
 pub(crate) struct Jobs {
     queue: VecDeque<Job>,
+    /// The queue counted against the memory cap, in steps of [`JOBS_PER_ROOM`].
+    room: Option<Ref<Room>>,
     queued: Option<Box<dyn FnMut()>>,
     rejection: Option<RejectionHook>,
 }
@@ -62,6 +69,9 @@ impl Runtime {
     /// drain and leaves the rest queued.
     pub fn run_jobs(&mut self) -> Result<(), Exception> {
         while let Some(job) = self.jobs.queue.pop_front() {
+            if self.jobs.queue.is_empty() {
+                self.jobs.room = None;
+            }
             let ran = match job {
                 Job::Reaction(reaction, rejected, argument) => {
                     self.run_reaction(reaction, rejected, argument)
@@ -80,6 +90,20 @@ impl Runtime {
 
     pub(crate) fn enqueue(&mut self, job: Job) {
         self.jobs.queue.push_back(job);
+        let need = self.jobs.queue.len() as u64 * JOB_BYTES;
+        if self
+            .jobs
+            .room
+            .as_ref()
+            .is_none_or(|room| room.bytes() < need)
+        {
+            self.jobs.room = None;
+            match self.room(need + JOBS_PER_ROOM * JOB_BYTES) {
+                Ok(room) => self.jobs.room = Some(room),
+                // The next charge ends the call.
+                Err(_) => self.out_of_room = true,
+            }
+        }
         if let Some(mut hook) = self.jobs.queued.take() {
             hook();
             self.jobs.queued.get_or_insert(hook);

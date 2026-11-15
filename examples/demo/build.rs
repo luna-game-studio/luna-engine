@@ -11,12 +11,39 @@ const CUBE_CELLS: u32 = 8;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    // The typed tier puts a script module's functions into the engine module's function
+    // table as the page compiles them, so the web build's table must be able to grow.
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        println!("cargo::rustc-link-arg-cdylib=--growable-table");
+        // The compiled form of three script modules, linked into the web build for its page
+        // checks to compare the typed tier with.
+        let orbit = "../../crates/luna-script/examples/orbit/orbit.ts";
+        compile("gate", "gate.js", "src/gate/gate.js", "gate_compiled.rs");
+        compile("example.orbit", "orbit.ts", orbit, "orbit_compiled.rs");
+        compile("heap", "heap.js", "src/heap/heap.js", "heap_compiled.rs");
+    }
     luna_abi::docs::embed_files(&["docs/bodies", "docs/ui"]);
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let sphere = build(&cube_sphere(SPHERE_SUBDIVISIONS));
     std::fs::write(out.join("sphere.lvgm"), sphere.to_bytes()).unwrap();
     let cube = build(&cube(CUBE_CELLS));
     std::fs::write(out.join("cube.lvgm"), cube.to_bytes()).unwrap();
+}
+
+/// Writes the Rust `luna-tsc` emits for script module `module`, whose only file `file` is at
+/// `path`, to `out` in the build's output directory.
+fn compile(module: &str, file: &str, path: &str, out: &str) {
+    println!("cargo::rerun-if-changed={path}");
+    let text = std::fs::read_to_string(path).unwrap();
+    let module = luna_tsc::Module {
+        name: module.into(),
+        files: vec![(file.into(), text)],
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    let rust = luna_tsc::compile(&module).unwrap().rust;
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(out);
+    std::fs::write(out, rust).unwrap();
 }
 
 /// The cube from (-1, -1, -1) to (1, 1, 1) with flat faces, each `n` x `n` quads.

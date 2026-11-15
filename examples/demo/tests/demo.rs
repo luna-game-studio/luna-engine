@@ -7,7 +7,7 @@ use luna::luna_platform::Instant;
 use luna::luna_renderer::{Backend, Camera, RendererConfig, Target};
 use luna::luna_scene::Transform;
 use luna::{App, InputEvent, KeyCode, MouseButton, PlatformFrame, Time};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn demo() -> App {
     luna_demo::app(RendererConfig {
@@ -441,6 +441,7 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
 fn the_demo_modules_document_everything_they_register() {
     luna::luna_app::testing::check_docs(demo, "demo.camera").unwrap();
     luna::luna_app::testing::check_docs(demo, "demo.bodies").unwrap();
+    luna::luna_app::testing::check_docs(demo, "demo.ui").unwrap();
 }
 
 /// The ids `docs.search` ranks for `query`, best first.
@@ -483,6 +484,104 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
 }
 
 #[test]
+fn a_chinese_keyword_reaches_script_eval_through_its_translation_with_lang_left_at_en() {
+    let mut app = demo();
+    let found = search(&mut app, "执行脚本", None);
+    assert_eq!(found[0], "script.eval", "{found:?}");
+    let english = app
+        .invoke("docs.get", json!({ "id": "script.eval" }))
+        .unwrap();
+    assert_eq!(english["entry"]["lang"], "en");
+    assert!(
+        !english["entry"]["keywords"].to_string().contains("执行"),
+        "its descriptor's keywords are English: {}",
+        english["entry"]
+    );
+}
+
+#[test]
+fn every_declaration_of_every_module_has_a_doc() {
+    let mut app = demo();
+    app.add_module(luna::luna_logic::LogicModule).unwrap();
+    let mut wanted: Vec<(&str, String)> = Vec::new();
+    for m in app.modules() {
+        let Some(exports) = app.exports(&m.manifest.name) else {
+            continue;
+        };
+        let owned = exports.owned;
+        wanted.extend(owned.components.into_iter().map(|c| ("component", c)));
+        wanted.extend(owned.channels.into_iter().map(|c| ("channel", c)));
+        for d in &exports.apis {
+            let table = d["api"]["name"].as_str().unwrap();
+            for f in d["functions"].as_array().unwrap() {
+                wanted.push(("api", format!("{table}.{}", f["name"].as_str().unwrap())));
+            }
+        }
+    }
+    let caps = app.capabilities().iter().map(|(_, d)| d.id.clone());
+    wanted.extend(
+        caps.collect::<Vec<_>>()
+            .into_iter()
+            .map(|c| ("capability", c)),
+    );
+    let singletons = app.registry.singletons().map(|(n, _)| n.to_string());
+    wanted.extend(
+        singletons
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|s| ("singleton", s)),
+    );
+    let abi: serde_json::Value =
+        serde_json::from_str(include_str!("../../../crates/luna-abi/abi.json")).unwrap();
+    for f in abi["functions"].as_array().unwrap() {
+        let kind = match f["surfaces"][0].as_str().unwrap() {
+            "host" => "host_function",
+            _ => "c_function",
+        };
+        wanted.push((kind, f["name"].as_str().unwrap().to_string()));
+    }
+    let mut missing = Vec::new();
+    for (kind, id) in &wanted {
+        let Ok(got) = app.invoke("docs.get", json!({ "id": id })) else {
+            missing.push(format!("{kind} {id}"));
+            continue;
+        };
+        let e = &got["entry"];
+        if e["kind"] != *kind || e["summary"].as_str().is_none_or(str::is_empty) {
+            missing.push(format!("{kind} {id}"));
+        }
+        if *kind != "capability" {
+            continue;
+        }
+        // A capability's params are its input schema's properties, each with its description.
+        let schema = &got["capability"]["input_schema"]["properties"];
+        let described = schema.as_object().into_iter().flatten();
+        let mut want: Vec<(String, Value)> = described
+            .map(|(n, p)| (n.clone(), p["description"].clone()))
+            .collect();
+        let params = e["params"].as_array().into_iter().flatten();
+        let mut got: Vec<(String, Value)> = params
+            .map(|p| {
+                (
+                    p["name"].as_str().unwrap().to_string(),
+                    p["summary"].clone(),
+                )
+            })
+            .collect();
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        if got != want {
+            missing.push(format!("{kind} {id}: params {got:?}, its schema {want:?}"));
+        }
+    }
+    assert!(wanted.len() > 500, "{} declarations", wanted.len());
+    assert!(
+        missing.is_empty(),
+        "declarations without a doc: {missing:?}"
+    );
+}
+
+#[test]
 fn a_chinese_query_reaches_the_text_edit_component_through_its_translation() {
     let mut app = demo();
     let found = search(&mut app, "文本框", None);
@@ -498,6 +597,58 @@ fn a_chinese_query_reaches_the_text_edit_component_through_its_translation() {
         "the English file holds no Chinese keyword: {}",
         english["entry"]
     );
+}
+
+/// Chinese queries a reader would type, each with the entry it must find through its
+/// translation: in the top three with `lang` left at `en`, and served in Chinese with `zh-CN`.
+const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
+    ("生成实体", "op.ecs.edit_entities"),
+    ("剪贴板", "platform.clipboard.get"),
+    ("随机数", "luna-logic::Rng"),
+    ("释放缓冲区", "luna_buf_free"),
+    ("标记变更", "mark_changed"),
+    ("碰撞组", "luna_physics_add_group_filter"),
+    ("刚体组件", "luna-physics-module::RigidBody"),
+    ("射线检测", "luna.physics.query.v1.raycast"),
+    ("加载场景", "scene.load"),
+    ("泛光", "luna-renderer::BloomSettings"),
+    ("贴花", "luna-renderer::Decal"),
+    ("截图", "render.screenshot"),
+    ("取色器", "luna-ui::UiColorPicker"),
+    ("文件对话框", "luna-ui::UiFileDialog"),
+    ("模拟点击", "ui.input.click"),
+    ("代码补全", "luna.ui.code_edit.v1.completion"),
+    ("创建树项", "luna.ui.tree.v1.create_item"),
+    ("导入字体", "luna.ui_import.font.v2.import"),
+    ("生成计数器", "counter_js.spawn"),
+    ("设置增益", "counter_js.gain.set"),
+];
+
+#[test]
+fn chinese_golden_queries_find_their_entries() {
+    let mut app = demo();
+    app.add_module(luna::luna_logic::LogicModule).unwrap();
+    for (query, id) in CHINESE_GOLDEN_QUERIES {
+        let found = search(&mut app, query, None);
+        assert!(found.iter().take(3).any(|h| h == id), "{query}: {found:?}");
+        let args = json!({ "query": query, "lang": "zh-CN", "limit": 3 });
+        let found = app.invoke("docs.search", args).unwrap();
+        let hits = found["hits"].as_array().unwrap();
+        let hit = hits.iter().find(|h| h["id"] == *id);
+        let hit = hit.unwrap_or_else(|| panic!("{query} with zh-CN: {found}"));
+        assert_eq!(hit["lang"], "zh-CN", "{query}: {hit}");
+    }
+}
+
+#[test]
+fn the_assets_singleton_is_served_in_chinese_in_an_app_built_from_a_project() {
+    let mut app = demo();
+    let got = app
+        .invoke("docs.get", json!({ "id": "luna.assets", "lang": "zh-CN" }))
+        .unwrap();
+    let e = &got["entry"];
+    assert_eq!(e["lang"], "zh-CN", "{e}");
+    assert!(e.get("stale").is_none(), "{e}");
 }
 
 #[test]

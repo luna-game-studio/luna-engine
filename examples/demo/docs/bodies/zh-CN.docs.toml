@@ -1,0 +1,7 @@
+["luna-demo::Looks"]
+summary = "演示程序用什么来绘制没有自身网格的物理对象；演示场景的根持有它。"
+keywords = ["演示外观", "物理对象绘制", "材质"]
+details = '''
+刚体、角色和布娃娃部件得到一个子实体，用 `materials` 中的一种材质（按实体下标选取）绘制按其形状缩放的 `sphere` 或 `cube`；车轮得到一个用 `tire` 绘制的压扁的 `sphere`；软体得到一个用 `cloth` 绘制的动态网格。`demo.bodies` 在 `RigidBody`、`Character`、`RagdollPart` 和 `VehicleWheel` 的变更日志中查找新对象，并在软体的顶点 blob 变化时重写它的网格。
+'''
+source = "8ee72f9c3e1007ad"

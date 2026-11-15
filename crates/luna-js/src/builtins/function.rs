@@ -3,16 +3,13 @@
 use super::arg;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::MAX_ARGUMENTS;
 use crate::object::{
     Call, Completion, Descriptor, Flags, JsObject, function_to_string, length_value,
 };
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
-
-/// How many arguments a call may pass: official QuickJS's bound, which a program meets
-/// through `apply`.
-const MAX_ARGUMENTS: usize = 65_535;
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::FunctionPrototype);
@@ -35,13 +32,11 @@ pub(super) fn install(rt: &mut Runtime) {
             ("toString", 0, function_to_string),
         ],
     );
-    rt.symbol_method(
-        &prototype,
-        Atom::SYMBOL_HAS_INSTANCE,
-        "[Symbol.hasInstance]",
-        has_instance,
-        Flags::NONE,
-    );
+    let has_instance =
+        rt.native_function("[Symbol.hasInstance]", 1, has_instance, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::FunctionHasInstance, has_instance.clone().into());
+    let key = Name::fixed(Atom::SYMBOL_HAS_INSTANCE);
+    rt.define(&prototype, &key, has_instance.into(), Flags::NONE);
     rt.link(&function, &prototype);
 }
 
@@ -75,25 +70,9 @@ fn apply(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if list.is_undefined() || list.is_null() {
         return rt.call(&this, &arg(args, 0), &[]);
     }
-    let list = rt.arguments_from(&list)?;
+    // The list stays counted while the call runs.
+    let (list, _room) = rt.list_from_array_like(&list, MAX_ARGUMENTS)?;
     rt.call(&this, &arg(args, 0), &list)
-}
-
-impl Runtime {
-    /// The arguments of a call that an array-like object lists.
-    pub(crate) fn arguments_from(&mut self, list: &Value) -> Result<Vec<Value>, Exception> {
-        if let Some(object) = list.to_ref::<JsObject>()
-            && self.heap.get(&object).fast_elements().is_none()
-            && self.length_of(&object)? > MAX_ARGUMENTS as u64
-        {
-            return Err(self.range_error("too many arguments in a function call"));
-        }
-        let list = self.list_from_array_like(list)?;
-        match list.len() > MAX_ARGUMENTS {
-            true => Err(self.range_error("too many arguments in a function call")),
-            false => Ok(list),
-        }
-    }
 }
 
 fn bind(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {

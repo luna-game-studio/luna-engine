@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::limits::CELLS_PER_UNIT;
 use std::fmt;
 
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
@@ -353,22 +354,32 @@ impl AtomTable {
     /// The atom of `string`, or the empty slot where it goes.
     fn find(&mut self, string: &JsString) -> Result<Atom, usize> {
         let mask = self.slots.len() - 1;
-        let mut slot = string.hash() as usize & mask;
-        let mut probes: u64 = 0;
+        // The hash's bits are mixed first, so hashes that differ in their low bits only, as
+        // those of names that differ in their last character do, do not fill neighbouring
+        // slots and probe through them.
+        let bits = self.slots.len().trailing_zeros();
+        let mixed = u64::from(string.hash()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut slot = (mixed >> (64 - bits).min(63)) as usize & mask;
+        let (mut probes, mut compared): (u64, u64) = (0, 0);
         let found = loop {
             let id = self.slots[slot];
             if id == EMPTY {
                 break Err(slot);
             }
             if let Some(Entry::String(held)) = &self.entries[id as usize]
-                && held == string
+                && held.hash() == string.hash()
             {
-                break Ok(Atom(id));
+                // A comparison of contents reads up to the whole name: a unit for each 64
+                // code units of it, free probes or not.
+                compared += held.comparison_units(string, false);
+                if held == string {
+                    break Ok(Atom(id));
+                }
             }
             slot = (slot + 1) & mask;
             probes += 1;
         };
-        self.excess += probes.saturating_sub(FREE_PROBES);
+        self.excess += probes.saturating_sub(FREE_PROBES) + compared;
         found
     }
 
@@ -388,6 +399,10 @@ impl AtomTable {
     }
 
     /// The probes past the fourth of each lookup since the last time this was asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess != 0
+    }
+
     pub(crate) fn take_excess(&mut self) -> u64 {
         std::mem::take(&mut self.excess)
     }
@@ -468,8 +483,10 @@ impl AtomTable {
     }
 
     /// Drops every entry that nothing but this table refers to, in the order of the ids,
-    /// and keeps the ids for the entries made next. The predefined ones stay.
+    /// and keeps the ids for the entries made next. The predefined ones stay. The entries
+    /// visited, and the slots of a rebuild, are owed as fuel at the cycle passes' rate.
     pub fn sweep(&mut self) {
+        let mut visited = (self.entries.len() - FIXED) as u64;
         let mut strings = false;
         for id in FIXED..self.entries.len() {
             let unused = match &self.entries[id] {
@@ -483,8 +500,10 @@ impl AtomTable {
             }
         }
         if strings {
+            visited += self.slots.len() as u64;
             self.rebuild(self.slots.len());
         }
+        self.excess += visited.div_ceil(CELLS_PER_UNIT);
     }
 
     /// How many entries the table has.

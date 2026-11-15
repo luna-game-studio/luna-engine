@@ -241,3 +241,9 @@ fn a_font_key_is_a_script_text_is_found_in_or_a_listed_language() {
         "`fr` is not a language the game lists (en, zh-CN, zh-TW)"
     );
 }
+
+#[test]
+fn the_i18n_module_documents_everything_it_registers() {
+    let make = || app(&project("documented", &FILES));
+    luna_app::testing::check_docs(make, I18N).unwrap();
+}

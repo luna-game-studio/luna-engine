@@ -48,12 +48,7 @@ impl Module for LogicModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-logic/docs");
-        files.push((
-            "crates/luna-logic/docs/logic.luna",
-            include_str!("../docs/logic.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-logic/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

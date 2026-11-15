@@ -2,10 +2,9 @@
 //! exit. What `for…of`, spread, array destructuring and `yield*` run on.
 
 use crate::atom::{Atom, Name};
-use crate::heap::Value;
-use crate::limits::Terminated;
+use crate::heap::{Ref, Value};
 use crate::object::{Descriptor, Flags, JsObject};
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 
 impl Runtime {
     /// The name of a property key the engine reads often, interned once per runtime.
@@ -152,10 +151,14 @@ impl Runtime {
         next: &Value,
     ) -> Result<Vec<Value>, Exception> {
         let mut list = Vec::new();
+        // The list is counted against the memory cap while the iterator runs, in steps of
+        // 4096 values.
+        let mut room: Option<Ref<Room>> = None;
         while let Some(value) = self.iterator_step(iterator, next)? {
-            // The list is counted against the memory cap as it grows.
-            if list.len() % 4096 == 4095 && !self.heap.fits(8 * list.len() as u64) {
-                return Err(Exception::terminated(Terminated::Memory));
+            let need = (list.len() as u64 + 1) * Room::VALUE;
+            if room.as_ref().is_none_or(|room| room.bytes() < need) {
+                drop(room.take());
+                room = Some(self.room(need + 4096 * Room::VALUE)?);
             }
             list.push(value);
         }

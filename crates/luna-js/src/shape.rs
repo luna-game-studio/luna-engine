@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::limits::CELLS_PER_UNIT;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -303,6 +304,10 @@ impl Shapes {
             return;
         }
         self.swept = heap.passes();
+        // The shapes visited are owed as fuel at the cycle passes' rate.
+        let visited = heap.get(&self.list).0.len() as u64;
+        self.excess
+            .set(self.excess.get() + visited.div_ceil(CELLS_PER_UNIT));
         heap.get_mut(&self.list).0.retain(Ref::has_payload);
         self.by_hash.clear();
         for (shape, position) in heap.get(&self.list).0.iter().zip(0..) {
@@ -329,6 +334,10 @@ impl Shapes {
 
     /// The shapes compared past the fourth of each lookup since the last time this was
     /// asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess.get() != 0
+    }
+
     pub(crate) fn take_excess(&mut self) -> u64 {
         self.excess.take()
     }

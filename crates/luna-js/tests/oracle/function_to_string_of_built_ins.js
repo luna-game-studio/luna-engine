@@ -2,8 +2,11 @@
 // ECMA-262 only requires to match NativeFunction: luna-js gives official QuickJS's text,
 // `function name() {` and `[native code]` indented by four spaces on a line of its own.
 // Covered: a global function, constructors, static and prototype methods, a method whose
-// key is a symbol, a getter, the function prototype itself, %ThrowTypeError%, and bound
-// functions of a built-in, of a function of the program and of a bound function.
+// key is a symbol, a getter, the function prototype itself and %ThrowTypeError%.
+//
+// A departure, never compared: a bound function. Its name, `bound` and its target's, is no
+// property name, so luna-js leaves it out (`function () {`), as NativeFunction asks and V8
+// does; official QuickJS writes it (`function bound keys() {`).
 
 function text(what, f) {
     print(what + ": " + Function.prototype.toString.call(f));
@@ -27,6 +30,3 @@ text("Error", Error);
 text("TypeError", TypeError);
 text("AggregateError", AggregateError);
 text("Error.prototype.toString", Error.prototype.toString);
-text("a bound built-in", Object.keys.bind(null));
-text("a bound function", (function f(a) { return a; }).bind(null));
-text("a bound bound function", (function f(a) { return a; }).bind(null).bind(null));

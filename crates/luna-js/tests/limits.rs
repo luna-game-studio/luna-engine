@@ -4,8 +4,8 @@
 use luna_js::Completion;
 use luna_js::heap::Value;
 use luna_js::limits::{
-    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS,
-    Terminated,
+    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_FRAMES,
+    STACK_NAME_LENGTH, STACK_SLOTS, Terminated,
 };
 use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
@@ -197,6 +197,128 @@ fn out_of_memory_returns_terminated_memory_and_frees_what_the_call_allocated() {
 }
 
 #[test]
+fn names_and_symbols_that_nothing_keeps_never_run_out_of_memory() {
+    let before = baseline();
+    let works = [
+        "var o = {}; for (var i = 0; i < 2e5; i++) o['k' + i];",
+        "var o = {}; for (var i = 0; i < 2e5; i++) ('k' + i) in o;",
+        "for (var i = 0; i < 2e5; i++) Symbol();",
+    ];
+    for work in works {
+        let mut host = with_memory(before + 1024 * 1024);
+        host.run("test.js", work).unwrap();
+        host.rt.collect();
+        assert!(host.rt.heap.accounted() < before + 16 * 1024, "{work}");
+    }
+}
+
+#[test]
+fn a_cap_passed_and_left_again_between_calls_leaves_the_next_call_to_run() {
+    let mut host = Host::new();
+    host.rt.collect();
+    let cap = host.rt.heap.accounted() + 2048;
+    host.rt.heap.set_cap(Some(cap));
+    // The embedder makes objects past the cap, and lets go of them.
+    let made: Vec<_> = (0..100).map(|_| host.rt.new_object()).collect();
+    assert!(host.rt.heap.over_cap());
+    drop(made);
+    host.run("next.js", "1;").unwrap();
+}
+
+#[test]
+fn a_call_ends_out_of_memory_at_the_instruction_that_passes_the_cap() {
+    let mut host = Host::new();
+    host.run("setup.js", "var a;").unwrap();
+    host.rt.collect();
+    let cap = host.rt.heap.accounted() + 2048;
+    host.rt.heap.set_cap(Some(cap));
+    // One literal, which charges nothing while it is made.
+    let nested = vec!["[[[[]]]]"; 5000].join(",");
+    let thrown = host
+        .run("work.js", &format!("a = [{nested}]; print('kept');"))
+        .unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert_eq!(host.take_output(), "");
+    assert!(host.rt.heap.accounted() <= cap);
+}
+
+/// How long a unit of fuel takes for a loop making cyclic garbage beside what `setup`
+/// keeps, with `room` bytes under the cap or no cap; the least of three runs.
+fn time_per_unit(setup: &str, room: Option<u64>) -> f64 {
+    let work = "var t = 'q';
+        for (var i = 0; i < 2000; i++) { var a = {}; var b = { a: a }; a.b = b; o[t]; }";
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            host.run("setup.js", setup).unwrap();
+            host.rt.collect();
+            let cap = room.map(|room| host.rt.heap.accounted() + room);
+            host.rt.heap.set_cap(cap);
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", work).unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
+    // What a cycle pass walks, and the names a sweep after it visits: many objects, many
+    // references from one array, many names.
+    let kept = [
+        "var o = {}; var keep = []; for (var i = 0; i < 100000; i++) keep.push({});",
+        "var o = {}; var keep = []; for (var i = 0; i < 100000; i++) keep.push('k' + i);",
+        "var o = {}; var keep = [];
+         for (var i = 0; i < 100000; i++) { var s = 'k' + i; keep.push(s); o[s]; }",
+    ];
+    for setup in kept {
+        // About 20 objects of room: each cycle pass frees what a few times round the loop
+        // made.
+        let (near, far) = (time_per_unit(setup, Some(2048)), time_per_unit(setup, None));
+        // Measured on an Intel Core i5-14490F: 1.2, 0.5 and 0.6 times as long; 190 times
+        // for the array of strings before passes paid for the references they trace.
+        let shown = setup.lines().last().unwrap_or_default().trim();
+        assert!(
+            near < 4.0 * far,
+            "{shown}: {near:e} s a unit near the cap, {far:e} s far from it"
+        );
+    }
+}
+
+/// Built-ins that hold a list the script made while they call back into it, re-entered
+/// until the stack is full: 256 lists at once.
+const NESTED_LISTS: [&str; 4] = [
+    "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
+     Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
+         depth++; Object.defineProperties({}, props); return {}; } });
+     Object.defineProperties({}, props);",
+    "var src = {}; for (var i = 0; i < 200000; i++) src['k' + i] = i;
+     Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
+         depth++; Object.assign({}, src); return 1; } });
+     Object.assign({}, src);",
+    "var big = []; for (var i = 0; i < 65535; i++) big.push(i);
+     function f() { depth++; return f.apply(null, big); }
+     f();",
+    "var args = [null]; for (var i = 0; i < 65534; i++) args.push(i);
+     function f() { depth++; return g(); }
+     var g = Function.prototype.bind.apply(f, args);
+     g();",
+];
+
+#[test]
+fn the_lists_a_built_in_holds_while_it_calls_back_count_against_the_cap() {
+    for script in NESTED_LISTS {
+        let mut host = with_memory(baseline() + 64 * 1024 * 1024);
+        let source = format!("var depth = 0; try {{ {script} }} catch (e) {{ print(e.message); }}");
+        let thrown = host.run("test.js", &source).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Memory), "{script}");
+        // Before they counted, the lists of all 256 fit, whatever their size.
+        assert!(global_number(&mut host, "depth") < 200.0, "{script}");
+    }
+}
+
+#[test]
 fn a_string_that_would_pass_the_cap_is_refused_before_it_is_made() {
     let mut host = with_memory(baseline() + 64 * 1024 * 1024);
     let source = "var s = 'a'; for (var i = 0; i < 33; i++) s += s;";
@@ -214,6 +336,46 @@ fn a_string_of_two_to_the_thirty_code_units_or_more_is_a_range_error() {
         try { s += s; } catch (e) { print(e instanceof RangeError, s.length); }";
     host.run("test.js", source).unwrap();
     assert_eq!(host.take_output(), "true 536870912\n");
+}
+
+#[test]
+fn an_error_keeps_the_innermost_frames_of_its_stack_with_their_names_cut_short() {
+    // Names of 16 Ki units, 2,000 frames deep, under a cap of 16 MiB.
+    let mut host = with_memory(baseline() + 16 * 1024 * 1024);
+    let name = "f".repeat(16 * 1024);
+    let source = format!(
+        "function {name}(depth) {{ return depth ? {name}(depth - 1) : new Error('m'); }}
+         print({name}(2000).stack);"
+    );
+    host.run("test.js", &source).unwrap();
+    let output = host.take_output();
+    let lines: Vec<&str> = output.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines.len(), STACK_FRAMES);
+    let cut = format!("    at {}... (test.js:", "f".repeat(STACK_NAME_LENGTH));
+    assert!(
+        lines[0].starts_with(&cut),
+        "{}",
+        &lines[0][..lines[0].len().min(300)]
+    );
+    assert!(lines.iter().all(|line| line.len() < STACK_NAME_LENGTH + 40));
+}
+
+#[test]
+fn an_error_whose_stack_finds_no_room_ends_the_call_out_of_memory() {
+    let name = "f".repeat(300);
+    let setup =
+        format!("function {name}(depth) {{ return depth ? {name}(depth - 1) : new Error('m'); }}");
+    let mut host = Host::new();
+    host.run("setup.js", &setup).unwrap();
+    host.rt.collect();
+    // Room for the frames, not for a stack of 64 lines of 300 characters.
+    let cap = host.rt.heap.accounted() + 8 * 1024;
+    host.rt.heap.set_cap(Some(cap));
+    let thrown = host
+        .run("work.js", &format!("{name}(100); print('after');"))
+        .unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert_eq!(host.take_output(), "");
 }
 
 #[test]
@@ -282,6 +444,66 @@ fn two_hundred_fifty_six_re_entries_fit_the_published_native_stack() {
         .join()
         .unwrap();
     assert_eq!(output, "true Maximum call stack size exceeded 256\n");
+}
+
+/// Scripts in which native code calls native code without end, and what each prints.
+const NATIVE_RECURSIONS: [(&str, &str); 7] = [
+    (
+        "var o = {}; o.toString = Object.prototype.toLocaleString; o.toLocaleString();",
+        "RangeError",
+    ),
+    (
+        "var a = []; a.join = Array.prototype.toString; a.toString();",
+        "RangeError",
+    ),
+    ("var a = [1]; a[0] = a; String(a);", "RangeError"),
+    (
+        "var e = new Error('m'); e.name = e; String(e);",
+        "RangeError",
+    ),
+    (
+        "var a = []; for (var i = 0; i < 1e5; i++) a = [a]; String(a);",
+        "RangeError",
+    ),
+    (
+        "var f = function () {};
+         for (var i = 0; i < 1e5; i++) f = Function.prototype.call.bind(f);
+         f();",
+        "RangeError",
+    ),
+    // A chain of bound functions is walked in a loop: no stack is needed. (Each `bind`
+    // makes a name longer than its target's, so the chain is kept shorter.)
+    (
+        "var B = function () {}; for (var i = 0; i < 1e4; i++) B = B.bind();
+         print(({}) instanceof B);",
+        "false",
+    ),
+];
+
+#[test]
+fn native_code_calling_native_code_ends_in_a_range_error_on_a_small_rust_stack() {
+    for stack in [NATIVE_STACK, 2 << 20] {
+        for (script, printed) in NATIVE_RECURSIONS {
+            let thread = std::thread::Builder::new().stack_size(stack);
+            let output = thread
+                .spawn(move || {
+                    let mut host = Host::new();
+                    let source = format!(
+                        "try {{ {script} }} catch (e) {{ print(e.constructor.name, e.message); }}"
+                    );
+                    host.run("test.js", &source).unwrap();
+                    host.take_output()
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            let expected = match printed {
+                "RangeError" => "RangeError Maximum call stack size exceeded\n".to_string(),
+                _ => format!("{printed}\n"),
+            };
+            assert_eq!(output, expected, "{script}");
+        }
+    }
 }
 
 /// The address of a local of this native function: where the Rust stack is.
@@ -395,11 +617,6 @@ fn long_work() -> Vec<(&'static str, String, String)> {
         ("ToNumber of a string", "", "+s;"),
         ("parseInt and parseFloat", "", "parseFloat(s);"),
         (
-            "an error's stack",
-            "function down(depth) { return depth ? down(depth - 1) : new Error(); }",
-            "down(5000);",
-        ),
-        (
             "Function.prototype.toString",
             "",
             "Function.prototype.toString.call(g);",
@@ -424,6 +641,22 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var a = []; a.length = 100000;",
             "Promise.all(a);",
         ),
+        // The walk's units are owed, and the call after it pays them.
+        (
+            "a walk along a prototype chain",
+            "var o = {}; for (var i = 0; i < 20000; i++) o = Object.create(o);",
+            "o.missing; Object();",
+        ),
+        // A name that is no string keeps `bind` from making longer and longer ones.
+        (
+            "a walk along a chain of bound functions",
+            "var f = function () {};
+             for (var i = 0; i < 20000; i++) {
+                 f = f.bind();
+                 Object.defineProperty(f, 'name', { value: 0 });
+             }",
+            "f();",
+        ),
     ];
     cases
         .into_iter()
@@ -443,6 +676,168 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             (name, setup, work)
         })
         .collect()
+}
+
+/// The fuel `work` takes after `setup` makes a chain of `length`, compiling it aside. What
+/// a call owes when it ends is charged by the next, an empty one here.
+fn fuel_of(setup: &str, work: &str, length: u32) -> u64 {
+    let mut host = with_fuel(1 << 40);
+    let setup = setup.replace("LENGTH", &length.to_string());
+    host.run("setup.js", &setup).unwrap();
+    host.run("empty.js", "").unwrap();
+    let before = host.rt.fuel_used();
+    host.run("work.js", work).unwrap();
+    host.run("empty.js", "").unwrap();
+    host.rt.fuel_used() - before - work.len() as u64
+}
+
+#[test]
+fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step() {
+    let prototypes = "var o = {}; for (var i = 0; i < LENGTH; i++) o = Object.create(o);
+        var F = function () {};";
+    let bound = "var f = function () {}; for (var i = 0; i < LENGTH; i++) f = f.bind();
+        var o = {};";
+    let cases = [
+        (prototypes, "for (var k in o) {}"),
+        (prototypes, "o.missing;"),
+        (prototypes, "'missing' in o;"),
+        (prototypes, "o.x = 1;"),
+        (prototypes, "({}).isPrototypeOf(o);"),
+        (prototypes, "o instanceof F;"),
+        (prototypes, "Object.setPrototypeOf({}, o);"),
+        (bound, "f();"),
+        (bound, "new f();"),
+        (bound, "o instanceof f;"),
+    ];
+    for (setup, work) in cases {
+        let (short, long) = (fuel_of(setup, work, 1000), fuel_of(setup, work, 2000));
+        assert!(long - short >= 1000, "{work}: {short} then {long}");
+    }
+}
+
+/// Works on a chain of 200,000 prototypes, each in one call that charges nothing else
+/// along the way: a function of 2,000 statements, or one call of a built-in.
+fn works_on_a_long_chain() -> Vec<String> {
+    let repeated = |statement: &dyn Fn(usize) -> String| {
+        let body: String = (0..2000).map(statement).collect();
+        format!("(function () {{ {body} }})();")
+    };
+    vec![
+        repeated(&|_| "o.m;".to_string()),
+        repeated(&|_| "'m' in o;".to_string()),
+        repeated(&|n| format!("o.a{n} = 1;")),
+        repeated(&|_| "typeof zz;".to_string()),
+        "Object.defineProperties({}, props);".to_string(),
+        "Object.assign(Object.create(o), src);".to_string(),
+        "var a = []; Object.setPrototypeOf(a, o); Array.prototype.push.apply(a, big);".to_string(),
+    ]
+}
+
+#[test]
+fn a_run_with_little_fuel_left_ends_in_about_the_time_that_fuel_buys() {
+    let setup = "
+        var o = {}; for (var i = 0; i < 200000; i++) o = Object.create(o);
+        var big = []; for (var i = 0; i < 2000; i++) big.push(i);
+        var src = {}; for (var i = 0; i < 2000; i++) src['k' + i] = i;
+        var props = {}; for (var i = 0; i < 300; i++) props['p' + i] = o;
+        Object.setPrototypeOf(globalThis, o);";
+    let mut host = Host::new();
+    host.run("setup.js", setup).unwrap();
+    for work in works_on_a_long_chain() {
+        host.rt.refuel(30_000 + work.len() as u64);
+        let started = std::time::Instant::now();
+        let thrown = host.run("work.js", &work).unwrap_err();
+        let took = started.elapsed();
+        let shown = &work[..work.len().min(60)];
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{shown}");
+        // 30,000 units take about 3 ms here (Intel Core i5-14490F), and took 4 to 66 s
+        // before each step of a walk was charged when it was taken.
+        assert!(took.as_secs_f64() < 0.5, "{shown}: {took:?}");
+    }
+}
+
+#[test]
+fn names_that_differ_in_their_last_character_are_found_in_a_few_probes() {
+    // 8,000 globals named by consecutive code points, as test262's identifier tests have.
+    let source: String = (0..8000)
+        .map(|n| format!("var {};\n", char::from_u32(0x4E00 + n).unwrap()))
+        .collect();
+    let mut host = with_fuel(1 << 40);
+    host.run("names.js", &source).unwrap();
+    host.run("empty.js", "").unwrap();
+    // A few units a name: 445,627 were charged before the table mixed the bits of a hash,
+    // and 37,905,796 for test262's names of Unicode 10.
+    let used = host.rt.fuel_used() - source.len() as u64;
+    assert!(used < 8000 * 20, "{used}");
+}
+
+/// How long a unit of fuel takes for `work` after `setup`, with `P` a string of `length`
+/// code units; the least of three runs.
+fn time_per_unit_with(setup: &str, work: &str, length: u32) -> f64 {
+    let setup = format!("var P = 'x'; while (P.length < {length}) P = P + P;\n{setup}");
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            host.run("setup.js", &setup).unwrap();
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", work).unwrap();
+            host.run("empty.js", "").unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_long_string_costs_a_unit_for_each_64_code_units_it_compares() {
+    // Pairs of code units whose hashes are equal: names made of them collide on all 32
+    // bits of the table's hash.
+    let colliding = "var A = 'a\\u0200', B = 'b\\u00f9';
+        var names = [P + A + A + A, P + A + A + B, P + A + B + A, P + A + B + B, P + B + A + A];
+        var o = {}; for (var i = 0; i < names.length; i++) o[names[i]] = i;
+        var last = names[4], other = P + B + A + A, same = P + 'y', also = P + 'y';";
+    let works = [
+        // The lookup of a name past four that collide with it, and of one equal to a
+        // name of the table but not the same string.
+        "for (var i = 0; i < 200; i++) o[last];",
+        "for (var i = 0; i < 200; i++) o[other];",
+        // Comparisons of equal strings that are not the same string.
+        "for (var i = 0; i < 200; i++) same === also;",
+        "for (var i = 0; i < 200; i++) same < also;",
+        "for (var i = 0; i < 200; i++) switch (same) { case also: break; }",
+    ];
+    let mut slower = Vec::new();
+    for work in works {
+        let short = time_per_unit_with(colliding, work, 1);
+        let long = time_per_unit_with(colliding, work, 1 << 21);
+        println!("{work}: {:.2} times as long a unit", long / short);
+        // A unit buys about as much time for names of 2 Mi code units as for names of 4.
+        if long >= 4.0 * short {
+            slower.push(format!("{work}: {long:e} s a unit against {short:e} s"));
+        }
+    }
+    assert!(slower.is_empty(), "{slower:#?}");
+}
+
+#[test]
+fn a_bound_function_passes_at_most_65535_arguments_in_all() {
+    let mut host = Host::new();
+    let source = "
+        var args = [null]; for (var i = 0; i < 40000; i++) args.push(i);
+        var f = function () { return arguments.length; };
+        var g = Function.prototype.bind.apply(f, args);
+        args.length = 25536;
+        print(Function.prototype.bind.apply(g, args)());
+        args.push(0);
+        var h = Function.prototype.bind.apply(g, args);
+        try { h(); } catch (e) { print(e.constructor.name, e.message); }
+        try { new h(); } catch (e) { print(e.constructor.name, e.message); }";
+    host.run("test.js", source).unwrap();
+    let too_many = "RangeError too many arguments in a function call";
+    assert_eq!(
+        host.take_output(),
+        format!("65535\n{too_many}\n{too_many}\n")
+    );
 }
 
 #[test]

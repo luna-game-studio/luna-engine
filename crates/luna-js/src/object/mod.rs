@@ -12,9 +12,9 @@ mod private;
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
-use crate::string::JsString;
+use crate::string::{JsString, comparison_units};
 
 pub use crate::shape::Flags;
 pub use function::{Bound, Call, Completion, Function, NativeFn};
@@ -116,7 +116,7 @@ impl Accounted for JsObject {
         let class = match &self.class {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
-            Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
+            Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
             Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
             Class::Generator(generator) => generator.accounted(),
             Class::Promise(promise) => promise.accounted(),
@@ -139,6 +139,7 @@ impl Trace for JsObject {
             Class::Function(function) => function.trace(tracer),
             Class::BoundFunction(bound) => {
                 tracer.value(&bound.target);
+                tracer.value(&bound.end);
                 tracer.value(&bound.this);
                 bound.args.iter().for_each(|value| tracer.value(value));
             }
@@ -267,6 +268,60 @@ enum Own {
 /// The unsigned integer `number` as a value: an int32 when it is one.
 pub fn length_value(number: u32) -> Value {
     i32::try_from(number).map_or_else(|_| Value::number(f64::from(number)), Value::int32)
+}
+
+/// The keys `[[OwnPropertyKeys]]` lists, counted against the memory cap for as long as
+/// they are held, iterated or not.
+pub struct Keys {
+    list: Vec<Name>,
+    _room: Ref<Room>,
+}
+
+impl Keys {
+    /// The list, no longer counted.
+    pub fn into_vec(self) -> Vec<Name> {
+        self.list
+    }
+}
+
+impl std::ops::Deref for Keys {
+    type Target = Vec<Name>;
+
+    fn deref(&self) -> &Vec<Name> {
+        &self.list
+    }
+}
+
+impl std::ops::DerefMut for Keys {
+    fn deref_mut(&mut self) -> &mut Vec<Name> {
+        &mut self.list
+    }
+}
+
+impl IntoIterator for Keys {
+    type Item = Name;
+    type IntoIter = KeysIter;
+
+    fn into_iter(self) -> KeysIter {
+        KeysIter {
+            keys: self.list.into_iter(),
+            _room: self._room,
+        }
+    }
+}
+
+/// The keys of [`Keys`], counted against the memory cap until the last is taken.
+pub struct KeysIter {
+    keys: std::vec::IntoIter<Name>,
+    _room: Ref<Room>,
+}
+
+impl Iterator for KeysIter {
+    type Item = Name;
+
+    fn next(&mut self) -> Option<Name> {
+        self.keys.next()
+    }
 }
 
 impl Runtime {
@@ -529,6 +584,7 @@ impl Runtime {
             if Ref::ptr_eq(&ancestor, object) {
                 return Ok(false);
             }
+            self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
         }
         match self.shape_to_change(object) {
@@ -554,7 +610,7 @@ impl Runtime {
 
     /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&mut self, object: &Object) -> Result<bool, Exception> {
-        self.array_to_ordinary_properties(object);
+        self.array_to_ordinary_properties(object)?;
         self.heap.get_mut(object).extensible = false;
         Ok(true)
     }
@@ -648,6 +704,11 @@ impl Runtime {
             {
                 return false;
             }
+            if let Some(value) = &descriptor.value {
+                // A long string compared with the value is owed as fuel.
+                let current = self.slot(object, slot);
+                self.owed += comparison_units(value, &current, false);
+            }
             if is_accessor {
                 let (get, set) = self.accessor(object, slot);
                 let changes = |field: &Option<Value>, current| {
@@ -711,6 +772,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(false);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -738,6 +800,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(Value::UNDEFINED);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -788,6 +851,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 break;
             };
+            self.charge(1)?;
             current = proto;
         }
         // A writable data property was found, or none: the receiver gets the value.
@@ -811,7 +875,7 @@ impl Runtime {
     pub fn delete(&mut self, object: &Object, atom: Atom) -> Result<bool, Exception> {
         if let Some(Own::Element(_)) = self.own(object, atom) {
             // A hole: the array keeps its other elements as ordinary properties.
-            self.array_to_ordinary_properties(object);
+            self.array_to_ordinary_properties(object)?;
         }
         match self.own(object, atom) {
             Some(Own::Slot(_, flags)) if !flags.has(Flags::CONFIGURABLE) => Ok(false),
@@ -825,7 +889,13 @@ impl Runtime {
 
     /// `[[OwnPropertyKeys]]`: the array indices in ascending order, then the other strings
     /// and then the symbols, each in the order the properties were created.
-    pub fn own_property_keys(&mut self, object: &Object) -> Result<Vec<Name>, Exception> {
+    /// The list is counted against the memory cap while it is held.
+    pub fn own_property_keys(&mut self, object: &Object) -> Result<Keys, Exception> {
+        let payload = self.heap.get(object);
+        let count = payload.fast_elements().map_or(0, <[Value]>::len) as u64
+            + self.heap.get(&payload.shape).props().len() as u64;
+        self.charge(count)?;
+        let room = self.room(count * Room::KEY)?;
         let payload = self.heap.get(object);
         let elements = payload.fast_elements().map_or(0, <[Value]>::len) as u32;
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
@@ -845,8 +915,10 @@ impl Runtime {
         keys.extend(indices.into_iter().map(|(_, key)| key));
         keys.extend(strings);
         keys.extend(symbols);
-        self.charge(keys.len() as u64)?;
-        Ok(keys)
+        Ok(Keys {
+            list: keys,
+            _room: room,
+        })
     }
 
     // ECMA-262's SetIntegrityLevel and TestIntegrityLevel.
@@ -856,6 +928,8 @@ impl Runtime {
             return Ok(false);
         }
         for key in self.own_property_keys(object)? {
+            // Each key may change the object's layout: the charge sees the cap passed.
+            self.charge(1)?;
             let Some(current) = self.get_own_property(object, key.atom())? else {
                 continue;
             };

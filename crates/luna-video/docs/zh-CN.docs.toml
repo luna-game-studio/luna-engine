@@ -1,4 +1,38 @@
+["luna-video::VideoAudio"]
+summary = "视频播放器本帧覆盖的音频：blob `luna-video::pcm` 保存从样本 `start` 起交错排列的 16 位样本。"
+keywords = ["视频音频", "音频样本", "声音"]
+details = '''
+位于其流带有 Vorbis 音轨的视频播放器上：播放器的 blob `luna-video::pcm` 保存它本帧覆盖的交错排列的 16 位小端样本，从每声道样本 `start` 开始，采样率为 `sample_rate`，声道数为 `channels`，供音频模块播放。播放器播放时，各段数据首尾相接；跳转或循环让下一段从新位置开始（`start` 跳变），播放器在结尾停下的那一帧包含直到最后一个样本的剩余部分，而播放器停止、暂停或不在树中时，blob 为空。
+'''
+source = "e59e0b98c216b049"
+
+["luna-video::VideoStream"]
+summary = "`luna.video` 在流的 Ogg 文件（blob `luna-video::ogg`）中找到的内容：画面大小、帧数、音频格式，或 `failed`。"
+keywords = ["视频流", "视频信息", "帧率"]
+details = '''
+`luna.video` 在流实体的 Ogg 文件（即 blob `luna-video::ogg`）中找到的内容，每当 blob 变化时它都重新读取：Theora 画面区域的 `width` 和 `height` 以及它的 `frames`，Vorbis 音轨的 `sample_rate` 和 `channels`（没有音轨时为 0），文件两者都没有或其头部无法解码时为 `failed`。它还写入流的 `luna-ui::UiVideoStream`：来自 Theora 头的 `fps`，以及 `length`（帧数 / fps，没有视频时为音频的长度）。
+'''
+source = "1f9a20e3550eaf05"
+
+["luna.video.ogv.v1.import"]
+summary = "把 `source` 的 blob `luna-scene::source` 中的 Ogg 文件导入为视频流 `asset`。"
+keywords = ["导入视频", "视频导入器"]
+details = '''
+`luna.assets` 的 `.ogv` 导入器，在 `luna.assets` 先于 `luna.video` 加载时注册。它把文件作为 blob `luna-video::ogg` 交给 `asset`，并写入它的 `luna-video::VideoStream` 和 `luna-ui::UiVideoStream`，与 `luna.video` 为任何流写入的相同，因此 `UiVideo.stream` 为该资产的 `video_player` 能播放它。它没有设置。字节不是带 Theora 或 Vorbis 音轨的 Ogg 文件时返回 `INVALID`。
+'''
+source = "a6ef7c92fb8b4a8a"
+
 ["op.video.play_ogv"]
 summary = "在 `video_player` 中播放 Ogg Theora（.ogv）文件：把文件放到一个流实体上，再让播放器指向它。"
-keywords = ["视频"]
+keywords = ["视频", "播放视频", "过场动画", "影片"]
+goal = '''
+视频播放器在原生和浏览器中都按帧精确地显示文件在其位置上的帧。
+'''
+steps = [
+    "用 `asset.import` 导入文件（`luna.video.ogv`，在 `luna.assets` 先于 `luna.video` 加载时），把资产实体用作流；或者生成一个带 `luna-ui::UiVideoStream` 的流实体，把文件的字节作为 blob `luna-video::ogg` 交给它。",
+    "`luna.video` 读取它：写入 `UiVideoStream.length` 和 `fps`，以及 `luna-video::VideoStream`（画面大小、帧数、音频格式，或 `failed`）。",
+    "把播放器的 `luna-ui::UiVideo.stream` 设为流实体；`luna.video` 给播放器一个与画面同样大小的纹理，并让其中保持 `position` 处的帧（`floor(position * fps)`）。",
+    "像对待任何流一样，通过 `UiVideo` 播放、暂停、跳转、循环和更改 `speed_scale`。",
+    "音频模块每帧读取播放器的 `luna-video::VideoAudio` 和 blob `luna-video::pcm`。",
+]
 source = "4b50a2cf295bd2c0"

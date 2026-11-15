@@ -962,12 +962,21 @@ impl fmt::Display for Found {
     }
 }
 
-/// Whether official QuickJS met one of its limits: its memory, its stack, the length of a
-/// string or the time it was given, each an `InternalError`.
-fn met_a_limit(oracle: &Outcome) -> bool {
-    let limit = "InternalError";
-    oracle.printed.contains(&format!("Error(\"{limit}\")"))
-        || matches!(&oracle.ended, Ended::Threw { constructor } if constructor == limit)
+/// What both engines printed before official QuickJS met one of its limits, which are not
+/// compared, and no end. `None` when it met none.
+fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)> {
+    let kept = oracle.limit?;
+    let cut = |outcome: &Outcome| Outcome {
+        printed: outcome
+            .printed
+            .lines()
+            .take(kept)
+            .map(|line| format!("{line}\n"))
+            .collect(),
+        ended: Ended::Normal,
+        limit: None,
+    };
+    Some((cut(luna), cut(oracle)))
 }
 
 /// Runs the program of `seed` on `luna-js` and on `oracle`, which is given the program
@@ -979,12 +988,12 @@ pub fn check(seed: u64, oracle: &mut dyn FnMut(&str) -> Result<Outcome, String>)
     let mut differs = |source: &str| {
         let program = program(source);
         match (run(&program), oracle(&program)) {
-            // Official QuickJS throws an InternalError for its limits alone, which are not
-            // compared.
-            (Ok(_), Ok(oracle)) if met_a_limit(&oracle) => None,
+            (Ok(luna), Ok(oracle)) => match before_a_limit(&luna, &oracle) {
+                Some((luna, oracle)) => difference(&name, &luna, &oracle),
+                None => difference(&name, &luna, &oracle),
+            },
             // Neither ended: each met its limit.
             (Err(_), Err(_)) => None,
-            (Ok(luna), Ok(oracle)) => difference(&name, &luna, &oracle),
             (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
         }
     };

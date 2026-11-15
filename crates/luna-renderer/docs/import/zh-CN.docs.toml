@@ -1,0 +1,80 @@
+# luna.render_import 文档的简体中文译文。
+["luna-renderer::GltfImport"]
+summary = "glTF 导入器的设置：缩放、是否保留相机和光源，以及内嵌纹理的尺寸上限。"
+keywords = ["glTF 导入设置", "模型导入缩放", "内嵌纹理"]
+details = '''
+`luna.render_import.gltf` 的设置，写在描述文件或预设中（`GltfImport.scale = 0.01`，用于以厘米导出的文件）。`scale`（默认 1）与网格位置、节点平移和光源范围相乘；`cameras` 和 `lights`（默认 true）保留文件中的透视相机和 `KHR_lights_punctual` 光源；`max_texture_size`（0 表示不限）把内嵌图像保持宽高比缩小，直到长边放得下。外部图像是各自独立的资产，有各自的设置。
+'''
+source = "6fde430c3e46d478"
+
+["luna-renderer::ImageImport"]
+summary = "图像导入器的设置：尺寸上限和垂直翻转。"
+keywords = ["图像导入设置", "纹理尺寸上限", "垂直翻转"]
+details = '''
+`luna.render_import.image` 的设置，写在描述文件或预设中（`ImageImport = { max_size = 1024 }`）。`max_size`（0 表示不限）把图像保持宽高比缩小，直到长边为 `max_size`，每个纹素取它覆盖的纹素的平均值；`flip_y` 把各行上下颠倒，用于从下到上写行的工具。
+'''
+source = "ba0e95139d83f0f0"
+
+["luna-renderer::MeshImport"]
+summary = "OBJ 导入器的设置：位置的缩放。"
+keywords = ["OBJ 导入设置", "网格导入缩放"]
+details = '''
+`luna.render_import.mesh` 的设置，写在描述文件或预设中（`MeshImport.scale = 0.01`，用于以厘米导出的文件）。`scale` 在构建网格之前与每个位置相乘；默认为 1。
+'''
+source = "9551159e14d6d43e"
+
+["luna-renderer::SvgImport"]
+summary = "SVG 导入器的设置：纹理的尺寸。"
+keywords = ["SVG 导入设置", "矢量图尺寸"]
+details = '''
+`luna.render_import.svg` 的设置，写在描述文件或预设中（`SvgImport = { width = 256 }`）。`width` 和 `height` 是纹理的尺寸；两者都为 0 时取文档的尺寸，其中一个为 0 时保持文档的宽高比。
+'''
+source = "78e359aa1de56389"
+
+["luna.render_import.gltf.v1.import"]
+summary = "把 `source` 的 blob `luna-scene::source` 中的 glTF 或 GLB 文件导入为 `asset` 之下的部件 `textures/`、`materials/`、`meshes/` 和 `scene`。"
+keywords = ["导入 glTF", "GLB 导入", "模型导入"]
+details = '''
+读取 `source` 的 blob `luna-scene::source` 中的 glTF 或 GLB 文件，按 `settings` 上的 `luna-renderer::GltfImport` 在 `asset` 之下生成各部件，每个部件以文件中对应项的名称命名（转成单词并保证唯一，没有名称时为 `<kind>_<index>`）：`textures/<name>`（`luna-renderer::Texture`，内嵌在缓冲区或 data URI 中的图像，缩小到 `max_texture_size`），`materials/<name>`（`luna-renderer::Material`，来自金属度-粗糙度系数、基础色、金属度-粗糙度和法线纹理以及自发光），`meshes/<name>`（`luna-renderer::Mesh`，每个图元的三角形构建为虚拟几何，每个材质一个簇槽；使用多个材质的网格还持有指向它们的 `luna-renderer::MaterialSlots`），以及 `scene`（默认场景的节点树，每个实体都标记为 `Prefab`，带 `luna-scene::Transform`、`luna-renderer::MeshInstance`、未激活的透视 `luna-renderer::Camera`，以及来自 `KHR_lights_punctual` 的 `luna-renderer::DirectionalLight`、`PointLight` 和 `SpotLight`，聚光灯保留 glTF 给出的锥体）。文件之外的缓冲区和图像是源文件的依赖，按 `scan` 列出它们的顺序作为子实体：外部图像是它自己的资产，由材质指向。文件不是 glTF 或指向缺失的缓冲区时返回 `INVALID`；在浏览器中返回 `FAILED`，因为那里没有网格构建器。
+'''
+source = "8aa342aecee095e9"
+
+["luna.render_import.gltf.v1.scan"]
+summary = "列出 glTF 或 GLB 文件放在自身之外的缓冲区（`file`）和图像（`asset`）。"
+keywords = ["glTF 依赖", "外部缓冲区", "依赖扫描"]
+details = '''
+把 `source` 的 blob `luna-scene::source` 中的 glTF 或 GLB 文件在自身之外引用的内容写入它的 blob `luna-scene::deps`，每项一次，经过百分号解码：每个缓冲区一行 `file <path>`，每个图像一行 `asset <path>`（data URI 在文件内部）。文件不是 glTF 时返回 `INVALID`；在浏览器中返回 `FAILED`。
+'''
+source = "cc5a8917a4a012ea"
+
+["luna.render_import.image.v2.import"]
+summary = "把 `source` 的 blob `luna-scene::source` 中的 PNG 或 JPEG 图像解码为 RGBA8，并让 `asset` 成为 `luna-renderer::Texture`。"
+keywords = ["导入图片", "PNG 导入", "JPEG 导入"]
+details = '''
+把 `source` 的 blob `luna-scene::source` 中的 PNG 或 JPEG 图像解码为 RGBA8，应用 `settings` 上的 `luna-renderer::ImageImport`（`flip_y` 把各行上下颠倒；`max_size` 大于 0 时把图像保持宽高比缩小，直到长边为 `max_size`，每个纹素取它覆盖的纹素的平均值），然后给 `asset` 添加组件 `luna-renderer::Texture { width, height }`，并把纹素作为 blob `luna-renderer::pixels`。为 `.png`、`.jpg` 和 `.jpeg` 注册。字节不是 PNG 或 JPEG 图像时返回 `INVALID`。
+'''
+source = "dabf0ef0693a2df1"
+
+["luna.render_import.lvgm.v2.import"]
+summary = "原样采用 `source` 的 blob `luna-scene::source` 中烘焙好的 LVGM 网格，并让 `asset` 成为 `luna-renderer::Mesh`。"
+keywords = ["LVGM 导入", "烘焙网格", "虚拟几何网格"]
+details = '''
+读取 `source` 的 blob `luna-scene::source` 中烘焙好的虚拟几何网格（LVGM 字节，与 luna-vgeo 构建器写出的一致），然后给 `asset` 添加组件 `luna-renderer::Mesh`，并把这些字节作为 blob `luna-renderer::mesh`。它没有设置。在浏览器中同样可用，因为不需要构建任何东西。字节不是有效的 LVGM 网格时返回 `INVALID`。
+'''
+source = "dd023763e765ce4c"
+
+["luna.render_import.mesh.v2.import"]
+summary = "读取 `source` 的 blob `luna-scene::source` 中的 Wavefront OBJ 文本。"
+keywords = ["导入 OBJ", "OBJ 模型", "网格导入"]
+details = '''
+读取 `source` 的 blob `luna-scene::source` 中的 Wavefront OBJ 文本，按 `settings` 上的 `luna-renderer::MeshImport.scale` 缩放其位置，构建成虚拟几何网格，然后给 `asset` 添加组件 `luna-renderer::Mesh`，并把网格作为 blob `luna-renderer::mesh`。文本不是 OBJ 网格时返回 `INVALID`；在浏览器中返回 `FAILED`，因为那里没有网格构建器。
+'''
+source = "d93270d7906882b9"
+
+["luna.render_import.svg.v1.import"]
+summary = "把 `source` 的 blob `luna-scene::source` 中的 SVG 文档光栅化，并让 `asset` 成为 `luna-renderer::Texture`。"
+keywords = ["导入 SVG", "矢量图导入", "SVG 光栅化"]
+details = '''
+用 resvg 按 `settings` 上的 `luna-renderer::SvgImport` 给出的尺寸（0 表示文档的尺寸；一边为 0 时保持文档的宽高比）把 `source` 的 blob `luna-scene::source` 中的 SVG 文档光栅化，然后给 `asset` 添加组件 `luna-renderer::Texture { width, height }`，并把非预乘 alpha 的纹素作为 blob `luna-renderer::pixels`。文档中的文字不会绘制。在浏览器中同样可用。字节不是 SVG 文档时返回 `INVALID`。
+'''
+source = "99b192b7baa14196"

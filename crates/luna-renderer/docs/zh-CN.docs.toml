@@ -1,4 +1,386 @@
+# luna.renderer 文档的简体中文译文。
+["luna-renderer::AmbientOcclusionSettings"]
+summary = "屏幕空间环境光遮蔽，一个后处理设置组。"
+keywords = ["环境光遮蔽", "屏幕空间遮蔽", "缝隙变暗"]
+details = '''
+`ambient_occlusion`（0 关闭，1 完整效果）是效果的强度：表面的间接光（来自 `luna-renderer::Sky`）乘以 1 减去 `ambient_occlusion` 与像素周围几何体挡住的表面周围半球比例之积，所以为 1 时，四面都被围住的表面得不到间接光。这个比例由每个视图的一个单独通道根据深度缓冲和 `ao_radius` 米内的法线测量一次（这个半径限制在帧高度的十分之一以内，跨度不到帧高度 2% 的地方逐渐淡出），并在光照读取之前沿每个表面过滤。它只会去掉间接光，透明表面不受它影响。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "abe61f27900b825a"
+
+["luna-renderer::AntialiasingSettings"]
+summary = "抗锯齿与锐化，一个后处理设置组。"
+keywords = ["抗锯齿", "锐化", "时间抗锯齿"]
+details = '''
+`antialiasing` 为 0 关闭，1 FXAA（色调映射之后的一个通道，柔化色调映射后帧中最硬的边缘），2 TAA（每帧把帧抖动一个像素的若干分之一，抖动序列为 Halton(2, 3)，再与重投影的上一帧一起解析：自上一帧以来像素移动不到帧高度五十分之一处保留 90% 的历史，移动超过五分之一处不保留历史，每个像素跟随邻域中最近的表面；历史与目标同样大小，所以 `render_scale` 让帧画得比目标小时，解析时会把帧放大，帧的每个抖动采样按到各纹素中心的距离计入周围的历史纹素，帧的材质图像按目标像素所选的 mip 级采样；尺寸改变或相机切换时历史重置，此后的第一帧只用该帧本身放大）；其他值都是关闭。它是一种模式，所以体积不混合它，而是在混合权重达到一半时把它切换为体积自己的值。TAA 做平均，所以比 FXAA 柔和；它会自动打开运动矢量通道。`sharpen` 是图像的锐化强度，锐化让边缘更陡，0 不做处理：放大通道在每种渲染缩放下都用同一个滤波器锐化（以目标尺寸绘制的帧只为锐化运行这个通道），任何像素的改变都不超过它周围对比度的四分之一乘以 `sharpen`，调试视图从不锐化。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "2c35fa4e1ee13f5c"
+
+["luna-renderer::BloomSettings"]
+summary = "泛光，后处理设置组之一：帧中最亮的光溢出到其边缘之外。"
+keywords = ["泛光", "后处理", "后处理设置", "辉光"]
+details = '''
+`bloom_intensity` 为 0 时泛光关闭；否则用 `bloom_threshold`（适应后的人眼看到的场景亮度）做阈值，`bloom_threshold_knee` 是软拐点，`bloom_clamp` 是高光上限，`bloom_base_mix` / `bloom_high_mix` 分别对应宽、窄两部分 mip。在 `luna.renderer` 单例上，这个组的设置是项目的设置，每个视图都从它们开始，组的 `override_*` 字段被忽略。在带有 `luna-renderer::PostFxVolume` 的实体上，它是体积混合进来的内容：每项设置只在其 `override_<setting>` 为 true 时生效（`bloom_intensity` 对应 `override_bloom_intensity`，依此类推），所以体积改一项设置时不必重述其余的画面风格，也只需持有它要改的组。覆盖开关和其他字段一样，可以从脚本、场景文件或 `luna.registry.set` 按名称写入，并按名称存储。每个设置组都这样读取和混合：数值按体积的权重混合，无法混合的设置会注明由体积切换。
+'''
+examples.1.title = "调高项目的泛光，再读取视图渲染所用的设置"
+source = "1ddf5268205b77b6"
+
+["luna-renderer::Camera"]
+summary = "透视相机，沿本地 -Z 方向观察，垂直视场角为 `fov_y`（弧度）。"
+keywords = ["相机", "摄像机", "视场角", "主相机"]
+details = '''
+透视相机，沿本地 -Z 方向观察，垂直视场角为 `fov_y`（弧度）；比 16:9 更宽的视图保持 16:9 时的水平视场角。`active` 非零表示相机参与渲染：没有 `target` 时它是主相机（实体顺序中第一个这样的相机），画到帧输出上；有 `target` 时（一个 `luna-renderer::GpuTexture` 实体，`format` 为 0（`rgba8unorm`），`usage` 含 4（渲染目标）），它每帧把自己的视图渲染到该纹理中，尺寸与纹理一致（只有场景：没有叠加层、UI 和槽中的通道）。帧中稍后的通道和 UI 绘制采样的是已完成的视图。`render.stats` 在 `views` 中统计视图数量。
+'''
+source = "126dc2094a3dce04"
+
+["luna-renderer::CameraArtifactsSettings"]
+summary = "相机给图像添加的效果：暗角、胶片颗粒、色差、淡出和镜头光晕，一个后处理设置组。"
+keywords = ["暗角", "胶片颗粒", "色差", "镜头光晕"]
+details = '''
+`vignette` 为 0 时关闭，`vignette_shape` 让它变窄；`grain` / `grain_size` / `grain_speed` 添加动态胶片颗粒，颗粒直径为帧高度的 `grain_size` 倍（默认在 1080 行时为 1.6 像素）；`chromatic_aberration` 让颜色通道向边缘分离，在帧的边缘处，红色和蓝色各自从距绿色这一比例帧高度的位置读取；`fade` 让帧变黑；`lens_flare`（0 关闭）是太阳在镜头中产生光晕的强度，光晕是沿太阳到帧中心连线排列的鬼影，只在太阳位于视野内且没有实体遮挡它时绘制。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "993004a6845942a8"
+
+["luna-renderer::ColorGradingSettings"]
+summary = "调色和调色表，一个后处理设置组。"
+keywords = ["调色", "颜色分级", "查找表", "LUT 调色"]
+details = '''
+调色由作用于整幅图像的五个参数（`saturation`、`contrast`、`gamma`、`gain` 为 1 时中性，`offset` 为 0 时中性）和每个色调范围（`*_shadows`、`*_midtones`、`*_highlights`）上相同的五个参数组成：整幅图像的参数乘进每个范围的参数（偏移相加），各范围按图像调色前的亮度（luma）加权，分界为 `shadows_max` 和 `highlights_min`，所以作用于整幅图像的 `gain` 永远不会把像素从一个范围移到另一个范围。调色和白平衡全部为中性的视图完全不做调色。`grading_lut` 指向一个 `luna-renderer::Texture`，它是图像编辑器制作的那种调色表：N 个 N x N 纹素的切片并排排列（宽 N²、高 N；通常为 16 和 32，从图像中读出，其他形状的图像不是调色表），红色在切片内横向变化，绿色纵向变化，蓝色逐切片变化，索引和存放的都是为屏幕编码的颜色。色调映射在色调曲线之后用每个像素在表中查找，取它的蓝色两侧的两个切片，并按 `grading_lut_weight`（0 到 1，0 关闭）把结果混入，在暗角、颗粒和淡出之前；调试视图不应用它。这个权重和其他数量一样由体积混合；调色表无法混合，所以由体积切换：覆盖它的体积在其覆盖范围内以任意权重替换它，并由权重让它淡入（从一张表换到另一张是硬切）。视图第一次应用调色表的那一帧，它作为单独的纹理上传；视图应用它期间它保留在 VRAM 缓存中，之后像材质纹理一样被逐出；纹素改变时重新上传。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "5f9ee581de2ac0a8"
+
+["luna-renderer::DebugBatch"]
+summary = "为线条集的批量绘制保存的三角形：blob `luna-renderer::batch_vertices` 和 `luna-renderer::batch_indices`。"
+keywords = ["调试批次", "批量绘制", "调试三角形"]
+details = '''
+为线条集的批量绘制保存的三角形：blob `luna-renderer::batch_vertices` 和 `luna-renderer::batch_indices`。索引超出顶点范围或数量不是 3 的倍数的批次不会绘制。销毁它即释放它。
+'''
+source = "70527f6116a82c6c"
+
+["luna-renderer::Decal"]
+summary = "一个盒子，把材质涂到盒内的不透明表面上，就像把海报印在它覆盖的东西上。"
+keywords = ["贴花", "投射贴图", "弹孔"]
+details = '''
+持有 `Decal` 和 `Transform` 的实体是一个盒子：平移是盒子中心，缩放是半尺寸。它沿盒子自身的 +Z 投射，把 `material`（一个 `Material` 实体；没有则用默认材质）的图像铺在盒子的 XY 面上，u 沿 +X，v 沿 -Y。一个单独的通道在表面之后、光照之前把每个盒子画进 G-buffer，所以贴花改变的是表面的材质，并接受表面本该接受的光照，开销是盒子覆盖的像素数。材质基础色的 alpha 乘以其图像的 alpha，就是表面有多少变成贴花。`channels` 说明写入哪些内容：`albedo`（1）基础色，`normal`（2）材质的法线图像，围绕盒子的 +Z（没有法线图像时就是盒子的 +Z），`roughness_metalness`（4）材质的粗糙度和金属度，`emission`（8）材质的自发光，加到表面发出的光上；默认是反照率、粗糙度和金属度以及自发光。重叠的贴花按 `order` 从低到高落下，`order` 相同时按实体，所以移除一个不会改变其他贴花的顺序。`fade` 是盒子深度中向两端淡出的比例（0 在两端截断）。背离盒子轴线超过 `normal_threshold` 允许的表面保持原样（0 只让贴花落在朝向轴线的表面上，1 涂满盒内的一切）。带 `NoDecals` 的实例、无光照表面、动态网格和透明表面不接受贴花。
+'''
+source = "6f10b47a4f6abd88"
+
+["luna-renderer::DepthOfFieldSettings"]
+summary = "景深，一个后处理设置组。"
+keywords = ["景深", "焦距", "背景虚化"]
+details = '''
+`dof_blur` 为 0 时景深关闭；否则在泛光之前，让以 `dof_focus` 为中心、`dof_region` 米之内的内容保持清晰，其余部分模糊：近侧经过 `dof_near` 米、远侧经过 `dof_far` 米，模糊半径逐渐增大到帧高度的 `dof_blur` 倍。屏幕上的长度都是帧高度的比例，所以在任何分辨率和 `render_scale` 下效果都一样。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "5013a1fbd4c8753c"
+
+["luna-renderer::DirectionalLight"]
+summary = "来自无限远处、沿实体自身 -Z 方向传播的光，以及它投下的阴影。"
+keywords = ["平行光", "方向光", "太阳光", "级联阴影"]
+details = '''
+光沿实体自身的 -Z 传播，所以由实体的旋转决定它的朝向（`luna-scene::Transform`），没有姿态的实体沿世界的 -Z 向下照射。`color` 乘以 `illuminance` 是光在单位面积上送到正对它的表面的量：正对它的白色漫反射表面反射 `illuminance` 除以 pi。glTF 平行光的勒克斯值原样作为 `illuminance`。太阳是最亮的平行光，与阴影设置无关；两个一样亮时取实体 id 较小的那个：天空、雾和镜头光晕都跟随它，它投射阴影时级联也从它绘制。不投射阴影的太阳让帧没有级联；不会有更暗的平行光代替它投射。隐藏的平行光不参与绘制，这需要实体有 `Transform`。阴影属于光本身。`cast_shadows` 打开且 `shadow_strength` 大于 0 时（默认都是如此：1 在被遮挡处去掉这束光的全部，小于 1 只是变暗），太阳会投射阴影：能给相机所见内容投影的三角形从太阳自己的视角剔除，所以相机看不到的投射体也会投影，再从太阳视角画进级联贴图（共 `RenderSettings::shadow_cascades` 张，每边 `RenderSettings::shadow_map_size` 个纹素），级联贴图贴合相机在 `shadow_distance` 米之内所见的内容，每级的终点到眼睛的距离是上一级的两倍，所以最近的一级最密。光照计算用覆盖该像素的那一级测试太阳，偏移取自贴图的纹素大小和表面的斜率，使表面不会遮挡自己，再加上 `shadow_bias` 米（默认为 0：常量偏移会让比它薄的物体的阴影消失）。阴影在 `shadow_distance` 的最后 `shadow_fade` 部分（默认十分之一）内淡出，此外不再有阴影；`shadow_blend` 是一级级联在自身范围内渐变到下一级的比例，让密度的变化成为斜坡而不是台阶（0 在边界处截断）。只要绘制它们所用的内容没有变化，这些贴图就保留，也不为它们做剔除或绘制；相机在最近一级的一个纹素之内移动时也保留它们。不是太阳的平行光不投射阴影。
+'''
+examples.1.title = "一个垂直向下照射的太阳，阴影浓度减半，延伸到六十米"
+source = "c812b934631f3d99"
+
+["luna-renderer::DynamicMesh"]
+summary = "每帧从实体的 blob `luna-renderer::dynamic_vertices` 和 `luna-renderer::dynamic_indices` 绘制的三角形网格。"
+keywords = ["动态网格", "程序化网格", "逐帧网格"]
+details = '''
+每帧从实体的 blob `luna-renderer::dynamic_vertices` 和 `luna-renderer::dynamic_indices` 绘制的三角形网格，使用 `Material` 实体 `material`（没有则用默认材质；它的纹理不会被采样：动态网格没有纹理坐标）。索引超出顶点范围或数量不是 3 的倍数的网格不会绘制。它从每个投射阴影的光源投下阴影；打开运动矢量时，它根据上一帧的顶点写出自己的运动（第一帧或顶点数变化时没有运动）。材质的混合方式照常生效：镂空网格按 alpha 与裁剪阈值比较，整体保留或丢弃，与没有图像的簇镂空相同，并按绘制的样子投射阴影；混合或叠加的网格在前向通道中绘制，以其中点为准整体排在透明簇之间，不投射阴影，也不写运动。
+'''
+source = "d920f736fe0fc8eb"
+
+["luna-renderer::ExposureSettings"]
+summary = "曝光与人眼适应，一个后处理设置组。"
+keywords = ["曝光", "自动曝光", "人眼适应"]
+details = '''
+`exposure` 以 EV 为单位偏移曝光（`2^exposure`；项目从 -0.6 开始）。`auto_exposure`（0 关闭，1 完全打开）是视图采用的人眼适应程度，这个数量和其他数值一样由体积混合：大于 0 时，每个视图（主视图，以及每个带目标的相机）在 GPU 上测量自己帧的平均对数亮度，并把曝光朝着让中灰落在其上的方向调整，从第一次测量的那一帧开始：场景变亮时（曝光下降）以每秒 `adapt_to_bright` 的速度，变暗时（曝光上升）以 `adapt_to_dark` 的速度，范围在 `exposure_min` 和 `exposure_max` EV 之间；适应后的曝光在泛光阈值之前乘到场景上，`exposure` 仍是美术自己的偏移，在泛光之后应用。人眼适应的曝光保存在 GPU 上，不会报告。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "50d1aab4714040bd"
+
+["luna-renderer::Fog"]
+summary = "弥漫整个场景空气中的雾：每个视图都隔着它看天空、不透明和透明表面以及发丝。"
+keywords = ["雾", "高度雾", "体积光"]
+details = '''
+一个场景只有一个雾；有多个时使用实体 id 最小的那个，并且不读取 `Transform`。`density` 是雾在 `height`（世界坐标，米）处每米吸收的光的比例；高于这个高度时按 `exp(-height_falloff * (y - height))` 变稀，`height_falloff` 为 0 时在所有高度都一样浓。它从 `start_distance` 米处一直填充每条视线到 `cutoff_distance` 米处（0 表示没有终点），最多遮住其后方内容的 `max_opacity`（0 到 1）。什么都没碰到的光线带着沿途的全部雾，所以在均匀的雾中，地平线处的天空就是雾自己的光，而随高度变稀的雾让正上方的天空几乎保持原样。雾自己的光是 `color`，加上散射向眼睛的太阳光（朝太阳看时最亮；`shadows` 打开时（默认如此），太阳照不到的空气中没有这部分光，所以穿过缝隙的光束是亮的，墙后的空气不亮），再加上每个范围（聚光灯还要加上锥体）包含光线所经空气的点光源和聚光灯：灯在雾中发光，直到它的范围。这部分光沿每条光线在八个点上读取。没有雾时，天空间接光的地面反弹的是雾的默认颜色。
+'''
+examples.1.title = "谷底高 40 米的山谷中的浓雾，向上逐渐变稀"
+source = "398b7aad2a503c10"
+
+["luna-renderer::GpuBuffer"]
+summary = "渲染器跨帧保留的缓冲区。"
+keywords = ["GPU 缓冲区", "存储缓冲区", "显存缓冲"]
+source = "fbf915fa1054b273"
+
+["luna-renderer::GpuReadback"]
+summary = "每帧在帧的通道运行之后，从 `GpuBuffer` 实体 `source` 的第 `offset` 字节起回读 `size` 字节（4 的倍数）。"
+keywords = ["GPU 回读", "回读", "读回显存"]
+details = '''
+每帧在帧的通道运行之后，从 `GpuBuffer` 实体 `source` 的第 `offset` 字节起回读 `size` 字节（4 的倍数）。每次复制在若干帧之后落到本实体的 blob `luna-renderer::readback` 中；最新到达的那次替换该 blob。
+'''
+source = "11a5f529868c5dd4"
+
+["luna-renderer::GpuTexture"]
+summary = "一张 `width` x `height`、格式为 `format`（0 `rgba8unorm`，1 `rgba16float`，2 `r32float`，3 `r32uint`，4 `depth32float`）的 GPU 纹理，通道按 `usage` 使用它。"
+keywords = ["GPU 纹理", "渲染目标", "存储纹理"]
+details = '''
+一张 `width` x `height`、格式为 `format`（0 `rgba8unorm`，1 `rgba16float`，2 `r32float`，3 `r32uint`，4 `depth32float`）的 GPU 纹理，通道按 `usage` 使用它：1 采样，2 存储，4 渲染目标，可按位或组合。它可选的 blob `luna-renderer::pixels`（纹素按行从上到下，正好 `width * height` 个）每次被设置时都会上传。
+'''
+source = "12835527412c3a52"
+
+["luna-renderer::LineSet"]
+summary = "在光照后的帧上方每帧绘制的调试几何，直到它改变或实体被销毁：实体的线条、三角形、文字和批次 blob。"
+keywords = ["调试线条", "调试绘制", "线框"]
+details = '''
+在光照后的帧上方每帧绘制的调试几何，直到它改变或实体被销毁：实体的 blob `luna-renderer::lines`、`luna-renderer::triangles`、`luna-renderer::text` 和 `luna-renderer::batch_draws`。颜色为 sRGB RGBA8，按 alpha 混合。`depth_test` 隐藏场景后方的部分；`cast_shadow` 让它的三角形和批量绘制像场景自身的几何一样，从每个投射阴影的光源向场景投下阴影（它的线条不投射阴影，也不会画在帧上方：投射阴影的线条集不绘制线条）。
+'''
+source = "ad5612c752c9b489"
+
+["luna-renderer::Material"]
+summary = "以本材质实体绘制的簇所用的表面参数和纹理（Texture 实体）。"
+keywords = ["材质", "表面参数", "透明混合", "镂空"]
+details = '''
+`blend` 决定表面如何覆盖其后方的内容，别的都不决定：alpha 无论在 `base_color` 中还是在图像中、来自文件还是渲染目标，都不会改变它。`opaque`（默认）完整绘制表面，由延迟通道着色，不管它的 alpha 是多少。`cutout` 对每个片元要么完整绘制，要么完全不画：alpha（`base_color` 的 alpha 乘以图像的 alpha）低于 `alpha_cutoff` 的片元被丢弃，0 保留所有片元；镂空表面属于延迟帧，按画出来的部分投射阴影，镂空的部分让光透过。`blend` 在前向通道中按深度顺序，以该 alpha 把表面叠在帧上；`add` 在同一个通道中把它的光乘以该 alpha 加到后方内容上，所以只会变亮、从不变暗，它前方的雾遮住这部分光的一定比例，但不加上雾自己的光。混合或叠加的表面不投射阴影。在 `DynamicMesh` 上，混合方式同样生效，只是没有图像：镂空网格按 `base_color` 的 alpha 整体保留或丢弃，混合或叠加的网格以其中点为准整体排在透明三角形之间，它自己的三角形按索引列出的顺序绘制。`StrandSet` 没有材质，它的任何部分都不混合。`alpha_cutoff` 只对镂空表面读取。`shading` 决定光如何到达表面，两条路径都一样：`lit`（默认）接受每个光源和天空的光，带太阳的级联阴影和每个光源的衰减；`unlit` 只显示基础色和自发光，不显示场景贡献的任何东西，也没有屏幕空间反射，所以看起来像自己颜色的辉光、招牌或彩色玻璃窗；`transmitting` 受光照，同时让每个光源的光从背面透过，就像树叶或灯罩一样，透过的光从不超过照到背面的光，并被遮挡背面的东西遮挡。`metallic` 和 `roughness` 输入 BRDF，`roughness` 还会让反射波瓣变宽。`emissive` 在着色之后加上，不受光照影响。`base_color_tex`、`normal_tex`、`metal_rough_tex` 和 `emissive_tex` 指向 `Texture` 实体，它们与对应参数相乘或替换对应参数，缺少时按参数写的值使用。`distortion` 只影响混合表面：它是表面的折射率减一，表面后方的不透明场景按眼睛看到的表面朝向乘以这个值偏移读取，单位为帧尺寸的比例；0 让场景直接透过，扭曲表面后面的透明表面保留，不偏移。透明表面用顶点法线着色，显示的面与不透明表面相同：`RenderSettings::backface_culling` 打开时，封闭的透明物体只剩靠近的一半。
+'''
+examples.1.title = "生成一个浅灰色材质，再让它更有光泽"
+source = "05326ddc845448a4"
+
+["luna-renderer::MaterialSlots"]
+summary = "网格的簇使用多个材质槽时的材质列表：簇槽 `s` 绘制 `materials[s]`。"
+keywords = ["材质槽", "多材质", "子材质"]
+details = '''
+`luna-renderer::MeshInstance.material` 指向一个持有 `MaterialSlots` 的实体时，实例用簇所在槽的材质绘制其网格的每个簇：槽 `s` 用 `materials[s]`，没有则用默认材质。最多 16 个槽；超出最后一个材质的槽绘制的是渲染器排在它之后的某个材质。glTF 导入器给每个图元使用多个材质的网格加上一个。
+'''
+source = "f348336943d7fd84"
+
+["luna-renderer::Mesh"]
+summary = "网格资产；它的几何体是实体的 blob `luna-renderer::mesh`（LVGM）。销毁它即释放 GPU 上的网格。"
+keywords = ["网格", "网格资产", "虚拟几何"]
+source = "4dfb1424f1a95ee9"
+
+["luna-renderer::MeshInstance"]
+summary = "在实体的姿态上，用材质实体 `material` 绘制网格实体 `mesh`。"
+keywords = ["网格实例", "绘制网格", "模型实例"]
+details = '''
+在实体可见期间，于它的 `luna-scene` 姿态（`RenderTransform`，没有则为 `GlobalTransform`）上，用材质实体 `material`（没有则用默认材质）绘制网格实体 `mesh`。网格的簇槽 `s` 绘制材质的槽 `s`（见 `Material`）。
+'''
+source = "7077d827d2f71a7b"
+
+["luna-renderer::MotionBlurSettings"]
+summary = "运动模糊，一个后处理设置组。"
+keywords = ["运动模糊", "快门时间", "运动矢量"]
+details = '''
+`motion_blur`（0 关闭）是以秒为单位的快门时间：它沿每个像素自上一帧以来的运动拖影，拖影长度为按场景时钟（`Time.delta`，时钟不步进时为六十分之一秒）计算的每秒运动乘以快门时间，所以在任何帧率下拖影都一样长（在每秒 60 帧时，1/60 拖出一帧的运动），最多为帧高度的 `motion_blur_max`（默认 0.022，1080 行时为 24 像素）。运动来自运动矢量通道：一个计算通道，逐像素写出该像素的表面在上一帧中的位置（`current_ndc - previous_ndc`；相机转动时天空随之运动）；当运动模糊、TAA 或跨帧平均的反射读取它时，或运动调试视图显示它时，视图才记录它。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "a6ade46736dd2865"
+
+["luna-renderer::NoDecals"]
+summary = "标记不被任何 `Decal` 涂抹的 `MeshInstance`。"
+keywords = ["禁用贴花", "排除贴花"]
+source = "4a3b3a27932649c6"
+
+["luna-renderer::PointLight"]
+summary = "从实体的 `GlobalTransform` 位置发出的光，在 `range` 处衰减为零。"
+keywords = ["点光源", "灯光", "光照范围"]
+details = '''
+`color` 乘以 `intensity` 是灯在一米外送到正对它的表面上的量；在距离 `d` 处是 `intensity` 除以 `d` 的平方，再乘以窗口函数 `(1 - (d / range)^4)^2`，在 `range` 处正好为零，`range` 的单位是米。glTF 点光源的坎德拉值原样作为 `intensity`。阴影属于光本身，与 `SpotLight` 相同：`cast_shadows` 打开且 `shadow_strength` 大于 0 时（默认都是如此），阴影朝光源四周各方向画进渲染器阴影图集的六个图块，每个图块沿一条轴向外、宽四分之一圈，并在防止表面落进自身阴影的偏移上加上 `shadow_bias` 米（默认为 0）；不透明和透明表面都接受阴影。这六个图块是图集八个图块中横三竖二的一块区域，所以同时可以有一个点光源和两个聚光灯投射阴影；点光源和聚光灯一起排名，排名在内但找不到空闲区域的点光源被排除，计入 `shadow_casters_left_out`，排在它之后的光源仍然获得图块。
+'''
+source = "e723365ff485f17d"
+
+["luna-renderer::PostFxVolume"]
+summary = "一个盒子，把其实体上的后处理设置组混合进眼睛位于盒内或距盒 `blend_radius` 之内的每个视图。"
+keywords = ["后处理体积", "体积混合", "局部后处理"]
+details = '''
+盒子是实体自身姿态（`luna-scene::GlobalTransform`）周围的 `half_extents`，所以旋转或缩放的实体就是旋转或缩放的盒子。重叠的体积按 `priority` 顺序应用（高的在后），优先级相同时较大的盒子先应用，所以较紧凑的体积胜出。`blend_weight`（0 到 1）缩放体积的作用，`blend_radius` 是它在盒外多远处开始淡入；`bounded` 为 false 时，无论盒子在哪，它都作用于每个视图。它混合的是它自己实体上的设置组（`luna-renderer::BloomSettings` 等），每项设置只在组的 `override_<setting>` 为 true 时生效；没有任何组的体积什么都不混合，也不计数。`render.stats` 在 `post_fx_volumes` 中报告有多少个体积作用于主视图。
+'''
+examples.1.title = "相机走进的一个色调更冷、带暗角的房间"
+source = "ffcb977a6c17830d"
+
+["luna-renderer::Probe"]
+summary = "一个球或盒子，从中心捕获周围的场景，盒内的表面用它的光代替天空的光。"
+keywords = ["探针", "反射探针", "环境光照"]
+details = '''
+持有 `Probe` 和 `Transform` 的实体是一个体积：`shape` 为 0（默认）时是球，中心为平移，半径为最大的缩放分量；`shape` 为 1 时是盒子，半尺寸为缩放，随实体旋转。渲染器从中心把场景画进六个面，每帧一个面（一个 128 x 128 像素、视场角四分之一圈的视图，受光照，在色调映射之前截取，不含后处理体积、人眼适应、调试视图、叠加层、发丝和动态网格），然后把它们预过滤成八级 mip 链，最后一级是辐照度。`update` 决定何时捕获：0（默认）在探针出现时以及中心每次移动时，1 在出现时，2 反复捕获，让探针跟上不断变化的场景；等待捕获的探针轮流进行，所有探针合计每帧一个面。体积内的表面用探针的光代替天空的光，两项都是：法线周围的辐照度，表面把它散射出去；以及沿镜面反射方向、按粗糙度模糊的光，表面把它反射出去。反射在反射光线离开体积的位置读取，所以贴合房间的盒子能让每面墙显示在它所在的位置，而球只在中心及其附近是准确的。`intensity`（默认 1）与探针发出的光相乘。`blend`（0 到 1，默认 0.2）是体积中探针逐渐淡出的比例：为 0 时探针的值一直保持到边缘，大于 0 时，外侧的 `blend` 部分按权重与天空以及到达该点的其他探针混合，所以相邻探针接合时没有接缝。一个像素最多采用四个探针，体积最小的优先。同时有八个探针持有捕获结果，每个 1 MiB 的面（共 8 MiB，在第一个探针出现时创建）：没有持有捕获结果的探针（按实体顺序在这八个之后），以及第一次捕获尚未完成的探针，改为显示 `color`，它的 rgb 是在各方向都相同的辐亮度，alpha 是它覆盖天空的程度（0，即默认值，保留天空）。透明表面与不透明表面一样接受探针；发丝接受天空。`render.stats` 统计 `probes`、`probes_captured`、`probes_left_out`（没有捕获槽）、`probe_overflow` 和 `probe_faces_drawn`。
+'''
+source = "4dfb5dc56aa62c8e"
+
+["luna-renderer::ReflectionSettings"]
+summary = "屏幕空间反射，一个后处理设置组。"
+keywords = ["屏幕空间反射", "反射", "镜面反射"]
+details = '''
+`reflections`（0 关闭）让每个有光泽像素的反射光线在深度缓冲中步进，最远 `reflection_distance` 米，并按找到结果的可信程度用它代替表面所反射的环境：在 `reflections` 为 1 且命中点紧挨表面时完全代替，光线走得越远越少，到 `reflection_distance` 时为零；在粗糙度低于 `reflection_roughness` 的最后四分之一范围内也逐渐减少，到该值时为零。比这更粗糙的表面，或什么都没找到的光线，保留环境反射，0 只关闭这个屏幕空间部分。光线是表面自身波瓣在每个像素、每帧上的一个采样，所以 `reflection_temporal`（0 关闭）是保留上一帧反射的比例：于是各帧平均成整个波瓣；解析时，在表面自上一帧以来移动超过帧高度五分之一处、尺寸改变或相机切换时丢弃过去的结果，把它钳制到新一帧邻域所反射的范围内，并把没有过去结果的像素在它自己的表面上过滤。屏幕外的*几何体*不会出现在反射中。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "e8dba83a7f000a2a"
+
+["luna-renderer::RenderPass"]
+summary = "每帧在槽 `slot`（槽名称的符号，例如 `overlay`）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。"
+keywords = ["渲染通道", "自定义通道", "计算着色器", "渲染槽"]
+details = '''
+每帧在槽 `slot`（槽名称的符号，例如 `overlay`）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。各槽按帧中运行的顺序为：`simulate`（剔除之前的计算：毛发、粒子），`after_gbuffer`（G-buffer 写入之后：贴花、额外的 G-buffer 写入），`after_lighting`（紧接光照之后，写入 HDR 图像），`post_process`（就在色调映射之前，写入 HDR 图像），`overlay`（色调映射和调试线条之后，写入输出图像）和 `ui`（UI 之后，写入输出图像）。`shader` 指向一个实体，它的 blob `luna-renderer::wgsl` 存放 WGSL；通道的 blob `luna-renderer::bindings` 说明其组 0 的各绑定绑定什么。`kind` 为 0，计算（入口 `main`，派发 `groups` 个工作组；设置了 `GpuBuffer` `args` 时，改用其 `args_offset` 处的参数），1，全屏（入口 `fs_main`，覆盖目标的每个像素绘制），或 2，间接绘制（入口 `vs_main` 和 `fs_main`，用 `args` 的 `args_offset` 处的参数做一次间接绘制）。绘制输出到 `GpuTexture` `target`，没有时输出到该槽的帧图像。采样自己正在绘制的帧图像的通道，看到的是通道之前的图像。帧图像的大小是帧的绘制尺寸，即目标尺寸乘以 `render_scale`。`overlay` 槽的 `output` 也是如此，但在时间解析放大的帧中（`antialiasing` 为 2，受光照的视图）除外：那里的 `output` 是目标尺寸，其他帧图像仍是帧的尺寸，按像素下标读取它们的通道要在那里缩放坐标。`ui` 槽的 `output` 始终是目标尺寸。
+'''
+source = "f017ba6ceb55baff"
+
+["luna-renderer::RenderSettings"]
+summary = "`luna.renderer` 单例上的渲染器设置，每帧读取。"
+keywords = ["渲染设置", "调试视图", "渲染缩放", "阴影贴图"]
+details = '''
+`luna.renderer` 单例上的渲染器设置，每帧读取。由游戏写入；agent 在 `script.eval` 中用 `luna.registry.set` 设置它们。`debug_view` 是输出所显示视图的编号，0 是受光照的帧，1 到 11 是第一个示例标题列出的调试视图；`lod_threshold_px` 是绘制的簇允许的最大屏幕空间误差，以像素计；`occlusion` 打开基于深度金字塔（HZB）的两遍遮挡剔除，它从不改变图像；`backface_culling` 剔除法线锥背向眼睛的簇以及背面三角形，这不改变封闭不透明网格的图像；封闭的透明网格打开它时只有一层，关闭时有两层；`render_scale` 是帧的绘制尺寸占目标尺寸的比例。在受光照的视图中 `antialiasing` 为 2 时，由时间解析放大：它的历史是目标尺寸，并跨帧积累比帧像素更细的细节，此时泛光、色调映射、调试叠加层和 `overlay` 槽都以目标尺寸工作。用其他抗锯齿方式时，以及在调试视图中，色调映射、抗锯齿和调试叠加层之后的放大通道把它恢复到目标尺寸（1.0 按完整尺寸绘制，只为 `luna-renderer::AntialiasingSettings.sharpen` 运行这个通道）；`shadow_map_size`（默认 2048，16 到 8192）是太阳阴影每张级联贴图的边长，以纹素计，`shadow_cascades`（默认 4，1 到 4）是阴影范围分成的级联数，每一级的终点是下一级终点的一半；画进纹理的视图使用的贴图边长取 `shadow_map_size` 和纹理长边两倍向上取整到 2 的幂两者中的较小值，所以小视图使用小贴图。这些是渲染器自己的开关，对每个视图都相同，体积不会改变它们；视图的画面风格在后处理设置组中（`luna-renderer::BloomSettings` 等），由体积混合。
+
+`luna.renderer` 单例持有它和项目的后处理设置组，每种一个。
+'''
+examples.1.title = "按簇给像素着色（0 光照，1 反照率，2 法线，3 簇，4 LOD，5 速度，6 反射，7 级联，8 深度，9 天空，10 雾，11 光照复杂度）"
+examples.2.title = "调整剔除：更粗的 LOD，不做遮挡剔除和背面剔除"
+source = "81542f9ea61226b1"
+
+["luna-renderer::Sky"]
+summary = "天空：没有表面处绘制的内容，以及它以绘制时的辐亮度送给每个表面的光。"
+keywords = ["天空", "大气散射", "云层", "天空盒"]
+details = '''
+每个场景一个：有多个时，实体最小的那个负责绘制和照明；没有时，渲染器绘制默认天空，一种浅蓝色，没有大气、太阳圆盘和云。太阳是最亮的 `luna-renderer::DirectionalLight`，不属于天空。天空从 `horizon`（地平线及其以下）过渡到 `zenith`（正上方），为线性 rgb 辐亮度。`atmosphere`（0 到 1）把它向太阳光穿过空气的散射光混合：头顶为蓝色，越靠近地平线和太阳越亮，太阳下沉时变红，太阳落下后剩下渐变的五分之一。`sun_disc` 是太阳圆盘的角半径，以弧度计（0 表示没有；真实的太阳约为 0.0047）：它画在天空所在的地方，亮度是太阳照度的 50 倍，不照亮任何东西，因为太阳的光作为光源到达表面。`cloud_coverage`（0 没有，1 阴天）在天空上铺一层云，在地平线的光中呈灰色，越靠近太阳越亮；`cloud_scale` 决定云的大小（1 为默认大小，2 为两倍大），`cloud_speed` 是云层每秒沿 +X 漂移的距离，以默认大小的云计，按 `luna.core` 单例上 `luna-ecs::Time` 的经过秒数计算（没有时静止不动）。每个表面都接受天空的光：上方是法线周围的辐照度，下方是地面对正上方辐照度的反弹（其 0.35），以及沿镜面反射方向、按粗糙度模糊的天空，表面按 BRDF 给出的比例反射它，不再同时散射。黑色的天空让自发光成为唯一不靠光照的光源。天空的组成改变时重新预过滤，每帧至多一次：云在漂移时每帧都预过滤。
+'''
+source = "68130dfa6386c5ba"
+
+["luna-renderer::SpotLight"]
+summary = "只在沿实体自身 -Z 方向的锥体内照射的灯，`outer_angle` 是锥体的半角（弧度），以及它投下的阴影。"
+keywords = ["聚光灯", "锥形光", "手电筒"]
+details = '''
+除此之外与 `PointLight` 是同一种灯，单位也相同：`color` 乘以 `intensity` 是它在锥体内一米外送达的量，随距离的平方衰减，在 `range` 米处为零。锥体指向实体自身的 -Z，所以转动实体就转动锥体。`outer_angle` 是锥体的半角，以弧度计，最大四分之一圈；`inner_angle` 是光保持完整的半角：两者之间光逐渐衰减，所以 `inner_angle` 为 0（默认值，也是未指定内角的 glTF 聚光灯所取的值）时在整个锥体内衰减，等于 `outer_angle` 时在边缘截断。阴影属于光本身：`cast_shadows` 打开且 `shadow_strength` 大于 0 时（默认都是如此），能给它照亮的内容投影的三角形从光自己的视角剔除，再从该视角画进渲染器阴影图集的一个图块，视场角为它的锥体，最大 160 度，并在防止表面落进自身阴影的偏移上加上 `shadow_bias` 米（默认为 0）；不透明和透明表面都接受阴影。图集有八个图块：投射阴影且被视图看到的聚光灯和点光源，按其照射范围在最近的视图中看起来有多大排名，一样大时实体 id 较小的在前；沿着排名，每个光源在剩余图块足够时取走自己的图块（聚光灯一个，点光源六个），光源只要一直在其中就保留它的图块，`render.stats` 把其余的计入 `shadow_casters_left_out`。只有当图块的光源、细节层级或场景几何改变时，图块才重新绘制。
+'''
+source = "75214dbbbbf16e2e"
+
+["luna-renderer::StrandSet"]
+summary = "从两个 `usage` 为存储（1）的 `GpuBuffer` 实体绘制的发丝：`positions` 为每个顶点紧密存放本地空间中的小端 `f32` x、y、z。"
+keywords = ["发丝", "毛发渲染", "线条带"]
+details = '''
+从两个 `usage` 为存储（1）的 `GpuBuffer` 实体绘制的发丝：`positions` 为每个顶点紧密存放本地空间中的小端 `f32` x、y、z，`segments` 为每段存放一个 `u32`，即该段连接的两个相邻顶点中的第一个（它的大小决定段数）。`world_from_local` 按列主序；`color` 为线性 RGB；`width` 是条带宽度，以米计（绘制时从不细于 1.5 像素）。发丝从每个投射阴影的光源投下阴影，并被太阳以及每个持有图集图块的聚光灯和点光源的阴影遮暗。打开运动矢量时，它们写出自己的运动：变换和位置自上一帧以来移动了多少。位置缓冲区是轮流使用的两个缓冲区：在某个渲染通道写入它的帧中（以可写方式绑定并派发工作），通道写入存放上上帧位置的那一个，所以它写入每个位置而不读取任何位置，另一个保留上一帧的位置。只由 CPU 写入的位置只随变换移动；第一次绘制的集合，或位置、段数与上一帧不同的集合，只有相机的运动。发丝的任何部分都不混合：集合有颜色而没有材质。
+'''
+source = "c5a314cbc690d48d"
+
+["luna-renderer::Texture"]
+summary = "一张 `width` x `height` 的 RGBA8 材质纹理；纹素是实体的 blob `luna-renderer::pixels`，正好 `4 * width * height` 字节。"
+keywords = ["纹理", "材质纹理", "贴图上传"]
+details = '''
+一张 `width` x `height` 的 RGBA8 材质纹理；纹素是实体的 blob `luna-renderer::pixels`（正好 `4 * width * height` 字节，否则不上传）。渲染器在第一次绘制某个实例的帧中上传它并生成 mip，该实例的 `luna-renderer::Material` 指向它（实例位于某个视图的视锥内，无论是否隐藏）；只要有帧绘制它（或者 UI 显示它：在 bindless 路径上，作为 `luna-ui::UiTexture`、自身没有像素的图像从这份副本绘制），就保留 GPU 纹理；在 `luna-resource::ResourceSettings` 的空闲时间内没有帧绘制它时，即使它的材质还存在也释放它（超出 VRAM 预算时更早，最久未绘制的纹理优先）；在再次绘制它的帧中从 blob 重新上传：立即上传，或者当一帧中返回的被逐出纹理超过 16 MiB 时，在若干帧之后上传。纹理不在的表面用其材质自身的系数绘制。在 bindless 路径上，宽或高超出设备允许的纹理会让那一帧报错失败；可移植路径把每张纹理缩放进一个 1024 x 1024 的层。
+'''
+source = "1f1314f4a4a347b2"
+
+["luna-renderer::ToneMappingSettings"]
+summary = "色调曲线与白平衡，一个后处理设置组。"
+keywords = ["色调映射", "白平衡", "色温"]
+details = '''
+`tonemap` 为 0 ACES，1 Neutral，2 None；它是一种模式，所以体积不混合它，而是在混合权重达到一半时把它切换为体积自己的值。`white_temp` 是图像平衡所针对的白色，以开尔文计，即应该呈现为白色的光的色温，与 Flax 和 Unreal 中同名设置一样：6500 为中性，更高让图像变暖，更低让图像变冷，最低 2000；`white_tint` 让这个白色偏绿（正值）或偏品红（负值），范围 -1 到 1，所以正的色调偏移让图像偏品红。两者都可混合。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+'''
+source = "def89ebe96ca1f4d"
+
+["luna-renderer::UiDrawList"]
+summary = "UI 根节点的绘制列表，由 UI 模块发布，由 `ui` 通道绘制（根节点按 `layer` 排序，再按实体）。"
+keywords = ["UI 绘制列表", "界面绘制", "UI 批次"]
+details = '''
+UI 根节点的绘制列表，由 UI 模块发布，由 `ui` 通道绘制（根节点按 `layer` 排序，再按实体）。它的 blob 存放图元（`luna-renderer::ui_prims`）、顺序列表（`luna-renderer::ui_order`）、变换项和裁剪项（`luna-renderer::ui_xforms`、`luna-renderer::ui_clips`）以及批次（`luna-renderer::ui_batches`）。每次发布让 `version` 加一，并在 `luna-renderer::ui_changes` 中列出改动的内容，所以渲染器只上传这些内容。
+'''
+source = "54860e497326578f"
+
+["luna-renderer::UiDrawTarget"]
+summary = "位于 `UiDrawTexture` 实体上：UI 采样本帧绘制的渲染目标 `texture`（一个 `GpuTexture`），而不是像素 blob。"
+keywords = ["UI 渲染目标", "界面显示画面", "画中画"]
+details = '''
+位于 `UiDrawTexture` 实体上：它的纹素是 `GpuTexture` 实体 `texture` 的纹素，即本帧绘制的一个 `rgba8unorm` 或 `rgba16float` 渲染目标（另一个根节点的目标，或某个相机的目标），而不是像素 blob。绘制到同一张纹理中的列表在那里采样不到任何东西。
+'''
+source = "55950f4199c2085f"
+
+["luna-renderer::UiDrawTexture"]
+summary = "UI 图元作为纹理 `id` 采样的纹理：`width * height` 个 RGBA8 纹素，位于它的 blob `luna-renderer::pixels` 中。"
+keywords = ["UI 纹理", "界面纹理", "UI 图集"]
+details = '''
+UI 图元作为纹理 `id` 采样的纹理：`width * height` 个 RGBA8 纹素（sRGB 编码，非预乘 alpha，各行从上到下），位于它的 blob `luna-renderer::pixels` 中。每次发布让 `version` 加一，并在它的 blob `luna-renderer::ui_written` 中列出写入的矩形。
+'''
+source = "692f98c680100063"
+
+["luna.renderer"]
+summary = "`luna.renderer` 的单例。"
+keywords = ["渲染器单例", "渲染器设置"]
+source = "e05ddc6595bb7b75"
+
+["luna.renderer.procedural.v1.checker"]
+summary = "生成一个持有双色程序化棋盘格的纹理实体，并返回该实体。"
+keywords = ["棋盘格", "程序化纹理", "测试纹理"]
+details = '''
+`size` 是每边的纹素数（0 表示 256，最多 4096），`cells` 是每边的方格数（0 表示 8，最多 `size`），sRGB 颜色 `color_a`（左上角）和 `color_b` 为 0..=1 范围内的 RGBA（两者都全为零时：浅灰和深灰）。把这个实体填进某个 `luna-renderer::Material` 的 `base_color_tex`；纹理在上传时生成 mip。尺寸或颜色超出范围时返回 `INVALID`。
+'''
+examples.1.title = "新材质上的红白棋盘格"
+source = "46cdf4568c3078aa"
+
+["luna.renderer.procedural.v1.sphere"]
+summary = "生成一个持有带簇 LOD 的单位球的网格实体；返回该实体及其三角形数、簇数和层级数。"
+keywords = ["程序化球体", "生成球体", "球体网格"]
+details = '''
+`subdivisions` 是立方体每个面每条边上的网格单元数，1..=128（0 表示 16）：共 12 * n^2 个三角形。用一个 `mesh` 为该实体的 `luna-renderer::MeshInstance` 绘制它；销毁该实体即释放网格。细分超过 128 时返回 `INVALID`；在 Web 构建中返回 `FAILED`，因为那里没有网格构建器。
+'''
+examples.1.title = "构建一个 768 个三角形的球体，并用网格实例绘制它"
+source = "346f33ff7f4c5564"
+
 ["op.render.deferred"]
 summary = "延迟渲染如何绘制一帧：GPU 簇剔除、可见性缓冲、把材质解析进 G-buffer、光照与色调映射。"
-keywords = ["延迟渲染", "渲染"]
-source = "e49a48cd55b667eb"
+keywords = ["延迟渲染", "渲染管线", "可见性缓冲", "虚拟几何"]
+goal = '''
+了解渲染器每帧画了什么，以及哪些开关会改变它。
+'''
+steps = [
+    "生成 `Camera`、`DirectionalLight` / `PointLight` / `SpotLight` 和 `MeshInstance` 实体（带 `luna-scene::Transform`）；网格是 `Mesh` 实体，材质是 `Material` 组件。",
+    "用 `render.stats` 读取帧的计数：可见的簇和三角形、被剔除的簇、上传量。",
+    "用 `luna.renderer` 单例上的后处理设置组（`luna-renderer::BloomSettings`、`luna-renderer::ExposureSettings`、`luna-renderer::ToneMappingSettings`、`luna-renderer::ColorGradingSettings`、`luna-renderer::CameraArtifactsSettings`、`luna-renderer::DepthOfFieldSettings`、`luna-renderer::MotionBlurSettings`、`luna-renderer::AntialiasingSettings`、`luna-renderer::AmbientOcclusionSettings`、`luna-renderer::ReflectionSettings`）给帧定下画面风格，并放置持有各自要改的组的 `luna-renderer::PostFxVolume` 盒子，它们在相机所在的位置混合进来。",
+    "切换输出显示的内容（`debug_view`：0 光照，1 反照率，2 法线，3 簇，4 LOD，5 速度，灰色表示静止，6 反射，即每个表面自己反射的内容：环境，加上屏幕空间反射代替它的部分，天空处为黑色，7 级联，红色随像素所在的平行光阴影级联升高，8 深度，离眼睛最近处最亮，什么都没画的地方为黑色，9 天空，左半边是它最精细的 mip，右半边是最粗糙的，10 雾，显示雾自己混入之前的辐亮度，有透明表面或发丝覆盖像素时显示最近那一个的，11 光照复杂度，红色是像素循环遍历的光源数，绿色是其中照到它的光源数，各以 32 为满：即光照通道的循环，或者在透明表面或发丝覆盖像素处，最近那一个自己的循环），并用 `script.eval` 设置 `luna.renderer` 单例上的 `luna-renderer::RenderSettings` 来调整剔除（`lod_threshold_px`、`occlusion`、`backface_culling`）。",
+    "用 `render.screenshot` 保存最后一帧，或用 `render.frame.describe` 读取编译后的渲染图。",
+]
+details = '''
+每个不透明网格都作为 `luna-vgeo` 网格的簇来绘制。剔除在 GPU 上进行（先是实例，然后沿 BVH 向下到簇，包括 LOD 切分、视锥、背面和两遍 HZB 遮挡测试）。光栅化只写可见性缓冲（簇 id 和三角形 id）和深度；一个计算着色器的材质解析把每个像素的表面重建到 G-buffer 中（`albedo_metal`、`normal_rough`、`emissive`），一个计算着色器的光照通道把它着色为 HDR，最后由色调映射写出输出。模块以 `RenderPass` 实体的形式在渲染槽中添加 GPU 工作。
+'''
+examples.1.title = "显示法线，然后读取帧的计数"
+source = "894c2512602d3498"
+
+["op.render.scene"]
+summary = "用数据为渲染器搭一个小的受光场景：一个网格、一个材质、一个实例、一个相机和一个光源。"
+keywords = ["搭建场景", "画出物体", "显示模型"]
+goal = '''
+在一次 eval 中，只靠实体编辑和 API 调用，让屏幕上出现可见的东西。
+'''
+steps = [
+    "在 `script.eval` 中，用 `luna.renderer.procedural.v1` 的 `sphere` 生成网格，用它的 `checker` 生成纹理。",
+    "生成一个 `luna-renderer::Material` 实体，在 `base_color_tex` 中指向该纹理。",
+    "生成一个带 `luna-renderer::MeshInstance`（网格、材质）和 `luna-scene::Transform` 的实体。",
+    "确保存在一个 `luna-renderer::Camera` 和一个 `luna-renderer::DirectionalLight`，然后在 `render.stats` 中检查可见实例。",
+]
+examples.1.title = "离地三米的棋盘格球"
+source = "244604d861ea2949"
+
+["render.frame.describe"]
+title = "描述帧"
+summary = "最后一帧的渲染图：通道、资源使用、屏障和生命周期。"
+keywords = ["渲染图", "渲染通道列表", "资源屏障"]
+details = '''
+被剔除的通道以 `culled: true` 列出。
+'''
+examples.1.title = "最后一帧的通道"
+source = "806b2489402d5e3f"
+
+["render.screenshot"]
+title = "截图"
+summary = "把最后一帧写成 PNG 文件并返回其路径（仅原生平台）。"
+keywords = ["截图", "截屏", "保存画面"]
+details = '''
+捕获最终通道产生的内容，包括调试视图。
+'''
+params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-screenshot.png"
+examples.1.title = "写到临时目录"
+source = "398f90bc3f340dfe"
+
+["render.stats"]
+title = "渲染器统计"
+summary = "后端、帧时间、最后一帧的计数，以及最近一帧中可见的簇和三角形。"
+keywords = ["渲染统计", "帧计数", "显存占用", "性能统计"]
+details = '''
+从不等待 GPU。除了实例、网格、材质、调试、发丝、动态网格、槽和 UI 的计数外，它还报告 `uploaded_bytes`（最后一帧写入 GPU 缓冲区和纹理的字节数：什么都没变的帧为 0）、`bind_groups`（最后一帧创建的绑定组：在 bindless 路径上，通道绑定的内容与上一帧相同的帧为 0；可移植路径每帧为每个通道重新创建绑定组）、`graph_build_us`（构建和编译该帧渲染图所花的微秒数）和 `views`（主视图、每个带目标纹理的相机各一个，以及在绘制某个面的帧中探针的捕获视图）。`textures` 统计使用中的纹理下标：驻留在 VRAM 缓存中的材质纹理，以及材质采样的渲染目标。`texture_bytes` 是常驻材质纹理在 GPU 上占用的量（bindless 路径上是每张纹理的 mip 链，可移植路径上是它在材质数组中的 1024 x 1024 层）加上常驻的调色表（每纹素 4 字节，两条路径上都是单独的纹理），`texture_budget_bytes` 是以字节计的 `luna-resource::ResourceSettings.vram_budget_mb`，它限制 VRAM 缓存所有使用方条目的总和（材质纹理、调色表、UI 纹理；`resource.stats` 给出每一项的字节数），`texture_pinned` 是其中被该帧绘制或应用的数量（这些从不被逐出；当主相机或某个带目标的相机视锥内某个实例的材质指向一张纹理时，无论是否被遮挡，这张纹理就算被绘制），`texture_uploads` 和 `texture_evicted` 是渲染器启动以来的上传和逐出次数，`texture_reloads` 是被逐出后又被绘制的纹理的上传次数，`texture_uploads_deferred` 是该帧绘制、但上传要等到之后某一帧的被逐出纹理（一帧上传 16 MiB 返回的纹理，第一张总会上传；纹理不在的表面显示其材质自身的系数），`texture_evicted_idle` 和 `texture_evicted_budget` 分别是因空闲时间内没有帧绘制而逐出的纹理和因预算而必须移出的纹理（最久未绘制的优先），`texture_over_budget` 表示 VRAM 缓存中所有使用方的条目是否超过该预算，清扫之后这意味着仅该帧使用的条目就已超出。在可移植路径上，材质纹理是同一张数组纹理的各层：`texture_array_layers` 是为它分配的层数（其中 `textures` 层在使用；空闲层由下一次上传取用，只写入那一层），`texture_array_bytes` 是数组在 GPU 上占用的量（每层 5,592,404 字节；没有纹理时为 4 字节，即一个白色纹素）。当使用中的层在 `luna-resource::ResourceSettings.idle_ms`（该值为 0 时为 10 s）内一直不超过一半时，数组只用使用中的层重新构建，这会把每一层重新上传一次；所以过了这段时间之后，空闲层少于一半。在 bindless 路径上这两个字段都是 0，因为那里每张纹理都是单独的 GPU 纹理。`visible_*` 和其他剔除计数属于主视图，来自最近的一帧；`visible_clusters` 中有 `blended_clusters` 个簇使用混合材质绘制，只由前向通道绘制，`visible_triangles` 统计其余簇的三角形，它们由可见性通道绘制。`shadow_visible_clusters`、`shadow_visible_triangles`、`shadow_dropped_clusters` 和 `shadow_dropped_triangles` 统计主视图中投射太阳阴影的内容列表，来自最后一次重绘级联的帧：这个列表从太阳自己的视角剔除，持有相机预算的四分之一，超出预算的部分被丢弃并计数。`shadow_tiles` 是光源持有的阴影图集图块数，`shadow_tile_passes` 是最后一帧绘制的图块数（持有者、细节层级和几何都没有变化的帧为 0），`shadow_casters_left_out` 是投射阴影且被视图看到、却没有图块的聚光灯和点光源数，图集有八个图块，一个点光源占六个。`dropped_transparent_triangles` 是没有被混合的三角形：它们超出了一个视图混合的 262 144 个透明三角形，或者超出了一帧给同一深度的三角形排序所花的 2^28 次比较（同一深度 16 384 个三角形）。`light_overflow` 统计主视图的光照簇（16 x 16 的图块乘以 8 个深度切片）中，长 65 536 个光源下标的光源列表放不下的簇：这些簇的像素遍历所有光源，而其他簇只遍历照到它的光源。`probes` 统计该帧的探针，`probes_captured` 是捕获结果已完成的探针，`probes_left_out` 是没有得到八个捕获槽之一的探针（它们显示自己的 `color`），`probe_overflow` 是像素可能会漏掉的探针，因为列表中排在它们之前的四个探针伸进了它们的体积（列表把小体积排在前面；按体积的外接球计数，所以偏高），`probe_faces_drawn` 是该帧绘制的探针面数，为 0 或 1；绘制了一个面的帧把它的捕获视图计入 `views`。`post_fx` 是主视图渲染所用的后处理设置，每个组的每项设置按名称列出，不含覆盖开关（见 `luna-renderer::BloomSettings`），`post_fx_volumes` 是混合进来的体积数，`bloom_passes` 是该帧录制的泛光通道数（没有视图收集泛光时为 0），`motion_vector_passes` 是它录制的运动矢量通道数。人眼适应的曝光保存在 GPU 上，不会报告。
+
+`visible_*`、`tested_clusters`、`occluded_*` 和 `dropped_*` 来自最近一帧的 GPU 剔除通道，回读时不等待 GPU（第一次读取到达之前以及在 null 后端上为 null）。`visible_instances` 是通过 GPU 实例剔除的实例；`tested_clusters` 是经过 BVH 遍历到达簇测试的簇；`occluded_instances` / `_nodes` / `_clusters` 位于视锥内（簇还要在 LOD 切分内），但被更近的几何体挡住；`backfacing_clusters` 位于 LOD 切分和视锥内，但背向眼睛；`dropped_*` 超出了每帧的预算。`uploaded_instances` 是本帧写入 GPU 的实例（只含改变的），`scanned_instances` 是 CPU 查看过的实例实体（只含改变的），`commands` 是该帧录制的命令数。`bindless` 表示通道是从全局绑定数组中按槽读取资源（Vulkan，带绑定数组的原生 wgpu），还是每个通道绑定一个组。`error` 是最后一帧的错误（如果有）。
+'''
+examples.1.title = "最后一帧的计数"
+source = "42ec3779f78a50d1"

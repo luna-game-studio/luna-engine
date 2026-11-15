@@ -445,6 +445,11 @@ struct Body<'g> {
     /// Names of records narrowed so far, which no later local takes.
     records: Vec<String>,
     used_helpers: BTreeSet<String>,
+    /// The variable that gathers what the statements of `heap` leave, which the function
+    /// stores or returns.
+    acc: Option<String>,
+    /// A `return` that ends the function from anywhere in it, if it has one.
+    early: Option<String>,
     /// How many constructs were written in one of several forms: the next takes the next form.
     forms: usize,
     /// It uses the temporaries `_a` and `_b`, which its first line declares.
@@ -492,6 +497,26 @@ impl Body<'_> {
             (Some(or), 0) => format!("({read} ?? {or})"),
             (Some(or), _) => format!("((_b = {read}) {defaulted} {or})"),
         }
+    }
+
+    /// `value ?? or` as the author writes it, as `tsc` writes it out or as esbuild does, in
+    /// turn.
+    fn coalesce(&mut self, value: &str, or: &str) -> String {
+        self.forms += 1;
+        let form = self.forms % 3;
+        self.temps |= form > 0;
+        match form {
+            0 => format!("({value} ?? {or})"),
+            1 => format!("((_b = {value}) !== null && _b !== void 0 ? _b : {or})"),
+            _ => format!("((_b = {value}) != null ? _b : {or})"),
+        }
+    }
+
+    /// The keyword of a declaration that is never assigned: `const` as the author writes it,
+    /// or `var` as a tool may, in turn.
+    fn constant(&mut self) -> &'static str {
+        self.forms += 1;
+        ["const", "var"][self.forms % 2]
     }
 
     fn fresh(&mut self) -> String {
@@ -944,7 +969,8 @@ impl Body<'_> {
 
     fn stmt(&mut self) {
         let in_loop = !self.loops.is_empty();
-        match self.rng.below(24) {
+        match self.rng.below(27) {
+            24..=26 => self.heap(),
             0..=3 => {
                 let ty = if self.rng.chance(25) {
                     Ty::Bool
@@ -1085,6 +1111,345 @@ impl Body<'_> {
                 self.line(&format!("const {name} = {v};"));
                 self.declare(name, Ty::Num, false);
             }
+        }
+    }
+
+    /// Statements over an array, a map, records that share an object or a `try`, which leave
+    /// a number in a new variable the statements after them read and assign.
+    fn heap(&mut self) {
+        let n = self.fresh();
+        let init = self.num(1);
+        self.line(&format!("let {n} = {init};"));
+        match self.rng.below(5) {
+            0 => self.array(&n),
+            1 => self.map(&n),
+            2 => self.objects(&n),
+            3 if self.kind == Role::System && self.channel.is_some() => self.events(&n),
+            _ => self.attempt(&n),
+        }
+        // Gathered into a number below 2^20, whatever was left: a NaN or an infinity too.
+        if let Some(acc) = self.acc.clone() {
+            self.line(&format!(
+                "{acc} = ({acc} * 31 + ({n} > -1e9 && {n} < 1e9 ? {n} : {n} === {n} ? 3 : 7)) % 1048573;"
+            ));
+        }
+        self.declare(n, Ty::Num, true);
+    }
+
+    /// Stores what `heap`'s statements gathered in the row's widest written number.
+    fn observe(&mut self) {
+        let (Some(row), Some(acc)) = (self.row.clone(), self.acc.clone()) else {
+            return;
+        };
+        let mut options = Vec::new();
+        for view in self.views.iter().filter(|v| v.write) {
+            for f in &self.layouts[view.layout].fields {
+                if f.kind != Kind::Bool {
+                    options.push((f.kind.size(), view.var.clone(), f.name.clone(), f.count));
+                }
+            }
+        }
+        if let Some((_, var, name, count)) = options.into_iter().max() {
+            let at = if count == 1 { "" } else { ", 0" };
+            self.line(&format!("{var}.{}({row}{at}, {acc});", setter(&name)));
+        }
+    }
+
+    /// An index or a bound: small, often negative or past the end, sometimes an edge value.
+    fn index(&mut self) -> String {
+        if self.rng.chance(15) {
+            return self.edge_or_small();
+        }
+        match self.rng.below(9) {
+            k @ 0..=2 => format!("(-{})", k + 1),
+            k => (k - 3).to_string(),
+        }
+    }
+
+    /// The events the system's own channel holds from a cursor on: those its earlier steps
+    /// sent.
+    fn events(&mut self, n: &str) {
+        let ch = self.channel.expect("a channel");
+        let name = layout_const(&self.layouts[ch]);
+        // A cursor that is no whole number from 0 up fails the read, now and then.
+        let cursor = match self.rng.below(40) {
+            0 => "1.5".to_string(),
+            1 => "(-1)".to_string(),
+            k => (k % 4).to_string(),
+        };
+        self.line(&format!("const {n}_ev = chunk.events({name}, {cursor});"));
+        let fields = self.layouts[ch].fields.clone();
+        let mut reads = String::new();
+        // The events' own `len` hides a field of that name.
+        for f in fields.iter().filter(|f| f.name != "len") {
+            let at = if f.count == 1 { "" } else { ", 1" };
+            let read = format!("{n}_ev.{}({n}_i{at})", f.name);
+            let _ = match f.kind {
+                Kind::Bool => write!(reads, " + ({read} ? 1 : 0)"),
+                _ => write!(reads, " + {read}"),
+            };
+        }
+        self.line(&format!(
+            "for (let {n}_i = 0; {n}_i < {n}_ev.len; {n}_i++) {{"
+        ));
+        self.line(&format!(
+            "  {n} = {n} * 0.5 + {n}_ev.seq({n}_i) + {n}_ev.step({n}_i) + ({n}_ev.resimulating({n}_i) ? 1 : 0){reads};"
+        ));
+        self.line("}");
+        self.line(&format!("{n} += {n}_ev.len + {n}_ev.next;"));
+    }
+
+    fn array(&mut self, n: &str) {
+        // Half the elements are literals, which the searches below look for.
+        let mut literals = Vec::new();
+        let mut items = Vec::new();
+        for _ in 0..1 + self.rng.below(4) {
+            if self.rng.chance(50) {
+                literals.push(self.edge_or_small());
+                items.extend(literals.last().cloned());
+            } else {
+                items.push(self.num(1));
+            }
+        }
+        // An array filled with what a push gives: no length, no push.
+        if self.rng.chance(15) {
+            let len = *self.rng.pick(&["(-1)", "2.5", "0", "3"]);
+            self.line(&format!("const {n}_w = [0];"));
+            self.line("try {");
+            self.line(&format!(
+                "  {n} += new Array({len}).fill({n}_w.push(1)).length;"
+            ));
+            self.line(&format!("}} catch {{ {n} -= 1; }}"));
+            self.line(&format!("{n} += {n}_w.length * 7;"));
+        }
+        // An array of one value some elements long; a length that is no array length throws.
+        if self.rng.chance(25) {
+            let len = match self.rng.below(30) {
+                0 => "(-1)".to_string(),
+                1 => "2.5".to_string(),
+                k => (k % 6).to_string(),
+            };
+            literals.truncate(1);
+            literals.extend(literals.is_empty().then(|| self.edge_or_small()));
+            let fill = &literals[0];
+            let kw = self.constant();
+            self.line(&format!("{kw} {n}_a = new Array({len}).fill({fill});"));
+        } else {
+            let kw = self.constant();
+            self.line(&format!("{kw} {n}_a = [{}];", items.join(", ")));
+        }
+        for j in 0..1 + self.rng.below(5) {
+            let value = |b: &mut Self| match literals.is_empty() || b.rng.chance(40) {
+                true => b.edge_or_small(),
+                false => b.rng.pick(&literals).clone(),
+            };
+            let (x, y) = (value(self), value(self));
+            let (from, to) = (self.index(), self.index());
+            let text = match self.rng.below(10) {
+                0 => {
+                    let v = self.num(1);
+                    format!("{n} += {n}_a.push({v});")
+                }
+                1 => {
+                    let v = self.coalesce(&format!("{n}_a.pop()"), &x);
+                    format!("{n} += {v};")
+                }
+                2 => format!("if ({n} < {n}_a.length) {n}_a[{n}] = {x};"),
+                3 => {
+                    let to = if self.rng.chance(70) {
+                        format!(", {to}")
+                    } else {
+                        String::new()
+                    };
+                    self.line(&format!("const {n}_s{j} = {n}_a.slice({from}{to});"));
+                    let v = self.coalesce(&format!("{n}_s{j}[0]"), &x);
+                    format!("{n} += {n}_s{j}.length + {v};")
+                }
+                4 => {
+                    let more = match self.rng.below(3) {
+                        0 => String::new(),
+                        1 => format!(", {to}"),
+                        _ => format!(", {to}, {x}, {y}"),
+                    };
+                    self.line(&format!("const {n}_r{j} = {n}_a.splice({from}{more});"));
+                    let v = self.coalesce(&format!("{n}_r{j}[0]"), "0.25");
+                    format!("{n} += {n}_r{j}.length * 3 + {v};")
+                }
+                5 => format!("{n}_a.fill({x}, {from}, {to});"),
+                6 => format!(
+                    "{n} += {n}_a.indexOf({x}, {from}) + ({n}_a.includes({y}) ? 1 : 0) + {n}_a.indexOf({y});"
+                ),
+                7 => {
+                    let v = self.coalesce(&format!("{n}_a[{from}]"), &x);
+                    format!("{n} += {v};")
+                }
+                8 => format!("{n} += {n}_a.includes({x}, {from}) ? 2 : 0;"),
+                _ => format!("for (const {n}_v of {n}_a) {n} = {n} * 0.5 + {n}_v;"),
+            };
+            self.line(&text);
+        }
+        self.line(&format!(
+            "for (const {n}_v of {n}_a) {n} = {n} * 0.5 + {n}_v;"
+        ));
+        self.line(&format!("{n} += {n}_a.length;"));
+    }
+
+    fn map(&mut self, n: &str) {
+        let keys: Vec<String> = (0..2 + self.rng.below(3))
+            .map(|_| self.edge_or_small())
+            .collect();
+        let kw = self.constant();
+        self.line(&format!("{kw} {n}_m = new Map<number, number>();"));
+        let v = self.num(1);
+        self.line(&format!("{n}_m.set({}, {v});", keys[0]));
+        for _ in 0..2 + self.rng.below(5) {
+            let k = self.rng.pick(&keys).clone();
+            let text = match self.rng.below(7) {
+                0..=2 => {
+                    let v = self.num(1);
+                    format!("{n}_m.set({k}, {v});")
+                }
+                3 => format!("if ({n}_m.delete({k})) {n} += 1;"),
+                4 => {
+                    let x = self.edge_or_small();
+                    let v = self.coalesce(&format!("{n}_m.get({k})"), &x);
+                    format!("{n} += {v};")
+                }
+                5 => format!("{n} += {n}_m.size;"),
+                _ => format!("if ({n}_m.has({k})) {n} += {n}_m.size;"),
+            };
+            self.line(&text);
+        }
+        // Walked in the order the keys were first set; a key deleted on the way is skipped.
+        self.line(&format!("for (const [{n}_k, {n}_v] of {n}_m) {{"));
+        self.line(&format!(
+            "  {n} = {n} * 0.5 + ({n}_k === {n}_k ? {n}_k : 7) + {n}_v;"
+        ));
+        if self.rng.chance(35) {
+            self.walk_attempt(n);
+        }
+        if self.rng.chance(60) {
+            let gone = self.rng.pick(&keys).clone();
+            self.line(&format!("  {n}_m.delete({gone});"));
+        }
+        self.line("}");
+        self.line(&format!("{n} += {n}_m.size;"));
+    }
+
+    /// In a map's walk: a `try` left by a `return` or a caught throw, whose `finally` at times
+    /// goes on with the walk or leaves it instead.
+    fn walk_attempt(&mut self, n: &str) {
+        let c = self.boolean(1);
+        let early = self.early.clone().filter(|_| self.rng.chance(70));
+        let exit = early.clone().unwrap_or_else(|| self.throw_text());
+        self.line("  try {");
+        self.line(&format!("    if ({c}) {exit}"));
+        self.line(&format!("    {n} += 1;"));
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        if early.is_none() || self.rng.chance(50) {
+            self.line("  } catch {");
+            self.line(&format!("    {n} -= 3;"));
+            if let Some(r) = self.early.clone().filter(|_| self.rng.chance(40)) {
+                let c = self.boolean(1);
+                self.line(&format!("    if ({c}) {r}"));
+            }
+        }
+        self.line("  } finally {");
+        let then = *self.rng.pick(&["continue;", "break;", "", ""]);
+        self.line(&format!("    {n} += 0.25; {then}"));
+        self.line("  }");
+    }
+
+    fn objects(&mut self, n: &str) {
+        let v: Vec<String> = (0..6).map(|_| self.num(1)).collect();
+        let op = *self.rng.pick(&["+=", "-=", "*=", "="]);
+        let kw = self.constant();
+        self.line(&format!("{kw} {n}_o = {{ a: {}, b: {} }};", v[0], v[1]));
+        // Another name for the one object, and a copy of it.
+        self.line(&format!("const {n}_p = {n}_o;"));
+        self.line(&format!("{n}_p.a {op} {};", v[2]));
+        self.line(&format!("const {n}_q = {{ ...{n}_o, b: {} }};", v[3]));
+        self.line(&format!("{n}_o.b++;"));
+        self.line(&format!("{n}_q.a -= {};", v[4]));
+        self.line(&format!(
+            "const {n}_m = new Map<number, {{ a: number; b: number }}>();"
+        ));
+        self.line(&format!("{n}_m.set(1, {n}_o);"));
+        self.line(&format!("{n}_m.set(2, {n}_q);"));
+        let key = self.rng.below(4);
+        let g = self.coalesce(&format!("{n}_m.get({key})"), &format!("{n}_p"));
+        self.line(&format!("const {n}_g = {g};"));
+        self.line(&format!("{n}_g.a += {};", v[5]));
+        self.line(&format!("const {n}_l = [{n}_q, {n}_o, {n}_q];"));
+        self.line(&format!("for (const {n}_e of {n}_l) {n}_e.b *= 2;"));
+        self.line(&format!(
+            "{n} += {n}_o.a + {n}_o.b * 3 + {n}_q.a * 5 + {n}_q.b * 7 + {n}_p.a;"
+        ));
+    }
+
+    fn attempt(&mut self, n: &str) {
+        let x = self.num(1);
+        let c = self.boolean(1);
+        let throws = self.throw_text();
+        self.line("try {");
+        self.line(&format!("  {n} += {x};"));
+        self.line(&format!("  if ({c}) {throws}"));
+        self.line(&format!("  {n} *= 2;"));
+        if self.kind == Role::System && self.rng.chance(15) {
+            let c = self.boolean(1);
+            self.line(&format!("  if ({c}) return;"));
+        }
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        let caught = self.kind == Role::Helper || self.rng.chance(85);
+        if caught {
+            if self.kind != Role::Helper && self.rng.chance(40) {
+                self.line(&format!("}} catch ({n}_e) {{"));
+                self.line(&format!("  {n} -= 3;"));
+                if self.rng.chance(40) {
+                    let c = self.boolean(1);
+                    self.line(&format!("  if ({c}) throw {n}_e;"));
+                }
+            } else {
+                self.line("} catch {");
+                self.line(&format!("  {n} -= 3;"));
+            }
+        }
+        if !caught || self.rng.chance(60) {
+            self.line("} finally {");
+            // In a loop, at times a `finally` that leaves for whatever was on its way out.
+            if !self.loops.is_empty() && self.rng.chance(20) {
+                self.line(&format!("  {n} += 0.5; continue;"));
+            } else {
+                self.line(&format!("  {n} += 0.5;"));
+            }
+        }
+        self.line("}");
+    }
+
+    /// A function's last statement, `ret`: at times in a `try` that always leaves, by `ret`
+    /// or by `other` from its `catch`.
+    fn leave(&mut self, ret: &str, other: &str) {
+        if !self.rng.chance(30) {
+            self.line(ret);
+            return;
+        }
+        let c = self.boolean(1);
+        let throws = self.throw_text();
+        self.line("try {");
+        self.line(&format!("  if ({c}) {throws}"));
+        self.line(&format!("  {ret}"));
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        let caught = self.kind == Role::Helper || self.rng.chance(70);
+        let caught = if caught {
+            format!("}} catch {{ {other} }}")
+        } else {
+            "}".into()
+        };
+        if caught == "}" || self.rng.chance(30) {
+            let acc = self.acc.clone().expect("a function that returns gathers");
+            self.line(&format!("{caught} finally {{ {acc} += 0.5; }}"));
+        } else {
+            self.line(&caught);
         }
     }
 
@@ -1386,6 +1751,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     // The module functions and the functions `load` registers, with their text.
     let mut module_functions: Vec<(String, Generated)> = Vec::new();
     let mut registered: Vec<(String, Generated)> = Vec::new();
+    // The declarations of the module's cells.
+    let mut cells: Vec<String> = Vec::new();
     for k in 0..functions {
         let tag = format!("f{k}");
         // Layouts: query terms, the one `get` reads and the channel.
@@ -1451,15 +1818,30 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 temps: false,
                 records: Vec::new(),
                 used_helpers: BTreeSet::new(),
+                acc: Some("acc".into()),
+                early: Some(
+                    if h.boolean {
+                        "return acc % 4 > 3;"
+                    } else {
+                        "return acc;"
+                    }
+                    .into(),
+                ),
             };
+            body.line("let acc = 0;");
             let n = 1 + body.rng.below(4);
             body.stmts(n);
             let result = if h.boolean {
-                body.boolean(3)
+                body.line("if (acc % 2 > 1) return acc % 4 > 3;");
+                (body.boolean(3), "acc % 4 > 1")
             } else {
-                body.num(3)
+                body.line("if (acc % 2 > 1) return acc;");
+                (body.num(3), "acc")
             };
-            body.line(&format!("return {result};"));
+            body.leave(
+                &format!("return {};", result.0),
+                &format!("return {};", result.1),
+            );
             let params: Vec<String> = (0..h.params).map(|p| format!("p{p}: number")).collect();
             let ret = if h.boolean { "boolean" } else { "number" };
             let text = format!(
@@ -1506,6 +1888,17 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 write,
             });
         }
+        // A variable of the module that only this function reads and writes: a module cell.
+        let cell = rng.chance(30).then(|| format!("c{k}"));
+        if let Some(c) = &cell {
+            let value = *rng.pick(&["0", "-1", "2.5", "1e21", "-0"]);
+            cells.push(format!("let {c} = {value};"));
+        }
+        let cell = cell.map(|name| Local {
+            name,
+            ty: Ty::Num,
+            mutable: true,
+        });
         let mut body = Body {
             rng: &mut rng,
             reached: &mut reached,
@@ -1523,8 +1916,9 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                         ty: Ty::Num,
                         mutable: false,
                     })
+                    .chain(cell)
                     .collect(),
-                _ => Vec::new(),
+                _ => cell.into_iter().collect(),
             }],
             loops: Vec::new(),
             row: None,
@@ -1539,7 +1933,10 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             temps: false,
             records: Vec::new(),
             used_helpers: BTreeSet::new(),
+            acc: Some(format!("acc{k}")),
+            early: (kind == Role::System).then(|| "return;".into()),
         };
+        body.line(&format!("let acc{k} = 0;"));
         let mut generated = Generated::new(String::new(), true);
         generated.components = (terms.iter().chain(&get))
             .map(|&t| layouts[t].name.clone())
@@ -1571,6 +1968,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 if body.rng.chance(70) {
                     body.store();
                 }
+                body.observe();
                 body.loops.pop();
                 body.depth -= 1;
                 body.line("}");
@@ -1607,7 +2005,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     let _ = write!(desc, ", reads: [{g}], writes: [{g}]");
                 }
                 if let Some(c) = channel {
-                    let _ = write!(desc, ", sends: [{}]", layout_const(&layouts[c]));
+                    let c = layout_const(&layouts[c]);
+                    let _ = write!(desc, ", sends: [{c}], readsEvents: [{c}]");
                 }
                 let text = format!(
                     "  system({{ {desc},\n    run(chunk: Chunk) {{\n{}    }},\n  }});\n",
@@ -1662,13 +2061,19 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                             body.line("return found;");
                         } else {
                             let r = body.num(2);
-                            body.line(&format!("return {{ r: {r} }};"));
+                            body.leave(
+                                &format!("return {{ r: {r}, t: acc{k} }};"),
+                                &format!("return {{ r: 3, t: acc{k} }};"),
+                            );
                         }
                     }
                     None => {
                         let r = body.num(3);
                         let s = body.boolean(2);
-                        body.line(&format!("return {{ r: {r}, s: {s} }};"));
+                        body.leave(
+                            &format!("return {{ r: {r}, s: {s}, t: acc{k} }};"),
+                            &format!("return {{ r: 3, s: {s}, t: acc{k} }};"),
+                        );
                     }
                 }
                 let text = registration(module, &tag, &body.text());
@@ -1761,6 +2166,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         temps: false,
         records: Vec::new(),
         used_helpers: BTreeSet::new(),
+        acc: None,
+        early: None,
     };
     for op in OPERATORS {
         body.sweep(op);
@@ -1806,6 +2213,9 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             l.name,
             fields.join(", ")
         );
+    }
+    for c in &cells {
+        let _ = writeln!(source, "{c}");
     }
     source.push('\n');
     let mut functions = Vec::new();

@@ -54,7 +54,7 @@ impl Runtime {
         let object = object.to_ref::<JsObject>().expect("an object");
         let mut keys = self.own_property_keys(&object)?;
         keys.retain(|key| !matches!(self.atoms.key(key.atom()), Key::Symbol(_)));
-        Ok(keys)
+        Ok(keys.into_vec())
     }
 
     /// Starts the walk of a `for…in` loop over `value`.
@@ -88,6 +88,7 @@ impl Runtime {
                 let Some(object) = object.to_ref::<JsObject>() else {
                     return Ok(None);
                 };
+                self.charge(1)?;
                 let proto = self.get_prototype_of(&object)?;
                 if proto.is_null() {
                     return Ok(None);

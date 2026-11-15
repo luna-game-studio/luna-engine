@@ -294,6 +294,9 @@
 "test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "M3"
 "test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "M3"
 
+["the built-in function trimRight"]
+"test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "R1"
+
 ["a regular expression"]
 "test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
 "test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"

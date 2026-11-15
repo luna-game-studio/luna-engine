@@ -9,6 +9,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::limits::BYTES_PER_UNIT;
 
 /// A string's code units. A string that fits `Latin1` is never `Utf16`: equal strings have
 /// equal storage.
@@ -140,7 +141,27 @@ impl From<JsString> for Value {
 
 impl PartialEq for JsString {
     fn eq(&self, other: &JsString) -> bool {
-        self.0.units == other.0.units
+        Ref::ptr_eq(&self.0, &other.0) || self.0.units == other.0.units
+    }
+}
+
+/// The units of fuel comparing `a` and `b` costs when both are strings: a unit for each 64
+/// code units the comparison may read, none when they are the same string or, for
+/// equality, of different lengths.
+pub(crate) fn comparison_units(a: &Value, b: &Value, ordering: bool) -> u64 {
+    match (JsString::from_value(a), JsString::from_value(b)) {
+        (Some(a), Some(b)) => a.comparison_units(&b, ordering),
+        _ => 0,
+    }
+}
+
+impl JsString {
+    /// The units of fuel comparing this string with `other` costs; see [`comparison_units`].
+    pub(crate) fn comparison_units(&self, other: &JsString, ordering: bool) -> u64 {
+        if Ref::ptr_eq(&self.0, &other.0) || (!ordering && self.len() != other.len()) {
+            return 0;
+        }
+        self.len().min(other.len()) as u64 / BYTES_PER_UNIT
     }
 }
 

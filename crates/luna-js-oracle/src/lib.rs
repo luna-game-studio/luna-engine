@@ -36,6 +36,9 @@ pub struct Outcome {
     pub printed: String,
     /// How it ended.
     pub ended: Ended,
+    /// When QuickJS met one of its limits (its memory, its stack, the length of a string),
+    /// caught or not: how many lines were printed before the first.
+    pub limit: Option<usize>,
 }
 
 /// Runs `source` as a script of a new realm of official QuickJS whose global object has
@@ -93,6 +96,8 @@ mod quickjs {
         ended: c_int,
         printed: Text,
         constructor: Text,
+        limited: c_int,
+        limit_lines: usize,
     }
 
     unsafe extern "C" {
@@ -110,6 +115,7 @@ mod quickjs {
             raw.assume_init_mut()
         };
         let printed = raw.printed.text();
+        let limit = (raw.limited != 0).then_some(raw.limit_lines);
         let ended = match raw.ended {
             0 => Ok(Ended::Normal),
             1 => Ok(Ended::Threw {
@@ -123,6 +129,7 @@ mod quickjs {
         Ok(Outcome {
             printed,
             ended: ended?,
+            limit,
         })
     }
 }

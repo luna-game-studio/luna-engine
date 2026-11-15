@@ -10,6 +10,10 @@ pub fn quickjs(program: &str) -> Result<Outcome, String> {
         luna_js_oracle::Ended::Threw { constructor } => Ended::Threw { constructor },
         luna_js_oracle::Ended::SyntaxError => Ended::SyntaxError,
     };
-    let printed = ran.printed;
-    Ok(Outcome { printed, ended })
+    let (printed, limit) = (ran.printed, ran.limit);
+    Ok(Outcome {
+        printed,
+        ended,
+        limit,
+    })
 }

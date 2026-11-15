@@ -5,7 +5,7 @@ use crate::atom::{Atom, Key, Name};
 use crate::heap::Value;
 use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, Object, same_value};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::ObjectPrototype);
@@ -236,7 +236,10 @@ impl Runtime {
         let properties = self.to_object(properties)?;
         let receiver: Value = properties.clone().into();
         let mut descriptors = Vec::new();
-        for key in self.own_property_keys(&properties)? {
+        let keys = self.own_property_keys(&properties)?;
+        // The keys and descriptors stay counted while getters run.
+        let _room = self.room(keys.len() as u64 * Room::DESCRIPTOR)?;
+        for key in keys {
             let own = self.get_own_property(&properties, key.atom())?;
             if own.is_some_and(|own| own.enumerable == Some(true)) {
                 let described = self.get(&properties, key.atom(), &receiver)?;
@@ -244,6 +247,7 @@ impl Runtime {
             }
         }
         for (key, descriptor) in descriptors {
+            self.charge(1)?;
             self.define_or_throw(object, &key, &descriptor)?;
         }
         Ok(())
@@ -254,11 +258,14 @@ impl Runtime {
         let object = self.to_object(object)?;
         let mut keys = self.own_property_keys(&object)?;
         keys.retain(|key| matches!(self.atoms.key(key.atom()), Key::Symbol(_)) == symbols);
-        let keys: Vec<Value> = keys
-            .iter()
-            .map(|key| self.property_key_value(key))
-            .collect();
-        Ok(self.new_array(keys).into())
+        let _room = self.room(keys.len() as u64 * Room::VALUE)?;
+        let mut values = Vec::with_capacity(keys.len());
+        for key in keys.iter() {
+            // A string made for each key: the charge sees the cap passed.
+            self.charge(1)?;
+            values.push(self.property_key_value(key));
+        }
+        Ok(self.new_array(values).into())
     }
 
     /// A property key as the value a script sees: a string or a symbol.
@@ -275,7 +282,11 @@ impl Runtime {
         let object = self.to_object(object)?;
         let receiver: Value = object.clone().into();
         let mut list = Vec::new();
-        for key in self.own_property_keys(&object)? {
+        let keys = self.own_property_keys(&object)?;
+        // The list stays counted while getters run, and each key charges.
+        let _room = self.room(keys.len() as u64 * Room::VALUE)?;
+        for key in keys {
+            self.charge(1)?;
             if matches!(self.atoms.key(key.atom()), Key::Symbol(_)) {
                 continue;
             }
@@ -434,6 +445,8 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     let object = rt.to_object(&arg(args, 0))?;
     let descriptors = rt.new_object();
     for key in rt.own_property_keys(&object)? {
+        // A descriptor made for each key: the charge sees the cap passed.
+        rt.charge(1)?;
         if let Some(descriptor) = rt.get_own_property(&object, key.atom())? {
             let descriptor = rt.from_property_descriptor(&descriptor);
             rt.create_data_property(&descriptors, &key, descriptor)?;
@@ -442,8 +455,11 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     Ok(descriptors.into())
 }
 
-fn is(_: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    Ok(Value::boolean(same_value(&arg(args, 0), &arg(args, 1))))
+fn is(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let (a, b) = (arg(args, 0), arg(args, 1));
+    call.rt
+        .charge(crate::string::comparison_units(&a, &b, false))?;
+    Ok(Value::boolean(same_value(&a, &b)))
 }
 
 fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
@@ -451,12 +467,14 @@ fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let target = rt.to_object(&arg(args, 0))?;
     let receiver: Value = target.clone().into();
     for source in args.iter().skip(1) {
+        rt.charge(1)?;
         if source.is_undefined() || source.is_null() {
             continue;
         }
         let from = rt.to_object(source)?;
         let from_value: Value = from.clone().into();
         for key in rt.own_property_keys(&from)? {
+            rt.charge(1)?;
             let own = rt.get_own_property(&from, key.atom())?;
             if own.is_some_and(|own| own.enumerable == Some(true)) {
                 let value = rt.get(&from, key.atom(), &from_value)?;
@@ -513,7 +531,8 @@ fn from_entries(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let object = rt.new_object();
     // shortcut: the entries are read as an array-like's elements; the iteration protocol
     // replaces this when `for…of` exists.
-    for entry in rt.list_from_array_like(&entries)? {
+    let (entries, _room) = rt.list_from_array_like(&entries, usize::MAX)?;
+    for entry in entries {
         let Some(pair) = entry.to_ref::<JsObject>() else {
             return Err(rt.type_error("an entry is an object with a key and a value"));
         };
@@ -589,6 +608,7 @@ fn is_prototype_of(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completi
     };
     let ancestor: Value = rt.to_object(&this)?.into();
     loop {
+        rt.charge(1)?;
         let proto = rt.get_prototype_of(&object)?;
         if proto.bits() == ancestor.bits() {
             return Ok(Value::boolean(true));
