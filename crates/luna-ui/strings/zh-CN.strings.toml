@@ -35,7 +35,7 @@ text = "全选"
 source = "7e893a0c52cff3ea"
 
 [ui.edit.clear]
-text = "清除"
+text = "清空"
 source = "c7ba32fc0ad3358b"
 
 [ui.edit.undo]
@@ -113,7 +113,7 @@ text = "打开文件"
 source = "a16e6779fe01dc4b"
 
 [ui.file_dialog.title.open_files]
-text = "打开多个文件"
+text = "打开一个或多个文件"
 source = "eebfda53bbcb7f6d"
 
 [ui.file_dialog.title.open_dir]
@@ -129,11 +129,11 @@ text = "保存文件"
 source = "c6841534d760219c"
 
 [ui.file_dialog.back]
-text = "返回上一个文件夹。"
+text = "后退到上一个文件夹。"
 source = "7c1890da0736034b"
 
 [ui.file_dialog.forward]
-text = "前往下一个文件夹。"
+text = "前进到下一个文件夹。"
 source = "01afb14ee045af0b"
 
 [ui.file_dialog.up]
@@ -141,7 +141,7 @@ text = "前往上级文件夹。"
 source = "bc7c6d4e6dbd67e0"
 
 [ui.file_dialog.refresh]
-text = "刷新文件。"
+text = "刷新文件列表。"
 source = "4249eddf7e883cdb"
 
 [ui.file_dialog.favorite]
@@ -153,7 +153,7 @@ text = "新建文件夹。"
 source = "3def9a954c03fc4c"
 
 [ui.file_dialog.hidden]
-text = "显示或隐藏隐藏的文件。"
+text = "切换隐藏文件的显示。"
 source = "618c0593a60458cc"
 
 [ui.file_dialog.thumbnails]
@@ -201,11 +201,11 @@ text = "路径："
 source = "e882a785796f59c1"
 
 [ui.file_dialog.favorites]
-text = "收藏："
+text = "收藏夹："
 source = "f624d6c99441ebd8"
 
 [ui.file_dialog.recent]
-text = "最近："
+text = "最近访问："
 source = "4bd5ff2f8f74f963"
 
 [ui.file_dialog.files]
@@ -217,7 +217,7 @@ text = "筛选："
 source = "b5bd85e2fd8deb18"
 
 [ui.file_dialog.file]
-text = "文件："
+text = "文件名："
 source = "52eff0c3be4ba19a"
 
 [ui.file_dialog.name]
@@ -233,11 +233,11 @@ text = "下移收藏"
 source = "14bda7ba30a1ba0f"
 
 [ui.file_dialog.filters.recognized]
-text = "所有可识别的文件（{filters}）"
+text = "所有可识别的文件 ({filters})"
 source = "589054edb1e40802"
 
 [ui.file_dialog.filters.all]
-text = "所有文件（*.*）"
+text = "所有文件 (*.*)"
 source = "e8bbeb3856acf2c1"
 
 [ui.file_dialog.no_permission]
@@ -363,7 +363,7 @@ text = "A"
 source = "bebce77f868fd305"
 
 [ui.color_picker.hex]
-text = "十六进制"
+text = "Hex"
 source = "29a4b1eb26cfded1"
 
 [ui.color_picker.expression]
@@ -383,7 +383,7 @@ text = "最近使用的颜色"
 source = "848468e186c07053"
 
 [ui.color_picker.swatch]
-text = "颜色：#{code}\n左键：应用颜色\n右键：删除预设"
+text = "颜色：#{code}\n左键：应用颜色\n右键：从色板移除"
 source = "9d00969421c7099a"
 
 [ui.color_picker.recent_swatch]

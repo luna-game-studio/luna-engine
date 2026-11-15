@@ -219,10 +219,10 @@ fn the_file_dialog_titles_and_tooltips_follow_the_language() {
     let both = |title: &str, tip: &str| (Some(title.to_string()), Some(tip.to_string()));
     assert_eq!(said(&mut ui), both("Save a File", "Refresh files."));
     switch(&mut ui, "zh-CN");
-    assert_eq!(said(&mut ui), both("保存文件", "刷新文件。"));
+    assert_eq!(said(&mut ui), both("保存文件", "刷新文件列表。"));
     ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_FILE;
     ui.step();
-    assert_eq!(said(&mut ui), both("打开文件", "刷新文件。"));
+    assert_eq!(said(&mut ui), both("打开文件", "刷新文件列表。"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -452,7 +452,7 @@ fn no_built_in_english_shows_or_is_announced_in_chinese() {
     for chinese in [
         "确定",
         "保存文件",
-        "刷新文件。",
+        "刷新文件列表。",
         "全选",
         "Ctrl+Shift+Alt+Meta+S",
         "色相",
