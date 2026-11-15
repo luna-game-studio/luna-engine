@@ -1297,7 +1297,7 @@ impl Shared {
     }
 
     /// Keeps compiled helper `id`'s capture record, from the values `json` lists; undefined
-    /// when it is not linked.
+    /// when it is not linked or a value is not of its capture's type.
     fn capture(&self, id: u32, json: &str) -> Ret {
         let p = self.current();
         // SAFETY: as in `call`.
@@ -1307,12 +1307,14 @@ impl Shared {
         let Some(f) = library.function(id, scope.reader()) else {
             return Ret::Undefined;
         };
-        let record = parse(json).and_then(|v| f.captures(&v).map_err(invalid));
-        match record {
-            Ok(r) => {
+        match parse(json).map(|v| f.captures(&v)) {
+            Ok(Ok(r)) => {
                 self.captures.lock().unwrap().insert(id, r);
                 Ret::Num(0.0)
             }
+            // A capture that is not of its type yet (a `var` before its declaration has run,
+            // an enum before the call that fills it): this call runs the interpreted body.
+            Ok(Err(_)) => Ret::Undefined,
             Err((s, why)) => {
                 *self.error.lock().unwrap() = why;
                 Ret::Num(f64::from(s))

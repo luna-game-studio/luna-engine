@@ -78,6 +78,8 @@ enum Type {
     Bool,
     /// A component or channel handle: its `u32` id.
     Handle,
+    /// A capture only: an enum's object, which has to be there and of which nothing crosses.
+    Enum,
     /// The current call's context: its `u32` slot, 0.
     Cx,
     Void,
@@ -93,6 +95,7 @@ impl Type {
                 "entity" => Type::Entity,
                 "bool" => Type::Bool,
                 "handle" => Type::Handle,
+                "enum" => Type::Enum,
                 "cx" => Type::Cx,
                 "void" => Type::Void,
                 other => return Err(format!("unknown type `{other}`")),
@@ -119,7 +122,7 @@ impl Type {
             Type::Handle => 'h',
             Type::Cx => 'c',
             Type::Void => 'v',
-            Type::Record(_) => return None,
+            Type::Enum | Type::Record(_) => return None,
         })
     }
 
@@ -128,7 +131,7 @@ impl Type {
             Type::Num | Type::Entity => 8,
             Type::Bool => 1,
             Type::Handle | Type::Cx => 4,
-            Type::Void => 0,
+            Type::Void | Type::Enum => 0,
             Type::Record(fields) => fields.iter().map(|(_, t)| t.size()).sum(),
         }
     }
@@ -155,6 +158,8 @@ impl Type {
                 out.extend(0u32.to_le_bytes());
                 true
             }
+            // Before the call that fills it, an enum's variable holds `undefined`.
+            (Type::Enum, v) => !v.is_null(),
             (Type::Record(fields), Value::Object(o)) => fields
                 .iter()
                 .all(|(name, t)| o.get(name).is_some_and(|v| t.encode(v, out))),
@@ -197,7 +202,7 @@ impl Type {
                 }
                 out.push('}');
             }
-            Type::Handle | Type::Cx => return None,
+            Type::Handle | Type::Cx | Type::Enum => return None,
         }
         Some(())
     }

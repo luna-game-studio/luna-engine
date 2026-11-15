@@ -2558,7 +2558,11 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             (AstKind::VariableDeclarator(d), _) => {
                 if let Some(members) = self.cx.enums.get(&(file, sym)) {
-                    return members.clone().map(|m| V::Obj(Obj::Enum(m)));
+                    let members = members.clone()?;
+                    // Its object must be there when the function runs: before the call that
+                    // fills it, reading a member throws.
+                    self.capture(cap(Capture::Enum, None));
+                    return Ok(V::Obj(Obj::Enum(members)));
                 }
                 if let Some(what) = f.unfit(sym) {
                     return why(Reason::Capture, format!("captures '{name}', {what}"));
@@ -2852,6 +2856,13 @@ impl<'c, 'a> Fx<'c, 'a> {
                     cap: Some(cap),
                 })),
                 V::Obj(Obj::Api { table, .. }) => Ok(V::Obj(Obj::Api { cap, table })),
+                V::Obj(Obj::Enum(members)) => {
+                    // The other file's capture is replaced by this file's binding.
+                    self.caps.retain(|c| !(c.file == j && c.sym == sym));
+                    let ty = Capture::Enum;
+                    self.capture(Cap { ty, ..cap });
+                    Ok(V::Obj(Obj::Enum(members)))
+                }
                 V::Obj(o) => Ok(V::Obj(o)),
                 V::Val(v) => {
                     // The other file's capture is replaced by this file's binding.

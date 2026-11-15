@@ -632,6 +632,34 @@ fn an_enum_another_file_can_write_is_read_as_the_interpreter_reads_it() {
 }
 
 #[test]
+fn a_reader_that_runs_before_its_enum_is_filled_fails_as_the_interpreter_does() {
+    let name = "t.js.early";
+    let early = "main.js#early";
+    for filled in [TSC_ENUM, ESBUILD_ENUM] {
+        // The first call throws, which the module catches; the system's calls read the member.
+        let top = format!(
+            "function early() {{ return Mode.Run; }}\nvar first;\n\
+             try {{ first = early(); }} catch (e) {{ first = -1; }}\n{filled}"
+        );
+        let main = adder(name, &top, "", "first + early()");
+        let built = library(name, &[("main.js", &main)]);
+        assert_eq!(built.output.form(early), Some(Form::Compiled));
+        let before = compiled_calls();
+        let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!(x, json!(4.0));
+        assert!(compiled_calls() > before, "nothing ran compiled");
+        // Uncaught, it fails the load.
+        let top =
+            format!("function early() {{ return Mode.Run; }}\nvar first = early();\n{filled}");
+        let main = adder(name, &top, "", "first + early()");
+        let built = library(name, &[("main.js", &main)]);
+        assert_eq!(built.output.form(early), Some(Form::Compiled));
+        let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!(x, Value::Null);
+    }
+}
+
+#[test]
 fn a_captured_var_is_read_as_the_interpreter_reads_it() {
     let name = "t.js.var";
     let step = "main.js#load/system[t.js.var.step].run";
@@ -650,4 +678,12 @@ fn a_captured_var_is_read_as_the_interpreter_reads_it() {
         assert_eq!(x, expected, "{main}");
         assert_eq!(built.output.form(step), Some(Form::Interpreted), "{main}");
     }
+    // Read by a function the module calls before the declaration has run.
+    let top =
+        "function early() { return K; }\nvar first = early() === undefined ? 100 : 0;\nvar K = 2;";
+    let main = adder(name, top, "", "first + early()");
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form("main.js#early"), Some(Form::Compiled));
+    let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!(x, json!(103.0));
 }
