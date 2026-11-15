@@ -40,21 +40,42 @@ text = "{title}设置"
 text = "物理"
 "#;
 
-const MANIFEST: &str =
-    "[module game.hud]\nversion = \"0.1.0\"\n\n[requires luna.i18n version=\"*\"]\n";
+const AR: &str = r#"
+[game.hud.score]
+text = "النتيجة: {points}"
+"#;
+
+/// The module's manifest; switching the language writes `luna.i18n`'s settings, which its
+/// grants open.
+const MANIFEST: &str = "[module game.hud]\nversion = \"0.1.0\"\ngrants.registry_write = [\"luna.i18n\"]\n\n\
+                        [requires luna.i18n version=\"*\"]\n";
 
 const SCRIPT: &str = r#"
 import { blob, capability, component, f64, i18n, system, u32, utf8 } from "luna";
-import { LanguageChanged } from "luna.i18n";
+import { I18nSettings, LanguageChanged } from "luna.i18n";
 
 const Seen = component("game.hud::Seen", { next: f64, count: u32, to: u32 });
+const Menu = component("game.hud::Menu", { pick: u32, reached: u32, refused: u32 });
 const LINE = blob("game.hud::line");
+const SPECIAL = { "NaN": NaN, "Infinity": Infinity, "-Infinity": -Infinity, "-0": -0 };
 
 export function load() {
   capability({ id: "hud.text.get", effects: "read_only", summary: "A message in the active language." },
     (cx, a) => ({ text: i18n.text(a.key, a.args), language: i18n.language(), languages: i18n.languages() }));
   capability({ id: "hud.language.set", effects: "mutating", summary: "Asks for a language." },
-    (cx, a) => { i18n.setLanguage(a.tag); return {}; });
+    (cx, a) => ({ reaches: i18n.setLanguage(a.tag) }));
+  capability({ id: "hud.score.get", effects: "read_only", summary: "The score line for a number JSON lacks." },
+    (cx, a) => ({ text: i18n.text("game.hud.score", { points: SPECIAL[a.which] }) }));
+  // A menu built as a system: a picked row asks for Chinese, deferred to the stage's end.
+  system({ name: "game.hud.menu", query: { write: [Menu] }, writes: [I18nSettings], run(chunk) {
+      const m = chunk.write(Menu);
+      for (let i = 0; i < chunk.len; i++) {
+        if (m.pick(i) !== 1) continue;
+        m.setPick(i, 0);
+        m.setReached(i, i18n.setLanguage("zh-Hans") === "zh-CN" ? 1 : 2);
+        try { i18n.setLanguage("zh_CN"); } catch (e) { m.setRefused(i, e.code === "INVALID" ? 1 : 2); }
+      }
+    } });
   // The HUD line is built in code, so it is built again on each LanguageChanged.
   system({ name: "game.hud.rebuild", query: { write: [Seen] }, readsEvents: [LanguageChanged],
     blobWrites: [LINE], run(chunk) {
@@ -81,6 +102,7 @@ fn module_dir(test: &str) -> PathBuf {
     std::fs::write(dir.join("hud.js"), SCRIPT).unwrap();
     std::fs::write(dir.join("strings/en.strings.toml"), EN).unwrap();
     std::fs::write(dir.join("strings/zh-CN.strings.toml"), ZH).unwrap();
+    std::fs::write(dir.join("strings/ar.strings.toml"), AR).unwrap();
     dir
 }
 
@@ -141,7 +163,7 @@ fn a_script_gets_the_rust_result_for_plain_plural_and_number_messages() {
     }
     let got = script_text(&mut app, "game.hud.physics", json!({}));
     assert_eq!(got["language"], "en");
-    assert_eq!(got["languages"], json!(["en", "zh-CN"]));
+    assert_eq!(got["languages"], json!(["en", "ar", "zh-CN"]));
 
     switch(&mut app, "zh-CN");
     let chinese = [
@@ -241,7 +263,7 @@ fn a_script_reads_language_changed_through_the_luna_i18n_contract_module() {
 #[test]
 fn a_script_module_s_strings_directory_loads_with_the_module() {
     let mut app = app("strings-dir");
-    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "ar", "zh-CN"]);
     let text = |app: &App| luna_i18n::text(&app.registry, "game.hud.physics", Args::default());
     assert_eq!(text(&app), "Physics");
     switch(&mut app, "zh-CN");
@@ -254,4 +276,147 @@ fn a_script_module_s_strings_directory_loads_with_the_module() {
     app.reload_module("game.hud").unwrap();
     app.update();
     assert_eq!(text(&app), "物理学");
+}
+
+#[test]
+fn a_one_field_argument_object_without_key_is_invalid_and_the_module_runs_on() {
+    let mut app = app("hostile-arguments");
+    for bad in [
+        json!({ "points": { "name": "x" } }),
+        json!({ "points": { "key": "game.hud.physics", "name": "x" } }),
+        json!({ "points": {} }),
+    ] {
+        let args = json!({ "key": "game.hud.score", "args": bad });
+        let err = app.invoke("hud.text.get", args).unwrap_err();
+        assert_eq!(err.status(), status::INVALID, "{bad}: {err:?}");
+        assert!(err.message().contains("points"), "{err:?}");
+    }
+    for tag in [
+        "",
+        "\u{0}",
+        "@",
+        "x".repeat(10_000).as_str(),
+        "zh-CN-u-nu-arab-x-",
+    ] {
+        let r = app.invoke("hud.language.set", json!({ "tag": tag }));
+        assert!(
+            r.is_ok() || r.as_ref().unwrap_err().status() == status::INVALID,
+            "{tag:?}: {r:?}"
+        );
+    }
+    app.update();
+    assert_eq!(
+        app.module_state("game.hud"),
+        Some(luna_app::ModuleState::Enabled)
+    );
+}
+
+#[test]
+fn non_finite_numbers_and_negative_zero_give_the_rust_result() {
+    use luna_i18n::Arg;
+    let mut app = app("special-numbers");
+    let special = [
+        ("NaN", f64::NAN),
+        ("Infinity", f64::INFINITY),
+        ("-Infinity", f64::NEG_INFINITY),
+        ("-0", -0.0),
+    ];
+    for language in ["en", "ar"] {
+        switch(&mut app, language);
+        for (which, n) in special {
+            let script = app
+                .invoke("hud.score.get", json!({ "which": which }))
+                .unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let args = Args::from(vec![("points".to_string(), Arg::Number(n))]);
+            let rust = luna_i18n::text(&app.registry, "game.hud.score", args);
+            assert_eq!(script, rust, "{language} {which}");
+        }
+    }
+}
+
+#[test]
+fn set_language_needs_the_grant_that_opens_luna_i18n_s_settings() {
+    let mut app = app("grant");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-grant-none");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest =
+        "[module game.bare]\nversion = \"0.1.0\"\n\n[requires luna.i18n version=\"*\"]\n";
+    std::fs::write(dir.join("bare.luna"), manifest).unwrap();
+    let js = r#"import { capability, i18n } from "luna";
+export function load() {
+  capability({ id: "bare.language.set", effects: "mutating", summary: "Asks for a language." },
+    (cx, a) => ({ reaches: i18n.setLanguage(a.tag) }));
+}
+"#;
+    std::fs::write(dir.join("bare.js"), js).unwrap();
+    luna_script::load(&mut app, dir.join("bare.luna")).unwrap();
+
+    let err = app
+        .invoke("bare.language.set", json!({ "tag": "ar" }))
+        .unwrap_err();
+    assert_eq!(err.status(), status::DENIED, "{err:?}");
+    assert!(err.message().contains("grants.registry_write"), "{err:?}");
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "en");
+
+    let out = app
+        .invoke("hud.language.set", json!({ "tag": "ar" }))
+        .unwrap();
+    assert_eq!(out, json!({ "reaches": "ar" }));
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "ar");
+}
+
+#[test]
+fn script_eval_switches_the_language_only_with_the_grant() {
+    let mut app = app("eval-grant");
+    let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+    app.registry
+        .get_mut::<luna_script::ScriptSettings>(e)
+        .unwrap()
+        .eval = 1;
+    let b = app.registry.blob_id(luna_script::EVAL_GRANTS).unwrap();
+    let policy = |w: &[&str]| json!({ "registry_write": w }).to_string().into_bytes();
+    let code = json!({ "code": r#"import { i18n } from "luna"; return i18n.setLanguage("ar");"# });
+    app.registry.set_blob(e, b, policy(&[]));
+    let err = app.invoke("script.eval", code.clone()).unwrap_err();
+    assert_eq!(err.status(), status::DENIED, "{err:?}");
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "en");
+    app.registry.set_blob(e, b, policy(&["luna.i18n"]));
+    assert_eq!(app.invoke("script.eval", code).unwrap()["value"], "ar");
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "ar");
+}
+
+#[test]
+fn set_language_in_a_system_is_deferred_to_the_end_of_its_stage() {
+    let mut app = app("system");
+    let menu = app.registry.component_id_by_name("game.hud::Menu").unwrap();
+    let e = app
+        .registry
+        .spawn_raw(&[(menu, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])])
+        .unwrap();
+    app.update();
+    let row = |app: &App| {
+        let p = app.registry.get_raw(e, menu).unwrap();
+        // SAFETY: the row holds the component's three u32s.
+        unsafe { *(p as *const [u32; 3]) }
+    };
+    assert_eq!(
+        row(&app),
+        [0, 1, 1],
+        "returned zh-CN; the POSIX tag threw INVALID at once"
+    );
+    assert_eq!(
+        luna_i18n::language(&app.registry),
+        "en",
+        "applied from the next frame"
+    );
+    app.update();
+    assert_eq!(luna_i18n::language(&app.registry), "zh-CN");
 }

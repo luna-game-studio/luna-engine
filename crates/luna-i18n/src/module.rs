@@ -29,6 +29,9 @@ pub const LANGUAGES_BLOB: &str = "luna-i18n::languages";
 /// Blob on the singleton: 16-byte records of a font entity (`u64`), a language symbol (`u32`,
 /// 0 for a script) and a script tag (`[u8; 4]`, zero for a language).
 pub const FONTS_BLOB: &str = "luna-i18n::fonts";
+/// Blob on the singleton: a language asked for with deferred commands ([`request_language`]),
+/// the tag as text; the next `luna.i18n.switch` writes it to `I18nSettings` and removes it.
+pub const REQUEST_BLOB: &str = "luna-i18n::request";
 /// Label of the system that applies a change of language, in `First`.
 pub const SWITCH: &str = "luna.i18n.switch";
 /// Label of the system that reads saved tables again, in `Last`, natively.
@@ -327,7 +330,11 @@ pub(crate) fn nearest<'a>(id: &str, ids: impl Iterator<Item = &'a String>) -> Op
 /// What the requested language resolves to among the listed ones; an error leaves it as it is.
 fn target(registry: &Registry, c: &Cache) -> Result<String, LangError> {
     let symbol = settings(registry).language;
-    let requested = registry.symbol_name(Symbol(symbol)).unwrap_or("");
+    target_of(registry.symbol_name(Symbol(symbol)).unwrap_or(""), c)
+}
+
+/// What a request for `requested` (empty for the player's) resolves to among the listed ones.
+fn target_of(requested: &str, c: &Cache) -> Result<String, LangError> {
     if requested.is_empty() {
         return Ok(crate::testing::system_languages()
             .iter()
@@ -500,7 +507,7 @@ impl Module for I18nModule {
             .provides_label(WATCH)
             .contract_components(&["I18nSettings", "I18nState"])
             .contract_channels(&["LanguageChanged"])
-            .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB])
+            .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB, REQUEST_BLOB])
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
@@ -519,6 +526,7 @@ impl Module for I18nModule {
         w.register::<I18nState>();
         w.register_blob(LANGUAGES_BLOB);
         w.register_blob(FONTS_BLOB);
+        w.register_blob(REQUEST_BLOB);
         self.fonts = Some(luna_scene::entity_blob(w, FONTS_BLOB, 16, 0));
         let changed = w.register_channel(ChannelDesc {
             record: LanguageChanged::descriptor(),
@@ -596,6 +604,7 @@ impl Module for I18nModule {
         ctx.system(switch, move |registry, _: &mut QueryState<()>| {
             let mut c = switching.write();
             let c = c.as_mut().expect("the cache is full");
+            take_request(registry);
             let blob = state_blob(registry, I18N, LANGUAGES_BLOB);
             if c.dirty
                 || c.requested != Some(settings(registry).language)
@@ -667,6 +676,50 @@ pub fn set_language(registry: &mut Registry, tag: &str) -> Result<(), LangError>
     let language = registry.intern(&tag).0;
     registry.insert(e, (I18nSettings { language },));
     Ok(())
+}
+
+/// The language a request for `tag` (empty for the player's) reaches among the listed ones:
+/// what `set_language` with it will show. Refuses a tag that is not BCP 47.
+pub fn reached(registry: &Registry, tag: &str) -> Result<String, LangError> {
+    match CACHE.read(registry) {
+        Some(c) => target_of(tag, &c),
+        None if tag.is_empty() => Ok("en".to_string()),
+        None => lang::parse(tag),
+    }
+}
+
+/// Asks for language `tag` (empty for the player's) with `cmds`, for code that holds the
+/// Registry only to read: the request is written when the commands are applied and switched to
+/// by the next `First`. Returns the language it reaches; refuses a tag that is not BCP 47, and
+/// fails while `luna.i18n` is not loaded.
+pub fn request_language(
+    registry: &Registry,
+    cmds: &mut luna_ecs::Commands,
+    tag: &str,
+) -> Result<String, LangError> {
+    let reaches = reached(registry, tag)?;
+    let e = registry.find_singleton(I18N);
+    let (Some(e), Some(blob)) = (e, registry.blob_id(REQUEST_BLOB)) else {
+        return Err(LangError("luna.i18n is not loaded".into()));
+    };
+    cmds.set_blob(e, blob, tag.as_bytes());
+    Ok(reaches)
+}
+
+/// Writes a deferred request ([`request_language`]) to `I18nSettings`.
+fn take_request(registry: &mut Registry) {
+    let (Some(e), Some(blob)) = (
+        registry.find_singleton(I18N),
+        registry.blob_id(REQUEST_BLOB),
+    ) else {
+        return;
+    };
+    let Some(tag) = registry.take_blob(e, blob) else {
+        return;
+    };
+    if let Err(e) = set_language(registry, &String::from_utf8_lossy(&tag)) {
+        log::error!("luna.i18n: {e}");
+    }
 }
 
 /// Lists the game's languages, English first, applied by the next `First`.

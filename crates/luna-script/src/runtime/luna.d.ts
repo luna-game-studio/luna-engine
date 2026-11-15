@@ -60,9 +60,12 @@ export declare const i18n: {
   /** The languages the game lists, English first (`["en", "zh-CN"]`). */
   readonly languages: () => string[];
   /** Asks for language `tag`, any BCP 47 form (`"zh-Hans"` reaches `zh-CN`), empty for the
-   *  player's, from the next frame. Throws `INVALID` for a tag that is not BCP 47 (`"zh_CN"`),
-   *  naming the form to write. Valid while the module loads and in capabilities. */
-  readonly setLanguage: (tag: string) => void;
+   *  player's, and returns the listed language it reaches (`"zh-CN"`), shown from the next
+   *  frame. It writes `luna.i18n`'s `I18nSettings`, so the manifest's `grants.registry_write`
+   *  must list `luna.i18n` (`DENIED` otherwise), and a system declares it in `writes`; in a
+   *  system the write is deferred with the chunk's commands to the end of its stage. Throws
+   *  `INVALID` at once for a tag that is not BCP 47 (`"zh_CN"`), naming the form to write. */
+  readonly setLanguage: (tag: string) => string;
 };
 
 /** A field type: one scalar of `kind`, or `count` of them. */
