@@ -946,7 +946,84 @@ summary = "没有 UI 节点处理的输入记录，复制到这里供游戏使�
 keywords = ["未处理输入", "游戏输入"]
 source = "5a4195d422be360d"
 
+["luna.ui"]
+summary = "`luna.ui` 的单例。"
+keywords = ["界面单例", "拖放状态"]
+source = "e886dadc030c8056"
+
+["luna.ui.default_theme"]
+summary = "`luna.ui` 的单例。"
+keywords = ["默认主题", "主题单例"]
+source = "e886dadc030c8056"
+
 ["op.ui.build"]
 summary = "用节点搭建界面：在屏幕根节点下生成控件，设置它们的属性并检查布局。"
-keywords = ["界面", "控件"]
+keywords = ["搭建界面", "创建控件", "界面布局", "添加按钮"]
+goal = '''
+一棵已布局的 UI 树，agent 可以检查它并点击其中的节点。
+'''
+steps = [
+    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型的符号，`luna.registry.symbol("button")`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
+    "用 `luna.registry.set` 修改它的 `luna-ui::*` 组件（`UiPlace`、`UiCanvas`……）上的属性；用 `luna.registry.attach` 和 `luna.registry.detach` 移动节点。",
+    "从 `luna.registry.query(UiRoot, UiNode)` 出发沿 `Hierarchy` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
+    "用 `ui.input.click` 点击，并用 `luna.registry.events(UiEvent, since)` 读取产生的事件。",
+]
+examples.1.title = "屏幕上的一个按钮；下一帧把它变成节点并完成布局"
 source = "462066ca456dc605"
+
+["ui.find"]
+title = "查找界面文字"
+summary = "按当前显示的语言，查找所显示文字包含某个字符串的 UI 节点。"
+keywords = ["查找文字", "查找节点", "界面文字"]
+details = '''
+匹配节点显示的内容：用当前语言解析的绑定消息（不匹配键本身），否则是它的 `luna-ui::text` blob；单行文本框的文字是玩家输入的内容。返回 `nodes`：`entity`、`text` 和 `rect`（x、y 以其根节点的逻辑单位计，然后是宽和高），按实体顺序排列。
+'''
+params.text = "节点显示的文字，或其中的一部分。"
+examples.1.title = "显示 OK 的节点"
+source = "4be59651a5b6af4f"
+
+["ui.input.click"]
+title = "点击界面"
+summary = "在节点或某个点上排入一次指针移动以及一次按键按下和松开。"
+keywords = ["模拟点击", "点击按钮", "鼠标点击"]
+details = '''
+输入在下一帧像用户输入一样被路由（悬停、焦点、捕获、冒泡），并标记为来自 agent；一帧之后读取它的效果（`luna-ui::UiEvent` 记录）。`at` 返回被点击的物理像素。其他指针输入（拖动、滚轮、触摸）以物理像素通过 platform.input.simulate 发送（Godot：通过 `Viewport::push_input` 发送的鼠标点击）。
+'''
+params.entity = "要点击其矩形中心的节点。"
+params.at = "或者屏幕逻辑单位中的一个点。"
+examples.1.title = "点击屏幕中央"
+examples.2.title = "右键点击一个点"
+source = "e412b179c2f6115f"
+
+["ui.layout.explain"]
+title = "解释界面布局"
+summary = "解释 UI 节点为什么得到它的矩形：放置、测量、排布槽和取整。"
+keywords = ["布局解释", "布局调试", "节点尺寸"]
+details = '''
+`placed_by` 是 `root`、`anchors` 或父节点的排布器（`box`、`center`），节点被放进该排布器的 `slot`。`measure` 存放内容最小尺寸，以及合并后的最小、期望和最大尺寸；`arranger` 是节点自己的排布器（Godot：Container 排序、`fit_child_in_rect`、合并最小尺寸）。
+'''
+params.entity = "UI 节点。"
+examples.1.title = "屏幕根节点"
+source = "e02741f01f603d3a"
+
+["ui.screenshot"]
+title = "界面截图"
+summary = "把最后一帧裁剪到某个节点的矩形，写成 PNG 文件（仅原生平台）。"
+keywords = ["界面截图", "节点截图", "控件截图"]
+details = '''
+裁剪区域是节点上一帧布局后的矩形，变换到屏幕上并向外取整到整像素；`x`、`y`、`width`、`height` 说明它的位置。它显示那里绘制的一切，而不只是这个节点（Godot：把 `Viewport.get_texture().get_image()` 裁剪到 `get_global_rect()`）。
+'''
+params.entity = "要捕获的节点（默认：屏幕根节点）。"
+params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-ui-screenshot.png"
+examples.1.title = "整个屏幕"
+source = "5a206d5273a028fc"
+
+["ui.stats"]
+title = "界面统计"
+summary = "报告最后一帧做了多少 UI 工作：测量、排布和绘制的节点数、图元、批次、绘制调用、上传字节数、时间。"
+keywords = ["界面统计", "界面性能", "绘制调用"]
+details = '''
+`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随宽度重新计算；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。
+'''
+examples.1.title = "最后一帧的计数器"
+source = "663d3f27b86c42bf"
