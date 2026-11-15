@@ -663,11 +663,13 @@ impl Module for PlatformModule {
             let _owner = &own;
             ingest(w, &mut ingesting.lock().unwrap(), &mut natives)
         });
+        // Held by the system, so the title's keys leave the check when the module unloads.
+        let title_keys = luna_i18n::check_bound_keys(ctx.registry(), PLATFORM, title_key);
         ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
+            let _held = &title_keys;
             windows::request(w, &mut asked);
             retitle(w);
         });
-        luna_i18n::check_bound_keys(PLATFORM, title_key);
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],
             before: vec![FIXED_ANCHOR.into()],

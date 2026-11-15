@@ -128,8 +128,8 @@ fn i18n_check_fails_on_a_bound_key_english_lacks() {
             None => Vec::new(),
         }
     }
-    luna_i18n::check_bound_keys("test.bound", bound);
     let mut app = app_with("bound", &[("strings/en.strings.toml", EN)]);
+    let _held = luna_i18n::check_bound_keys(&app.registry, "test.bound", bound);
     assert_eq!(app.invoke("i18n.check", json!({})).unwrap()["ok"], true);
     app.registry.singleton("test.bound");
     let out = app.invoke("i18n.check", json!({})).unwrap();

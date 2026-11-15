@@ -1,7 +1,7 @@
 //! What agents use: `i18n.check`, `i18n.missing.list` and `i18n.language.set`, and the keys
 //! other modules bind, which `i18n.check` checks.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 use luna_app::lang;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
@@ -16,15 +16,27 @@ use crate::testing::{behind, check_file, messages};
 /// naming what binds it (`entity hud/keys`, `window title`).
 pub type BoundKeys = fn(&mut Registry) -> Vec<(String, String)>;
 
-static BOUND: Mutex<Vec<(&'static str, BoundKeys)>> = Mutex::new(Vec::new());
+/// Each App's registrations, by Registry id, in the order they were made; an entry ends when
+/// its owner drops what [`check_bound_keys`] returned.
+static BOUND: Mutex<Vec<(u64, &'static str, Weak<BoundKeys>)>> = Mutex::new(Vec::new());
 
-/// Has `i18n.check` ask `of` for the keys `owner` binds, in place of what `owner` gave before:
-/// a key English lacks fails the check. luna-ui gives its `UiText` and `text_keys`, luna.platform
-/// its window title.
-pub fn check_bound_keys(owner: &'static str, of: BoundKeys) {
+/// Has `i18n.check` of `registry`'s App ask `of` for the keys `owner` binds, in place of what
+/// `owner` gave before: a key English lacks fails the check. The registration lasts while the
+/// returned value is held, so the module that registers keeps it and drops it when it unloads.
+/// luna-ui gives its `UiText` and `text_keys`, luna.platform its window title.
+pub fn check_bound_keys(registry: &Registry, owner: &'static str, of: BoundKeys) -> Arc<BoundKeys> {
+    let held = Arc::new(of);
     let mut bound = BOUND.lock().unwrap_or_else(|e| e.into_inner());
-    bound.retain(|(o, _)| *o != owner);
-    bound.push((owner, of));
+    bound.retain(|(id, o, w)| w.strong_count() > 0 && (*id, *o) != (registry.id(), owner));
+    bound.push((registry.id(), owner, Arc::downgrade(&held)));
+    held
+}
+
+/// The registrations of `registry`'s App.
+fn bound_keys(registry: &Registry) -> Vec<Arc<BoundKeys>> {
+    let bound = BOUND.lock().unwrap_or_else(|e| e.into_inner());
+    let own = bound.iter().filter(|(id, _, _)| *id == registry.id());
+    own.filter_map(|(_, _, w)| w.upgrade()).collect()
 }
 
 fn invalid(why: impl Into<String>) -> CapError {
@@ -88,8 +100,8 @@ fn check(app: &mut App, args: Value) -> Result<Value, CapError> {
         }
     }
     if module.is_none() {
-        let bound = BOUND.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for (at, key) in bound.iter().flat_map(|(_, of)| of(&mut app.registry)) {
+        let bound = bound_keys(&app.registry);
+        for (at, key) in bound.iter().flat_map(|of| of(&mut app.registry)) {
             if key.is_empty() || english_ids.contains(&&key) {
                 continue;
             }
