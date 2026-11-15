@@ -1683,6 +1683,112 @@ export function load(): void {
     );
 }
 
+#[test]
+fn a_helper_that_returns_the_record_it_received_returns_that_record() {
+    let code = r#"import { capability, component, f64 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const P = component("t.same::P", { x: f64, y: f64 });
+
+function mk(v: number): { x: number } {
+  return { x: v };
+}
+
+function same<T>(r: T): T {
+  return r;
+}
+
+function pick(r: { x: number; y: number }, other: { x: number; y: number }, first: boolean) {
+  if (first) return r;
+  return other;
+}
+
+export function load(): void {
+  capability({ id: "t.same.made", effects: "read_only", summary: "Writes what a helper gave back.",
+    args: { v: "number" } },
+    (cx: CapabilityContext, { v }: { v: number }) => {
+    const a = mk(v);
+    const b = same(a);
+    b.x = 99;
+    return { ax: a.x, bx: b.x };
+  });
+  capability({ id: "t.same.read", effects: "read_only", summary: "The same of a component.",
+    args: { e: "entity", first: "boolean" } },
+    (cx: CapabilityContext, { e, first }: { e: Entity; first: boolean }) => {
+    const p = cx.registry.get(e, P);
+    const q = cx.registry.get(e, P);
+    if (!p || !q) return { px: -1, qx: -1 };
+    const got = pick(p, q, first);
+    got.x += 10;
+    return { px: p.x, qx: q.x };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#mk",
+        "main.ts#same",
+        "main.ts#pick",
+        "main.ts#load/capability[t.same.made]",
+        "main.ts#load/capability[t.same.read]",
+    ];
+    let (r, ..) = same_in_both_forms("t.same", code, &keys, |app| {
+        let p = [1.5f64.to_ne_bytes(), 2.5f64.to_ne_bytes()].concat();
+        let e = spawn(app, &[("t.same::P", &p)]);
+        let made = app.invoke("t.same.made", json!({ "v": 1 })).unwrap();
+        let read = |app: &mut App, first: bool| {
+            let args = json!({ "e": e.to_bits(), "first": first });
+            app.invoke("t.same.read", args).unwrap()
+        };
+        json!([made, read(app, true), read(app, false)])
+    });
+    assert_eq!(r[0], json!({ "ax": 99, "bx": 99 }));
+    assert_eq!(r[1], json!({ "px": 11.5, "qx": 1.5 }));
+    assert_eq!(r[2], json!({ "px": 1.5, "qx": 11.5 }));
+}
+
+#[test]
+fn a_spread_shares_the_arrays_of_the_record_it_copies() {
+    let code = r#"import { array, capability, component, u32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Gun = component("t.shallow::Gun", { shots: u32, ids: array(u32, 3) });
+
+export function load(): void {
+  capability({ id: "t.shallow.push", effects: "mutating", summary: "Changes a copy's array.",
+    args: { e: "entity", z: "integer" } },
+    (cx: CapabilityContext, { e, z }: { e: Entity; z: number }) => {
+    const t = cx.registry.get(e, Gun);
+    if (!t) return { n: -1, first: -1, shots: -1 };
+    const copy = { ...t };
+    copy.ids.push(9);
+    if (z < copy.ids.length) copy.ids[z] = 77;
+    copy.shots += 1;
+    cx.commands.insert(e, Gun, { ...t, shots: copy.shots + 1 });
+    return { n: t.ids.length, first: t.ids[0] ?? -1, shots: t.shots };
+  });
+}
+"#;
+    let keys = ["main.ts#load/capability[t.shallow.push]"];
+    let (r, ..) = same_in_both_forms("t.shallow", code, &keys, |app| {
+        let mut gun = Vec::new();
+        for id in [41u32, 5, 6, 7] {
+            gun.extend(id.to_ne_bytes());
+        }
+        let e = spawn(app, &[("t.shallow::Gun", &gun)]);
+        let args = json!({ "e": e.to_bits(), "z": 0 });
+        let got = app.invoke("t.shallow.push", args).unwrap();
+        app.update();
+        json!([got, read(app, e, "t.shallow::Gun")])
+    });
+    // The array is the record's own; the number is the copy's.
+    assert_eq!(r[0], json!({ "n": 4, "first": 77, "shots": 41 }));
+    let bytes: Vec<u8> = serde_json::from_value(r[1].clone()).unwrap();
+    let words: Vec<u32> = (bytes.as_chunks::<4>().0.iter())
+        .map(|b| u32::from_ne_bytes(*b))
+        .collect();
+    assert_eq!(words, [43, 77, 6, 7]);
+}
+
 /// A module with a function of every form once `EDITED` is loaded with the library of `FORMS`:
 /// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
 /// new, and the parallel `tally` writes a cell.

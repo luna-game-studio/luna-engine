@@ -191,6 +191,12 @@ impl<'c, 'a> Fx<'c, 'a> {
                 .iter()
                 .any(|(n, t)| n == name && matches!(t, Ty::Arr(_))),
         };
+        let has_array = match self.shape(shape) {
+            Shape::Layout { layout, .. } => layout.fields.iter().any(|f| f.count != 1),
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
+                fields.iter().any(|(_, t)| matches!(t, Ty::Arr(_)))
+            }
+        };
         // The node around `id`, past parentheses and `!`.
         let around = |mut id| loop {
             id = nodes.parent_id(id);
@@ -241,7 +247,19 @@ impl<'c, 'a> Fx<'c, 'a> {
                 AstKind::UnaryExpression(u) => u.operator != UnaryOperator::LogicalNot,
                 AstKind::BinaryExpression(_) => false,
                 AstKind::IfStatement(i) => i.test.span() != at,
-                AstKind::SpreadElement(_) | AstKind::ReturnStatement(_) => false,
+                // A spread copies numbers and shares arrays, unless the host takes the literal.
+                AstKind::SpreadElement(_) => {
+                    let to_host = matches!(around(around(id).0).1, AstKind::CallExpression(c)
+                        if matches!(&c.callee, Expression::StaticMemberExpression(m)
+                            if matches!(m.property.name.as_str(), "insert" | "send")));
+                    has_array && !to_host
+                }
+                // What a function returns of its own is the caller's alone; a parameter it
+                // returns is the caller's argument.
+                AstKind::ReturnStatement(_) => {
+                    let decl = f.semantic.symbol_declaration(sym);
+                    matches!(decl.kind(), AstKind::FormalParameter(_))
+                }
                 AstKind::CallExpression(c) => {
                     let Some(k) =
                         (c.arguments.iter()).position(|a| a.span().contains_inclusive(at))
