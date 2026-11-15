@@ -424,6 +424,9 @@ pub(crate) struct A11y {
     spoken: Option<Option<Entity>>,
 }
 
+/// How many nodes the readers described in the last frame, which `ui.stats` reports.
+pub(crate) static DESCRIBED: luna_app::Slot<u64> = luna_app::Slot::new();
+
 /// One reader's copy of its window's tree and where it stopped in the change logs.
 struct Reader {
     /// The native window it reads; none for the main window.
@@ -438,6 +441,8 @@ struct Reader {
     /// Where `LanguageChanged` was read to, once `luna.i18n` registered it: each event (a switch,
     /// or the active language's tables read again) may change the words descriptions build.
     switches: Option<luna_ecs::EventCursor>,
+    /// The nodes described since the frame's count was taken.
+    described: u64,
 }
 
 impl A11y {
@@ -456,6 +461,14 @@ impl A11y {
     }
 
     pub(crate) fn run(&mut self, registry: &mut Registry) {
+        self.step(registry);
+        let windows = self.windows.values_mut();
+        let described = std::iter::once(&mut self.main).chain(windows);
+        let described = described.map(|r| std::mem::take(&mut r.described)).sum();
+        DESCRIBED.put(registry, described);
+    }
+
+    fn step(&mut self, registry: &mut Registry) {
         let reader = registry
             .find_singleton(PLATFORM)
             .and_then(|p| registry.get::<ScreenReader>(p))
@@ -541,6 +554,7 @@ impl Reader {
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
             switches: None,
+            described: 0,
         }
     }
 
@@ -574,6 +588,7 @@ impl Reader {
     /// The whole tree, from scratch.
     fn whole(&mut self, registry: &mut Registry) -> Option<TreeUpdate> {
         let t = build(registry, self.native);
+        self.described += t.nodes.len() as u64;
         self.sent = t.nodes.clone().into_iter().collect();
         self.focus = t.focus;
         Some(TreeUpdate {
@@ -631,6 +646,7 @@ impl Reader {
                 changed.push((ANNOUNCER_NODE, n));
             }
         }
+        self.described += check.len() as u64;
         for e in check {
             let n = describe(registry, e);
             if self.sent.get(&node_id(e)) != Some(&n) {

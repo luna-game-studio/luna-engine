@@ -633,8 +633,15 @@ fn a_reader_hears_the_words_of_a_table_replaced_while_the_language_stays() {
 fn a_reader_is_sent_nothing_without_a_table_change_or_a_switch() {
     let (mut ui, root, _, _) = reader_over_a_table("still");
     let services = luna_platform_module::services(ui.registry()).unwrap();
-    two_frames(&mut ui);
-    two_frames(&mut ui);
+    for _ in 0..4 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        ui.step();
+        let stats = ui.app.invoke("ui.stats", serde_json::json!({})).unwrap();
+        assert_eq!(
+            stats["a11y"]["described"], 0,
+            "an unchanged frame describes no node again: {stats:#}"
+        );
+    }
     assert!(
         services.take_a11y_updates().is_empty(),
         "an unchanged frame sends nothing"

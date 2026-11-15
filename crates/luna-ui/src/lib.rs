@@ -443,6 +443,7 @@ fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
         text::TEXT.own(registry, None),
         layout::LAYOUT_STATS.own(registry, None),
         draw::DRAW_STATS.own(registry, None),
+        a11y::DESCRIBED.own(registry, None),
         ALL_QUERIES.own(registry, None),
         widgets::line_edit::FIELDS.own(registry, None),
         kinds::DEFS.own(registry, None),
