@@ -1067,3 +1067,28 @@ fn a_long_bigint_literal_as_a_property_key_is_paid_for_by_the_program() {
         );
     }
 }
+
+#[test]
+fn a_unit_of_fuel_spent_parsing_json_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    let setup = "var objects = '[' + '{},'.repeat(200) + '{}]',
+        arrays = '[' + '[],'.repeat(200) + '[]]',
+        repeated = '{' + '\"a\":0,'.repeat(200) + '\"a\":0}',
+        numbers = '[' + '0,'.repeat(200) + '0]';";
+    let mut slow = Vec::new();
+    for work in [
+        "JSON.parse(objects)",
+        "JSON.parse(arrays)",
+        "JSON.parse(repeated)",
+        "JSON.parse(numbers)",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.13 to
+        // 0.28 times as long; 3 to 4.1 times before each value and member was charged.
+        if unit >= 4.0 * plain {
+            slow.push(format!("{work}: {:.1} times", unit / plain));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
+}

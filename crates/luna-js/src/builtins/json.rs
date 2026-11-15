@@ -122,6 +122,8 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
         // The elements of every open array, together.
         let mut held = 0;
         loop {
+            // A unit for each value and each member.
+            rt.charge(1)?;
             self.skip_space();
             let mut value = match self.peek() {
                 Some(b'{') => {
