@@ -15,7 +15,11 @@ searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
-the 100k-row timing gate), performs one step through `script.eval` (spawns a body, lets the page
+the 100k-row timing gate), checks the typed tier (the counter's, the orbit's and the gate's typed
+functions compiled by the page as WebAssembly: their tests, the orbit's snapshot hash against the
+interpreted run and the library linked into the module, and the 100k-row system within 1.5 times
+that library's; and a page that refuses the WebAssembly, which runs them interpreted and says
+why), performs one step through `script.eval` (spawns a body, lets the page
 step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
 forwarded key, the CSS cursor, surrounding text with an autocorrection, Ctrl + wheel zoom, a dropped file, a
@@ -31,6 +35,9 @@ moves and screenshots it and the hair, then reads `render.stats` again for an er
 scene's pipelines raised.
 
     python3 examples/demo/scripts/browser_smoke.py [--skip-build] [--out target/browser-smoke]
+
+`--script-only` runs the script checks alone and waits for no rendered frame, so with `--headless`
+it needs no window and no GPU.
 
 Needs `agent-browser` (with its Chrome), the wasm32 target, a matching `wasm-bindgen` CLI, a
 Vulkan driver and Pillow.
@@ -713,6 +720,88 @@ EVAL_READ = """import { Transform } from "luna.scene";
 return luna.registry.get(%d, Transform).translation;"""
 
 
+# The typed tier's page checks: started, polled while the browser compiles the WebAssembly, read.
+JIT_START = "import('./pkg/luna_demo.js').then((m) => m.script_jit_start(%d))"
+JIT_POLL = "import('./pkg/luna_demo.js').then((m) => m.script_jit_poll())"
+JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
+# The 100k-row system through the typed tier in Chrome takes at most this many times what the
+# same system compiled and linked into the module takes (Intel Core i5-14490F).
+JIT_GATE = 1.5
+# The counter's and the orbit's two tests each, on the browser backend and on QuickJS-NG.
+JIT_TESTS = 8
+# A page whose `WebAssembly.compile` rejects, as under a content security policy without
+# 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
+# be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
+REFUSE = """WebAssembly.compile = () =>
+  Promise.reject(new WebAssembly.CompileError("refused by the page's content security policy"));
+"""
+
+
+def script_jit(browser):
+    """Runs the typed tier's page checks in `browser`'s page: what `script_jit_finish` gives."""
+
+    def js(code):
+        return browser.run("eval", code, timeout=120).strip()
+
+    # The gate (the page's first compile), the orbit (a later one), the Apps of the tests.
+    for stage in range(3):
+        js(JIT_START % stage)
+        wait_for("the page compiling the typed tier's WebAssembly", 60, lambda: (js(JIT_POLL) == "true", None))
+    return page_json(js(JIT_FINISH))
+
+
+def check_script_jit(browser):
+    """The typed tier on the web: the page compiles the counter's, the orbit's and the gate's
+    typed functions as WebAssembly (`script.list` counts them `jit`, with the compile's
+    milliseconds); the counter's and the orbit's tests pass with that code linked; the orbit's
+    snapshot hash is the same through the typed tier, from the library linked into the module
+    and interpreted; and the 100k-row system through the typed tier takes at most `JIT_GATE`
+    times what the linked library takes."""
+    r = script_jit(browser)
+    for name, l in r["lists"].items():
+        if not l or not l.get("jit", 0) > 0 or l.get("jit_error") or l.get("jit_ms") is None:
+            raise RuntimeError(f"script.list of {name} with the typed tier: {l}")
+    tests = r["tests"]
+    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0:
+        raise RuntimeError(f"the counter's and the orbit's tests through the typed tier: {tests}")
+    if len(set(r["orbit"].values())) != 1:
+        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
+    jit, compiled = r["gate"]["jit"], r["gate"]["compiled"]
+    forms = (jit["listed"].get("form"), compiled["listed"].get("form"))
+    ratio = jit["ms"] / compiled["ms"]
+    if forms != ("jit", "compiled") or not jit["x"] > 0 or ratio > JIT_GATE:
+        raise RuntimeError(f"script_jit_gate: the typed tier {jit['ms']} ms, compiled {compiled['ms']} ms ({forms}); the gate is {JIT_GATE}x")
+    return {
+        # The page's first compile and a later one; the counter's waited for eleven other loads.
+        "compile_ms": {name: round(r["lists"][name]["jit_ms"], 1) for name in ("gate", "orbit")},
+        "jit": {name: l["jit"] for name, l in r["lists"].items()},
+        "tests": tests,
+        "orbit": r["orbit"],
+        "gate": {"jit_ms": jit["ms"], "compiled_ms": compiled["ms"], "ratio": round(ratio, 3)},
+    }
+
+
+def check_script_jit_refused(browser):
+    """A page that refuses the typed tier's WebAssembly runs the same modules interpreted: the
+    load whose compile it refused says why in `script.list`'s `jit_error`, once: the modules
+    loaded after it are not given to the tier. The tests pass without compiled code and the
+    orbit's snapshot hash is the other forms'."""
+    r = script_jit(browser)
+    first = r["lists"]["gate"]
+    if first.get("jit") != 0 or first.get("form") != "interpreted" or "refused" not in (first.get("jit_error") or ""):
+        raise RuntimeError(f"script.list of the module whose WebAssembly the page refused: {first}")
+    later = {"orbit": r["lists"]["orbit"], "counter": r["lists"]["counter"], "after": r["after"]}
+    for name, l in later.items():
+        if not l or l.get("jit") is not None or l.get("jit_error") or l.get("error") or l.get("form") != "interpreted":
+            raise RuntimeError(f"script.list of {name}, loaded after the page refused the typed tier: {l}")
+    tests = r["tests"]
+    if tests["problems"] or tests["ran"] != JIT_TESTS or tests["calls"] != 0:
+        raise RuntimeError(f"the counter's and the orbit's tests in a page that refuses WebAssembly: {tests}")
+    if len(set(r["orbit"].values())) != 1:
+        raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
+    return {"jit_error": first["jit_error"], "later": {name: l.get("form") for name, l in later.items()}}
+
+
 def check_eval(bridge):
     """One step through `script.eval` on QuickJS-NG in the engine module, as an agent scripts
     the engine: spawn a body, let the page step, read its position back."""
@@ -760,12 +849,17 @@ def counter_js(bridge, entity):
     return run_eval(bridge, code % entity)
 
 
+class Done(Exception):
+    """The checks asked for are done."""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "browser-smoke"))
     ap.add_argument("--skip-build", action="store_true", help="use the existing web/pkg and luna-mcp")
     ap.add_argument("--chrome-args", default=CHROME_ARGS, help="comma-separated Chrome flags")
     ap.add_argument("--headless", action="store_true", help="no browser window even with a display")
+    ap.add_argument("--script-only", action="store_true", help="the script checks alone, without waiting for rendered frames")
     args = ap.parse_args()
 
     if not args.skip_build:
@@ -785,6 +879,18 @@ def main():
     hang = out / "hang-request-adapter.js"
     hang.write_text("if (navigator.gpu) navigator.gpu.requestAdapter = () => new Promise(() => {});\n")
     no_gpu = Browser("no-gpu", args.chrome_args, headed, hang)
+    refuse = out / "refuse-wasm-compile.js"
+    refuse.write_text(REFUSE)
+    refused = Browser("refused", args.chrome_args, headed, refuse)
+
+    def script_checks():
+        report["script"] = check_script(bridge, browser)
+        report["script_jit"] = check_script_jit(browser)
+        # A page of its own, which the bridge does not speak to.
+        refused.run("open", url.split("?")[0])
+        report["script_jit_refused"] = check_script_jit_refused(refused)
+        refused.close()
+
     report = {}
     try:
         port = bridge.port()
@@ -800,6 +906,11 @@ def main():
         url = f"http://127.0.0.1:{server.server_address[1]}/?luna_mcp={port}"
         report["url"] = url
         browser.run("open", url)
+        if args.script_only:
+            wait_for("the page's engine answering through the bridge", 60, lambda: (not bridge.invoke("module.list")[0], None))
+            script_checks()
+            report["ok"] = True
+            raise Done
 
         def rendering():
             err, stats = bridge.invoke("render.stats")
@@ -856,7 +967,7 @@ def main():
         if err or doc.get("module") != "luna.renderer":
             raise RuntimeError(f"docs.get in the page: {doc}")
         report["linked"] = check_linked(bridge)
-        report["script"] = check_script(bridge, browser)
+        script_checks()
         report["eval"] = check_eval(bridge)
 
         err, stats = bridge.invoke("render.stats")
@@ -930,6 +1041,8 @@ def main():
             raise RuntimeError(f"physics without a GPU: {physics}")
         report["no_gpu"]["physics_steps"] = physics["steps"]
         report["ok"] = True
+    except Done:
+        pass
     except Exception as e:  # noqa: BLE001 - every failure is reported the same way
         report["ok"] = False
         report["failure"] = str(e)
@@ -940,6 +1053,7 @@ def main():
     finally:
         browser.close()
         no_gpu.close()
+        refused.close()
         bridge.close()
         server.shutdown()
     print(json.dumps(report, indent=2))

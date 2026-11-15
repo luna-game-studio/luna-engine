@@ -21,20 +21,53 @@ pub fn start(pack: Vec<u8>) -> Result<(), wasm_bindgen::JsValue> {
 
 /// The timing gate's script system: three f32 velocity fields times `dt` added to three
 /// position fields per row, nine view accessor calls per row.
-const GATE: &str = r#"import { component, f32, system } from "luna";
-const P = component("gate::P", { x: f32, y: f32, z: f32 });
-const V = component("gate::V", { x: f32, y: f32, z: f32 });
-export function load() {
-  system({ name: "gate.integrate", query: { read: [V], write: [P] }, run(chunk) {
-    const p = chunk.write(P), v = chunk.read(V), dt = 0.016;
-    for (let i = 0; i < chunk.len; i++) {
-      p.setX(i, p.x(i) + v.x(i) * dt);
-      p.setY(i, p.y(i) + v.y(i) * dt);
-      p.setZ(i, p.z(i) + v.z(i) * dt);
-    }
-  }});
+const GATE: &str = include_str!("gate/gate.js");
+const GATE_MANIFEST: &str = include_str!("gate/gate.luna");
+
+/// The gate's and the orbit example's typed functions as the Rust `luna-tsc` emits, compiled
+/// by the build script and linked into this module: the compiled form the typed tier's code
+/// is measured and compared against.
+macro_rules! compiled {
+    ($name:ident, $file:literal, $manifest:literal) => {
+        // The module macro asks whether its crate has a `linked` feature, which says nothing
+        // on wasm32, where every module is linked.
+        #[allow(unexpected_cfgs)]
+        mod $name {
+            include!(concat!(env!("OUT_DIR"), "/", $file));
+
+            /// The module's Rust part: none.
+            pub struct Library;
+
+            impl luna_abi::HotModule for Library {
+                fn load(_: luna_abi::Host) -> Result<(), i32> {
+                    Ok(())
+                }
+
+                fn run_chunk(_: u32, _: luna_abi::Chunk<'_>) -> Result<(), i32> {
+                    Err(luna_abi::status::NOT_FOUND)
+                }
+
+                fn invoke(_: u32, _: luna_abi::Host, _: &str) -> Result<(), i32> {
+                    Err(luna_abi::status::NOT_FOUND)
+                }
+            }
+
+            luna_abi::luna_module!(
+                Library,
+                manifest = $manifest,
+                docs = [],
+                compiled = COMPILED
+            );
+        }
+    };
 }
-"#;
+
+compiled!(gate_library, "gate_compiled.rs", "src/gate/gate.luna");
+compiled!(
+    orbit_library,
+    "orbit_compiled.rs",
+    "../../crates/luna-script/examples/orbit/orbit.luna"
+);
 
 #[wasm_bindgen]
 extern "C" {
@@ -166,17 +199,32 @@ pub fn script_memory_growth() -> String {
     serde_json::json!({ "grew": grew, "written": written.count() }).to_string()
 }
 
-/// Times a 100k-row two-column script system on the browser backend, in an App of its own with
-/// only the script host. Returns the JSON of `ms`, the median over 20 batches of 10 frames in
-/// milliseconds per frame after three warm-up frames, the module's `backend`, and `x`, the
-/// first row's position after them. The browser smoke calls it from the page.
-#[wasm_bindgen]
-pub fn script_gate() -> String {
+/// An App with only the script host, whose loads use the typed tier as `jit` says
+/// (`ScriptSettings.jit`).
+fn script_app(jit: u32) -> luna::App {
     let mut app = luna::App::new();
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
-    let manifest = "[module gate]\nversion = \"0.1.0\"\n";
-    luna::luna_script::load_files(&mut app, manifest, "gate.js", [("gate.js", GATE)])
+    set_jit(&mut app, jit);
+    app
+}
+
+fn set_jit(app: &mut luna::App, jit: u32) {
+    use luna::luna_script::{MODULE, ScriptSettings};
+    let host = app.registry.find_singleton(MODULE).expect("luna.script");
+    let settings = app.registry.get_mut::<ScriptSettings>(host);
+    settings.expect("the script settings").jit = jit;
+}
+
+/// The gate's App: the gate script module over 100k rows, its typed functions run as `jit`
+/// says, or from `library`. Returns the App and its first row.
+fn gate_app(jit: u32, library: Option<LinkedModule>) -> (luna::App, luna::Entity) {
+    let mut app = script_app(jit);
+    if let Some(library) = library {
+        let library = luna::luna_script::Library::Linked(library);
+        luna::luna_script::add_library(&mut app, "gate", library);
+    }
+    luna::luna_script::load_files(&mut app, GATE_MANIFEST, "gate.js", [("gate.js", GATE)])
         .expect("the gate script module");
     let id = |name| app.registry.component_id_by_name(name).expect("registered");
     let (p, v) = (id("gate::P"), id("gate::V"));
@@ -191,6 +239,13 @@ pub fn script_gate() -> String {
             .spawn_raw(&[(p, &[0; 12]), (v, &vel)])
             .expect("a row");
     }
+    (app, first)
+}
+
+/// The median over 20 batches of 10 frames of `app`, in milliseconds per frame, after three
+/// warm-up frames; the module's entry in `script.list`; and the `x` of `first`'s position
+/// after them.
+fn gate_ms(app: &mut luna::App, first: luna::Entity) -> serde_json::Value {
     for _ in 0..3 {
         app.update();
     }
@@ -204,16 +259,33 @@ pub fn script_gate() -> String {
         })
         .collect();
     batches.sort_by(f64::total_cmp);
-    let x = app.registry.get_raw(first, p).expect("a position") as *const f32;
-    let listed = app.invoke("script.list", serde_json::json!({}));
-    let backend = listed.ok().map(|l| l["scripts"][0]["backend"].clone());
+    let p = app.registry.component_id_by_name("gate::P");
+    let x = app.registry.get_raw(first, p.expect("registered"));
+    let x = x.expect("a position") as *const f32;
     serde_json::json!({
         "ms": batches[batches.len() / 2],
-        "backend": backend,
+        "listed": listed(app),
         // SAFETY: the row's `gate::P` starts with its f32 `x`.
         "x": unsafe { *x },
     })
-    .to_string()
+}
+
+/// The first script module of `app` as `script.list` shows it.
+fn listed(app: &mut luna::App) -> serde_json::Value {
+    let listed = app.invoke("script.list", serde_json::json!({}));
+    listed.map_or(serde_json::Value::Null, |l| l["scripts"][0].clone())
+}
+
+/// Times a 100k-row two-column script system on the browser backend, in an App of its own with
+/// only the script host. Returns the JSON of `ms`, the median over 20 batches of 10 frames in
+/// milliseconds per frame after three warm-up frames, the module's `backend`, and `x`, the
+/// first row's position after them. The browser smoke calls it from the page.
+#[wasm_bindgen]
+pub fn script_gate() -> String {
+    let (mut app, first) = gate_app(luna::luna_script::JIT_OFF, None);
+    let mut gate = gate_ms(&mut app, first);
+    gate["backend"] = gate["listed"]["backend"].clone();
+    gate.to_string()
 }
 
 /// An example script module's name, manifest, entry file, files (its tests among them), and
@@ -277,8 +349,9 @@ const EXAMPLES: [Example; 3] = [
     ),
 ];
 
-/// An App of its own with the script host and example `e`.
-fn example_app(e: &Example) -> luna::App {
+/// An App of its own with the script host and example `e`, whose typed functions run as `jit`
+/// says (`ScriptSettings.jit`), or from `library`.
+fn example_app(e: &Example, jit: u32, library: Option<LinkedModule>) -> luna::App {
     let mut app = luna::App::new();
     if e.4 {
         app.add_module(luna::luna_scene::SceneModule)
@@ -290,8 +363,29 @@ fn example_app(e: &Example) -> luna::App {
     }
     app.add_module(luna::luna_script::ScriptHost)
         .expect("luna.script module");
+    set_jit(&mut app, jit);
+    if let Some(library) = library {
+        let library = luna::luna_script::Library::Linked(library);
+        luna::luna_script::add_library(&mut app, e.0, library);
+    }
     luna::luna_script::load_files(&mut app, e.1, e.2, e.3).expect("the example script module");
     app
+}
+
+/// The FNV-1a hash of the snapshot the orbit example's tree leaves in `app` after 300 bodies
+/// took 200 fixed steps.
+fn orbit_hash(app: &mut luna::App) -> String {
+    let args = serde_json::json!({ "count": 300 });
+    app.invoke("orbit.spawn", args).expect("bodies");
+    app.run_fixed(200);
+    let root = app.registry.find_singleton("example.orbit");
+    let tree = app.registry.snapshot_tree(root.expect("the orbit"));
+    let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+    let hash = tree
+        .expect("a snapshot")
+        .iter()
+        .fold(0xcbf29ce484222325, fnv);
+    format!("{hash:016x}")
 }
 
 /// Runs the example script modules' tests (the counter, the orbit and the TypeScript gameplay
@@ -300,35 +394,145 @@ fn example_app(e: &Example) -> luna::App {
 /// `orbit`, the hash by backend. The browser smoke calls it from the page.
 #[wasm_bindgen]
 pub fn script_tests() -> String {
+    use luna::luna_script::JIT_OFF;
     use luna::luna_script::testing::{Backend, run_script_tests, with_backend};
     let mut ran = 0;
     let mut problems = Vec::new();
     for e in &EXAMPLES {
-        match run_script_tests(|| example_app(e), e.0, e.3) {
+        match run_script_tests(|| example_app(e, JIT_OFF, None), e.0, e.3) {
             Ok(n) => ran += n,
             Err(p) => problems.extend(p),
         }
     }
     let orbit = |backend: Backend| {
         with_backend(backend, || {
-            let mut app = example_app(&EXAMPLES[1]);
-            let args = serde_json::json!({ "count": 300 });
-            app.invoke("orbit.spawn", args).expect("bodies");
-            app.run_fixed(200);
-            let root = app.registry.find_singleton("example.orbit");
-            let tree = app.registry.snapshot_tree(root.expect("the orbit"));
-            let fnv = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
-            let hash = tree
-                .expect("a snapshot")
-                .iter()
-                .fold(0xcbf29ce484222325, fnv);
-            format!("{hash:016x}")
+            orbit_hash(&mut example_app(&EXAMPLES[1], JIT_OFF, None))
         })
     };
     serde_json::json!({
         "ran": ran,
         "problems": problems,
         "orbit": { "browser": orbit(Backend::Browser), "quickjs": orbit(Backend::QuickJs) },
+    })
+    .to_string()
+}
+
+/// The Apps of the typed tier's checks, kept between the page's calls: the browser compiles a
+/// load's WebAssembly only once the call that loaded it returned.
+#[derive(Default)]
+struct Tiered {
+    gate: Option<(luna::App, luna::Entity)>,
+    /// The orbit's App and the frames [`script_jit_poll`] ran it.
+    orbit: Option<(luna::App, u32)>,
+    /// The counter's and the orbit's Apps for their tests, in the order the tests take them.
+    tests: std::collections::VecDeque<luna::App>,
+}
+
+thread_local! {
+    static TIERED: std::cell::RefCell<Tiered> = std::cell::RefCell::default();
+}
+
+/// How many Apps a module's tests take on one backend: one to list its two tests, and one each.
+const APPS_PER_MODULE: usize = 3;
+
+/// Loads script modules with the typed tier on, whose WebAssembly the browser then compiles:
+/// the gate at `stage` 0 (the page's first compile), the orbit example at 1 (a later one),
+/// and at 2 the Apps of the counter's and the orbit's tests. The browser smoke calls it for
+/// each stage, [`script_jit_poll`] after each until it is true, then [`script_jit_finish`].
+#[wasm_bindgen]
+pub fn script_jit_start(stage: u32) {
+    use luna::luna_script::JIT_ON;
+    use luna::luna_script::testing::{backends, with_backend};
+    TIERED.with_borrow_mut(|t| match stage {
+        0 => t.gate = Some(gate_app(JIT_ON, None)),
+        1 => t.orbit = Some((example_app(&EXAMPLES[1], JIT_ON, None), 0)),
+        _ => {
+            for e in &EXAMPLES[..2] {
+                for backend in backends() {
+                    let app = || example_app(e, JIT_ON, None);
+                    let apps = || t.tests.extend((0..APPS_PER_MODULE).map(|_| app()));
+                    with_backend(backend, apps);
+                }
+            }
+        }
+    });
+}
+
+/// Runs a frame of every App [`script_jit_start`] made, which links the code that finished
+/// compiling: true once no App's `script.list` counts a function whose code is not linked.
+#[wasm_bindgen]
+pub fn script_jit_poll() -> bool {
+    TIERED.with_borrow_mut(|t| {
+        let orbit = t.orbit.as_mut().map(|(app, frames)| {
+            *frames += 1;
+            app
+        });
+        let apps = t.gate.as_mut().map(|g| &mut g.0).into_iter().chain(orbit);
+        let mut ended = true;
+        for app in apps.chain(&mut t.tests) {
+            app.update();
+            let l = listed(app);
+            // A load the tier took no function of, or whose code the page refused, lists none.
+            ended &= l["jit"].as_u64().unwrap_or(0) == 0 || !l["jit_ms"].is_null();
+        }
+        ended
+    })
+}
+
+/// What the typed tier's WebAssembly did, as JSON: `lists`, the `script.list` entries of the
+/// gate, the orbit and the counter (their `jit` counts, `jit_ms` and `jit_error`); `after`,
+/// the entry of a module loaded now; `tests`, the counter's and the orbit's tests run in the
+/// Apps whose code is linked (`ran`, `problems`, and the compiled `calls` they made); `orbit`,
+/// the snapshot hash through the typed tier (`jit`), from the linked library (`compiled`) and
+/// `interpreted`; and `gate`, the 100k-row system's milliseconds a frame through the typed
+/// tier (`jit`) and from the linked library (`compiled`).
+#[wasm_bindgen]
+pub fn script_jit_finish() -> String {
+    use luna::luna_script::testing::{compiled_calls, run_script_tests};
+    use luna::luna_script::{JIT_OFF, JIT_ON};
+    let t = TIERED.take();
+    let (mut gate, first) = t.gate.expect("stage 0 ran");
+    let (mut tiered_orbit, frames) = t.orbit.expect("stage 1 ran");
+    let mut tests = t.tests;
+    let lists = serde_json::json!({
+        "gate": listed(&mut gate),
+        "orbit": listed(&mut tiered_orbit),
+        "counter": tests.front_mut().map(listed),
+    });
+    let after = listed(&mut example_app(&EXAMPLES[0], JIT_ON, None));
+    let (mut ran, mut problems, calls) = (0, Vec::new(), compiled_calls());
+    let pool = std::cell::RefCell::new(tests);
+    for e in &EXAMPLES[..2] {
+        let app = || {
+            let tiered = pool.borrow_mut().pop_front();
+            tiered.unwrap_or_else(|| example_app(e, JIT_OFF, None))
+        };
+        match run_script_tests(app, e.0, e.3) {
+            Ok(n) => ran += n,
+            Err(p) => problems.extend(p),
+        }
+    }
+    let calls = compiled_calls() - calls;
+    // The other forms' Apps ran the frames the tiered one ran while its code compiled.
+    let orbit = |library: Option<LinkedModule>| {
+        let mut app = example_app(&EXAMPLES[1], JIT_OFF, library);
+        (0..frames).for_each(|_| app.update());
+        orbit_hash(&mut app)
+    };
+    let (mut compiled, compiled_first) = gate_app(JIT_OFF, Some(gate_library::linked()));
+    serde_json::json!({
+        "lists": lists,
+        "after": after,
+        "tests": { "ran": ran, "problems": problems, "calls": calls },
+        "orbit": {
+            "jit": orbit_hash(&mut tiered_orbit),
+            "compiled": orbit(Some(orbit_library::linked())),
+            "interpreted": orbit(None),
+        },
+        "gate": {
+            "jit": gate_ms(&mut gate, first),
+            "compiled": gate_ms(&mut compiled, compiled_first),
+        },
     })
     .to_string()
 }
