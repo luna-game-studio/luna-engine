@@ -37,7 +37,7 @@ pub const WATCH: &str = "luna.i18n.watch";
 /// Where the project's tables are, below its root and in its packs.
 const PROJECT_DIR: &str = "strings/";
 /// The owner of the project's tables.
-const PROJECT: &str = "project";
+pub(crate) const PROJECT: &str = "project";
 /// The pseudo-locale, built from English.
 const PSEUDO: &str = "en-XA";
 
@@ -66,25 +66,27 @@ component! {
 type Read = (String, Vec<u8>, bool);
 
 /// The tables of one owner: a module, or the project.
-struct Source {
-    owner: String,
+pub(crate) struct Source {
+    pub(crate) owner: String,
     /// What the tables were read from.
     read: Vec<Read>,
     /// The files a module's tables are, which the watch reads again; none when embedded.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     paths: Vec<PathBuf>,
-    files: Vec<File>,
+    pub(crate) files: Vec<File>,
+    /// What reading each table found wrong, by the table's path.
+    pub(crate) problems: Vec<(String, String)>,
 }
 
 /// What `luna.i18n` keeps for its Registry: the tables, the language and what resolves in it.
 pub(crate) struct Cache {
-    sources: Vec<Source>,
+    pub(crate) sources: Vec<Source>,
     /// Language → id → message; the project's ids over the modules'.
     merged: HashMap<String, HashMap<String, Arc<Msg>>>,
     /// The languages listed: the blob's, else English and every table's.
-    listed: Vec<String>,
+    pub(crate) listed: Vec<String>,
     /// The blob the list was read from.
-    listed_from: Option<Vec<u8>>,
+    pub(crate) listed_from: Option<Vec<u8>>,
     /// The `I18nSettings` language last applied.
     requested: Option<u32>,
     /// The active language, then its listed fallbacks, then English.
@@ -105,7 +107,7 @@ pub(crate) struct Cache {
     changed: ChannelId,
 }
 
-static CACHE: Slot<Cache> = Slot::new();
+pub(crate) static CACHE: Slot<Cache> = Slot::new();
 
 impl Cache {
     fn active(&self) -> &str {
@@ -130,14 +132,16 @@ impl Cache {
             name => table::prefix(name),
         };
         let mut tables = Vec::new();
+        let mut problems = Vec::new();
         for (path, bytes, json) in &read {
             let who = table::Owner {
                 name: owner,
                 prefix: &prefix,
             };
-            let (file, problems) = table::read(path, bytes, *json, who);
-            for p in problems {
+            let (file, found) = table::read(path, bytes, *json, who);
+            for p in found {
                 log::error!("luna.i18n: {p}");
+                problems.push((path.clone(), p));
             }
             tables.extend(file);
         }
@@ -147,6 +151,7 @@ impl Cache {
             read,
             paths,
             files: tables,
+            problems,
         };
         match owner == PROJECT {
             true => self.sources.insert(0, source),
@@ -350,7 +355,7 @@ fn listed(blob: &[u8]) -> Vec<String> {
 
 /// Brings the active language up to date with the settings, the list and the tables, and sends
 /// `LanguageChanged` when it changed.
-fn apply(registry: &mut Registry, c: &mut Cache) {
+pub(crate) fn apply(registry: &mut Registry, c: &mut Cache) {
     if c.dirty {
         c.merge();
     }
@@ -490,13 +495,25 @@ pub struct I18nModule {
 impl Module for I18nModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(I18N, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-i18n/docs")
             .provides_label(SWITCH)
+            .provides_label(WATCH)
             .contract_components(&["I18nSettings", "I18nState"])
             .contract_channels(&["LanguageChanged"])
             .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB])
     }
 
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        let mut files = luna_app::doc_files!("crates/luna-i18n/docs");
+        files.push((
+            "crates/luna-i18n/docs/i18n.luna",
+            include_str!("../docs/i18n.luna"),
+        ));
+        files
+    }
+
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        crate::caps::register(ctx)?;
         let w = ctx.registry();
         w.register::<I18nSettings>();
         w.register::<I18nState>();

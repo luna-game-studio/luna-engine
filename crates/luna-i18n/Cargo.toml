@@ -36,7 +36,11 @@ sys-locale = "0.3.2"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sys-locale = { version = "0.3.2", features = ["js"] }
 
+[build-dependencies]
+luna-abi = { path = "../luna-abi" }
+
 [dev-dependencies]
+luna-abi = { path = "../luna-abi" }
 # Tests run the project's tables through `luna.assets`.
 luna-scene = { path = "../luna-scene" }
 # A static module whose tables are embedded as JSON by its build script.

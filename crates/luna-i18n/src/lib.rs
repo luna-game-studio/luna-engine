@@ -12,10 +12,13 @@
 //! - **Rust**: [`text`], [`args!`], [`msg`], [`Text`] and [`resolve`], [`language`],
 //!   [`languages`], [`set_language`], [`set_languages`], [`set_fonts`] and [`font_key`],
 //!   [`is_rtl`], [`drawn_characters`]; [`strings!`] embeds a static module's tables.
+//! - **Agents**: the capabilities `i18n.check` (also over the keys other modules bind, given by
+//!   [`check_bound_keys`]), `i18n.missing.list` and `i18n.language.set`.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
 
+mod caps;
 mod format;
 mod message;
 mod module;
@@ -23,6 +26,7 @@ mod pseudo;
 mod table;
 pub mod testing;
 
+pub use caps::{BoundKeys, check_bound_keys};
 pub use format::{drawn_characters, is_rtl};
 pub use luna_app::StringsFile;
 pub use luna_app::lang::LangError;

@@ -90,7 +90,7 @@ pub(crate) fn behind(owner: &str, files: &[File]) -> Vec<LanguageReport> {
 }
 
 /// The messages of `files` in `language`, each id once.
-fn messages<'a>(files: &'a [File], language: &str) -> Vec<&'a Msg> {
+pub(crate) fn messages<'a>(files: &'a [File], language: &str) -> Vec<&'a Msg> {
     let mut out: Vec<&Msg> = Vec::new();
     for f in files.iter().filter(|f| f.language == language) {
         for m in &f.messages {
@@ -182,7 +182,7 @@ fn more(marks: &[String], other: &[String]) -> Vec<String> {
 }
 
 /// The problems of table `f` against the English messages.
-fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
+pub(crate) fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
     let lang = f.language.as_str();
     let rules = Format::new(lang);
     let selects = rules.categories();
@@ -232,7 +232,7 @@ fn check_file(f: &File, english: &[&Msg]) -> Vec<String> {
             continue;
         };
         let hash = format!("{:016x}", e.view);
-        if m.description {
+        if m.description.is_some() {
             problem(format!(
                 "{id}: description is English's; remove it from the translation"
             ));

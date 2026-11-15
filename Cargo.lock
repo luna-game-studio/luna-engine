@@ -2658,6 +2658,7 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "log",
+ "luna-abi",
  "luna-app",
  "luna-data",
  "luna-ecs",
