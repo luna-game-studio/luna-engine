@@ -209,7 +209,8 @@ fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
             .err()
             .expect("no such length");
         let thrown = js(&format!(
-            "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message; }} m",
+            "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message \
+             + '\\n' + e.stack.split('\\n')[0]; }} m",
             lit(n)
         ));
         assert_eq!((e.site, e.message), (3, thrown), "{n}");

@@ -371,25 +371,66 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Writes values encoded by type into a result buffer.
+thread_local! {
+    /// The result of the last call that did not fit its buffer, until the host takes it.
+    static PENDING: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Writes values encoded by type into a result buffer. A result longer than the buffer is
+/// kept whole for the host to take with a buffer of its length.
 pub struct Writer<'a> {
     out: &'a mut [u8],
     at: usize,
+    /// The whole result, once it is past the buffer.
+    past: Vec<u8>,
 }
 
 impl<'a> Writer<'a> {
     pub fn new(out: &'a mut [u8]) -> Writer<'a> {
-        Writer { out, at: 0 }
+        Writer {
+            out,
+            at: 0,
+            past: Vec::new(),
+        }
     }
 
     fn put(&mut self, b: &[u8]) -> Result<(), i32> {
-        let to = self
-            .out
-            .get_mut(self.at..self.at + b.len())
-            .ok_or(status::LIMIT)?;
-        to.copy_from_slice(b);
-        self.at += b.len();
+        if self.past.is_empty() {
+            if let Some(to) = self.out.get_mut(self.at..self.at + b.len()) {
+                to.copy_from_slice(b);
+                self.at += b.len();
+                return Ok(());
+            }
+            self.past.extend_from_slice(&self.out[..self.at]);
+        }
+        self.past.extend_from_slice(b);
         Ok(())
+    }
+
+    /// The result's length. One longer than the buffer was not written to it: the host calls
+    /// function [`Writer::PENDING`] with a buffer of that length for it.
+    pub fn finish(self) -> usize {
+        if self.past.is_empty() {
+            return self.at;
+        }
+        let n = self.past.len();
+        PENDING.with(|p| *p.borrow_mut() = self.past);
+        n
+    }
+
+    /// The function id that names no function: a call of it copies the result the last call
+    /// kept into `out`.
+    pub const PENDING: u32 = u32::MAX;
+
+    /// The result the last call kept, copied to `out`: its length.
+    pub fn pending(out: &mut [u8]) -> Result<usize, i32> {
+        PENDING.with(|p| {
+            let p = std::mem::take(&mut *p.borrow_mut());
+            out.get_mut(..p.len())
+                .ok_or(status::LIMIT)?
+                .copy_from_slice(&p);
+            Ok(p.len())
+        })
     }
 
     pub fn number(&mut self, x: f64) -> Result<(), i32> {
@@ -411,10 +452,10 @@ impl<'a> Writer<'a> {
 
     /// How many bytes were written.
     pub fn len(&self) -> usize {
-        self.at
+        self.at.max(self.past.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.at == 0
+        self.len() == 0
     }
 }

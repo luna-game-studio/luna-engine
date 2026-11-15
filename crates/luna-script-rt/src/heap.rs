@@ -185,10 +185,11 @@ impl<T: Copy> JsArray<T> {
     /// `new Array(n).fill(x)`: `n` must be a length, a whole number from 0 below 2^32.
     pub fn filled<'h>(hp: &'h Heap, site: u32, n: f64, x: T) -> Result<Ref<'h, JsArray<T>>, Fault> {
         if !(n.fract() == 0.0 && (0.0..4294967296.0).contains(&n)) {
+            // The interpreter's error, with the frame of `Array` its stack starts with.
             return Err(Fault::throw(
                 site,
                 Throw::RangeError,
-                "invalid array length",
+                "invalid array length\n    at Array (native)",
             ));
         }
         if n > MAX_LEN as f64 {
