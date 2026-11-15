@@ -634,3 +634,37 @@ pub fn set_language(registry: &mut Registry, tag: &str) -> Result<(), LangError>
 pub fn set_languages(registry: &mut Registry, tags: &[&str]) {
     luna_app::set_state_blob(registry, I18N, LANGUAGES_BLOB, tags.join("\n").into_bytes());
 }
+
+/// Names `fonts` (font entities) for `key`, a language tag or a four-letter ISO 15924 script
+/// (`Hani`), in place of the fonts it named before. luna-ui tries a language's fonts for
+/// characters a text's own fonts lack, and a script's for that script. Refuses a key that is
+/// neither, naming the tag to write.
+pub fn set_fonts(
+    registry: &mut Registry,
+    key: &str,
+    fonts: &[luna_ecs::Entity],
+) -> Result<(), LangError> {
+    let script: Option<[u8; 4]> = (key.to_ascii_lowercase().into_bytes().try_into().ok())
+        .filter(|s: &[u8; 4]| s.iter().all(u8::is_ascii_lowercase));
+    let (language, script) = match script {
+        // ISO 15924 writes a script with a capital: `Hani`.
+        Some(mut s) => {
+            s[0].make_ascii_uppercase();
+            (0, s)
+        }
+        None => (registry.intern(&lang::parse(key)?).0, [0; 4]),
+    };
+    let old = state_blob(registry, I18N, FONTS_BLOB).unwrap_or_default();
+    let mut bytes: Vec<u8> = (old.chunks_exact(16))
+        .filter(|r| r[8..12] != language.to_le_bytes() || r[12..] != script)
+        .flatten()
+        .copied()
+        .collect();
+    for f in fonts {
+        bytes.extend(f.to_bits().to_le_bytes());
+        bytes.extend(language.to_le_bytes());
+        bytes.extend(script);
+    }
+    luna_app::set_state_blob(registry, I18N, FONTS_BLOB, bytes);
+    Ok(())
+}

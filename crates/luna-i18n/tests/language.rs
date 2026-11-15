@@ -181,3 +181,34 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
     switch(&mut app, "ja");
     assert_eq!(text(&app.registry, "menu.start"), "スタート");
 }
+
+#[test]
+fn fonts_are_named_for_a_language_or_a_script_and_a_key_that_is_neither_is_refused() {
+    let mut w = Registry::new();
+    let [a, b, c] = [(); 3].map(|_| w.spawn_empty());
+    luna_i18n::set_fonts(&mut w, "zh-hans", &[a, b]).unwrap();
+    luna_i18n::set_fonts(&mut w, "Hani", &[c]).unwrap();
+    // Naming a key again replaces its fonts.
+    luna_i18n::set_fonts(&mut w, "zh-Hans", &[b]).unwrap();
+    let blob = luna_app::state_blob(&w, I18N, luna_i18n::FONTS_BLOB).unwrap();
+    let records: Vec<(u64, &str, [u8; 4])> = (blob.chunks_exact(16))
+        .map(|r| {
+            let symbol = u32::from_le_bytes(r[8..12].try_into().unwrap());
+            let language = match symbol {
+                0 => "",
+                s => w.symbol_name(luna_ecs::Symbol(s)).unwrap(),
+            };
+            let entity = u64::from_le_bytes(r[..8].try_into().unwrap());
+            (entity, language, r[12..].try_into().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        records,
+        [
+            (c.to_bits(), "", *b"Hani"),
+            (b.to_bits(), "zh-Hans", [0; 4])
+        ]
+    );
+    let refused = luna_i18n::set_fonts(&mut w, "zh_CN", &[a]).unwrap_err();
+    assert_eq!(refused.0, "write the language as a BCP 47 tag: zh-CN");
+}
