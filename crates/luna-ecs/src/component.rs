@@ -313,18 +313,18 @@ pub mod __private {
 /// Declares a POD component: `#[repr(C)]`, `Copy`, and a descriptor named `<crate>::<Type>`.
 /// The descriptor's default is the type's `Default` value if it has one. Flags follow the
 /// struct: `component! { pub struct Pose { .. } flags: OUTPUT | TRANSIENT }`. A field may carry
-/// one hint: `#[unit(kg)]`, `#[values(static = 0, dynamic = 2)]`, `#[flags(contacts = 1)]`,
-/// `#[color(linear)]`, `#[color(srgb)]` or `#[symbol]`.
+/// doc comments and then one hint: `#[unit(kg)]`, `#[values(static = 0, dynamic = 2)]`,
+/// `#[flags(contacts = 1)]`, `#[color(linear)]`, `#[color(srgb)]` or `#[symbol]`.
 #[macro_export]
 macro_rules! component {
     ($(#[$m:meta])* $vis:vis struct $name:ident {
-        $($(#[$hint:ident $(($($arg:tt)*))?])? $fvis:vis $field:ident : $ty:ty),* $(,)?
+        $($(#[$attr:ident $(= $doc:literal)? $(($($arg:tt)*))?])* $fvis:vis $field:ident : $ty:ty),* $(,)?
      }
      $(flags: $($flag:ident)|+)?) => {
         $(#[$m])*
         #[repr(C)]
         #[derive(Clone, Copy, Debug, PartialEq)]
-        $vis struct $name { $($fvis $field: $ty),* }
+        $vis struct $name { $($($(#[doc = $doc])?)* $fvis $field: $ty),* }
 
         unsafe impl $crate::Component for $name {
             const NAME: &'static str = concat!(env!("CARGO_PKG_NAME"), "::", stringify!($name));
@@ -336,7 +336,7 @@ macro_rules! component {
                     offset: ::core::mem::offset_of!($name, $field) as u32,
                     kind: <$ty as $crate::FieldType>::KIND,
                     count: <$ty as $crate::FieldType>::COUNT,
-                    hint: $crate::__field_hint!($($hint $(($($arg)*))?)?),
+                    hint: $crate::__field_hint!(@attrs $([$attr $(= $doc)? $(($($arg)*))?])*),
                 }),*];
                 let probe = $crate::__private::Probe::<$name>(::core::marker::PhantomData);
                 let default = (&probe)
@@ -359,7 +359,9 @@ macro_rules! component {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __field_hint {
-    () => { $crate::FieldHint::None };
+    (@attrs) => { $crate::FieldHint::None };
+    (@attrs [doc = $doc:literal] $($rest:tt)*) => { $crate::__field_hint!(@attrs $($rest)*) };
+    (@attrs [$($hint:tt)*] $($rest:tt)*) => { $crate::__field_hint!($($hint)*) };
     (unit($($u:tt)+)) => {
         $crate::FieldHint::Unit(
             $crate::Unit::from_name(&stringify!($($u)+).replace(' ', ""))

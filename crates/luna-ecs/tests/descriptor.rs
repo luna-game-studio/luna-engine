@@ -248,6 +248,7 @@ fn an_optional_entity_field_is_an_entity_field_where_zero_is_none() {
 
 component! {
     pub struct Body {
+        /// Fields take doc comments before their hint.
         #[unit(kg)] pub mass: f32,
         #[unit(m/s)] pub speed: [f32; 3],
         #[values(static = 0, kinematic = 1, dynamic = 2)] pub motion: u32,
@@ -255,6 +256,8 @@ component! {
         #[color(linear)] pub tint: [f32; 4],
         #[color(srgb)] pub paint: [f32; 3],
         #[symbol] pub name: u32,
+        /// And without one,
+        /// over several lines.
         pub plain: f32,
     }
 }
