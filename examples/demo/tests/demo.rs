@@ -483,6 +483,76 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
 }
 
 #[test]
+fn a_chinese_keyword_reaches_script_eval_through_its_translation_with_lang_left_at_en() {
+    let mut app = demo();
+    let found = search(&mut app, "执行脚本", None);
+    assert_eq!(found[0], "script.eval", "{found:?}");
+    let english = app
+        .invoke("docs.get", json!({ "id": "script.eval" }))
+        .unwrap();
+    assert_eq!(english["entry"]["lang"], "en");
+    assert!(
+        !english["entry"]["keywords"].to_string().contains("执行"),
+        "its descriptor's keywords are English: {}",
+        english["entry"]
+    );
+}
+
+#[test]
+fn every_declaration_of_every_module_has_a_doc() {
+    let mut app = demo();
+    app.add_module(luna::luna_logic::LogicModule).unwrap();
+    let mut wanted: Vec<(&str, String)> = Vec::new();
+    // shortcut: luna.i18n has no docs directory yet, so its components are left out; drop
+    // this filter when it gets one.
+    let modules = app
+        .modules()
+        .into_iter()
+        .filter(|m| m.manifest.name != "luna.i18n");
+    for m in modules {
+        let Some(exports) = app.exports(&m.manifest.name) else {
+            continue;
+        };
+        let owned = exports.owned;
+        wanted.extend(owned.components.into_iter().map(|c| ("component", c)));
+        wanted.extend(owned.channels.into_iter().map(|c| ("channel", c)));
+        for d in &exports.apis {
+            let table = d["api"]["name"].as_str().unwrap();
+            for f in d["functions"].as_array().unwrap() {
+                wanted.push(("api", format!("{table}.{}", f["name"].as_str().unwrap())));
+            }
+        }
+    }
+    let caps = app.capabilities().iter().map(|(_, d)| d.id.clone());
+    wanted.extend(
+        caps.collect::<Vec<_>>()
+            .into_iter()
+            .map(|c| ("capability", c)),
+    );
+    let abi: serde_json::Value =
+        serde_json::from_str(include_str!("../../../crates/luna-abi/abi.json")).unwrap();
+    for f in abi["functions"].as_array().unwrap() {
+        let kind = match f["surfaces"][0].as_str().unwrap() {
+            "host" => "host_function",
+            _ => "c_function",
+        };
+        wanted.push((kind, f["name"].as_str().unwrap().to_string()));
+    }
+    let mut missing = Vec::new();
+    for (kind, id) in &wanted {
+        let got = app.invoke("docs.get", json!({ "id": id }));
+        if got.is_err() || got.as_ref().unwrap()["entry"]["kind"] != *kind {
+            missing.push(format!("{kind} {id}"));
+        }
+    }
+    assert!(wanted.len() > 500, "{} declarations", wanted.len());
+    assert!(
+        missing.is_empty(),
+        "declarations without a doc: {missing:?}"
+    );
+}
+
+#[test]
 fn a_chinese_query_reaches_the_text_edit_component_through_its_translation() {
     let mut app = demo();
     let found = search(&mut app, "文本框", None);

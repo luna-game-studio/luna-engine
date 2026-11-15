@@ -649,7 +649,6 @@ impl HotModule for CounterModule {
 luna_abi::luna_module!(
     CounterModule,
     manifest = "counter.luna",
-    docs = ["docs/counter.luna"],
     doc_files = luna_abi::embedded_docs!()
 );
 
