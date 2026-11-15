@@ -131,7 +131,10 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
             for f in list("fonts") {
                 let (key, font) = (text(&f, "key"), text(&f, "font"));
                 let (kept, lacking) = (&f["kept"], &f["lacking"]);
-                println!("{key} {font}: {kept} characters kept, {lacking} lacking");
+                match f["whole"] == true {
+                    true => println!("{key} {font}: whole"),
+                    false => println!("{key} {font}: {kept} characters kept, {lacking} lacking"),
+                }
             }
             for l in list("lacking") {
                 let (language, message) = (text(&l, "language"), text(&l, "message"));

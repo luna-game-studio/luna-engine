@@ -294,6 +294,11 @@ impl Project {
             .add_module(luna_scene::SceneModule)
             .and_then(|()| app.add_module(assets));
         added.map_err(|e| format!("adding luna.scene and luna.assets: {e}"))?;
+        // A cook writes no pack whose project a game could not read.
+        luna_scene::check_packed_project(&app.registry, |text, tags| {
+            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            Project::from_text(text, &tags).map(drop)
+        });
         for name in &self.modules {
             if app.module(name).is_none() {
                 find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
