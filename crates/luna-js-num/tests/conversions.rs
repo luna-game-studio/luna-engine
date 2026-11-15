@@ -2,8 +2,8 @@
 //! for bit, on a table of edge values.
 
 use luna_js_num::{
-    is_integer, js_round, max, min, pow, sign, to_int8, to_int16, to_int32, to_uint8, to_uint16,
-    to_uint32, truthy,
+    is_integer, js_round, max, min, parse_float, parse_int, pow, sign, string_to_number, to_int8,
+    to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
 };
 use rquickjs::{Context, Function, Runtime};
 
@@ -185,6 +185,101 @@ fn pow_follows_ecma_262_where_c_differs() {
             }
         }
     });
+}
+
+#[test]
+fn strings_convert_to_numbers_as_number_parse_float_and_parse_int_convert_them() {
+    let texts = [
+        "",
+        " ",
+        "0",
+        "-0",
+        "+0",
+        "42",
+        "  42  ",
+        "\u{a0}\u{feff}\n7\t",
+        "42px",
+        "3.14",
+        ".5",
+        "5.",
+        ".",
+        "+.5",
+        "-.5e-2",
+        "1e3",
+        "1e",
+        "1e+",
+        "1e3x",
+        "1E-7",
+        "e5",
+        "Infinity",
+        "-Infinity",
+        "+Infinity",
+        "Infinityx",
+        "infinity",
+        "NaN",
+        "0x1F",
+        "0X1f",
+        "-0x1F",
+        "0x",
+        "0xg",
+        "0b101",
+        "0B2",
+        "0o17",
+        "0o8",
+        "0b",
+        "1_000",
+        "1.5.5",
+        "--1",
+        "+-1",
+        "9007199254740993",
+        "9007199254740992.5",
+        "123456789012345678901234567890",
+        "0.1",
+        "1e400",
+        "-1e400",
+        "1e-400",
+        "4.9e-324",
+        "2.4e-324",
+        "0x1fffffffffffff8",
+        "0x20000000000001",
+        "0b100000000000000000000000000000000000000000000000000001",
+        "00012",
+        "12abc34",
+        "z",
+        "Zz",
+        "１２",
+    ];
+    quickjs(
+        &[
+            "(s) => Number(s)",
+            "(s) => parseFloat(s)",
+            "(s, radix) => parseInt(s, radix)",
+        ],
+        |js| {
+            for text in texts {
+                let units: Vec<u16> = text.encode_utf16().collect();
+                let number: f64 = js[0].call((text,)).unwrap();
+                assert!(
+                    same(string_to_number(&units), number),
+                    "Number({text:?}) is {number:e}"
+                );
+                let float: f64 = js[1].call((text,)).unwrap();
+                assert!(
+                    same(parse_float(&units), float),
+                    "parseFloat({text:?}) is {float:e}"
+                );
+                for radix in [0, 2, 8, 10, 16, 32, 36, 1, 37, -1] {
+                    // Above 2^53 a radix that is no power of two or ten may be approximated.
+                    let exact = [0, 2, 8, 10, 16, 32].contains(&radix) || units.len() < 10;
+                    let int: f64 = js[2].call((text, radix)).unwrap();
+                    assert!(
+                        !exact || same(parse_int(&units, radix), int),
+                        "parseInt({text:?}, {radix}) is {int:e}"
+                    );
+                }
+            }
+        },
+    );
 }
 
 /// Compiles only when both arguments are the same function: every function has a type of its
