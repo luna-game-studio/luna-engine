@@ -107,8 +107,7 @@ impl Package {
             if spelled.as_ref().is_ok_and(|s| s == lang) {
                 continue;
             }
-            let lines = doc.sections[0].lines.iter();
-            let line = lines.filter(|l| l.key == "docs").last();
+            let line = doc.sections[0].lines.iter().rfind(|l| l.key == "docs");
             let m = match spelled {
                 Ok(s) => format!("`docs` lists `{lang}`: write `{s}`"),
                 Err(e) => format!("`docs` lists `{lang}`: {e}"),
