@@ -1760,7 +1760,7 @@ title = "界面统计"
 summary = "报告最后一帧做了多少 UI 工作：测量、排布和绘制的节点数、图元、批次、绘制调用、上传字节数、时间。"
 keywords = ["界面统计", "界面性能", "绘制调用"]
 details = '''
-`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随了宽度；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。
+`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随了宽度；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。`a11y.described` 统计屏幕阅读器重新描述过的节点。
 '''
 examples.1.title = "最后一帧的计数器"
-source = "663d3f27b86c42bf"
+source = "15849c6bfe8d04bf"

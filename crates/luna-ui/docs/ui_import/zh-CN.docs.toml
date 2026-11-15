@@ -21,4 +21,4 @@ keywords = ["导入字体", "字体文件", "TTF 导入"]
 details = '''
 检查 `source` 的 blob `luna-scene::source` 是字体文件（TTF、OTF、TTC、OTC、WOFF 或 WOFF2，按扩展名 `.ttf`、`.otf`、`.ttc`、`.otc`、`.woff` 和 `.woff2`），并让 `asset` 成为字体实体：文件作为 blob `luna-ui::font_data`，并添加组件 `luna-ui::UiFont`（取默认值，已有时保留）。再次导入会重载字体面，使用它的文本标签重新排版。富文本按路径指向这样的字体（`[font=fonts/a.ttf]`、`[font name=fonts/a.ttf]`）。`settings` 的 blob `luna-scene::keep_chars` 中有字符时（烘焙为它裁剪的 `[fonts]` 字体写入的就是这样），先把字体裁剪到这些字符：此时 `luna-ui::font_data` 是一个未压缩的 TrueType 文件，包含这些字符、塑形时默认应用的排版规则以及可变轴，所请求而字体缺少的字符写入 `asset` 的 blob `luna-scene::lacking_chars`。以下情况返回 `INVALID`：字节不是字体；字体需要裁剪，但裁剪会让它失去绘制所依赖的内容（CFF 轮廓、含多个字体面的集合、只在 `kern`、`kerx`、`morx` 或 `mort` 中而没有 `GPOS` 或 `GSUB` 的字距调整或塑形、`SVG ` 表中的字形、超出裁剪偏移所及范围的可变数据），此时在 `asset` 的 blob `luna-scene::import_error` 中说明原因。
 '''
-source = "0000000000000000"
+source = "1b86ce701bb5eb62"
