@@ -8,9 +8,10 @@
 //! tables of the package's `languages` ship as JSON: the project's as
 //! `strings/<lang>.strings.json` and those of the modules below `module_dirs` as
 //! `strings/<module>/<lang>.strings.json`. The fonts `[fonts]` names for those languages and
-//! for scripts are roots too, each cut to the characters of the packed tables and of the tables
-//! compiled into the enabled modules, unless its entry says `full = true`. Sources, import
-//! descriptions, presets and settings never ship.
+//! for scripts are roots too, each cut to the characters the pack's text is drawn with (the
+//! packed tables', the tables' compiled into the enabled modules, the packed scene and entity
+//! files', their capitals, what modules add for each language, and a base set), unless its
+//! entry says `full = true`. Sources, import descriptions, presets and settings never ship.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -126,6 +127,10 @@ impl Package {
                 };
                 return Err(at(span, m));
             }
+            let twice = (1..list.len()).find(|&i| list[..i].contains(&list[i]));
+            if let Some(lang) = twice.map(|i| &list[i]) {
+                return Err(at(span, format!("`{key}` lists `{lang}` twice")));
+            }
             if key == "languages" && list.first().is_some_and(|l| l != "en") {
                 let m = "`languages` starts with en, which every other language is translated \
                          from";
@@ -151,26 +156,29 @@ impl Package {
 
 /// A cooked package: the pack's bytes, the sources whose importer ran (none when the import
 /// cache held them all), per language packed, in the package's order, the messages of its
-/// packed tables, the fonts cut, and the characters no font of their language has.
+/// packed tables, the fonts of `[fonts]` packed, and the characters no font of their language
+/// has.
 #[derive(Debug)]
 pub struct Cooked {
     pub pack: Vec<u8>,
     pub imported: Vec<String>,
     pub languages: Vec<(String, usize)>,
-    pub fonts: Vec<CutFont>,
+    pub fonts: Vec<PackedFont>,
     pub lacking: Vec<Lacking>,
 }
 
-/// A font the cook cut, under one key of `[fonts]`.
+/// A font packed for one key of `[fonts]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CutFont {
+pub struct PackedFont {
     /// The language or script it is named for.
     pub key: String,
     /// Its path in the project.
     pub font: String,
-    /// The characters asked for that it has, and so keeps.
+    /// Packed as it is: an entry naming it says `full`.
+    pub whole: bool,
+    /// For a cut font, the characters asked for that it has, and so keeps.
     pub kept: usize,
-    /// The characters asked for that it lacks.
+    /// For a cut font, the characters asked for that it lacks.
     pub lacking: usize,
 }
 
@@ -309,9 +317,21 @@ fn read_fonts(
         };
         let (list, full) = match &line.op {
             Op::Set(Value::Map(fields)) => {
-                let field = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v);
-                let full = matches!(field("full"), Some(Value::Bool(true)));
-                (field("fonts"), full)
+                let (mut list, mut full) = (None, false);
+                for (field, value) in fields {
+                    match (field.as_str(), value) {
+                        ("fonts", list_of) => list = Some(list_of),
+                        ("full", Value::Bool(b)) => full = *b,
+                        ("full", _) => return Err(wrong()),
+                        _ => {
+                            return Err(format!(
+                                "{from}:{}:{}: `{}` takes `fonts` and `full`, not `{field}`",
+                                line.span.line, line.span.col, line.key
+                            ));
+                        }
+                    }
+                }
+                (list, full)
             }
             Op::Set(v) => (Some(v), false),
             _ => (None, false),
@@ -339,13 +359,41 @@ fn read_fonts(
     Ok(())
 }
 
-/// What every cut font keeps beside the tables' characters: ASCII, CJK symbols and punctuation,
-/// full-width forms, and the curly quotes, ellipsis, middle dot and dash.
-fn base_set() -> impl Iterator<Item = char> {
+/// What every cut font keeps whatever the pack's text is: ASCII, CJK symbols and punctuation,
+/// full-width forms, the curly quotes, ellipsis, middle dot and dash, and what the engine draws
+/// by itself: the bullet of password fields and lists, the point the rich text tag `[rli]`
+/// writes, the soft hyphen shown where a line breaks at one, and the tatweel that stretches
+/// justified Arabic.
+pub fn base_set() -> impl Iterator<Item = char> {
     let ranges = ('\u{20}'..='\u{7e}')
         .chain('\u{3000}'..='\u{303f}')
         .chain('\u{ff01}'..='\u{ff5e}');
-    ranges.chain("‘’“”…·—".chars())
+    ranges.chain("‘’“”…·—•‧\u{ad}\u{640}".chars())
+}
+
+/// A message's text as a font draws it: without its `{name}` placeholders and its markup tags
+/// (`[b]`, `[/color]`), a doubled brace one brace.
+fn shown(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        let name = after.trim_start_matches('/');
+        let end = match c {
+            '{' | '}' if after.starts_with(c) => {
+                out.push(c);
+                Some(1)
+            }
+            '{' => rest.find('}'),
+            '[' if name.starts_with(|c: char| c.is_ascii_alphabetic()) => rest.find(']'),
+            _ => None,
+        };
+        if end.is_none() {
+            out.push(c);
+        }
+        rest = &rest[end.map_or(c.len_utf8(), |end| end + 1)..];
+    }
+    out
 }
 
 /// The language a table file is named for (`strings/zh-CN.strings.toml`), when it sits in
@@ -524,86 +572,140 @@ fn cook_in(
             };
         }
     }
-    let keep: BTreeSet<char> = (tables.iter())
-        .flat_map(|(_, found)| found.iter().flat_map(|(_, text)| text.chars()))
-        .chain(base_set())
-        .collect();
-    let keep: String = keep.into_iter().collect();
-    // Per cut font: its path and the characters of `keep` it lacks.
-    let mut lacks: BTreeMap<u64, (String, String)> = BTreeMap::new();
+    // What a cut font keeps, once the text of every packed scene is known: the characters of
+    // the tables, of the scenes, of what modules draw in each packed language, the base set,
+    // and the capitals of them all, which a label set to upper case shows.
+    let spoken: BTreeSet<&str> = match languages.is_empty() {
+        true => tables.iter().map(|t| t.0.as_str()).chain(["en"]).collect(),
+        false => languages.iter().map(String::as_str).collect(),
+    };
+    let kept = |scenes: &BTreeSet<char>| -> String {
+        let mut keep: BTreeSet<char> = (tables.iter())
+            .flat_map(|(_, found)| found.iter().flat_map(|(_, text)| text.chars()))
+            .chain(scenes.iter().copied())
+            .chain(base_set())
+            .collect();
+        let drawn = lock(db).characters.clone();
+        for (language, (_, of)) in spoken
+            .iter()
+            .flat_map(|l| drawn.iter().map(move |d| (l, d)))
+        {
+            keep.extend(of(language).chars());
+        }
+        let capitals: Vec<char> = keep.iter().flat_map(|c| c.to_uppercase()).collect();
+        keep.extend(capitals);
+        keep.into_iter().collect()
+    };
+    let mut keep: Option<String> = None;
+    let mut scenes = BTreeSet::new();
+    // The fonts to cut, which wait until every other root is cooked.
+    let mut waiting = Vec::new();
+    // Per packed font of `[fonts]`: its path and, when it was cut, the characters it lacks.
+    let mut packed: BTreeMap<u64, (String, Option<String>)> = BTreeMap::new();
 
     let mut seen = HashSet::new();
     let mut imported = Vec::new();
-    while let Some((id, hint)) = roots.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        let path = lock(db).path_of(id).map(str::to_string);
-        let path = path
-            .or_else(|| (!hint.is_empty()).then_some(hint))
-            .ok_or_else(|| format!("no file of the project has the id {}", AssetId { id }))?;
-        if excluded(&path) {
-            continue;
-        }
-        let (kind, scene) = if is_source(&path) {
+    loop {
+        while let Some((id, hint)) = roots.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let path = lock(db).path_of(id).map(str::to_string);
+            let path = path
+                .or_else(|| (!hint.is_empty()).then_some(hint))
+                .ok_or_else(|| format!("no file of the project has the id {}", AssetId { id }))?;
             let cuts = cut.contains(&id) && !whole.contains(&id);
-            let (scene, ran) = cook_import(registry, db, id, &path, cuts.then_some(&keep))?;
-            if ran {
-                imported.push(path.clone());
+            let named = cuts || whole.contains(&id);
+            if excluded(&path) && named {
+                return Err(format!(
+                    "`{path}` of `[fonts]` is left out by `exclude_paths`; the packed game \
+                     could not load it"
+                ));
             }
-            if cuts {
-                let lacking = crate::scene::blob_in(&scene, LACKING_CHARS_BLOB);
-                lacks.insert(id, (path.clone(), lacking.unwrap_or_default()));
+            if excluded(&path) {
+                continue;
             }
-            ("import".to_string(), scene)
-        } else {
-            let bytes = read(&root, &path).map_err(|e| e.to_string())?;
-            let (kind, file) = database::read_entity_file(&path, &String::from_utf8_lossy(&bytes))?;
-            let scene = read_doc(registry, &file).map_err(|errors| {
-                let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
-                lines.join("\n")
-            })?;
-            (kind.to_string(), scene)
-        };
-        for r in refs_in(&scene).map_err(|e| format!("{path}: {e}"))? {
-            if let Some(to) = database::used(registry, r.id, &r.part) {
-                roots.push((to.id, to.path));
+            let mut lacking = None;
+            let (kind, scene) = if is_source(&path) {
+                if cuts && keep.is_none() {
+                    waiting.push((id, path));
+                    continue;
+                }
+                let keep = keep.as_ref().filter(|_| cuts);
+                let (scene, ran) = cook_import(registry, db, id, &path, keep)?;
+                if ran {
+                    imported.push(path.clone());
+                }
+                if cuts {
+                    lacking = crate::scene::blob_in(&scene, LACKING_CHARS_BLOB);
+                }
+                ("import".to_string(), scene)
+            } else {
+                let bytes = read(&root, &path).map_err(|e| e.to_string())?;
+                let text = String::from_utf8_lossy(&bytes);
+                scenes.extend(text.chars());
+                let (kind, file) = database::read_entity_file(&path, &text)?;
+                let scene = read_doc(registry, &file).map_err(|errors| {
+                    let lines: Vec<String> = errors.iter().map(|e| format!("{path}:{e}")).collect();
+                    lines.join("\n")
+                })?;
+                (kind.to_string(), scene)
+            };
+            if named {
+                packed.insert(id, (path.clone(), lacking));
             }
-            roots.push((r.id, r.path));
-        }
-        entries.push(PackEntry {
-            id,
-            kind,
-            path,
-            data: scene,
-        });
-    }
-
-    // What was cut: each font under each key naming it, and per language the characters of
-    // its messages that none of its fonts has.
-    let asked = keep.chars().filter(|c| !c.is_control()).count();
-    let (mut cut_fonts, mut lacking) = (Vec::new(), Vec::new());
-    for (key, entry) in &fonts {
-        let lacks: Vec<&(String, String)> = (entry.fonts.iter())
-            .filter_map(|(id, _)| lacks.get(&(*id)?))
-            .collect();
-        for (font, lacking) in &lacks {
-            let lacking = lacking.chars().count();
-            cut_fonts.push(CutFont {
-                key: key.clone(),
-                font: font.clone(),
-                kept: asked - lacking,
-                lacking,
+            for r in refs_in(&scene).map_err(|e| format!("{path}: {e}"))? {
+                if let Some(to) = database::used(registry, r.id, &r.part) {
+                    roots.push((to.id, to.path));
+                }
+                roots.push((r.id, r.path));
+            }
+            entries.push(PackEntry {
+                id,
+                kind,
+                path,
+                data: scene,
             });
         }
+        if waiting.is_empty() {
+            break;
+        }
+        keep = Some(kept(&scenes));
+        for (id, path) in waiting.drain(..) {
+            seen.remove(&id);
+            roots.push((id, path));
+        }
+    }
+
+    // The fonts packed under each key naming them, and per language whose fonts were all cut
+    // the characters of its messages that none of them has.
+    let asked = keep.iter().flat_map(|k| k.chars());
+    let asked = asked.filter(|c| !c.is_control()).count();
+    let (mut packed_fonts, mut lacking) = (Vec::new(), Vec::new());
+    for (key, entry) in &fonts {
+        let of: Vec<&(String, Option<String>)> = (entry.fonts.iter())
+            .filter_map(|(id, _)| packed.get(&(*id)?))
+            .collect();
+        for (font, lacks) in &of {
+            let lacks = lacks.as_ref().map(|l| l.chars().count());
+            packed_fonts.push(PackedFont {
+                key: key.clone(),
+                font: font.clone(),
+                whole: lacks.is_none(),
+                kept: lacks.map_or(0, |n| asked - n),
+                lacking: lacks.unwrap_or(0),
+            });
+        }
+        let lacks: Vec<&String> = of.iter().filter_map(|(_, l)| l.as_ref()).collect();
         if lacks.is_empty() || lacks.len() != entry.fonts.len() {
             continue;
         }
-        let in_none = |c: char| lacks.iter().all(|(_, lacking)| lacking.contains(c));
+        // A space no font has would not show in the list.
+        let in_none = |c: &char| !c.is_whitespace() && lacks.iter().all(|l| l.contains(*c));
         for (id, text) in tables.iter().filter(|t| &t.0 == key).flat_map(|t| &t.1) {
             let mut characters = String::new();
-            for c in text.chars() {
-                if in_none(c) && !characters.contains(c) {
+            for c in shown(text).chars().filter(in_none) {
+                if !characters.contains(c) {
                     characters.push(c);
                 }
             }
@@ -631,8 +733,8 @@ fn cook_in(
                 .chain(header)
                 .collect(),
         };
-        if !package.languages.is_empty() {
-            // The packed game offers the package's languages, whatever tags it runs with.
+        if !languages.is_empty() {
+            // The packed game offers the languages cooked, whatever tags it runs with.
             for s in &mut doc.sections {
                 s.lines.retain(|l| l.key != "languages");
             }
@@ -651,7 +753,12 @@ fn cook_in(
                 ..Section::default()
             });
         }
-        entries.push(text("project.luna", luna_format::write(&doc), "project"));
+        let written = luna_format::write(&doc);
+        let check = lock(db).project_check;
+        if let Some(Err(e)) = check.map(|check| check(&written, &tags)) {
+            return Err(format!("the packed project.luna would not open: {e}"));
+        }
+        entries.push(text("project.luna", written, "project"));
     }
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
@@ -684,7 +791,7 @@ fn cook_in(
         pack: write_pack(entries),
         imported,
         languages: counts,
-        fonts: cut_fonts,
+        fonts: packed_fonts,
         lacking,
     })
 }

@@ -1610,18 +1610,27 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           those languages. The fonts `[fonts]` names for those languages and for \
                           scripts are in it, the package's `[fonts]` entries in place of the \
                           project's for their keys: each cut to the characters of the packed \
-                          tables, of the tables compiled into the enabled modules and of a base \
-                          set of ASCII and CJK punctuation, or whole when its entry says \
-                          `full = true`; a font with CFF outlines cannot be cut. \
+                          tables, of the tables compiled into the enabled modules, of the \
+                          packed scene and entity files, of what modules draw in each packed \
+                          language (`luna.i18n`: the digits and separators of its numbers), \
+                          their capitals, and a base set of ASCII, CJK punctuation and what the \
+                          engine draws by itself, or whole when its entry says `full = true`; \
+                          a font that cannot be cut without losing what it draws with (CFF \
+                          outlines, a collection of several faces, kerning outside `GPOS`, SVG \
+                          glyphs) fails the cook, naming `full = true`, and so does a font of \
+                          `[fonts]` that `exclude_paths` leaves out and a project file the \
+                          packed game could not open. \
                           `exclude_paths` globs win. Sources, import descriptions, \
                           presets and settings never ship. Imports reuse the import cache's \
                           entries whose key matches. Returns `{output, entries, imported, \
                           languages, fonts, lacking}`: the pack's path, its entry count, the \
                           sources whose importer ran, per language `{language, messages}` (the \
-                          messages packed), per cut font `{key, font, kept, lacking}` (its \
-                          `[fonts]` key, its path, and how many of the characters asked for it \
-                          has and lacks), and per message `{language, message, characters}` the \
-                          characters none of its language's cut fonts has. \
+                          messages packed), per font of `[fonts]` `{key, font, whole, kept, \
+                          lacking}` (its key, its path, whether it is packed whole and, when \
+                          cut, how many of the characters asked for it has and lacks), and per \
+                          message `{language, message, characters}` the characters of its text, \
+                          placeholders and markup tags aside, that none of its language's cut \
+                          fonts has. \
                           NOT_FOUND for an unknown package; INVALID for errors in it or the files \
                           it ships; FAILED in the browser, which has no project files."
                 .into(),

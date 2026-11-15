@@ -658,7 +658,8 @@ pub(crate) fn reload(
             w.and_then(|w| w.cached.clone()).filter(|_| same),
         )
     };
-    let cached = unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key)?, parts)));
+    let cached =
+        unchanged.and_then(|(key, parts)| Some((cache::read(&root, id, key, false)?, parts)));
     let Some((output, entries)) = cached else {
         return import(registry, db, path, None, None, false).map(drop);
     };
@@ -849,7 +850,7 @@ fn plan(
             let now = existing.and_then(|e| registry.get::<Asset>(e));
             let current = is_current(now, &asset, force, wanted);
             let cached = (!force && !current)
-                .then(|| cache::read(&root, id, key))
+                .then(|| cache::read(&root, id, key, keep.is_some()))
                 .flatten();
             let from_cache = cached.is_some();
             let output = match cached {
@@ -882,7 +883,7 @@ fn plan(
                     if let Ok(o) = &output
                         && has_files
                     {
-                        cache::write(&root, id, key, o);
+                        cache::write(&root, id, key, keep.is_some(), o);
                     }
                     output
                 }

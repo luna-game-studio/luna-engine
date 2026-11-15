@@ -47,6 +47,10 @@ pub(crate) struct Database {
     /// The string tables compiled into the enabled static modules: module, path
     /// (`strings/zh-CN.strings.toml`) and JSON.
     pub strings: Vec<(String, &'static str, &'static str)>,
+    /// By owner, what gives the characters a language is drawn with beyond its tables' text.
+    pub characters: Vec<(String, DrawnCharacters)>,
+    /// What reads a project file when a game starts, asked about the one a cook writes.
+    pub project_check: Option<ProjectCheck>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
     /// What the residency sweeps did, and what the next one needs.
@@ -896,6 +900,34 @@ pub(crate) fn entity_kind(path: &str) -> Result<String, CapError> {
         _ => Err(CapError::InvalidArgs(format!(
             "`{path}` is no entity file's name: a scene is `<name>.scene.toml`, a data asset `<name>.<kind>.toml`"
         ))),
+    }
+}
+
+/// Gives the characters a language (`fr`) is drawn with that no string table holds.
+pub type DrawnCharacters = fn(&str) -> String;
+
+/// Reads the text of a project file for feature tags as a game does when it starts, and gives
+/// why it would not open.
+pub type ProjectCheck = fn(&str, &[String]) -> Result<(), String>;
+
+/// Has every cook keep, in the fonts it cuts, the characters `of` returns for each language it
+/// packs: what `owner` draws in that language that no string table holds, as `luna.i18n` does
+/// the digits and separators of its numbers. Naming an owner again replaces its function.
+/// Nothing while `luna.assets` is not loaded.
+pub fn keep_characters(registry: &Registry, owner: &str, of: DrawnCharacters) {
+    if let Some(db) = get(registry) {
+        let characters = &mut lock(&db).characters;
+        characters.retain(|(o, _)| o != owner);
+        characters.push((owner.to_string(), of));
+    }
+}
+
+/// Has every cook ask `check` about the project file it wrote, with the feature tags it cooked
+/// for, and fail on its error: what reads the project when the packed game starts, so a pack
+/// that would not open is never written. Nothing while `luna.assets` is not loaded.
+pub fn check_packed_project(registry: &Registry, check: ProjectCheck) {
+    if let Some(db) = get(registry) {
+        lock(&db).project_check = Some(check);
     }
 }
 
