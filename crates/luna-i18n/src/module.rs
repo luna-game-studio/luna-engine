@@ -29,6 +29,9 @@ pub const LANGUAGES_BLOB: &str = "luna-i18n::languages";
 /// Blob on the singleton: 16-byte records of a font entity (`u64`), a language symbol (`u32`,
 /// 0 for a script) and a script tag (`[u8; 4]`, zero for a language).
 pub const FONTS_BLOB: &str = "luna-i18n::fonts";
+/// Blob on the singleton: a language asked for with deferred commands ([`request_language`]),
+/// the tag as text; the next `luna.i18n.switch` writes it to `I18nSettings` and removes it.
+pub const REQUEST_BLOB: &str = "luna-i18n::request";
 /// Label of the system that applies a change of language, in `First`.
 pub const SWITCH: &str = "luna.i18n.switch";
 /// Label of the system that reads saved tables again, in `Last`, natively.
@@ -37,7 +40,7 @@ pub const WATCH: &str = "luna.i18n.watch";
 /// Where the project's tables are, below its root and in its packs.
 const PROJECT_DIR: &str = "strings/";
 /// The owner of the project's tables.
-const PROJECT: &str = "project";
+pub(crate) const PROJECT: &str = "project";
 /// The pseudo-locale, built from English.
 const PSEUDO: &str = "en-XA";
 
@@ -66,25 +69,30 @@ component! {
 type Read = (String, Vec<u8>, bool);
 
 /// The tables of one owner: a module, or the project.
-struct Source {
-    owner: String,
+pub(crate) struct Source {
+    pub(crate) owner: String,
     /// What the tables were read from.
     read: Vec<Read>,
     /// The files a module's tables are, which the watch reads again; none when embedded.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     paths: Vec<PathBuf>,
-    files: Vec<File>,
+    /// The directories those files are in, where the watch finds tables added or removed.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    dirs: Vec<PathBuf>,
+    pub(crate) files: Vec<File>,
+    /// What reading each table found wrong, by the table's path.
+    pub(crate) problems: Vec<(String, String)>,
 }
 
 /// What `luna.i18n` keeps for its Registry: the tables, the language and what resolves in it.
 pub(crate) struct Cache {
-    sources: Vec<Source>,
+    pub(crate) sources: Vec<Source>,
     /// Language → id → message; the project's ids over the modules'.
     merged: HashMap<String, HashMap<String, Arc<Msg>>>,
     /// The languages listed: the blob's, else English and every table's.
-    listed: Vec<String>,
+    pub(crate) listed: Vec<String>,
     /// The blob the list was read from.
-    listed_from: Option<Vec<u8>>,
+    pub(crate) listed_from: Option<Vec<u8>>,
     /// The `I18nSettings` language last applied.
     requested: Option<u32>,
     /// The active language, then its listed fallbacks, then English.
@@ -105,17 +113,24 @@ pub(crate) struct Cache {
     changed: ChannelId,
 }
 
-static CACHE: Slot<Cache> = Slot::new();
+pub(crate) static CACHE: Slot<Cache> = Slot::new();
 
 impl Cache {
     fn active(&self) -> &str {
         self.chain.first().map_or("en", String::as_str)
     }
 
-    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch. A table
-    /// of the active chain that arrives, changes or goes makes the next switch send
-    /// `LanguageChanged` from and to the active language.
-    fn set_tables(&mut self, owner: &str, read: Vec<Read>, paths: Vec<PathBuf>) {
+    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch and
+    /// `dirs` the directories to find tables added in. A table of the active chain that arrives,
+    /// changes or goes makes the next switch send `LanguageChanged` from and to the active
+    /// language.
+    fn set_tables(
+        &mut self,
+        owner: &str,
+        read: Vec<Read>,
+        paths: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    ) {
         let was = self.sources.iter().find(|s| s.owner == owner);
         let was = was.map_or(&[][..], |s| &s.read[..]);
         let in_chain = |a: &[Read], b: &[Read]| {
@@ -130,14 +145,16 @@ impl Cache {
             name => table::prefix(name),
         };
         let mut tables = Vec::new();
+        let mut problems = Vec::new();
         for (path, bytes, json) in &read {
             let who = table::Owner {
                 name: owner,
                 prefix: &prefix,
             };
-            let (file, problems) = table::read(path, bytes, *json, who);
-            for p in problems {
+            let (file, found) = table::read(path, bytes, *json, who);
+            for p in found {
                 log::error!("luna.i18n: {p}");
+                problems.push((path.clone(), p));
             }
             tables.extend(file);
         }
@@ -146,7 +163,9 @@ impl Cache {
             owner: owner.to_string(),
             read,
             paths,
+            dirs,
             files: tables,
+            problems,
         };
         match owner == PROJECT {
             true => self.sources.insert(0, source),
@@ -322,7 +341,11 @@ pub(crate) fn nearest<'a>(id: &str, ids: impl Iterator<Item = &'a String>) -> Op
 /// What the requested language resolves to among the listed ones; an error leaves it as it is.
 fn target(registry: &Registry, c: &Cache) -> Result<String, LangError> {
     let symbol = settings(registry).language;
-    let requested = registry.symbol_name(Symbol(symbol)).unwrap_or("");
+    target_of(registry.symbol_name(Symbol(symbol)).unwrap_or(""), c)
+}
+
+/// What a request for `requested` (empty for the player's) resolves to among the listed ones.
+fn target_of(requested: &str, c: &Cache) -> Result<String, LangError> {
     if requested.is_empty() {
         return Ok(crate::testing::system_languages()
             .iter()
@@ -350,7 +373,7 @@ fn listed(blob: &[u8]) -> Vec<String> {
 
 /// Brings the active language up to date with the settings, the list and the tables, and sends
 /// `LanguageChanged` when it changed.
-fn apply(registry: &mut Registry, c: &mut Cache) {
+pub(crate) fn apply(registry: &mut Registry, c: &mut Cache) {
     if c.dirty {
         c.merge();
     }
@@ -405,6 +428,36 @@ fn module_tables(exports: &ModuleExports) -> (Vec<Read>, Vec<PathBuf>) {
     (read, paths)
 }
 
+/// The directories `paths` are in, each once.
+fn dirs_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|p| p.parent())
+        .map(Into::into)
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// The tables in `dirs`: `*.strings.toml` and `*.strings.json`, sorted.
+#[cfg(not(target_arch = "wasm32"))]
+fn tables_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let listed = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten();
+    let mut paths: Vec<PathBuf> = listed
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| {
+            let p = p.to_string_lossy();
+            p.ends_with(".strings.toml") || p.ends_with(".strings.json")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// The table files at `paths` that read.
 fn read_files(paths: &[PathBuf]) -> Vec<Read> {
     let read = |path: &PathBuf| {
@@ -417,8 +470,8 @@ fn read_files(paths: &[PathBuf]) -> Vec<Read> {
 }
 
 /// The system `luna.i18n.watch`: every `AssetSettings.watch_ms` milliseconds (0 turns it off),
-/// reads the project's tables and modules' table files again; a changed one replaces its
-/// owner's tables.
+/// reads the project's tables and modules' table files again, with the tables added to or
+/// removed from the directories those files are in; a changed one replaces its owner's tables.
 // shortcut: compares the files' bytes rather than their size and time; stat them when tables
 // grow large enough for reading them every interval to show.
 #[cfg(not(target_arch = "wasm32"))]
@@ -433,23 +486,25 @@ fn watch(registry: &Registry, c: &mut Cache) {
     c.next_watch = Some(now + std::time::Duration::from_millis(ms.into()));
     let mut changed = Vec::new();
     for s in &c.sources {
-        let read = match s.owner == PROJECT {
-            true => project_tables(registry),
-            false if s.paths.is_empty() => continue,
+        let (read, paths) = match s.owner == PROJECT {
+            true => (project_tables(registry), Vec::new()),
+            false if s.dirs.is_empty() => continue,
             false => {
+                let paths = tables_in(&s.dirs);
                 let embedded = s
                     .read
                     .iter()
                     .filter(|r| !s.paths.iter().any(|p| *p.to_string_lossy() == r.0));
-                embedded.cloned().chain(read_files(&s.paths)).collect()
+                let read = embedded.cloned().chain(read_files(&paths)).collect();
+                (read, paths)
             }
         };
         if read != s.read {
-            changed.push((s.owner.clone(), read, s.paths.clone()));
+            changed.push((s.owner.clone(), read, paths, s.dirs.clone()));
         }
     }
-    for (owner, read, paths) in changed {
-        c.set_tables(&owner, read, paths);
+    for (owner, read, paths, dirs) in changed {
+        c.set_tables(&owner, read, paths, dirs);
     }
 }
 
@@ -458,6 +513,19 @@ fn project_tables(registry: &Registry) -> Vec<Read> {
     let files = luna_scene::project_files(registry, PROJECT_DIR).into_iter();
     // `strings/<module>/` holds script and hot modules' tables in a pack.
     let own = files.filter(|(p, _)| !p[PROJECT_DIR.len()..].contains('/'));
+    own.map(|(p, b)| {
+        let json = p.ends_with(".json");
+        (p, b, json)
+    })
+    .collect()
+}
+
+/// A script module's tables in the packs, under `strings/<module>/`, where the cook puts what
+/// is in `strings/` beside its manifest.
+fn script_tables(registry: &Registry, module: &str) -> Vec<Read> {
+    let dir = format!("{PROJECT_DIR}{module}/");
+    let files = luna_scene::project_files(registry, &dir).into_iter();
+    let own = files.filter(|(p, _)| !p[dir.len()..].contains('/'));
     own.map(|(p, b)| {
         let json = p.ends_with(".json");
         (p, b, json)
@@ -477,18 +545,31 @@ pub struct I18nModule {
 impl Module for I18nModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(I18N, env!("CARGO_PKG_VERSION"))
+            .docs_dir("crates/luna-i18n/docs")
             .provides_label(SWITCH)
+            .provides_label(WATCH)
             .contract_components(&["I18nSettings", "I18nState"])
             .contract_channels(&["LanguageChanged"])
-            .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB])
+            .contract_blobs(&[LANGUAGES_BLOB, FONTS_BLOB, REQUEST_BLOB])
+    }
+
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        let mut files = luna_app::doc_files!("crates/luna-i18n/docs");
+        files.push((
+            "crates/luna-i18n/docs/i18n.luna",
+            include_str!("../docs/i18n.luna"),
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        crate::caps::register(ctx)?;
         let w = ctx.registry();
         w.register::<I18nSettings>();
         w.register::<I18nState>();
         w.register_blob(LANGUAGES_BLOB);
         w.register_blob(FONTS_BLOB);
+        w.register_blob(REQUEST_BLOB);
         self.fonts = Some(luna_scene::entity_blob(w, FONTS_BLOB, 16, 0));
         let changed = w.register_channel(ChannelDesc {
             record: LanguageChanged::descriptor(),
@@ -524,12 +605,22 @@ impl Module for I18nModule {
             let mut c = hooked.write();
             let c = c.as_mut().expect("the cache is full");
             let name = &exports.manifest.name;
-            let (tables, paths) = module_tables(exports);
+            let (mut tables, paths) = module_tables(exports);
+            if exports.manifest.build == luna_app::Build::Script
+                && tables.is_empty()
+                && paths.is_empty()
+            {
+                tables = script_tables(registry, name);
+            }
             if name == luna_scene::ASSETS {
                 luna_scene::keep_characters(registry, I18N, crate::drawn_characters);
-                c.set_tables(PROJECT, project_tables(registry), Vec::new());
+                c.set_tables(PROJECT, project_tables(registry), Vec::new(), Vec::new());
             } else if !tables.is_empty() || !paths.is_empty() {
-                c.set_tables(name, tables, paths);
+                let dirs = dirs_of(&paths);
+                c.set_tables(name, tables, paths, dirs);
+            } else if c.sources.iter().any(|s| s.owner == *name) {
+                // Enabled again without tables: the old ones go.
+                c.set_tables(name, Vec::new(), Vec::new(), Vec::new());
             } else {
                 return;
             }
@@ -560,6 +651,7 @@ impl Module for I18nModule {
         ctx.system(switch, move |registry, _: &mut QueryState<()>| {
             let mut c = switching.write();
             let c = c.as_mut().expect("the cache is full");
+            take_request(registry);
             let blob = state_blob(registry, I18N, LANGUAGES_BLOB);
             if c.dirty
                 || c.requested != Some(settings(registry).language)
@@ -631,6 +723,50 @@ pub fn set_language(registry: &mut Registry, tag: &str) -> Result<(), LangError>
     let language = registry.intern(&tag).0;
     registry.insert(e, (I18nSettings { language },));
     Ok(())
+}
+
+/// The language a request for `tag` (empty for the player's) reaches among the listed ones:
+/// what `set_language` with it will show. Refuses a tag that is not BCP 47.
+pub fn reached(registry: &Registry, tag: &str) -> Result<String, LangError> {
+    match CACHE.read(registry) {
+        Some(c) => target_of(tag, &c),
+        None if tag.is_empty() => Ok("en".to_string()),
+        None => lang::parse(tag),
+    }
+}
+
+/// Asks for language `tag` (empty for the player's) with `cmds`, for code that holds the
+/// Registry only to read: the request is written when the commands are applied and switched to
+/// by the next `First`. Returns the language it reaches; refuses a tag that is not BCP 47, and
+/// fails while `luna.i18n` is not loaded.
+pub fn request_language(
+    registry: &Registry,
+    cmds: &mut luna_ecs::Commands,
+    tag: &str,
+) -> Result<String, LangError> {
+    let reaches = reached(registry, tag)?;
+    let e = registry.find_singleton(I18N);
+    let (Some(e), Some(blob)) = (e, registry.blob_id(REQUEST_BLOB)) else {
+        return Err(LangError("luna.i18n is not loaded".into()));
+    };
+    cmds.set_blob(e, blob, tag.as_bytes());
+    Ok(reaches)
+}
+
+/// Writes a deferred request ([`request_language`]) to `I18nSettings`.
+fn take_request(registry: &mut Registry) {
+    let (Some(e), Some(blob)) = (
+        registry.find_singleton(I18N),
+        registry.blob_id(REQUEST_BLOB),
+    ) else {
+        return;
+    };
+    let Some(tag) = registry.take_blob(e, blob) else {
+        return;
+    };
+    if let Err(e) = set_language(registry, &String::from_utf8_lossy(&tag)) {
+        log::error!("luna.i18n: {e}");
+    }
 }
 
 /// Lists the game's languages, English first, applied by the next `First`.

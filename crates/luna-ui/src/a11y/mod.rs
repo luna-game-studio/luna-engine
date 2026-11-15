@@ -424,6 +424,9 @@ pub(crate) struct A11y {
     spoken: Option<Option<Entity>>,
 }
 
+/// How many nodes the readers described in the last frame, which `ui.stats` reports.
+pub(crate) static DESCRIBED: luna_app::Slot<u64> = luna_app::Slot::new();
+
 /// One reader's copy of its window's tree and where it stopped in the change logs.
 struct Reader {
     /// The native window it reads; none for the main window.
@@ -435,8 +438,11 @@ struct Reader {
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: ChangeFeed,
-    /// The language the reader's copy is in.
-    language: String,
+    /// Where `LanguageChanged` was read to, once `luna.i18n` registered it: each event (a switch,
+    /// or the active language's tables read again) may change the words descriptions build.
+    switches: Option<luna_ecs::EventCursor>,
+    /// The nodes described since the frame's count was taken.
+    described: u64,
 }
 
 impl A11y {
@@ -455,6 +461,14 @@ impl A11y {
     }
 
     pub(crate) fn run(&mut self, registry: &mut Registry) {
+        self.step(registry);
+        let windows = self.windows.values_mut();
+        let described = std::iter::once(&mut self.main).chain(windows);
+        let described = described.map(|r| std::mem::take(&mut r.described)).sum();
+        DESCRIBED.put(registry, described);
+    }
+
+    fn step(&mut self, registry: &mut Registry) {
         let reader = registry
             .find_singleton(PLATFORM)
             .and_then(|p| registry.get::<ScreenReader>(p))
@@ -539,7 +553,8 @@ impl Reader {
             request: None,
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
-            language: String::new(),
+            switches: None,
+            described: 0,
         }
     }
 
@@ -551,9 +566,16 @@ impl Reader {
         requests: u32,
         announced: bool,
     ) -> Option<TreeUpdate> {
-        let language = luna_i18n::language(registry);
-        let switched = self.language != language;
-        self.language = language;
+        let switched = match &mut self.switches {
+            Some(c) => registry
+                .read_events(c)
+                .map_or(true, |mut e| e.next().is_some()),
+            None => {
+                let id = registry.channel_id(luna_i18n::LanguageChanged::NAME);
+                self.switches = id.map(|id| registry.channel_cursor(id));
+                self.switches.is_some()
+            }
+        };
         if self.request != Some(requests) {
             self.request = Some(requests);
             self.watch.start(registry, watch);
@@ -566,6 +588,7 @@ impl Reader {
     /// The whole tree, from scratch.
     fn whole(&mut self, registry: &mut Registry) -> Option<TreeUpdate> {
         let t = build(registry, self.native);
+        self.described += t.nodes.len() as u64;
         self.sent = t.nodes.clone().into_iter().collect();
         self.focus = t.focus;
         Some(TreeUpdate {
@@ -577,8 +600,8 @@ impl Reader {
     }
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
-    /// `switched`: the language changed, and the words descriptions build follow it, so every
-    /// node the reader holds is described again.
+    /// `switched`: the language changed or its tables were read again, and the words
+    /// descriptions build follow it, so every node the reader holds is described again.
     fn changes(
         &mut self,
         registry: &mut Registry,
@@ -623,6 +646,7 @@ impl Reader {
                 changed.push((ANNOUNCER_NODE, n));
             }
         }
+        self.described += check.len() as u64;
         for e in check {
             let n = describe(registry, e);
             if self.sent.get(&node_id(e)) != Some(&n) {

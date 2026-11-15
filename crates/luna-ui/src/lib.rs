@@ -341,13 +341,15 @@ impl Module for UiModule {
     }
 
     fn strings(&self) -> Vec<luna_app::StringsFile> {
-        luna_i18n::strings!("strings/en.strings.toml", "strings/zh-CN.strings.toml")
+        luna_i18n::strings!("crates/luna-ui": "strings/en.strings.toml", "strings/zh-CN.strings.toml")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         self.caches = own_caches(ctx.registry());
         init(ctx.registry());
         self.caches.push(input::own_hits(ctx.registry()));
+        let keys = luna_i18n::check_bound_keys(ctx.registry(), UI, text::bound_keys);
+        self.caches.push(keys);
         let w = ctx.registry();
         // The assets these blobs name stay loaded while their holders live.
         // A script fallback serves any text of its scripts, and nothing names it.
@@ -441,6 +443,7 @@ fn own_caches(registry: &Registry) -> Vec<Arc<dyn Any + Send + Sync>> {
         text::TEXT.own(registry, None),
         layout::LAYOUT_STATS.own(registry, None),
         draw::DRAW_STATS.own(registry, None),
+        a11y::DESCRIBED.own(registry, None),
         ALL_QUERIES.own(registry, None),
         widgets::line_edit::FIELDS.own(registry, None),
         kinds::DEFS.own(registry, None),

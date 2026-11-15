@@ -121,6 +121,27 @@ impl Args {
         )
     }
 
+    /// The arguments of JSON object `v` as [`Args::from_json`] reads them, refusing what it
+    /// would skip: anything but an object, and an argument that is not a number, a string or
+    /// `{"key": id}`, named in the error.
+    pub fn try_from_json(v: &serde_json::Value) -> Result<Args, String> {
+        let Some(fields) = v.as_object() else {
+            return Err(format!("the arguments are an object, not {v}"));
+        };
+        let args = Args::from_json(v);
+        match fields.iter().find(|(n, _)| args.get(n).is_none()) {
+            Some((n, x)) => Err(format!(
+                "argument `{n}` is {x}; a message's arguments are numbers, strings and {{ key }}"
+            )),
+            None => Ok(args),
+        }
+    }
+
+    /// Each argument by name, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Arg)> {
+        self.0.iter().map(|(n, a)| (n.as_str(), a))
+    }
+
     /// The arguments as the JSON object [`Args::from_json`] reads.
     pub fn to_json(&self) -> serde_json::Value {
         let value = |a: &Arg| match a {
