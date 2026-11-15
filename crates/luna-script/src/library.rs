@@ -1650,11 +1650,13 @@ pub(crate) struct Call<'h> {
     read: Vec<u8>,
     /// Why the last host call failed.
     error: String,
-    /// The status and reason of the last call of an exported TypeScript function that failed.
+    /// The status and reason of the last call of an exported TypeScript function that failed,
+    /// until the Rust part goes on past it.
     trampoline: Option<(i32, String)>,
     /// The JSON a capability of the Rust part set as its result.
     result: Option<String>,
-    /// The status, site and message compiled code reported before it returned.
+    /// The status, site and message compiled code reported before it returned, until the Rust
+    /// part goes on past it.
     failed: Option<(i32, u32, String)>,
 }
 
@@ -1677,8 +1679,16 @@ impl<'h> Call<'h> {
         }
     }
 
+    /// A host call after a failure: the code that called what failed went on past it, so a
+    /// status it returns later is its own.
+    fn went_on(&mut self) {
+        self.failed = None;
+        self.trampoline = None;
+    }
+
     /// `f` on the call's scope; a failure's reason is kept for `fail` and the fault.
     fn on<T>(&mut self, f: impl FnOnce(&mut Scope) -> Result<T, Fail>) -> Result<T, i32> {
+        self.went_on();
         // SAFETY: see `scope`.
         let r = match unsafe { self.scope.as_mut() } {
             Some(scope) => f(scope),
@@ -1878,6 +1888,7 @@ impl HostScope for Call<'_> {
             return i32::from(compiled);
         }
         crate::testing::TRAMPOLINES.set(crate::testing::TRAMPOLINES.get() + 1);
+        self.went_on();
         let host = self.host;
         let r = if self.part {
             // SAFETY: see `scope`; the part's scope is the call's while the trampoline runs.
@@ -1909,7 +1920,8 @@ impl HostScope for Call<'_> {
 
     fn fail(&mut self, status: i32, site: u32, msg: &[u8]) -> i32 {
         // A status the Rust part returned keeps the reason of what failed under it with that
-        // status: compiled code's fault, or a call of an exported TypeScript function.
+        // status, unless it went on past it: compiled code's fault, or a call of an exported
+        // TypeScript function.
         if site == luna_abi::RUST_SITE {
             if self.failed.as_ref().is_some_and(|(s, ..)| *s == status) {
                 return status::OK;

@@ -2,6 +2,6 @@
 // between its parts.
 [module t.edges]
 version = "0.1.0"
-contract.components = [t.edges::Probe, t.edges::Wide]
-grants.invoke = ["caller"]
+contract.components = [t.edges::Mark, t.edges::Probe, t.edges::Wide]
+grants.invoke = ["caller", "user"]
 provides.apis = [{name = t.edges.v1, minor = 0}]

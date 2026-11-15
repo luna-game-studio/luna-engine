@@ -55,3 +55,31 @@ pub fn registered(x: f64) -> f64 {
 pub fn widest(w: Wide) -> f64 {
     w.big as f64
 }
+
+/// The TypeScript part's `padded` of `n` levels of `k` script calls.
+pub fn bounce_pad(host: Host, n: f64, k: f64) -> Result<f64, i32> {
+    ts::padded(host, n, k)
+}
+
+/// Calls the TypeScript part's `refuses`, handles its failure, reads the Registry, and refuses
+/// `x` for a reason of its own when it is negative.
+pub fn retried(host: Host, x: f64) -> Result<f64, i32> {
+    let _ = ts::refuses(host, x);
+    let _ = host.find_singleton("t.edges.none");
+    if x < 0.0 {
+        return Err(status::INVALID);
+    }
+    Ok(x)
+}
+
+/// One more than `x`; only natively.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn native_only(x: f64) -> f64 {
+    x + 1.0
+}
+
+/// One less than `x`; only on the web.
+#[cfg(target_arch = "wasm32")]
+pub fn web_only(x: f64) -> f64 {
+    x - 1.0
+}

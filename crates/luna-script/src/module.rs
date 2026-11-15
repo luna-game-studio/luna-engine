@@ -142,6 +142,7 @@ impl ScriptModule {
             host: host.clone(),
             source: &self.source,
             apis: Vec::new(),
+            pending: Some(Vec::new()),
         };
         // The Rust part first, so the TypeScript can use what it registers.
         let rust_loaded = match host.library.get() {

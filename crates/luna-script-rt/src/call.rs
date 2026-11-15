@@ -107,32 +107,102 @@ pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
 
 /// How deep calls between a module's Rust and TypeScript parts may nest on one thread: each
 /// call from Rust into an exported TypeScript function counts one, and a call past the bound
-/// faults the module with `LIMIT`, where unbounded recursion through both parts would
-/// overflow the thread's stack. The interpreter's frames make a level take kilobytes.
+/// faults the module with `LIMIT`. [`STACK_MARGIN`] bounds the stack the calls take too.
 pub const MAX_NESTED: u32 = 64;
+
+/// The native stack an entry into the interpreter may take: QuickJS's limit, counted from
+/// where each entry starts.
+pub const SCRIPT_STACK: usize = 512 * 1024;
+
+/// The thread's stack a call from the Rust part into an exported TypeScript function needs
+/// left: an interpreter entry's [`SCRIPT_STACK`] and the host's frames around it. Below it the
+/// call faults the module with `LIMIT`, where the thread's stack would overflow and abort the
+/// process.
+pub const STACK_MARGIN: usize = SCRIPT_STACK + 128 * 1024;
 
 thread_local! {
     static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The lowest address of this thread's stack, once looked up; `None` inside where the
+    /// platform does not say.
+    static STACK_END: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
+}
+
+/// How many bytes of the current thread's stack are left below the caller's frame, where the
+/// platform says where the stack ends.
+pub fn stack_left() -> Option<usize> {
+    let end = match STACK_END.get() {
+        Some(end) => end,
+        None => {
+            let end = stack_end();
+            STACK_END.set(Some(end));
+            end
+        }
+    };
+    let here = 0u8;
+    let sp = std::hint::black_box(&here) as *const u8 as usize;
+    sp.checked_sub(end?)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn stack_end() -> Option<usize> {
+    let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
+    let (mut addr, mut size) = (std::ptr::null_mut(), 0);
+    // SAFETY: `pthread_getattr_np` initializes `attr`, which is read and destroyed only then.
+    unsafe {
+        if libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let r = libc::pthread_attr_getstack(attr.as_ptr(), &mut addr, &mut size);
+        libc::pthread_attr_destroy(attr.as_mut_ptr());
+        (r == 0).then_some(addr as usize)
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+fn stack_end() -> Option<usize> {
+    // SAFETY: both read the calling thread's own attributes.
+    let (top, size) = unsafe {
+        let me = libc::pthread_self();
+        (
+            libc::pthread_get_stackaddr_np(me) as usize,
+            libc::pthread_get_stacksize_np(me),
+        )
+    };
+    top.checked_sub(size)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn stack_end() -> Option<usize> {
+    None
 }
 
 /// A call from the Rust part into exported TypeScript function `name` in progress: see
-/// [`MAX_NESTED`].
+/// [`MAX_NESTED`] and [`STACK_MARGIN`].
 pub struct Nested(());
 
 impl Nested {
-    /// Counts the call; past the bound, tells the host why and gives `LIMIT`.
+    /// Counts the call; past the bound, or with less than [`STACK_MARGIN`] of the thread's
+    /// stack left, tells the host why and gives `LIMIT`.
     pub fn enter(host: Host, name: &str) -> Result<Nested, i32> {
         let depth = NESTED.get();
-        if depth >= MAX_NESTED {
-            let why = format!(
+        let why = if depth >= MAX_NESTED {
+            format!(
                 "calls between the module's Rust and TypeScript parts nest deeper than \
                  {MAX_NESTED}, at `{name}`"
-            );
-            host.fail(status::LIMIT, luna_abi::RUST_SITE, &why);
-            return Err(status::LIMIT);
-        }
-        NESTED.set(depth + 1);
-        Ok(Nested(()))
+            )
+        } else if stack_left().is_some_and(|left| left < STACK_MARGIN) {
+            format!(
+                "calls between the module's Rust and TypeScript parts leave less than {} KiB \
+                 of the thread's stack, which a call into the TypeScript part may take, at \
+                 `{name}`",
+                STACK_MARGIN / 1024
+            )
+        } else {
+            NESTED.set(depth + 1);
+            return Ok(Nested(()));
+        };
+        host.fail(status::LIMIT, luna_abi::RUST_SITE, &why);
+        Err(status::LIMIT)
     }
 }
 

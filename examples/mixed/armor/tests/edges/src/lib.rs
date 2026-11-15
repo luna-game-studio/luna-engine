@@ -1,7 +1,7 @@
 //! `t.edges`, a module of Rust and TypeScript the armor example's tests run at the edges of
 //! what crosses between the parts: calls that nest, fail, return what they should not, and
 //! names that the generated code uses too. Its Rust part registers a system, a capability and
-//! an API table of its own.
+//! an API table of its own, and the TypeScript part's `Mark` first.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -40,6 +40,25 @@ const API: u32 = 0;
 /// The probe rows the Rust part's system saw.
 pub static ROWS: AtomicU32 = AtomicU32::new(0);
 
+/// The descriptor of the TypeScript part's `Mark` the Rust part registers.
+#[cfg(not(feature = "old_mark"))]
+fn mark() -> String {
+    ts::Mark::descriptor()
+}
+
+/// `Mark` as a library built before it had `w` registers it.
+#[cfg(feature = "old_mark")]
+fn mark() -> String {
+    let v = luna_abi::Field {
+        name: "v",
+        offset: 0,
+        kind: "f32",
+        count: 1,
+        hint: "",
+    };
+    luna_abi::component_json("t.edges::Mark", 4, 4, &[v])
+}
+
 /// The Rust part's load and the calls into what it registered.
 pub struct EdgesRust;
 
@@ -48,6 +67,7 @@ impl luna_abi::HotModule for EdgesRust {
         if host.find_singleton(REFUSE).is_ok() {
             return Err(luna_abi::status::DENIED);
         }
+        host.register_component(&mark())?;
         host.register_component(&Probe::descriptor())?;
         host.register_component(&Wide::descriptor())?;
         let system = luna_abi::System {
@@ -116,7 +136,11 @@ impl luna_abi::HotModule for EdgesRust {
                 .try_into()
                 .map_err(|_| luna_abi::status::INVALID)?,
         );
-        let y = ts::twice(host, x)?;
+        // From 1000 on, the TypeScript part's `deep`, which calls the Rust part back.
+        let y = match x >= 1000.0 {
+            true => ts::deep(host, x - 1000.0)?,
+            false => ts::twice(host, x)?,
+        };
         output[..8].copy_from_slice(&y.to_le_bytes());
         Ok(())
     }

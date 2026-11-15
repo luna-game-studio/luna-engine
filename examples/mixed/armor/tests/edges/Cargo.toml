@@ -14,6 +14,9 @@ crate-type = ["cdylib", "rlib"]
 linked = []
 # The Rust part's `Probe` with one more field, as a rebuilt Rust part has it.
 wide = []
+# The Rust part registers the TypeScript part's `Mark` with one field, as a library built
+# before the TypeScript gave it two has it.
+old_mark = []
 
 [dependencies]
 luna-abi = { path = "../../../../../crates/luna-abi" }

@@ -216,6 +216,7 @@ impl Host {
         let _ = self.entry.set(entry.to_string());
         self.refuel();
         self.enter(Some(scope), |e| e.evaluate(entry))?;
+        scope.migrate_declared()?;
         self.enter(Some(scope), |e| e.load())
     }
 
@@ -364,8 +365,11 @@ impl Host {
             },
         };
         let (entry, input, output) = (call.entry, call.input, &mut *call.output);
-        let scope_ptr: *mut Scope = &mut scope;
-        let r = library.serve(self, scope_ptr, api, entry, input, output);
+        // A call back into the module from one of its own calls is refused before the Rust
+        // part runs, as one into its TypeScript is.
+        let r = self.enter(Some(&mut scope), |_| {
+            library.serve(self, self.shared.current(), api, entry, input, output)
+        });
         drop(scope);
         self.served(r, cmds, call)
     }

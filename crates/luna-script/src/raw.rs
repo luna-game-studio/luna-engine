@@ -68,6 +68,10 @@ pub(crate) enum Scope<'a, 'c> {
         source: &'a Source,
         /// The tables `api.use` took, by handle.
         apis: Vec<Api>,
+        /// The new layouts of components the module owns, while its parts declare their
+        /// components (the Rust part's load and the TypeScript's top level): they migrate rows
+        /// only once both parts declared alike; `None` after.
+        pending: Option<Vec<luna_ecs::ComponentDesc>>,
     },
     Chunk {
         access: &'a SystemAccess,
@@ -354,7 +358,11 @@ impl Scope<'_, '_> {
 
     pub(crate) fn register_component(&mut self, json: &str) -> Result<f64, Fail> {
         let Scope::Load {
-            ctx, owned, host, ..
+            ctx,
+            owned,
+            host,
+            pending,
+            ..
         } = self
         else {
             return Err(phase("component()"));
@@ -362,9 +370,13 @@ impl Scope<'_, '_> {
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
-        // A component the Rust part registered is the TypeScript's too when its layout is.
+        // A component the Rust part registered is the TypeScript's too when its layout is:
+        // the one it registered, which may not have migrated the rows yet.
         if let Some(id) = existing.filter(|id| host.shared.rust.lock().unwrap().contains(&id.0)) {
-            let have = registry.component_desc(id).map(luna_app::reflect::describe);
+            let waiting = pending.iter().flatten().find(|p| p.name == d.name);
+            let have = waiting
+                .or_else(|| registry.component_desc(id))
+                .map(luna_app::reflect::describe);
             let want = luna_app::reflect::describe(&d);
             if have.as_ref().map(crate::library::layout) != Some(crate::library::layout(&want)) {
                 let why = format!(
@@ -376,9 +388,20 @@ impl Scope<'_, '_> {
             }
             return Ok(f64::from(id.0));
         }
-        let id = match existing {
-            // The module's own component migrates its rows by field name to a new layout.
-            Some(id) if owned.contains(&id) => registry.migrate_component(d),
+        let id = match (existing, pending) {
+            // The module's own component migrates its rows by field name to a new layout, once
+            // both parts declared theirs.
+            (Some(id), Some(pending)) if owned.contains(&id) => {
+                pending.retain(|p| p.name != d.name);
+                let same = registry
+                    .component_desc(id)
+                    .is_some_and(|c| c.same_layout(&d));
+                if !same {
+                    pending.push(d);
+                }
+                Ok(id)
+            }
+            (Some(id), None) if owned.contains(&id) => registry.migrate_component(d),
             _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
@@ -386,6 +409,17 @@ impl Scope<'_, '_> {
             owned.push(id);
         }
         Ok(f64::from(id.0))
+    }
+
+    /// Both parts declared their components: the rows of those with a new layout migrate.
+    pub(crate) fn migrate_declared(&mut self) -> Result<(), Fail> {
+        let Scope::Load { ctx, pending, .. } = self else {
+            return Ok(());
+        };
+        for d in pending.take().unwrap_or_default() {
+            ctx.registry().migrate_component(d).map_err(ecs)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn register_channel(&mut self, json: &str) -> Result<f64, Fail> {
