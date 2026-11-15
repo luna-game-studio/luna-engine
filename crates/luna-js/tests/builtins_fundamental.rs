@@ -335,6 +335,7 @@ fn bound_functions_have_the_bound_name_and_length_and_construct_with_the_target(
         print(bound.name, bound.length, bound(2, 3), bound.call({ tag: 'other' }, 4));
         print(list.bind(null, 1, 2, 3, 4).length, bound.bind(null).name);
         print(Object.prototype.hasOwnProperty.call(bound, 'prototype'), typeof bound);
+        // Its text is ECMA-262's NativeFunction, which a name with a space is not.
         print(Object.getPrototypeOf(bound) === Function.prototype, bound.toString());
 
         function Point(x, y) { this.x = x; this.y = y; this.target = new.target; }
@@ -358,7 +359,7 @@ fn bound_functions_have_the_bound_name_and_length_and_construct_with_the_target(
     assert_eq!(
         printed(source),
         "bound list 2 t,1,2,3 t,1,4,\n0 bound bound list\nfalse function\n\
-         true function bound list() {\n    [native code]\n}\n1 2 true undefined\ntrue true true\n\
+         true function () {\n    [native code]\n}\n1 2 true undefined\ntrue true true\n\
          Infinity Infinity\n0\n0 [bound ]\ntrue\ntrue\n"
     );
 }

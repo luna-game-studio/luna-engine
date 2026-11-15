@@ -81,15 +81,19 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
             let (start, end) = code.span;
             Some(code.source.text[start as usize..end as usize].to_string())
         }
-        Some(FunctionKind::Native { .. }) => None,
-        None if rt.is_callable(&this) => None,
-        None => {
+        Some(FunctionKind::Native { .. }) | None if rt.is_callable(&this) => None,
+        _ => {
             return Err(rt.type_error("Function.prototype.toString needs a function as its this"));
         }
     };
     let Some(source) = source else {
-        // The text QuickJS gives a function that has no source, around its current name.
-        let name = rt.get_v(&this, Atom::NAME)?;
+        // The text QuickJS gives a function that has no source, around its current name; a
+        // bound function's name, `bound` and its target's, is no property name, so it has
+        // none there.
+        let name = match rt.bound(&this) {
+            Some(_) => Value::UNDEFINED,
+            None => rt.get_v(&this, Atom::NAME)?,
+        };
         let name = match name.is_undefined() {
             true => rt.string(""),
             false => rt.to_string(&name)?,
