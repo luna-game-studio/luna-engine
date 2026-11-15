@@ -194,8 +194,9 @@ impl<T: Copy> JsArray<T> {
         })
     }
 
-    /// `new Array(n).fill(x)`: `n` must be a length, a whole number from 0 below 2^32.
-    pub fn filled<'h>(hp: &'h Heap, site: u32, n: f64, x: T) -> Result<Ref<'h, JsArray<T>>, Fault> {
+    /// The length `new Array(n)` takes: `n` must be a whole number from 0 below 2^32. It is
+    /// checked before the value `fill` is given is evaluated.
+    pub fn length(site: u32, n: f64) -> Result<usize, Fault> {
         if !(n.fract() == 0.0 && (0.0..4294967296.0).contains(&n)) {
             // The interpreter's error, with the frame of `Array` its stack starts with.
             return Err(Fault::throw(
@@ -207,7 +208,12 @@ impl<T: Copy> JsArray<T> {
         if n > MAX_LEN as f64 {
             return Err(too_long(site));
         }
-        Ok(JsArray::new(hp, vec![x; n as usize]))
+        Ok(n as usize)
+    }
+
+    /// `new Array(n).fill(x)`, of a length `length` gave.
+    pub fn filled<'h>(hp: &'h Heap, n: usize, x: T) -> Ref<'h, JsArray<T>> {
+        JsArray::new(hp, vec![x; n])
     }
 
     /// `a.length`.

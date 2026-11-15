@@ -1141,6 +1141,17 @@ impl Body<'_> {
                 items.push(self.num(1));
             }
         }
+        // An array filled with what a push gives: no length, no push.
+        if self.rng.chance(15) {
+            let len = *self.rng.pick(&["(-1)", "2.5", "0", "3"]);
+            self.line(&format!("const {n}_w = [0];"));
+            self.line("try {");
+            self.line(&format!(
+                "  {n} += new Array({len}).fill({n}_w.push(1)).length;"
+            ));
+            self.line(&format!("}} catch {{ {n} -= 1; }}"));
+            self.line(&format!("{n} += {n}_w.length * 7;"));
+        }
         // An array of one value some elements long; a length that is no array length throws.
         if self.rng.chance(25) {
             let len = match self.rng.below(30) {

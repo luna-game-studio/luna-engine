@@ -328,8 +328,10 @@ fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
         // A `try` that always leaves, by a `return` of each of its blocks or by its `finally`.
         ("} catch { return ", 50),
         ("+= 0.5; continue;", 20),
+        // A fill value with an effect, behind a length that may be none.
+        ("_w.push(1)).length;", 20),
     ];
-    let mut counts = [0; 20];
+    let mut counts = [0; 21];
     for seed in 0..20 {
         let source = fuzz::batch("t.fz.same", seed, PER_BATCH).source;
         for (k, (text, _)) in wanted.iter().enumerate() {

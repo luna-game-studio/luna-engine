@@ -1817,6 +1817,66 @@ export function load(): void {
     assert_eq!(words, [43, 77, 6, 7]);
 }
 
+#[test]
+fn new_array_checks_its_length_before_the_value_to_fill_with_is_evaluated() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+function boom(n: number): number {
+  if (n < 5) throw new Error("boom");
+  return n;
+}
+
+export function load(): void {
+  capability({ id: "t.fill.logged", effects: "read_only", summary: "Fills with what a push gives.",
+    args: { n: "number" } },
+    (cx: CapabilityContext, { n }: { n: number }) => {
+    const log = [0];
+    let made = -1;
+    try {
+      made = new Array(n).fill(log.push(1)).length;
+    } catch {
+      made = -2;
+    }
+    return { pushed: log.length, made };
+  });
+  capability({ id: "t.fill.thrown", effects: "read_only", summary: "Fills with what throws.",
+    args: { n: "number" } },
+    (cx: CapabilityContext, { n }: { n: number }) => {
+    return { made: new Array(n).fill(boom(n)).length };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#boom",
+        "main.ts#load/capability[t.fill.logged]",
+        "main.ts#load/capability[t.fill.thrown]",
+    ];
+    let (r, ..) = same_in_both_forms("t.fill", code, &keys, |app| {
+        let logged = [-1.0, 1.5, 3.0].map(|n| {
+            let r = app.invoke("t.fill.logged", json!({ "n": n }));
+            r.unwrap()
+        });
+        json!(logged)
+    });
+    // No length: nothing is pushed. A length: the value is evaluated once.
+    assert_eq!(r[0], json!({ "pushed": 1, "made": -2 }));
+    assert_eq!(r[1], json!({ "pushed": 1, "made": -2 }));
+    assert_eq!(r[2], json!({ "pushed": 2, "made": 3 }));
+    // What is thrown is the length's error where there is no length, else the value's.
+    for (n, thrown) in [
+        (-1.0, "RangeError: invalid array length"),
+        (2.0, "Error: boom"),
+    ] {
+        let (_, state, error) = same_in_both_forms("t.fill", code, &keys, |app| {
+            let _ = app.invoke("t.fill.thrown", json!({ "n": n }));
+            json!(null)
+        });
+        assert_eq!(state, Some(ModuleState::Faulted));
+        assert!(error.contains(thrown), "{n}: {error}");
+    }
+}
+
 /// A module with a function of every form once `EDITED` is loaded with the library of `FORMS`:
 /// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
 /// new, and the parallel `tally` writes a cell.

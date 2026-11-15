@@ -180,9 +180,10 @@ impl Em<'_, '_> {
                 let el = self.elem(x);
                 let n = self.num(len);
                 let v = self.conv(value, &el);
+                // The length is checked before the value is evaluated.
+                let (t, ty) = (self.temp(), self.ty(&el));
                 format!(
-                    "rt::JsArray::<{}>::filled(hp, {site}, {n}, {v})?",
-                    self.ty(&el)
+                    "({{ let {t} = rt::JsArray::<{ty}>::length({site}, {n})?; rt::JsArray::<{ty}>::filled(hp, {t}, {v}) }})"
                 )
             }
             E::NewMap => {

@@ -205,9 +205,7 @@ fn a_write_past_the_end_of_an_array_of_optional_elements_leaves_undefined_betwee
 fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
     let hp = Heap::new();
     for n in [-1.0, 1.5, f64::NAN, 4294967296.0, f64::INFINITY] {
-        let e = JsArray::filled(&hp, 3, n, 0.0)
-            .err()
-            .expect("no such length");
+        let e = JsArray::<f64>::length(3, n).expect_err("no such length");
         let thrown = js(&format!(
             "let m; try {{ new Array({}).fill(0); }} catch (e) {{ m = e.name + ': ' + e.message \
              + '\\n' + e.stack.split('\\n')[0]; }} m",
@@ -215,11 +213,9 @@ fn an_array_s_length_is_checked_as_the_interpreter_checks_it() {
         ));
         assert_eq!((e.site, e.message), (3, thrown), "{n}");
     }
-    assert_eq!(
-        all(JsArray::filled(&hp, 0, 3.0, 2.5).unwrap()),
-        "[2.5,2.5,2.5]"
-    );
-    assert_eq!(all(JsArray::filled(&hp, 0, -0.0, 2.5).unwrap()), "[]");
+    let filled = |n: f64| JsArray::filled(&hp, JsArray::<f64>::length(0, n).unwrap(), 2.5);
+    assert_eq!(all(filled(3.0)), "[2.5,2.5,2.5]");
+    assert_eq!(all(filled(-0.0)), "[]");
 }
 
 #[test]
