@@ -239,15 +239,25 @@ fn a_system_whose_query_changed_but_whose_run_did_not_runs_interpreted() {
 }
 
 #[test]
-fn a_function_moved_down_the_file_keeps_its_link_and_its_fault_positions() {
+fn a_function_moved_among_other_code_makes_the_library_stale() {
+    // The code around the compiled functions is no longer what the library was built from.
     let (manifest, lib) = install("moved");
     move_scaled_down(&manifest);
     let mut app = counter(&manifest, Some(Library::File(lib.clone())));
-    assert_eq!(function(&mut app, SCALED)["form"], "compiled");
-    let compiled = overflow(&manifest, Some(Library::File(lib)));
+    for key in [SCALED, SCALE, INCREMENT, GAIN_SET, SPAWN_COUNTER] {
+        assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
+    }
+    let listed = listed(&mut app, MODULE);
+    assert_eq!(
+        (listed["compiled"].clone(), listed["stale"].clone()),
+        (json!(0), json!(11))
+    );
+    let before = compiled_calls();
+    let linked = overflow(&manifest, Some(Library::File(lib)));
+    assert_eq!(compiled_calls(), before);
     let interpreted = overflow(&manifest, None);
-    assert!(compiled.contains("overflows u32"), "{compiled}");
-    assert_eq!(first_two_lines(&compiled), first_two_lines(&interpreted));
+    assert!(linked.contains("overflows u32"), "{linked}");
+    assert_eq!(first_two_lines(&linked), first_two_lines(&interpreted));
 }
 
 #[test]
@@ -528,13 +538,36 @@ unsafe extern "C" fn other_module(out_len: *mut u32) -> *const u8 {
     D.as_ptr()
 }
 
+/// The test library's description with `Gain`'s value an `f64`, as a library built when the
+/// component had that layout would describe it.
+unsafe extern "C" fn other_layout(out_len: *mut u32) -> *const u8 {
+    static DESCRIPTION: OnceLock<String> = OnceLock::new();
+    let d = DESCRIPTION.get_or_init(|| {
+        let real = luna_test_counter_library::linked()
+            .entries
+            .compiled
+            .unwrap();
+        let mut len = 0;
+        // SAFETY: the library's description is `len` bytes of UTF-8 that live as long as it.
+        let real = unsafe { std::slice::from_raw_parts(real(&mut len), len as usize) };
+        let real = std::str::from_utf8(real).unwrap();
+        let gain = "{\"name\": \"example.counter_js::Gain\", \"size\": 4, \"align\": 4,\n       \
+                    \"fields\": [{\"name\": \"value\", \"offset\": 0, \"kind\": \"u32\"";
+        assert!(real.contains(gain), "{real}");
+        let other = gain.replace("4", "8").replace("u32", "f64");
+        real.replacen(gain, &other, 1)
+    });
+    unsafe { *out_len = d.len() as u32 };
+    d.as_ptr()
+}
+
 #[test]
 fn a_library_typed_against_another_layout_runs_the_module_interpreted() {
-    let (manifest, lib) = install("layout");
-    let gain = "\"example.counter_js::Gain\", { value: u32 }";
-    edit(&manifest, gain, &gain.replace("u32", "f64"));
+    let (manifest, _) = install("layout");
+    let mut linked = luna_test_counter_library::linked();
+    linked.entries.compiled = Some(other_layout);
     let before = compiled_calls();
-    let mut app = counter(&manifest, Some(Library::File(lib)));
+    let mut app = counter(&manifest, Some(Library::Linked(linked)));
     let listed = listed(&mut app, MODULE);
     assert_eq!(listed["form"], "interpreted");
     let why = listed["library_error"].as_str().unwrap_or_default();

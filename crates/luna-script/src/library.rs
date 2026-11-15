@@ -5,7 +5,7 @@
 //! code reaches the host through `luna-app`'s host table, whose handle names a [`Call`]: it acts
 //! on the scope of the call in progress with the checks interpreted calls get.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -427,10 +427,16 @@ pub(crate) fn link(
         let file = relative(name).then(|| program.link(base, name)).flatten();
         file.map(str::to_string)
     };
-    let source = match luna_tsc::front::functions(&files, resolve) {
+    let mut source = match luna_tsc::front::functions(&files, resolve) {
         Ok(f) => f,
         Err(why) => return unlinked(library, format!("reading the source: {why}")),
     };
+    // What the library compiled is cut out of the code its fingerprints hold.
+    let compiled: HashSet<&str> = (functions.iter())
+        .filter(|f| f.kind != "script")
+        .map(|f| f.key.as_str())
+        .collect();
+    luna_tsc::front::link(&mut source, &files, |key| compiled.contains(key));
     // A TypeScript-only library's load calls nothing: its scope refuses every host call.
     struct Refuse;
     impl HostScope for Refuse {}

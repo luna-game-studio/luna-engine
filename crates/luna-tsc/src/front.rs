@@ -7,16 +7,22 @@
 //! `const`) by name, at the top level or inside another keyed function. Functions with no such
 //! name have no key: they are part of the function around them.
 //!
-//! A **fingerprint** is the 64-bit FNV-1a of the function's text, the declarations of the
+//! A function's **fingerprint** is the 64-bit FNV-1a of its text, the declarations of the
 //! bindings outside it that it reads (a top-level constant, a `load` local, an import), and the
 //! same for every module function it calls or reads, transitively. A callback's text includes
 //! the call that registers it (`system({…})`, `capability(…)`, `api.provide(…)`): its query,
 //! order and arguments are what its body was compiled against. A variable's declaration reads
 //! with what the typer decides of the variable from the rest of the module: whether anything
 //! assigns it or declares it again, and for an enum as tools write it, its members' values or
-//! why its readers run interpreted. So it changes when the function, its registration, a
-//! constant it reads or a callee changes, or when any file starts writing a variable it
-//! reads, and not when the function moves.
+//! why its readers run interpreted.
+//!
+//! The fingerprint **a library holds** for a function it compiled ([`link`]) is coarse on
+//! purpose: it is that, the text of the outermost compiled function around it, and all the
+//! code of the module, in every file, that is inside no compiled function (the top level,
+//! imports and exports, and the functions that run interpreted, `load` among them). Compiled
+//! code is run from the code around it and reads what that code declares, so an edit inside
+//! a compiled function makes it and its callers stale, and an edit anywhere else makes every
+//! compiled function of the module stale.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -39,6 +45,8 @@ pub struct Function {
     /// Where its text starts and ends in the file, in bytes.
     pub start: u32,
     pub end: u32,
+    /// Of the function, what it reads and what it calls; after [`link`], the one a library
+    /// holds for a function it compiled.
     pub fingerprint: u64,
     /// The bindings outside it that it reads and that are not module functions, by name.
     pub bindings: Vec<String>,
@@ -233,6 +241,57 @@ pub fn functions(
         out.push(function);
     }
     Ok(out)
+}
+
+/// Gives each of `functions` (a module's, of `files`) that is `compiled`, by key, the
+/// fingerprint a library holds for it: its own, the text of the outermost compiled function
+/// around it, and the module's code that is inside no compiled function. Where a compiled
+/// function was cut out of that code stays marked, so one that moves among other code changes
+/// it too.
+pub fn link(functions: &mut [Function], files: &[(&str, &str)], compiled: impl Fn(&str) -> bool) {
+    let mut rest = Fnv::new();
+    // Per file, the outermost compiled functions in the order of the file.
+    let mut roots = HashMap::new();
+    // By path: the order the files were read in is not the module's code.
+    let mut files = files.to_vec();
+    files.sort();
+    for (path, text) in &files {
+        let inside = functions.iter().filter(|f| f.file == *path);
+        let mut spans: Vec<(u32, u32)> = inside
+            .filter(|f| compiled(&f.key))
+            .map(|f| (f.start, f.end))
+            .collect();
+        spans.sort();
+        let mut outer: Vec<(u32, u32)> = Vec::new();
+        for span in spans {
+            if outer.last().is_none_or(|last| last.1 <= span.0) {
+                outer.push(span);
+            }
+        }
+        rest.write(path.as_bytes());
+        let mut at = 0;
+        for &(start, end) in &outer {
+            rest.write(&[0]);
+            rest.write(&text.as_bytes()[at..start as usize]);
+            at = end as usize;
+        }
+        rest.write(&[0]);
+        rest.write(&text.as_bytes()[at..]);
+        rest.write(&[0]);
+        roots.insert(*path, (outer, *text));
+    }
+    for f in functions.iter_mut().filter(|f| compiled(&f.key)) {
+        let mut h = Fnv::new();
+        h.write(&f.fingerprint.to_le_bytes());
+        let root = roots.get(f.file.as_str()).and_then(|(outer, text)| {
+            let (start, end) = *outer.iter().find(|r| r.0 <= f.start && f.end <= r.1)?;
+            Some(&text.as_bytes()[start as usize..end as usize])
+        });
+        h.write(root.unwrap_or_default());
+        h.write(&[0]);
+        h.write(&rest.0.to_le_bytes());
+        f.fingerprint = h.0;
+    }
 }
 
 /// The hash of a function's own text and the declarations it reads.

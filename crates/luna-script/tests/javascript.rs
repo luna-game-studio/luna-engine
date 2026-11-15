@@ -831,3 +831,50 @@ fn a_system_registered_by_a_function_called_above_a_captured_declaration_loads_i
     let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
     assert_eq!((x, forms), (json!(3.0), (1, 0)));
 }
+
+#[test]
+fn a_library_is_stale_once_code_outside_its_functions_changes() {
+    let name = "t.js.around";
+    // Runs `edited` with the library built from `from`: `x` after one step, the same in both
+    // forms, and the library's compiled and stale counts for `from` and for `edited`.
+    let edit = |from: &str, edited: &str| {
+        let built = library(name, &[("main.js", from)]);
+        let (_, linked) = both_forms(name, &[("main.js", from)], &built.library, 1);
+        let (x, stale) = both_forms(name, &[("main.js", edited)], &built.library, 1);
+        (x, linked, stale)
+    };
+    // A helper reads a top-level variable; `load`, where the system that calls it is
+    // registered, gains a variable of that name, which the system's captures would name.
+    let top = "var K = 2;\nfunction g() { return K; }";
+    let from = adder(name, top, "", "g()");
+    let edited = adder(name, top, "  const K = 7;", "g()");
+    assert_eq!(edit(&from, &edited), (json!(3.0), (2, 0), (0, 2)));
+    // The same around a function declared inside another.
+    let outer = |inside: &str| {
+        format!(
+            "{top}\nfunction outer() {{{inside}\n  function h() {{ return g(); }}\n  return h();\n}}"
+        )
+    };
+    let from = adder(name, &outer(""), "", "outer()");
+    let edited = adder(name, &outer("\n  const K = 7;"), "", "outer()");
+    let (x, linked, stale) = edit(&from, &edited);
+    assert_eq!((x, stale.0), (json!(3.0), 0), "{linked:?} {stale:?}");
+    assert!(linked.0 >= 2 && linked.1 == 0, "{linked:?}");
+    // A captured local of `load` moves below the registration.
+    for declared in ["var K = 2;", "const K = 2;"] {
+        let from = adder(name, "", &format!("  {declared}"), "K");
+        let below = format!("\n  {declared}\n}}\n");
+        let edited = adder(name, "", "", "K").replace("\n}\n", &below);
+        assert_eq!(
+            edit(&from, &edited),
+            (json!(3.0), (1, 0), (0, 1)),
+            "{declared}"
+        );
+    }
+    // The function that registers the system becomes one that `load` calls above the local.
+    let before = "  const K = 2;\n  const reg = () => {";
+    let from = adder(name, "", before, "K").replace("\n}\n", "\n  };\n  reg();\n}\n");
+    let before = "  reg();\n  const K = 2;\n  function reg() {";
+    let edited = adder(name, "", before, "K").replace("\n}\n", "\n  }\n}\n");
+    assert_eq!(edit(&from, &edited), (json!(3.0), (1, 0), (0, 1)));
+}

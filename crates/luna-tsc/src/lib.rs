@@ -97,10 +97,15 @@ pub fn compile(module: &Module) -> Result<Output, String> {
     }
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
     let typed = cx.check();
-    let fingerprints: HashMap<String, u64> = front
-        .iter()
-        .map(|f| (f.key.clone(), f.fingerprint))
+    // A compiled function's fingerprint holds the code around it, which is everything but
+    // the compiled functions.
+    let compiled: std::collections::HashSet<&str> = (typed.functions.iter())
+        .map(|(_, f)| f.key.as_str())
         .collect();
+    let mut linked = front.clone();
+    front::link(&mut linked, &texts, |key| compiled.contains(key));
+    let fingerprints: HashMap<String, u64> =
+        linked.into_iter().map(|f| (f.key, f.fingerprint)).collect();
     let scripts = (typed.scripts.iter())
         .map(|(g, p)| (cx.funs[*g].key.clone(), p.clone()))
         .collect();

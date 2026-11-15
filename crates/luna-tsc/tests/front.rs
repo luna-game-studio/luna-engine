@@ -122,6 +122,67 @@ fn a_fingerprint_changes_with_the_function_text_a_constant_it_reads_or_a_callee_
 }
 
 #[test]
+fn a_library_s_fingerprints_hold_the_code_around_its_compiled_functions() {
+    let run = "main.ts#load/system[t.front.step].run";
+    let compiled = [run, "main.ts#next", "main.ts#clamp", "util.ts#half"];
+    let linked = |main: &str, util: &str| {
+        let files = [("main.ts", main), ("util.ts", util)];
+        let resolve = |_: &str, spec: &str| (spec == "./util").then(|| "util.ts".to_string());
+        let mut fs = functions(&files, resolve).unwrap();
+        luna_tsc::front::link(&mut fs, &files, |key| compiled.contains(&key));
+        fs
+    };
+    let base = linked(MAIN, UTIL);
+    // The compiled functions whose fingerprints an edit changes.
+    let changed = |main: &str, util: &str| {
+        let after = linked(main, util);
+        let differs = |key: &&str| fingerprint(&after, key) != fingerprint(&base, key);
+        compiled.into_iter().filter(differs).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(MAIN, UTIL), [] as [&str; 0]);
+    // Inside a compiled function: it and its callers.
+    let inside = MAIN.replace("return clamp(v + 1);", "return clamp(v + 2);");
+    assert_eq!(changed(&inside, UTIL), [run, "main.ts#next"]);
+    // Anywhere else, in any file: every compiled function. `load` runs interpreted.
+    for (what, main, util) in [
+        (
+            "in `load`",
+            MAIN.replace("local(1);", "local(2);"),
+            UTIL.to_string(),
+        ),
+        (
+            "a new local of `load`",
+            MAIN.replace("  const input", "  const LIMIT = 7;\n  const input"),
+            UTIL.to_string(),
+        ),
+        (
+            "at the top level",
+            MAIN.replace(
+                "export const Counter",
+                "const other = 1;\nexport const Counter",
+            ),
+            UTIL.to_string(),
+        ),
+        (
+            "a comment",
+            MAIN.replace("const LIMIT", "// The most.\nconst LIMIT"),
+            UTIL.to_string(),
+        ),
+        (
+            "in another file",
+            MAIN.to_string(),
+            format!("{UTIL}const other = 1;\n"),
+        ),
+    ] {
+        assert_eq!(changed(&main, &util), compiled, "{what}");
+    }
+    // A compiled function that moves among other code changes the code around it.
+    let next = "function next(v: number): number {\n  return clamp(v + 1);\n}\n";
+    let moved = MAIN.replace(next, "") + "\n" + next;
+    assert_eq!(changed(&moved, UTIL), compiled);
+}
+
+#[test]
 fn a_callbacks_fingerprint_changes_with_the_call_that_registers_it() {
     let base = front(MAIN);
     let run = "main.ts#load/system[t.front.step].run";
