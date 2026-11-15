@@ -112,6 +112,9 @@ pub(crate) struct File<'a> {
     bound: HashMap<SymbolId, u32>,
     /// Exported names to local names.
     exports: HashMap<String, String>,
+    /// The calls that make enums as tools write them, by the variable each fills; `None` for
+    /// a variable two calls fill.
+    enums: HashMap<SymbolId, Option<&'a CallExpression<'a>>>,
 }
 
 impl<'a> File<'a> {
@@ -129,6 +132,7 @@ impl<'a> File<'a> {
             regs: HashMap::new(),
             bound: HashMap::new(),
             exports,
+            enums: HashMap::new(),
         };
         file.collect();
         file
@@ -175,6 +179,13 @@ impl<'a> File<'a> {
                     }
                 }
                 AstKind::CallExpression(c) => {
+                    let filled = crate::decl::enum_variable(c)
+                        .and_then(|id| id.reference_id.get())
+                        .and_then(|r| self.semantic.scoping().get_reference(r).symbol_id());
+                    if let Some(sym) = filled {
+                        let calls = self.enums.entry(sym);
+                        calls.and_modify(|c| *c = None).or_insert(Some(c));
+                    }
                     let arg = |k: usize| c.arguments.get(k).and_then(Argument::as_expression);
                     match &c.callee {
                         Expression::Identifier(id) if id.name == "system" => {
@@ -335,6 +346,8 @@ enum Obj {
     /// An API table constant of a contract module.
     Table(usize),
     Fn(usize),
+    /// A TypeScript enum as tools write it: its members' values by name.
+    Enum(Vec<(String, f64)>),
     /// A name imported from `luna`.
     Luna(String),
     /// A global: `Math`, `Number`, `RangeError`, …
@@ -398,6 +411,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) shapes: Vec<Shape>,
     /// Helpers that call themselves through other functions, which run interpreted.
     recursive: HashSet<usize>,
+    /// The module's enums by the file and symbol of their variable: each one's members, or
+    /// why its readers run interpreted.
+    enums: HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>,
 }
 
 /// The typed module.
@@ -451,6 +467,7 @@ impl<'a> Ctx<'a> {
         let used = contracts.iter().flat_map(|c| c.apis.iter().map(|(_, d)| d));
         let tables = used.chain(provides).filter_map(Table::from_json).collect();
         Ctx {
+            enums: enums(&files),
             files,
             funs,
             by_start,
@@ -2452,6 +2469,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                 construct(format!("uses `{name}`, a default or namespace import"))
             }
             (AstKind::VariableDeclarator(d), _) => {
+                if let Some(members) = self.cx.enums.get(&(file, sym)) {
+                    return members.clone().map(|m| V::Obj(Obj::Enum(m)));
+                }
                 if f.scoping()
                     .get_resolved_references(sym)
                     .any(|r| r.is_write())
@@ -2938,6 +2958,10 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
         let num = |v: f64| Ok(V::Val(Expr::new(Ty::NUM, E::Num(v))));
         match (&o, p) {
+            (Obj::Enum(members), _) => match members.iter().rev().find(|(n, _)| n == p) {
+                Some((_, v)) => Ok(V::Val(Expr::num(*v))),
+                None => construct(format!("reads `.{p}`, which the enum does not have")),
+            },
             (Obj::Chunk, "len") => Ok(V::Val(Expr::new(Ty::Num(N::Int53(4294967296.0)), E::Len))),
             (Obj::Chunk, "dt") => {
                 self.clock();
@@ -3905,6 +3929,131 @@ fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
         .collect()
 }
 
+/// The module's enums as tools write them (a variable and the call that fills it), by the file
+/// and symbol of the variable: each one's members by name, or why its readers run interpreted.
+/// An enum is its members' values wherever it is read only when every member is a number
+/// literal and nothing but its own call writes the variable or a member, in any file.
+fn enums(files: &[File]) -> HashMap<(usize, SymbolId), R<Vec<(String, f64)>>> {
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let mut out = HashMap::new();
+    for (j, file) in files.iter().enumerate() {
+        for (&sym, call) in &file.enums {
+            let name = file.scoping().symbol_name(sym);
+            let AstKind::VariableDeclarator(d) = file.semantic.symbol_declaration(sym).kind()
+            else {
+                continue;
+            };
+            // The variable's value is the call's: `var E = call`, or `var E;` and the call.
+            let own = call.map(|c| c.span);
+            if d.init
+                .as_ref()
+                .is_some_and(|i| Some(strip(i).span()) != own)
+            {
+                continue;
+            }
+            let capture = |what: &str| why(Reason::Capture, format!("captures '{name}', {what}"));
+            let Some(members) = call.and_then(|c| crate::decl::enum_members(c)) else {
+                let what = "an enum with a member that is not a number literal";
+                out.insert((j, sym), capture(what));
+                continue;
+            };
+            let names: Vec<&str> = members.iter().map(|(n, _)| n.as_str()).collect();
+            let exported: Vec<&str> = (file.exports.iter())
+                .filter(|(_, local)| *local == name)
+                .map(|(exported, _)| exported.as_str())
+                .collect();
+            let elsewhere = files.iter().enumerate().filter(|(k, _)| *k != j);
+            let untouched = only_reads_members(file, sym, &names, own)
+                && (exported.is_empty()
+                    || elsewhere.into_iter().all(|(_, other)| {
+                        imports_only_read_members(other, &paths, &file.path, &exported, &names)
+                    }));
+            let members = match untouched {
+                true => Ok(members),
+                false => capture("an enum that is written or handed on after its declaration"),
+            };
+            out.insert((j, sym), members);
+        }
+    }
+    out
+}
+
+/// Whether every use of `sym` in `file` outside `own` reads one of the members `names`
+/// (`E.Name`, neither assigned, updated nor deleted) or exports the binding.
+fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Span>) -> bool {
+    let nodes = file.semantic.nodes();
+    file.scoping().get_resolved_references(sym).all(|r| {
+        let at = nodes.get_node(r.node_id()).span();
+        if own.is_some_and(|o| o.start <= at.start && at.end <= o.end) {
+            return true;
+        }
+        let mut up = nodes.ancestor_kinds(r.node_id());
+        match up.next() {
+            Some(AstKind::ExportSpecifier(_)) => true,
+            Some(AstKind::StaticMemberExpression(m))
+                if names.contains(&m.property.name.as_str()) =>
+            {
+                let start = m.span.start;
+                let written = match up.find(|k| !matches!(k, AstKind::ParenthesizedExpression(_))) {
+                    Some(AstKind::AssignmentExpression(a)) => a.left.span().start == start,
+                    Some(AstKind::ForInStatement(f)) => f.left.span().start == start,
+                    Some(AstKind::ForOfStatement(f)) => f.left.span().start == start,
+                    Some(AstKind::AssignmentTargetWithDefault(t)) => {
+                        t.binding.span().start == start
+                    }
+                    Some(AstKind::AssignmentTargetPropertyProperty(t)) => {
+                        t.binding.span().start == start
+                    }
+                    Some(AstKind::UnaryExpression(u)) => u.operator == UnaryOperator::Delete,
+                    Some(
+                        AstKind::UpdateExpression(_)
+                        | AstKind::ArrayAssignmentTarget(_)
+                        | AstKind::ObjectAssignmentTarget(_)
+                        | AstKind::AssignmentTargetRest(_),
+                    ) => true,
+                    _ => false,
+                };
+                !written
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether `file` only reads the members `names` of the enum that the file at `from` exports
+/// as `exported`: it imports it by name and reads members, and neither imports that file as a
+/// namespace nor exports the enum again.
+fn imports_only_read_members(
+    file: &File,
+    paths: &[&str],
+    from: &str,
+    exported: &[&str],
+    names: &[&str],
+) -> bool {
+    let from_there = |source: &StringLiteral| {
+        let source = source.value.as_str().unwrap_or_default();
+        resolve(paths, &file.path, source).as_deref() == Some(from)
+    };
+    file.semantic.nodes().iter().all(|node| match node.kind() {
+        AstKind::ImportDeclaration(d) if from_there(&d.source) => {
+            d.specifiers.iter().flatten().all(|s| match s {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                    !exported.contains(&s.imported.name().as_str())
+                        || (s.local.symbol_id.get())
+                            .is_some_and(|sym| only_reads_members(file, sym, names, None))
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => true,
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => false,
+            })
+        }
+        AstKind::ExportFromDeclaration(d) if from_there(&d.source) => {
+            (d.specifiers.iter()).all(|s| !exported.contains(&s.local.name().as_str()))
+        }
+        AstKind::ExportAllDeclaration(d) => !from_there(&d.source),
+        _ => true,
+    })
+}
+
 /// The type a field of `kind` reads as; `None` for 64-bit integers, which read as BigInts.
 fn read_type(kind: FieldKind) -> Option<Ty> {
     Some(match kind {
@@ -3932,6 +4081,7 @@ fn obj_name(o: &Obj) -> String {
         Obj::Handle { layout, .. } => format!("handle `{}`", layout.name),
         Obj::Table(_) => "an API table".into(),
         Obj::Fn(_) => "a function".into(),
+        Obj::Enum(_) => "an enum".into(),
         Obj::Luna(n) => format!("`{n}`"),
         Obj::Global(n) => format!("`{n}`"),
     }

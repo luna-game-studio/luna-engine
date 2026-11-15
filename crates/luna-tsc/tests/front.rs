@@ -263,3 +263,35 @@ fn a_constant_turned_into_a_variable_changes_its_readers() {
         fingerprint(&front(MAIN), "main.ts#clamp")
     );
 }
+
+#[test]
+fn a_reader_of_an_enum_as_tsc_writes_it_changes_with_a_member_s_value() {
+    // The variable's declaration says nothing: the call after it gives the enum its members.
+    let module = |run: u32| {
+        format!(
+            r#"var Mode;
+(function (Mode) {{
+    Mode[Mode["Idle"] = 0] = "Idle";
+    Mode[Mode["Run"] = {run}] = "Run";
+}})(Mode || (Mode = {{}}));
+export function speed(x) {{ return x * Mode.Run; }}
+"#
+        )
+    };
+    let front = |text: &str| {
+        let fs = functions(&[("main.js", text)], |_, _| None).unwrap();
+        fingerprint(&fs, "main.js#speed")
+    };
+    assert_ne!(front(&module(4)), front(&module(5)));
+    assert_eq!(front(&module(4)), front(&module(4)));
+    // Imported from another file, too.
+    let reader =
+        "import { Mode } from \"./mode\";\nexport function speed(x) { return x * Mode.Run; }\n";
+    let front = |run: u32| {
+        let exported = module(run).replace("var Mode;", "export var Mode;");
+        let files = [("main.js", reader), ("mode.js", exported.as_str())];
+        let resolve = |_: &str, spec: &str| (spec == "./mode").then(|| "mode.js".to_string());
+        fingerprint(&functions(&files, resolve).unwrap(), "main.js#speed")
+    };
+    assert_ne!(front(4), front(5));
+}

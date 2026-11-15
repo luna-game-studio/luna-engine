@@ -396,9 +396,31 @@ fn declaration(
             }
             None => Free::Text(name, span(d.span)),
         },
-        (AstKind::VariableDeclarator(_), None) => Free::Text(name, span(parent.span())),
+        (AstKind::VariableDeclarator(d), None) => {
+            let mut declared = span(parent.span());
+            if d.init.is_none() {
+                declared += &assigned(semantic, symbol, text);
+            }
+            Free::Text(name, declared)
+        }
         (kind, None) => Free::Text(name, span(kind.span())),
     }
+}
+
+/// The text of the statements that assign `symbol`, in source order: what a variable declared
+/// without a value holds (`var E;` and then the call that fills the enum `E`).
+fn assigned(semantic: &Semantic, symbol: SymbolId, text: &str) -> String {
+    let nodes = semantic.nodes();
+    let writes = semantic.scoping().get_resolved_references(symbol);
+    let statements: BTreeSet<(u32, u32)> = writes
+        .filter(|r| r.is_write())
+        .filter_map(|r| nodes.ancestor_kinds(r.node_id()).find(|k| k.is_statement()))
+        .map(|k| (k.span().start, k.span().end))
+        .collect();
+    let texts = statements
+        .iter()
+        .map(|&(a, b)| &text[a as usize..b as usize]);
+    texts.collect()
 }
 
 /// Walks one file: names functions, keeps the stack of keyed functions around each node, and
@@ -567,7 +589,10 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                     if scoping.symbol_scope_id(symbol) == scoping.root_scope_id() =>
                 {
                     let s = self.declaration.unwrap_or(it.span);
-                    let text = self.text[s.start as usize..s.end as usize].to_string();
+                    let mut text = self.text[s.start as usize..s.end as usize].to_string();
+                    if it.init.is_none() {
+                        text += &assigned(self.semantic, symbol, self.text);
+                    }
                     self.top.texts.insert(id.name.to_string(), text);
                 }
                 _ => {}

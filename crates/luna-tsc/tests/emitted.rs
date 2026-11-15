@@ -129,9 +129,17 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
 
 /// The module `t.emitted` with the JavaScript `main` as its only file.
 fn compile(main: &str) -> Output {
+    compile_files(main, &[])
+}
+
+/// The module `t.emitted` of `main.js` and the files `others`, by path.
+fn compile_files(main: &str, others: &[(&str, &str)]) -> Output {
+    let files = [("main.js", main)]
+        .into_iter()
+        .chain(others.iter().copied());
     let module = Module {
         name: "t.emitted".into(),
-        files: vec![("main.js".into(), main.into())],
+        files: files.map(|(p, t)| (p.to_string(), t.to_string())).collect(),
         contracts: Vec::new(),
         provides: Vec::new(),
     };
@@ -311,4 +319,96 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
     );
     let unset = "uses `_a`, which is declared without a value".to_string();
     assert_eq!(interpreted(&out, STEP), (Reason::Construct, unset));
+}
+
+/// `enum Mode { Idle, Run = 4, Back = -1 }` as `tsc` writes it.
+const TSC_ENUM: &str = r#"var Mode;
+(function (Mode) {
+    Mode[Mode["Idle"] = 0] = "Idle";
+    Mode[Mode["Run"] = 4] = "Run";
+    Mode[Mode["Back"] = -1] = "Back";
+})(Mode || (Mode = {}));"#;
+
+/// The same enum as esbuild writes it.
+const ESBUILD_ENUM: &str = r#"var Mode = /* @__PURE__ */ ((Mode2) => {
+  Mode2[Mode2["Idle"] = 0] = "Idle";
+  Mode2[Mode2["Run"] = 4] = "Run";
+  Mode2[Mode2["Back"] = -1] = "Back";
+  return Mode2;
+})(Mode || {});"#;
+
+/// A system's body that reads two members of `Mode`.
+const READS_MODE: &str = "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        const m = Mode.Run + Mode.Back;
+        p.setX(i, p.x(i) + m);
+      }";
+
+#[test]
+fn a_tsc_enum_and_an_esbuild_enum_become_numeric_constants() {
+    let literals = READS_MODE.replace("Mode.Run + Mode.Back", "4 + -1");
+    let expected = compile(&system("", &literals));
+    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    for (tool, top) in [
+        ("tsc", TSC_ENUM),
+        ("tsc, exported", &exported),
+        ("esbuild", ESBUILD_ENUM),
+    ] {
+        let out = compile(&system(top, READS_MODE));
+        let rust = compiled(&out, STEP);
+        assert_eq!(code(&rust), code(&compiled(&expected, STEP)), "{tool}");
+        assert_eq!(out.type_of(STEP, "m"), Some("int53"), "{tool}");
+    }
+    // Read in another file than the one that declares it.
+    let main = system("import { Mode } from \"./mode.js\";", READS_MODE);
+    let out = compile_files(&main, &[("mode.js", &exported)]);
+    assert_eq!(
+        code(&compiled(&out, STEP)),
+        code(&compiled(&expected, STEP))
+    );
+}
+
+#[test]
+fn an_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
+    let written = "captures 'Mode', an enum that is written or handed on after its declaration";
+    for top in [TSC_ENUM, ESBUILD_ENUM] {
+        for after in [
+            "Mode = { Run: 9, Back: 9 };",
+            "Mode.Run = 9;",
+            "Mode.Run++;",
+            "delete Mode.Run;",
+            "[Mode.Run] = [9];",
+            "Object.assign(Mode, { Run: 9 });",
+            "Mode[\"Run\"] = 9;",
+        ] {
+            let out = compile(&system(&format!("{top}\n{after}"), READS_MODE));
+            let why = (Reason::Capture, written.to_string());
+            assert_eq!(interpreted(&out, STEP), why, "{after}");
+        }
+    }
+    // Written in another file of the module, which may do so before the reader runs.
+    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let main = system(
+        "import { Mode } from \"./mode.js\";\nimport \"./tune.js\";",
+        READS_MODE,
+    );
+    for tune in [
+        "import { Mode as M } from \"./mode.js\";\nM.Run = 9;",
+        "import * as mode from \"./mode.js\";\nmode.Mode.Run = 9;",
+        "export { Mode } from \"./mode.js\";",
+        "export * from \"./mode.js\";",
+    ] {
+        let out = compile_files(&main, &[("mode.js", &exported), ("tune.js", tune)]);
+        let why = (Reason::Capture, written.to_string());
+        assert_eq!(interpreted(&out, STEP), why, "{tune}");
+    }
+    // A member that is not a number literal: luna has no value to put where it is read.
+    let text = TSC_ENUM.replace(
+        "Mode[Mode[\"Run\"] = 4] = \"Run\";",
+        "Mode[\"Run\"] = \"run\";",
+    );
+    let out = compile(&system(&text, READS_MODE));
+    let detail = "captures 'Mode', an enum with a member that is not a number literal";
+    let why = (Reason::Capture, detail.to_string());
+    assert_eq!(interpreted(&out, STEP), why);
 }
