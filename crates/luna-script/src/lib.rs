@@ -2,7 +2,7 @@
 //! modules that require it; each registers its components, channels, systems and capabilities
 //! through the `luna` runtime, trusted or sandboxed (fuel, memory and stack limits) as the App's
 //! policy in `ScriptSettings` says: sandboxed ones on QuickJS-NG, trusted ones on the browser's JS
-//! engine in the web build, on V8 natively when the feature `v8` is on, else on QuickJS-NG.
+//! engine in the web build, else on QuickJS-NG.
 //! TypeScript is transformed by oxc;
 //! scripts import other modules' data and API tables through generated contract modules, and
 //! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
@@ -29,8 +29,6 @@ mod replica;
 mod source;
 pub mod testing;
 mod transform;
-#[cfg(all(feature = "v8", not(target_arch = "wasm32")))]
-mod v8;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -135,9 +133,9 @@ impl Module for ScriptHost {
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
                 description: "`path` is the module's `.luna` manifest; the entry file is its stem \
                               with `.ts` (or `.js`) beside it. The module requires `luna.script`, \
-                              runs on V8 when built with it and trusted, else on QuickJS-NG, and \
-                              is sandboxed when `ScriptSettings.trust` is \
-                              1. A module that fails to load stays registered and disabled; \
+                              runs on QuickJS-NG, or trusted in the web build on the browser's \
+                              JS engine, and is sandboxed when `ScriptSettings.trust` is 1. A \
+                              module that fails to load stays registered and disabled; \
                               `script.list` shows why."
                     .into(),
                 keywords: vec![
