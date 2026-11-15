@@ -237,10 +237,13 @@ pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Resul
             }
         }
         // The first reference written to a name that no group has.
-        let unnamed = |(name, (_, position)): (&Box<str>, &(u32, usize))| {
-            (!groups_of.contains_key(&**name)).then_some(*position)
-        };
-        if let Some(position) = parser.references.iter().filter_map(unnamed).min() {
+        let unnamed = parser
+            .references
+            .iter()
+            .filter_map(|(name, (_, position))| {
+                (!groups_of.contains_key(&**name)).then_some(*position)
+            });
+        if let Some(position) = unnamed.min() {
             return fail_at("reference to a group name that is not defined", position);
         }
         for (name, (list, _)) in &parser.references {

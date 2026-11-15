@@ -607,7 +607,7 @@ fn compiling_costs_a_unit_of_fuel_for_each_range_a_set_gains() {
     assert_eq!(gains("[[a-z]--m]", "v"), (1 + 1) + 1 + 2);
     assert_eq!(gains("[[a-z]--m--q]", "v"), (1 + 1) + 1 + 2 + 1 + 3);
     assert_eq!(gains("[[ab]&&[bc]]", "v"), (2 + 1) + (2 + 1) + 1);
-    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + 0 + (1 + 1));
+    assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + (1 + 1));
     // A group's name costs nothing while it is ASCII. Its first character outside ASCII
     // costs the ranges of the characters that may start a name, and the first after that
     // the ranges of those that may follow; they are searched from then on.
