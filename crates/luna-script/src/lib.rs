@@ -7,6 +7,10 @@
 //! scripts import other modules' data and API tables through generated contract modules, and
 //! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
+//!
+//! The typed tier is the feature `jit`. `cargo test -p luna-script` tests the build without
+//! it; `cargo test -p luna-script --features jit` runs the tier's tests, as the workspace's
+//! test runs do (`luna-tsc` turns the feature on).
 
 // The contract-only build compiles the module's code without its `Module` impl.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -138,6 +142,8 @@ impl Module for ScriptHost {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let e = ctx.singleton();
+        let later = Arc::new(Later::default());
+        LATERS.set(ctx.registry(), &later);
         let registry = ctx.registry();
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
@@ -155,7 +161,7 @@ impl Module for ScriptHost {
                 ..luna_ecs::SystemDesc::new(watch::WATCH, luna_ecs::Stage::Last)
             };
             ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
-                recorded(registry);
+                recorded(registry, &later);
                 watch::poll(registry, &watch)
             })?;
         }
@@ -166,8 +172,8 @@ impl Module for ScriptHost {
                 exclusive: true,
                 ..luna_ecs::SystemDesc::new("luna.script.tier", luna_ecs::Stage::Last)
             };
-            ctx.system(desc, |registry, _: &mut luna_ecs::QueryState<()>| {
-                recorded(registry)
+            ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
+                recorded(registry, &later)
             })?;
         }
         ctx.capability(
@@ -418,24 +424,26 @@ pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
     registry.set_blob(host, blob, bytes);
 }
 
-thread_local! {
-    /// Statuses of script modules that changed at a frame's start, where no Registry is at
-    /// hand: [`recorded`] keeps them at the frame's end.
-    static LATER: std::cell::RefCell<Vec<(String, Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Statuses of an App's script modules that changed at a frame's start, where no Registry is
+/// at hand: the host's system keeps them at the frame's end ([`recorded`]).
+pub(crate) type Later = std::sync::Mutex<Vec<(String, Value)>>;
+
+/// The statuses kept for the frame's end of each App's script host, found from its Registry.
+static LATERS: luna_app::ModuleCache<Later> = luna_app::ModuleCache::new();
+
+/// The queue of statuses kept for the frame's end of `registry`'s App.
+pub(crate) fn later(registry: &Registry) -> Option<Arc<Later>> {
+    LATERS.get(registry)
 }
 
-/// Has `status` kept as module `module`'s entry at the end of the frame.
-pub(crate) fn record_later(module: &str, status: Value) {
-    LATER.with_borrow_mut(|all| all.push((module.to_string(), status)));
-}
-
-/// Keeps the statuses [`record_later`] took, each under the error its module shows now.
+/// Keeps the statuses queued in `later`, each under the error its module shows now.
 #[cfg_attr(
     not(any(not(target_arch = "wasm32"), feature = "jit")),
     allow(dead_code)
 )]
-fn recorded(registry: &mut Registry) {
-    for (module, mut status) in LATER.take() {
+fn recorded(registry: &mut Registry, later: &Later) {
+    let queued = std::mem::take(&mut *later.lock().unwrap());
+    for (module, mut status) in queued {
         let known = registry
             .find_singleton(MODULE)
             .zip(registry.blob_id(SCRIPTS));
@@ -485,4 +493,33 @@ fn list(app: &App) -> Vec<Value> {
             v
         })
         .collect()
+}
+
+#[cfg(all(test, feature = "module", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// The status `registry`'s App lists of script module `module`.
+    fn status(registry: &Registry, module: &str) -> Value {
+        let known = registry.find_singleton(MODULE).zip(registry.blob_id(SCRIPTS));
+        let blob = known.and_then(|(e, b)| registry.blob(e, b)).unwrap();
+        serde_json::from_slice::<Value>(blob).unwrap()[module].clone()
+    }
+
+    #[test]
+    fn a_status_a_frame_s_start_changes_is_kept_by_its_own_app_only() {
+        let app = || {
+            let mut app = App::new();
+            app.add_module(ScriptHost).unwrap();
+            record(&mut app.registry, "t.same", json!({ "error": "" }));
+            app
+        };
+        let (mut a, mut b) = (app(), app());
+        let changed = json!({ "jit_error": "refused", "error": "" });
+        later(&a.registry).unwrap().lock().unwrap().push(("t.same".into(), changed.clone()));
+        b.update();
+        assert_eq!(status(&b.registry, "t.same"), json!({ "error": "" }));
+        a.update();
+        assert_eq!(status(&a.registry, "t.same"), changed);
+    }
 }

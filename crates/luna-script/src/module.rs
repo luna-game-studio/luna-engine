@@ -27,6 +27,8 @@ pub struct ScriptModule {
     /// layouts migrate on reload. Kept across reloads.
     owned: Vec<ComponentId>,
     host: Option<Arc<Host>>,
+    /// Where a status that changes at a frame's start waits for the frame's end.
+    later: Option<Arc<crate::Later>>,
     /// What its last load linked of its library: form, library, build, counts and functions.
     report: Value,
 }
@@ -56,6 +58,7 @@ impl ScriptModule {
             backend,
             owned: Vec::new(),
             host: None,
+            later: None,
             report: Value::Null,
         }
     }
@@ -188,6 +191,7 @@ impl Module for ScriptModule {
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        self.later = crate::later(ctx.registry());
         let r = self.start(ctx);
         let status = self.status(r.as_ref().err().map(|e| e.to_string()));
         crate::record(ctx.registry(), &self.manifest.name, status);
@@ -216,7 +220,10 @@ impl Module for ScriptModule {
         // the machine's. Code that does not arrive is an error, which `script.list` shows.
         if let Some(why) = h.library.get().and_then(|l| l.land()) {
             interpreted(&mut self.report, "jit", &why);
-            crate::record_later(&self.manifest.name, self.status(None));
+            let status = (self.manifest.name.clone(), self.status(None));
+            if let Some(later) = &self.later {
+                later.lock().unwrap().push(status);
+            }
         }
     }
 }
