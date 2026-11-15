@@ -5,6 +5,7 @@ use luna_app::{Module, StringsFile};
 use luna_ecs::Entity;
 use luna_i18n::I18nModule;
 use luna_ui::testing::UiTestApp;
+use luna_ui::widgets::range::{PERCENTAGE_PART, UiRange, set_value};
 use luna_ui::*;
 
 /// The UI harness with `luna.i18n`, showing `language`.
@@ -123,5 +124,44 @@ fn without_luna_i18n_built_in_text_reads_in_english() {
     assert_eq!(
         (shown(&mut ui, ok), shown(&mut ui, cancel)),
         ("OK".into(), "Cancel".into())
+    );
+}
+
+/// The part of `e` named `name`.
+fn part(ui: &mut UiTestApp, e: Entity, name: &str) -> Entity {
+    let part = ui.registry().intern(name).0;
+    tree::children(ui.registry(), e)
+        .into_iter()
+        .find(|&c| {
+            ui.registry()
+                .get::<UiPart>(c)
+                .is_some_and(|x| x.part == part)
+        })
+        .unwrap_or_else(|| panic!("no part {name}"))
+}
+
+#[test]
+fn a_progress_bar_shows_its_formatted_percentage_through_its_message() {
+    let mut ui = ui_in("en");
+    let root = ui.root;
+    let p = ui.spawn("progress_bar", root);
+    ui.get_mut::<UiRange>(p).allow_greater = true;
+    set_value(ui.registry(), p, 1234.0).unwrap();
+    ui.step();
+    let l = part(&mut ui, p, PERCENTAGE_PART);
+    assert_eq!(shown(&mut ui, l), "1,234%", "grouped as English groups");
+    switch(&mut ui, "en-XA");
+    assert_eq!(shown(&mut ui, l), "«1,234%~»");
+    set_value(ui.registry(), p, 50.0).unwrap();
+    ui.step();
+    assert_eq!(shown(&mut ui, l), "«50%~»");
+    let written = ui.registry().register::<text::UiText>();
+    let mut log = ui.registry().track_changes(written);
+    ui.step();
+    let rewrites = ui.registry().read_changes(&mut log).map(<[_]>::to_vec);
+    assert_eq!(
+        rewrites,
+        Some(vec![]),
+        "a frame that changes nothing binds nothing again"
     );
 }

@@ -415,8 +415,8 @@ pub(crate) fn blob_string(registry: &Registry, e: Entity, name: &str) -> String 
 }
 
 /// Writes `text` as what `field` of `e`'s [`UiText`] binds: plain text into blob `blob`,
-/// clearing the key, or a message as the key and its arguments in `text_args` at `slot`. False
-/// when `e` does not exist.
+/// clearing the key, or a message as the key and its arguments in `text_args` at `slot`, unless
+/// `e` binds them already. False when `e` does not exist.
 pub(crate) fn bind(
     registry: &mut Registry,
     e: Entity,
@@ -440,8 +440,17 @@ pub(crate) fn bind(
             return registry.set_blob(e, id, s.into_bytes());
         }
         Text::Message(m) => {
+            let key = registry.intern(&m.key).0;
+            let bound = registry.get::<UiText>(e).copied();
+            let args = registry.register_blob(TEXT_ARGS_BLOB);
+            let own = slot_args(&args_object(registry.blob(e, args)), slot);
+            // A widget binding the same message every frame writes nothing.
+            if bound.is_some_and(|mut t| *field(&mut t) == key) && own.to_json() == m.args.to_json()
+            {
+                return true;
+            }
             set_args(registry, e, slot, &m.args);
-            registry.intern(&m.key).0
+            key
         }
     };
     registry.register::<UiText>();
