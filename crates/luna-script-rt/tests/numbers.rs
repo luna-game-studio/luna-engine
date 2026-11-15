@@ -148,7 +148,7 @@ fn num_to_string_of_a_tie_between_shortest_digits_takes_the_even_one() {
     // 78.792999267578125 (`Math.fround(78.793)`) lies halfway between 78.79299926757812 and
     // 78.79299926757813, both shortest; JavaScript takes the even one. Floats widened from
     // `f32` end in such ties often, and so can any number.
-    assert_eq!(num_to_string(78.792999267578125), "78.79299926757812");
+    assert_eq!(num_to_string(f64::from(78.793_f32)), "78.79299926757812");
     quickjs(&["(x) => String(x)"], |js| {
         let mut x = 0x0123_4567_89ab_cdef_u64;
         for k in 0..200_000_u32 {
