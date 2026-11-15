@@ -6,6 +6,7 @@
 
 use std::f32::consts::FRAC_PI_4;
 
+use luna::luna_ecs::EventCursor;
 use luna::luna_i18n::{LanguageChanged, Text, args, msg};
 use luna::luna_renderer::{Camera, GpuTexture};
 use luna::luna_scene::Transform;
@@ -23,16 +24,15 @@ use luna::luna_ui::widgets::menu_button::{
 use luna::luna_ui::widgets::range::{FILL_CLOCKWISE, UiProgress, UiRange, UiTextureProgress};
 use luna::luna_ui::widgets::visuals;
 use luna::luna_ui::{
-    self, CELL_MODE_CHECK, GraphSlot, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect,
-    UiFileDialog, UiFlow, UiFoldableGroup, UiGraphEdit, UiGraphElement, UiGrid, UiListItem,
-    UiNinePatch, UiPlace, UiReferenceRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit,
-    UiTextureRect, UiTree, UiVideo, add_tab, attach_graph_element_to_frame, connect_graph_nodes,
-    container_bar, create_tree_item, draw, item_cell, screen_root, select_item, set_cell_mode,
-    set_column_title, set_current_tab, set_foldable_group, set_folded, set_graph_element_selected,
-    set_graph_slot, set_item_cell, set_item_checked, set_item_text, set_scroll, set_selected_cell,
-    set_size_flags, set_split_offset, set_tree_columns, style, text_edit,
+    self, CELL_MODE_CHECK, GraphSlot, SIZE_EXPAND, SIZE_FILL, UiAspect, UiColorRect, UiFileDialog,
+    UiFlow, UiFoldableGroup, UiGraphEdit, UiGraphElement, UiGrid, UiListItem, UiNinePatch, UiPlace,
+    UiReferenceRect, UiRichText, UiScroll, UiSubViewportHost, UiTextEdit, UiTextureRect, UiTree,
+    UiVideo, add_tab, attach_graph_element_to_frame, connect_graph_nodes, container_bar,
+    create_tree_item, draw, item_cell, screen_root, select_item, set_cell_mode, set_column_title,
+    set_current_tab, set_foldable_group, set_folded, set_graph_element_selected, set_graph_slot,
+    set_item_cell, set_item_checked, set_item_text, set_scroll, set_selected_cell, set_size_flags,
+    set_split_offset, set_tree_columns, style, text_edit,
 };
-use luna::luna_ecs::EventCursor;
 use luna::{
     Component, Entity, Module, ModuleContext, ModuleError, ModuleManifest, Registry, Stage,
     component,
@@ -199,7 +199,13 @@ fn language_menu(registry: &mut Registry, body: Entity) -> Result<Entity, String
     let menu = add(registry, "option_button", row)?;
     let languages = luna::luna_i18n::languages(registry);
     for (i, tag) in languages.iter().enumerate() {
-        option_add_item(registry, menu, msg(format!("demo.language.{tag}")), None, i as i64)?;
+        option_add_item(
+            registry,
+            menu,
+            msg(format!("demo.language.{tag}")),
+            None,
+            i as i64,
+        )?;
     }
     let active = luna::luna_i18n::language(registry);
     let at = languages.iter().position(|l| *l == active);
@@ -333,13 +339,23 @@ fn controls(
     ui.button = Some(add_text(registry, "button", s, msg("demo.controls.press"))?);
     let check_box = msg("demo.controls.check_box");
     ui.check_box = Some(add_text(registry, "check_box", s, check_box)?);
-    let on = add_text(registry, "check_button", s, msg("demo.controls.check_button"))?;
+    let on = add_text(
+        registry,
+        "check_button",
+        s,
+        msg("demo.controls.check_button"),
+    )?;
     set_pressed(registry, on, true);
     add_text(registry, "link_button", s, msg("demo.controls.link"))?;
     let row = add(registry, "hbox", s)?;
     let group = registry.spawn((UiButtonGroup::default(),));
     for (i, name) in ["low", "mid", "high"].into_iter().enumerate() {
-        let r = add_text(registry, "check_box", row, msg(format!("demo.controls.{name}")))?;
+        let r = add_text(
+            registry,
+            "check_box",
+            row,
+            msg(format!("demo.controls.{name}")),
+        )?;
         registry.get_mut::<UiPressable>(r).unwrap().group = Some(group);
         if i == 1 {
             set_pressed(registry, r, true);
@@ -567,7 +583,12 @@ fn lists(
     min_size(registry, item_list, [0.0, 120.0]);
     let mut items = vec![];
     for item in ["sphere", "box", "capsule", "cloth", "hair"] {
-        let it = add_text(registry, "list_item", item_list, msg(format!("demo.lists.{item}")))?;
+        let it = add_text(
+            registry,
+            "list_item",
+            item_list,
+            msg(format!("demo.lists.{item}")),
+        )?;
         registry.get_mut::<UiListItem>(it).unwrap().icon = Some(tex);
         registry.get_mut::<UiListItem>(it).unwrap().icon_region = [0.0, 0.0, 16.0, 16.0];
         items.push(it);
@@ -596,7 +617,10 @@ fn lists(
             Ok(it)
         };
     let scene = item(registry, None, "scene")?;
-    for (group, kids) in [("bodies", ["ground", "pyramid"]), ("lights", ["sun", "lamps"])] {
+    for (group, kids) in [
+        ("bodies", ["ground", "pyramid"]),
+        ("lights", ["sun", "lamps"]),
+    ] {
         let g = item(registry, Some(scene), group)?;
         for k in kids {
             let c = item(registry, Some(g), k)?;
