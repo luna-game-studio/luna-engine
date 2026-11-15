@@ -46,6 +46,8 @@ pub struct PlatformHost {
     title: Mutex<String>,
     /// The message the title shows, resolved again when its text in the active language changes.
     title_message: Mutex<Option<luna_i18n::Message>>,
+    /// Whether `set_title` gave this host its title, which `attach` then carries over.
+    titled: AtomicBool,
 }
 
 impl PlatformHost {
@@ -57,14 +59,24 @@ impl PlatformHost {
             exit: AtomicBool::new(false),
             title: Mutex::new(luna_platform::DEFAULT_TITLE.into()),
             title_message: Mutex::new(None),
+            titled: AtomicBool::new(false),
         })
     }
 }
 
 static HOST: ModuleCache<PlatformHost> = ModuleCache::new();
 
-/// Makes `host` the one `registry`'s modules see; the caller keeps it alive.
+/// Makes `host` the one `registry`'s modules see; the caller keeps it alive. A title set on the
+/// host it replaces (while modules loaded, before the window opened) carries over and shows; a
+/// host replaced before any title was set leaves the new one's (the page's own) as it is.
 pub fn attach(registry: &Registry, host: &Arc<PlatformHost>) {
+    let old = self::host(registry).filter(|old| !Arc::ptr_eq(old, host));
+    if let Some(old) = old.filter(|old| old.titled.load(Ordering::Relaxed)) {
+        *host.title_message.lock().unwrap() = old.title_message.lock().unwrap().clone();
+        let title = old.title.lock().unwrap().clone();
+        show_title(host, &title);
+        host.titled.store(true, Ordering::Relaxed);
+    }
     HOST.set(registry, host);
 }
 
@@ -224,6 +236,7 @@ fn info(app: &mut App, _: Value) -> Result<Value, CapError> {
 pub fn set_title(registry: &Registry, title: impl Into<luna_i18n::Text>) {
     let Some(h) = host(registry) else { return };
     let title = title.into();
+    h.titled.store(true, Ordering::Relaxed);
     *h.title_message.lock().unwrap() = match &title {
         luna_i18n::Text::Message(m) => Some(m.clone()),
         luna_i18n::Text::Plain(_) => None,

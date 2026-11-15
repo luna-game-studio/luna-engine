@@ -250,7 +250,11 @@ fn the_scene_is_a_file_whose_meshes_and_texture_are_imported_assets() {
     app.registry
         .query::<(luna::Entity, &Asset, &AssetId)>()
         .for_each(&mut app.registry, |(e, a, _)| assets.push((e, a.state)));
-    assert_eq!(assets.len(), 5, "two meshes, a texture, a font and a video");
+    assert_eq!(
+        assets.len(),
+        6,
+        "two meshes, a texture, two fonts and a video"
+    );
     for (e, state) in assets {
         assert_eq!(state, Asset::READY);
         let w = &app.registry;
@@ -439,9 +443,14 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
 
 #[test]
 fn the_demo_modules_document_everything_they_register() {
-    luna::luna_app::testing::check_docs(demo, "demo.camera").unwrap();
-    luna::luna_app::testing::check_docs(demo, "demo.bodies").unwrap();
-    luna::luna_app::testing::check_docs(demo, "demo.ui").unwrap();
+    for module in ["demo.camera", "demo.bodies", "demo.ui"] {
+        let report = luna::luna_app::testing::check_docs(demo, module).unwrap();
+        assert_eq!(
+            report.translations,
+            [],
+            "{module}: every entry translated and fresh"
+        );
+    }
 }
 
 /// The ids `docs.search` ranks for `query`, best first.

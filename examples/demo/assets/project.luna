@@ -21,6 +21,12 @@ modules = [
 ]
 // Native and script modules: each module's manifest is found below these directories.
 module_dirs = ["modules"]
+// English and Simplified Chinese, from strings/en.strings.toml and strings/zh-CN.strings.toml.
+languages = [en, zh-CN]
+
+// The face Chinese text draws in, held from the start; a package cuts it to its tables.
+[fonts]
+zh-CN = [@fonts/NotoSansCJKsc-Regular-subset.woff2#kzxwez5rts]
 
 [singleton luna.script]
 // Agents drive the demo, so they may run code in it.
