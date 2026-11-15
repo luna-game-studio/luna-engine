@@ -76,6 +76,9 @@ pub(crate) struct Source {
     /// The files a module's tables are, which the watch reads again; none when embedded.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     paths: Vec<PathBuf>,
+    /// The directories those files are in, where the watch finds tables added or removed.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    dirs: Vec<PathBuf>,
     pub(crate) files: Vec<File>,
     /// What reading each table found wrong, by the table's path.
     pub(crate) problems: Vec<(String, String)>,
@@ -117,10 +120,17 @@ impl Cache {
         self.chain.first().map_or("en", String::as_str)
     }
 
-    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch. A table
-    /// of the active chain that arrives, changes or goes makes the next switch send
-    /// `LanguageChanged` from and to the active language.
-    fn set_tables(&mut self, owner: &str, read: Vec<Read>, paths: Vec<PathBuf>) {
+    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch and
+    /// `dirs` the directories to find tables added in. A table of the active chain that arrives,
+    /// changes or goes makes the next switch send `LanguageChanged` from and to the active
+    /// language.
+    fn set_tables(
+        &mut self,
+        owner: &str,
+        read: Vec<Read>,
+        paths: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    ) {
         let was = self.sources.iter().find(|s| s.owner == owner);
         let was = was.map_or(&[][..], |s| &s.read[..]);
         let in_chain = |a: &[Read], b: &[Read]| {
@@ -153,6 +163,7 @@ impl Cache {
             owner: owner.to_string(),
             read,
             paths,
+            dirs,
             files: tables,
             problems,
         };
@@ -417,6 +428,36 @@ fn module_tables(exports: &ModuleExports) -> (Vec<Read>, Vec<PathBuf>) {
     (read, paths)
 }
 
+/// The directories `paths` are in, each once.
+fn dirs_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|p| p.parent())
+        .map(Into::into)
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// The tables in `dirs`: `*.strings.toml` and `*.strings.json`, sorted.
+#[cfg(not(target_arch = "wasm32"))]
+fn tables_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let listed = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten();
+    let mut paths: Vec<PathBuf> = listed
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| {
+            let p = p.to_string_lossy();
+            p.ends_with(".strings.toml") || p.ends_with(".strings.json")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// The table files at `paths` that read.
 fn read_files(paths: &[PathBuf]) -> Vec<Read> {
     let read = |path: &PathBuf| {
@@ -429,8 +470,8 @@ fn read_files(paths: &[PathBuf]) -> Vec<Read> {
 }
 
 /// The system `luna.i18n.watch`: every `AssetSettings.watch_ms` milliseconds (0 turns it off),
-/// reads the project's tables and modules' table files again; a changed one replaces its
-/// owner's tables.
+/// reads the project's tables and modules' table files again, with the tables added to or
+/// removed from the directories those files are in; a changed one replaces its owner's tables.
 // shortcut: compares the files' bytes rather than their size and time; stat them when tables
 // grow large enough for reading them every interval to show.
 #[cfg(not(target_arch = "wasm32"))]
@@ -445,23 +486,25 @@ fn watch(registry: &Registry, c: &mut Cache) {
     c.next_watch = Some(now + std::time::Duration::from_millis(ms.into()));
     let mut changed = Vec::new();
     for s in &c.sources {
-        let read = match s.owner == PROJECT {
-            true => project_tables(registry),
-            false if s.paths.is_empty() => continue,
+        let (read, paths) = match s.owner == PROJECT {
+            true => (project_tables(registry), Vec::new()),
+            false if s.dirs.is_empty() => continue,
             false => {
+                let paths = tables_in(&s.dirs);
                 let embedded = s
                     .read
                     .iter()
                     .filter(|r| !s.paths.iter().any(|p| *p.to_string_lossy() == r.0));
-                embedded.cloned().chain(read_files(&s.paths)).collect()
+                let read = embedded.cloned().chain(read_files(&paths)).collect();
+                (read, paths)
             }
         };
         if read != s.read {
-            changed.push((s.owner.clone(), read, s.paths.clone()));
+            changed.push((s.owner.clone(), read, paths, s.dirs.clone()));
         }
     }
-    for (owner, read, paths) in changed {
-        c.set_tables(&owner, read, paths);
+    for (owner, read, paths, dirs) in changed {
+        c.set_tables(&owner, read, paths, dirs);
     }
 }
 
@@ -571,9 +614,13 @@ impl Module for I18nModule {
             }
             if name == luna_scene::ASSETS {
                 luna_scene::keep_characters(registry, I18N, crate::drawn_characters);
-                c.set_tables(PROJECT, project_tables(registry), Vec::new());
+                c.set_tables(PROJECT, project_tables(registry), Vec::new(), Vec::new());
             } else if !tables.is_empty() || !paths.is_empty() {
-                c.set_tables(name, tables, paths);
+                let dirs = dirs_of(&paths);
+                c.set_tables(name, tables, paths, dirs);
+            } else if c.sources.iter().any(|s| s.owner == *name) {
+                // Enabled again without tables: the old ones go.
+                c.set_tables(name, Vec::new(), Vec::new(), Vec::new());
             } else {
                 return;
             }

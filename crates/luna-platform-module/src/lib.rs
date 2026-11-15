@@ -243,7 +243,9 @@ fn show_title(h: &PlatformHost, title: &str) {
 fn retitle(registry: &mut Registry, switches: &mut Option<luna_ecs::EventCursor>) {
     use luna_ecs::Component;
     let changed = match switches {
-        Some(c) => registry.read_events(c).map_or(true, |mut e| e.next().is_some()),
+        Some(c) => registry
+            .read_events(c)
+            .map_or(true, |mut e| e.next().is_some()),
         None => {
             let id = registry.channel_id(luna_i18n::LanguageChanged::NAME);
             *switches = id.map(|id| registry.channel_cursor(id));

@@ -420,3 +420,54 @@ fn set_language_in_a_system_is_deferred_to_the_end_of_its_stage() {
     app.update();
     assert_eq!(luna_i18n::language(&app.registry), "zh-CN");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_table_added_to_or_removed_from_a_script_module_s_strings_is_read_while_the_game_runs() {
+    let dir = module_dir("watch");
+    std::fs::remove_file(dir.join("strings/ar.strings.toml")).unwrap();
+    luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut app = App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let root = dir.with_file_name("script-i18n-watch-project");
+    std::fs::create_dir_all(&root).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let assets = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    let settings = app.registry.get_mut::<luna_scene::AssetSettings>(assets);
+    settings.unwrap().watch_ms = 1;
+    app.add_module(I18nModule::default()).unwrap();
+    app.add_module(ScriptHost).unwrap();
+    luna_script::load(&mut app, dir.join("hud.luna")).unwrap();
+    app.update();
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
+
+    let saved = |app: &mut App| {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.update();
+        app.update();
+    };
+    std::fs::write(dir.join("strings/ar.strings.toml"), AR).unwrap();
+    saved(&mut app);
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "ar", "zh-CN"]);
+    switch(&mut app, "ar");
+    let (script, _) = both(&mut app, "game.hud.score", json!({ "points": 5 }));
+    assert_eq!(script, "النتيجة: 5");
+
+    std::fs::remove_file(dir.join("strings/zh-CN.strings.toml")).unwrap();
+    saved(&mut app);
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "ar"]);
+}
+
+#[test]
+fn a_script_module_reloaded_without_tables_drops_its_old_ones() {
+    let mut app = app("reload");
+    switch(&mut app, "zh-CN");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("script-i18n-reload");
+    std::fs::remove_dir_all(dir.join("strings")).unwrap();
+    app.reload_module("game.hud").unwrap();
+    app.update();
+    assert_eq!(luna_i18n::languages(&app.registry), ["en"]);
+    let shown = luna_i18n::text(&app.registry, "game.hud.physics", Args::default());
+    assert_eq!(shown, "game.hud.physics");
+}
