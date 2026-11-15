@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use luna_abi::status;
 use luna_app::Limits;
-use rquickjs::function::Rest;
+use rquickjs::function::{Flat, Rest};
 use rquickjs::loader::{Loader, Resolver};
 use rquickjs::{
     Array, ArrayBuffer, Context, Ctx, Error, FromJs, Function, Module, Object, Persistent, Runtime,
@@ -295,7 +295,9 @@ fn run_chunk<'js>(
             b.into_value()
         }
     };
-    let r = run.call::<_, Value>((system, c.rows as u32, ents, columns, marks, dt, step));
+    // Eight arguments: a tuple of arguments holds seven.
+    let last = Flat((step, c.nans));
+    let r = run.call::<_, Value>((system, c.rows as u32, ents, columns, marks, dt, last));
     let r = r.and_then(settle);
     for b in &mut buffers {
         b.detach();

@@ -109,14 +109,15 @@ export function luna_realm_take(id) {
 }
 
 /** Runs system `system`'s `run` over a chunk call: `rows` entities at `entities`, `count` columns
- *  described as (pointer, length) pairs of u32s at `columns`, the marks at `marks` (0: none). */
-export function luna_realm_run(id, system, rows, entities, columns, count, marks, dt, step) {
+ *  described as (pointer, length) pairs of u32s at `columns`, the marks at `marks` (0: none);
+ *  with `nans`, its float stores write a NaN as the NaN literal. */
+export function luna_realm_run(id, system, rows, entities, columns, count, marks, dt, step, nans) {
   const r = realms[id];
   const d = new Uint32Array(r.memory.buffer, columns, 2 * count);
   r.call = { rows, entities, marks, columns: Array.from(d) };
   views(r);
   try {
-    const v = r.raw.run_chunk(system, rows, r.entities, r.columns, r.marks, dt, step);
+    const v = r.raw.run_chunk(system, rows, r.entities, r.columns, r.marks, dt, step, nans);
     return thenable(v) ? pending(r) : 0;
   } catch (e) {
     return fail(r, e);

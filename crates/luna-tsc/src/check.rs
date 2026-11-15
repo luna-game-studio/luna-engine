@@ -1939,10 +1939,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct("passes an error more than a message");
         }
         let msg = n.arguments.get(msg_at).and_then(Argument::as_expression);
-        // QuickJS-NG puts the error where the last operand before its construction is.
-        let (message, last) = match msg.map(strip) {
+        let message = match msg.map(strip) {
             None => match &thrown {
-                Thrown::Status(name) => (vec![Part::Text(name.clone())], n.span.start),
+                Thrown::Status(name) => vec![Part::Text(name.clone())],
                 Thrown::Error(_) => return construct("throws an error without a message"),
             },
             Some(Expression::StringLiteral(s)) => {
@@ -1950,11 +1949,10 @@ impl<'c, 'a> Fx<'c, 'a> {
                     reason: Reason::Construct,
                     detail: "throws a message with lone surrogates".into(),
                 })?;
-                (vec![Part::Text(text.into())], s.span.start)
+                vec![Part::Text(text.into())]
             }
             Some(Expression::TemplateLiteral(t)) => {
                 let mut parts = Vec::new();
-                let mut last = t.span.start;
                 for (k, q) in t.quasis.iter().enumerate() {
                     let cooked = q.value.cooked.as_ref().and_then(|c| c.as_str());
                     let Some(text) = cooked else {
@@ -1964,7 +1962,6 @@ impl<'c, 'a> Fx<'c, 'a> {
                         parts.push(Part::Text(text.into()));
                     }
                     if let Some(e) = t.expressions.get(k) {
-                        last = last_operand(e);
                         let v = self.expr(e)?;
                         if !matches!(v.ty, Ty::Num(_) | Ty::Bool) {
                             return construct("formats a value that is not a number or a boolean");
@@ -1972,11 +1969,13 @@ impl<'c, 'a> Fx<'c, 'a> {
                         parts.push(Part::Value(v));
                     }
                 }
-                (parts, last)
+                parts
             }
             Some(_) => return construct("throws a message that is not a literal"),
         };
-        let site = self.site(last);
+        // An error names the position of the value thrown, as `luna.script` maps the
+        // interpreter's.
+        let site = self.site(arg.span().start);
         Ok(vec![S::Throw {
             site,
             thrown,
@@ -3836,14 +3835,6 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierRefere
             }
         }
         _ => None,
-    }
-}
-
-/// Where QuickJS-NG puts an error constructed after evaluating `e`: its last operand.
-fn last_operand(e: &Expression) -> u32 {
-    match strip(e) {
-        Expression::TemplateLiteral(t) => t.expressions.last().map_or(t.span.start, last_operand),
-        e => e.span().start,
     }
 }
 

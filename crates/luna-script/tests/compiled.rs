@@ -677,3 +677,271 @@ export function load(): void {
         ])
     );
 }
+
+#[test]
+fn a_compiled_system_gets_the_calls_of_run_the_interpreter_gets() {
+    // Small chunks reach `run` batched into one call: what runs once per call (a `return`, a
+    // send outside the row loop, `chunk.len`) runs as often in both forms.
+    let code = r#"import { channel, component, f64, system, u32 } from "luna";
+import type { Chunk } from "luna";
+
+export const A = component("t.calls::A", { x: f64 });
+export const B = component("t.calls::B", { y: u32 });
+export const Calls = channel("t.calls::Calls", { rows: u32 });
+
+export function load(): void {
+  system({ name: "t.calls.each", stage: "fixed", query: { write: [A] }, sends: [Calls],
+    run(chunk: Chunk) {
+      chunk.send(Calls, { rows: chunk.len });
+      const a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        a.setX(i, a.x(i) + chunk.len);
+        if (a.x(i) > 10) return;
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.calls",
+        code,
+        &["main.ts#load/system[t.calls.each].run"],
+        |app| {
+            let x = |v: f64| v.to_ne_bytes();
+            let es = [
+                spawn(app, &[("t.calls::A", &x(20.0))]),
+                spawn(app, &[("t.calls::A", &x(0.0)), ("t.calls::B", &[0; 4])]),
+                spawn(app, &[("t.calls::A", &x(1.0)), ("t.calls::B", &[0; 4])]),
+            ];
+            app.run_fixed(1);
+            let xs: Vec<f64> = (es.iter())
+                .map(|e| {
+                    f64::from_ne_bytes(read(app, *e, "t.calls::A").unwrap().try_into().unwrap())
+                })
+                .collect();
+            json!(xs)
+        },
+    );
+    // One call of three rows, which ends at the first.
+    assert_eq!(r, json!([23.0, 0.0, 1.0]));
+}
+
+#[test]
+fn a_thrown_error_names_the_position_of_what_is_thrown_in_both_forms() {
+    // Whatever the message's last operand is: a literal, an operator, a call or an accessor.
+    let messages = [
+        "`k ${1}`",
+        "`k ${x + 1}`",
+        "`k ${Math.abs(1)}`",
+        "`k ${a.x(i)}`",
+        "`k ${x ** 2}`",
+        "\"plain\"",
+        "`k ${x}`",
+    ];
+    let throws: String = (messages.iter().enumerate())
+        .map(|(k, m)| format!("        if (x === {k}) throw new RangeError({m});\n"))
+        .collect();
+    let code = format!(
+        r#"import {{ component, f64, system }} from "luna";
+import type {{ Chunk }} from "luna";
+
+export const A = component("t.throw::A", {{ x: f64 }});
+
+export function load(): void {{
+  system({{ name: "t.throw.each", stage: "fixed", query: {{ read: [A] }},
+    run(chunk: Chunk) {{
+      const a = chunk.read(A);
+      for (let i = 0; i < chunk.len; i++) {{
+        const x = a.x(i);
+{throws}      }}
+    }},
+  }});
+}}
+"#
+    );
+    let built = build_ts("t.throw", &code);
+    let key = "main.ts#load/system[t.throw.each].run";
+    assert_eq!(built.output.form(key), Some(Form::Compiled));
+    for (k, _) in messages.iter().enumerate() {
+        let run = |app: &mut App| {
+            spawn(app, &[("t.throw::A", &(k as f64).to_ne_bytes())]);
+            app.run_fixed(1);
+            Value::Null
+        };
+        let interpreted = outcome("t.throw", &code, None, &run);
+        let compiled = outcome("t.throw", &code, Some(&built.library), &run);
+        assert_eq!(compiled, interpreted, "{}", messages[k]);
+        // The `new` of line 12 + k, after `if (x === k) throw `.
+        let at = format!("main.ts:{}:28", 12 + k);
+        assert!(
+            interpreted.2.contains(&at),
+            "{}: {}",
+            messages[k],
+            interpreted.2
+        );
+    }
+}
+
+#[test]
+fn a_handler_result_parses_to_the_same_json_in_both_forms() {
+    // `JSON.stringify` writes integers below 1e21 as digits, which parse as integers while they
+    // fit 64 bits; any other number parses as a double.
+    // A number whose shortest digits a JSON reader may read a unit in the last place off
+    // (3.4028234663852886e38) reads the same in both forms too.
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+export function load(): void {
+  capability({ id: "t.json.numbers", effects: "read_only", summary: "Numbers.",
+    args: { x: "number" } }, (cx: CapabilityContext, { x }: { x: number }) => {
+    return { a: 9007199254740992 * x, b: 1152921504606846976 * x, c: -0 * x, d: 1e21 * x,
+      e: 0.1 * x, f: -9223372036854775808 * x, g: 18446744073709551616 * x, h: -9223372036854777856 * x,
+      i: 3.4028234663852886e38 * x, j: 5e-324 * x, k: 1.7976931348623157e308 * x };
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.json",
+        code,
+        &["main.ts#load/capability[t.json.numbers]"],
+        |app| app.invoke("t.json.numbers", json!({ "x": 1 })).unwrap(),
+    );
+    assert_eq!(r["a"], json!(9007199254740992u64));
+    assert_eq!(r["b"], json!(1152921504606847000u64));
+}
+
+#[test]
+fn a_stored_nan_is_the_nan_literal_in_both_forms() {
+    // 0 / 0 at run time, a NaN `Math.max` passes on from `luna.math`'s `log1p`, NaNs with a
+    // sign and a payload read from the row, and the negative NaN of a square root of a negative
+    // number, stored through the view, in a record and in an event.
+    let code = r#"import { channel, component, f32, f64, system } from "luna";
+import type { Chunk } from "luna";
+
+export const A = component("t.nan::A", { x: f64, y: f32, z: f64, w: f32 });
+export const B = component("t.nan::B", { x: f64, y: f32 });
+export const C = component("t.nan::C", { x: f64, y: f32 });
+export const Seen = channel("t.nan::Seen", { x: f64, y: f32 });
+
+export function load(): void {
+  system({ name: "t.nan.store", stage: "fixed", query: { write: [A] }, writes: [B, C], sends: [Seen],
+    run(chunk: Chunk) {
+      const a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        const x = a.x(i), y = a.y(i), z = a.z(i);
+        a.setX(i, x / x);
+        a.setY(i, y);
+        a.setZ(i, Math.max(1, Math.log1p(-2 - x)));
+        a.setW(i, z);
+        chunk.commands.insert(chunk.entity(i), B, { x: z, y });
+        chunk.send(Seen, { x: z, y });
+        const s = Math.fround(Math.sin(0.1));
+        chunk.commands.insert(chunk.entity(i), C, { x: Math.sqrt(0 - s), y: Math.sqrt(Math.fround(Math.fround(0) - s)) });
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.nan",
+        code,
+        &["main.ts#load/system[t.nan.store].run"],
+        |app| {
+            let mut bytes = Vec::new();
+            bytes.extend(0.0f64.to_ne_bytes());
+            bytes.extend(0x7f80_0001u32.to_ne_bytes());
+            bytes.extend([0; 4]);
+            bytes.extend(0xfff8_0000_dead_beefu64.to_ne_bytes());
+            bytes.extend(0xffc0_0000u32.to_ne_bytes());
+            bytes.extend([0; 4]);
+            let e = spawn(app, &[("t.nan::A", &bytes)]);
+            app.run_fixed(1);
+            let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+            // The event's bytes are in the snapshot, without the host's blobs that name the form.
+            let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
+            for name in [luna_script::SCRIPTS, luna_script::LIBRARIES] {
+                let b = app.registry.blob_id(name).unwrap();
+                app.registry.set_blob(host, b, Vec::new());
+            }
+            let snapshot = app.registry.snapshot(true);
+            let event = [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f, 0x00, 0x00, 0xc0, 0x7f,
+            ];
+            let has = snapshot.windows(event.len()).any(|w| w == event);
+            let a = hex(read(app, e, "t.nan::A").unwrap());
+            let c = hex(read(app, e, "t.nan::C").unwrap());
+            json!([a, hex(read(app, e, "t.nan::B").unwrap()), has, c])
+        },
+    );
+    // x: 7ff8…, y: 7fc0…, z: 7ff8…, w: 7fc0…, little-endian.
+    assert_eq!(
+        r[0],
+        "000000000000f87f0000c07f00000000000000000000f87f0000c07f00000000"
+    );
+    assert_eq!(r[1], "000000000000f87f0000c07f00000000");
+    assert_eq!(r[2], true);
+    assert_eq!(r[3], "000000000000f87f0000c07f00000000");
+}
+
+#[test]
+fn a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms() {
+    // `set` and `s32` are stored from NaNs with a sign and a payload; `kept` and `k32` never.
+    let code = r#"import { component, f32, f64, system, u32 } from "luna";
+import type { Chunk } from "luna";
+
+export const R = component("t.kept::R", { x: f64, y: f32 });
+export const A = component("t.kept::A", { set: f64, kept: f64, s32: f32, k32: f32 });
+export const Tag = component("t.kept::Tag", { n: u32 });
+
+export function load(): void {
+  system({ name: "t.kept.store", stage: "fixed", query: { read: [R], write: [A] },
+    run(chunk: Chunk) {
+      const r = chunk.read(R), a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        a.setSet(i, r.x(i));
+        a.setS32(i, r.y(i));
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.kept",
+        code,
+        &["main.ts#load/system[t.kept.store].run"],
+        |app| {
+            let mut from = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
+            from.extend(0xffc0_1234_u32.to_ne_bytes());
+            from.extend([0; 4]);
+            // One row whose unstored fields hold NaNs with payloads, copied into a call with
+            // other small chunks' rows; 300 rows of numbers in a chunk of their own.
+            let mut nans = 1.0f64.to_ne_bytes().to_vec();
+            nans.extend(0x7ff8_0000_0000_0001_u64.to_ne_bytes());
+            nans.extend(2.0f32.to_ne_bytes());
+            nans.extend(0xffc0_0001_u32.to_ne_bytes());
+            let one = spawn(app, &[("t.kept::R", &from), ("t.kept::A", &nans)]);
+            let mut numbers = 1.0f64.to_ne_bytes().to_vec();
+            numbers.extend(3.0f64.to_ne_bytes());
+            numbers.extend(2.0f32.to_ne_bytes());
+            numbers.extend(4.0f32.to_ne_bytes());
+            let parts: [(&str, &[u8]); 3] = [
+                ("t.kept::R", &from),
+                ("t.kept::A", &numbers),
+                ("t.kept::Tag", &[0; 4]),
+            ];
+            let many: Vec<_> = (0..300).map(|_| spawn(app, &parts)).collect();
+            app.run_fixed(1);
+            let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+            let a = |e| hex(read(app, e, "t.kept::A").unwrap());
+            let mut many: Vec<_> = many.into_iter().map(a).collect();
+            many.dedup();
+            json!([a(one), many])
+        },
+    );
+    // set: 7ff8…, kept as it was, s32: 7fc0…, k32 as it was, little-endian.
+    assert_eq!(r[0], "000000000000f87f010000000000f87f0000c07f0100c0ff");
+    assert_eq!(
+        r[1],
+        json!(["000000000000f87f00000000000008400000c07f00008040"])
+    );
+}

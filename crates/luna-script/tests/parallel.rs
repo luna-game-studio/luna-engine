@@ -295,3 +295,55 @@ fn a_throw_in_a_parallel_chunk_faults_the_module_and_applies_none_of_its_command
         assert_eq!(spawned, 0);
     });
 }
+
+#[test]
+fn a_nan_stored_in_a_parallel_chunk_is_the_nan_literal() {
+    for backend in backends() {
+        let stored = on_threads(8, || {
+            with_backend(backend, || {
+                let mut app = app();
+                script(
+                    &mut app,
+                    "t.pnan",
+                    "",
+                    r#"
+                    import { component, f32, f64, system } from "luna";
+                    const Src = component("t.pnan::Src", { x: f64, y: f32 });
+                    const Dst = component("t.pnan::Dst", { x: f64, y: f32 });
+                    export function load() {
+                      system({ name: "t.pnan.copy", parallel: true,
+                        query: { read: [Src], write: [Dst] }, run(chunk) {
+                          const s = chunk.read(Src), d = chunk.write(Dst);
+                          for (let i = 0; i < chunk.len; i++) {
+                            d.setX(i, s.x(i));
+                            d.setY(i, s.y(i));
+                          }
+                        }});
+                    }
+                    "#,
+                )
+                .unwrap();
+                // A negative NaN with a payload in each field.
+                let mut src = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
+                src.extend(0xffc0_1234_u32.to_ne_bytes());
+                src.extend([0; 4]);
+                let parts: [(&str, &[u8]); 2] = [("t.pnan::Src", &src), ("t.pnan::Dst", &[0; 16])];
+                let entities: Vec<_> = (0..ROWS).map(|_| spawn(&mut app, &parts)).collect();
+
+                app.update();
+
+                assert_eq!(replicas("t.pnan"), 8, "on {}", backend.name());
+                let rows = entities
+                    .iter()
+                    .map(|&e| read(&app, e, "t.pnan::Dst").unwrap());
+                let mut rows: Vec<_> = rows.collect();
+                rows.dedup();
+                rows
+            })
+        });
+        let mut literal = f64::NAN.to_ne_bytes().to_vec();
+        literal.extend(f32::NAN.to_ne_bytes());
+        literal.extend([0; 4]);
+        assert_eq!(stored, [literal], "on {}", backend.name());
+    }
+}
