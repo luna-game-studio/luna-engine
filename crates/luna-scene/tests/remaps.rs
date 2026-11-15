@@ -537,3 +537,15 @@ fn a_change_of_its_own_source_while_remapped_shows_with_its_own_language() {
     switch(&mut app, "en");
     assert_eq!(pixels(&app, title).as_deref(), Some("A new title"));
 }
+
+#[test]
+fn an_asset_first_loaded_remapped_unloads_after_the_idle_time() {
+    let mut app = app(&title_project("unloads"));
+    switch(&mut app, "zh-CN");
+    let title = load(&mut app, "textures/title.png");
+    advance_clock(&app.registry, 11_000);
+    app.update();
+    assert_eq!(state(&app, title), Asset::UNLOADED);
+    assert_eq!(load(&mut app, "textures/title.png"), title);
+    assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
+}

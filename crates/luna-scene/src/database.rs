@@ -170,11 +170,13 @@ impl Database {
         self.index.id(path).or_else(imported)
     }
 
-    /// Whether the payload of asset `id` can be read back after it is unloaded: a mount holds
-    /// it, or its source was a file of the project when it loaded.
+    /// Whether the payload asset `id` holds can be read back after it is unloaded, its remap's
+    /// while it shows one: a mount holds it, or its source was a file of the project when it
+    /// loaded (the files watched are the remap's then).
     pub(crate) fn reloadable(&self, id: u64) -> bool {
+        let from = self.remapped.get(&id).copied().unwrap_or(id);
         let source = self.watched.get(&id).and_then(|w| w.files.first());
-        self.mounts.iter().any(|p| p.get(id).is_some()) || source.is_some_and(|f| f.1.is_some())
+        self.mounts.iter().any(|p| p.get(from).is_some()) || source.is_some_and(|f| f.1.is_some())
     }
 
     /// The newest mount holding asset `id`: a clone of its handle, so the entry is read where
