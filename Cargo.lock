@@ -2745,6 +2745,7 @@ dependencies = [
  "luna-abi",
  "luna-data",
  "luna-docs-http",
+ "luna-example-armor",
  "luna-example-gameplay",
  "luna-example-hot-counter",
  "luna-example-hot-jump",

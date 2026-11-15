@@ -602,7 +602,9 @@ PATHS = "import('./pkg/luna_demo.js').then((m) => m.script_paths())"
 TESTS = "import('./pkg/luna_demo.js').then((m) => m.script_tests())"
 # The example counter's, orbit's and TypeScript gameplay module's two tests each, on the browser
 # backend and on QuickJS-NG.
-SCRIPT_TESTS = 12
+SCRIPT_TESTS = 20
+# The mixed module's capability, by form: what its handler runs as, and what it returns.
+ARMOR = {form: {"handler": form, "taken": {"taken": 5}} for form in ("compiled", "interpreted")}
 
 
 def page_json(text):
@@ -708,13 +710,18 @@ def check_script(bridge, browser):
         raise RuntimeError(f"the browser backend's host calls: {paths}")
 
     # The example modules' own tests on the browser backend and on QuickJS-NG in the engine
-    # module (the gameplay module's damage zone; the orbit's checks the hash its bodies reach
+    # module (the gameplay module's damage zone, the mixed module `game.armor` compiled and
+    # interpreted; the orbit's checks the hash its bodies reach
     # natively), and the `platform` orbit's snapshot hash the same on both.
     tests = page_json(js(TESTS))
     report["tests"] = tests
     orbit = tests.get("orbit") or {}
     if tests.get("problems") or tests.get("ran") != SCRIPT_TESTS or orbit.get("browser") != orbit.get("quickjs"):
         raise RuntimeError(f"the example script modules' tests in Chrome: {tests}")
+    # The mixed module: compiled, its TypeScript calls its Rust part in the library; interpreted,
+    # through the binding, and the Rust part calls back through the trampoline.
+    if tests.get("armor") != ARMOR:
+        raise RuntimeError(f"the mixed module game.armor in Chrome: {tests.get('armor')}")
     return report
 
 
