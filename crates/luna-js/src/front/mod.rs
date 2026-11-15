@@ -88,7 +88,8 @@ pub(crate) fn parse<'a>(
         Goal::Module => SourceType::mjs(),
     };
     let options = ParseOptions {
-        parse_regular_expression: true,
+        // Regular expressions are checked by the compiler, with the engine's own parser.
+        parse_regular_expression: false,
         // No node for parentheses: an optional chain's own node says where it ends.
         preserve_parens: false,
         ..ParseOptions::default()

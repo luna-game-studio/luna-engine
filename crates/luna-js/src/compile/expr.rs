@@ -179,6 +179,14 @@ impl<'a> Compiler<'a, '_> {
                 let units: Vec<u16> = literal.value.encode_utf16().collect();
                 self.load_string(&units, dst);
             }
+            Expression::RegExpLiteral(literal) => {
+                let pattern = regexp_of(self.rt, literal)?;
+                let constant = self
+                    .f()
+                    .b
+                    .constant(crate::bytecode::Constant::Value(pattern.into()));
+                self.emit(Op::NewRegExp, &[dst, constant]);
+            }
             Expression::TemplateLiteral(template) => self.template(template, dst)?,
             Expression::Identifier(identifier) => {
                 let resolved = self.reference(identifier);
@@ -792,10 +800,44 @@ fn bigint_of(
     crate::bigint::from_digits(radix, &digits).map_err(|_| too_large())
 }
 
+/// The compiled pattern of a regular-expression literal: what each evaluation of it makes a
+/// new `RegExp` of. A pattern or flags that make none are an early `SyntaxError` at the code
+/// unit where they are wrong.
+fn regexp_of(
+    rt: &mut Runtime,
+    literal: &RegExpLiteral,
+) -> Result<crate::heap::Ref<crate::builtins::regexp::Pattern>, SyntaxError> {
+    let text = literal.regex.pattern.text.as_str();
+    let raw = literal.raw.as_deref().unwrap_or_default();
+    let flags = &raw[raw.rfind('/').map_or(raw.len(), |slash| slash + 1)..];
+    let (source, flag_text) = (rt.string(text), rt.string(flags));
+    let start = literal.span.start + 1;
+    let compiled = rt.compile_pattern(&source, &flag_text).map_err(|stopped| {
+        let why = stopped.terminated.expect("a compile stops only at a limit");
+        SyntaxError::stopped(why, literal.span.start)
+    })?;
+    compiled.map_err(|invalid| {
+        // The byte of the source where the code unit the error names starts.
+        let byte = |text: &str, unit: usize| {
+            let mut units = 0;
+            let found = text.char_indices().find(|(_, c)| {
+                units += c.len_utf16();
+                units > unit
+            });
+            found.map_or(text.len(), |(at, _)| at) as u32
+        };
+        let offset = match invalid.in_flags {
+            true => start + text.len() as u32 + 1 + byte(flags, invalid.error.position),
+            false => start + byte(text, invalid.error.position),
+        };
+        let message = format!("invalid regular expression: {}", invalid.error.message);
+        SyntaxError::new(message, offset)
+    })
+}
+
 /// What an expression the compiler does not take yet is called.
 fn expression_name(e: &Expression) -> &'static str {
     match e {
-        Expression::RegExpLiteral(_) => "a regular expression",
         Expression::ClassExpression(_) => "a class",
         Expression::TaggedTemplateExpression(_) => "a tagged template",
         Expression::YieldExpression(_) => "a generator",

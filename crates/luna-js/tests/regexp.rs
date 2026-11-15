@@ -1245,3 +1245,235 @@ fn a_compile_and_a_match_draw_more_fuel_as_they_need_it_and_use_the_same() {
     let found = program.exec_drawing(Input::Utf16(&input), 0, &mut dry, &mut limited);
     assert_eq!((found, dry.fuel), (Err(Stop::Fuel), 0));
 }
+
+/// What `source` prints; fails on an exception.
+fn printed(source: &str) -> String {
+    let mut host = luna_js::testing::Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn a_catastrophic_pattern_ends_with_termination_under_a_small_budget() {
+    let mut host = luna_js::testing::Host::new();
+    host.run("setup.js", "var input = 'a'.repeat(40) + 'b';")
+        .unwrap();
+    host.rt.refuel(10_000);
+    let thrown = host.run("work.js", "/(a+)+$/.test(input);").unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
+    // Neither a match nor an exception a script sees: a `catch` does not run.
+    host.rt.refuel(10_000);
+    let source = "try { /(a+)+$/.test(input); } catch (e) { print('caught'); }";
+    let thrown = host.run("work.js", source).unwrap_err();
+    assert_eq!(thrown.terminated, Some(luna_js::limits::Terminated::Fuel));
+    assert_eq!(host.take_output(), "");
+}
+
+#[test]
+fn last_index_advances_by_code_point_in_unicode_mode_and_by_code_unit_otherwise() {
+    // Node 24.
+    let source = r#"
+        var r = /(?:)/gu, s = '😀x';
+        r.exec(s); print(r.lastIndex); r.lastIndex = 0; print(s.replace(r, '-'));
+        var b = /(?:)/g; print(s.replace(b, '-').length, escape(s.replace(b, '-')));
+        var m = s.match(/(?:)/gu); print(m.length);
+        print('aaa'.match(/a*?/g).length, 'abc'.split(/(?:)/u).length, '😀'.split(/(?:)/u).length, '😀'.split(/(?:)/).length);
+        var u = /\udf06/u; print(u.exec('𝌆'), /\udf06/.exec('𝌆') !== null);
+        var e = /a?/g; e.lastIndex = 1; print(e.exec('xa').index, e.lastIndex);
+    "#;
+    let expected = r#"0
+-😀-x-
+7 -%uD83D-%uDE00-x-
+3
+4 3 1 2
+null true
+1 2
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn exec_result_has_index_input_groups_and_with_d_indices() {
+    // Node 24.
+    let source = r#"
+        var r = /(?<year>\d{4})-(?<month>\d{2})|(?<word>x)/d;
+        var m = r.exec('on 2024-05!');
+        print(m.length, m.index, m.input, m[0], m[1], m[2], m[3]);
+        print(Object.keys(m).join(), Object.getPrototypeOf(m.groups), Object.keys(m.groups).join(), m.groups.year, m.groups.word);
+        print(m.indices.length, m.indices[0].join(), m.indices[1].join(), m.indices[3], m.indices.groups.month.join(), Object.keys(m.indices).join());
+        var plain = /b(c)?/.exec('abd');
+        print(plain.groups, plain.indices, plain[1], plain.index, Object.keys(plain).join());
+        print(/x/.exec('y'), /x/g.exec('x').length);
+        var g = /(?<a>.)/g; g.exec('pq'); print(g.lastIndex, g.exec('pq').groups.a, g.lastIndex, g.exec('pq'), g.lastIndex);
+    "#;
+    let expected = r#"4 3 on 2024-05! 2024-05 2024 05 undefined
+0,1,2,3,index,input,groups,indices null year,month,word 2024 undefined
+4 3,10 3,7 undefined 8,10 0,1,2,3,groups
+undefined undefined undefined 1 0,1,index,input,groups
+null 1
+1 q 2 null 0
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn duplicate_named_groups_fill_groups_with_the_group_that_participated() {
+    // Node 24.
+    let source = r#"
+        var r = /(?:(?<n>a)|(?<n>b))c/;
+        var m = r.exec('bc'); print(m.groups.n, m[1], m[2], Object.keys(m.groups).join());
+        m = r.exec('ac'); print(m.groups.n, m[1], m[2]);
+        print('xbc'.replace(r, '[$<n>]'), /(?:(?<n>a)|(?<n>b))c/d.exec('bc').indices.groups.n.join());
+    "#;
+    let expected = r#"b undefined b n
+a a undefined
+x[b] 0,1
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn replace_substitutes_dollar_forms_and_named_groups_and_calls_a_function_replacer_with_groups() {
+    // Node 24.
+    let source = r#"
+        var s = 'John Smith, Jane Doe';
+        print(s.replace(/(\w+)\s(\w+)/, '$2 $1'), s.replace(/(\w+)\s(\w+)/g, '$2, $1'));
+        print('abc'.replace(/b/, "[$$|$&|$`|$'|$0|$1|$01|$10|$<x>|$]"));
+        print('abc'.replace(/(b)/, '[$1|$01|$10|$11|$2|$00]'));
+        print('2024-05'.replace(/(?<y>\d+)-(?<m>\d+)/, '$<m>/$<y> $<none>|$<y'));
+        print('x-y'.replace(/(?<a>.)-(?<b>.)/, function (all, a, b, index, input, groups) {
+            return [all, a, b, index, input, typeof groups, groups.a, groups.b, arguments.length].join('|');
+        }));
+        print('a1b2'.replace(/\d/g, function (d, i) { return '<' + d + i + '>'; }), 'aaa'.replace(/a/g, '$&$&'));
+        print('abc'.replace('b', '$&$`$\''), 'aXbXc'.replaceAll('X', function (m, i, s) { return i; }), 'aaa'.replaceAll('', '-'));
+        print('a.b.c'.replaceAll('.', '$$'), 'xyz'.replace(/y/, function () { return '$&'; }));
+        try { 'a'.replaceAll(/a/, 'b'); } catch (e) { print(e.constructor === TypeError); }
+        print('aAa'.replaceAll(/a/gi, 'z'), 'abc'.replace(/(?:)/g, '-'));
+    "#;
+    let expected = r#"Smith John, Jane Doe Smith, John, Doe, Jane
+a[$|b|a|c|$0|$1|$01|$10|$<x>|$]c
+a[b|b|b0|b1|$2|$00]c
+05/2024 |$<y
+x-y|x|y|0|x-y|object|x|y|6
+a<11>b<23> aaaaaa
+abacc a1b3c -a-a-a-
+a$b$c x$&z
+true
+zzz -a-b-c-
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn split_constructs_its_splitter_through_the_species_constructor() {
+    // Node 24.
+    let source = r#"
+        var seen = [];
+        function Splitter(source, flags) { seen.push('construct ' + (source === r) + ' ' + flags); return new RegExp(source, flags); }
+        var r = /-/g;
+        r.constructor = {};
+        r.constructor[Symbol.species] = Splitter;
+        print('a-b-c'.split(r).join('|'), seen.join(', '));
+        r.constructor = undefined; print('a-b'.split(r).join('|'));
+        r.constructor = 1; try { 'a-b'.split(r); } catch (e) { print(e.constructor === TypeError); }
+        print('a1b22c'.split(/(\d)\d?/).join('|'), 'abc'.split(/b/, 1).join('|'), ''.split(/x/).length, ''.split(/(?:)/).length);
+        print('A<B>bold</B>and<CODE>coded</CODE>'.split(/<(\/)?([^<>]+)>/).join(','));
+        print('test'.split(/(?:)/, 2).join(), 'a,b'.split(',', -1).join('|'), 'ab'.split(/(?=b)/y).join('|'));
+    "#;
+    let expected = r#"a|b|c construct true gy
+a|b
+true
+a|1|b|2|c a 1 0
+A,,B,bold,/,B,and,,CODE,coded,/,CODE,
+t,e a|b a|b
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn match_all_throws_for_a_non_global_regexp() {
+    // Node 24.
+    let source = r#"
+        try { 'abc'.matchAll(/b/); } catch (e) { print(e.constructor === TypeError); }
+        try { /b/[Symbol.matchAll]('abc').next(); print('symbol is fine'); } catch (e) { print('threw'); }
+        var it = 'a1b22'.matchAll(/\d+/g);
+        var first = it.next(), second = it.next(), third = it.next();
+        print(first.value[0], first.value.index, first.done, second.value[0], second.done, third.value, third.done);
+        print(Object.prototype.toString.call(it), typeof it[Symbol.iterator], it[Symbol.iterator]() === it);
+        var proto = Object.getPrototypeOf(it); print(Object.getOwnPropertyNames(proto).join(), proto[Symbol.toStringTag]);
+        var lone = 'xx'.matchAll('x'); print(lone.next().value.index, lone.next().value.index, lone.next().done);
+    "#;
+    let expected = r#"true
+symbol is fine
+1 1 false 22 false undefined true
+[object RegExp String Iterator] function true
+next RegExp String Iterator
+0 1 true
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn regexp_escape_escapes_a_leading_digit_or_letter_and_every_syntax_character() {
+    // Node 24.
+    let source = r#"
+        print(RegExp.escape('foo'), RegExp.escape('1a'), RegExp.escape('^$\\.*+?()[]{}|/'), RegExp.escape('a-b,c=d'));
+        print(RegExp.escape(' \t\n\v\f\r ﻿'), RegExp.escape('\uD800x\uDC00'), RegExp.escape('😀'), RegExp.escape('_x é'));
+        try { RegExp.escape(1); } catch (e) { print(e.constructor === TypeError); }
+        print(RegExp.escape.length, RegExp.escape.name);
+    "#;
+    let expected = r#"\x66oo \x31a \^\$\\\.\*\+\?\(\)\[\]\{\}\|\/ \x61\x2db\x2cc\x3dd
+\x20\t\n\v\f\r\u2028\ufeff \ud800x\udc00 😀 _x\x20é
+true
+1 escape
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn the_flags_getter_reads_each_flag_property_in_order() {
+    // Node 24, but for the order the flags are read in, which is ECMA-262's: Node reads `sticky` before `unicodeSets`.
+    let source = r#"
+        var read = [];
+        var fake = {};
+        var names = ['hasIndices', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky'];
+        function getter(name) { return function () { read.push(name); return name !== 'unicode'; }; }
+        for (var i = 0; i < names.length; i++) Object.defineProperty(fake, names[i], { get: getter(names[i]) });
+        var get = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get;
+        print(get.call(fake), read.join(','));
+        print(/a/gimsuyd.flags, /a/v.flags, RegExp.prototype.flags, new RegExp('a', 'ymig').flags);
+        try { get.call(1); } catch (e) { print(e.constructor === TypeError); }
+        print(RegExp.prototype.global, RegExp.prototype.source, String(RegExp.prototype), /a\/b[/]\n/.source, new RegExp('/', 'g').source, new RegExp('\n').source, new RegExp('').source);
+        try { Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get.call({}); } catch (e) { print(e.constructor === TypeError); }
+    "#;
+    let expected = r#"dgimsvy hasIndices,global,ignoreCase,multiline,dotAll,unicode,unicodeSets,sticky
+dgimsuy v  gimy
+true
+undefined (?:) /(?:)/ a\/b[/]\n \/ \n (?:)
+true
+"#;
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn regexp_literals_create_a_new_object_each_evaluation() {
+    // Node 24.
+    let source = r#"
+        function f() { return /a/g; }
+        var a = f(), b = f();
+        print(a === b, a.lastIndex, Object.getPrototypeOf(a) === RegExp.prototype, a.source, a.flags);
+        a.lastIndex = 3; print(b.lastIndex, a.test('a'), a.lastIndex);
+        var c = []; for (var i = 0; i < 3; i++) c.push(/x/); print(c[0] === c[1], c[1] === c[2]);
+        print(String(/x/y), Object.prototype.toString.call(/x/), /x/ instanceof RegExp, typeof /x/, Object.getOwnPropertyNames(/x/).join());
+        var d = Object.getOwnPropertyDescriptor(/x/, 'lastIndex'); print(d.writable, d.enumerable, d.configurable);
+    "#;
+    let expected = r#"false 0 true a g
+0 false 0
+false false
+/x/y [object RegExp] true object lastIndex
+true false false
+"#;
+    assert_eq!(printed(source), expected);
+}

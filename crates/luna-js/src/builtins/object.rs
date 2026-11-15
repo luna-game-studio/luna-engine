@@ -473,7 +473,7 @@ pub(super) fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Comple
         Class::Number(_) => "Number",
         Class::String(_) => "String",
         Class::Date(_) => "Date",
-        Class::RegExp => "RegExp",
+        Class::RegExp(_) => "RegExp",
         _ => "Object",
     };
     let tag = rt.get(&object, Atom::SYMBOL_TO_STRING_TAG, &receiver)?;

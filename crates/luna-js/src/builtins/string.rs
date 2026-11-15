@@ -3,12 +3,13 @@
 //! method reads the code units where they are stored, a byte or two each, and makes a string
 //! a byte per unit while every unit fits one.
 
-use super::{HIDDEN, annex_b, arg};
-use crate::atom::{Atom, Symbol};
+use super::{HIDDEN, annex_b, arg, regexp};
+use crate::atom::Symbol;
+use crate::atom::{Atom, Name};
 use crate::heap::Value;
 use crate::object::{Call, Class, Completion, JsObject};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::string::{CodeUnits, JsString, StringBuilder};
 use crate::unicode;
 use luna_js_num::Form;
@@ -43,10 +44,16 @@ pub(super) fn install(rt: &mut Runtime) {
             ("includes", 1, includes),
             ("endsWith", 1, ends_with),
             ("startsWith", 1, starts_with),
+            ("match", 1, match_),
+            ("matchAll", 1, match_all),
+            ("search", 1, search),
+            ("split", 2, split),
             ("substring", 2, substring),
             ("substr", 2, annex_b::substr),
             ("slice", 2, slice),
             ("repeat", 1, repeat),
+            ("replace", 2, replace),
+            ("replaceAll", 2, replace_all),
             ("padEnd", 1, pad_end),
             ("padStart", 1, pad_start),
             ("trim", 0, trim),
@@ -335,26 +342,234 @@ fn found_at(
     Ok(find(rt, text, pattern, std::iter::once(start))?.is_some())
 }
 
-/// ECMA-262's IsRegExp.
-fn is_regexp(rt: &mut Runtime, value: &Value) -> Result<bool, Exception> {
-    let Some(object) = value.to_ref::<JsObject>() else {
-        return Ok(false);
-    };
-    let matcher = rt.get(&object, Atom::SYMBOL_MATCH, value)?;
-    if !matcher.is_undefined() {
-        return Ok(rt.to_boolean(&matcher));
-    }
-    Ok(matches!(rt.heap.get(&object).class(), Class::RegExp))
-}
-
 /// The string a search looks for, which is not a regular expression.
 fn search_text(rt: &mut Runtime, args: &[Value], method: &str) -> Result<JsString, Exception> {
     let value = arg(args, 0);
-    if is_regexp(rt, &value)? {
+    if rt.is_regexp(&value)? {
         let message = format!("String.prototype.{method} does not take a regular expression");
         return Err(rt.type_error(&message));
     }
     rt.to_string(&value)
+}
+
+/// The receiver of a method of `String.prototype` that a regular expression may take over,
+/// which is not `null` or `undefined`.
+fn coercible(rt: &mut Runtime, this: &Value, method: &str) -> Result<(), Exception> {
+    if this.is_undefined() || this.is_null() {
+        let what = if this.is_null() { "null" } else { "undefined" };
+        let message = format!("String.prototype.{method} called on {what}");
+        return Err(rt.type_error(&message));
+    }
+    Ok(())
+}
+
+/// The method of `value` at the well-known symbol `key`, when `value` is an object that has
+/// one: what takes the call over.
+fn take_over(rt: &mut Runtime, value: &Value, key: Atom) -> Result<Option<Value>, Exception> {
+    match value.is::<JsObject>() {
+        true => rt.get_method(value, key),
+        false => Ok(None),
+    }
+}
+
+/// `match`, `matchAll` and `search`: the regular expression's method, or one of a new
+/// regular expression of the argument with `flags`.
+fn by_symbol(
+    rt: &mut Runtime,
+    this: &Value,
+    args: &[Value],
+    key: Atom,
+    method: &str,
+    flags: &str,
+) -> Completion {
+    coercible(rt, this, method)?;
+    let regexp = arg(args, 0);
+    if let Some(found) = take_over(rt, &regexp, key)? {
+        return rt.call(&found, &regexp, std::slice::from_ref(this));
+    }
+    let text = rt.to_string(this)?;
+    let flags = match flags {
+        "" => Value::UNDEFINED,
+        flags => rt.string(flags).into(),
+    };
+    let created = rt.regexp_create(&regexp, &flags)?;
+    let found = rt.get_v(&created, key)?;
+    rt.call(&found, &created, &[text.into()])
+}
+
+fn match_(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    by_symbol(call.rt, &this, args, Atom::SYMBOL_MATCH, "match", "")
+}
+
+fn search(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    by_symbol(call.rt, &this, args, Atom::SYMBOL_SEARCH, "search", "")
+}
+
+/// A `TypeError` when `value` is a regular expression whose flags have no `g`.
+fn require_global(rt: &mut Runtime, value: &Value, method: &str) -> Result<(), Exception> {
+    if !value.is::<JsObject>() || !rt.is_regexp(value)? {
+        return Ok(());
+    }
+    let key = rt.name("flags");
+    let flags = rt.get_v(value, key.atom())?;
+    rt.require_object_coercible(&flags)?;
+    let flags = rt.to_string(&flags)?;
+    match flags.units().any(|unit| unit == u16::from(b'g')) {
+        true => Ok(()),
+        false => {
+            let message = format!("String.prototype.{method} needs a global regular expression");
+            Err(rt.type_error(&message))
+        }
+    }
+}
+
+fn match_all(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    coercible(rt, &this, "matchAll")?;
+    require_global(rt, &arg(args, 0), "matchAll")?;
+    by_symbol(rt, &this, args, Atom::SYMBOL_MATCH_ALL, "matchAll", "g")
+}
+
+fn replace(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    replaced(call.rt, &this, args, false)
+}
+
+fn replace_all(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    replaced(call.rt, &this, args, true)
+}
+
+/// `replace` and `replaceAll`: the search value's `[Symbol.replace]`, or a search for the
+/// string it converts to, the first place or every place it is found.
+fn replaced(rt: &mut Runtime, this: &Value, args: &[Value], all: bool) -> Completion {
+    let method = if all { "replaceAll" } else { "replace" };
+    coercible(rt, this, method)?;
+    let (search, replacer) = (arg(args, 0), arg(args, 1));
+    if all {
+        require_global(rt, &search, method)?;
+    }
+    if let Some(found) = take_over(rt, &search, Atom::SYMBOL_REPLACE)? {
+        return rt.call(&found, &search, &[this.clone(), replacer]);
+    }
+    let text = rt.to_string(this)?;
+    let pattern = rt.to_string(&search)?;
+    let template = match rt.is_callable(&replacer) {
+        true => None,
+        false => Some(rt.to_string(&replacer)?),
+    };
+    // The places found are held while the replacer runs.
+    let mut positions = Vec::new();
+    let mut _room = rt.room(0)?;
+    let advance_by = pattern.len().max(1);
+    let mut start = 0;
+    while let Some(last) = text
+        .len()
+        .checked_sub(pattern.len())
+        .filter(|last| start <= *last)
+    {
+        let Some(found) = find(rt, &text, &pattern, start..=last)? else {
+            break;
+        };
+        positions.push(found);
+        if positions.len().is_power_of_two() {
+            _room = rt.room(positions.len() as u64 * 2 * Room::VALUE)?;
+        }
+        if !all {
+            break;
+        }
+        rt.charge(1)?;
+        start = found + advance_by;
+    }
+    if positions.is_empty() {
+        return Ok(text.into());
+    }
+    let (mut out, mut built, mut end) = (StringBuilder::new(), 0, 0);
+    for position in positions {
+        regexp::push_part(&mut out, &text, end, position);
+        match &template {
+            None => {
+                let arguments = [
+                    pattern.clone().into(),
+                    Value::int32(position as i32),
+                    text.clone().into(),
+                ];
+                let value = rt.call(&replacer, &Value::UNDEFINED, &arguments)?;
+                out.push_string(&rt.to_string(&value)?);
+            }
+            Some(template) => {
+                regexp::substitute(rt, &mut out, &pattern, &text, position, &[], None, template)?;
+            }
+        }
+        end = position + pattern.len();
+        regexp::grown(rt, &out, &mut built)?;
+    }
+    regexp::push_part(&mut out, &text, end, text.len());
+    room(rt, out.len(), out.is_latin1())?;
+    Ok(out.finish(&mut rt.heap).into())
+}
+
+/// `split(separator, limit)`: the separator's `[Symbol.split]`, or the parts between the
+/// places the string it converts to is found.
+fn split(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    coercible(rt, &this, "split")?;
+    let (separator, limit) = (arg(args, 0), arg(args, 1));
+    if let Some(found) = take_over(rt, &separator, Atom::SYMBOL_SPLIT)? {
+        return rt.call(&found, &separator, &[this, limit]);
+    }
+    let text = rt.to_string(&this)?;
+    let limit = match limit.is_undefined() {
+        true => u32::MAX,
+        false => luna_js_num::to_uint32(rt.to_number(&limit)?),
+    } as usize;
+    let pattern = rt.to_string(&separator)?;
+    let array = rt.new_array(Vec::new());
+    if limit == 0 {
+        return Ok(array.into());
+    }
+    if separator.is_undefined() {
+        rt.create_data_property(&array, &Name::index(0).expect("an index"), text.into())?;
+        return Ok(array.into());
+    }
+    let mut count = 0;
+    let mut push = |rt: &mut Runtime, part: Value| -> Result<bool, Exception> {
+        rt.charge(1)?;
+        let key = rt.index_key(count);
+        rt.create_data_property(&array, &key, part)?;
+        count += 1;
+        Ok(count as usize == limit)
+    };
+    if pattern.is_empty() {
+        for index in 0..text.len() {
+            let unit = text.unit(index).expect("an index inside");
+            let part = single(rt, unit);
+            if push(rt, part)? {
+                break;
+            }
+        }
+        return Ok(array.into());
+    }
+    if text.is_empty() {
+        push(rt, text.into())?;
+        return Ok(array.into());
+    }
+    let mut start = 0;
+    while let Some(last) = text
+        .len()
+        .checked_sub(pattern.len())
+        .filter(|last| start <= *last)
+    {
+        let Some(found) = find(rt, &text, &pattern, start..=last)? else {
+            break;
+        };
+        let part = part(rt, &text, start, found)?;
+        if push(rt, part)? {
+            return Ok(array.into());
+        }
+        start = found + pattern.len();
+    }
+    let rest = part(rt, &text, start, text.len())?;
+    push(rt, rest)?;
+    Ok(array.into())
 }
 
 fn index_of(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {

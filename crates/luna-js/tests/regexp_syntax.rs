@@ -1113,3 +1113,69 @@ fn the_patterns_test262_expects_a_syntax_error_for_are_syntax_errors() {
     );
     assert_eq!(checked, 170);
 }
+
+/// The `SyntaxError` compiling `source` as a script gives: its message's start, line and
+/// column, or nothing when it compiles.
+fn script_error(source: &str) -> Option<(String, u32, u32)> {
+    let mut host = luna_js::testing::Host::new();
+    let thrown = host
+        .rt
+        .compile("test.js", source, luna_js::front::Goal::Script)
+        .err()?;
+    let message = host.describe(&thrown);
+    let at = thrown.at.expect("a SyntaxError has a position");
+    Some((message, at.line, at.column))
+}
+
+#[test]
+fn a_literal_with_an_invalid_pattern_is_an_early_syntax_error_at_its_position() {
+    for (source, line, column) in [
+        ("var x = 1;\nvar r = /a(b/;", 2, 13),
+        ("var r = /[z-a]/;", 1, 12),
+        ("function never() { return 'é' + /ab)/g; }", 1, 36),
+        ("var r = /😀\\q/u;", 1, 12),
+        ("var r = /(?<n>a)(?<n>b)/;", 1, 17),
+        ("var r = /\\p{Nope}/u;", 1, 12),
+    ] {
+        let (message, at_line, at_column) =
+            script_error(source).unwrap_or_else(|| panic!("{source} compiles"));
+        assert!(message.starts_with("SyntaxError"), "{source}: {message}");
+        assert_eq!((at_line, at_column), (line, column), "{source}: {message}");
+    }
+    // Annex B's syntax outside Unicode mode, and what only Unicode mode refuses.
+    for source in [
+        "/a{/;",
+        "/]/;",
+        "/\\8/;",
+        "/(?=a)*/;",
+        "/\\p{Nope}/;",
+        "/[\\d-a]/;",
+    ] {
+        assert_eq!(script_error(source), None, "{source}");
+    }
+    // An early error: nothing before it runs.
+    let mut host = luna_js::testing::Host::new();
+    assert!(host.run("test.js", "print(1); /(/;").is_err());
+    assert_eq!(host.take_output(), "");
+}
+
+#[test]
+fn a_literal_with_an_unknown_or_repeated_flag_is_an_early_syntax_error() {
+    for (source, column) in [
+        ("var r = /a/gg;", 13),
+        ("var r = /a/x;", 12),
+        // The parser of the source reads the flags, and puts this error at the literal.
+        ("var r = /a/uv;", 9),
+        ("var r = /a/gimsuyd;", 0),
+        ("var r = /a/dgimsvy;", 0),
+    ] {
+        match (script_error(source), column) {
+            (None, 0) => {}
+            (Some((message, line, at)), column) if column != 0 => {
+                assert!(message.starts_with("SyntaxError"), "{source}: {message}");
+                assert_eq!((line, at), (1, column), "{source}: {message}");
+            }
+            (found, _) => panic!("{source}: {found:?}"),
+        }
+    }
+}

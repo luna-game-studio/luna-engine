@@ -48,7 +48,10 @@ pub enum Class {
     BigInt(Value),
     /// A `Date`: its time value.
     Date(f64),
-    RegExp,
+    /// A `RegExp` object: its compiled pattern.
+    RegExp(Ref<crate::builtins::regexp::Pattern>),
+    /// A RegExp String Iterator, as `matchAll` makes one.
+    RegExpStringIterator(Box<crate::builtins::regexp::RegExpIteration>),
     Map,
     Set,
     WeakMap,
@@ -113,6 +116,7 @@ impl Accounted for JsObject {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
+            Class::RegExpStringIterator(_) => 40,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -140,6 +144,8 @@ impl Trace for JsObject {
             | Class::String(value)
             | Class::Symbol(value)
             | Class::BigInt(value) => tracer.value(value),
+            Class::RegExp(pattern) => tracer.cell(pattern),
+            Class::RegExpStringIterator(iteration) => iteration.trace(tracer),
             _ => {}
         }
     }
