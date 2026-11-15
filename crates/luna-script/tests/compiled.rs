@@ -1429,6 +1429,50 @@ export function load(): void {
 }
 
 #[test]
+fn a_binding_an_interpreted_handler_assigns_a_boolean_is_no_cell_and_adds_as_one() {
+    // `note` runs interpreted, since its argument is a string.
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+let last = 0;
+
+export function load(): void {
+  capability({ id: "t.last.note", effects: "mutating", summary: "Notes whether a word is long.",
+    args: { s: "string" } },
+    (cx: CapabilityContext, { s }: { s: string }) => {
+    last = (s.length > 5) as any;
+    return { noted: 1 };
+  });
+  capability({ id: "t.last.bump", effects: "mutating", summary: "Adds one to the last." },
+    (cx: CapabilityContext) => {
+    last = last + 1;
+    return { last };
+  });
+}
+"#;
+    let built = build_ts("t.last", code);
+    let bump = built.output.entry("main.ts#load/capability[t.last.bump]");
+    let bump = bump.map(|e| (e.form, e.reason, e.detail.clone()));
+    let detail = "captures 'last', which is assigned after it is initialised and is no module cell";
+    assert_eq!(
+        bump,
+        Some((Form::Interpreted, Some(Reason::Capture), detail.into()))
+    );
+    let run = |app: &mut App| {
+        let note = app.invoke("t.last.note", json!({ "s": "longword" }));
+        let bump = app.invoke("t.last.bump", json!({}));
+        json!([note.unwrap(), bump.unwrap()])
+    };
+    let interpreted = outcome("t.last", code, None, &run);
+    assert_eq!(interpreted.0[1], json!({ "last": 2 }));
+    assert_eq!(interpreted.1, Some(ModuleState::Enabled));
+    assert_eq!(
+        outcome("t.last", code, Some(&built.library), &run),
+        interpreted
+    );
+}
+
+#[test]
 fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
     let code = r#"import { capability, Status } from "luna";
 import type { CapabilityContext } from "luna";

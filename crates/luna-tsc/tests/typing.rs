@@ -573,12 +573,12 @@ fn a_captured_let_a_callback_writes_is_a_cell_of_the_module() {
     let cells = r#""cells":[{"file":"main.ts","function":null,"name":"count"},{"file":"main.ts","function":"main.ts#load","name":"seen"}]"#;
     assert!(out.rust.contains(cells), "{}", out.rust);
     assert!(out.rust.contains(r#""cells":[0,1]"#), "{}", out.rust);
-    // What a cell holds is a number.
+    // What a cell holds is a number: a binding assigned anything else is no cell.
     let out = compile(&counting("", "", "      count = chunk.len > 1;"));
     let (reason, detail) = interpreted(&out, STEP);
-    assert_eq!(reason, Reason::Construct, "{detail}");
+    assert_eq!(reason, Reason::Capture, "{detail}");
     assert!(
-        detail.contains("assigns boolean to 'count', which holds a number"),
+        detail.contains("captures 'count', which is assigned after it is initialised and is no module cell"),
         "{detail}"
     );
     // A use outside the module's functions is not a use of the cell: the binding stays one.
@@ -589,6 +589,36 @@ fn a_captured_let_a_callback_writes_is_a_cell_of_the_module() {
         detail.contains("captures 'count', which is assigned"),
         "{detail}"
     );
+}
+
+#[test]
+fn a_binding_an_interpreted_function_assigns_a_non_number_is_no_cell() {
+    // `note` runs interpreted, since it builds a string; what it stores in `count` is a boolean.
+    let note = |value: &str| {
+        format!(
+            r#"export function note(s: string): void {{ count = {value}; }}
+export function noted(): string {{ return `${{count}}`; }}"#
+        )
+    };
+    let out = compile(&counting("", &note("(s.length > 5) as any"), "      count++;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Capture, "{detail}");
+    assert!(
+        detail.contains("captures 'count', which is assigned after it is initialised and is no module cell"),
+        "{detail}"
+    );
+    assert!(!out.rust.contains(r#""name":"count""#), "{}", out.rust);
+    // A number luna types from the interpreted function's own values keeps the cell.
+    for value in ["7", "-count * 2", "Math.max(count, 3)"] {
+        let out = compile(&counting("", &note(value), "      count++;"));
+        compiled(&out, STEP);
+        assert!(out.rust.contains(r#""name":"count""#), "{value}: {}", out.rust);
+    }
+    // So do increments anywhere; a destructuring write is no assignment luna types.
+    let out = compile(&counting("", "export function up(): void { count--; }", "      count++;"));
+    compiled(&out, STEP);
+    let out = compile(&counting("", "export function set(a: number[]): void { [count] = a; }", "      count++;"));
+    assert_eq!(interpreted(&out, STEP).0, Reason::Capture);
 }
 
 #[test]

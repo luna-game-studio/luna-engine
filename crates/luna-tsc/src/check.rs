@@ -397,6 +397,8 @@ struct Round {
     /// Helper calls: caller, callee, the parameters it passes, where.
     calls: Vec<(usize, usize, Vec<PTy>, String)>,
     warnings: Vec<String>,
+    /// The assignments to module cells typed as numbers: file and where the name starts.
+    cell_writes: HashSet<(usize, u32)>,
 }
 
 /// The module being compiled.
@@ -489,8 +491,20 @@ impl<'a> Ctx<'a> {
 
     /// Types every function, round after round until nothing changes.
     pub(crate) fn check(&mut self) -> Typed {
+        let mut numbers = HashSet::new();
         loop {
             let (results, round) = self.settle();
+            // A cell holds numbers only: a binding that something assigns another value is no
+            // cell, and the module is typed again without it. Assignments typed once stay
+            // typed, so a function that stops compiling takes no other cell with it.
+            numbers.extend(round.cell_writes.iter().copied());
+            let before = self.cells.len();
+            let keep: Vec<bool> = (0..before).map(|k| self.numbers_only(k, &numbers)).collect();
+            let mut keep = keep.into_iter();
+            self.cells.retain(|_| keep.next().unwrap_or(true));
+            if self.cells.len() < before {
+                continue;
+            }
             // Recursion in compiled code would use the native stack, which no check bounds: a
             // deep one would abort the process where QuickJS-NG faults the module. Every helper
             // on a cycle of calls runs interpreted, and the module is typed again without them.
@@ -559,7 +573,6 @@ impl<'a> Ctx<'a> {
     /// Types function `f`.
     fn function(&mut self, state: &State, round: &mut Round, f: usize) -> Typing {
         let fun = &self.funs[f];
-        let file = &self.files[fun.file];
         if fun.kind == FunKind::Load {
             return construct("registers the module, which runs interpreted");
         }
@@ -578,12 +591,65 @@ impl<'a> Ctx<'a> {
         if asynchronous {
             return construct("is async");
         }
-        let mut fx = Fx {
-            cx: self,
+        let mut fx = Fx::new(self, state, round, f);
+        let r = fx.run();
+        let new_shapes = std::mem::take(&mut fx.new_shapes);
+        let caps = fx.caps.clone();
+        let out = r.map(|func| (func, caps));
+        self.shapes.extend(new_shapes);
+        out
+    }
+
+    /// Whether every assignment to cell `k` stores a number, as luna types its right-hand
+    /// side: in a function that compiled (`typed`), or alone in the function that makes it,
+    /// where the module's cells are numbers.
+    fn numbers_only(&self, k: usize, typed: &HashSet<(usize, u32)>) -> bool {
+        let (file, sym, ..) = self.cells[k];
+        let f = &self.files[file];
+        let nodes = f.semantic.nodes();
+        let state = State::default();
+        let mut writes = f.scoping().get_resolved_references(sym);
+        writes.all(|r| {
+            let at = nodes.get_node(r.node_id()).span().start;
+            if !r.is_write() || r.is_type() || typed.contains(&(file, at)) {
+                return true;
+            }
+            let a = match nodes.parent_kind(r.node_id()) {
+                // Whatever a number held, an increment of it is a number.
+                AstKind::UpdateExpression(_) => return true,
+                AstKind::AssignmentExpression(a) if a.left.span().start == at => a,
+                _ => return false,
+            };
+            let around = (self.funs.iter().enumerate())
+                .filter(|(_, g)| g.file == file && g.start <= at && at < g.end)
+                .max_by_key(|(_, g)| g.start);
+            let Some((me, _)) = around else {
+                return false;
+            };
+            let mut round = Round::default();
+            let mut fx = Fx::new(self, &state, &mut round, me);
+            fx.any_cell = true;
+            let value = compound(a.operator).and_then(|op| {
+                let value = fx.expr(&a.right)?;
+                match op {
+                    Some(op) => fx.binary(op, Expr::new(Ty::NUM, E::Cell(k)), value),
+                    None => Ok(value),
+                }
+            });
+            value.is_ok_and(|v| matches!(v.ty, Ty::Num(_)))
+        })
+    }
+}
+
+impl<'c, 'a> Fx<'c, 'a> {
+    fn new(cx: &'c Ctx<'a>, state: &'c State, round: &'c mut Round, me: usize) -> Fx<'c, 'a> {
+        Fx {
+            cx,
             state,
             round,
-            me: f,
-            file,
+            me,
+            file: &cx.files[cx.funs[me].file],
+            any_cell: false,
             env: HashMap::new(),
             caps: Vec::new(),
             terms: Vec::new(),
@@ -606,14 +672,28 @@ impl<'a> Ctx<'a> {
             event_rows: HashMap::new(),
             cells: None,
             tries: Vec::new(),
-        };
-        let r = fx.run();
-        let new_shapes = std::mem::take(&mut fx.new_shapes);
-        let caps = fx.caps.clone();
-        let out = r.map(|func| (func, caps));
-        self.shapes.extend(new_shapes);
-        out
+        }
     }
+}
+
+/// The operator `x op= e` applies, `None` for `=`.
+fn compound(op: AssignmentOperator) -> R<Option<BinaryOperator>> {
+    Ok(match op {
+        AssignmentOperator::Assign => None,
+        AssignmentOperator::Addition => Some(BinaryOperator::Addition),
+        AssignmentOperator::Subtraction => Some(BinaryOperator::Subtraction),
+        AssignmentOperator::Multiplication => Some(BinaryOperator::Multiplication),
+        AssignmentOperator::Division => Some(BinaryOperator::Division),
+        AssignmentOperator::Remainder => Some(BinaryOperator::Remainder),
+        AssignmentOperator::Exponential => Some(BinaryOperator::Exponential),
+        AssignmentOperator::BitwiseOR => Some(BinaryOperator::BitwiseOR),
+        AssignmentOperator::BitwiseAnd => Some(BinaryOperator::BitwiseAnd),
+        AssignmentOperator::BitwiseXOR => Some(BinaryOperator::BitwiseXOR),
+        AssignmentOperator::ShiftLeft => Some(BinaryOperator::ShiftLeft),
+        AssignmentOperator::ShiftRight => Some(BinaryOperator::ShiftRight),
+        AssignmentOperator::ShiftRightZeroFill => Some(BinaryOperator::ShiftRightZeroFill),
+        _ => return construct("assigns with a logical operator"),
+    })
 }
 
 /// Merges a call of helper `g` with `params` at `at` into its signature.
@@ -744,6 +824,9 @@ struct Fx<'c, 'a> {
     round: &'c mut Round,
     me: usize,
     file: &'c File<'a>,
+    /// Types a module cell as a number wherever it is used, to type what is assigned to one
+    /// outside a function that compiles.
+    any_cell: bool,
     env: HashMap<SymbolId, Bind>,
     caps: Vec<Cap>,
     /// A system's query terms: the component's layout name, its shape and how it is accessed.
@@ -1692,22 +1775,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn assign(&mut self, a: &'a AssignmentExpression<'a>) -> R<Vec<S>> {
-        let op = match a.operator {
-            AssignmentOperator::Assign => None,
-            AssignmentOperator::Addition => Some(BinaryOperator::Addition),
-            AssignmentOperator::Subtraction => Some(BinaryOperator::Subtraction),
-            AssignmentOperator::Multiplication => Some(BinaryOperator::Multiplication),
-            AssignmentOperator::Division => Some(BinaryOperator::Division),
-            AssignmentOperator::Remainder => Some(BinaryOperator::Remainder),
-            AssignmentOperator::Exponential => Some(BinaryOperator::Exponential),
-            AssignmentOperator::BitwiseOR => Some(BinaryOperator::BitwiseOR),
-            AssignmentOperator::BitwiseAnd => Some(BinaryOperator::BitwiseAnd),
-            AssignmentOperator::BitwiseXOR => Some(BinaryOperator::BitwiseXOR),
-            AssignmentOperator::ShiftLeft => Some(BinaryOperator::ShiftLeft),
-            AssignmentOperator::ShiftRight => Some(BinaryOperator::ShiftRight),
-            AssignmentOperator::ShiftRightZeroFill => Some(BinaryOperator::ShiftRightZeroFill),
-            _ => return construct("assigns with a logical operator"),
-        };
+        let op = compound(a.operator)?;
         let id = match &a.left {
             AssignmentTarget::AssignmentTargetIdentifier(id) => id,
             AssignmentTarget::StaticMemberExpression(m) => {
@@ -1717,10 +1785,27 @@ impl<'c, 'a> Fx<'c, 'a> {
             AssignmentTarget::ComputedMemberExpression(c) => return self.assign_index(c, a),
             _ => return construct("assigns to something that is not a variable"),
         };
-        if let Some(k) = self.cell_target(id)? {
+        let file = self.fun().file;
+        let cell = (self.local(id).is_none())
+            .then(|| self.symbol(id))
+            .flatten()
+            .and_then(|sym| self.cx.cells.iter().position(|c| (c.0, c.1) == (file, sym)));
+        if let Some(k) = cell {
+            // What is assigned is typed first: whether a binding is a cell depends on it,
+            // wherever the function that assigns it runs.
             let value = self.expr(&a.right)?;
-            return self.set_cell(k, op, value);
+            let value = match op {
+                Some(op) => self.binary(op, Expr::new(Ty::NUM, E::Cell(k)), value)?,
+                None => value,
+            };
+            if matches!(value.ty, Ty::Num(_)) {
+                self.round.cell_writes.insert((file, id.span.start));
+            }
+            self.cell_target(id)?;
+            return self.set_cell(k, None, value);
         }
+        // Why a binding outside the function is no cell.
+        self.cell_target(id)?;
         let (rust, ty) = self.assignable(id)?;
         let value = self.expr(&a.right)?;
         let current = Expr::new(ty.clone(), E::Local(rust.clone()));
@@ -1808,6 +1893,9 @@ impl<'c, 'a> Fx<'c, 'a> {
         let Some(k) = cells.position(|(f, s, ..)| (*f, *s) == (file, sym)) else {
             return Ok(None);
         };
+        if self.any_cell {
+            return Ok(Some(k));
+        }
         let fun = self.fun();
         match &fun.reg {
             None => why(
