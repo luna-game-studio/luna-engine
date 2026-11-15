@@ -123,7 +123,7 @@ Their params and summaries repeat the same sentences across many functions; each
 | The deferred commands of the chunk. | 块的延迟命令。 |
 | The load context handle passed to `luna_module_load`. | 传给 `luna_module_load` 的加载上下文句柄。 |
 | Passed to the callback unchanged. | 原样传给回调。 |
-| The `x` argument. | `x` 参数。 |
+| Receives the width in pixels. | 接收宽度，以像素计。 |
 | Deferred like `insert`: … | 与 `insert` 一样延迟执行：… |
 | … if it fits in `cap` | 能放进 `cap` 时 … |
 | `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's. | 不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。 |

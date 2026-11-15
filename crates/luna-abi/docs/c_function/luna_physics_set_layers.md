@@ -8,5 +8,5 @@ Replaces the object layers and which layer pairs collide from JSON: `layers` (`[
 ## Params
 
 - `app`: The App.
-- `layers`: The `layers` argument.
-- `layers_len`: The `layers_len` argument.
+- `layers`: The JSON object of layers and pairs.
+- `layers_len`: Length of `layers` in bytes.

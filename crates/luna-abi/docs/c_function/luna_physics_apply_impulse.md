@@ -9,6 +9,6 @@ Applies an impulse (N·s) at the center of mass of a dynamic body and wakes it. 
 
 - `app`: The App.
 - `entity`: The entity id.
-- `x`: The `x` argument.
-- `y`: The `y` argument.
-- `z`: The `z` argument.
+- `x`: The impulse along x (N·s).
+- `y`: The impulse along y (N·s).
+- `z`: The impulse along z (N·s).

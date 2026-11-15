@@ -10,8 +10,8 @@ Creates a constraint of `type` (`fixed`, `point`, `distance`, `hinge`, `slider`,
 - `app`: The App.
 - `type`: The type name.
 - `type_len`: Length of `type` in bytes.
-- `body1`: The `body1` argument.
-- `body2`: The `body2` argument.
+- `body1`: The first body's entity; 0 for the world.
+- `body2`: The second body's entity.
 - `settings`: Settings JSON.
 - `settings_len`: Length of `settings` in bytes.
 - `out_entity`: Receives the entity id.

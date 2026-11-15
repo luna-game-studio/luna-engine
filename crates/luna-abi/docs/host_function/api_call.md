@@ -8,7 +8,7 @@ Calls entry `entry` of the API table behind handle `api`: `input_len` must be th
 ## Params
 
 - `run`: The handle of the call in progress (`run_chunk`, `invoke` or an API call).
-- `api`: The API table (name or handle).
+- `api`: The API handle `use_api` returned.
 - `entry`: The entry's index in the table.
 - `input`: The entry's input bytes.
 - `input_len`: Length of `input`: exactly the entry's input size.

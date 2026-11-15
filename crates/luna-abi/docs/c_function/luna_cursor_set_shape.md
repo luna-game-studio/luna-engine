@@ -6,4 +6,4 @@ summary = "Shows a `LUNA_CURSOR_*` shape over the window."
 ## Params
 
 - `app`: The App.
-- `shape`: The `shape` argument.
+- `shape`: A `LUNA_CURSOR_*` shape.

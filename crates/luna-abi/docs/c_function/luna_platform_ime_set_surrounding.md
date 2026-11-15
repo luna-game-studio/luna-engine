@@ -10,5 +10,5 @@ Tells the IME the `len` bytes of UTF-8 text around the caret, with the selection
 - `app`: The App.
 - `text`: UTF-8 text.
 - `len`: Length in bytes of the preceding pointer's data.
-- `cursor`: The read position; moved past the events read.
-- `anchor`: The `anchor` argument.
+- `cursor`: Byte offset of the caret in `text`.
+- `anchor`: Byte offset in `text` of the selection's other end; equal to `cursor` when nothing is selected.

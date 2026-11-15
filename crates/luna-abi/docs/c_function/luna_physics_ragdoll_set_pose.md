@@ -7,5 +7,5 @@ summary = "Poses a ragdoll or drives it to a pose: the JSON of `physics.ragdoll_
 
 - `app`: The App.
 - `entity`: The entity id.
-- `pose`: The `pose` argument.
-- `pose_len`: The `pose_len` argument.
+- `pose`: The pose JSON: the arguments of `physics.ragdoll_pose.set` without `entity`.
+- `pose_len`: Length of `pose` in bytes.

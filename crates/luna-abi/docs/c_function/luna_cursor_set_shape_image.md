@@ -8,7 +8,7 @@ Shows a `width` x `height` RGBA8 picture wherever the `LUNA_CURSOR_*` `shape` is
 ## Params
 
 - `app`: The App.
-- `shape`: The `shape` argument.
+- `shape`: The `LUNA_CURSOR_*` shape the picture stands for.
 - `rgba`: RGBA8 pixels, row by row.
 - `width`: Width in pixels.
 - `height`: Height in pixels.

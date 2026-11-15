@@ -8,7 +8,7 @@ Calls entry `entry` of the API table named `api` (`api_len` bytes of UTF-8), ser
 ## Params
 
 - `app`: The App.
-- `api`: The API table (name or handle).
+- `api`: The API table's name, UTF-8 (`luna.physics.query.v1`).
 - `api_len`: Length of `api` in bytes.
 - `entry`: The entry's index in the table.
 - `input`: The entry's input bytes.

@@ -8,7 +8,7 @@ Registers a collision group filter of `sub_groups` sub groups that all collide e
 ## Params
 
 - `app`: The App.
-- `sub_groups`: The `sub_groups` argument.
-- `disabled_pairs`: The `disabled_pairs` argument.
-- `pair_count`: The `pair_count` argument.
+- `sub_groups`: How many sub groups the filter has.
+- `disabled_pairs`: The pairs of sub group indices that do not collide, 2 indices per pair.
+- `pair_count`: How many pairs `disabled_pairs` holds.
 - `out_handle`: Receives the handle.

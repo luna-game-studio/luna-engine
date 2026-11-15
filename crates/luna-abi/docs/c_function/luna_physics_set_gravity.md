@@ -8,6 +8,6 @@ Sets the world's gravity (m/s²; the default is 0, -9.81, 0): `gravity` of the `
 ## Params
 
 - `app`: The App.
-- `x`: The `x` argument.
-- `y`: The `y` argument.
-- `z`: The `z` argument.
+- `x`: Gravity along x (m/s²).
+- `y`: Gravity along y (m/s²).
+- `z`: Gravity along z (m/s²).
