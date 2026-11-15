@@ -94,10 +94,14 @@ static int asked(JSRuntime *rt, void *opaque)
     return ++*times > ASKED_MOST;
 }
 
-/* The name of the constructor of `thrown`, when it has one that is a string. */
+/* The name of the constructor of `thrown`, when it is an object that has one that is a
+   string. */
 static void constructor_of(JSContext *ctx, JSValueConst thrown, Text *name)
 {
-    JSValue constructor = JS_GetPropertyStr(ctx, thrown, "constructor");
+    JSValue constructor;
+    if (!JS_IsObject(thrown))
+        return;
+    constructor = JS_GetPropertyStr(ctx, thrown, "constructor");
     JSValue named = JS_IsException(constructor)
         ? JS_EXCEPTION
         : JS_GetPropertyStr(ctx, constructor, "name");

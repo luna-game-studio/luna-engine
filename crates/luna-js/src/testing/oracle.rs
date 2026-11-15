@@ -8,7 +8,7 @@ use super::{Host, Printed};
 use crate::atom::Atom;
 use crate::front::Goal;
 use crate::heap::{Ref, Value};
-use crate::object::{Call, Completion};
+use crate::object::{Call, Completion, JsObject};
 use crate::runtime::Runtime;
 use crate::string::JsString;
 
@@ -17,7 +17,9 @@ use crate::string::JsString;
 const STEPS: u64 = 200_000_000;
 
 /// The printer: `show(value)` is a value as text, and `out(...values)` prints the values
-/// shown, a space between them. An error shows as its `name`, never its message.
+/// shown, a space between them. An error shows as its `name`, never its message; an
+/// object shows its enumerable properties three levels deep, an array its first eight
+/// elements.
 pub const PRINTER: &str = r#"function show(value, depth) {
     if (value === null) return "null";
     var type = typeof value;
@@ -27,12 +29,13 @@ pub const PRINTER: &str = r#"function show(value, depth) {
     if (type === "function") return "function " + show(value.name);
     if (type !== "object") return "" + value;
     depth = depth | 0;
-    if (depth > 3) return "...";
+    if (depth > 2) return "...";
     var tag = Object.prototype.toString.call(value), parts = [], i;
     if (tag === "[object Error]") return "Error(" + show(value.name) + ")";
     if (tag === "[object Array]") {
-        for (i = 0; i < value.length; i++)
+        for (i = 0; i < value.length && i < 8; i++)
             parts.push(i in value ? show(value[i], depth + 1) : "hole");
+        if (i < value.length) parts.push("of " + value.length);
         return "[" + parts.join(", ") + "]";
     }
     var keys = Object.keys(value);
@@ -55,7 +58,7 @@ pub enum Ended {
     /// It threw what nothing caught.
     Threw {
         /// The name of the constructor of what was thrown: `constructor.name` read from
-        /// it, and empty when that is not a string.
+        /// an object, and empty when that is not a string or a primitive was thrown.
         constructor: String,
     },
     /// It is not a program: no part of it ran.
@@ -103,9 +106,13 @@ fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     Ok(Value::UNDEFINED)
 }
 
-/// The name of the constructor of `thrown`, when it has one that is a string.
+/// The name of the constructor of `thrown`, when it is an object that has one that is a
+/// string.
 fn constructor_of(rt: &mut Runtime, thrown: &Value) -> String {
     let mut name = String::new();
+    if thrown.to_ref::<JsObject>().is_none() {
+        return name;
+    }
     let constructor = rt.get_v(thrown, Atom::CONSTRUCTOR);
     let named = constructor.and_then(|constructor| rt.get_v(&constructor, Atom::NAME));
     if let Some(named) = named.ok().and_then(|named| JsString::from_value(&named)) {

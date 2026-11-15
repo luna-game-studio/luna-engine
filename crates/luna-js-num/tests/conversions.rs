@@ -309,3 +309,39 @@ fn luna_script_rt_reexports_the_same_functions() {
         assert!(same(rt::pow(x, 0.5), pow(x, 0.5)), "{x:e}");
     }
 }
+
+#[test]
+fn parse_int_rounds_an_integer_of_any_radix_to_the_nearest_double() {
+    // The doubles nearest the exact integers; half way goes to the even one.
+    let cases: [(&str, i32, f64); 10] = [
+        ("9007199254740992", 12, 1.3872695462997952e17),
+        ("zzzzzzzzzzzzzzzzzzzzzz", 36, 1.7324272922341479e34),
+        ("88888888888888888888888888888888", 9, 3.4336838202925124e30),
+        ("1121202011211211122211100012101120", 3, 9007199254740992.0),
+        ("1121202011211211122211100012101122", 3, 9007199254740996.0),
+        ("5350140446150306060", 7, 9007199254740996.0),
+        ("34132411211412413323101404", 5, 1.152921504606847e18),
+        ("34132411211412413323101410", 5, 1.1529215046068472e18),
+        ("-000zz", 36, -1295.0),
+        ("123456789012345678901234567890", 10, 1.2345678901234568e29),
+    ];
+    for (text, radix, number) in cases {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(
+            luna_js_num::parse_int(&units, radix),
+            number,
+            "{text} in {radix}"
+        );
+    }
+    // Past the largest double, however many digits follow.
+    let long: Vec<u16> = "z".repeat(100_000).encode_utf16().collect();
+    assert_eq!(luna_js_num::parse_int(&long, 36), f64::INFINITY);
+    // Around the largest double, 2^1024 - 2^970: below half way to 2^1024, and half way.
+    let hex = |start: &str, rest: &str| {
+        let text = format!("{start}{}", rest.repeat(256 - start.len()));
+        luna_js_num::parse_int(&text.encode_utf16().collect::<Vec<u16>>(), 16)
+    };
+    assert_eq!(hex("fffffffffffff8", "0"), f64::MAX);
+    assert_eq!(hex("fffffffffffffb", "f"), f64::MAX);
+    assert_eq!(hex("fffffffffffffc", "0"), f64::INFINITY);
+}

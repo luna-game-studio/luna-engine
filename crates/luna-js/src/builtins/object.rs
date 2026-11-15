@@ -434,7 +434,7 @@ fn has_own(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     Ok(Value::boolean(own.is_some()))
 }
 
-fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+pub(super) fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     if this.is_undefined() || this.is_null() {
         let text = match this.is_null() {

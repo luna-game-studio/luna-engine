@@ -67,7 +67,20 @@ pub fn number_to_string(number: f64) -> String {
     let sign = if number < 0.0 { "-" } else { "" };
     let scientific = format!("{:e}", number.abs());
     let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
-    let digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
+    let mut digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
+    // Of two strings of the shortest length that are as close, Rust writes the larger and
+    // ECMA-262 the one that ends even. Only numbers of 16 or 17 digits have two.
+    if digits.len() >= 16 && digits.ends_with(['1', '3', '5', '7', '9']) {
+        // Every digit the number has: a Number has at most 767.
+        let exact = format!("{:.800e}", number.abs());
+        let exact: String = exact.chars().take_while(|digit| *digit != 'e').collect();
+        let exact = exact.replace('.', "");
+        let (even, rest) = exact.split_at(digits.len());
+        let same = format!("{}.{}e{exponent}", &even[..1], &even[1..]).parse() == Ok(number.abs());
+        if rest.trim_end_matches('0') == "5" && same {
+            digits = even.to_string();
+        }
+    }
     // The digits are `0.digits` times ten to the power `point`.
     let point = exponent.parse::<i32>().expect("an integer") + 1;
     let count = digits.len() as i32;

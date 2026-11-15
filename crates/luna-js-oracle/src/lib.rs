@@ -20,7 +20,7 @@ pub enum Ended {
     /// It threw what nothing caught.
     Threw {
         /// The name of the constructor of what was thrown: `constructor.name` read from
-        /// it, and empty when that is not a string.
+        /// an object, and empty when that is not a string or a primitive was thrown.
         constructor: String,
     },
     /// It is not a program: no part of it ran.

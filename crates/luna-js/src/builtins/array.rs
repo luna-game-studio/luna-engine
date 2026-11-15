@@ -1,5 +1,5 @@
-//! `Array`, as far as test262's harness needs it to load: the constructor, `isArray`, and
-//! `join` and `push` of the prototype.
+//! `Array`, as far as test262's harness needs it to load and an array needs to convert to
+//! a string: the constructor, `isArray`, and `join`, `push` and `toString` of the prototype.
 
 use super::arg;
 use crate::atom::{Atom, Name};
@@ -14,7 +14,14 @@ pub(super) fn install(rt: &mut Runtime) {
     let array = rt.native_constructor("Array", 1, construct, construct, Value::UNDEFINED);
     rt.set_intrinsic(Intrinsic::Array, array.clone().into());
     rt.method(&array, "isArray", 1, is_array);
-    rt.methods(&prototype, &[("join", 1, join), ("push", 1, push)]);
+    rt.methods(
+        &prototype,
+        &[
+            ("join", 1, join),
+            ("push", 1, push),
+            ("toString", 0, to_string),
+        ],
+    );
     rt.link(&array, &prototype);
 }
 
@@ -72,6 +79,19 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         }
     }
     Ok(joined.finish(&mut rt.heap).into())
+}
+
+/// `Array.prototype.toString()`: what the array's `join` gives, or what an object without
+/// one reads as.
+fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let object = call.rt.to_object(&this)?;
+    let receiver: Value = object.clone().into();
+    let key = call.rt.name("join");
+    let join = call.rt.get(&object, key.atom(), &receiver)?;
+    match call.rt.is_callable(&join) {
+        true => call.rt.call(&join, &receiver, &[]),
+        false => super::object::to_string(call, receiver, &[]),
+    }
 }
 
 fn push(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {

@@ -1,0 +1,164 @@
+//! Generated programs, compared with official QuickJS.
+
+mod quickjs;
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use luna_js::fuzz::{EDGES, OPERATORS, check, generate, operands, reduce};
+use luna_js::testing::oracle::{program, run};
+use quickjs::quickjs;
+
+/// The seeds of the bounded run.
+const BOUNDED: u64 = 2000;
+
+#[test]
+fn a_bounded_run_of_generated_programs_matches_the_oracle() {
+    for seed in 0..BOUNDED {
+        if let Some(found) = check(seed, &mut quickjs) {
+            panic!("{found}");
+        }
+    }
+}
+
+/// Runs seeds from `LUNA_JS_FUZZ_START` (0 when unset) for `LUNA_JS_FUZZ_SECONDS` (an hour
+/// when unset) on `LUNA_JS_FUZZ_THREADS` threads (half of the machine's when unset), and
+/// prints the seeds it ran.
+#[test]
+#[ignore = "runs for an hour"]
+fn a_long_run_matches_the_oracle() {
+    let setting = |name: &str, unset: u64| match std::env::var(name) {
+        Ok(set) => set.parse().unwrap_or_else(|_| panic!("{name} is a number")),
+        Err(_) => unset,
+    };
+    let cores = std::thread::available_parallelism().map_or(2, usize::from) as u64;
+    let start = setting("LUNA_JS_FUZZ_START", 0);
+    let seconds = setting("LUNA_JS_FUZZ_SECONDS", 3600);
+    let threads = setting("LUNA_JS_FUZZ_THREADS", (cores / 2).max(1));
+    let (next, started) = (AtomicU64::new(start), Instant::now());
+    let found = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    while started.elapsed() < Duration::from_secs(seconds) {
+                        let seed = next.fetch_add(1, Ordering::Relaxed);
+                        if let Some(found) = check(seed, &mut quickjs) {
+                            return Some(found.to_string());
+                        }
+                    }
+                    None
+                })
+            })
+            .collect();
+        let found = runs
+            .into_iter()
+            .filter_map(|run| run.join().expect("a run ends"));
+        found.collect::<Vec<_>>()
+    });
+    let end = next.load(Ordering::Relaxed);
+    println!(
+        "seeds {start} to {} ({} programs) in {:?} on {threads} threads: {} differ",
+        end - 1,
+        end - start,
+        started.elapsed(),
+        found.len()
+    );
+    assert!(found.is_empty(), "{}", found.join("\n\n"));
+}
+
+#[test]
+fn a_difference_is_reported_with_its_seed_and_a_reduced_program() {
+    // An oracle that is luna-js itself, but prints `not a number` for NaN.
+    let mut oracle = |program: &str| {
+        let mut ran = run(program)?;
+        ran.printed = ran.printed.replace("NaN", "not a number");
+        Ok(ran)
+    };
+    let seed = 7;
+    let found = check(seed, &mut oracle).expect("the program of the seed prints a NaN");
+    let whole = generate(seed).statements;
+    assert_eq!(found.seed, seed);
+    assert_eq!(found.statements, whole.len());
+    assert!(found.reduced.len() < whole.len() / 4, "{found}");
+    assert!(found.reduced.iter().all(|kept| whole.contains(kept)));
+
+    // The reduced program differs, and no statement of it can go.
+    let differs = |source: &str| {
+        let ran = run(&program(source)).expect("the program ends");
+        ran.printed.contains("NaN")
+    };
+    assert!(differs(&found.reduced.join("\n")));
+    for without in 0..found.reduced.len() {
+        let mut rest = found.reduced.clone();
+        rest.remove(without);
+        assert!(
+            !differs(&rest.join("\n")),
+            "statement {without} can go:\n{found}"
+        );
+    }
+
+    let report = found.to_string();
+    let mut lines = report.lines();
+    assert_eq!(lines.next(), Some("seed 7: printed line 1 differs"));
+    let kept = found.reduced.len();
+    let reduced = format!("seed 7, reduced to {kept} of {} statements:", whole.len());
+    assert!(report.contains(&reduced), "{report}");
+    assert!(report.ends_with(&found.reduced.join("\n")), "{report}");
+
+    // Reducing keeps what the difference needs, whatever else there is.
+    let statements = ["a", "b", "c", "d", "e", "f", "g"]
+        .map(String::from)
+        .to_vec();
+    let mut needed = |source: &str| source.contains('b') && source.contains('f');
+    assert_eq!(reduce(statements, &mut needed), ["b", "f"]);
+}
+
+#[test]
+fn generated_programs_reach_every_operator_with_every_edge_value() {
+    let mut reached = BTreeSet::new();
+    for seed in 0..BOUNDED {
+        let generated = generate(seed);
+        // What a program reaches is in its text: the operator between the two values.
+        assert!(
+            generated
+                .reached
+                .iter()
+                .all(|(_, edge, _)| { generated.source().contains(EDGES[*edge]) })
+        );
+        reached.extend(generated.reached);
+    }
+    let mut missing = Vec::new();
+    for (operator, name) in OPERATORS.iter().enumerate() {
+        for (edge, value) in EDGES.iter().enumerate() {
+            for operand in 0..operands(operator) {
+                if !reached.contains(&(operator, edge, operand)) {
+                    missing.push(format!("{name} {value} {operand}"));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "never reached: {}", missing.join(", "));
+    // The values the comparison is made over are all there.
+    for edge in [
+        "NaN",
+        "0",
+        "-0",
+        "Infinity",
+        "-Infinity",
+        "2147483647",
+        "2147483649",
+        "4294967296",
+        "9007199254740991",
+        "9007199254740993",
+        "-9007199254740992",
+        "\"\"",
+        "\"\\uD800\"",
+        "null",
+        "undefined",
+    ] {
+        assert!(EDGES.contains(&edge), "{edge}");
+    }
+    let hooks = |name: &str| EDGES.iter().any(|edge| edge.contains(name));
+    assert!(hooks("valueOf: function") && hooks("toString: function"));
+}

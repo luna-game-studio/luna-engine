@@ -502,3 +502,32 @@ fn the_functions_of_a_script_are_keys_of_the_global_object_before_its_vars() {
     );
     assert_eq!(keys, "f,g,a,b,names,last,i\n");
 }
+
+#[test]
+fn an_array_converts_to_a_string_through_its_join() {
+    let shown = printed(
+        "print([1, 2] + '', [[1], [2, 3]] + 1, [7] * [6], [null, undefined, 1] + '');
+         var a = [1, 2]; a.join = function () { return 'mine'; };
+         print(a + '', String(a));
+         a.join = 1;
+         print(a + '', Array.prototype.toString.call({ join: function () { return 'object'; } }));
+         print(Array.prototype.toString.length, Array.prototype.toString.name);",
+    );
+    assert_eq!(
+        shown,
+        "1,2 1,2,31 42 ,,1\nmine mine\n[object Array] object\n0 toString\n"
+    );
+}
+
+#[test]
+fn a_number_halfway_between_two_shortest_strings_takes_the_one_that_ends_even() {
+    let shown = printed(
+        "print(2097152 + 1 / 2048, 2097152 + 3 / 2048, 2097152 + 5 / 2048);
+         print(-9007199254740992 / 4294967295, 0.1 + 0.2, 1 / 3, 5e-324);",
+    );
+    assert_eq!(
+        shown,
+        "2097152.0004882812 2097152.0014648438 2097152.0024414062\n\
+         -2097152.0004882812 0.30000000000000004 0.3333333333333333 5e-324\n"
+    );
+}

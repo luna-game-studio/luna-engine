@@ -6,7 +6,17 @@ mod quickjs;
 use std::path::{Path, PathBuf};
 
 use luna_js::testing::oracle::{Ended, Outcome, difference, program, run};
-use quickjs::compare;
+use quickjs::quickjs;
+
+/// What differs between `luna-js` and official QuickJS in what `source`, called `name`,
+/// does after the printer.
+fn compare(name: &str, source: &str) -> Option<String> {
+    let program = program(source);
+    match (run(&program), quickjs(&program)) {
+        (Ok(luna), Ok(oracle)) => difference(name, &luna, &oracle),
+        (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
+    }
+}
 
 /// Where the corpus is.
 fn corpus() -> PathBuf {

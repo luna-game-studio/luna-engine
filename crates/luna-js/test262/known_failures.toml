@@ -1,22 +1,6 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["the function constructor"]
-"test/built-ins/Function/S15.3.2.1_A2_T5.js" = "M2"
-
-["Array.prototype.toString"]
-"test/built-ins/Object/defineProperty/15.2.3.6-2-39.js" = "C4"
-
-["the functions of Math"]
-"test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-112.js" = "C1"
-
-["Annex B's function declarations in blocks"]
-"test/annexB/language/function-code/switch-dflt-func-skip-early-err-switch.js" = "B5"
-
-["eval"]
-"test/language/eval-code/direct/func-expr-no-pre-existing-arguments-bindings-are-present-declare-arguments.js" = "M2"
-"test/language/eval-code/indirect/non-definable-global-function.js" = "M2"
-
 ["destructuring"]
 "test/language/expressions/arrow-function/dstr/ary-ptrn-elem-id-init-fn-name-arrow.js" = "B1"
 "test/language/expressions/arrow-function/dstr/obj-ptrn-rest-val-obj.js" = "B1"
@@ -222,6 +206,9 @@
 ["Annex B"]
 "test/annexB/built-ins/String/prototype/blink/this-val-tostring-err.js" = "B5"
 
+["Annex B's function declarations in blocks"]
+"test/annexB/language/function-code/switch-dflt-func-skip-early-err-switch.js" = "B5"
+
 ["a function declared as a statement's body"]
 "test/annexB/language/function-code/if-decl-else-stmt-func-no-skip-try.js" = "B5"
 "test/annexB/language/global-code/if-decl-no-else-global-existing-fn-update.js" = "B5"
@@ -291,6 +278,9 @@
 
 ["the built-in function trim"]
 "test/built-ins/String/prototype/trim/15.5.4.20-4-47.js" = "C"
+
+["the functions of Math"]
+"test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-112.js" = "C1"
 
 ["the global Number"]
 "test/built-ins/Array/length/S15.4.2.2_A2.3_T4.js" = "C1"
@@ -447,6 +437,13 @@
 
 ["a function made from text"]
 "test/language/expressions/dynamic-import/eval-rqstd-once.js" = "M2"
+
+["eval"]
+"test/language/eval-code/direct/func-expr-no-pre-existing-arguments-bindings-are-present-declare-arguments.js" = "M2"
+"test/language/eval-code/indirect/non-definable-global-function.js" = "M2"
+
+["the function constructor"]
+"test/built-ins/Function/S15.3.2.1_A2_T5.js" = "M2"
 
 ["the global eval"]
 "test/annexB/language/eval-code/direct/func-if-decl-else-decl-b-eval-func-existing-fn-no-init.js" = "M2"

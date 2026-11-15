@@ -20,6 +20,7 @@ mod builtins;
 pub mod bytecode;
 mod compile;
 pub mod front;
+pub mod fuzz;
 #[allow(unsafe_code)]
 pub mod heap;
 pub mod interp;

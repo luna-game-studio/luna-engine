@@ -29,12 +29,11 @@ fn the_oracle_prints_what_the_program_prints_and_reports_a_thrown_constructor() 
     let own = ran("function Mine() {} throw new Mine()");
     let constructor = "Mine".to_string();
     assert_eq!(own.ended, Ended::Threw { constructor });
-    let number = ran("throw 1");
-    let constructor = "Number".to_string();
-    assert_eq!(number.ended, Ended::Threw { constructor });
-    // What has no constructor to read has no name.
-    let constructor = String::new();
-    assert_eq!(ran("throw null").ended, Ended::Threw { constructor });
+    // What is not an object, or has no constructor to read, has no name.
+    for nameless in ["throw 1", "throw null", "throw Object.create(null)"] {
+        let constructor = String::new();
+        assert_eq!(ran(nameless).ended, Ended::Threw { constructor });
+    }
 
     // A program that does not parse runs no part of itself; one that throws a
     // SyntaxError of its own ran.

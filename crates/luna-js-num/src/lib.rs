@@ -205,45 +205,44 @@ pub fn string_to_number(units: &[u16]) -> f64 {
     }
 }
 
-/// The integer `digits` spell in `radix`, rounded to the nearest double: exactly for a
-/// radix that is a power of two or ten, and digit by digit for the others, where ECMA-262
-/// lets an implementation approximate.
+/// The integer `digits` spell in `radix`, rounded to the nearest double, half way to the
+/// even one.
 fn integer(digits: &[u32], radix: u32) -> f64 {
-    if radix == 10 {
-        let text: String = digits
-            .iter()
-            .map(|digit| char::from_digit(*digit, 10).expect("a decimal digit"))
-            .collect();
-        return text.parse().expect("digits are a number");
-    }
-    if !radix.is_power_of_two() {
-        let sum = |sum: f64, digit: &u32| sum * f64::from(radix) + f64::from(*digit);
-        return digits.iter().fold(0.0, sum);
-    }
-    // The first 54 bits, the last of them to round with, and whether any bit after them
-    // is set; `dropped` counts the bits not in `mantissa`.
-    let (mut mantissa, mut dropped, mut sticky) = (0_u64, 0_i32, false);
+    // The exact integer, its least significant 32 bits first.
+    let mut limbs: Vec<u32> = Vec::new();
     for digit in digits {
-        for bit in (0..radix.trailing_zeros()).rev() {
-            let bit = u64::from(digit >> bit & 1);
-            if mantissa >> 53 == 0 {
-                mantissa = mantissa << 1 | bit;
-            } else {
-                dropped += 1;
-                sticky |= bit == 1;
-            }
+        let mut carry = u64::from(*digit);
+        for limb in &mut limbs {
+            let wide = u64::from(*limb) * u64::from(radix) + carry;
+            (*limb, carry) = (wide as u32, wide >> 32);
+        }
+        if carry != 0 {
+            limbs.push(carry as u32);
+        }
+        // Past 2^1024 it is past the largest double, whatever digits follow.
+        if limbs.len() > 33 {
+            return f64::INFINITY;
         }
     }
-    if mantissa >> 53 != 0 {
-        let half = mantissa & 1 == 1;
-        mantissa >>= 1;
-        dropped += 1;
-        // Half way rounds to the even neighbour.
-        if half && (sticky || mantissa & 1 == 1) {
-            mantissa += 1;
-        }
+    let bit = |index: u32| u64::from(limbs[(index / 32) as usize] >> (index % 32) & 1);
+    let bits = match limbs.last() {
+        Some(top) => limbs.len() as u32 * 32 - top.leading_zeros(),
+        None => 0,
+    };
+    // The first 54 bits, the last of them to round with; `dropped` counts the bits after.
+    let dropped = bits.saturating_sub(54);
+    let mut mantissa = (dropped..bits)
+        .rev()
+        .fold(0, |mantissa, index| mantissa << 1 | bit(index));
+    if bits < 54 {
+        return mantissa as f64;
     }
-    mantissa as f64 * libm::scalbn(1.0, dropped)
+    let (half, sticky) = (mantissa & 1 == 1, (0..dropped).any(|index| bit(index) == 1));
+    mantissa >>= 1;
+    if half && (sticky || mantissa & 1 == 1) {
+        mantissa += 1;
+    }
+    libm::scalbn(mantissa as f64, dropped as i32 + 1)
 }
 
 /// `parseFloat` of a string: the number its longest prefix that is a decimal literal
