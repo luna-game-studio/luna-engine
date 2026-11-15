@@ -1,9 +1,23 @@
 ["docs_http.get"]
+title = "文档服务器状态"
 summary = "返回浏览已加载模块文档的网址。"
-keywords = ["文档"]
+keywords = ["文档", "文档网址", "文档服务器", "浏览器"]
+details = '''
+引擎通过 HTTP 只读地提供它的文档，只在 127.0.0.1 上，并且只在 `luna.docs_http` 启用期间；页面随模块的加载和卸载而变化。服务器只在 127.0.0.1 上监听，只处理 GET 请求；`Host` 或 `Origin` 不是回环名称的请求被拒绝，返回 403。
+'''
+examples.1.title = "在哪里可以阅读文档？"
 source = "8e3390da8bc7d88f"
 
 ["op.docs_http.browse"]
 summary = "在网页浏览器中浏览此刻已加载模块的文档，由引擎自己提供。"
-keywords = ["文档", "浏览"]
+keywords = ["文档", "浏览", "网页", "静态网站"]
+goal = '''
+人在网页中阅读每个已加载模块的条目，页面随模块的加载和卸载而变化。
+'''
+steps = [
+    "添加 `luna.docs_http` 模块（`DocsHttp { port }`，或 `DocsHttp::from_env()`：调试构建在操作系统选择的端口上提供服务，发布构建只在设置了 `LUNA_DOCS_PORT=<port>` 时提供）。",
+    "从日志行 `luna.docs_http: the docs are at http://127.0.0.1:<port>/` 或 `docs_http.get` 读取 URL，并打开它。",
+    "页面位于各自的语言之下，`en/` 或 `zh-CN/`：`index.html`（按模块列出每个条目）、`kind/<kind>.html`、`entry/<id>.html`、`search.html?q=`、`status.html`。不带语言的路径（`/`、`entry/<id>.html`）会转到浏览器的 `Accept-Language` 选出的语言；两种语言它都没有提到时，转到英文。中文页面链接到对应的英文页面，把没有译文的条目标为英文，并注明比英文旧的译文。JSON：`api/search?query=` 和 `api/get?id=` 的回答与 `docs.search` 和 `docs.get` 相同，包括 `lang`。",
+    "对于无法监听端口的浏览器构建，用 `cargo run -p luna-demo --example docs_export -- <dir>` 把同样的页面写成静态网站，再托管这个目录：每种语言一棵目录树，`en/` 和 `zh-CN/`，以及一个链接它们的 `index.html`。",
+]
 source = "0cc49af43b298a78"
