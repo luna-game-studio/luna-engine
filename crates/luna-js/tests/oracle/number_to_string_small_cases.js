@@ -5,6 +5,11 @@
 // Numbers, subnormals, values whose shortest digits are 17 long, values halfway between
 // two strings of that length (the one that ends even is written), -0, NaN and the
 // infinities; as `"" + n`, as String(n) and as the property key a Number becomes.
+//
+// A departure, never compared: a power of two such as 2 ** -24, where the Number below is
+// half as far as the one above and fewer digits read back than official QuickJS writes.
+// luna-js writes the fewest (5.960464477539063e-8), as ECMA-262's Number::toString asks
+// and V8 does; official QuickJS writes 17 (5.9604644775390625e-8).
 
 var numbers = [
     0, -0, 1, -1, 10, 100, 123456789, 2147483647, 2147483648, -2147483648, 4294967295,

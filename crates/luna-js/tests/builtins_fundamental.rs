@@ -531,3 +531,14 @@ fn a_number_halfway_between_two_shortest_strings_takes_the_one_that_ends_even() 
          -2097152.0004882812 0.30000000000000004 0.3333333333333333 5e-324\n"
     );
 }
+
+#[test]
+fn a_power_of_two_takes_the_fewest_digits_that_read_back_as_it() {
+    // Below a power of two the next Number is half as far as above it, so the shortest
+    // digits that read back may be nearer the one above: ECMA-262 takes them, as V8 does.
+    let shown = printed("print(2 ** -24, -(2 ** -24), 2 ** -25, 2 ** -70);");
+    assert_eq!(
+        shown,
+        "5.960464477539063e-8 -5.960464477539063e-8 2.9802322387695312e-8 8.470329472543003e-22\n"
+    );
+}
