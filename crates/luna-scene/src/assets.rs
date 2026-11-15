@@ -792,14 +792,12 @@ fn check_text(
 }
 
 /// Kinds whose schema the engine owns rather than component descriptors.
-const SCHEMA_KINDS: [&str; 9] = [
-    "import", "preset", "project", "package", "module", "docs", "api", "contract", "index",
+const SCHEMA_KINDS: [&str; 8] = [
+    "import", "preset", "project", "package", "module", "api", "contract", "index",
 ];
 
 /// The kinds still written as `.luna` files.
-const LUNA_KINDS: [&str; 7] = [
-    "project", "package", "module", "docs", "api", "contract", "index",
-];
+const LUNA_KINDS: [&str; 6] = ["project", "package", "module", "api", "contract", "index"];
 
 /// Every asset reference of a project file's text: id and path hint.
 fn references(path: &str, text: &str) -> Vec<(u64, String)> {
