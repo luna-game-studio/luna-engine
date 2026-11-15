@@ -656,7 +656,7 @@ fn leading_zeros(digits: &[u8]) -> usize {
 pub fn too_many_digits(radix: u32, digits: &[u8]) -> bool {
     let significant = (digits.len() - leading_zeros(digits)) as u64;
     let bits = match radix {
-        10 => (significant * 27 + 7) / 8,
+        10 => (significant * 27).div_ceil(8),
         _ => significant * u64::from(32 - (radix - 1).leading_zeros()),
     };
     bits / 64 + 1 > MAX_BITS / 64
