@@ -237,3 +237,19 @@ fn a_script_key_joins_that_script_s_fallbacks() {
     assert_ne!(width(&ui, shown), one_box, "a glyph instead of a hex box");
     assert_eq!(width(&ui, shown), width(&ui, in_both));
 }
+
+#[test]
+fn a_language_named_with_no_fonts_stops_serving_its_text() {
+    let mut ui = ui(&["en", "zh-Hans"]);
+    let font = spawn_font(ui.registry(), CJK.to_vec());
+    let shown = label(&mut ui, "你好", None);
+    ui.step();
+    let boxes = width(&ui, shown);
+    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
+    ui.step();
+    assert_ne!(width(&ui, shown), boxes);
+
+    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[]).unwrap();
+    ui.step();
+    assert_eq!(width(&ui, shown), boxes, "hex boxes again");
+}

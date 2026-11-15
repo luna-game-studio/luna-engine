@@ -890,22 +890,23 @@ pub fn sync(registry: &mut Registry) {
 }
 
 /// Sets the fallbacks of every text: the fonts `luna-i18n::fonts` names for the active
-/// language, then for the other listed languages in list order, then for any other language;
-/// per script, the fonts named for it, then its packs. When they change every text is measured
-/// and drawn again, though its own text and fonts stayed.
+/// language, then for the other listed languages in list order; per script, the fonts named
+/// for it, then its packs. When they change every text is measured and drawn again, though its
+/// own text and fonts stayed.
 fn sync_fallbacks(registry: &mut Registry, t: &mut TextCache) {
-    let listed = luna_i18n::languages(registry);
-    let rank = |symbol: u32| {
-        let language = registry.symbol_name(Symbol(symbol)).unwrap_or_default();
-        match language == t.language {
-            true => 0,
-            false => (listed.iter().position(|l| l == language)).map_or(usize::MAX, |i| i + 1),
-        }
-    };
     let records = luna_app::state_blob(registry, luna_i18n::I18N, luna_i18n::FONTS_BLOB);
-    let mut languages: Vec<(usize, FontId)> = vec![];
+    let records = records.unwrap_or_default();
+    // Most UIs name no fonts per language or script: nothing to set, nothing to clear.
+    if records.is_empty()
+        && t.packs.is_empty()
+        && t.scripts.is_empty()
+        && t.db.language_fallbacks().is_empty()
+    {
+        return;
+    }
+    let mut named: Vec<(u32, FontId)> = vec![];
     let mut scripts: BTreeMap<[u8; 4], Vec<FontId>> = BTreeMap::new();
-    for r in records.unwrap_or_default().as_chunks::<16>().0 {
+    for r in records.as_chunks::<16>().0 {
         let e = Entity::from_bits(u64::from_le_bytes(r[..8].try_into().unwrap()));
         let Some(&id) = e.and_then(|e| t.fonts.get(&e)) else {
             continue;
@@ -915,14 +916,27 @@ fn sync_fallbacks(registry: &mut Registry, t: &mut TextCache) {
                 .entry(r[12..].try_into().unwrap())
                 .or_default()
                 .push(id),
-            language => languages.push((rank(language), id)),
+            language => named.push((language, id)),
         }
     }
-    languages.sort_by_key(|&(rank, _)| rank);
     let mut fallbacks: Vec<FontId> = vec![];
-    for (_, id) in languages {
-        if !fallbacks.contains(&id) {
-            fallbacks.push(id);
+    if !named.is_empty() {
+        let listed = luna_i18n::languages(registry);
+        let rank = |symbol: u32| {
+            let language = registry.symbol_name(Symbol(symbol))?;
+            match language == t.language {
+                true => Some(0),
+                false => Some(listed.iter().position(|l| l == language)? + 1),
+            }
+        };
+        let mut ranked: Vec<(usize, FontId)> = (named.into_iter())
+            .filter_map(|(language, id)| Some((rank(language)?, id)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        for (_, id) in ranked {
+            if !fallbacks.contains(&id) {
+                fallbacks.push(id);
+            }
         }
     }
     for (script, packs) in &t.packs {
