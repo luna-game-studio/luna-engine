@@ -422,8 +422,9 @@ fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
 }
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root
-/// finds them, and every `*.md` file of the docs directory `dir` and of its kind directories,
-/// and every translation table of `dir`, must be embedded. A `*.luna` file there is refused.
+/// finds them, and every `*.md` file of each docs directory they are in (and of `dir`) and of
+/// its kind directories, and every translation table there, must be embedded. A `*.luna` file
+/// there, or an API entry's file outside a table's directory, is refused.
 #[cfg(not(target_arch = "wasm32"))]
 fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -434,16 +435,54 @@ fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(
             Err(_) => problem(format!("doc file `{path}` does not exist")),
         }
     }
+    // The core embeds three crates' directories.
+    let mut dirs: Vec<&str> = files.iter().map(|f| crate::docs::docs_dir(f.0)).collect();
+    dirs.push(dir);
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
+        dir_problems(&root, dir, files, problem);
+    }
+}
+
+/// [`files_problems`] for one docs directory `dir`.
+#[cfg(not(target_arch = "wasm32"))]
+fn dir_problems(
+    root: &std::path::Path,
+    dir: &str,
+    files: &[crate::DocFile],
+    problem: &mut impl FnMut(String),
+) {
     let listed = |sub: &str| {
         let read = std::fs::read_dir(root.join(dir).join(sub));
         let names = read.into_iter().flatten().flatten();
         let names = names.map(|e| e.file_name().to_string_lossy().into_owned());
         names.map(|n| format!("{sub}{n}")).collect::<Vec<_>>()
     };
-    for luna in listed("").iter().filter(|n| n.ends_with(".luna")) {
+    let mut subs = vec![String::new()];
+    for kind in luna_abi::docs::FILE_KINDS {
+        subs.push(format!("{kind}/"));
+    }
+    let tables = listed("api/").into_iter();
+    subs.extend(
+        tables
+            .filter(|t| root.join(dir).join(t).is_dir())
+            .map(|t| t + "/"),
+    );
+    let mut lunas: Vec<String> = subs.iter().flat_map(|s| listed(s)).collect();
+    lunas.retain(|n| n.ends_with(".luna"));
+    lunas.sort();
+    for luna in lunas {
         problem(format!(
             "doc file {dir}/{luna}: a docs directory holds Markdown files and `<lang>.docs.toml` \
              tables, not this file"
+        ));
+    }
+    for stray in listed("api/").iter().filter(|n| n.ends_with(".md")) {
+        let name = stray.trim_start_matches("api/");
+        problem(format!(
+            "doc file {dir}/{stray}: an API entry's file is in its table's directory, \
+             api/<table>/{name}"
         ));
     }
     let mut names: Vec<String> = listed("")

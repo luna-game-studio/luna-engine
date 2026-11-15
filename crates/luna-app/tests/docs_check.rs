@@ -297,6 +297,9 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         ("notes/skipped.md", STEER),
         ("api/game.embedding.v1/lost.md", STEER),
         ("embedding.luna", "[docs]\n"),
+        ("component/old.luna", "[docs]\n"),
+        ("api/game.embedding.v1/old.luna", "[docs]\n"),
+        ("api/stray.md", STEER),
     ] {
         std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
         std::fs::write(dir.join(file), text).unwrap();
@@ -315,8 +318,20 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         [
             format!("`game.embedding`: doc file `{dir}/gone.md` does not exist"),
             format!(
+                "`game.embedding`: doc file {dir}/api/game.embedding.v1/old.luna: a docs \
+                 directory holds Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
+                "`game.embedding`: doc file {dir}/component/old.luna: a docs directory holds \
+                 Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
                 "`game.embedding`: doc file {dir}/embedding.luna: a docs directory holds \
                  Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
+                "`game.embedding`: doc file {dir}/api/stray.md: an API entry's file is in its \
+                 table's directory, api/<table>/stray.md"
             ),
             format!(
                 "`game.embedding`: `{dir}/api/game.embedding.v1/lost.md` is in the docs \
