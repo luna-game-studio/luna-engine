@@ -48,6 +48,8 @@ impl Module for Spin {
             CapabilityDesc {
                 title: "Get spin".into(),
                 summary: "Reads how fast the wheel spins.".into(),
+                description: "Gives the wheel's speed in turns per second.".into(),
+                examples: vec![luna_app::Example::new(json!({}), "the speed now")],
                 docs: vec!["game.spin.speed_up".into()],
                 ..CapabilityDesc::new("spin.get", Effects::ReadOnly)
             },
@@ -155,6 +157,9 @@ fn serves_the_index_entry_pages_and_search_results() {
         spin.contains("Get spin"),
         "the capability's descriptor: {spin}"
     );
+    for once in ["turns per second", "the speed now"] {
+        assert_eq!(spin.matches(once).count(), 1, "{once} shown once: {spin}");
+    }
 
     let found = page(&mut app, port, "/en/search.html?q=wheel+spins");
     assert!(found.contains("href=\"entry/spin.get.html\""), "{found}");
