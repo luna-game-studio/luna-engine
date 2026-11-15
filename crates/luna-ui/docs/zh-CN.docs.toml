@@ -173,6 +173,15 @@ details = '''
 '''
 source = "96780b04855837ec"
 
+["luna-ui::UiEvent"]
+summary = "一个 UI 事件。"
+keywords = ["界面事件", "按钮事件", "事件通道"]
+details = '''
+一个 UI 事件。`kind` 是驻留的名称（`pressed`、`resized`……），`source` 是发出它的节点；`item`、`other`、`i` 和 `f` 携带该类事件的参数。字符串和列表作为事件的负载传递。
+'''
+examples.1.title = "从游标读取 UI 事件（按下、切换、尺寸改变……）；保留 `next` 供下次读取"
+source = "a12b1945b75d20ad"
+
 ["luna-ui::UiFileDialog"]
 summary = "文件对话框（类型为 `file_dialog` 的窗口根节点）：浏览文件系统，选择一个文件、多个文件或一个文件夹，或把选择交给操作系统的对话框。"
 keywords = ["文件对话框", "打开文件", "保存文件", "选择文件夹"]
@@ -285,6 +294,14 @@ source = "58c2dc61dcd70852"
 summary = "把子节点排成 `columns` 列（至少 1）的网格，逐行填充，间隔为主题的 `h_separation` 和 `v_separation`。"
 keywords = ["网格容器", "网格布局"]
 source = "c9aea6157feac861"
+
+["luna-ui::UiHandledInput"]
+summary = "`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它。"
+keywords = ["已处理输入", "输入拦截"]
+details = '''
+`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它，所以 UI 只更新悬停和按住的按钮，并且不把它放进 `UnhandledInput`。在 `First` 阶段发送它，在 `luna.platform` 发出这条记录之后、`luna.ui.route` 之前。
+'''
+source = "9a550dec2558f72d"
 
 ["luna-ui::UiInputLog"]
 summary = "标记组件：节点收到的路由输入作为 `input` 事件追加到事件日志中。"
@@ -923,6 +940,11 @@ details = '''
 在这个实体的四边形上显示 UI 根节点 `root`，并把指针路由给它。四边形大小为 `size`（本地单位），以实体原点为中心，位于它的本地 XY 平面内，+Y 向上：根节点的左上角位于本地 `(-size.x / 2, size.y / 2)`，右下角位于 `(size.x / 2, -size.y / 2)`，所以一个纹理坐标 (0, 0) 在左上角、材质采样根节点目标纹理的四边形网格，会按路由的样子显示根节点。姿态是实体的 `luna-scene` 姿态；根节点通常是离屏根节点。
 '''
 source = "c7506ef49354ba36"
+
+["luna-ui::UnhandledInput"]
+summary = "没有 UI 节点处理的输入记录，复制到这里供游戏使用。"
+keywords = ["未处理输入", "游戏输入"]
+source = "5a4195d422be360d"
 
 ["op.ui.build"]
 summary = "用节点搭建界面：在屏幕根节点下生成控件，设置它们的属性并检查布局。"
