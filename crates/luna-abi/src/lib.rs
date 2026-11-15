@@ -706,6 +706,12 @@ impl Host {
         Ok(n as usize)
     }
 
+    /// Inside `run_chunk`: marks `row` of the chunk written in every `write_marked` term of the
+    /// system's query.
+    pub fn mark_changed(self, row: usize) -> Result<(), i32> {
+        check(host!(mark_changed(self.0, row as u32)))
+    }
+
     /// Says why the call is about to return the negative `status`: fallible site `site` and
     /// `msg` (empty keeps the reason of the last host call that failed).
     pub fn fail(self, status: i32, site: u32, msg: &str) {
@@ -833,7 +839,7 @@ impl<'a> Chunk<'a> {
     /// Marks `row` written in every `write_marked` term of the system's query; unmarked rows
     /// keep their changed tick.
     pub fn mark_changed(&self, row: usize) -> Result<(), i32> {
-        check(host!(mark_changed(self.host.0, row as u32)))
+        self.host.mark_changed(row)
     }
 
     /// The column of a `write` or `write_marked` query term.
@@ -868,6 +874,16 @@ pub mod rt {
             Ok(Err(_)) => status::FAILED,
             Err(_) => status::PANIC,
         }
+    }
+
+    /// The handle of call `run` of the host whose table is `host`, for code that is given
+    /// neither by `luna_module_load`: the functions the engine generates at run time.
+    ///
+    /// # Safety
+    /// `host` must point to a host table that outlives every use of the handle.
+    pub unsafe fn host(host: *const LunaHostV2, run: u64) -> Host {
+        HOST_TABLE.store(host as *mut _, std::sync::atomic::Ordering::Release);
+        Host(run)
     }
 
     /// # Safety

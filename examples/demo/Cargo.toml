@@ -28,9 +28,14 @@ wasm-bindgen = "0.2"
 # Linked into the web build (`src/web.rs`).
 luna-example-hot-counter = { path = "../hot-counter" }
 luna-example-hot-jump = { path = "../hot-jump" }
+# What the script modules compiled by the build script and linked into the web build use.
+luna-abi = { path = "../../crates/luna-abi" }
+luna-script-rt = { path = "../../crates/luna-script-rt" }
 
 [build-dependencies]
 luna-abi = { path = "../../crates/luna-abi" }
+# Compiles the script modules the web build links in their compiled form.
+luna-tsc = { path = "../../crates/luna-tsc" }
 luna-vgeo = { path = "../../crates/luna-vgeo", features = ["builder"] }
 
 [dev-dependencies]

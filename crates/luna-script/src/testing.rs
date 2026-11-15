@@ -36,7 +36,83 @@ pub fn with_backend<R>(backend: Backend, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// How the loads of trusted script modules on a thread use the typed tier, whatever
+/// `ScriptSettings.jit` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Jit {
+    /// Never.
+    Off,
+    /// Always, and a load waits for its code and links it before it returns, as a frame
+    /// boundary does for code a load under [`Jit::Hold`] left compiling. On the web nothing can
+    /// wait: the page compiles between calls, and the code is linked at a frame boundary after.
+    Wait,
+    /// Always, and no code is linked at a frame boundary: every function stays interpreted.
+    Hold,
+}
+
+/// Runs `f` with the loads and frames of trusted script modules on this thread using the
+/// typed tier as `mode` says. A build without the typed tier never uses it.
+pub fn with_jit<R>(mode: Jit, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Jit>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            JIT.set(self.0);
+        }
+    }
+    let _restore = Restore(JIT.replace(Some(mode)));
+    f()
+}
+
+/// The mode [`with_jit`] set on this thread.
+pub(crate) fn jit() -> Option<Jit> {
+    JIT.get()
+}
+
+/// How many script modules' typed-tier code is in memory in this process.
+pub fn jit_modules() -> usize {
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    return luna_jit::live();
+    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+    0
+}
+
+/// Keeps why a module's typed-tier compile failed, for [`jit_failures`].
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+pub(crate) fn jit_failed(why: String) {
+    JIT_FAILURES.with_borrow_mut(|all| all.push(why));
+}
+
+/// Keeps how long each function of code that landed on this thread took to compile.
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+pub(crate) fn jit_landed(times: &[std::time::Duration]) {
+    JIT_TIMES.with_borrow_mut(|all| all.extend(times));
+    JIT_COMPILES.set(JIT_COMPILES.get() + times.len());
+}
+
+/// How many functions the typed-tier code that landed on this thread compiled: every typed
+/// function of a module at each of its loads.
+pub fn jit_compiles() -> usize {
+    JIT_COMPILES.get()
+}
+
+/// How long each function of the typed-tier code that landed on this thread took to compile,
+/// since the last call. On the web the page compiles a load's functions as one module: one
+/// time per load, from the load until its functions were linked.
+pub fn jit_compile_times() -> Vec<std::time::Duration> {
+    JIT_TIMES.take()
+}
+
+/// Why the typed tier compiled nothing for a module this thread loaded, and why the compiles
+/// that landed on this thread failed, since the last call.
+pub fn jit_failures() -> Vec<String> {
+    JIT_FAILURES.take()
+}
+
 thread_local! {
+    static JIT: Cell<Option<Jit>> = const { Cell::new(None) };
+    static JIT_FAILURES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static JIT_COMPILES: Cell<usize> = const { Cell::new(0) };
+    static JIT_TIMES: RefCell<Vec<std::time::Duration>> = const { RefCell::new(Vec::new()) };
     pub(crate) static CALLS: Cell<u64> = const { Cell::new(0) };
     pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };
     pub(crate) static TRAMPOLINES: Cell<u64> = const { Cell::new(0) };
@@ -47,8 +123,9 @@ thread_local! {
 }
 
 /// Runs `f` with the loads of script module `module` on this thread shipping compiled: with
-/// `library` linked, or interpreted with `luna.math` when it is `None`.
-fn with_form<R>(module: &str, library: Option<PathBuf>, f: impl FnOnce() -> R) -> R {
+/// `library` linked, or interpreted with `luna.math` when it is `None`; and with the typed
+/// tier as `jit` says.
+fn with_form<R>(module: &str, library: Option<PathBuf>, jit: Jit, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<(String, Option<PathBuf>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -56,7 +133,7 @@ fn with_form<R>(module: &str, library: Option<PathBuf>, f: impl FnOnce() -> R) -
         }
     }
     let _restore = Restore(FORM.replace(Some((module.to_string(), library))));
-    f()
+    with_jit(jit, f)
 }
 
 /// Whether a check on this thread runs module `module` as shipping compiled.
@@ -116,7 +193,7 @@ pub fn check_script_module(
     let mut problems = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
     // Every interpreted run of a module that ships compiled uses luna.math.
-    with_form(&module, None, || {
+    with_form(&module, None, Jit::Off, || {
         for backend in backends() {
             let on = |r: Result<(), Vec<String>>| {
                 let found = r.err().unwrap_or_default().into_iter();
@@ -135,35 +212,41 @@ pub fn check_script_module(
             problems.extend(failed);
         }
     });
-    // The compiled form: the same checks with the module's library, and each test in both
-    // forms with the same result, Registry, events and faults.
+    // The other forms: the same checks with the module's library and, in a build that
+    // carries it, through the typed tier, and each test in every form with the same result,
+    // Registry, events and faults.
+    let mut forms = Vec::new();
     match build(&make_app, dir, &found) {
-        Ok(built) => {
-            let library = built.library;
-            let compiled = |r: Result<(), Vec<String>>| {
-                let found = r.err().unwrap_or_default().into_iter();
-                found.map(|p| format!("compiled: {p}"))
-            };
-            with_form(&module, Some(library.clone()), || {
-                with_backend(Backend::QuickJs, || {
-                    problems.extend(compiled(check_module(&make_app, &module)));
-                    problems.extend(compiled(check_docs(&make_app, &module).map(drop)));
-                    let app = make_app();
-                    if app.capabilities().of_module(&module).next().is_some() {
-                        problems.extend(compiled(check_capabilities(&make_app, &module)));
-                    }
-                })
-            });
-            problems.extend(compare_forms(
-                &make_app,
-                &module,
-                &source,
-                &found.tests,
-                &library,
-            ));
-        }
+        Ok(built) => forms.push(("compiled", Some(built.library), Jit::Off)),
         Err(why) => problems.push(format!("building the library of `{module}`: {why}")),
     }
+    if cfg!(all(feature = "jit", not(target_arch = "wasm32"))) {
+        forms.push(("typed tier", None, Jit::Wait));
+    }
+    for (form, library, jit) in &forms {
+        let named = |r: Result<(), Vec<String>>| {
+            let found = r.err().unwrap_or_default().into_iter();
+            found.map(move |p| format!("{form}: {p}"))
+        };
+        with_form(&module, library.clone(), *jit, || {
+            with_backend(Backend::QuickJs, || {
+                problems.extend(named(check_module(&make_app, &module)));
+                problems.extend(named(check_docs(&make_app, &module).map(drop)));
+                let app = make_app();
+                if app.capabilities().of_module(&module).next().is_some() {
+                    problems.extend(named(check_capabilities(&make_app, &module)));
+                }
+            })
+        });
+    }
+    problems.extend(compare_forms(
+        &make_app,
+        &module,
+        &source,
+        &found.tests,
+        &forms,
+    ));
+    problems.extend(jit_failures());
     if problems.is_empty() {
         Ok(())
     } else {
@@ -276,18 +359,22 @@ fn gather(
 /// Registry's hash with its events, and the module's state and error.
 type Outcome = (Result<String, String>, u64, String);
 
-/// Runs each test of `files` on QuickJS-NG interpreted and with `library`, both with
+/// A form a module's tests run in beside interpreted: its name, the library its loads link
+/// and how they use the typed tier.
+type CompiledForm = (&'static str, Option<PathBuf>, Jit);
+
+/// Runs each test of `files` on QuickJS-NG interpreted and in each of `forms`, all with
 /// luna.math; each difference is a problem.
 fn compare_forms(
     make_app: &impl Fn() -> App,
     module: &str,
     source: &Source,
     files: &[String],
-    library: &Path,
+    forms: &[CompiledForm],
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    let run = |form: Option<PathBuf>, file: &str, name: &str| -> Outcome {
-        with_form(module, form, || {
+    let run = |library: Option<PathBuf>, jit: Jit, file: &str, name: &str| -> Outcome {
+        with_form(module, library, jit, || {
             with_backend(Backend::QuickJs, || {
                 let mut app = make_app();
                 let platform = app.module(module).map(|m| m.manifest.determinism);
@@ -300,7 +387,7 @@ fn compare_forms(
         })
     };
     for file in files {
-        let names = run(None, file, "")
+        let names = run(None, Jit::Off, file, "")
             .0
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).map_err(|e| e.to_string()));
         let names = match names {
@@ -311,13 +398,15 @@ fn compare_forms(
             }
         };
         for name in names {
-            let interpreted = run(None, file, &name);
-            let compiled = run(Some(library.to_path_buf()), file, &name);
-            if interpreted != compiled {
-                problems.push(format!(
-                    "{file}: {name}: the compiled form differs: interpreted {interpreted:?}, \
-                     compiled {compiled:?}"
-                ));
+            let interpreted = run(None, Jit::Off, file, &name);
+            for (form, library, jit) in forms {
+                let other = run(library.clone(), *jit, file, &name);
+                if interpreted != other {
+                    problems.push(format!(
+                        "{file}: {name}: the {form} form differs: interpreted {interpreted:?}, \
+                         {form} {other:?}"
+                    ));
+                }
             }
         }
     }

@@ -97,7 +97,10 @@ fn engine() -> App {
     app.add_module(luna_script::ScriptHost).unwrap();
     let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
     let settings = app.registry.get_mut::<luna_script::ScriptSettings>(host);
-    settings.unwrap().eval = 1;
+    let settings = settings.unwrap();
+    settings.eval = 1;
+    // A saved script file reloads `game.combat` while a debug build runs.
+    settings.watch_ms = if cfg!(debug_assertions) { 250 } else { 0 };
     app
 }
 

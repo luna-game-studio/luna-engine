@@ -5,3 +5,4 @@
 __pycache__/
 /examples/demo/web/docs
 .luna-cache/
+/crates/luna-jit/tests/standin/Cargo.lock

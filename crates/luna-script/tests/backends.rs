@@ -58,7 +58,7 @@ fn the_backends_are_quickjs_ng_and_the_browsers() {
 }
 
 #[test]
-fn check_script_module_runs_every_example_interpreted_and_compiled() {
+fn check_script_module_runs_every_example_in_every_form_of_the_build() {
     type Setup = fn(&mut App);
     let examples: [(&str, Setup); 4] = [
         (
@@ -94,8 +94,11 @@ fn check_script_module_runs_every_example_interpreted_and_compiled() {
         check_script_module(make, dir).unwrap_or_else(|p| panic!("{manifest}: {p:#?}"));
 
         let runs: Vec<String> = runs.into_inner().into_iter().collect();
-        let both = ["compiled on quickjs", "interpreted on quickjs"];
-        assert_eq!(runs, both, "{manifest}");
+        let mut forms = vec!["compiled on quickjs", "interpreted on quickjs"];
+        if cfg!(feature = "jit") {
+            forms.push("jit on quickjs");
+        }
+        assert_eq!(runs, forms, "{manifest}");
     }
 }
 
