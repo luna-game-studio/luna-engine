@@ -4,7 +4,6 @@
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 
-use super::expr::literal_key;
 use super::func::{Body, Definition};
 use super::{Compiled, Compiler, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
@@ -203,10 +202,7 @@ impl<'a> Compiler<'a, '_> {
                         continue;
                     }
                     let mark = self.f().b.top;
-                    let literal = match literal_key(&method.key, method.computed) {
-                        Ok(literal) => literal,
-                        Err(span) => return self.unsupported("this property key", span),
-                    };
+                    let literal = self.literal_key(&method.key, method.computed)?;
                     let key = self.temp();
                     match &literal {
                         Some(units) => self.load_string(units, key),
@@ -231,16 +227,15 @@ impl<'a> Compiler<'a, '_> {
                             let name = private.name.as_str();
                             FieldKey::Private(name, self.private_name(name))
                         }
-                        key => match literal_key(key, field.computed) {
-                            Ok(Some(units)) => FieldKey::Name(units),
-                            Ok(None) => {
+                        key => match self.literal_key(key, field.computed)? {
+                            Some(units) => FieldKey::Name(units),
+                            None => {
                                 // A computed key is evaluated with the class, and kept.
                                 let register = self.temp();
                                 self.expr(key.to_expression(), register)?;
                                 self.emit(Op::ToPropertyKey, &[register, register]);
                                 FieldKey::Computed(self.hide(register))
                             }
-                            Err(span) => return self.unsupported("this property key", span),
                         },
                     };
                     let init = Init::Field(key, field.value.as_ref());

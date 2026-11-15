@@ -1,13 +1,32 @@
 //! ECMA-262's abstract operations on values: the conversions, the comparisons, and reading
 //! and writing a property of any value.
 
+use std::cmp::Ordering;
+
+use super::bigint::{Numeric, bigint_equal};
 use crate::atom::{Atom, Key, Name, Symbol};
+use crate::bigint::BigInt;
 use crate::heap::Value;
-use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::{JsString, STRING_SIZE, StringBuilder, comparison_units};
+use crate::string::{CodeUnits, JsString, STRING_SIZE, StringBuilder, comparison_units};
+use luna_js_num::Form;
+
+/// The first 64 code units of `string` as text, a pair of surrogates kept whole or left
+/// out, and `...` when that is not all of it.
+pub(crate) fn shown(string: &JsString) -> (String, &'static str) {
+    const SHOWN: usize = 64;
+    let mut units: Vec<u16> = string.units().take(SHOWN + 1).collect();
+    if units.len() <= SHOWN {
+        return (String::from_utf16_lossy(&units), "");
+    }
+    let split =
+        (0xD800..0xDC00).contains(&units[SHOWN - 1]) && (0xDC00..0xE000).contains(&units[SHOWN]);
+    units.truncate(if split { SHOWN - 1 } else { SHOWN });
+    (String::from_utf16_lossy(&units), "...")
+}
 
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +45,7 @@ enum Type {
     Number,
     String,
     Symbol,
+    BigInt,
     Object,
 }
 
@@ -42,70 +62,16 @@ fn type_of(value: &Value) -> Type {
         Type::String
     } else if Symbol::from_value(value).is_some() {
         Type::Symbol
+    } else if value.is::<BigInt>() {
+        Type::BigInt
     } else {
         Type::Undefined
     }
 }
 
 /// The text of a number, as ECMA-262's Number::toString gives it in radix 10.
-// shortcut: Rust's shortest digits that read back as the same double, laid out as ECMA-262
-// asks; the port of QuickJS's dtoa replaces it together with the other radixes.
 pub fn number_to_string(number: f64) -> String {
-    if number.is_nan() {
-        return "NaN".to_string();
-    }
-    if number == 0.0 {
-        return "0".to_string();
-    }
-    if number.is_infinite() {
-        return if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }
-        .to_string();
-    }
-    let sign = if number < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", number.abs());
-    let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
-    let mut digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
-    // Of two strings of the shortest length that are as close, Rust writes the larger and
-    // ECMA-262 the one that ends even. Only numbers of 16 or 17 digits have two.
-    if digits.len() >= 16 && digits.ends_with(['1', '3', '5', '7', '9']) {
-        // Every digit the number has: a Number has at most 767.
-        let exact = format!("{:.800e}", number.abs());
-        let exact: String = exact.chars().take_while(|digit| *digit != 'e').collect();
-        let exact = exact.replace('.', "");
-        let (even, rest) = exact.split_at(digits.len());
-        let same = format!("{}.{}e{exponent}", &even[..1], &even[1..]).parse() == Ok(number.abs());
-        if rest.trim_end_matches('0') == "5" && same {
-            digits = even.to_string();
-        }
-    }
-    // The digits are `0.digits` times ten to the power `point`.
-    let point = exponent.parse::<i32>().expect("an integer") + 1;
-    let count = digits.len() as i32;
-    let body = if count <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - count) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat(-point as usize))
-    } else {
-        let sign = if point > 0 { "+" } else { "-" };
-        let fraction = if count > 1 { "." } else { "" };
-        format!(
-            "{}{fraction}{}e{sign}{}",
-            &digits[..1],
-            &digits[1..],
-            (point - 1).abs()
-        )
-    };
-    format!("{sign}{body}")
+    luna_js_num::number_to_string(number)
 }
 
 /// Whether `unit` is white space or a line terminator to `trim` and to a number's text.
@@ -115,7 +81,10 @@ pub fn is_white_space(unit: u16) -> bool {
 
 /// The number a string converts to: ECMA-262's StringToNumber.
 pub fn string_to_number(string: &JsString) -> f64 {
-    luna_js_num::string_to_number(&string.units().collect::<Vec<u16>>())
+    match string.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::string_to_number(units),
+        CodeUnits::Utf16(units) => luna_js_num::string_to_number(units),
+    }
 }
 
 impl Runtime {
@@ -132,10 +101,22 @@ impl Runtime {
         }
     }
 
-    /// What `value` reads as in a message.
+    /// What `value` reads as in a message: a string's first 64 code units, a symbol by its
+    /// description cut as short, a BigInt of up to 128 bits, a longer one only by its type.
     pub(crate) fn show(&self, value: &Value) -> String {
         if let Some(string) = JsString::from_value(value) {
-            return format!("{string:?}");
+            let (text, cut) = shown(&string);
+            return format!("{text:?}{cut}");
+        }
+        if let Some(symbol) = Symbol::from_value(value) {
+            let (text, cut) = symbol.description().map_or_else(Default::default, shown);
+            return format!("Symbol({text}{cut})");
+        }
+        if let Some(big) = BigInt::from_value(value) {
+            return match big.limb_count() <= 2 {
+                true => format!("{}n", crate::bigint::to_string(&big.limbs(), 10)),
+                false => "a BigInt".to_string(),
+            };
         }
         match value.as_number() {
             Some(number) => number_to_string(number),
@@ -151,6 +132,9 @@ impl Runtime {
         }
         if let Some(string) = JsString::from_value(value) {
             return !string.is_empty();
+        }
+        if let Some(big) = BigInt::from_value(value) {
+            return !big.is_zero();
         }
         value
             .as_boolean()
@@ -177,12 +161,23 @@ impl Runtime {
                 false => Ok(result),
             };
         }
+        self.ordinary_to_primitive(&object, hint)
+    }
+
+    /// OrdinaryToPrimitive: the object's `valueOf` and `toString`, in the order `hint` asks.
+    pub(crate) fn ordinary_to_primitive(
+        &mut self,
+        object: &Object,
+        hint: Hint,
+    ) -> Result<Value, Exception> {
+        let value: Value = object.clone().into();
+        let value = &value;
         let methods = match hint {
             Hint::String => [Atom::TO_STRING, Atom::VALUE_OF],
             _ => [Atom::VALUE_OF, Atom::TO_STRING],
         };
         for method in methods {
-            let method = self.get(&object, method, value)?;
+            let method = self.get(object, method, value)?;
             if self.is_callable(&method) {
                 let result = self.call(&method, value, &[])?;
                 if !result.is::<JsObject>() {
@@ -204,15 +199,24 @@ impl Runtime {
             Type::Boolean => Ok(f64::from(u8::from(value.as_boolean() == Some(true)))),
             Type::String => {
                 let string = JsString::from_value(value).expect("a string");
-                self.charge(string.len() as u64)?;
+                self.charge(string.len() as u64 / BYTES_PER_UNIT)?;
                 Ok(string_to_number(&string))
             }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
+            Type::BigInt => Err(self.type_error("cannot convert a BigInt to a number")),
             Type::Object | Type::Number => {
                 let primitive = self.to_primitive(value, Hint::Number)?;
                 self.to_number(&primitive)
             }
         }
+    }
+
+    /// `x` written in `form`, charged a unit for each 128 limb operations of the big numbers
+    /// that took: nothing for most Numbers.
+    pub(crate) fn number_text(&mut self, x: f64, form: Form) -> Result<String, Exception> {
+        let (text, work) = luna_js_num::number_text(x, form);
+        self.charge(work / LIMB_OPS_PER_UNIT)?;
+        Ok(text)
     }
 
     /// ToString.
@@ -221,7 +225,8 @@ impl Runtime {
             return Ok(string);
         }
         if let Some(number) = value.as_number() {
-            return Ok(self.string(&number_to_string(number)));
+            let text = self.number_text(number, Form::Shortest)?;
+            return Ok(self.string(&text));
         }
         let fixed = match type_of(value) {
             Type::Undefined => Atom::UNDEFINED,
@@ -229,6 +234,10 @@ impl Runtime {
             Type::Boolean if value.as_boolean() == Some(true) => Atom::TRUE,
             Type::Boolean => Atom::FALSE,
             Type::Symbol => return Err(self.type_error("cannot convert a symbol to a string")),
+            Type::BigInt => {
+                let big = BigInt::from_value(value).expect("a BigInt");
+                return self.bigint_to_string(&big, 10);
+            }
             _ => {
                 let primitive = self.to_primitive(value, Hint::String)?;
                 return self.to_string(&primitive);
@@ -261,7 +270,8 @@ impl Runtime {
             Type::Boolean => Intrinsic::BooleanPrototype,
             Type::String => Intrinsic::StringPrototype,
             Type::Symbol => Intrinsic::SymbolPrototype,
-            // shortcut: a number's prototype is `%Object.prototype%` until `Number` exists.
+            Type::Number => Intrinsic::NumberPrototype,
+            Type::BigInt => Intrinsic::BigIntPrototype,
             _ => Intrinsic::ObjectPrototype,
         });
         proto.to_ref().expect("the realm has the prototype")
@@ -272,11 +282,15 @@ impl Runtime {
         if let Some(object) = value.to_ref::<JsObject>() {
             return Ok(object);
         }
+        if let Some(string) = JsString::from_value(value) {
+            let proto = self.intrinsic(Intrinsic::StringPrototype);
+            return Ok(self.string_object(&proto, string));
+        }
         let class = match type_of(value) {
             Type::Boolean => Class::Boolean(value.clone()),
             Type::Number => Class::Number(value.clone()),
-            Type::String => Class::String(value.clone()),
             Type::Symbol => Class::Symbol(value.clone()),
+            Type::BigInt => Class::BigInt(value.clone()),
             _ => {
                 let message = format!("cannot convert {} to an object", self.show(value));
                 return Err(self.type_error(&message));
@@ -295,6 +309,7 @@ impl Runtime {
             Type::Number => Atom::NUMBER,
             Type::String => Atom::STRING,
             Type::Symbol => Atom::SYMBOL,
+            Type::BigInt => Atom::BIGINT,
             Type::Object if self.is_callable(value) => Atom::FUNCTION,
             Type::Object => Atom::OBJECT,
         }
@@ -307,7 +322,10 @@ impl Runtime {
             (Some(x), Some(y)) => x == y,
             (None, None) => match (JsString::from_value(a), JsString::from_value(b)) {
                 (Some(x), Some(y)) => x == y,
-                _ => a.bits() == b.bits(),
+                _ => match (BigInt::from_value(a), BigInt::from_value(b)) {
+                    (Some(x), Some(y)) => bigint_equal(&x, &y),
+                    _ => a.bits() == b.bits(),
+                },
             },
             _ => false,
         }
@@ -324,6 +342,14 @@ impl Runtime {
             _ if nullish(&left) || nullish(&right) => nullish(&left) && nullish(&right),
             (Type::Number, Type::String) | (Type::String, Type::Number) => {
                 self.to_number(a)? == self.to_number(b)?
+            }
+            (Type::BigInt, Type::String | Type::Number) => {
+                let big = BigInt::from_value(a).expect("a BigInt");
+                self.bigint_compare(&big, b)? == Some(Ordering::Equal)
+            }
+            (Type::String | Type::Number, Type::BigInt) => {
+                let big = BigInt::from_value(b).expect("a BigInt");
+                self.bigint_compare(&big, a)? == Some(Ordering::Equal)
             }
             (Type::Boolean, _) => {
                 let number = Value::number(self.to_number(a)?);
@@ -367,8 +393,25 @@ impl Runtime {
             self.charge(comparison_units(&a, &b, true))?;
             return Ok(Some(x < y));
         }
-        let (x, y) = (self.to_number(&a)?, self.to_number(&b)?);
-        Ok(x.partial_cmp(&y).map(|order| order.is_lt()))
+        if let Some(big) = BigInt::from_value(&a)
+            && JsString::from_value(&b).is_some()
+        {
+            return Ok(self.bigint_compare(&big, &b)?.map(Ordering::is_lt));
+        }
+        if let Some(big) = BigInt::from_value(&b)
+            && JsString::from_value(&a).is_some()
+        {
+            return Ok(self.bigint_compare(&big, &a)?.map(Ordering::is_gt));
+        }
+        let order = match (self.to_numeric(&a)?, self.to_numeric(&b)?) {
+            (Numeric::Number(x), Numeric::Number(y)) => x.partial_cmp(&y),
+            (Numeric::BigInt(x), Numeric::BigInt(y)) => self.bigint_compare(&x, &y.into())?,
+            (Numeric::BigInt(x), Numeric::Number(y)) => crate::bigint::cmp_f64(&x.limbs(), y),
+            (Numeric::Number(x), Numeric::BigInt(y)) => {
+                crate::bigint::cmp_f64(&y.limbs(), x).map(Ordering::reverse)
+            }
+        };
+        Ok(order.map(Ordering::is_lt))
     }
 
     /// The two strings one after the other. Copying them is charged a unit of fuel per 64
@@ -415,7 +458,22 @@ impl Runtime {
             let (a, b) = (self.to_string(&a)?, self.to_string(&b)?);
             return Ok(self.concat(&a, &b)?.into());
         }
-        Ok(Value::number(self.to_number(&a)? + self.to_number(&b)?))
+        self.numeric(crate::bytecode::Op::Add, &a, &b)
+    }
+
+    /// An arithmetic or bitwise operator on two values: ToNumeric of each, then Numbers'
+    /// or BigInts' operator; a `TypeError` for a Number with a BigInt.
+    pub(crate) fn numeric(
+        &mut self,
+        op: crate::bytecode::Op,
+        a: &Value,
+        b: &Value,
+    ) -> Result<Value, Exception> {
+        match (self.to_numeric(a)?, self.to_numeric(b)?) {
+            (Numeric::Number(x), Numeric::Number(y)) => Ok(super::number_operator(op, x, y)),
+            (Numeric::BigInt(x), Numeric::BigInt(y)) => self.bigint_binary(op, &x, &y),
+            _ => Err(self.type_error("cannot mix a BigInt and a Number in arithmetic")),
+        }
     }
 
     /// The property `atom` of any value: GetV.

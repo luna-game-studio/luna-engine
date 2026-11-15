@@ -23,7 +23,9 @@ use oxc_semantic::{
 };
 use oxc_span::SourceType;
 
+use crate::limits::Terminated;
 pub(crate) use annex_b::{BlockFunctions, block_functions};
+
 pub use depth::{FUNCTION_UNITS, MAX_DEPTH};
 pub use nesting::MAX_NESTING;
 
@@ -36,7 +38,8 @@ pub enum Goal {
     Module,
 }
 
-/// Why a source is not a program: what a `SyntaxError` says.
+/// Why a source is not a program: what a `SyntaxError` says; or why compiling it stopped
+/// before the end.
 #[derive(Debug)]
 pub struct SyntaxError {
     /// What is wrong.
@@ -46,15 +49,26 @@ pub struct SyntaxError {
     /// Whether the source may well be a program, in syntax the engine does not compile
     /// yet: not an error of the source.
     pub unsupported: bool,
+    /// The limit that stopped the compile, which is no error of the source.
+    pub stopped: Option<Terminated>,
 }
 
 impl SyntaxError {
     pub(crate) fn new(message: impl Into<String>, offset: u32) -> SyntaxError {
-        let (message, unsupported) = (message.into(), false);
+        let (message, unsupported, stopped) = (message.into(), false, None);
         SyntaxError {
             message,
             offset,
             unsupported,
+            stopped,
+        }
+    }
+
+    /// The compile stopped at `offset` by the limit `why`.
+    pub(crate) fn stopped(why: Terminated, offset: u32) -> SyntaxError {
+        SyntaxError {
+            stopped: Some(why),
+            ..SyntaxError::new("the compile stopped at a limit", offset)
         }
     }
 

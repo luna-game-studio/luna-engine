@@ -95,12 +95,7 @@ impl Runtime {
                 }
                 let keys = self.string_keys(&proto)?;
                 let state = self.heap.get_mut(&walk);
-                // Every name this object had when the walk reached it hides the prototype's,
-                // also one deleted since.
-                for key in std::mem::replace(&mut state.keys, keys) {
-                    state.visited.insert(key.atom(), key);
-                }
-                (state.object, state.next) = (proto, 0);
+                (state.object, state.keys, state.next) = (proto, keys, 0);
                 self.heap.reaccount(&walk);
                 continue;
             };
@@ -108,6 +103,13 @@ impl Runtime {
             if self.heap.get(&walk).visited.contains_key(&key.atom()) {
                 continue;
             }
+            // Every name this object had when the walk reached it hides the prototype's, also
+            // one deleted since.
+            self.heap
+                .get_mut(&walk)
+                .visited
+                .insert(key.atom(), key.clone());
+            self.heap.reaccount(&walk);
             let object = object.to_ref::<JsObject>().expect("an object has keys");
             // A key deleted since the walk reached its object is not visited.
             let Some(own) = self.get_own_property(&object, key.atom())? else {

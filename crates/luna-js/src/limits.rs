@@ -149,6 +149,10 @@ pub const CELLS_PER_UNIT: u64 = 16;
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
 
+/// The limb operations of the big numbers writing a Number takes that a unit of fuel pays
+/// for: a unit takes about as long as one of a loop's.
+pub const LIMB_OPS_PER_UNIT: u64 = 128;
+
 /// A work whose time grows with what a script gives it, and what it is charged.
 #[derive(Clone, Copy, Debug)]
 pub struct Charge {
@@ -160,7 +164,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 17] = [
+pub const CHARGES: [Charge; 21] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -228,5 +232,21 @@ pub const CHARGES: [Charge; 17] = [
     Charge {
         work: "a walk along a chain of bound functions",
         per: "bound function of the chain (a call, new and instanceof)",
+    },
+    Charge {
+        work: "a Number's digits",
+        per: "128 limb operations of the big numbers writing a Number takes, and 64 characters toString with a radix, toFixed, toExponential and toPrecision write",
+    },
+    Charge {
+        work: "BigInt arithmetic and conversions",
+        per: "128 limb operations (the product of the operands' limbs for *, / and %, the square of the result's for **, half the limbs times the chunks of digits for converting to and from text, the limbs for comparing and copying)",
+    },
+    Charge {
+        work: "String's methods, the URI functions, escape and unescape",
+        per: "64 bytes of the string made, and 64 code units searched, compared or read",
+    },
+    Charge {
+        work: "JSON.parse and JSON.stringify",
+        per: "64 code units of the text read, 64 bytes of the text written, and member written",
     },
 ];

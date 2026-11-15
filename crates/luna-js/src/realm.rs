@@ -52,6 +52,15 @@ pub enum Intrinsic {
     String,
     StringPrototype,
     Math,
+    Number,
+    NumberPrototype,
+    ParseInt,
+    ParseFloat,
+    BigInt,
+    BigIntPrototype,
+    Json,
+    Date,
+    DatePrototype,
     IteratorPrototype,
     ArrayIteratorPrototype,
     StringIteratorPrototype,
@@ -286,6 +295,11 @@ impl Runtime {
     /// A `RangeError` to throw.
     pub fn range_error(&mut self, message: &str) -> Exception {
         Exception::new(self.error(Intrinsic::RangeErrorPrototype, message))
+    }
+
+    /// A `URIError` to throw.
+    pub fn uri_error(&mut self, message: &str) -> Exception {
+        Exception::new(self.error(Intrinsic::UriErrorPrototype, message))
     }
 }
 

@@ -342,6 +342,18 @@ fn the_full_run() {
     for directory in ["language", "built-ins", "annexB"] {
         show(directory, report.counts(directory));
     }
+    // Deeper directories, named by `LUNA_JS_COUNT` with commas between them.
+    let named = std::env::var("LUNA_JS_COUNT").unwrap_or_default();
+    let scope = run.scope().unwrap();
+    for directory in named.split(',').filter(|name| !name.is_empty()) {
+        let within = |path: &&String| path.starts_with(&format!("test/{directory}/"));
+        let in_scope = scope.iter().filter(within).count();
+        let failing = report.failures.iter().chain(&report.known);
+        let failing = failing.filter(|(path, _)| within(&path)).count();
+        let passed = in_scope - failing;
+        let rate = 100.0 * passed as f64 / in_scope.max(1) as f64;
+        println!("{directory}: {passed} of {in_scope} in scope pass ({rate:.2}%)");
+    }
 }
 
 /// The directories phase A is measured in: the language, and the built-ins of ECMA-262's

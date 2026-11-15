@@ -4,7 +4,7 @@
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 
-use super::expr::{Place, literal_key};
+use super::expr::Place;
 use super::{Compiled, Compiler, Control, Resolved, utf16};
 use crate::bytecode::{Op, Reg};
 
@@ -233,18 +233,17 @@ impl<'a> Compiler<'a, '_> {
             let mark = self.f().b.top;
             let kept = keys.map(|first| first + index as u32);
             let literal = match property.key {
-                Ok((key, computed)) => literal_key(key, computed),
-                Err(name) => Ok(Some(utf16(name))),
+                Ok((key, computed)) => self.literal_key(key, computed)?,
+                Err(name) => Some(utf16(name)),
             };
             let place = match literal {
-                Err(span) => return self.unsupported("this property key", span),
-                Ok(Some(name)) => {
+                Some(name) => {
                     if let Some(kept) = kept {
                         self.load_string(&name, kept);
                     }
                     Place::Field(value, self.name_const_utf16(&name))
                 }
-                Ok(None) => {
+                None => {
                     let key = match kept {
                         Some(kept) => kept,
                         None => self.temp(),

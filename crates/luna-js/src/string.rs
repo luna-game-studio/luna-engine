@@ -8,8 +8,9 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use crate::bigint::BigInt;
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
-use crate::limits::BYTES_PER_UNIT;
+use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT};
 
 /// A string's code units. A string that fits `Latin1` is never `Utf16`: equal strings have
 /// equal storage.
@@ -17,6 +18,13 @@ use crate::limits::BYTES_PER_UNIT;
 enum Units {
     Latin1(Box<[u8]>),
     Utf16(Box<[u16]>),
+}
+
+/// A string's code units as they are stored: a byte each, or two.
+#[derive(Clone, Copy)]
+pub enum CodeUnits<'a> {
+    Latin1(&'a [u8]),
+    Utf16(&'a [u16]),
 }
 
 /// The payload of a string's cell.
@@ -67,6 +75,41 @@ impl JsString {
         let mut builder = StringBuilder::new();
         units.iter().for_each(|unit| builder.push(*unit));
         builder.finish(heap)
+    }
+
+    /// The string of `units`, each one a Latin-1 character.
+    pub fn from_latin1(heap: &mut Heap, units: &[u8]) -> JsString {
+        let (units, hash) = (Units::Latin1(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
+    /// The string of `units`, kept where they are: each one a Latin-1 character.
+    pub(crate) fn from_latin1_vec(heap: &mut Heap, units: Vec<u8>) -> JsString {
+        let (units, hash) = (Units::Latin1(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
+    /// The string of `units`, kept where they are, of which one at least is above 255.
+    pub(crate) fn from_wide_vec(heap: &mut Heap, units: Vec<u16>) -> JsString {
+        debug_assert!(units.iter().any(|unit| *unit > 255), "a unit above 255");
+        let (units, hash) = (Units::Utf16(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
+    /// The code units from `start` to `end`, not included.
+    pub fn slice(&self, heap: &mut Heap, start: usize, end: usize) -> JsString {
+        match &self.0.units {
+            Units::Latin1(units) => JsString::from_latin1(heap, &units[start..end]),
+            Units::Utf16(units) => JsString::from_utf16(heap, &units[start..end]),
+        }
+    }
+
+    /// The code units where they are stored.
+    pub fn code_units(&self) -> CodeUnits<'_> {
+        match &self.0.units {
+            Units::Latin1(units) => CodeUnits::Latin1(units),
+            Units::Utf16(units) => CodeUnits::Utf16(units),
+        }
     }
 
     /// The string `value` refers to, when it refers to one.
@@ -145,12 +188,21 @@ impl PartialEq for JsString {
     }
 }
 
-/// The units of fuel comparing `a` and `b` costs when both are strings: a unit for each 64
-/// code units the comparison may read, none when they are the same string or, for
-/// equality, of different lengths.
+/// The units of fuel comparing `a` and `b` costs when both are strings, or both BigInts: a
+/// unit for each 64 code units the comparison may read, or each [`LIMB_OPS_PER_UNIT`]
+/// limbs; none when they are the same value or, for equality, of different lengths.
 pub(crate) fn comparison_units(a: &Value, b: &Value, ordering: bool) -> u64 {
-    match (JsString::from_value(a), JsString::from_value(b)) {
-        (Some(a), Some(b)) => a.comparison_units(&b, ordering),
+    if let (Some(a), Some(b)) = (JsString::from_value(a), JsString::from_value(b)) {
+        return a.comparison_units(&b, ordering);
+    }
+    match (BigInt::from_value(a), BigInt::from_value(b)) {
+        (Some(x), Some(y)) if !Ref::ptr_eq(&x, &y) => {
+            let (x, y) = (x.limb_count(), y.limb_count());
+            match ordering || x == y {
+                true => x.min(y) as u64 / LIMB_OPS_PER_UNIT,
+                false => 0,
+            }
+        }
         _ => 0,
     }
 }

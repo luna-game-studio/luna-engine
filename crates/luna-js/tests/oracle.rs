@@ -93,3 +93,86 @@ fn a_name_the_corpus_leaves_for_later_is_one_luna_js_does_not_have() {
     let built = ran.printed.lines().last();
     assert_eq!(built, Some(""), "take these out of their `later` lists");
 }
+
+#[test]
+fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
+    // The departure on powers of two: luna-js writes the fewest digits, QuickJS one more.
+    let outcome = |printed: &str| Outcome {
+        printed: printed.to_string(),
+        ended: Ended::Normal,
+        limit: None,
+    };
+    let (ours, theirs) = (
+        outcome("[5.960464477539063e-8, \"x\"] -5.960464477539063e-8\n"),
+        outcome("[5.9604644775390625e-8, \"x\"] -5.9604644775390625e-8\n"),
+    );
+    assert_eq!(difference("power.js", &ours, &theirs), None);
+    // A digit more on luna-js's side, another Number, or other text is a difference.
+    for (ours, theirs) in [
+        ("5.9604644775390625e-8\n", "5.960464477539063e-8\n"),
+        ("5.960464477539062e-8\n", "5.9604644775390625e-8\n"),
+        (
+            "[5.960464477539063e-8, \"y\"]\n",
+            "[5.9604644775390625e-8, \"x\"]\n",
+        ),
+        ("1.5 2\n", "1.5\n"),
+        // Text that reads as the same Number but is not how QuickJS writes one.
+        ("1.0\n", "1.00\n"),
+        ("1e21\n", "1e+21\n"),
+        ("7\n", "007\n"),
+        ("1.5\n", "1.50\n"),
+        ("Thu, 1 Jan 1970\n", "Thu, 01 Jan 1970\n"),
+        ("1970-01-01T1:05:00\n", "1970-01-01T01:05:00\n"),
+        // The same Number rounded at other counts of digits than QuickJS's 17.
+        ("0.1\n", "0.100000000000000006\n"),
+        ("0.1\n", "0.10000000000000000555\n"),
+        ("0.3\n", "0.299999999999999988898\n"),
+    ] {
+        let differs = difference("power.js", &outcome(ours), &outcome(theirs)).is_some();
+        assert!(differs, "{ours:?} and {theirs:?}");
+    }
+}
+
+#[test]
+fn large_bigints_and_their_text_end_as_quickjs_s_do_within_the_oracle_s_fuel() {
+    for source in [
+        "print(String(2n ** 1000000n).length);",
+        "print(1n == '1'.repeat(400000), 1n < '1'.repeat(400000));",
+        "BigInt('1'.repeat(400000));",
+        "BigInt('0'.repeat(400000) + '7');",
+        "print(BigInt('9'.repeat(315000)) % 1000n);",
+        "print((2n ** 1000000n).toString(3).length, (2n ** 1000000n).toString(36).length);",
+        // Around the count of digits official QuickJS refuses, in radix 10 and 16.
+        "var ns = [310000, 315000, 315653];
+         for (var i = 0; i < 3; i++) {
+             try { BigInt('9'.repeat(ns[i])); print(ns[i]); } catch (e) { print(ns[i], e.name); }
+         }",
+        "var ns = [262139, 262143, 262144];
+         for (var i = 0; i < 3; i++) {
+             try { BigInt('0x' + 'f'.repeat(ns[i])); print(ns[i]); } catch (e) { print(ns[i], e.name); }
+         }",
+    ] {
+        assert_eq!(compare("bigint.js", source), None, "{source}");
+    }
+    // A literal of those digits.
+    for digits in [310000, 315000] {
+        let source = format!("print({}n % 1000n);", "9".repeat(digits));
+        assert_eq!(compare("literal.js", &source), None, "{digits} digits");
+    }
+}
+
+#[test]
+fn long_numeric_texts_read_as_quickjs_reads_them() {
+    let source = "
+        var n = 1 << 20, ones = '1'.repeat(n), zeros = '0'.repeat(n);
+        var texts = [ones, '0.' + zeros + '123', ones + 'e-' + n, '1' + zeros + 'e-' + n,
+            zeros + '17', '\\u2000'.repeat(n) + '7', ones + 'x', '0x' + 'f'.repeat(n),
+            '-' + ones.slice(0, 400) + '.5e-380', ' '.repeat(n) + '-0'];
+        for (var i = 0; i < texts.length; i++) {
+            var t = texts[i];
+            print(i, Number(t), parseFloat(t), parseInt(t), parseInt(t, 16), 1n == t, 1n < t);
+            try { print(JSON.parse(t)); } catch (e) { print(e.name); }
+            try { print(BigInt(t) % 1000n); } catch (e) { print(e.name); }
+        }";
+    assert_eq!(compare("long_numbers.js", source), None);
+}

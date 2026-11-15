@@ -288,7 +288,7 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
 
 /// Built-ins that hold a list the script made while they call back into it, re-entered
 /// until the stack is full: 256 lists at once.
-const NESTED_LISTS: [&str; 4] = [
+const NESTED_LISTS: [&str; 6] = [
     "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
      Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
          depth++; Object.defineProperties({}, props); return {}; } });
@@ -297,6 +297,13 @@ const NESTED_LISTS: [&str; 4] = [
      Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
          depth++; Object.assign({}, src); return 1; } });
      Object.assign({}, src);",
+    "var src = {}; for (var i = 0; i < 200000; i++) src['k' + i] = i;
+     Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
+         depth++; JSON.stringify(src); return 1; } });
+     JSON.stringify(src);",
+    "var list = []; for (var i = 0; i < 200000; i++) list.push('k' + i);
+     var o = { get k0() { depth++; JSON.stringify(o, list); return 1; } };
+     JSON.stringify(o, list);",
     "var big = []; for (var i = 0; i < 65535; i++) big.push(i);
      function f() { depth++; return f.apply(null, big); }
      f();",
@@ -657,6 +664,22 @@ fn long_work() -> Vec<(&'static str, String, String)> {
              }",
             "f();",
         ),
+        (
+            "a Number's digits",
+            "var x = -5e-324;",
+            "for (var i = 0; i < 3000; i++) x.toString(2);",
+        ),
+        ("BigInt arithmetic and conversions", "", "2n ** 1000000n;"),
+        (
+            "String's methods, the URI functions, escape and unescape",
+            "",
+            "'ab'.repeat(2 ** 25);",
+        ),
+        (
+            "JSON.parse and JSON.stringify",
+            "var text = '[' + '1,'.repeat(1 << 20) + '1]';",
+            "JSON.parse(text);",
+        ),
     ];
     cases
         .into_iter()
@@ -877,4 +900,311 @@ fn the_values_a_rest_element_collects_while_its_iterator_runs_count_against_the_
     let thrown = host.run("test.js", &source).unwrap_err();
     assert_eq!(thrown.terminated, Some(Terminated::Memory));
     assert!(global_number(&mut host, "depth") < 200.0);
+}
+
+#[test]
+fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
+    for (setup, work) in [
+        ("", "2n ** 1000000n;"),
+        ("var big = 7n ** 100000n;", "big.toString();"),
+        ("var big = 7n ** 100000n;", "big.toString(3);"),
+        ("var text = String(7n ** 100000n);", "BigInt(text);"),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn string_methods_on_long_strings_stop_on_a_small_budget() {
+    let setup = "var long = 'a'.repeat(1 << 22), wide = long + '€';";
+    for work in [
+        "long.indexOf('b');",
+        "long.lastIndexOf('b');",
+        "long.includes('b');",
+        "long.indexOf('a'.repeat(4096) + 'b');",
+        "wide.indexOf('€x');",
+        "long.concat(long);",
+        "'x'.padStart(1 << 22);",
+        "'x'.padEnd(1 << 22, 'yz');",
+        "long.slice(1);",
+        "encodeURIComponent(long);",
+        "decodeURI(long);",
+        "escape(long);",
+        "unescape(long);",
+        "String.raw({ raw: { length: 1e6 } });",
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn json_on_long_texts_and_wide_values_stops_on_a_small_budget() {
+    let setup = "var text = '[' + '\"abc\",'.repeat(1 << 18) + '0]', long = 'x'.repeat(1 << 22);
+        var many = []; for (var i = 0; i < 100000; i++) many.push(i);
+        var keys = []; for (var k = 0; k < 2000; k++) keys.push('k' + k);
+        var objects = []; for (var o = 0; o < 2000; o++) objects.push({});";
+    for work in [
+        "JSON.parse(text);",
+        "JSON.stringify(long);",
+        "JSON.stringify(many);",
+        "JSON.stringify(many, null, 10);",
+        "JSON.stringify(objects, keys);",
+        "JSON.parse('[1,[2,[3]]]', function (k, v) { return v; }); JSON.parse(text, function (k, v) { return v; });",
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn a_long_property_list_finds_its_repeated_keys_in_time_linear_in_its_length() {
+    let mut host = Host::new();
+    let setup = "var list = []; for (var i = 0; i < 200000; i++) list.push('k' + i);";
+    host.run("setup.js", setup).unwrap();
+    host.rt.refuel(1_000_000);
+    let started = std::time::Instant::now();
+    host.run("work.js", "JSON.stringify({}, list);").unwrap();
+    let took = started.elapsed();
+    // The 200,000 keys take 30 to 90 ms in a debug build here (Intel Core i5-14490F, load
+    // 8 to 15), and took 5.9 s while each key was compared with every key before it.
+    assert!(took.as_secs_f64() < 0.5, "{took:?}");
+}
+
+#[test]
+fn an_error_message_names_a_long_bigint_or_string_without_writing_it_out() {
+    let mut host = Host::new();
+    let setup = "var big = (1n << 1048000n) - 1n, long = 'a'.repeat(1 << 26);";
+    host.run("setup.js", setup).unwrap();
+    for work in ["null[big];", "null[long];", "undefined[big] = 1;"] {
+        host.rt.refuel(10_000);
+        let started = std::time::Instant::now();
+        let source = format!("try {{ {work} }} catch (e) {{ print(e.message.length); }}");
+        host.run("work.js", &source).unwrap();
+        let took = started.elapsed();
+        let length: usize = host.take_output().trim().parse().unwrap();
+        assert!(length < 200, "{work}: a message of {length}");
+        // Writing out the BigInt took 0.7 s on 213 units in a debug build here (Intel Core
+        // i5-14490F), and the string held four times its size again in the host's memory.
+        assert!(took.as_secs_f64() < 0.1, "{work}: {took:?}");
+    }
+}
+
+#[test]
+fn an_error_message_shows_a_symbol_by_its_description_and_a_long_key_cut_short() {
+    let mut host = Host::new();
+    let source = r#"
+        var long = 'k'.repeat(100), pair = 'a' + '\ud83d\ude00'.repeat(100);
+        function message(f) { try { f(); } catch (e) { return e.message; } }
+        print(message(function () { BigInt(Symbol('d')); }));
+        print(message(function () { null[Symbol('d')]; }));
+        print(message(function () { null[Symbol()]; }));
+        print(message(function () { null[Symbol(long)]; }));
+        print(message(function () { var o; o[long]; }));
+        print(message(function () { var o; o.LONG; }));
+        print(message(function () { var o; o.LONG = 1; }));
+        print(message(function () { undefined[pair]; }).length);
+    "#;
+    host.run("test.js", &source.replace("LONG", &"k".repeat(100)))
+        .unwrap();
+    let cut = format!("{}...", "k".repeat(64));
+    let expected = format!(
+        "cannot convert Symbol(d) to a BigInt
+cannot read property Symbol(d) of null
+cannot read property Symbol() of null
+cannot read property Symbol({cut}) of null
+cannot read property \"{}\"... of undefined
+cannot read property '{cut}' of undefined
+cannot set property '{cut}' of undefined
+",
+        "k".repeat(64)
+    );
+    let output = host.take_output();
+    let (lines, last) = output.trim_end().rsplit_once('\n').unwrap();
+    assert_eq!(format!("{lines}\n"), expected);
+    // A pair of surrogates is kept whole or left out: 'a' and 31 pairs.
+    let length: usize = last.parse().unwrap();
+    assert!(length < 120, "{length}");
+}
+
+/// The time a unit of fuel takes for `work` done 2,000 times in a loop; the least of three
+/// runs.
+fn time_per_unit_of(work: &str) -> f64 {
+    time_per_unit_after("", work)
+}
+
+/// [`time_per_unit_of`] after `setup` ran.
+fn time_per_unit_after(setup: &str, work: &str) -> f64 {
+    let source = format!("var x; for (var i = 0; i < 2000; i++) x = {work};");
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            host.run("setup.js", setup).unwrap();
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", &source).unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_unit_of_fuel_spent_writing_a_number_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    for work in [
+        "String(5e-324)",
+        "String(1.5e-323)",
+        "String(1.7976931348623157e308)",
+        "'' + 2.2250738585072014e-308",
+        "(1.5e-323).toString(3)",
+        "(5e-324).toString(7)",
+        "(1.7976931348623157e308).toString(36)",
+        "(1.5e-323).toExponential()",
+        "(1.5e-323).toPrecision(100)",
+        "(1.7976931348623157e308).toPrecision(100)",
+        "(1e20 + 1).toFixed(100)",
+        "JSON.stringify(5e-324)",
+        "({})[5e-324]",
+    ] {
+        let unit = time_per_unit_of(work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.24 to 1.2
+        // times as long; 22 times for the text of 5e-324 before the work was charged.
+        assert!(
+            unit < 4.0 * plain,
+            "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
+        );
+    }
+}
+
+#[test]
+fn a_unit_of_fuel_spent_on_a_large_bigint_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    // `b` is `a` in a cell of its own: comparing them reads every limb.
+    let setup = "var a = (1n << 1048000n) + 1n, b = (1n << 1048000n) + 1n, c = -a;
+        var m = (1n << 16000n) + 1n, text = String(7n ** 5000n);";
+    let mut slow = Vec::new();
+    for work in [
+        "a ** 0n",
+        "c ** 1n",
+        "a === b",
+        "a == b",
+        "a !== b",
+        "Object.is(a, b)",
+        "Number(a)",
+        "Number(c)",
+        "a < b",
+        "a < 1.5",
+        "a == 1.5",
+        "m * m",
+        "m ** 3n",
+        "a / 3n",
+        "a % b",
+        "a + b",
+        "a << 1n",
+        "-a",
+        "BigInt.asUintN(1048000, c)",
+        "String(m)",
+        "m.toString(3)",
+        "BigInt(text)",
+        "m == text",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.03 to 1.9
+        // times as long; 8.9 times for a ** 0n, 5.6 for Number(c) and 4.7 for a === b
+        // before their limbs were charged.
+        if unit >= 4.0 * plain {
+            slow.push(format!("{work}: {:.1} times", unit / plain));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
+}
+
+#[test]
+fn a_long_bigint_literal_as_a_property_key_is_paid_for_by_the_program() {
+    let digits = "9".repeat(300_000);
+    for source in [format!("({{ {digits}n: 1 }});"), format!("{digits}n;")] {
+        // Room for the text, not for reading its digits and writing them out again.
+        let mut host = with_fuel(1_000_000);
+        let thrown = host.run("work.js", &source).unwrap_err();
+        assert_eq!(
+            thrown.terminated,
+            Some(Terminated::Fuel),
+            "{}",
+            &source[..20]
+        );
+    }
+}
+
+#[test]
+fn a_unit_of_fuel_spent_parsing_json_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    let setup = "var objects = '[' + '{},'.repeat(200) + '{}]',
+        arrays = '[' + '[],'.repeat(200) + '[]]',
+        repeated = '{' + '\"a\":0,'.repeat(200) + '\"a\":0}',
+        numbers = '[' + '0,'.repeat(200) + '0]';";
+    let mut slow = Vec::new();
+    for work in [
+        "JSON.parse(objects)",
+        "JSON.parse(arrays)",
+        "JSON.parse(repeated)",
+        "JSON.parse(numbers)",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
+        // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.13 to
+        // 0.28 times as long; 3 to 4.1 times before each value and member was charged.
+        if unit >= 4.0 * plain {
+            slow.push(format!("{work}: {:.1} times", unit / plain));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:#?}");
+}
+
+#[test]
+fn reading_a_number_from_a_long_text_is_charged_per_64_code_units() {
+    // 6 Mi digits are 98,304 units of 64: they fit a budget of 200,000.
+    let mut host = Host::new();
+    host.run("setup.js", "var s = '1'.repeat(6 << 20);")
+        .unwrap();
+    for work in [
+        "(1).toString(s);",
+        "Number(s);",
+        "parseInt(s);",
+        "parseFloat(s);",
+    ] {
+        host.rt.refuel(200_000);
+        let ended = host.run("work.js", work);
+        let thrown = ended.err().map(|thrown| thrown.terminated);
+        // toString's radix of 1.1e6291455 is a RangeError.
+        assert!(matches!(thrown, None | Some(None)), "{work}: {thrown:?}");
+    }
+}
+
+#[test]
+fn a_compile_that_owes_more_than_the_fuel_left_stops_out_of_fuel() {
+    // Three keys of 262,140 hex digits: reading and writing each costs about 2.1 million
+    // units, past what is left after the source's own.
+    let key = format!("0x{}n", "f".repeat(262_140));
+    let source =
+        format!("function f() {{ return [{{ {key}: 1 }}, {{ {key}: 2 }}, {{ {key}: 3 }}]; }}");
+    let mut host = with_fuel(source.len() as u64 + 100_000);
+    let started = std::time::Instant::now();
+    let thrown = host.run("keys.js", &source).unwrap_err();
+    let took = started.elapsed();
+    assert_eq!(thrown.terminated, Some(Terminated::Fuel));
+    // Stopped before the first key is read; all three were read and written, 2.4 s in a
+    // debug build here (Intel Core i5-14490F), before the fuel was checked.
+    assert!(took.as_secs_f64() < 0.5, "{took:?}");
 }

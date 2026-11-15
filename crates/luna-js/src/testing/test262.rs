@@ -511,6 +511,7 @@ impl Run {
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let mut host = Host::new();
+        host.rt.set_host(Box::new(super::SystemClock));
         host.rt.refuel(FUEL);
         host.install_262();
         let goal = if flag("module") {
@@ -646,14 +647,13 @@ pub fn sample(scope: &[String], count: usize) -> Vec<String> {
 
 /// The syntax the compiler refuses as not supported yet, as its message names it, with the
 /// slice that brings it.
-const LATER_SYNTAX: [(&str, &str); 12] = [
+const LATER_SYNTAX: [(&str, &str); 11] = [
     ("this property key", "C2"),
     ("a class", "B2"),
     ("super", "B2"),
     ("a private name", "B2"),
     ("a generator", "B3"),
     ("an async function", "B4"),
-    ("a BigInt", "C2"),
     ("a regular expression", "R3"),
     ("with", "M2"),
     ("a module's syntax", "M1"),

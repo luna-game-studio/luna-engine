@@ -457,7 +457,7 @@
 - [x] 包 1 核心（A1–A4）：`luna-js` 的值、堆、atom、字符串与 `luna-js-num`；对象、shape、属性、原生函数；oxc 前端、寄存器字节码、全局代码与 test262 运行器；函数、闭包、调用、异常与尾调用 — #463
 - [x] 包 2 全局对象、对照与限额（A5、A6、H1）：全局对象与基础对象（第 19–20 章）；测试专用的官方 QuickJS、语料与程序生成器；fuel、计量内存、栈，原生与 wasm32 一致 — #467
 - [x] 包 3 语言（B1–B5）：解构、展开、迭代、模板与计算键；类与私有名；生成器；Promise、任务队列、async 函数与异步迭代；Annex B 的语言部分与非严格模式 — #469
-- [ ] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
+- [x] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
 - [ ] 包 5 集合、迭代与反射（C4、C7、C9、C10、C12）：`Array`；`Map`、`Set`、`WeakMap`、`WeakSet` 与 `groupBy`；`Iterator` 及其辅助方法；`Reflect` 与 `Proxy`；`WeakRef` 与 `FinalizationRegistry` — #477
 - [ ] 包 6 二进制数据与共享内存（C5、C6、M3）：`ArrayBuffer`、`SharedArrayBuffer` 与 `DataView`；类型化数组与 `Float16Array`；agent 与 `Atomics` — #478
 - [ ] 包 7 Unicode 与正则（R1–R4）：移植 `libunicode`（大小写映射、规范化、表）和 `libregexp`（解析、编译、匹配），`RegExp` 与 `String` 的正则方法，字符串属性、`v` 标志的集合与 Annex B 的正则 — #486

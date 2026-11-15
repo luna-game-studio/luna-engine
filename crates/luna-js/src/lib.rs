@@ -16,9 +16,11 @@
 #![allow(clippy::wrong_self_convention)]
 
 pub mod atom;
+pub mod bigint;
 mod builtins;
 pub mod bytecode;
 mod compile;
+pub mod embed;
 pub mod front;
 pub mod fuzz;
 #[allow(unsafe_code)]
