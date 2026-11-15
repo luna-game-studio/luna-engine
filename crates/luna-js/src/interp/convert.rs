@@ -3,10 +3,11 @@
 
 use crate::atom::{Atom, Key, Name, Symbol};
 use crate::heap::Value;
+use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::{JsString, StringBuilder};
+use crate::string::{JsString, STRING_SIZE, StringBuilder, comparison_units};
 
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,7 +68,20 @@ pub fn number_to_string(number: f64) -> String {
     let sign = if number < 0.0 { "-" } else { "" };
     let scientific = format!("{:e}", number.abs());
     let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
-    let digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
+    let mut digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
+    // Of two strings of the shortest length that are as close, Rust writes the larger and
+    // ECMA-262 the one that ends even. Only numbers of 16 or 17 digits have two.
+    if digits.len() >= 16 && digits.ends_with(['1', '3', '5', '7', '9']) {
+        // Every digit the number has: a Number has at most 767.
+        let exact = format!("{:.800e}", number.abs());
+        let exact: String = exact.chars().take_while(|digit| *digit != 'e').collect();
+        let exact = exact.replace('.', "");
+        let (even, rest) = exact.split_at(digits.len());
+        let same = format!("{}.{}e{exponent}", &even[..1], &even[1..]).parse() == Ok(number.abs());
+        if rest.trim_end_matches('0') == "5" && same {
+            digits = even.to_string();
+        }
+    }
     // The digits are `0.digits` times ten to the power `point`.
     let point = exponent.parse::<i32>().expect("an integer") + 1;
     let count = digits.len() as i32;
@@ -96,66 +110,12 @@ pub fn number_to_string(number: f64) -> String {
 
 /// Whether `unit` is white space or a line terminator to `trim` and to a number's text.
 pub fn is_white_space(unit: u16) -> bool {
-    matches!(
-        unit,
-        0x09..=0x0D | 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF
-    )
+    luna_js_num::is_white_space(unit)
 }
 
 /// The number a string converts to: ECMA-262's StringToNumber.
-// shortcut: Rust's correctly rounded parse after the grammar is checked here, and a radix
-// literal summed digit by digit, which rounds more than once above 2^53; string-to-number
-// in `luna-js-num` replaces it.
 pub fn string_to_number(string: &JsString) -> f64 {
-    let units: Vec<u16> = string.units().collect();
-    let start = units.iter().position(|unit| !is_white_space(*unit));
-    let Some(start) = start else { return 0.0 };
-    let end = units
-        .iter()
-        .rposition(|unit| !is_white_space(*unit))
-        .map_or(0, |last| last + 1);
-    let Ok(text) = String::from_utf16(&units[start..end]) else {
-        return f64::NAN;
-    };
-    let radix = match text.get(..2) {
-        Some("0x" | "0X") => 16,
-        Some("0o" | "0O") => 8,
-        Some("0b" | "0B") => 2,
-        _ => 10,
-    };
-    if radix != 10 {
-        let mut digits = text[2..].chars().map(|digit| digit.to_digit(radix));
-        let sum = digits.try_fold(0.0, |sum, digit| {
-            Some(sum * f64::from(radix) + f64::from(digit?))
-        });
-        return sum.filter(|_| text.len() > 2).unwrap_or(f64::NAN);
-    }
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(&text);
-    if unsigned == "Infinity" {
-        return if text.starts_with('-') {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
-    }
-    // Digits with at most one point, then an optional exponent: what Rust parses too, but
-    // for the names it also accepts.
-    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
-        None => (unsigned, None),
-    };
-    let all_digits =
-        |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let mantissa_ok = (whole.is_empty() || all_digits(whole))
-        && (fraction.is_empty() || all_digits(fraction))
-        && !(whole.is_empty() && fraction.is_empty());
-    let exponent_ok = exponent
-        .is_none_or(|exponent| all_digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)));
-    if !mantissa_ok || !exponent_ok {
-        return f64::NAN;
-    }
-    text.parse().unwrap_or(f64::NAN)
+    luna_js_num::string_to_number(&string.units().collect::<Vec<u16>>())
 }
 
 impl Runtime {
@@ -242,9 +202,11 @@ impl Runtime {
             Type::Undefined => Ok(f64::NAN),
             Type::Null => Ok(0.0),
             Type::Boolean => Ok(f64::from(u8::from(value.as_boolean() == Some(true)))),
-            Type::String => Ok(string_to_number(
-                &JsString::from_value(value).expect("a string"),
-            )),
+            Type::String => {
+                let string = JsString::from_value(value).expect("a string");
+                self.charge(string.len() as u64)?;
+                Ok(string_to_number(&string))
+            }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
             Type::Object | Type::Number => {
                 let primitive = self.to_primitive(value, Hint::Number)?;
@@ -294,10 +256,15 @@ impl Runtime {
     }
 
     /// The object property lookups on a primitive start from.
-    fn primitive_proto(&self, _: &Value) -> Object {
-        // Every primitive's prototype is `%Object.prototype%` until its own exists.
-        let proto = self.intrinsic(Intrinsic::ObjectPrototype);
-        proto.to_ref().expect("the realm has its object prototype")
+    fn primitive_proto(&self, value: &Value) -> Object {
+        let proto = self.intrinsic(match type_of(value) {
+            Type::Boolean => Intrinsic::BooleanPrototype,
+            Type::String => Intrinsic::StringPrototype,
+            Type::Symbol => Intrinsic::SymbolPrototype,
+            // shortcut: a number's prototype is `%Object.prototype%` until `Number` exists.
+            _ => Intrinsic::ObjectPrototype,
+        });
+        proto.to_ref().expect("the realm has the prototype")
     }
 
     /// ToObject.
@@ -333,8 +300,9 @@ impl Runtime {
         }
     }
 
-    /// IsStrictlyEqual: `===`.
-    pub fn strictly_equal(&self, a: &Value, b: &Value) -> bool {
+    /// IsStrictlyEqual: `===`. Comparing two long strings is owed as fuel.
+    pub fn strictly_equal(&mut self, a: &Value, b: &Value) -> bool {
+        self.owed += comparison_units(a, b, false);
         match (a.as_number(), b.as_number()) {
             (Some(x), Some(y)) => x == y,
             (None, None) => match (JsString::from_value(a), JsString::from_value(b)) {
@@ -396,26 +364,45 @@ impl Runtime {
             (self.to_primitive(a, Hint::Number)?, b)
         };
         if let (Some(x), Some(y)) = (JsString::from_value(&a), JsString::from_value(&b)) {
+            self.charge(comparison_units(&a, &b, true))?;
             return Ok(Some(x < y));
         }
         let (x, y) = (self.to_number(&a)?, self.to_number(&b)?);
         Ok(x.partial_cmp(&y).map(|order| order.is_lt()))
     }
 
-    /// The two strings one after the other.
-    pub fn concat(&mut self, a: &JsString, b: &JsString) -> JsString {
+    /// The two strings one after the other. Copying them is charged a unit of fuel per 64
+    /// bytes.
+    pub fn concat(&mut self, a: &JsString, b: &JsString) -> Result<JsString, Exception> {
         if a.is_empty() {
-            return b.clone();
+            return Ok(b.clone());
         }
         if b.is_empty() {
-            return a.clone();
+            return Ok(a.clone());
         }
+        let latin1 = a.is_latin1() && b.is_latin1();
+        let bytes = self.string_room(a.len() + b.len(), latin1)?;
+        self.charge(bytes / BYTES_PER_UNIT)?;
         // shortcut: every concatenation copies both strings; ropes when a gate on string
         // building in loops asks.
         let mut builder = StringBuilder::new();
         builder.push_string(a);
         builder.push_string(b);
-        builder.finish(&mut self.heap)
+        Ok(builder.finish(&mut self.heap))
+    }
+
+    /// Checks that a string of `length` code units, a byte each when `latin1`, may be made:
+    /// it is not longer than [`MAX_STRING_LENGTH`] and fits under the memory cap. Returns
+    /// the bytes its units take.
+    pub(crate) fn string_room(&mut self, length: usize, latin1: bool) -> Result<u64, Exception> {
+        if length > MAX_STRING_LENGTH {
+            return Err(self.range_error("the string would be longer than 2^30 - 1 code units"));
+        }
+        let bytes = length as u64 * if latin1 { 1 } else { 2 };
+        if !self.fits(STRING_SIZE + bytes) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        Ok(bytes)
     }
 
     /// `a + b`.
@@ -426,7 +413,7 @@ impl Runtime {
         );
         if JsString::from_value(&a).is_some() || JsString::from_value(&b).is_some() {
             let (a, b) = (self.to_string(&a)?, self.to_string(&b)?);
-            return Ok(self.concat(&a, &b).into());
+            return Ok(self.concat(&a, &b)?.into());
         }
         Ok(Value::number(self.to_number(&a)? + self.to_number(&b)?))
     }
@@ -480,18 +467,53 @@ impl Runtime {
 
     /// `value instanceof target`.
     pub fn instance_of(&mut self, value: &Value, target: &Value) -> Result<bool, Exception> {
-        let Some(constructor) = target.to_ref::<JsObject>() else {
-            return Err(self.type_error("the right-hand side of 'instanceof' is not an object"));
-        };
-        let method = self.get(&constructor, Atom::SYMBOL_HAS_INSTANCE, target)?;
-        if !method.is_undefined() && !method.is_null() {
-            let result = self.call(&method, target, std::slice::from_ref(value))?;
-            return Ok(self.to_boolean(&result));
+        // A bound function's test is its target's: a chain of them is walked here, a step
+        // at a time, while each uses `Function.prototype[Symbol.hasInstance]`.
+        let ordinary = self.intrinsic(Intrinsic::FunctionHasInstance);
+        let mut target = target.clone();
+        loop {
+            let Some(constructor) = target.to_ref::<JsObject>() else {
+                return Err(self.type_error("the right-hand side of 'instanceof' is not an object"));
+            };
+            let method = self.get(&constructor, Atom::SYMBOL_HAS_INSTANCE, &target)?;
+            let is_ordinary = method.bits() == ordinary.bits();
+            if !is_ordinary && !method.is_undefined() && !method.is_null() {
+                let result = self.call(&method, &target, std::slice::from_ref(value))?;
+                return Ok(self.to_boolean(&result));
+            }
+            if !self.is_callable(&target) {
+                return match is_ordinary {
+                    true => Ok(false),
+                    false => {
+                        Err(self.type_error("the right-hand side of 'instanceof' is not callable"))
+                    }
+                };
+            }
+            match self.bound(&target) {
+                Some(bound) => target = bound.target.clone(),
+                None => return self.ordinary_has_instance(&target, value),
+            }
+            self.charge(1)?;
         }
+    }
+
+    /// ECMA-262's OrdinaryHasInstance: whether the `prototype` of the function `target` is
+    /// in the prototype chain of `value`.
+    pub fn ordinary_has_instance(
+        &mut self,
+        target: &Value,
+        value: &Value,
+    ) -> Result<bool, Exception> {
         if !self.is_callable(target) {
-            return Err(self.type_error("the right-hand side of 'instanceof' is not callable"));
+            return Ok(false);
         }
-        // OrdinaryHasInstance.
+        if let Some(bound) = self.bound(target) {
+            let bound_target = bound.target.clone();
+            return self.instance_of(value, &bound_target);
+        }
+        let constructor = target
+            .to_ref::<JsObject>()
+            .expect("a function is an object");
         let Some(mut object) = value.to_ref::<JsObject>() else {
             return Ok(false);
         };
@@ -502,6 +524,7 @@ impl Runtime {
             ));
         }
         loop {
+            self.charge(1)?;
             let proto = self.get_prototype_of(&object)?;
             if proto.bits() == prototype.bits() {
                 return Ok(true);

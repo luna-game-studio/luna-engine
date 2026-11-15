@@ -258,6 +258,7 @@ impl<'a> Compiler<'a, '_> {
                 self.position(new.span);
                 let count = new.arguments.len() as u32;
                 self.emit(Op::Construct, &[dst, callee, first, count]);
+                self.name_callee(&new.callee);
             }
             Expression::NewTarget(_) => self.emit(Op::LoadNewTarget, &[dst]),
             Expression::FunctionExpression(function) => {
@@ -294,7 +295,20 @@ impl<'a> Compiler<'a, '_> {
         self.position(call.span);
         let count = call.arguments.len() as u32;
         self.emit(Op::Call, &[dst, callee, this, first, count]);
+        self.name_callee(&call.callee);
         Ok(())
+    }
+
+    /// Records what the call just emitted calls, when `callee` names it: a name or a
+    /// member with a name.
+    pub(super) fn name_callee(&mut self, callee: &Expression<'a>) {
+        let name = match callee {
+            Expression::Identifier(identifier) => identifier.name.as_str(),
+            Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+            _ => return,
+        };
+        let name = self.name_const(name);
+        self.f().b.name_callee(name);
     }
 
     /// Evaluates what a call calls, its `this` and its arguments: their registers, the
@@ -401,7 +415,7 @@ impl<'a> Compiler<'a, '_> {
         }
     }
 
-    fn set(&mut self, place: Place, value: Reg) {
+    pub(super) fn set(&mut self, place: Place, value: Reg) {
         match place {
             Place::Field(object, name) => self.emit(Op::SetField, &[object, name, value]),
             Place::Elem(object, key) => self.emit(Op::SetElem, &[object, key, value]),
@@ -410,12 +424,18 @@ impl<'a> Compiler<'a, '_> {
 
     /// The member an assignment or an update targets, evaluated once. When the member is
     /// read before it is written, a computed key is converted to a property key first.
-    fn target_place(&mut self, target: &MemberExpression<'a>, reads: bool) -> Compiled<Place> {
+    pub(super) fn target_place(
+        &mut self,
+        target: &MemberExpression<'a>,
+        reads: bool,
+    ) -> Compiled<Place> {
         let Some((object, key, _)) = member(target) else {
             return self.unsupported("a private name", target.span());
         };
         let place = self.place(object, key, false, false)?;
-        if let (Place::Elem(_, key), true) = (place, reads) {
+        if let (Place::Elem(object, key), true) = (place, reads) {
+            self.position(target.span());
+            self.emit(Op::CheckCoercible, &[object, key]);
             self.emit(Op::ToPropertyKey, &[key, key]);
         }
         Ok(place)

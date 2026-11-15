@@ -4,8 +4,8 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
-use super::{Compiled, Compiler, Control, Loc, utf16};
-use crate::bytecode::{Label, Op};
+use super::{Compiled, Compiler, Control, Loc, Var, utf16};
+use crate::bytecode::{Builder, Label, Op};
 
 impl<'a> Compiler<'a, '_> {
     /// The statements of a block or a function: its function declarations first.
@@ -103,6 +103,7 @@ impl<'a> Compiler<'a, '_> {
                 self.end_loop(done);
             }
             Statement::ForStatement(for_loop) => self.for_loop(for_loop)?,
+            Statement::ForInStatement(for_in) => self.for_in(for_in)?,
             Statement::BreakStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
                 self.leave_to(label, false);
@@ -290,6 +291,59 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
+    fn for_in(&mut self, for_in: &ForInStatement<'a>) -> Compiled {
+        let scope = for_in
+            .scope_id
+            .get()
+            .expect("the analysis numbers each scope");
+        let mark = self.enter_scope(scope);
+        // The object is evaluated while a `let` or `const` of the head is not initialised.
+        let (walk, key) = (self.temp(), self.temp());
+        self.expr(&for_in.right, key)?;
+        self.emit(Op::ForInStart, &[walk, key]);
+        let (next, done) = self.begin_loop();
+        self.bind(next);
+        self.position(for_in.span);
+        self.emit(Op::ForInNext, &[key, walk, Builder::to(done)]);
+        let scratch = self.f().b.top;
+        match &for_in.left {
+            ForStatementLeft::VariableDeclaration(declaration) => {
+                let [declarator] = declaration.declarations.as_slice() else {
+                    unreachable!("the parser takes one binding in the head of a for-in loop");
+                };
+                if declarator.init.is_some() {
+                    return self.unsupported("an initializer in a for-in head", declarator.span);
+                }
+                let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
+                    return self.unsupported("destructuring", declarator.span);
+                };
+                let (symbol, binding) = self.binding(identifier);
+                if let (Var::Cell(cell), true) = (binding.var, self.is_lexical(symbol)) {
+                    // Each iteration has its own binding for the closures it makes.
+                    self.emit(Op::NewRefUninit, &[cell]);
+                }
+                self.initialize(symbol, binding, key);
+            }
+            ForStatementLeft::AssignmentTargetIdentifier(identifier) => {
+                let binding = self.reference(identifier);
+                self.write(binding, key);
+            }
+            left => match left.as_member_expression() {
+                Some(target) => {
+                    let place = self.target_place(target, false)?;
+                    self.set(place, key);
+                }
+                None => return self.unsupported("destructuring", left.span()),
+            },
+        }
+        self.f().b.top = scratch;
+        self.stmt(&for_in.body)?;
+        self.jump(Op::Jump, None, next);
+        self.end_loop(done);
+        self.exit_scope(scope, mark);
+        Ok(())
+    }
+
     fn switch(&mut self, switch: &SwitchStatement<'a>) -> Compiled {
         let discriminant = self.value(&switch.discriminant)?;
         let scope = switch
@@ -338,7 +392,7 @@ impl<'a> Compiler<'a, '_> {
 /// What a statement the compiler does not take yet is called.
 fn statement_name(statement: &Statement) -> &'static str {
     match statement {
-        Statement::ForInStatement(_) | Statement::ForOfStatement(_) => "iteration over an object",
+        Statement::ForOfStatement(_) => "iteration over an object",
         Statement::WithStatement(_) => "with",
         Statement::ClassDeclaration(_) => "a class",
         _ => "a module's syntax",

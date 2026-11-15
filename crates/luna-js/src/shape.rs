@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+use crate::limits::CELLS_PER_UNIT;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -281,6 +283,9 @@ pub struct Shapes {
     by_hash: HashMap<u32, Vec<u32>, BuildHasherDefault<IdHasher>>,
     /// How many cycle passes the heap had run when the freed shapes were last taken out.
     swept: u64,
+    /// The shapes of a hash compared past the fourth of each lookup, which the runtime
+    /// charges as fuel: a script can make the hashes collide.
+    excess: Cell<u64>,
 }
 
 impl Shapes {
@@ -289,6 +294,7 @@ impl Shapes {
             list: heap.alloc(ShapeList(Vec::new())),
             by_hash: HashMap::default(),
             swept: heap.passes(),
+            excess: Cell::new(0),
         }
     }
 
@@ -298,6 +304,10 @@ impl Shapes {
             return;
         }
         self.swept = heap.passes();
+        // The shapes visited are owed as fuel at the cycle passes' rate.
+        let visited = heap.get(&self.list).0.len() as u64;
+        self.excess
+            .set(self.excess.get() + visited.div_ceil(CELLS_PER_UNIT));
         heap.get_mut(&self.list).0.retain(Ref::has_payload);
         self.by_hash.clear();
         for (shape, position) in heap.get(&self.list).0.iter().zip(0..) {
@@ -309,8 +319,27 @@ impl Shapes {
     fn find(&self, heap: &Heap, hash: u32, is: impl Fn(&Shape) -> bool) -> Option<Ref<Shape>> {
         let list = &heap.get(&self.list).0;
         let candidates = self.by_hash.get(&hash)?.iter();
-        let mut shapes = candidates.map(|position| &list[*position as usize]);
-        shapes.find(|shape| is(heap.get(shape))).cloned()
+        let mut compared: u64 = 0;
+        let found = candidates
+            .map(|position| &list[*position as usize])
+            .find(|shape| {
+                compared += 1;
+                is(heap.get(shape))
+            })
+            .cloned();
+        let excess = compared.saturating_sub(4);
+        self.excess.set(self.excess.get() + excess);
+        found
+    }
+
+    /// The shapes compared past the fourth of each lookup since the last time this was
+    /// asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess.get() != 0
+    }
+
+    pub(crate) fn take_excess(&mut self) -> u64 {
+        self.excess.take()
     }
 
     fn insert(&mut self, heap: &mut Heap, shape: Shape) -> Ref<Shape> {

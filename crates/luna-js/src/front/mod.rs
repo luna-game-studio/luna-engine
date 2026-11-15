@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod depth;
 mod nesting;
 
 use oxc_allocator::Allocator;
@@ -13,6 +14,7 @@ use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::{ScopeFlags, ScopeId, Scoping, Semantic, SemanticBuilder, SymbolId};
 use oxc_span::SourceType;
 
+pub use depth::{FUNCTION_UNITS, MAX_DEPTH};
 pub use nesting::MAX_NESTING;
 
 /// What a source is parsed as.
@@ -66,7 +68,7 @@ pub(crate) fn parse<'a>(
     text: &'a str,
     goal: Goal,
 ) -> Result<Program<'a>, SyntaxError> {
-    nesting::check(text)?;
+    nesting::check(text, goal)?;
     let source_type = match goal {
         Goal::Script => SourceType::script(),
         Goal::Module => SourceType::mjs(),
@@ -83,7 +85,10 @@ pub(crate) fn parse<'a>(
     match parsed.diagnostics.errors().next() {
         Some(error) => Err(SyntaxError::from_oxc(error)),
         None if parsed.fatal_error => Err(SyntaxError::new("the source is not a program", 0)),
-        None => Ok(parsed.program),
+        None => {
+            depth::check(&parsed.program)?;
+            Ok(parsed.program)
+        }
     }
 }
 

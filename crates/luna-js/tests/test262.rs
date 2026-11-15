@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::thread::available_parallelism;
 use std::time::Instant;
 
-use luna_js::testing::test262::{Counts, Run, at_pin, metadata, sample, sources_in};
+use luna_js::testing::test262::{Counts, Later, Run, at_pin, metadata, pruned, sample, sources_in};
 
 /// A checkout of test262 with an empty harness and the tests given.
 fn checkout(name: &str, tests: &[(&str, &str)]) -> PathBuf {
@@ -287,6 +287,16 @@ fn the_sample_runs() {
     let mut run = Run::at_the_pin().unwrap();
     let scope = run.scope().unwrap();
     run.only = Some(sample(&scope, 500));
+    if std::env::var_os("LUNA_JS_PRUNE_KNOWN").is_some() {
+        // Rewrites the list without the tests that pass now, the others under what each
+        // waits for. A failing test the list does not have is not added: it fails below.
+        let listed = std::mem::take(&mut run.known_failures);
+        let failing = run.run(threads()).unwrap().failures;
+        let later = Later::new(&run.test262).unwrap();
+        run.known_failures = pruned(&listed, &failing, &later).unwrap();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("test262/known_failures.toml");
+        fs::write(file, &run.known_failures).unwrap();
+    }
     let report = run.run(threads()).unwrap();
     show("the sample", report.counts(""));
     for directory in ["language", "built-ins", "annexB"] {
@@ -332,4 +342,83 @@ fn the_full_run() {
     for directory in ["language", "built-ins", "annexB"] {
         show(directory, report.counts(directory));
     }
+}
+
+/// The directories phase A is measured in: the language, and the built-ins of ECMA-262's
+/// clauses 19 and 20.
+const PHASE_A: [&str; 13] = [
+    "language/",
+    "built-ins/Object/",
+    "built-ins/Function/",
+    "built-ins/Boolean/",
+    "built-ins/Symbol/",
+    "built-ins/Error/",
+    "built-ins/NativeErrors/",
+    "built-ins/AggregateError/",
+    "built-ins/global/",
+    "built-ins/isFinite/",
+    "built-ins/isNaN/",
+    "built-ins/parseFloat/",
+    "built-ins/parseInt/",
+];
+
+/// Phase A's target: of the tests of its directories that do not wait for what a later
+/// slice brings, 90% pass; and 25% of the whole scope pass. A failing test waits for a
+/// later slice when its failure names syntax the compiler refuses as not supported yet, a
+/// global of ECMA-262 the realm lacks, or a built-in function the realm lacks.
+#[test]
+#[ignore = "the whole of test262 in scope: minutes"]
+fn phase_a_reaches_its_target() {
+    let run = Run::at_the_pin().unwrap();
+    let report = run.run(threads()).unwrap();
+    let later = Later::new(&run.test262).unwrap();
+    let within = |path: &str, directory: &str| path.starts_with(&format!("test/{directory}"));
+    let failing = || report.failures.iter().chain(&report.known);
+    let (mut passed, mut ours, mut waiting) = (0, 0, 0);
+    let mut waits: std::collections::BTreeMap<String, u32> = Default::default();
+    for directory in PHASE_A {
+        let (mut fail, mut wait) = (0, 0);
+        for (_, why) in failing().filter(|(path, _)| within(path, directory)) {
+            match later.waits_for(why) {
+                Some((what, slice)) => {
+                    wait += 1;
+                    *waits.entry(format!("{what} ({slice})")).or_default() += 1;
+                }
+                None => fail += 1,
+            }
+        }
+        let pass = report.counts(directory.trim_end_matches('/')).passed;
+        let rate = 100.0 * f64::from(pass) / f64::from((pass + fail).max(1));
+        println!(
+            "{directory}: {pass} pass, {fail} fail, {wait} wait for a later slice ({rate:.2}%)"
+        );
+        (passed, ours, waiting) = (passed + pass, ours + fail, waiting + wait);
+    }
+    let mut waits: Vec<(String, u32)> = waits.into_iter().collect();
+    waits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    for (what, count) in waits.iter().take(40) {
+        println!("  waiting for {what}: {count}");
+    }
+    let rate = f64::from(passed) / f64::from(passed + ours);
+    let everything = report.counts("");
+    let whole = f64::from(everything.passed) / f64::from(everything.scope());
+    println!(
+        "phase A: {passed} pass, {ours} fail, {waiting} wait for a later slice: {:.2}%; the scope: {} of {} pass ({:.2}%)",
+        100.0 * rate,
+        everything.passed,
+        everything.scope(),
+        100.0 * whole
+    );
+    let ours: Vec<String> = failing()
+        .filter(|(path, why)| {
+            PHASE_A.iter().any(|directory| within(path, directory))
+                && later.waits_for(why).is_none()
+        })
+        .map(|(path, why)| format!("{path}: {why}\n"))
+        .collect();
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test262");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("phase_a_failures.txt"), ours.concat()).unwrap();
+    assert!(rate >= 0.90, "{:.2}% of phase A's tests pass", 100.0 * rate);
+    assert!(whole >= 0.25, "{:.2}% of the scope pass", 100.0 * whole);
 }

@@ -14,6 +14,7 @@
 
 mod value;
 
+use crate::limits::CELLS_PER_UNIT;
 use std::alloc::{Layout, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
@@ -291,6 +292,13 @@ struct Inner {
     threshold: Cell<u64>,
     /// How many cycle passes have run.
     passes: Cell<u64>,
+    /// How many cells, and references from them, the cycle passes walked that no fuel has
+    /// paid for yet.
+    walked: Cell<u64>,
+    /// The accounted size the cells may reach.
+    cap: Cell<u64>,
+    /// Whether an allocation took the accounted size past the cap, also after a pass.
+    over: Cell<bool>,
     /// How many cells have their payload.
     cells: Cell<usize>,
     /// Whether the `Heap` exists.
@@ -298,11 +306,23 @@ struct Inner {
 }
 
 impl Inner {
+    /// Marks the heap over its cap when `size` more bytes would take the accounted size past
+    /// it, also after a cycle pass.
+    fn check_cap(&self, size: u64) {
+        if !self.over.get() && self.accounted.get().saturating_add(size) > self.cap.get() {
+            self.collect();
+            if self.accounted.get().saturating_add(size) > self.cap.get() {
+                self.over.set(true);
+            }
+        }
+    }
+
     /// The cycle pass: frees every cell that holds references and is reached from no
     /// reference outside the cells that hold references.
     fn collect(&self) {
         self.passes.set(self.passes.get() + 1);
         let cells = self.hold();
+        self.walked.set(self.walked.get() + cells.len() as u64);
         let reached = self.reached(&cells);
         self.settle(cells, |index| reached[index] != 0);
     }
@@ -345,10 +365,13 @@ impl Inner {
             .iter()
             .map(|cell| unsafe { cell.as_ref() }.count.get() - 1);
         let mut counts: Vec<u32> = counts.collect();
+        // Every reference traced is walked work, as every cell is.
+        let mut edges: u64 = 0;
         // Take away the references the cells hold to each other (QuickJS's `gc_decref`),
         // the weak ones too. What is left above zero is referred to from outside them.
         for &cell in cells {
             trace(cell, &mut |child, _| {
+                edges += 1;
                 if let Some(index) = position(child) {
                     counts[index] = counts[index].saturating_sub(1);
                 }
@@ -359,6 +382,7 @@ impl Inner {
         let mut reached: Vec<usize> = (0..cells.len()).filter(above_zero).collect();
         while let Some(index) = reached.pop() {
             trace(cells[index], &mut |child, weak| {
+                edges += 1;
                 if !weak
                     && let Some(index) = position(child)
                     && counts[index] == 0
@@ -368,6 +392,7 @@ impl Inner {
                 }
             });
         }
+        self.walked.set(self.walked.get() + edges);
         counts
     }
 
@@ -525,7 +550,10 @@ impl Heap {
             freeing: Cell::new(false),
             accounted: Cell::new(0),
             threshold: Cell::new(FIRST_THRESHOLD),
+            walked: Cell::new(0),
             passes: Cell::new(0),
+            cap: Cell::new(u64::MAX),
+            over: Cell::new(false),
             cells: Cell::new(0),
             open: Cell::new(true),
         });
@@ -563,6 +591,7 @@ impl Heap {
             let live = state.accounted.get();
             state.threshold.set((live + live / 2).max(FIRST_THRESHOLD));
         }
+        state.check_cap(size);
         let cell = Box::new(CellBox {
             header: Header {
                 count: Cell::new(1),
@@ -646,10 +675,51 @@ impl Heap {
     pub fn reaccount<T: Trace<Holds = References>>(&mut self, cell: &Ref<T>) {
         let size = T::SIZE + self.get(cell).extra();
         let (state, header) = (self.state(), cell.header());
+        if size > header.size.get() {
+            state.check_cap(size - header.size.get());
+        }
         state
             .accounted
             .set(state.accounted.get() - header.size.get() + size);
         header.size.set(size);
+    }
+
+    /// Bounds the accounted size: an allocation that would take it past `cap` runs a cycle
+    /// pass, and when that is not enough the heap is over its cap. No bound when `None`.
+    pub fn set_cap(&mut self, cap: Option<u64>) {
+        self.state().cap.set(cap.unwrap_or(u64::MAX));
+    }
+
+    /// Whether `size` more bytes fit under the cap as the heap is.
+    pub fn within_cap(&self, size: u64) -> bool {
+        let state = self.state();
+        state.accounted.get().saturating_add(size) <= state.cap.get()
+    }
+
+    /// Whether the cycle passes owe a unit of fuel or more, or the heap is over its cap.
+    pub fn owes(&self) -> bool {
+        let state = self.state();
+        state.walked.get() >= CELLS_PER_UNIT || state.over.get()
+    }
+
+    /// The units of fuel the cycle passes owe for the cells they walked, one for each
+    /// [`CELLS_PER_UNIT`](crate::limits::CELLS_PER_UNIT); the cells short of a unit stay owed.
+    pub fn take_walked(&self) -> u64 {
+        let state = self.state();
+        let walked = state.walked.get();
+        state.walked.set(walked % CELLS_PER_UNIT);
+        walked / CELLS_PER_UNIT
+    }
+
+    /// Whether an allocation took the accounted size past the cap, also after a cycle pass,
+    /// since the last [`Heap::clear_over_cap`].
+    pub fn over_cap(&self) -> bool {
+        self.state().over.get()
+    }
+
+    /// Forgets that the cap was passed.
+    pub fn clear_over_cap(&mut self) {
+        self.state().over.set(false);
     }
 
     /// Runs the cycle pass: frees the cells that only cycles keep alive.

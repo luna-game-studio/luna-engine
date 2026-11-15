@@ -502,6 +502,7 @@ impl<'a> Compiler<'a, '_> {
             handlers: assembled.handlers,
             positions: assembled.positions,
             feedback: assembled.feedback,
+            callees: assembled.callees,
             strict,
             kind: CodeKind::Script,
             name,
