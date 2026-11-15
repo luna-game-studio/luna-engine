@@ -165,6 +165,22 @@ fn num_to_string_of_a_tie_between_shortest_digits_takes_the_even_one() {
 }
 
 #[test]
+fn num_to_string_of_a_power_of_two_has_as_many_digits_as_the_interpreter_gives() {
+    // 2^149 reads back from 7.1362384635298e+44, but QuickJS-NG rounds to 17, 16, … digits and
+    // stops at the first that does not read back, 16 here (7.136238463529799e+44, below 2^149),
+    // and writes 17.
+    assert_eq!(num_to_string(2f64.powi(149)), "7.1362384635297994e+44");
+    quickjs(&["(x) => String(x)"], |js| {
+        for e in -1074..=1023 {
+            for x in [2f64.powi(e), -2f64.powi(e)] {
+                let s: String = js[0].call((x,)).unwrap();
+                assert_eq!(num_to_string(x), s, "String(2^{e})");
+            }
+        }
+    });
+}
+
+#[test]
 fn small_typed_array_stores_truthiness_sign_and_is_integer_match_javascript() {
     quickjs(
         &[

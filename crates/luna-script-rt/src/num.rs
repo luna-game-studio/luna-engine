@@ -140,9 +140,11 @@ pub fn max(a: f64, b: f64) -> f64 {
     }
 }
 
-/// `String(x)`: Number::toString, the shortest digits that read back as `x`, laid out as
-/// ECMA-262 lays them out (`1e+21`, `1e-7`, `0.000001`), where Rust's `Display` writes every
-/// digit.
+/// `String(x)`: Number::toString as the interpreter writes it, laid out as ECMA-262 lays it out
+/// (`1e+21`, `1e-7`, `0.000001`), where Rust's `Display` writes every digit. The digits are `x`
+/// rounded (ties to even) to 17, 16, … digits, the last before the first that does not read back
+/// as `x`: the fewest, except for some powers of two, where QuickJS-NG stops a digit early
+/// (2^149 is `7.1362384635297994e+44`, though `7.1362384635298e+44` reads back).
 pub fn num_to_string(x: f64) -> String {
     if x.is_nan() {
         return "NaN".into();
@@ -156,21 +158,18 @@ pub fn num_to_string(x: f64) -> String {
     if x.is_infinite() {
         return "Infinity".into();
     }
-    // `{:e}` gives the shortest round-trip digits (`d.ddde<exp>`), but of two equally short
-    // ones it may take either; ECMA-262 takes the one closest to `x`, and of two as close the
-    // even one, which is `x` correctly rounded to as many digits, when that reads back as `x`.
-    let shortest = format!("{x:e}");
-    let k = shortest
-        .split_once('e')
-        .map_or(1, |(m, _)| m.replace('.', "").len());
-    let closest = format!("{x:.*e}", k - 1);
-    let sci = if closest.parse::<f64>() == Ok(x) {
-        closest
-    } else {
-        shortest
-    };
+    // `{:.16e}` (17 digits) always reads back.
+    let mut sci = format!("{x:.16e}");
+    for p in (0..16).rev() {
+        let fewer = format!("{x:.p$e}");
+        if fewer.parse::<f64>() != Ok(x) {
+            break;
+        }
+        sci = fewer;
+    }
     let (mantissa, exp) = sci.split_once('e').expect("`{:e}` writes an exponent");
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let digits = digits.trim_end_matches('0').to_string();
     let k = digits.len() as i32;
     // x = digits × 10^(n − k)
     let n = exp.parse::<i32>().expect("an integer exponent") + 1;
