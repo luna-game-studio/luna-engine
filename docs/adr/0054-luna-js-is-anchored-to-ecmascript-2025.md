@@ -1,0 +1,18 @@
+# `luna-js` is anchored to ECMAScript 2025
+
+`luna-js` conforms to all of ECMAScript 2025: ECMA-262 16th edition, with ECMA-402 12th edition, the Internationalization API of the same year (both June 2025, approved by Ecma's 129th General Assembly on 2025-06-25). ADR 0050 anchored it to ECMAScript 2026 (ECMA-262 17th edition and ECMA-402 13th edition). Everything else ADR 0050 decided stands: an engine of luna's own modeled on the official QuickJS, full conformance to the anchored edition with Annex B, `with`, direct `eval`, realms, `SharedArrayBuffer`, `Atomics` and proper tail calls, Intl over ICU4X, test262 at a pinned commit and official QuickJS as the oracle, the typed tier, luna's own compiler, and no V8.
+
+We chose this because the user moved the anchor on 2026-11-15: test262 does not fully cover ES2026 yet, so conformance to ES2026 cannot be measured in full ("以ES2025为基准即可，test262好像还未完全支持到es2026", then "锚定到es2025", #396). What could be confirmed of that on the same day: test262 tags its tests by feature and has no edition tag, so no commit of it is a suite for one edition; at the pin (`2e58f87d83`) each of ES2026's seven proposals has a feature tag and tests, and test262's tracker holds open testing-plan or coverage issues for three of them (`JSON.parse` source text access, tc39/test262#4096; `Math.sumPrecise`, #4054; base64, #4031). How much of ES2026 is left untested was not measured.
+
+## Consequences
+
+- **ES2026's seven additions are out** until the baseline moves: `Array.fromAsync`, `Error.isError`, `Math.sumPrecise`, `Uint8Array` to and from base64 and hex, `Iterator.concat`, `JSON.parse` source text access, and `Map` and `WeakMap` upsert. With them go what ECMA-402 13th edition added: `Intl.Locale`'s locale info and `variants`, and `Intl.PluralRules`'s `notation`.
+- **The test262 filter** keeps their tests out the way it keeps ES2027's out, by feature tag: `Array.fromAsync`, `Error.isError`, `Math.sumPrecise`, `uint8array-base64`, `iterator-sequencing`, `json-parse-with-source`, `upsert`, and `Intl.Locale-info`. The 13th edition's two additions that have no tag of their own are kept out by their tests' paths.
+- **Corrections are followed.** test262 at the pin follows the current text of ECMA-262, and ES2026's corrections to features ES2025 already has carry no tag (thirteen commits marked normative between the two editions, Annex B's run-time errors for function-call assignment targets among them). Where the 16th edition and a test at the pin differ on such a feature, the test decides.
+- **The oracle implements more than the scope.** Official QuickJS at the pin has all seven additions and much of ES2027. `luna-js` does not take them from it, and the oracle's comparisons leave them out: programs do not use them, and listings of an intrinsic's own keys skip their names.
+- **Conformance targets** stay as they were, as percentages of the ES2025 scope. The research's 43,178 tests and official QuickJS's 99.23% were measured for the ES2026 scope; the first slice with the test262 runner (A3) records the ES2025 scope's size.
+- **The baseline moves by a slice that says so**: it names the new edition in the design, moves that edition's tags in the filter from out to in, and adds the edition's features with their tests. ES2026's seven additions are the first candidates, then ES2027's Temporal.
+
+## Status
+
+Accepted 2026-11-15 (map #396, the user's decision of that day). Supersedes ADR 0050's edition: "all of ECMAScript 2026 (ECMA-262 17th edition, approved 2026-06-30)" and "ECMA-402 13th edition". The rest of ADR 0050 stands. Design: `docs/design/js-engine.md` §1.1–§1.3.
