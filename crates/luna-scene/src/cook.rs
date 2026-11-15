@@ -22,7 +22,7 @@ use luna_format::{Document, Line, Op, Section, Value};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::{ASSETS, LACKING_CHARS_BLOB, PROJECT_BLOB};
-use crate::database::{self, Shared, find, has_id, lock, parse_toml, read, read_doc};
+use crate::database::{self, Shared, find, has_id, lock, normalize, parse_toml, read, read_doc};
 use crate::index::is_source;
 use crate::pack::{PackEntry, write_pack};
 use crate::scene::{AssetId, refs_in, save};
@@ -402,6 +402,40 @@ fn table_language<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     (!name.contains('/')).then_some(name)
 }
 
+/// The assets `[assets]` of string table `path` shows in place of others: id and path. One that
+/// names no asset fails the cook, since the packed game could not show it.
+fn remap_targets(db: &Shared, path: &str, table: &Item) -> Result<Vec<(u64, String)>, String> {
+    let assets = table.as_table().and_then(|t| t.get("assets"));
+    let pairs = assets
+        .and_then(Item::as_table)
+        .into_iter()
+        .flat_map(|t| t.iter());
+    let mut out = Vec::new();
+    for (_, to) in pairs {
+        let at = match to.at == luna_data::Pos::NONE {
+            true => path.to_string(),
+            false => format!("{path}:{}:{}", to.at.line, to.at.col),
+        };
+        let Some(text) = to.as_str() else {
+            return Err(format!(
+                "{at}: [assets] takes the asset shown instead: \"@path#id\""
+            ));
+        };
+        let none = || format!("{at}: {text} names no asset of the project");
+        let Ok(luna_data::Reference::Asset { path, id, .. }) = luna_data::Reference::parse(text)
+        else {
+            return Err(none());
+        };
+        let d = lock(db);
+        let id = match id {
+            Some(id) => Some(id.bits()).filter(|&id| d.path_of(id).is_some()),
+            None => normalize(&path).ok().and_then(|p| d.id_of(&p)),
+        };
+        out.push((id.ok_or_else(none)?, path));
+    }
+    Ok(out)
+}
+
 /// `.luna` text in canonical form.
 fn canonical(path: &str, text: &str) -> Result<String, String> {
     let doc = luna_format::parse(text).map_err(|e| format!("{path}:{e}"))?;
@@ -475,6 +509,8 @@ fn cook_in(
     }
     let mut counts: Vec<(String, usize)> = languages.iter().map(|l| (l.clone(), 0)).collect();
     let mut tables: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    // The assets the packed translations show in place of others, which ship as roots.
+    let mut targets = Vec::new();
     for (from, to) in &owners {
         for path in files.keys().filter(|p| !excluded(p)) {
             let Some(lang) = table_language(path, from).filter(|l| packs(l)) else {
@@ -492,21 +528,28 @@ fn cook_in(
                 None => counts.push((lang.to_string(), found.len())),
             }
             tables.push((lang.to_string(), found));
+            if lang != "en" {
+                targets.extend(remap_targets(db, path, &table)?);
+            }
             let json = luna_data::json::write_sorted(&packed_table(&table));
             entries.push(text(&format!("{to}{lang}.strings.json"), json, "strings"));
         }
     }
-    for (_, path, json) in lock(db).strings.iter() {
+    let compiled = lock(db).strings.clone();
+    for (module, path, json) in compiled {
         let name = path.rsplit('/').next().unwrap_or(path);
         let lang = name.split_once(".strings.").map_or(name, |(lang, _)| lang);
         if let (true, Ok(table)) = (packs(lang), luna_data::json::parse(json)) {
             let mut found = Vec::new();
             messages(table.as_table().unwrap_or(&Table::new()), "", &mut found);
             tables.push((lang.to_string(), found));
+            if lang != "en" {
+                targets.extend(remap_targets(db, &format!("{module} {path}"), &table)?);
+            }
         }
     }
 
-    let mut roots = Vec::new();
+    let mut roots = targets;
     let reference = |v: &Value, key| {
         let r = crate::luna_text::asset_ref(v, key)?;
         Ok::<_, String>((r.id, r.path))

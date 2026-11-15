@@ -105,6 +105,8 @@ pub(crate) struct Cache {
     dirty: bool,
     /// A table of the active chain was read again since the last switch.
     reloaded: bool,
+    /// The project index's revision the remaps were resolved against.
+    revision: u64,
     /// When the watch looks at the table files next.
     #[cfg(not(target_arch = "wasm32"))]
     next_watch: Option<std::time::Instant>,
@@ -384,6 +386,7 @@ pub(crate) fn apply(registry: &mut Registry, c: &mut Cache) {
     };
     c.listed_from = blob;
     c.requested = Some(settings(registry).language);
+    c.revision = luna_scene::index_revision(registry);
     let from = c.active().to_string();
     let to = match target(registry, c) {
         Ok(to) => to,
@@ -394,6 +397,8 @@ pub(crate) fn apply(registry: &mut Registry, c: &mut Cache) {
     };
     let first = c.chain.is_empty();
     c.show(&to);
+    let files = c.sources.iter().flat_map(|s| &s.files);
+    crate::remap::write(registry, files, &c.chain);
     let e = registry.singleton(I18N);
     let to_symbol = registry.intern(&to).0;
     registry.insert(
@@ -591,6 +596,7 @@ impl Module for I18nModule {
             formats: Vec::new(),
             dirty: true,
             reloaded: false,
+            revision: 0,
             #[cfg(not(target_arch = "wasm32"))]
             next_watch: None,
             logged: Mutex::default(),
@@ -656,6 +662,7 @@ impl Module for I18nModule {
             if c.dirty
                 || c.requested != Some(settings(registry).language)
                 || blob != c.listed_from.as_deref()
+                || c.revision != luna_scene::index_revision(registry)
             {
                 apply(registry, c);
             }

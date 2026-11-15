@@ -23,6 +23,7 @@ mod format;
 mod message;
 mod module;
 mod pseudo;
+mod remap;
 mod table;
 pub mod testing;
 

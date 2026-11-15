@@ -35,6 +35,13 @@ pub(crate) fn read(root: &str, id: u64, key: u128, cut: bool) -> Option<Vec<u8>>
     Some(scene)
 }
 
+/// The bytes of the cached output of asset `id`, under whatever key it was made: what loading
+/// it again reads, as near as can be said without hashing its source.
+pub(crate) fn size(root: &str, id: u64) -> Option<u64> {
+    let len = std::fs::metadata(file(root, id, false)).ok()?.len();
+    Some(len.saturating_sub((MAGIC.len() + 16) as u64))
+}
+
 /// Writes the output of asset `id` made under `key`, through a temporary file renamed into
 /// place, so a crash never leaves half an entry.
 pub(crate) fn write(root: &str, id: u64, key: u128, cut: bool, scene: &[u8]) {
