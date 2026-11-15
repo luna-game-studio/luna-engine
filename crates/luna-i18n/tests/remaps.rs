@@ -54,7 +54,7 @@ const EN: &str = "[menu.start]\ntext = \"Start\"\n";
 /// The remaps blob on `luna.assets`' singleton, as (asset, shown instead) pairs.
 fn remaps(app: &luna_app::App) -> Vec<(u64, u64)> {
     let blob = luna_app::state_blob(&app.registry, luna_scene::ASSETS, luna_scene::REMAPS_BLOB);
-    let records = blob.unwrap_or_default().chunks_exact(16);
+    let records = blob.unwrap_or_default().as_chunks::<16>().0.iter();
     let word = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
     records.map(|r| (word(&r[..8]), word(&r[8..]))).collect()
 }
