@@ -321,7 +321,7 @@ impl Scan<'_> {
     fn template_text(&mut self) -> Result<(), SyntaxError> {
         while self.at < self.bytes.len() {
             match self.byte(self.at) {
-                b'\\' => self.at += 2,
+                b'\\' => self.at = self.after_escape(self.at),
                 b'`' => {
                     self.at += 1;
                     self.close();
@@ -341,6 +341,12 @@ impl Scan<'_> {
         Ok(())
     }
 
+    /// Where what the backslash at `at` escapes ends.
+    fn after_escape(&self, at: usize) -> usize {
+        let escaped = self.text.get(at + 1..).and_then(|rest| rest.chars().next());
+        (at + 1 + escaped.map_or(1, char::len_utf8)).min(self.bytes.len())
+    }
+
     /// The word at `at`: an identifier or a reserved word.
     fn word(&mut self) -> &str {
         let start = self.at;
@@ -350,7 +356,7 @@ impl Scan<'_> {
                 self.at += 1;
             } else if byte == b'\\' {
                 // A Unicode escape in a name.
-                self.at += 2;
+                self.at = self.after_escape(self.at);
             } else if let Some(c) = self.wide_char(self.at).filter(|c| !is_space(*c)) {
                 self.at += c.len_utf8();
             } else {
@@ -723,6 +729,7 @@ impl Scan<'_> {
                 // An escaped character, or a line continuation.
                 self.at += 1;
                 self.at += self.line_terminator(self.at).max(1);
+                self.at = self.at.min(self.bytes.len());
                 continue;
             }
             if self.line_terminator(self.at) > 0 {
@@ -793,7 +800,7 @@ impl Scan<'_> {
             }
             end += 1;
         }
-        end
+        end.min(self.bytes.len())
     }
 
     /// A regular expression: its groups, and with the `v` flag its classes in classes,

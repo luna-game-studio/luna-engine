@@ -203,6 +203,132 @@ fn a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowi
     }
 }
 
+/// What wraps an expression, before and after it.
+const AROUND_EXPRESSIONS: &[(&str, &str)] = &[
+    ("(", ")"),
+    ("[", "]"),
+    ("{a:", "}"),
+    ("f(", ")"),
+    ("`${", "}`"),
+    ("`a${b}c${", "}d`"),
+    ("!", ""),
+    ("-", ""),
+    ("~", ""),
+    ("+\n", ""),
+    ("typeof ", ""),
+    ("void ", ""),
+    ("delete ", ""),
+    ("new ", ""),
+    ("await ", ""),
+    ("yield ", ""),
+    ("...", ""),
+    ("a = ", ""),
+    ("a\n= ", ""),
+    ("a ||= ", ""),
+    ("a ? b : ", ""),
+    ("a ? ", " : b"),
+    ("a\n? b\n: ", ""),
+    ("a ** ", ""),
+    ("a ?? ", ""),
+    ("a + ", ""),
+    ("a, ", ""),
+    ("x => ", ""),
+    ("x =>\n", ""),
+    ("(a, b) => ", ""),
+    ("async x => ", ""),
+    ("{} / (", ")"),
+    ("a++ / (", ")"),
+    ("/x/g.y = ", ""),
+    ("a.b(", ")"),
+    ("a[", "]"),
+    ("a?.(", ")"),
+    ("a?.[", "]"),
+    ("{['k']:", "}"),
+    ("{...", "}"),
+    ("[...", "]"),
+];
+
+/// What wraps a statement, before and after it; a `#` is the level's number.
+const AROUND_STATEMENTS: &[(&str, &str)] = &[
+    ("if (a) ", ""),
+    ("if (a)\n", ""),
+    ("if (a) {} else ", ""),
+    ("if (a) b; else ", ""),
+    ("while (0) ", ""),
+    ("do ", " while (0);"),
+    ("do\n", "\nwhile (0)"),
+    ("for (;;) ", ""),
+    ("for (x in a) ", ""),
+    ("for (x of a) ", ""),
+    ("with (a) ", ""),
+    ("l#: ", ""),
+    ("label#:\n", ""),
+    ("{", "}"),
+    ("{} ", ""),
+    ("x\n", ""),
+    ("a = 1\n", ""),
+    ("function f() {", "}"),
+    ("class C { m() {", "} }"),
+    ("try {", "} finally {}"),
+    ("switch (a) { case 1: ", "}"),
+];
+
+#[test]
+fn random_nests_of_every_construct_compile_or_are_refused_on_the_published_stack() {
+    // SplitMix64.
+    let mut state = 0u64;
+    let mut next = move |below: usize| {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) % below as u64) as usize
+    };
+    for _ in 0..2000 {
+        // A few constructs, each level one of them, about as deep as the bounds.
+        let kinds = 1 + next(4);
+        let mut expressions: Vec<_> = (0..kinds)
+            .map(|_| AROUND_EXPRESSIONS[next(AROUND_EXPRESSIONS.len())])
+            .collect();
+        expressions.push(("(function () {", "})"));
+        let statements: Vec<_> = (0..kinds)
+            .map(|_| AROUND_STATEMENTS[next(AROUND_STATEMENTS.len())])
+            .collect();
+        let (mut source, mut after) = (String::new(), Vec::new());
+        let mut among_statements = true;
+        for level in 0..100 + next(1100) {
+            let (before, behind) = match among_statements {
+                true if next(8) == 0 => ("x = ", ";"),
+                true => statements[next(statements.len())],
+                false => expressions[next(expressions.len())],
+            };
+            among_statements = match among_statements {
+                true => before != "x = ",
+                false => before == "(function () {",
+            };
+            source.push_str(&before.replace('#', &level.to_string()));
+            after.push(behind);
+        }
+        source.push_str(if among_statements { "1;" } else { "1" });
+        after
+            .into_iter()
+            .rev()
+            .for_each(|behind| source.push_str(behind));
+        // It compiles, or fails for any reason, but never overflows the stack.
+        std::thread::Builder::new()
+            .stack_size(NATIVE_STACK)
+            .spawn(move || {
+                let mut host = Host::new();
+                for goal in [Goal::Script, Goal::Module] {
+                    let _ = host.rt.compile("test.js", &source, goal);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
 #[test]
 fn what_is_long_without_being_deep_compiles() {
     let mut host = Host::new();
