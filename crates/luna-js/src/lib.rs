@@ -8,5 +8,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod atom;
 #[allow(unsafe_code)]
 pub mod heap;
+pub mod string;
