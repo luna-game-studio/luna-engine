@@ -1,0 +1,509 @@
+# luna-ui 内置文字的简体中文。
+
+# 对话框。
+
+[ui.dialog.ok]
+text = "确定"
+source = "923910ae231f594f"
+
+[ui.dialog.cancel]
+text = "取消"
+source = "19f374ec0d4e96ff"
+
+# 进度条。
+
+[ui.progress.percent]
+text = "{value}%"
+source = "37a2bc9172b6fd67"
+
+# 单行、多行编辑框和可选中富文本的右键菜单。
+
+[ui.edit.cut]
+text = "剪切"
+source = "fe84daeb0e704aec"
+
+[ui.edit.copy]
+text = "复制"
+source = "ae3d4899b052958a"
+
+[ui.edit.paste]
+text = "粘贴"
+source = "138dc18591bd0375"
+
+[ui.edit.select_all]
+text = "全选"
+source = "7e893a0c52cff3ea"
+
+[ui.edit.clear]
+text = "清空"
+source = "c7ba32fc0ad3358b"
+
+[ui.edit.undo]
+text = "撤销"
+source = "c0f90a4d5062ad1d"
+
+[ui.edit.redo]
+text = "重做"
+source = "663f3d23808641d7"
+
+# 菜单项快捷键里的键名，中文界面保留英文写法。
+
+[ui.key.ctrl]
+text = "Ctrl"
+source = "d9930099c8df8432"
+
+[ui.key.shift]
+text = "Shift"
+source = "235961ab68c0e99a"
+
+[ui.key.alt]
+text = "Alt"
+source = "ece39aeb045dae87"
+
+[ui.key.meta]
+text = "Meta"
+source = "c0d5d30bc0b689be"
+
+[ui.key.command]
+text = "Command"
+source = "a507ce0b5fa894a9"
+
+# 节点图编辑器的工具栏。
+
+[ui.graph.zoom]
+text = "{value}%"
+source = "37a2bc9172b6fd67"
+
+[ui.graph.zoom_out]
+text = "缩小"
+source = "2667858de96ea6f4"
+
+[ui.graph.zoom_reset]
+text = "重置缩放"
+source = "50fb00f22198cc01"
+
+[ui.graph.zoom_in]
+text = "放大"
+source = "38540f38136426a2"
+
+[ui.graph.grid]
+text = "显示或隐藏网格。"
+source = "c18bf8717d7b4763"
+
+[ui.graph.snapping]
+text = "开启或关闭网格吸附。"
+source = "56686f3bd51d43cb"
+
+[ui.graph.snapping_distance]
+text = "更改吸附间距。"
+source = "a599470371ba7e5c"
+
+[ui.graph.minimap]
+text = "显示或隐藏小地图。"
+source = "248f5659d9b7babc"
+
+[ui.graph.arrange]
+text = "自动排列选中的节点。"
+source = "cf875da69eaa0b6d"
+
+# 文件对话框。
+
+[ui.file_dialog.title.open_file]
+text = "打开文件"
+source = "a16e6779fe01dc4b"
+
+[ui.file_dialog.title.open_files]
+text = "打开一个或多个文件"
+source = "eebfda53bbcb7f6d"
+
+[ui.file_dialog.title.open_dir]
+text = "打开文件夹"
+source = "e7c7cf80e1cecec3"
+
+[ui.file_dialog.title.open_any]
+text = "打开文件或文件夹"
+source = "88632f2e42cd5218"
+
+[ui.file_dialog.title.save_file]
+text = "保存文件"
+source = "c6841534d760219c"
+
+[ui.file_dialog.back]
+text = "后退到上一个文件夹。"
+source = "7c1890da0736034b"
+
+[ui.file_dialog.forward]
+text = "前进到下一个文件夹。"
+source = "01afb14ee045af0b"
+
+[ui.file_dialog.up]
+text = "前往上级文件夹。"
+source = "bc7c6d4e6dbd67e0"
+
+[ui.file_dialog.refresh]
+text = "刷新文件列表。"
+source = "4249eddf7e883cdb"
+
+[ui.file_dialog.favorite]
+text = "收藏或取消收藏当前文件夹。"
+source = "7a349556ef2b6df6"
+
+[ui.file_dialog.new_folder]
+text = "新建文件夹。"
+source = "3def9a954c03fc4c"
+
+[ui.file_dialog.hidden]
+text = "切换隐藏文件的显示。"
+source = "618c0593a60458cc"
+
+[ui.file_dialog.thumbnails]
+text = "以缩略图网格显示。"
+source = "d4c6a93f3069fd2c"
+
+[ui.file_dialog.list]
+text = "以列表显示。"
+source = "94c8fb88b555a878"
+
+[ui.file_dialog.find]
+text = "显示或隐藏文件名筛选框。"
+source = "dc83d6f4053ba672"
+
+[ui.file_dialog.sort]
+text = "文件排序"
+source = "ec3fdb2358807062"
+
+[ui.file_dialog.sort.name]
+text = "按名称排序（升序）"
+source = "8eeea4f0206ebbf6"
+
+[ui.file_dialog.sort.name_reverse]
+text = "按名称排序（降序）"
+source = "3b34961213189adb"
+
+[ui.file_dialog.sort.type]
+text = "按类型排序（升序）"
+source = "fdbca19f58814095"
+
+[ui.file_dialog.sort.type_reverse]
+text = "按类型排序（降序）"
+source = "5bec41cf92bfb7c2"
+
+[ui.file_dialog.sort.modified]
+text = "按修改时间排序（最新的在前）"
+source = "1a2f92786ef11d57"
+
+[ui.file_dialog.sort.modified_reverse]
+text = "按修改时间排序（最早的在前）"
+source = "02052e69f570e1ac"
+
+[ui.file_dialog.path]
+text = "路径："
+source = "e882a785796f59c1"
+
+[ui.file_dialog.favorites]
+text = "收藏夹："
+source = "f624d6c99441ebd8"
+
+[ui.file_dialog.recent]
+text = "最近访问："
+source = "4bd5ff2f8f74f963"
+
+[ui.file_dialog.files]
+text = "文件夹和文件："
+source = "4ba9d683c1cc7a5f"
+
+[ui.file_dialog.filter]
+text = "筛选："
+source = "b5bd85e2fd8deb18"
+
+[ui.file_dialog.file]
+text = "文件名："
+source = "52eff0c3be4ba19a"
+
+[ui.file_dialog.name]
+text = "名称："
+source = "2b75419eac80a3a9"
+
+[ui.file_dialog.favorite_up]
+text = "上移收藏"
+source = "240830bf0515a9f8"
+
+[ui.file_dialog.favorite_down]
+text = "下移收藏"
+source = "14bda7ba30a1ba0f"
+
+[ui.file_dialog.filters.recognized]
+text = "所有可识别的文件 ({filters})"
+source = "589054edb1e40802"
+
+[ui.file_dialog.filters.all]
+text = "所有文件 (*.*)"
+source = "e8bbeb3856acf2c1"
+
+[ui.file_dialog.no_permission]
+text = "你没有权限访问此文件夹的内容。"
+source = "ab5f20d9bb4f8947"
+
+[ui.file_dialog.invalid_name]
+text = "扩展名无效，或文件名为空。"
+source = "79d890a16be469ed"
+
+[ui.file_dialog.overwrite]
+text = "文件“{file}”已存在。\n要覆盖它吗？"
+source = "0b4e8c309fa985ff"
+
+[ui.file_dialog.folder_failed]
+text = "无法创建文件夹。"
+source = "6212f4f550607ea9"
+
+[ui.file_dialog.ok.open]
+text = "打开"
+source = "b529c4fa0fbac0af"
+
+[ui.file_dialog.ok.save]
+text = "保存"
+source = "09de1f1d94a754fe"
+
+[ui.file_dialog.ok.select_this]
+text = "选择此文件夹"
+source = "e1c75588671f4f1d"
+
+[ui.file_dialog.ok.select_current]
+text = "选择当前文件夹"
+source = "d80c0c61be4e12ad"
+
+# 取色器。
+
+[ui.color_picker.mode]
+text = "取色器模式"
+source = "d5e05d9084dee749"
+
+[ui.color_picker.mode.rgb]
+text = "RGB"
+source = "7fea89eb5793b9a7"
+
+[ui.color_picker.mode.hsv]
+text = "HSV"
+source = "29828beb26b2b7d9"
+
+[ui.color_picker.mode.linear]
+text = "线性"
+source = "3c6cab036fb54cb4"
+
+[ui.color_picker.mode.okhsl]
+text = "OKHSL"
+source = "59bbe8df86372e8b"
+
+[ui.color_picker.colorized]
+text = "彩色滑块"
+source = "9d69b509ceb542d5"
+
+[ui.color_picker.shape]
+text = "取色器形状"
+source = "0d4dcc26e3b1f214"
+
+[ui.color_picker.shape.hsv_rectangle]
+text = "HSV 矩形"
+source = "6fcfca8243eb8da2"
+
+[ui.color_picker.shape.hsv_wheel]
+text = "HSV 色轮"
+source = "27e0f36af0914a34"
+
+[ui.color_picker.shape.vhs_circle]
+text = "VHS 圆形"
+source = "eaf365b5faeda3fc"
+
+[ui.color_picker.shape.okhsl_circle]
+text = "OKHSL 圆形"
+source = "31b0e1cd76b4e1e4"
+
+[ui.color_picker.shape.ok_hs_rectangle]
+text = "OK HS 矩形"
+source = "8f0a48263aae776a"
+
+[ui.color_picker.shape.ok_hl_rectangle]
+text = "OK HL 矩形"
+source = "b8d83700b8a27737"
+
+[ui.color_picker.letter.r]
+text = "R"
+source = "bebcf47f868fe91c"
+
+[ui.color_picker.letter.g]
+text = "G"
+source = "bebce17f868fc8d3"
+
+[ui.color_picker.letter.b]
+text = "B"
+source = "bebce47f868fcdec"
+
+[ui.color_picker.letter.h]
+text = "H"
+source = "bebcee7f868fdeea"
+
+[ui.color_picker.letter.s]
+text = "S"
+source = "bebcf57f868feacf"
+
+[ui.color_picker.letter.v]
+text = "V"
+source = "bebcf07f868fe250"
+
+[ui.color_picker.letter.l]
+text = "L"
+source = "bebcea7f868fd81e"
+
+[ui.color_picker.letter.i]
+text = "I"
+source = "bebcef7f868fe09d"
+
+[ui.color_picker.letter.a]
+text = "A"
+source = "bebce77f868fd305"
+
+[ui.color_picker.hex]
+text = "Hex"
+source = "29a4b1eb26cfded1"
+
+[ui.color_picker.expression]
+text = "表达式"
+source = "7bab5aca0a053e68"
+
+[ui.color_picker.placeholder]
+text = "十六进制代码或颜色名称"
+source = "d8aa9d462094cd3d"
+
+[ui.color_picker.swatches]
+text = "色板"
+source = "84a8eba97e1b56ef"
+
+[ui.color_picker.recent]
+text = "最近使用的颜色"
+source = "848468e186c07053"
+
+[ui.color_picker.swatch]
+text = "颜色：#{code}\n左键：应用颜色\n右键：从色板移除"
+source = "9d00969421c7099a"
+
+[ui.color_picker.recent_swatch]
+text = "颜色：#{code}\n左键：应用颜色"
+source = "99fe2ed52ea72a61"
+
+[ui.color_picker.pick]
+text = "从屏幕上取色"
+source = "8e6c598e9427303b"
+
+[ui.color_picker.add_swatch]
+text = "将颜色添加到色板"
+source = "9d9c0826ace43a9f"
+
+[ui.color_picker.copy_code]
+text = "复制颜色代码"
+source = "625c4fb843931ed6"
+
+[ui.color_picker.color]
+text = "颜色 #{code}"
+source = "585f94a0e1600a5b"
+
+[ui.color_picker.plane.sv]
+text = "饱和度和明度"
+source = "754df16ff91ace6b"
+
+[ui.color_picker.plane.hsv]
+text = "色相、饱和度和明度"
+source = "507346d31dca81f4"
+
+[ui.color_picker.plane.hs]
+text = "色相和饱和度"
+source = "c449cc0c12fd2654"
+
+[ui.color_picker.plane.hl]
+text = "色相和亮度"
+source = "86023283e416a7e2"
+
+[ui.color_picker.channel.hue]
+text = "色相"
+source = "29da9ceb26fd4a92"
+
+[ui.color_picker.channel.saturation]
+text = "饱和度"
+source = "a31e0cba05a71c41"
+
+[ui.color_picker.channel.value]
+text = "明度"
+source = "a4ef7cef3c4856eb"
+
+[ui.color_picker.channel.lightness]
+text = "亮度"
+source = "73681841d1339459"
+
+[ui.color_picker.component.hue]
+text = "色相 {value} 度"
+source = "63fd652b5ed92cf2"
+
+[ui.color_picker.component.saturation]
+text = "饱和度 {value}%"
+source = "d8c7710114134f10"
+
+[ui.color_picker.component.value]
+text = "明度 {value}%"
+source = "44b6d3c1bb25dbce"
+
+[ui.color_picker.component.lightness]
+text = "亮度 {value}%"
+source = "5a58dc72ddfe64a4"
+
+# 读屏软件听到的话。
+
+[ui.a11y.folder]
+text = "文件夹"
+source = "40eae01392072821"
+
+[ui.a11y.file]
+text = "文件"
+source = "a78353cb3b36fcbd"
+
+[ui.a11y.graph.edit_input]
+text = "编辑输入端口的连接"
+source = "88ece54ec74000ec"
+
+[ui.a11y.graph.edit_output]
+text = "编辑输出端口的连接"
+source = "3e74b1fd32097a20"
+
+[ui.a11y.graph.follow_input]
+text = "转到输入端口连接的节点"
+source = "dd22a018f11a3b47"
+
+[ui.a11y.graph.follow_output]
+text = "转到输出端口连接的节点"
+source = "006e279af873b179"
+
+[ui.a11y.graph.slot]
+text = "第 {index} 个插槽，共 {count} 个"
+source = "1b241dfd9d494b8c"
+
+[ui.a11y.graph.input]
+text = "输入端口 {type}"
+source = "6f9d9480bcb2b7af"
+
+[ui.a11y.graph.output]
+text = "输出端口 {type}"
+source = "5f7386ec435fe9d5"
+
+[ui.a11y.graph.connected]
+text = "已连接到 {nodes}"
+source = "ec2adb340a237406"
+
+[ui.a11y.video.playing]
+text = "正在播放"
+source = "b5e667c47032aa1e"
+
+[ui.a11y.video.paused]
+text = "已暂停"
+source = "942ecce04c9c39af"
+
+[ui.a11y.video.stopped]
+text = "已停止"
+source = "3dbfa6efaba29699"

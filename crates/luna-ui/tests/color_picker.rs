@@ -129,7 +129,7 @@ fn the_hsv_mode_shows_hue_saturation_and_value_and_keeps_the_hue_of_grey() {
         (r(&ui, 0).max, r(&ui, 1).max, r(&ui, 2).max),
         (359.0, 100.0, 100.0)
     );
-    assert_eq!(text::text(ui.registry(), x.labels[0].unwrap()), "H");
+    assert_eq!(text::shown(ui.registry(), x.labels[0].unwrap()), "H");
     // Hue 120 and saturation 0 on the sliders: grey, and the hue stays where it was put.
     range::set_value(ui.registry(), x.slider[0].unwrap(), 120.0).unwrap();
     ui.step();

@@ -312,11 +312,6 @@ fn make_part(
     p
 }
 
-fn set_text(registry: &mut Registry, e: Entity, text: &str) {
-    let blob = registry.register_blob(TEXT_BLOB);
-    registry.set_blob(e, blob, text.as_bytes().to_vec());
-}
-
 /// Makes the parts of dialog `d` unless it has its button row.
 fn ensure_parts(registry: &mut Registry, d: Entity) {
     if part(registry, d, BUTTONS_PART).is_some() {
@@ -329,7 +324,7 @@ fn ensure_parts(registry: &mut Registry, d: Entity) {
     let row = make_part(registry, d, "hbox", BUTTONS_PART, None);
     add_spacer(registry, row, false).expect("the row is a box");
     let ok = spawn(registry, "button", Some(row)).expect("the row is a node");
-    set_text(registry, ok, "OK");
+    text::set_text(registry, ok, luna_i18n::msg("ui.dialog.ok"));
     let spacer = add_spacer(registry, row, false).expect("the row is a box");
     let button = UiDialogButton {
         dialog: Some(d),
@@ -406,7 +401,7 @@ fn swap_cancel_ok(registry: &Registry) -> bool {
     }
 }
 
-/// Adds a Cancel button showing `text` ("Cancel" when empty) to dialog `d`: first in the row, or
+/// Adds a Cancel button showing `text` (`ui.dialog.cancel` when empty) to dialog `d`: first in the row, or
 /// last when `UiSettings::swap_cancel_ok` puts OK first. Its press cancels the dialog. Godot's
 /// `add_cancel_button`.
 pub fn add_dialog_cancel_button(
@@ -415,7 +410,7 @@ pub fn add_dialog_cancel_button(
     text: impl Into<luna_i18n::Text>,
 ) -> Result<Entity, String> {
     let text = match text.into() {
-        luna_i18n::Text::Plain(s) if s.is_empty() => "Cancel".into(),
+        luna_i18n::Text::Plain(s) if s.is_empty() => luna_i18n::msg("ui.dialog.cancel").into(),
         t => t,
     };
     let right = swap_cancel_ok(registry);

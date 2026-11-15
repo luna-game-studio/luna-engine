@@ -241,7 +241,7 @@ pub(super) fn texture_minimum(registry: &Registry, e: Entity, _: f32) -> [f32; 2
 
 /// The percentage Godot shows: the value's share of the range (log scale with `exp_ratio`),
 /// clamped unless greater or lesser values are allowed, rounded.
-fn percent_text(r: &UiRange) -> String {
+fn percent_of(r: &UiRange) -> i64 {
     let ratio = if approx(r.max, r.min) {
         1.0
     } else {
@@ -260,7 +260,7 @@ fn percent_text(r: &UiRange) -> String {
         let hi = if r.allow_greater { p } else { 1.0 };
         clamp(p, lo, hi)
     };
-    format!("{}%", (ratio * 100.0).round() as i64)
+    (ratio * 100.0).round() as i64
 }
 
 /// Advances indeterminate sweeps and keeps each progress bar's percentage label.
@@ -339,13 +339,19 @@ fn label(registry: &mut Registry, e: Entity, p: &UiProgress) {
             ..canvas
         },
     );
-    let text = match model(registry, e) {
-        Ok(r) if !p.indeterminate => percent_text(&r),
-        _ => String::new(),
-    };
-    let blob = registry.register_blob(text::TEXT_BLOB);
-    if registry.blob(l, blob).unwrap_or(&[]) != text.as_bytes() {
-        registry.set_blob(l, blob, text.into_bytes());
+    match model(registry, e) {
+        Ok(r) if !p.indeterminate => {
+            let percent = luna_i18n::msg("ui.progress.percent");
+            text::set_text(
+                registry,
+                l,
+                percent.with(luna_i18n::args! { value: percent_of(&r) }),
+            );
+        }
+        _ if !text::shown(registry, l).is_empty() => {
+            text::set_text(registry, l, "");
+        }
+        _ => {}
     }
     for (dt, name) in [
         (DATA_COLOR, "font_color"),

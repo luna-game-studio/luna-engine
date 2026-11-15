@@ -49,47 +49,54 @@ const GRID_MINOR_STEPS_PER_MAJOR_DOT: i32 = 5;
 pub const SNAPPING_DISTANCE_MIN: i32 = 2;
 pub const SNAPPING_DISTANCE_MAX: i32 = 100;
 
-/// The toolbar controls: part name, kind, toggle mode, the graph edit's icon, tooltip.
+/// The toolbar controls: part name, kind, toggle mode, the graph edit's icon, its tooltip's
+/// message.
 const TOOLBAR: [(&str, &str, bool, &str, &str); 9] = [
     (ZOOM_LABEL_PART, "label", false, "", ""),
-    (ZOOM_OUT_PART, "button", false, "zoom_out", "Zoom Out"),
-    (ZOOM_RESET_PART, "button", false, "zoom_reset", "Zoom Reset"),
-    (ZOOM_IN_PART, "button", false, "zoom_in", "Zoom In"),
+    (
+        ZOOM_OUT_PART,
+        "button",
+        false,
+        "zoom_out",
+        "ui.graph.zoom_out",
+    ),
+    (
+        ZOOM_RESET_PART,
+        "button",
+        false,
+        "zoom_reset",
+        "ui.graph.zoom_reset",
+    ),
+    (ZOOM_IN_PART, "button", false, "zoom_in", "ui.graph.zoom_in"),
     (
         GRID_TOGGLE_PART,
         "button",
         true,
         "grid_toggle",
-        "Toggle the visual grid.",
+        "ui.graph.grid",
     ),
     (
         SNAPPING_TOGGLE_PART,
         "button",
         true,
         "snapping_toggle",
-        "Toggle snapping to the grid.",
+        "ui.graph.snapping",
     ),
     (
         SNAPPING_DISTANCE_PART,
         "spin_box",
         false,
         "",
-        "Change the snapping distance.",
+        "ui.graph.snapping_distance",
     ),
     (
         MINIMAP_TOGGLE_PART,
         "button",
         true,
         "minimap_toggle",
-        "Toggle the graph minimap.",
+        "ui.graph.minimap",
     ),
-    (
-        ARRANGE_PART,
-        "button",
-        false,
-        "layout",
-        "Automatically arrange selected nodes.",
-    ),
+    (ARRANGE_PART, "button", false, "layout", "ui.graph.arrange"),
 ];
 
 component! {
@@ -970,13 +977,12 @@ fn spawn_menu(registry: &mut Registry, g: Entity) -> Entity {
     let scale = all::<UiSettings>(registry)
         .first()
         .map_or(1.0, |(_, s)| s.theme_scale);
-    let tooltip = registry.register_blob(input::TOOLTIP_BLOB);
     let flat = registry.intern("FlatButton").0;
     for (name, kind, toggle, _, tip) in TOOLBAR {
         let c = spawn(registry, kind, Some(hbox)).expect("the toolbar row is a node");
         tag(registry, c, g, name);
         if !tip.is_empty() {
-            registry.set_blob(c, tooltip, tip.as_bytes().to_vec());
+            input::set_tooltip(registry, c, luna_i18n::msg(tip));
         }
         if let Some(p) = registry.get_mut::<UiPressable>(c) {
             p.toggle_mode = toggle;
@@ -1190,10 +1196,9 @@ pub(crate) fn sync(registry: &mut Registry) {
 fn sync_toolbar(registry: &mut Registry, g: Entity, s: &UiGraphEdit) {
     let part = |registry: &Registry, name| graph_part(registry, g, name);
     if let Some(l) = part(registry, ZOOM_LABEL_PART) {
-        let percent = format!("{}%", (s.zoom * 100.0).round() as i32);
-        if text::text(registry, l) != percent {
-            text::set_text(registry, l, &percent);
-        }
+        let percent = (s.zoom * 100.0).round() as i32;
+        let zoom = luna_i18n::msg("ui.graph.zoom").with(luna_i18n::args! { value: percent });
+        text::set_text(registry, l, zoom);
         set_visible(registry, l, s.show_zoom_label);
     }
     for (name, _, _, icon, _) in TOOLBAR {

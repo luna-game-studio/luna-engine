@@ -13,6 +13,7 @@
 //! written after layout.
 
 use luna_ecs::{Entity, EventCursor, Registry, component};
+use luna_i18n::{args, msg};
 use luna_platform_module::{INPUT_KEY, INPUT_MOUSE_BUTTON, INPUT_POINTER_MOVED, InputEvent};
 
 use super::color::*;
@@ -50,20 +51,44 @@ const PRESET_COLUMNS: usize = 9;
 const WHEEL_RADIUS: f32 = 0.42;
 /// Godot's `CURSOR_CROSS`.
 const CURSOR_CROSS: u8 = 3;
-const MODE_NAMES: [&str; 4] = ["RGB", "HSV", "Linear", "OKHSL"];
-const SHAPE_NAMES: [&str; 6] = [
-    "HSV Rectangle",
-    "HSV Wheel",
-    "VHS Circle",
-    "OKHSL Circle",
-    "OK HS Rectangle",
-    "OK HL Rectangle",
+/// The messages naming the modes, by `MODE_*`.
+const MODE_NAMES: [&str; 4] = [
+    "ui.color_picker.mode.rgb",
+    "ui.color_picker.mode.hsv",
+    "ui.color_picker.mode.linear",
+    "ui.color_picker.mode.okhsl",
 ];
+/// The messages naming the shapes, in the shape menu's order.
+const SHAPE_NAMES: [&str; 6] = [
+    "ui.color_picker.shape.hsv_rectangle",
+    "ui.color_picker.shape.hsv_wheel",
+    "ui.color_picker.shape.vhs_circle",
+    "ui.color_picker.shape.okhsl_circle",
+    "ui.color_picker.shape.ok_hs_rectangle",
+    "ui.color_picker.shape.ok_hl_rectangle",
+];
+/// Per mode, the messages labelling the three channel sliders.
 const LABELS: [[&str; 3]; 4] = [
-    ["R", "G", "B"],
-    ["H", "S", "V"],
-    ["R", "G", "B"],
-    ["H", "S", "L"],
+    [
+        "ui.color_picker.letter.r",
+        "ui.color_picker.letter.g",
+        "ui.color_picker.letter.b",
+    ],
+    [
+        "ui.color_picker.letter.h",
+        "ui.color_picker.letter.s",
+        "ui.color_picker.letter.v",
+    ],
+    [
+        "ui.color_picker.letter.r",
+        "ui.color_picker.letter.g",
+        "ui.color_picker.letter.b",
+    ],
+    [
+        "ui.color_picker.letter.h",
+        "ui.color_picker.letter.s",
+        "ui.color_picker.letter.l",
+    ],
 ];
 /// The id of the mode menu's "Colorized Sliders" item (Godot's `MODE_MAX`).
 const COLORIZE_ID: i64 = 4;
@@ -418,6 +443,13 @@ fn set_label(registry: &mut Registry, e: Option<Entity>, s: &str) {
     }
 }
 
+/// Binds `e` to luna-ui's message `key`.
+fn set_message(registry: &mut Registry, e: Option<Entity>, key: &str) {
+    if let Some(e) = e {
+        text::set_text(registry, e, msg(key));
+    }
+}
+
 fn icon_button(registry: &mut Registry, p: Entity, row: Entity, icon_name: &str) -> Entity {
     let b = child(registry, row, "button");
     let i = icon(registry, p, icon_name, "ColorPicker");
@@ -428,9 +460,10 @@ fn icon_button(registry: &mut Registry, p: Entity, row: Entity, icon_name: &str)
     b
 }
 
-fn flat_toggle(registry: &mut Registry, parent: Entity, text: &str) -> Entity {
+/// A flat toggle button showing message `key`.
+fn flat_toggle(registry: &mut Registry, parent: Entity, key: &str) -> Entity {
     let b = child(registry, parent, "button");
-    text::set_text(registry, b, text);
+    text::set_text(registry, b, msg(key));
     registry.get_mut::<button::UiButton>(b).unwrap().flat = true;
     registry
         .get_mut::<button::UiPressable>(b)
@@ -478,19 +511,19 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
     let (shape_button, shape_menu) = menu_part(registry, row);
     for (i, name) in SHAPE_NAMES.iter().enumerate() {
         let id = index_to_shape(i) as i64;
-        menu::add_check_item(registry, shape_menu, name, id, menu::CHECKABLE_RADIO).unwrap();
+        menu::add_check_item(registry, shape_menu, msg(*name), id, menu::CHECKABLE_RADIO).unwrap();
     }
     x.sample_row = Some(row);
     x.sample = Some(sample);
     x.shape_button = Some(shape_button);
-    a11y::set_name(registry, x.pick.unwrap(), "Pick a color from the screen");
-    a11y::set_name(registry, shape_button, "Picker shape");
+    a11y::set_name(registry, x.pick.unwrap(), msg("ui.color_picker.pick"));
+    a11y::set_name(registry, shape_button, msg("ui.color_picker.shape"));
 
     let row = child(registry, column, "hbox");
     let group = registry.spawn((button::UiButtonGroup::default(),));
     for (i, name) in MODE_NAMES.iter().enumerate().take(3) {
         let b = child(registry, row, "button");
-        text::set_text(registry, b, name);
+        text::set_text(registry, b, msg(*name));
         expand(registry, b, 0);
         let pr = registry.get_mut::<button::UiPressable>(b).unwrap();
         pr.toggle_mode = true;
@@ -508,20 +541,21 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
     }
     let (mode_button, mode_menu) = menu_part(registry, row);
     for (i, name) in MODE_NAMES.iter().enumerate() {
+        let name = msg(*name);
         menu::add_check_item(registry, mode_menu, name, i as i64, menu::CHECKABLE_RADIO).unwrap();
     }
     menu::add_separator(registry, mode_menu, "", -1).unwrap();
     let c = menu::add_check_item(
         registry,
         mode_menu,
-        "Colorized Sliders",
+        msg("ui.color_picker.colorized"),
         COLORIZE_ID,
         menu::CHECKABLE_CHECK_BOX,
     );
     c.unwrap();
     x.mode_row = Some(row);
     x.mode_button = Some(mode_button);
-    a11y::set_name(registry, mode_button, "Picker mode");
+    a11y::set_name(registry, mode_button, msg("ui.color_picker.mode"));
 
     let grid = child(registry, column, "grid");
     registry.get_mut::<UiGrid>(grid).unwrap().columns = 3;
@@ -547,8 +581,8 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
         x.slider[i] = Some(s);
         x.spin[i] = Some(v);
     }
-    set_label(registry, x.labels[3], "I");
-    set_label(registry, x.labels[4], "A");
+    set_message(registry, x.labels[3], "ui.color_picker.letter.i");
+    set_message(registry, x.labels[4], "ui.color_picker.letter.a");
     let (si, vi) = (x.slider[3].unwrap(), x.spin[3].unwrap());
     range::set_min(registry, si, -10.0).unwrap();
     range::set_max(registry, si, 10.0).unwrap();
@@ -574,8 +608,7 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
         .get_mut::<line_edit::UiTextEdit>(h)
         .unwrap()
         .select_all_on_focus = true;
-    let ph = registry.register_blob(line_edit::PLACEHOLDER_BLOB);
-    registry.set_blob(h, ph, b"Hex code or named color".to_vec());
+    text::set_text(registry, h, msg("ui.color_picker.placeholder"));
     x.hex_copy = Some(icon_button(registry, p, row, "color_copy"));
     a11y::set_relations(registry, h, &[(a11y::REL_LABELLED_BY, l)]);
     x.hex_row = Some(row);
@@ -584,7 +617,7 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
     x.hex = Some(h);
 
     let sw = child(registry, column, "vbox");
-    let toggle = flat_toggle(registry, sw, "Swatches");
+    let toggle = flat_toggle(registry, sw, "ui.color_picker.swatches");
     expand(registry, toggle, 0);
     let grid = child(registry, sw, "grid");
     registry.get_mut::<UiGrid>(grid).unwrap().columns = PRESET_COLUMNS as i32;
@@ -596,7 +629,7 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
         .get_mut::<button::UiButton>(add)
         .unwrap()
         .icon_align = text::ALIGN_H_CENTER;
-    let recent = flat_toggle(registry, sw, "Recent Colors");
+    let recent = flat_toggle(registry, sw, "ui.color_picker.recent");
     let recents = child(registry, sw, "hbox");
     registry.get_mut::<UiPlace>(recents).unwrap().size_flags[1] = SIZE_SHRINK_BEGIN_FLAG;
     set_visible(registry, Some(recents), false);
@@ -604,8 +637,12 @@ fn ensure_parts(registry: &mut Registry, p: Entity) {
     x.presets_toggle = Some(toggle);
     x.presets = Some(grid);
     x.add_preset = Some(add);
-    a11y::set_name(registry, add, "Add the color to the swatches");
-    a11y::set_name(registry, x.hex_copy.unwrap(), "Copy the color code");
+    a11y::set_name(registry, add, msg("ui.color_picker.add_swatch"));
+    a11y::set_name(
+        registry,
+        x.hex_copy.unwrap(),
+        msg("ui.color_picker.copy_code"),
+    );
     x.recent_toggle = Some(recent);
     x.recents = Some(recents);
     x.margin = Some(margin);
@@ -913,7 +950,12 @@ fn update_text(registry: &mut Registry, p: Entity) {
     let cp = picker(registry, p);
     let hex = valid_hex(cp.color);
     set_label(registry, x.hex, &text_value(&cp));
-    set_label(registry, x.hex_label, if hex { "Hex" } else { "Expr" });
+    let kind = if hex {
+        "ui.color_picker.hex"
+    } else {
+        "ui.color_picker.expression"
+    };
+    set_message(registry, x.hex_label, kind);
     set_label(registry, x.hex_type, if hex { "#" } else { "" });
     if let Some(t) = x.hex_type {
         let script = (!hex)
@@ -1102,12 +1144,12 @@ fn sync_swatches(
         };
         registry.insert(s, (toggle, swatch, UiInputLog {}));
         registry.get_mut::<UiFocus>(s).unwrap().mode = FOCUS_ALL;
-        let tip = registry.register_blob(TOOLTIP_BLOB);
-        let mut t = format!("Color: #{}\nLMB: Apply color", to_html(c, c[3] < 1.0));
-        if !recent {
-            t += "\nRMB: Remove preset";
-        }
-        registry.set_blob(s, tip, t.into_bytes());
+        let tip = match recent {
+            true => msg("ui.color_picker.recent_swatch"),
+            false => msg("ui.color_picker.swatch"),
+        };
+        let code = to_html(c, c[3] < 1.0);
+        input::set_tooltip(registry, s, tip.with(args! { code: code }));
     }
 }
 
@@ -1160,7 +1202,7 @@ fn sync_picker(registry: &mut Registry, p: Entity) {
         st.built = true;
         set_state(registry, p, st);
         for (i, label) in LABELS[cp.mode as usize % 4].iter().enumerate() {
-            set_label(registry, x.labels[i], label);
+            set_message(registry, x.labels[i], label);
             if let Some(b) = x.modes[i] {
                 button::set_pressed_silent(registry, b, i == cp.mode as usize);
             }
