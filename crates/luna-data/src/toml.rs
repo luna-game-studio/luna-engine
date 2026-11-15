@@ -102,21 +102,36 @@ impl Reader<'_> {
                 None => format!("`{token}` is written twice"),
             }
         } else if message.starts_with("invalid unquoted key") && token == "::" {
-            let (key, value) = line.split_once('=').unwrap_or((line, ""));
-            let key = key.trim();
             let at = self
                 .lines
                 .pos(line_start + line.len() - line.trim_start().len());
-            return (
-                Diagnostic::new(
-                    at,
+            let message = match line.trim_start().strip_prefix('[') {
+                Some(header) => {
+                    // `[[…]]` is an array's header: its brackets stay doubled.
+                    let (open, close) = match header.strip_prefix('[') {
+                        Some(_) => ("[[", "]]"),
+                        None => ("[", "]"),
+                    };
+                    let name = header
+                        .trim_start_matches('[')
+                        .split(']')
+                        .next()
+                        .unwrap_or("");
                     format!(
-                        "a full component name is quoted: \"{key}\" = {}",
+                        "a name holding :: is quoted: {open}\"{}\"{close}",
+                        name.trim()
+                    )
+                }
+                None => {
+                    let (key, value) = line.split_once('=').unwrap_or((line, ""));
+                    format!(
+                        "a full component name is quoted: \"{}\" = {}",
+                        key.trim(),
                         value.trim()
-                    ),
-                ),
-                false,
-            );
+                    )
+                }
+            };
+            return (Diagnostic::new(at, message), false);
         } else if token == "none" || token == "null" {
             no_null(token)
         } else if token.starts_with(['@', '&']) {

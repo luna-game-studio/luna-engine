@@ -44,13 +44,12 @@ A unit walks to where it is sent.
 2. Send it to the point.
 "#;
 
-/// Made from an older English text: its `source` is no hash of the English above.
-const MARCH_ZH: &str = r#"+++
-id = "op.unit.march"
+/// The unit module's Chinese table, made from an older English text: its `source` is no hash
+/// of the English above.
+const MARCH_ZH: &str = r#"["op.unit.march"]
 summary = "让单位行军到某一点。"
 keywords = ["行军"]
 source = "0000000000000000"
-+++
 "#;
 
 impl luna_app::Module for UnitStub {
@@ -60,7 +59,7 @@ impl luna_app::Module for UnitStub {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![
             ("crates/game-unit/docs/march.md", MARCH),
-            ("crates/game-unit/docs/march.zh-Hans.md", MARCH_ZH),
+            ("crates/game-unit/docs/zh-Hans.docs.toml", MARCH_ZH),
         ]
     }
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {

@@ -74,7 +74,7 @@ impl Module for DocsHttp {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-docs-http/docs/browse.md",
-            "crates/luna-docs-http/docs/browse.zh-Hans.md",
+            "crates/luna-docs-http/docs/zh-Hans.docs.toml",
         );
         files.push((
             "crates/luna-docs-http/docs/docs_http.luna",

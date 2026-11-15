@@ -334,6 +334,6 @@ luna_abi::luna_module!(
     docs = [
         "docs/combat.luna",
         "docs/damage_zone.md",
-        "docs/damage_zone.zh-Hans.md"
+        "docs/zh-Hans.docs.toml"
     ]
 );

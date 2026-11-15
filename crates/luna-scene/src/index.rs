@@ -44,9 +44,20 @@ pub(crate) fn is_source(path: &str) -> bool {
     !path.ends_with(".luna") && !path.ends_with(".toml")
 }
 
+/// Whether `path` is a string table (`<lang>.strings.toml`) or a docs translation table
+/// (`<lang>.docs.toml`): luna's files, but no assets, with no kind table to read. The scan
+/// lists them without opening them.
+pub(crate) fn is_table(path: &str) -> bool {
+    path.ends_with(".strings.toml") || path.ends_with(".docs.toml")
+}
+
 /// The kind a `.toml` file's name gives: `luna.toml` a project, `module.toml` a module, and
-/// `<name>.<kind>.toml`, `<kind>` a lower-case word, that kind; none for any other name.
+/// `<name>.<kind>.toml`, `<kind>` a lower-case word, that kind; none for a table
+/// ([`is_table`]) or any other name.
 pub(crate) fn kind_of_name(path: &str) -> Option<&str> {
+    if is_table(path) {
+        return None;
+    }
     let name = path.rsplit('/').next()?.strip_suffix(".toml")?;
     match name {
         "luna" => Some("project"),
@@ -366,7 +377,7 @@ fn toml_header(path: &str, text: &str) -> (String, u64) {
 /// The entry of a file from its bytes and metadata.
 pub(crate) fn entry(path: &str, bytes: &[u8], size: u64, mtime: u64) -> Entry {
     let text = || String::from_utf8_lossy(bytes);
-    let (kind, id) = if is_source(path) {
+    let (kind, id) = if is_source(path) || is_table(path) {
         (String::new(), 0)
     } else if path.ends_with(".toml") {
         toml_header(path, &text())
@@ -421,7 +432,7 @@ pub(crate) fn scan(root: &Path, old: &Index) -> Scan {
                 }
                 continue;
             }
-            if path.ends_with(".toml") && kind_of_name(&path).is_none() {
+            if path.ends_with(".toml") && kind_of_name(&path).is_none() && !is_table(&path) {
                 continue;
             }
             let Some((size, mtime)) = stat(&item.path()) else {

@@ -65,9 +65,9 @@ fn loading_every_module_s_docs_stays_within_budget() {
         let start = Instant::now();
         for (path, text) in AllDocs.docs() {
             if path.ends_with(".md") {
-                // A translation's front matter is no operation's, so it is refused after its
-                // Markdown is read like an operation's.
-                let _ = luna::luna_app::parse_operation(text);
+                luna::luna_app::parse_operation(text).unwrap();
+            } else if path.ends_with(".docs.toml") {
+                luna_data::toml::parse(text).unwrap();
             } else {
                 luna::luna_app::parse_doc_file(text).unwrap();
             }

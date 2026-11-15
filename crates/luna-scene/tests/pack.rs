@@ -271,7 +271,7 @@ fn cook_ships_the_operations_it_is_handed() {
     assert_eq!(list, Some(vec![op]));
 }
 
-/// The `source` line's value in a translated operation file's front matter.
+/// The `source` line's value in a translation table holding one entry.
 fn source_in(file: &str) -> &str {
     let line = file.lines().find_map(|l| l.strip_prefix("source = "));
     line.unwrap().trim_matches('"')
@@ -308,7 +308,7 @@ fn a_package_listing_zh_hans_holds_each_module_s_translations_as_json() {
     assert_eq!(op["summary"], served["entry"]["summary"]);
     assert_eq!(op["keywords"], served["entry"]["keywords"]);
     assert!(op["summary"].as_str().unwrap().contains("场景"), "{op}");
-    let file = include_str!("../docs/save_load.zh-Hans.md");
+    let file = include_str!("../docs/zh-Hans.docs.toml");
     assert_eq!(op["source"], source_in(file));
     assert!(
         op.get("goal").is_none() && op.get("steps").is_none(),

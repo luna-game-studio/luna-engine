@@ -92,7 +92,7 @@ fn a_posix_tag_is_refused_naming_its_bcp47_form() {
     let mut app = app(&root);
     assert_eq!(
         logged(),
-        ["luna.i18n: strings/zh_CN.strings.toml: write the language as a BCP 47 tag: zh-CN"]
+        ["luna.i18n: strings/zh_CN.strings.toml: write the language as zh-Hans"]
     );
     let refused = luna_i18n::set_language(&mut app.registry, "zh_CN").unwrap_err();
     assert_eq!(
@@ -100,6 +100,24 @@ fn a_posix_tag_is_refused_naming_its_bcp47_form() {
         "write the language as a BCP 47 tag: zh-CN"
     );
     assert_eq!(luna_i18n::languages(&app.registry), ["en"]);
+}
+
+#[test]
+fn a_table_named_zh_or_zh_cn_is_refused_naming_zh_hans() {
+    for tag in ["zh", "zh-CN"] {
+        let file = format!("strings/{tag}.strings.toml");
+        let root = project(
+            &format!("spelling-{tag}"),
+            &[("strings/en.strings.toml", EN), (&file, ZH)],
+        );
+        start_log();
+        let app = app(&root);
+        assert_eq!(
+            logged(),
+            [format!("luna.i18n: {file}: write the language as zh-Hans")]
+        );
+        assert_eq!(luna_i18n::languages(&app.registry), ["en"], "{tag}");
+    }
 }
 
 /// Adds static module `name` whose tables are `files` below `root`.

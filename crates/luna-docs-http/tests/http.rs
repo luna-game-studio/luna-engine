@@ -33,12 +33,11 @@ The wheel turns twice as fast.
 2. Double it.
 "#;
 
-/// Made from an older English text: its `source` is no hash of `SPEED_UP`.
-const SPEED_UP_ZH: &str = r#"+++
-id = "game.spin.speed_up"
+/// The spin module's Chinese table, made from an older English text: its `source` is no hash
+/// of `SPEED_UP`.
+const SPEED_UP_ZH: &str = r#"["game.spin.speed_up"]
 summary = "让轮子转得更快。"
 source = "0000000000000000"
-+++
 "#;
 
 struct Spin;
@@ -51,7 +50,7 @@ impl Module for Spin {
         vec![
             ("crates/game-spin/docs/spin.luna", SPIN_DOCS),
             ("crates/game-spin/docs/speed_up.md", SPEED_UP),
-            ("crates/game-spin/docs/speed_up.zh-Hans.md", SPEED_UP_ZH),
+            ("crates/game-spin/docs/zh-Hans.docs.toml", SPEED_UP_ZH),
         ]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

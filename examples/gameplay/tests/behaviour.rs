@@ -196,6 +196,8 @@ fn install_hot(dir: &str) -> PathBuf {
     let manifest = workspace().join("examples/hot-gameplay/combat.luna");
     std::fs::copy(manifest, module.with_extension("luna")).unwrap();
     let docs = dir.join("docs");
+    // An earlier install's files the docs directory no longer has would be read as its own.
+    let _ = std::fs::remove_dir_all(&docs);
     std::fs::create_dir_all(&docs).unwrap();
     for f in std::fs::read_dir(workspace().join("examples/hot-gameplay/docs")).unwrap() {
         let f = f.unwrap().path();
