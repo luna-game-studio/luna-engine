@@ -64,7 +64,10 @@ pub(super) fn install(rt: &mut Runtime) {
     );
     let key = rt.name("globalThis");
     rt.define(&global, &key, global.clone().into(), HIDDEN);
-    name(rt, &[("BigInt", Intrinsic::BigInt)]);
+    name(
+        rt,
+        &[("BigInt", Intrinsic::BigInt), ("JSON", Intrinsic::Json)],
+    );
 }
 
 /// The code units of the argument at `index`, as a string.

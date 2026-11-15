@@ -10,6 +10,7 @@ mod boolean;
 mod error;
 mod function;
 mod global;
+mod json;
 mod math;
 mod number;
 mod object;
@@ -54,6 +55,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     math::install(rt);
     number::install(rt);
     bigint::install(rt);
+    json::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

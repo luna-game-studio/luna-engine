@@ -414,6 +414,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "",
             "'ab'.repeat(2 ** 25);",
         ),
+        (
+            "JSON.parse and JSON.stringify",
+            "var text = '[' + '1,'.repeat(1 << 20) + '1]';",
+            "JSON.parse(text);",
+        ),
     ];
     cases
         .into_iter()
@@ -487,6 +492,28 @@ fn string_methods_on_long_strings_stop_on_a_small_budget() {
         "escape(long);",
         "unescape(long);",
         "String.raw({ raw: { length: 1e6 } });",
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
+    }
+}
+
+#[test]
+fn json_on_long_texts_and_wide_values_stops_on_a_small_budget() {
+    let setup = "var text = '[' + '\"abc\",'.repeat(1 << 18) + '0]', long = 'x'.repeat(1 << 22);
+        var many = []; for (var i = 0; i < 100000; i++) many.push(i);
+        var keys = []; for (var k = 0; k < 2000; k++) keys.push('k' + k);
+        var objects = []; for (var o = 0; o < 2000; o++) objects.push({});";
+    for work in [
+        "JSON.parse(text);",
+        "JSON.stringify(long);",
+        "JSON.stringify(many);",
+        "JSON.stringify(many, null, 10);",
+        "JSON.stringify(objects, keys);",
+        "JSON.parse('[1,[2,[3]]]', function (k, v) { return v; }); JSON.parse(text, function (k, v) { return v; });",
     ] {
         let mut host = Host::new();
         host.run("setup.js", setup).unwrap();

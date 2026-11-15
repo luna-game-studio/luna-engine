@@ -1,7 +1,7 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math, BigInt, String. ECMA-262 orders an
+// clauses luna-js has: Number, Math, BigInt, String, JSON. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
 //
@@ -13,7 +13,8 @@
 //   - what official QuickJS has from a later edition or of its own: InternalError,
 //     SuppressedError, DisposableStack, AsyncDisposableStack, the global object's
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
-//     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise;
+//     Function.prototype's fileName, lineNumber and columnNumber, Math.sumPrecise,
+//     JSON.isRawJSON and JSON.rawJSON;
 //   - `stack`, a departure: luna-js gives an error an own `stack` in its own format, where
 //     QuickJS has an accessor on Error.prototype.
 //
@@ -48,7 +49,7 @@ list("globalThis", globalThis, [
     "InternalError", "SuppressedError", "DisposableStack", "AsyncDisposableStack",
     "[Symbol.toStringTag]",
 ], [
-    "Iterator", "eval", "Reflect", "Date", "RegExp", "JSON",
+    "Iterator", "eval", "Reflect", "Date", "RegExp",
     "Proxy", "Map", "Set", "WeakMap", "WeakSet", "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
@@ -83,6 +84,7 @@ list("Number.prototype", Number.prototype, [], []);
 list("Math", Math, ["sumPrecise"], []);
 list("BigInt", BigInt, [], []);
 list("BigInt.prototype", BigInt.prototype, [], []);
+list("JSON", JSON, ["isRawJSON", "rawJSON"], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], [
     "match", "matchAll", "search", "split", "replace", "replaceAll", "toLowerCase",

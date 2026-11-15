@@ -279,6 +279,14 @@ const CALLS: &[&str] = &[
     "decodeURI(@)",
     "escape(@)",
     "unescape(@)",
+    "JSON.stringify(@)",
+    "JSON.stringify([@, @], null, @)",
+    "JSON.stringify({ a: @, b: [@, { c: @ }] }, null, \"\\t\")",
+    "JSON.stringify({ a: @, b: @, c: @ }, [\"c\", \"a\"])",
+    "JSON.stringify([@, @], function (k, v) { return typeof v === \"number\" ? v + 1 : v; })",
+    "JSON.parse(String(@))",
+    "JSON.parse(JSON.stringify([@, { k: @ }]))",
+    "JSON.parse(JSON.stringify({ a: @, b: [@] }), function (k, v) { return typeof v === \"string\" ? k + v : v; })",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];

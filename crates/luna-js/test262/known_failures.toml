@@ -358,12 +358,6 @@
 "test/built-ins/Set/length.js" = "C7"
 "test/built-ins/Set/prototype/has/returns-true-when-value-present-number.js" = "C7"
 
-["the global JSON"]
-"test/built-ins/JSON/parse/not-a-constructor.js" = "C8"
-"test/built-ins/JSON/stringify/value-string-object.js" = "C8"
-"test/built-ins/Object/create/15.2.3.5-4-224.js" = "C8"
-"test/built-ins/Object/defineProperties/15.2.3.7-5-b-52.js" = "C8"
-
 ["the global Iterator"]
 "test/built-ins/Iterator/prototype/flatMap/proto.js" = "C9"
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
