@@ -95,14 +95,17 @@ pub struct Part {
 
 /// `layout! { … pub struct Name = "component" { field: type, … } }`.
 struct LayoutDef {
+    /// The struct's attributes inside the macro.
+    attrs: Vec<syn::Attribute>,
     name: syn::Ident,
     component: syn::LitStr,
-    fields: Vec<(syn::Ident, syn::Type)>,
+    /// Each field with its attributes.
+    fields: Vec<(syn::Ident, syn::Type, Vec<syn::Attribute>)>,
 }
 
 impl Parse for LayoutDef {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        input.call(syn::Attribute::parse_outer)?;
+        let attrs = input.call(syn::Attribute::parse_outer)?;
         input.parse::<syn::Visibility>()?;
         input.parse::<syn::Token![struct]>()?;
         let name = input.parse()?;
@@ -112,16 +115,17 @@ impl Parse for LayoutDef {
         syn::braced!(body in input);
         let mut fields = Vec::new();
         while !body.is_empty() {
-            body.call(syn::Attribute::parse_outer)?;
+            let attrs = body.call(syn::Attribute::parse_outer)?;
             let field = body.parse()?;
             body.parse::<syn::Token![:]>()?;
-            fields.push((field, body.parse()?));
+            fields.push((field, body.parse()?, attrs));
             if body.is_empty() {
                 break;
             }
             body.parse::<syn::Token![,]>()?;
         }
         Ok(LayoutDef {
+            attrs,
             name,
             component,
             fields,
@@ -233,38 +237,150 @@ pub const RESERVED: &[&str] = &[
     "yield",
 ];
 
-/// Whether an item with `attrs` is in this build: `#[cfg(feature = "…")]` and
-/// `#[cfg(not(feature = "…"))]` are read against the features cargo gives the build script
-/// (`CARGO_FEATURE_*`); an item under any other `cfg` is read as in the build.
-fn enabled(attrs: &[syn::Attribute]) -> bool {
-    fn holds(meta: &syn::Meta) -> bool {
-        match meta {
-            syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => {
-                    let var = s.value().to_uppercase().replace('-', "_");
-                    std::env::var_os(format!("CARGO_FEATURE_{var}")).is_some()
-                }
-                _ => true,
-            },
-            syn::Meta::List(l) if l.path.is_ident("not") => {
-                l.parse_args::<syn::Meta>().map_or(true, |m| !holds(&m))
+/// The `cfg` names whose `CARGO_CFG_*` cargo leaves unset when they do not hold.
+const CFG_NAMES: &[&str] = &[
+    "debug_assertions",
+    "overflow_checks",
+    "panic",
+    "relocation_model",
+    "target_abi",
+    "target_arch",
+    "target_endian",
+    "target_env",
+    "target_family",
+    "target_feature",
+    "target_has_atomic",
+    "target_os",
+    "target_pointer_width",
+    "target_thread_local",
+    "target_vendor",
+    "ub_checks",
+    "unix",
+    "windows",
+];
+
+/// Whether condition `meta` holds in this build, read as the build script reads it: features
+/// from `CARGO_FEATURE_*`, everything else from `CARGO_CFG_*` (by `var`). A name cargo does
+/// not give the build script (`test`, `doc`, a `--cfg` flag the build does not pass) is an
+/// error naming it.
+fn holds(meta: &syn::Meta, var: &dyn Fn(&str) -> Option<String>) -> Result<bool, String> {
+    let path = |p: &syn::Path| {
+        let names: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+        names.join("::")
+    };
+    let shown = || format!("`{}` is no condition", path(meta.path()));
+    let name = |p: &syn::Path| p.get_ident().map(|i| i.to_string()).ok_or_else(shown);
+    let read = |name: &str, value: Option<&str>| -> Result<bool, String> {
+        if name == "feature" {
+            let value = value.ok_or_else(shown)?;
+            let feature = value.to_uppercase().replace('-', "_");
+            return Ok(var(&format!("CARGO_FEATURE_{feature}")).is_some());
+        }
+        match var(&format!("CARGO_CFG_{}", name.to_uppercase())) {
+            Some(set) => Ok(value.is_none_or(|v| set.split(',').any(|s| s == v))),
+            None if CFG_NAMES.contains(&name) => Ok(false),
+            None => Err(format!(
+                "`{name}` is a condition the build script cannot read (it reads features and \
+                 the target's `CARGO_CFG_*`)"
+            )),
+        }
+    };
+    match meta {
+        syn::Meta::Path(p) => read(&name(p)?, None),
+        syn::Meta::NameValue(nv) => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) => read(&name(&nv.path)?, Some(&s.value())),
+            _ => Err(shown()),
+        },
+        syn::Meta::List(l) => {
+            let all = l
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .map_err(|e| format!("{}: {e}", shown()))?;
+            let mut each = all.iter().map(|m| holds(m, var));
+            match name(&l.path)?.as_str() {
+                "all" => each.try_fold(true, |a, h| Ok(a && h?)),
+                "any" => each.try_fold(false, |a, h| Ok(a || h?)),
+                "not" if all.len() == 1 => Ok(!holds(&all[0], var)?),
+                _ => Err(shown()),
             }
-            _ => true,
         }
     }
-    let cfgs = attrs.iter().filter(|a| a.path().is_ident("cfg"));
-    cfgs.filter_map(|a| a.parse_args::<syn::Meta>().ok())
-        .all(|m| holds(&m))
+}
+
+/// Whether the item `at` with `attrs` is in this build: every `#[cfg]` holds, as do those of
+/// a `#[cfg_attr]` whose condition holds; see [`holds`].
+fn enabled(
+    attrs: &[syn::Attribute],
+    at: &str,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> Result<bool, String> {
+    fn of(meta: &syn::Meta, var: &dyn Fn(&str) -> Option<String>) -> Result<bool, String> {
+        let syn::Meta::List(l) = meta else {
+            return Ok(true);
+        };
+        let args = || {
+            l.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .map_err(|e| e.to_string())
+        };
+        if l.path.is_ident("cfg") {
+            let args = args()?;
+            return match args.len() {
+                1 => holds(&args[0], var),
+                _ => Err("`cfg` takes one condition".into()),
+            };
+        }
+        if l.path.is_ident("cfg_attr") {
+            let mut args = args()?.into_iter();
+            let Some(cond) = args.next() else {
+                return Err("`cfg_attr` takes a condition".into());
+            };
+            if !holds(&cond, var)? {
+                return Ok(true);
+            }
+            for a in args {
+                if !of(&a, var)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+    for a in attrs {
+        if !of(&a.meta, var).map_err(|why| format!("{at}: {why}"))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `attrs` hold a condition: `#[cfg]` or `#[cfg_attr]`.
+fn conditional(attrs: &[syn::Attribute]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
 }
 
 /// Reads the Rust part of module `module` from the crate sources in `src`: every `layout!` of
 /// every file, and the public functions of `script.rs` (or `script/mod.rs`). A layout with a
 /// field that is no scalar, or a public function with a parameter or result that does not
-/// cross, is an error naming it.
+/// cross, is an error naming it. Items under `#[cfg]` are read as the build script reads
+/// the build's conditions: see [`holds`].
 pub fn read(module: &str, src: &Path) -> Result<Part, String> {
+    read_with(module, src, &|k| std::env::var(k).ok())
+}
+
+/// [`read`] with the build script's environment variables from `var`.
+fn read_with(
+    module: &str,
+    src: &Path,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> Result<Part, String> {
     let mut files = Vec::new();
     sources(src, &mut files)?;
     let mut components = Vec::new();
@@ -276,9 +392,6 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
         let at = path.display();
         for item in &file.items {
             let syn::Item::Macro(m) = item else { continue };
-            if !enabled(&m.attrs) {
-                continue;
-            }
             if m.mac
                 .path
                 .segments
@@ -292,8 +405,23 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
                 .parse_body()
                 .map_err(|e| format!("{at}: layout!: {e}"))?;
             let name = def.name.to_string();
+            if !enabled(&m.attrs, &format!("{at}: layout! `{name}`"), var)? {
+                continue;
+            }
+            let under = |what: String| {
+                format!(
+                    "{at}: layout! `{name}`: {what} is under a condition, which `layout!` does \
+                     not take inside it: put the whole `layout!` under `#[cfg]`"
+                )
+            };
+            if conditional(&def.attrs) {
+                return Err(under("its struct".into()));
+            }
             let mut fields = Vec::new();
-            for (field, ty) in &def.fields {
+            for (field, ty, attrs) in &def.fields {
+                if conditional(attrs) {
+                    return Err(under(format!("field `{field}`")));
+                }
                 let kind = single(ty).as_deref().and_then(Kind::parse);
                 let kind = kind.filter(|k| !matches!(k, Kind::Bool | Kind::Entity));
                 let Some(kind) = kind else {
@@ -322,11 +450,14 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
         }
         for item in &file.items {
             let syn::Item::Fn(f) = item else { continue };
-            if !matches!(f.vis, syn::Visibility::Public(_)) || !enabled(&f.attrs) {
+            if !matches!(f.vis, syn::Visibility::Public(_)) {
                 continue;
             }
             let name = f.sig.ident.unraw().to_string();
             let at = format!("{}: `{name}`", path.display());
+            if !enabled(&f.attrs, &at, var)? {
+                continue;
+            }
             if RESERVED.contains(&name.as_str()) {
                 return Err(format!(
                     "{at} is named by a reserved word of JavaScript, which TypeScript cannot \
@@ -549,5 +680,107 @@ pub fn from_description(module: &str, rust: &Value) -> Contract {
         components: components.collect(),
         functions: functions.collect(),
         ..Contract::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the Rust part of `script.rs` and `lib.rs` as a build script whose cargo sets
+    /// `vars` reads it.
+    fn read_as(script: &str, lib: &str, vars: &[(&str, &str)]) -> Result<Part, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "luna-tsc-cfg-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("script.rs"), script).unwrap();
+        std::fs::write(dir.join("lib.rs"), lib).unwrap();
+        let var = |k: &str| (vars.iter().find(|(n, _)| *n == k)).map(|(_, v)| v.to_string());
+        let part = read_with("t.cfg", &dir, &var);
+        std::fs::remove_dir_all(&dir).unwrap();
+        part
+    }
+
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    const NATIVE: &[(&str, &str)] = &[
+        ("CARGO_CFG_TARGET_ARCH", "x86_64"),
+        ("CARGO_CFG_TARGET_OS", "linux"),
+        ("CARGO_CFG_TARGET_FAMILY", "unix"),
+        ("CARGO_CFG_UNIX", ""),
+        ("CARGO_CFG_TARGET_FEATURE", "fxsr,sse,sse2"),
+        ("CARGO_FEATURE_FAST", "1"),
+    ];
+    const WEB: &[(&str, &str)] = &[
+        ("CARGO_CFG_TARGET_ARCH", "wasm32"),
+        ("CARGO_CFG_TARGET_OS", "unknown"),
+        ("CARGO_CFG_TARGET_FAMILY", "wasm"),
+    ];
+
+    const TARGETS: &str = "
+        #[cfg(not(target_arch = \"wasm32\"))]
+        pub fn native_only(x: f64) -> f64 { x }
+        #[cfg(target_arch = \"wasm32\")]
+        pub fn web_only(x: f64) -> f64 { x }
+        #[cfg(all(unix, any(feature = \"fast\", target_feature = \"sse2\")))]
+        pub fn fast_unix(x: f64) -> f64 { x }
+        #[cfg_attr(not(unix), cfg(feature = \"never\"))]
+        pub fn not_on_the_web_without_never(x: f64) -> f64 { x }
+        #[cfg_attr(unix, inline)]
+        pub fn everywhere(x: f64) -> f64 { x }
+    ";
+
+    fn names(part: &Part) -> Vec<&str> {
+        part.contract
+            .functions
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn conditions_are_read_from_the_target_and_features_cargo_gives_the_build_script() {
+        let native = read_as(TARGETS, "", NATIVE).unwrap();
+        assert_eq!(
+            names(&native),
+            [
+                "native_only",
+                "fast_unix",
+                "not_on_the_web_without_never",
+                "everywhere"
+            ]
+        );
+        let web = read_as(TARGETS, "", WEB).unwrap();
+        assert_eq!(names(&web), ["web_only", "everywhere"]);
+    }
+
+    #[test]
+    fn a_condition_the_build_script_cannot_read_is_an_error_naming_the_item() {
+        let script = "#[cfg(test)]\npub fn probe(x: f64) -> f64 { x }\n";
+        let why = read_as(script, "", NATIVE).err().unwrap();
+        assert!(why.contains("`probe`"), "{why}");
+        assert!(why.contains("`test`"), "{why}");
+        let lib = "#[cfg(my_flag)]\nluna_abi::layout! { pub struct P = \"t::P\" { x: f32 } }\n";
+        let why = read_as("", lib, NATIVE).err().unwrap();
+        assert!(why.contains("layout! `P`"), "{why}");
+        assert!(why.contains("`my_flag`"), "{why}");
+        // A flag the build passes with `--cfg` is set for the build script too.
+        let flagged = [NATIVE, &[("CARGO_CFG_MY_FLAG", "")]].concat();
+        let part = read_as("", lib, &flagged).unwrap();
+        assert_eq!(part.contract.components.len(), 1);
+    }
+
+    #[test]
+    fn a_layout_field_under_a_condition_is_an_error_naming_it() {
+        let lib = "luna_abi::layout! {\n    pub struct P = \"t::P\" {\n        x: f32,\n        \
+                   #[cfg(feature = \"fast\")]\n        y: f32,\n    }\n}\n";
+        let why = read_as("", lib, NATIVE).err().unwrap();
+        assert!(why.contains("layout! `P`: field `y`"), "{why}");
+        // A field's doc comment is no condition.
+        let lib = "luna_abi::layout! { pub struct P = \"t::P\" { /// The x.\n x: f32 } }\n";
+        assert!(read_as("", lib, NATIVE).is_ok());
     }
 }
