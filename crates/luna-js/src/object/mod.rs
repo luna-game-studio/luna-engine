@@ -46,7 +46,8 @@ pub enum Class {
     String(Value),
     Symbol(Value),
     BigInt(Value),
-    Date,
+    /// A `Date`: its time value.
+    Date(f64),
     RegExp,
     Map,
     Set,

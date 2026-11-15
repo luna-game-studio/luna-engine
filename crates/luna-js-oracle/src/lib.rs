@@ -1,5 +1,6 @@
 //! Official QuickJS at the pinned commit, as the oracle of `luna-js`'s differential tests:
-//! [`run`] runs a program on it and returns what the program printed and how it ended.
+//! [`run`] runs a program on it, with its local time in UTC, and returns what the program
+//! printed and how it ended.
 //!
 //! The build script compiles QuickJS from the source cache `tools/fetch-js-sources.sh`
 //! fills. Its licence is in `LICENSE-QUICKJS`.
@@ -98,9 +99,26 @@ mod quickjs {
     unsafe extern "C" {
         fn luna_oracle_run(source: *const c_char, len: usize, outcome: *mut Raw);
         fn luna_oracle_free(outcome: *mut Raw);
+        fn tzset();
+    }
+
+    /// Puts official QuickJS's local time in UTC, as `luna-js`'s test hosts have it: its
+    /// `Date` reads the C library's time zone, which `TZ` names.
+    fn utc() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: the C code of this process that reads the environment is QuickJS's,
+            // which runs only after this, and the C library's `tzset` below; Rust's readers
+            // take the lock `set_var` takes.
+            unsafe {
+                std::env::set_var("TZ", "UTC");
+                tzset();
+            }
+        });
     }
 
     pub fn run(source: &str) -> Result<Outcome, String> {
+        utc();
         let text = CString::new(source).map_err(|_| "the program has a zero byte")?;
         let mut raw = std::mem::MaybeUninit::<Raw>::uninit();
         // SAFETY: `text` is `source` with the zero byte QuickJS reads after it, and

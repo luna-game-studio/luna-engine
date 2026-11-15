@@ -7,6 +7,8 @@ mod annex_b;
 mod array;
 mod bigint;
 mod boolean;
+pub(crate) mod date;
+mod date_parse;
 mod error;
 mod function;
 mod global;
@@ -56,6 +58,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     number::install(rt);
     bigint::install(rt);
     json::install(rt);
+    date::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

@@ -11,7 +11,9 @@
 //! the result exactly: the other powers are the math library's, as are `Math`'s
 //! transcendental functions, which it never calls. An HTML method of `String.prototype`
 //! is given a string: official QuickJS throws for `null` and `undefined`, where ECMA-262
-//! writes them.
+//! writes them. A `Date` is made from a value, never from the clock, which the generated
+//! program's host does not have. A count `repeat` and a length `padStart` take is kept
+//! small, so that no string made is long: making one costs luna-js fuel per byte.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -256,9 +258,9 @@ const CALLS: &[&str] = &[
     "String(@).slice(@, @)",
     "String(@).substring(@, @)",
     "String(@).substr(@, @)",
-    "String(@).repeat(@)",
+    "String(@).repeat((@) % 8)",
     "String(@).repeat(3)",
-    "String(@).padStart(@, @)",
+    "String(@).padStart((@) % 64, @)",
     "String(@).padEnd(9, @)",
     "String(@).trim()",
     "String(@).trimStart()",
@@ -287,6 +289,22 @@ const CALLS: &[&str] = &[
     "JSON.parse(String(@))",
     "JSON.parse(JSON.stringify([@, { k: @ }]))",
     "JSON.parse(JSON.stringify({ a: @, b: [@] }), function (k, v) { return typeof v === \"string\" ? k + v : v; })",
+    "new Date(@).getTime()",
+    "new Date(@, @).toISOString()",
+    "new Date(@, @, @, @).toString()",
+    "new Date(@).toUTCString()",
+    "new Date(String(@)).valueOf()",
+    "Date.UTC(@, @, @)",
+    "Date.parse(String(@))",
+    "Date.parse(new Date(@, 5).toString())",
+    "new Date(@).setMonth(@, @)",
+    "new Date(2020, 0, 31).setHours(@, @)",
+    "new Date(@).setUTCFullYear(@)",
+    "new Date(@).getDay()",
+    "new Date(@).getYear()",
+    "new Date(1e12).setYear(@)",
+    "JSON.stringify([new Date(@)])",
+    "new Date(@) + 1",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
@@ -294,13 +312,14 @@ const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
 /// What every program starts with: `t`, the variable assignments of the table of edge
 /// values go through, and what keeps a program inside what is compared. `cap` keeps a
 /// stored string short. `flat` keeps an array out of an array, so that no array holds
-/// itself, and `near` keeps a key of an array a small index or no index, so that no array
+/// itself, and a long string out too, so that no array's text doubles with each element
+/// made from it; `near` keeps a key of an array a small index or no index, so that no array
 /// is long: converting an array to a string visits every index below its length, and
 /// itself again when it holds itself.
 const START: &[&str] = &[
     "var t;",
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
-    "function flat(x) { return Array.isArray(x) ? x.length : x; }",
+    "function flat(x) { return Array.isArray(x) ? x.length : cap(x); }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
 ];
 

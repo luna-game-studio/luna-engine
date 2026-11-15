@@ -66,7 +66,11 @@ pub(super) fn install(rt: &mut Runtime) {
     rt.define(&global, &key, global.clone().into(), HIDDEN);
     name(
         rt,
-        &[("BigInt", Intrinsic::BigInt), ("JSON", Intrinsic::Json)],
+        &[
+            ("BigInt", Intrinsic::BigInt),
+            ("Date", Intrinsic::Date),
+            ("JSON", Intrinsic::Json),
+        ],
     );
 }
 

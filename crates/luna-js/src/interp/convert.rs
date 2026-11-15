@@ -134,12 +134,23 @@ impl Runtime {
                 false => Ok(result),
             };
         }
+        self.ordinary_to_primitive(&object, hint)
+    }
+
+    /// OrdinaryToPrimitive: the object's `valueOf` and `toString`, in the order `hint` asks.
+    pub(crate) fn ordinary_to_primitive(
+        &mut self,
+        object: &Object,
+        hint: Hint,
+    ) -> Result<Value, Exception> {
+        let value: Value = object.clone().into();
+        let value = &value;
         let methods = match hint {
             Hint::String => [Atom::TO_STRING, Atom::VALUE_OF],
             _ => [Atom::VALUE_OF, Atom::TO_STRING],
         };
         for method in methods {
-            let method = self.get(&object, method, value)?;
+            let method = self.get(object, method, value)?;
             if self.is_callable(&method) {
                 let result = self.call(&method, value, &[])?;
                 if !result.is::<JsObject>() {

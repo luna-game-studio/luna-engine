@@ -453,7 +453,7 @@ pub(super) fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Comple
         Class::Boolean(_) => "Boolean",
         Class::Number(_) => "Number",
         Class::String(_) => "String",
-        Class::Date => "Date",
+        Class::Date(_) => "Date",
         Class::RegExp => "RegExp",
         _ => "Object",
     };

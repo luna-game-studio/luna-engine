@@ -511,6 +511,7 @@ impl Run {
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let mut host = Host::new();
+        host.rt.set_host(Box::new(super::SystemClock));
         host.rt.refuel(FUEL);
         host.install_262();
         let goal = if flag("module") {

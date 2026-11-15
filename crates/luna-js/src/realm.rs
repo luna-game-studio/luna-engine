@@ -55,11 +55,13 @@ pub enum Intrinsic {
     BigInt,
     BigIntPrototype,
     Json,
+    Date,
+    DatePrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::Json as usize + 1;
+    const COUNT: usize = Intrinsic::DatePrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

@@ -9,8 +9,8 @@ use luna_js::object::{Call, Descriptor, Flags};
 use luna_js::testing::Host;
 
 /// Programs that loop, call, close over, build strings, objects and lists of keys, throw,
-/// convert numbers, compute with BigInts, and parse and print JSON.
-pub const PROGRAMS: [&str; 9] = [
+/// convert numbers, compute with BigInts, parse and print JSON, and compute with dates.
+pub const PROGRAMS: [&str; 10] = [
     "var s = 0; for (var i = 0; i < 10000; i++) { for (var j = 0; j < 10; j++) s += j; }",
     "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(18);",
     "var add = function (a) { return function (b) { return a + b; }; };
@@ -25,6 +25,8 @@ pub const PROGRAMS: [&str; 9] = [
     "var o = []; for (var i = 0; i < 500; i++) o.push({ i: i, s: 'v\\u00e9' + i, a: [i, -i / 3, true, null] });
      var t = JSON.stringify(o, null, 2); var back = JSON.parse(t, function (k, v) { return typeof v === 'number' ? v * 2 : v; });
      JSON.stringify(back, ['i', 'a']).length;",
+    "var n = 0; for (var i = 0; i < 2000; i++) { var d = new Date(Date.UTC(1900 + i % 300, i % 12, i % 28 + 1, i % 24));
+     n += d.getDay() + Date.parse(d.toString()) / 1e9 + d.toISOString().length; d.setMonth(d.getMonth() + 7); n += d.getTime() % 1000; }",
 ];
 
 /// The fuel each of [`PROGRAMS`] used.

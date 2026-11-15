@@ -9,6 +9,7 @@ pub mod test262;
 use std::cell::RefCell;
 
 use crate::atom::Atom;
+use crate::embed::{self, TimeZone};
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::limits::Limits;
 use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
@@ -45,6 +46,52 @@ fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
 /// The text of `string`, with U+FFFD for a surrogate without its other half.
 pub fn text(string: &JsString) -> String {
     String::from_utf16_lossy(&string.units().collect::<Vec<_>>())
+}
+
+/// What the tests' embedder answers: a clock that stands still at a time, or none, and a
+/// time zone.
+pub struct Embedder {
+    pub now: Option<f64>,
+    pub zone: TimeZone,
+}
+
+impl embed::Host for Embedder {
+    fn now_ms(&mut self) -> Option<f64> {
+        self.now
+    }
+
+    fn time_zone(&mut self) -> TimeZone {
+        self.zone.clone()
+    }
+}
+
+/// test262's embedder: the system clock, and UTC.
+pub(crate) struct SystemClock;
+
+impl embed::Host for SystemClock {
+    fn now_ms(&mut self) -> Option<f64> {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.ok().map(|since| since.as_millis() as f64)
+    }
+}
+
+/// A zone with summer time, the European Union's since 1996: an hour ahead of UTC, and two
+/// from 01:00 UTC on the last Sunday of March to 01:00 UTC on the last Sunday of October.
+pub fn summer_time() -> TimeZone {
+    use crate::builtins::date::{MS_PER_DAY, fields, make_day};
+    let hour = 3_600_000.0;
+    // 01:00 UTC on the last Sunday of the month (from 0) of the year.
+    let change = move |year: i64, month: i64| {
+        let first_of_next = make_day(year as f64, (month + 1) as f64, 1.0);
+        let last = first_of_next - 1.0;
+        let weekday = (last as i64 + 4).rem_euclid(7);
+        (last - weekday as f64) * MS_PER_DAY + hour
+    };
+    TimeZone::Varying(std::sync::Arc::new(move |t: f64| {
+        let year = fields(t).year;
+        let summer = change(year, 2) <= t && t < change(year, 9);
+        if summer { 2.0 * hour } else { hour }
+    }))
 }
 
 /// A runtime with one realm whose global object has `print`.
