@@ -151,11 +151,9 @@ pub fn check_strings(
 /// English, a reference that names no asset, an asset that is no import, and two imports by
 /// different importers, each at its `path:line:col`.
 pub fn check_remaps(registry: &luna_ecs::Registry) -> Vec<String> {
-    let mut out = Vec::new();
-    crate::module::each_source(registry, |_, files| {
-        out.extend(crate::remap::check(registry, files.iter()));
-    });
-    out
+    let mut all = Vec::new();
+    crate::module::each_source(registry, |_, files| all.extend(files.iter().cloned()));
+    crate::remap::check(registry, &all.iter().collect::<Vec<_>>())
 }
 
 /// The placeholders and tags of a message, each as often as the form that holds it most.

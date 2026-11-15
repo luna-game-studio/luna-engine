@@ -49,10 +49,63 @@ pub(crate) fn read(path: &str, root: &Table, problems: &mut Vec<String>) -> Vec<
     out
 }
 
+/// A pair resolved, or why it is refused.
+type Resolved<'a> = (
+    &'a File,
+    &'a Remap,
+    Result<(NamedAsset, NamedAsset), String>,
+);
+
+/// What `r` names, or why the pair is refused: a reference that names no asset, an asset that
+/// is no import, two imports by different importers.
+fn pair(registry: &Registry, r: &Remap) -> Result<(NamedAsset, NamedAsset), String> {
+    let from = named_asset(registry, &r.from)?;
+    let to = named_asset(registry, &r.to)?;
+    if let Some(n) = [&to, &from].into_iter().find(|n| n.kind != "import") {
+        return Err(format!(
+            "{} is no import but a {}; [assets] shows one import in place of another",
+            n.path, n.kind
+        ));
+    }
+    let importer = |n: &NamedAsset| importer_name(registry, &n.path);
+    if let (Some(a), Some(b)) = (importer(&from), importer(&to))
+        && a != b
+    {
+        return Err(format!(
+            "{} is imported by {b}, {} by {a}",
+            to.path, from.path
+        ));
+    }
+    Ok((from, to))
+}
+
+/// The pairs of one language's `files`, each resolved or refused; a pair whose target the
+/// language remaps too is refused, since a remapped asset shows its target's own payload.
+fn resolved<'a>(registry: &Registry, files: &[&'a File]) -> Vec<Resolved<'a>> {
+    let mut out: Vec<Resolved> = (files.iter())
+        .flat_map(|f| f.assets.iter().map(move |r| (*f, r)))
+        .map(|(f, r)| (f, r, pair(registry, r)))
+        .collect();
+    let froms: Vec<(u64, String)> = (out.iter())
+        .filter_map(|(_, _, p)| p.as_ref().ok())
+        .map(|(from, to)| (from.id, to.path.clone()))
+        .collect();
+    for (_, _, p) in &mut out {
+        let Ok((_, to)) = p else { continue };
+        if let Some((_, next)) = froms.iter().find(|(id, _)| *id == to.id) {
+            *p = Err(format!(
+                "{} is remapped too, to {next}; name that asset here",
+                to.path
+            ));
+        }
+    }
+    out
+}
+
 /// Writes the remaps of `chain`'s languages, the active one's first and English's never,
 /// resolved to ids through the project's index, as blob [`REMAPS_BLOB`] on the `luna.assets`
-/// singleton: 16-byte records sorted by the first id. A pair naming no asset is left out, and
-/// the first pair for an asset wins.
+/// singleton: 16-byte records sorted by the first id. A pair the check refuses is left out and
+/// logged, and the first pair for an asset wins.
 pub(crate) fn write<'a>(
     registry: &mut Registry,
     files: impl Iterator<Item = &'a File> + Clone,
@@ -60,15 +113,14 @@ pub(crate) fn write<'a>(
 ) {
     let mut pairs: Vec<(u64, u64)> = Vec::new();
     for language in chain.iter().filter(|l| *l != "en") {
-        for file in files.clone().filter(|f| f.language == *language) {
-            for r in &file.assets {
-                let named = |s: &str| named_asset(registry, s).ok().map(|n| n.id);
-                let (Some(from), Some(to)) = (named(&r.from), named(&r.to)) else {
-                    continue;
-                };
-                if !pairs.iter().any(|p| p.0 == from) {
-                    pairs.push((from, to));
+        let of: Vec<&File> = files.clone().filter(|f| f.language == *language).collect();
+        for (file, r, p) in resolved(registry, &of) {
+            match p {
+                Ok((from, to)) if !pairs.iter().any(|p| p.0 == from.id) => {
+                    pairs.push((from.id, to.id))
                 }
+                Ok(_) => {}
+                Err(why) => log::warn!("luna.i18n: {}", located(&file.path, r.at, why)),
             }
         }
     }
@@ -92,41 +144,39 @@ pub(crate) fn english(path: &str, r: &Remap) -> String {
 }
 
 /// The problems of the `[assets]` of `files` against the project of `registry`: a pair in
-/// English, a reference that names no asset, an asset that is no import, and two imports by
-/// different importers.
-pub(crate) fn check<'a>(registry: &Registry, files: impl Iterator<Item = &'a File>) -> Vec<String> {
-    let mut out = Vec::new();
-    for file in files {
-        for r in &file.assets {
-            if file.language == "en" {
-                out.push(english(&file.path, r));
-                continue;
-            }
-            let problem = |why: String| located(&file.path, r.at, why);
-            let (from, to) = match (named_asset(registry, &r.from), named_asset(registry, &r.to)) {
-                (Ok(from), Ok(to)) => (from, to),
-                (Err(why), _) | (_, Err(why)) => {
-                    out.push(problem(why));
-                    continue;
-                }
-            };
-            if let Some(n) = [&to, &from].into_iter().find(|n| n.kind != "import") {
-                out.push(problem(format!(
-                    "{} is no import but a {}; [assets] shows one import in place of another",
-                    n.path, n.kind
-                )));
-                continue;
-            }
-            let importer = |n: &NamedAsset| importer_name(registry, &n.path);
-            if let (Some(a), Some(b)) = (importer(&from), importer(&to))
-                && a != b
-            {
-                out.push(problem(format!(
-                    "{} is imported by {b}, {} by {a}",
-                    to.path, from.path
-                )));
+/// English, and every pair a language's tables hold that [`write`] leaves out, in the files'
+/// order.
+pub(crate) fn check(registry: &Registry, files: &[&File]) -> Vec<String> {
+    let mut problems: Vec<(&str, String)> = Vec::new();
+    for file in files.iter().filter(|f| f.language == "en") {
+        problems.extend(
+            file.assets
+                .iter()
+                .map(|r| (&file.path[..], english(&file.path, r))),
+        );
+    }
+    let languages: std::collections::BTreeSet<&str> =
+        files.iter().map(|f| &f.language[..]).collect();
+    for language in languages.into_iter().filter(|l| *l != "en") {
+        let of: Vec<&File> = files
+            .iter()
+            .copied()
+            .filter(|f| f.language == language)
+            .collect();
+        for (file, r, p) in resolved(registry, &of) {
+            if let Err(why) = p {
+                problems.push((&file.path, located(&file.path, r.at, why)));
             }
         }
+    }
+    let mut out = Vec::new();
+    for f in files {
+        out.extend(
+            problems
+                .iter()
+                .filter(|p| p.0 == f.path)
+                .map(|p| p.1.clone()),
+        );
     }
     out
 }

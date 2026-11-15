@@ -77,7 +77,7 @@ fn the_active_language_s_remaps_are_written_sorted_on_every_switch() {
 
     switch(&mut app, "zh-CN");
     let chinese = [(bits(TITLE), bits(TITLE_ZH)), (bits(LOGO), bits(LOGO_ZH))];
-    assert_eq!(remaps(&app), chinese, "sorted by the asset shown instead");
+    assert_eq!(remaps(&app), chinese, "sorted by the asset's own id");
 
     switch(&mut app, "en");
     assert_eq!(remaps(&app), []);
@@ -164,4 +164,43 @@ fn a_remap_reference_that_resolves_to_nothing_fails_the_check() {
         [],
         "a pair that resolves to nothing is left out"
     );
+}
+
+#[test]
+fn the_runtime_leaves_out_every_pair_the_check_refuses() {
+    let zh = format!(
+        "[assets]\n\"@scenes/menu.scene.toml#{MENU}\" = \"@textures/title.zh-CN.png#{TITLE_ZH}\"\n\
+         \"@textures/title.png#{TITLE}\" = \"@sounds/theme.ogg#{THEME}\"\n\
+         \"@textures/logo.png#{LOGO}\" = \"@textures/logo.zh-CN.png#{LOGO_ZH}\"\n"
+    );
+    let tables = [
+        ("strings/en.strings.toml", EN),
+        ("strings/zh-CN.strings.toml", zh.as_str()),
+    ];
+    let mut app = app(&remap_project("refused", &tables));
+    switch(&mut app, "zh-CN");
+    assert_eq!(remaps(&app), [(bits(LOGO), bits(LOGO_ZH))]);
+    assert_eq!(check_remaps(&app.registry).len(), 2);
+}
+
+#[test]
+fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out() {
+    let zh = format!(
+        "[assets]\n\"@textures/title.png#{TITLE}\" = \"@textures/logo.png#{LOGO}\"\n\
+         \"@textures/logo.png#{LOGO}\" = \"@textures/logo.zh-CN.png#{LOGO_ZH}\"\n"
+    );
+    let tables = [
+        ("strings/en.strings.toml", EN),
+        ("strings/zh-CN.strings.toml", zh.as_str()),
+    ];
+    let mut app = app(&remap_project("chain", &tables));
+    assert_eq!(
+        check_remaps(&app.registry),
+        [format!(
+            "strings/zh-CN.strings.toml:2:1: textures/logo.png is remapped too, to \
+             textures/logo.zh-CN.png; name that asset here"
+        )]
+    );
+    switch(&mut app, "zh-CN");
+    assert_eq!(remaps(&app), [(bits(LOGO), bits(LOGO_ZH))]);
 }
