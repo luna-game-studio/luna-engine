@@ -2863,6 +2863,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-logic",
  "luna-physics-module",
  "luna-scene",
  "luna-script-rt",

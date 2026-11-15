@@ -574,11 +574,18 @@ pub(crate) fn transform_with(
 }
 
 /// `text` with every `<path>:<line>:<col>` of the JavaScript of `path` replaced by the position
-/// in the source that `map` gives (the same, for JavaScript that runs as written), and a
-/// position within a `throw` statement by its thrown value's.
-pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[Throw]) -> String {
+/// in the source that `map` gives (the same, for JavaScript that runs as written), a position
+/// within a `throw` statement by its thrown value's, and that by the author's file and
+/// position when the file came with a tool's source map, `tool`.
+pub(crate) fn remap(
+    text: &str,
+    path: &str,
+    map: Option<&SourceMap>,
+    throws: &[Throw],
+    tool: Option<&SourceMap>,
+) -> String {
     let table = map.map(SourceMap::generate_lookup_table);
-    remap_with(text, path, |line, col| {
+    remap_to(text, path, |line, col| {
         let (line, col) = match (map, &table) {
             (Some(map), Some(table)) => {
                 let t =
@@ -588,17 +595,141 @@ pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[T
             _ => (line, col),
         };
         let (line, col) = snap(throws, line as usize, col as usize);
-        Some((line as u32, col as u32))
+        let (line, col) = (line as u32, col as u32);
+        Some(match tool.and_then(|t| author(t, path, line, col)) {
+            // Marked, so no file of the module that has the author's file's name maps it again.
+            Some((file, line, col)) => format!("{file}{}:{line}:{col}", crate::library::KEEP),
+            None => format!("{path}:{line}:{col}"),
+        })
     })
+}
+
+/// Where the author wrote `(line, col)` (both from 1) of the `.js` file at `path`, which a tool
+/// made with the source map `tool`: the author's file, as a path from the module's directory,
+/// and the position in it. `None` where the map has nothing for that line.
+pub(crate) fn author(
+    tool: &SourceMap,
+    path: &str,
+    line: u32,
+    col: u32,
+) -> Option<(String, u32, u32)> {
+    let (line, col) = (line.checked_sub(1)?, col.saturating_sub(1));
+    // The last token at or before the position: tokens are in the order of the file.
+    let (mut low, mut high) = (0, tool.get_tokens().len() as u32);
+    while low < high {
+        let mid = (low + high) / 2;
+        let t = tool.get_token(mid)?;
+        if (t.get_dst_line(), t.get_dst_col()) <= (line, col) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let t = tool.get_token(low.checked_sub(1)?)?;
+    let source = tool.get_source(t.get_source_id()?)?;
+    if t.get_dst_line() != line {
+        return None;
+    }
+    let source = match tool.get_source_root() {
+        Some(root) if !root.is_empty() => format!("{}/{source}", root.trim_end_matches('/')),
+        _ => source.to_string(),
+    };
+    // A relative source is beside the `.js` file.
+    let file = if source.contains("://") || source.starts_with('/') {
+        source
+    } else {
+        let mut parts: Vec<&str> = path.split('/').collect();
+        parts.pop();
+        for p in source.split('/') {
+            match p {
+                "." | "" => {}
+                ".." if parts.last().is_some_and(|l| *l != "..") => {
+                    parts.pop();
+                }
+                p => parts.push(p),
+            }
+        }
+        parts.join("/")
+    };
+    Some((file, t.get_src_line() + 1, t.get_src_col() + 1))
+}
+
+/// The source map a tool left for the `.js` file `text` in its last `//# sourceMappingURL=`
+/// comment: `Ok(None)` when it has no such comment, `Err` when the map cannot be had. `read`
+/// reads the file the comment names, a path from the `.js` file.
+pub(crate) fn tool_map(
+    text: &str,
+    read: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<Option<SourceMap<'static>>, String> {
+    let comment = "//# sourceMappingURL=";
+    let found = text
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix(comment));
+    let Some(url) = found else {
+        return Ok(None);
+    };
+    let (json, named) = match url.strip_prefix("data:") {
+        Some(data) => {
+            let payload = data
+                .strip_prefix("application/json;")
+                .and_then(|d| d.split_once("base64,"));
+            let bytes = payload.and_then(|(_, b)| base64(b));
+            let json = bytes.and_then(|b| String::from_utf8(b).ok());
+            let why = "its inline source map is not base64 JSON in a `data:` URL";
+            (json.ok_or(why)?, "inline source map".to_string())
+        }
+        None => {
+            let json = read(url).map_err(|why| format!("its source map: {why}"))?;
+            (json, format!("source map `{url}`"))
+        }
+    };
+    match SourceMap::from_json_string(&json) {
+        Ok(map) => Ok(Some(map.into_owned())),
+        Err(e) => Err(format!("its {named} does not parse: {e}")),
+    }
+}
+
+/// The bytes of standard base64 `text`, padded or not; `None` for anything else.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut have) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(v);
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// `text` with every `<path>:<line>:<col>` replaced by the position `to` gives for it (both
 /// from 1); positions `to` has none for stay.
+// Only the browser backend maps positions itself.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn remap_with(
     text: &str,
     path: &str,
     to: impl Fn(u32, u32) -> Option<(u32, u32)>,
 ) -> String {
+    remap_to(text, path, |line, col| {
+        to(line, col).map(|(l, c)| format!("{path}:{l}:{c}"))
+    })
+}
+
+/// `text` with every `<path>:<line>:<col>` (both from 1) replaced by the text `to` gives for
+/// it; positions `to` has none for stay.
+fn remap_to(text: &str, path: &str, to: impl Fn(u32, u32) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let pattern = format!("{path}:");
@@ -610,8 +741,7 @@ pub(crate) fn remap_with(
         let (n, tail) = after.split_at(digits(after));
         let pos = tail.strip_prefix(':').and_then(|t| {
             let (c, tail) = t.split_at(digits(t));
-            let (l, c) = to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?;
-            Some((format!("{pattern}{l}:{c}"), tail))
+            Some((to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?, tail))
         });
         match pos {
             Some((mapped, tail)) if whole => {

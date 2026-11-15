@@ -498,6 +498,7 @@ pub(crate) fn link(
         let (key, offset) = (s[0].as_str()?, s[1].as_u64()? as u32);
         let (file, start) = *starts.get(key)?;
         let (line, col) = crate::transform::line_col(text(file)?, start + offset);
+        let (file, line, col) = program.author(file, line, col);
         Some(format!(
             "    at {} ({file}{KEEP}:{line}:{col})",
             frame_name(key)

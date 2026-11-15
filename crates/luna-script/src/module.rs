@@ -71,6 +71,9 @@ impl ScriptModule {
         let (library, plans, report) =
             crate::library::link(ctx.registry(), name, self.sandboxed, &program);
         self.report = report;
+        if let Some(why) = &program.map_error {
+            self.report["source_map_error"] = json!(why);
+        }
         program.relink(&plans).map_err(failed)?;
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
