@@ -164,3 +164,17 @@ fn a_title_set_before_the_window_opens_shows_on_it_and_follows_the_language() {
     switch(&mut app, "zh-CN");
     assert_eq!(title(&mut app), "luna 演示");
 }
+
+#[test]
+fn a_host_attached_where_no_title_was_set_keeps_its_own() {
+    // The new host already shows a title (on the web, the page's own `<title>`); the replaced
+    // host only ever held the default, which nobody set.
+    let elsewhere = app();
+    let window = luna_platform_module::PlatformHost::new(None, luna_platform::Services::default());
+    luna_platform_module::attach(&elsewhere.registry, &window);
+    luna_platform_module::set_title(&elsewhere.registry, "the page's title");
+    let mut app = app();
+    luna_platform_module::attach(&app.registry, &window);
+    app.update();
+    assert_eq!(title(&mut app), "the page's title");
+}

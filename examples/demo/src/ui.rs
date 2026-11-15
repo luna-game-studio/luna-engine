@@ -108,6 +108,7 @@ impl Module for UiPanelModule {
         ModuleManifest::new(DEMO_UI, env!("CARGO_PKG_VERSION"))
             .docs_dir("examples/demo/docs/ui")
             .requires("luna.ui", "*")
+            .requires("luna.platform", "*")
             .contract_components(&[DemoUi::NAME])
     }
 
