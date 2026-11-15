@@ -1948,3 +1948,39 @@ fn a_packed_app_serves_api_entries_and_their_translations() {
     let english = &get(&mut packed, "game.spin.v1.get").unwrap()["entry"];
     assert_eq!(english["since"], "1.1");
 }
+
+/// The counter module linked in, its embedded files with a Chinese table translating its
+/// `counter.spawn` capability.
+fn linked_counter_with_table() -> App {
+    let linked = luna_example_hot_counter::linked();
+    let (dir, files) = linked.doc_files[0];
+    let table = format!(
+        "[\"counter.spawn\"]\nsummary = \"生成一个计数器。\"\nsource = \"{}\"\n",
+        "0".repeat(16)
+    );
+    let mut files = files.to_vec();
+    files.push((format!("{dir}/zh-CN.docs.toml").leak(), table.leak()));
+    let doc_files: &'static [_] = vec![(dir, &*files.leak())].leak();
+    let mut app = App::new();
+    app.add_linked_module(luna_app::LinkedModule {
+        doc_files,
+        ..linked
+    })
+    .unwrap();
+    app
+}
+
+#[test]
+fn a_linked_module_translates_its_capabilities_in_the_table_beside_its_embedded_files() {
+    let mut app = linked_counter_with_table();
+    let e = &get_in(&mut app, "counter.spawn", "zh-CN").unwrap()["entry"];
+    assert_eq!(e["lang"], "zh-CN", "{e}");
+    assert_eq!(e["summary"], "生成一个计数器。");
+    let problems = luna_app::testing::check_docs(linked_counter_with_table, "counter")
+        .err()
+        .unwrap_or_default();
+    assert!(
+        !problems.iter().any(|p| p.contains("counter.spawn")),
+        "{problems:?}"
+    );
+}

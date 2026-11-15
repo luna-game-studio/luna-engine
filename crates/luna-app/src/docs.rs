@@ -481,10 +481,18 @@ pub(crate) struct Declared {
     pub(crate) home: Option<String>,
 }
 
-/// The docs directory of the first of `files`: where a module whose manifest names none
-/// translates its capabilities and singletons.
-fn first_dir(files: &[Text]) -> Option<String> {
-    files.first().map(|f| docs_dir(&f.name()).to_string())
+/// Where a module translates its capabilities and singletons: `named`, its manifest's docs
+/// directory, when one of `files` is in it, else the docs directory of the first of `files`. A
+/// linked module's manifest names its directory relative to itself, while its embedded files
+/// are named under the workspace.
+fn home(named: Option<String>, files: &[Text]) -> Option<String> {
+    let dirs: Vec<String> = files
+        .iter()
+        .map(|f| docs_dir(&f.name()).to_string())
+        .collect();
+    named
+        .filter(|n| dirs.contains(n))
+        .or_else(|| dirs.into_iter().next())
 }
 
 /// The descriptors of the components and channels in `registry` that the reference files among
@@ -1384,7 +1392,7 @@ impl DocStore {
             module: module.to_string(),
             declared: Declared {
                 data: data(&files, registry),
-                home: declared.home.clone().or_else(|| first_dir(&files)),
+                home: home(declared.home.clone(), &files),
                 ..declared
             },
             files,
@@ -1396,8 +1404,10 @@ impl DocStore {
     /// Joins `module`'s reference files again, with what it declares now.
     pub(crate) fn declare(&mut self, module: &str, registry: &Registry, declared: Declared) {
         if let Some(m) = self.modules.iter_mut().find(|m| m.module == module) {
-            let (data, first) = (data(&m.files, registry), first_dir(&m.files));
-            let home = declared.home.clone().or(first);
+            let (data, home) = (
+                data(&m.files, registry),
+                home(declared.home.clone(), &m.files),
+            );
             (m.declared, m.parsed) = (
                 Declared {
                     data,
