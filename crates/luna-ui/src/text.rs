@@ -445,9 +445,9 @@ pub(crate) fn bind(
             let key = registry.intern(&m.key).0;
             let bound = registry.get::<UiText>(e).copied();
             let args = registry.register_blob(TEXT_ARGS_BLOB);
-            let own = slot_args(&args_object(registry.blob(e, args)), slot);
             // A widget binding the same message every frame writes nothing.
-            if bound.is_some_and(|mut t| *field(&mut t) == key) && own.to_json() == m.args.to_json()
+            if bound.is_some_and(|mut t| *field(&mut t) == key)
+                && same_args(registry.blob(e, args), slot, &m.args)
             {
                 return true;
             }
@@ -509,6 +509,16 @@ pub(crate) fn copy_key(registry: &mut Registry, from: Entity, to: Entity) {
     if own != given {
         set_args(registry, to, "", &given);
     }
+}
+
+/// Whether binding `slot` of the `text_args` blob `bytes` holds `args`.
+fn same_args(bytes: Option<&[u8]>, slot: &str, args: &Args) -> bool {
+    let given = args.to_json();
+    // The bytes `set_args` wrote when the key's arguments are the only ones: nothing to parse.
+    if slot.is_empty() && bytes.is_some_and(|b| b == given.to_string().as_bytes()) {
+        return true;
+    }
+    slot_args(&args_object(bytes), slot).to_json() == given
 }
 
 /// The JSON object a `text_args` blob holds; empty when there is none.
