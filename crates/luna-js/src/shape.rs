@@ -32,6 +32,9 @@ impl Flags {
     pub const CONFIGURABLE: Flags = Flags(4);
     /// The slot holds a getter and a setter, not a value.
     pub const ACCESSOR: Flags = Flags(8);
+    /// The slot holds a variable reference, and the property's value is what that holds:
+    /// an element of `arguments` that is one of the function's parameters.
+    pub const VARREF: Flags = Flags(16);
     /// Writable, enumerable and configurable: what an assignment creates.
     pub const ALL: Flags = Flags(7);
 

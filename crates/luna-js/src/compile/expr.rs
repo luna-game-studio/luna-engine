@@ -7,7 +7,7 @@ use oxc_syntax::operator::{
 };
 
 use super::{Compiled, Compiler, Var};
-use crate::bytecode::{Op, Reg};
+use crate::bytecode::{CodeKind, Op, Reg};
 use crate::interp::number_to_string;
 
 fn binary_op(operator: BinaryOperator) -> Op {
@@ -135,9 +135,14 @@ impl<'a> Compiler<'a, '_> {
 
     /// Compiles `e` into a binding's register `dst`, through a temporary when `e` could
     /// read the binding after its result is written.
-    pub(super) fn expr_into_binding(&mut self, e: &Expression<'a>, dst: Reg) -> Compiled {
+    pub(super) fn expr_into_binding(
+        &mut self,
+        e: &Expression<'a>,
+        name: &str,
+        dst: Reg,
+    ) -> Compiled {
         if writes_result_last(e) {
-            return self.expr(e, dst);
+            return self.named(e, name, dst);
         }
         let value = self.value(e)?;
         self.emit(Op::Move, &[dst, value]);
@@ -247,6 +252,18 @@ impl<'a> Compiler<'a, '_> {
                 self.bind(end);
             }
             Expression::CallExpression(call) => self.call(call, dst)?,
+            Expression::NewExpression(new) => {
+                let callee = self.value(&new.callee)?;
+                let first = self.arguments(&new.arguments)?;
+                self.position(new.span);
+                let count = new.arguments.len() as u32;
+                self.emit(Op::Construct, &[dst, callee, first, count]);
+            }
+            Expression::NewTarget(_) => self.emit(Op::LoadNewTarget, &[dst]),
+            Expression::FunctionExpression(function) => {
+                self.function_object(function, CodeKind::Function, "", function.span, dst)?;
+            }
+            Expression::ArrowFunctionExpression(arrow) => self.arrow(arrow, "", dst)?,
             other => return self.unsupported(expression_name(other), other.span()),
         }
         Ok(())
@@ -254,7 +271,12 @@ impl<'a> Compiler<'a, '_> {
 
     /// After the left operand of a logical operator is in `value`: leaves for `end` when
     /// the operator does not evaluate its right operand.
-    fn short_circuit(&mut self, operator: LogicalOperator, value: Reg, end: super::Label) {
+    pub(super) fn short_circuit(
+        &mut self,
+        operator: LogicalOperator,
+        value: Reg,
+        end: super::Label,
+    ) {
         match operator {
             LogicalOperator::And => self.jump(Op::JumpIfFalse, Some(value), end),
             LogicalOperator::Or => self.jump(Op::JumpIfTrue, Some(value), end),
@@ -268,6 +290,16 @@ impl<'a> Compiler<'a, '_> {
     }
 
     pub(super) fn call(&mut self, call: &CallExpression<'a>, dst: Reg) -> Compiled {
+        let (callee, this, first) = self.call_parts(call)?;
+        self.position(call.span);
+        let count = call.arguments.len() as u32;
+        self.emit(Op::Call, &[dst, callee, this, first, count]);
+        Ok(())
+    }
+
+    /// Evaluates what a call calls, its `this` and its arguments: their registers, the
+    /// arguments' being the first of as many as there are.
+    pub(super) fn call_parts(&mut self, call: &CallExpression<'a>) -> Compiled<(Reg, Reg, Reg)> {
         let (callee, this) = (self.temp(), self.temp());
         match call.callee.as_member_expression().map(member) {
             // A method call: the object is `this`.
@@ -279,10 +311,32 @@ impl<'a> Compiler<'a, '_> {
                 self.get(place, callee);
             }
             Some(None) => return self.unsupported("a private name", call.span),
-            None => {
-                self.expr(&call.callee, callee)?;
-                self.emit(Op::LoadUndefined, &[this]);
-            }
+            None => match &call.callee {
+                // `(a?.b)()`: the chain ends before the call, and `a` is still `this`.
+                Expression::ChainExpression(chain)
+                    if let Some(Some((object, key, optional))) =
+                        chain.expression.as_member_expression().map(member) =>
+                {
+                    let (short, end) = (self.label(), self.label());
+                    self.emit(Op::LoadUndefined, &[this]);
+                    self.f().chains.push(short);
+                    let place = self.place(object, key, optional, false);
+                    self.f().chains.pop();
+                    let place = place?;
+                    let (Place::Field(object, _) | Place::Elem(object, _)) = place;
+                    self.emit(Op::Move, &[this, object]);
+                    self.position(chain.span);
+                    self.get(place, callee);
+                    self.jump(Op::Jump, None, end);
+                    self.bind(short);
+                    self.emit(Op::LoadUndefined, &[callee]);
+                    self.bind(end);
+                }
+                _ => {
+                    self.expr(&call.callee, callee)?;
+                    self.emit(Op::LoadUndefined, &[this]);
+                }
+            },
         }
         self.f().b.top = this + 1;
         if call.optional {
@@ -294,12 +348,7 @@ impl<'a> Compiler<'a, '_> {
             self.jump(Op::JumpIfNullish, Some(callee), short);
         }
         let first = self.arguments(&call.arguments)?;
-        self.position(call.span);
-        self.emit(
-            Op::Call,
-            &[dst, callee, this, first, call.arguments.len() as u32],
-        );
-        Ok(())
+        Ok((callee, this, first))
     }
 
     /// Evaluates the arguments of a call into registers that follow each other, and
@@ -402,9 +451,6 @@ impl<'a> Compiler<'a, '_> {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return self.unsupported("spread", property.span());
             };
-            if property.kind != PropertyKind::Init || property.method {
-                return self.unsupported("a method or an accessor", property.span);
-            }
             let name = match &property.key {
                 _ if property.computed => None,
                 PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
@@ -414,17 +460,54 @@ impl<'a> Compiler<'a, '_> {
                 PropertyKey::NumericLiteral(literal) => Some(number_to_string(literal.value)),
                 key => return self.unsupported("this property key", key.span()),
             };
-            match name {
-                Some(name) => {
-                    let name = self.name_const(&name);
-                    let value = self.value(&property.value)?;
-                    self.emit(Op::DefineField, &[literal, name, value]);
-                }
+            // A key that is computed is evaluated before the value.
+            let key = match &name {
+                Some(_) => None,
                 None => {
                     let key = self.value(property.key.to_expression())?;
                     self.emit(Op::ToPropertyKey, &[key, key]);
-                    let value = self.value(&property.value)?;
+                    Some(key)
+                }
+            };
+            let value = self.temp();
+            let called = name.as_deref().unwrap_or_default();
+            match (&property.value, property.kind) {
+                (Expression::FunctionExpression(function), kind)
+                    if property.method || kind != PropertyKind::Init =>
+                {
+                    let called = match kind {
+                        PropertyKind::Init => called.to_string(),
+                        PropertyKind::Get => format!("get {called}"),
+                        PropertyKind::Set => format!("set {called}"),
+                    };
+                    let (method, span) = (CodeKind::Method, property.span);
+                    self.function_object(function, method, &called, span, value)?;
+                }
+                (expression, _) => self.named(expression, called, value)?,
+            }
+            match (property.kind, name, key) {
+                (PropertyKind::Init, Some(name), _) => {
+                    let name = self.name_const(&name);
+                    self.emit(Op::DefineField, &[literal, name, value]);
+                }
+                (PropertyKind::Init, None, Some(key)) => {
                     self.emit(Op::DefineElem, &[literal, key, value]);
+                }
+                (kind, name, key) => {
+                    let key = match (name, key) {
+                        (Some(name), _) => {
+                            let key = self.temp();
+                            let units: Vec<u16> = name.encode_utf16().collect();
+                            self.load_string(&units, key);
+                            key
+                        }
+                        (None, key) => key.expect("a computed key"),
+                    };
+                    let op = match kind {
+                        PropertyKind::Get => Op::DefineGetter,
+                        _ => Op::DefineSetter,
+                    };
+                    self.emit(op, &[literal, key, value]);
                 }
             }
             self.f().b.top = literal + 1;
@@ -569,6 +652,17 @@ impl<'a> Compiler<'a, '_> {
             },
         };
         self.position(assignment.span);
+        let name = match &assignment.left {
+            AssignmentTarget::AssignmentTargetIdentifier(identifier) => identifier.name.as_str(),
+            _ => "",
+        };
+        if let (Ok(binding), AssignmentOperator::Assign) = (&target, operator)
+            && let (Var::Global(global), true) = (binding.var, self.f().strict)
+        {
+            // Strict code may not create a global: whether there is one to assign is
+            // decided before the right side runs.
+            self.emit(Op::CheckGlobal, &[global]);
+        }
         if operator != AssignmentOperator::Assign {
             let current = if operator.is_logical() {
                 dst
@@ -583,7 +677,7 @@ impl<'a> Compiler<'a, '_> {
                 // The right side is evaluated, and assigned, only when the operator asks.
                 let end = self.label();
                 self.short_circuit(logical, dst, end);
-                self.expr(&assignment.right, dst)?;
+                self.named(&assignment.right, name, dst)?;
                 self.position(assignment.span);
                 self.store(target, dst);
                 self.bind(end);
@@ -595,7 +689,7 @@ impl<'a> Compiler<'a, '_> {
                 .expect("an arithmetic assignment");
             self.emit(binary_op(operator), &[dst, current, right]);
         } else {
-            self.expr(&assignment.right, dst)?;
+            self.named(&assignment.right, name, dst)?;
         }
         // The store fails where the assignment is, not where its right side ends.
         self.position(assignment.span);
@@ -625,8 +719,6 @@ fn expression_name(e: &Expression) -> &'static str {
         Expression::PrivateInExpression(_) | Expression::PrivateFieldExpression(_) => {
             "a private name"
         }
-        Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => "a function",
-        Expression::NewExpression(_) => "new",
         _ => "this syntax",
     }
 }

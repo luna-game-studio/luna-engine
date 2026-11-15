@@ -10,10 +10,11 @@
 #![forbid(unsafe_code)]
 
 mod expr;
+mod func;
 mod stmt;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program};
+use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program, Statement};
 use oxc_semantic::{ScopeId, Scoping, Semantic, SymbolFlags, SymbolId};
 use oxc_span::Span;
 
@@ -39,6 +40,14 @@ enum Loc {
     Cell(Reg),
 }
 
+/// A binding of a function that a function inside it reaches through a variable reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outer {
+    Symbol(SymbolId),
+    /// The `arguments` of the function with this scope.
+    Arguments(ScopeId),
+}
+
 /// How the code being compiled reaches a binding.
 #[derive(Clone, Copy)]
 enum Var {
@@ -56,8 +65,11 @@ struct Resolved {
     name: u32,
     /// Whether the binding may not be initialised yet when it is reached.
     check: bool,
-    /// Whether the binding is a `const`.
+    /// Whether the binding is a `const`: assigning to it throws.
     constant: bool,
+    /// Whether an assignment to the binding does nothing: the name of a function
+    /// expression, in sloppy code.
+    quiet: bool,
 }
 
 /// What a statement inside it has to know of a statement being compiled.
@@ -71,6 +83,11 @@ enum Control<'a> {
         /// Whether a `break` without a label means this: a loop or a `switch`.
         breakable: bool,
     },
+    /// The `try` block of a statement with a `catch`: a call in it is not a tail call.
+    Protected,
+    /// What a `finally` block follows: whatever leaves it enters the block at `block`
+    /// first, with where to come back to in `ret`.
+    Finally { ret: Reg, block: Label },
 }
 
 /// A function being compiled.
@@ -78,9 +95,19 @@ struct Func<'a> {
     b: Builder,
     /// The function's scope.
     scope: ScopeId,
+    strict: bool,
+    kind: CodeKind,
     control: Vec<Control<'a>>,
     /// Where the optional chains being compiled leave for `undefined`.
     chains: Vec<Label>,
+    /// The bindings of the functions around this one that it reaches, in the order its
+    /// function object holds their variable references, each with the register it is in.
+    captures: Vec<(Outer, Reg)>,
+    /// The register of the variable reference `arguments` lives in, when the function has
+    /// its own.
+    arguments: Option<Reg>,
+    /// Where a `return` keeps its value while `finally` blocks run.
+    returned: Option<Reg>,
 }
 
 struct Compiler<'a, 'r> {
@@ -96,6 +123,13 @@ struct Compiler<'a, 'r> {
     /// For each symbol, the instruction that marks its register as not initialised, until a
     /// checked access needs it.
     uninit: Vec<Option<usize>>,
+    /// For each symbol, whether it is a parameter that is not initialised when its function
+    /// starts: one of a list with a default value or a rest parameter.
+    late_params: Vec<bool>,
+    /// For each symbol, whether it is the name a function expression binds to itself.
+    callee_names: Vec<bool>,
+    /// The scopes of the functions that have an `arguments` object.
+    names_arguments: Vec<ScopeId>,
     /// The functions being compiled, the innermost last.
     funcs: Vec<Func<'a>>,
     /// The scopes that are a `switch` statement's.
@@ -129,11 +163,15 @@ pub(crate) fn compile(
             locs: vec![None; symbols],
             initialized: vec![false; symbols],
             uninit: vec![None; symbols],
+            late_params: vec![false; symbols],
+            callee_names: vec![false; symbols],
+            names_arguments: Vec::new(),
             funcs: Vec::new(),
             switches: Vec::new(),
             labels: Vec::new(),
             depth: 0,
         };
+        compiler.names_arguments = compiler.functions_naming_arguments();
         compiler.script(&program)
     })();
     compiled.map_err(|error| (error, source))
@@ -260,6 +298,10 @@ impl<'a> Compiler<'a, '_> {
             .collect();
         symbols.sort_unstable();
         for symbol in symbols {
+            if self.locs[symbol.index()].is_some() {
+                // A parameter, or the function's own name: placed already.
+                continue;
+            }
             let lexical = self.is_lexical(symbol);
             let loc = if global {
                 Loc::Global
@@ -301,6 +343,7 @@ impl<'a> Compiler<'a, '_> {
     fn is_lexical(&self, symbol: SymbolId) -> bool {
         let flags = self.scoping().symbol_flags(symbol);
         flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+            || self.late_params[symbol.index()]
     }
 
     /// Whether the binding's scope is a `switch`: its declaration may be compiled and
@@ -320,7 +363,8 @@ impl<'a> Compiler<'a, '_> {
         let var = match loc {
             Loc::Global => Var::Global(name),
             Loc::Reg(register) => Var::Reg(register),
-            Loc::Cell(register) => Var::Cell(register),
+            Loc::Cell(register) if same_function => Var::Cell(register),
+            Loc::Cell(_) => Var::Cell(self.capture(Outer::Symbol(symbol))),
         };
         let proven = same_function && self.initialized[symbol.index()] && !self.in_switch(symbol);
         let check = self.is_lexical(symbol) && !proven && !matches!(loc, Loc::Global);
@@ -328,15 +372,14 @@ impl<'a> Compiler<'a, '_> {
             // The marking stays: an access reads it.
             self.uninit[symbol.index()] = None;
         }
-        let constant = self
-            .scoping()
-            .symbol_flags(symbol)
-            .contains(SymbolFlags::ConstVariable);
+        let flags = self.scoping().symbol_flags(symbol);
+        let (callee_name, strict) = (self.callee_names[symbol.index()], self.f().strict);
         Resolved {
             var,
             name,
             check,
-            constant,
+            constant: flags.contains(SymbolFlags::ConstVariable) || (callee_name && strict),
+            quiet: callee_name && !strict,
         }
     }
 
@@ -345,17 +388,20 @@ impl<'a> Compiler<'a, '_> {
             .reference_id
             .get()
             .expect("the analysis numbers each reference");
-        match self.scoping().get_reference(reference).symbol_id() {
-            Some(symbol) => self.symbol(symbol),
-            None => {
-                let name = self.name_const(identifier.name.as_str());
-                Resolved {
-                    var: Var::Global(name),
-                    name,
-                    check: false,
-                    constant: false,
-                }
-            }
+        if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
+            return self.symbol(symbol);
+        }
+        let name = self.name_const(identifier.name.as_str());
+        let arguments = match identifier.name.as_str() {
+            "arguments" => self.arguments_binding(),
+            _ => None,
+        };
+        Resolved {
+            var: arguments.unwrap_or(Var::Global(name)),
+            name,
+            check: false,
+            constant: false,
+            quiet: false,
         }
     }
 
@@ -390,6 +436,9 @@ impl<'a> Compiler<'a, '_> {
 
     /// Assigns the value in `src` to a binding.
     fn write(&mut self, to: Resolved, src: Reg) {
+        if to.quiet {
+            return;
+        }
         if to.constant {
             if to.check {
                 let scratch = self.temp();
@@ -432,15 +481,11 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each scope");
         let strict = self.scoping().scope_flags(scope).is_strict_mode();
-        self.funcs.push(Func {
-            b: Builder::default(),
-            scope,
-            control: Vec::new(),
-            chains: Vec::new(),
-        });
+        self.funcs.push(Func::new(scope, strict, CodeKind::Script));
         let mark = self.enter_scope(scope);
-        let globals = self.globals(scope);
-        self.statements(&program.body)?;
+        let globals = self.globals(scope, &program.body);
+        self.hoist(&program.body, true)?;
+        self.run(&program.body)?;
         let result = self.temp();
         self.emit(Op::LoadUndefined, &[result]);
         self.emit(Op::Return, &[result]);
@@ -455,7 +500,7 @@ impl<'a> Compiler<'a, '_> {
             registers: assembled.registers,
             params: 0,
             length: 0,
-            captures: Box::default(),
+            all_args: false,
             handlers: assembled.handlers,
             positions: assembled.positions,
             feedback: assembled.feedback,
@@ -469,7 +514,13 @@ impl<'a> Compiler<'a, '_> {
     }
 
     /// What a script declares at its top level.
-    fn globals(&mut self, scope: ScopeId) -> Globals {
+    fn globals(&mut self, scope: ScopeId, body: &[Statement<'a>]) -> Globals {
+        // A function declared in a block is a `var` here, which the block assigns.
+        let declared = body.iter().filter_map(|statement| match statement {
+            Statement::FunctionDeclaration(function) => function.id.as_ref()?.symbol_id.get(),
+            _ => None,
+        });
+        let declared: Vec<SymbolId> = declared.collect();
         let mut globals = Globals::default();
         let mut symbols: Vec<SymbolId> = self
             .scoping()
@@ -485,7 +536,7 @@ impl<'a> Compiler<'a, '_> {
                 globals
                     .lexicals
                     .push((name, flags.contains(SymbolFlags::ConstVariable)));
-            } else if flags.contains(SymbolFlags::Function) {
+            } else if declared.contains(&symbol) {
                 globals.functions.push(name);
             } else {
                 globals.vars.push(name);

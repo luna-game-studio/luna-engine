@@ -2,6 +2,7 @@
 
 use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
+use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Runtime};
@@ -43,6 +44,53 @@ pub(crate) enum FunctionKind {
         construct: Option<NativeFn>,
         data: Value,
     },
+    /// A function compiled from source.
+    Closure {
+        code: Ref<Code>,
+        /// The variable references the code captures, as its `GetCapture`s number them.
+        captures: Vec<Value>,
+        /// An arrow's `this` and `new.target`: those of the code that created it.
+        this: Value,
+        new_target: Value,
+    },
+}
+
+/// What a call runs.
+pub(crate) enum Callee {
+    Native(NativeFn, Value),
+    Closure,
+}
+
+/// `Function.prototype.toString`: the source text of a function compiled from source, and
+/// for a native one a form that no parser takes.
+pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let source = match rt.function(&this).map(|function| &function.kind) {
+        Some(FunctionKind::Closure { code, .. }) => {
+            let (start, end) = code.span;
+            Some(code.source.text[start as usize..end as usize].to_string())
+        }
+        Some(FunctionKind::Native { .. }) => None,
+        None => {
+            return Err(rt.type_error("Function.prototype.toString needs a function as its this"));
+        }
+    };
+    let Some(source) = source else {
+        let name = rt.get_v(&this, Atom::NAME)?;
+        let name = JsString::from_value(&name).unwrap_or_else(|| rt.string(""));
+        let (start, end) = (rt.string("function "), rt.string("() { [native code] }"));
+        let start = rt.concat(&start, &name);
+        return Ok(rt.concat(&start, &end).into());
+    };
+    Ok(rt.string(&source).into())
+}
+
+/// The function that throws a `TypeError` whatever it is called with: what reads and
+/// writes `callee` of the `arguments` of strict code.
+pub(crate) fn throw_type_error(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
+    Err(call
+        .rt
+        .type_error("'callee' may not be read or written in strict code"))
 }
 
 impl Function {
@@ -61,19 +109,33 @@ impl Function {
 
     /// What a function counts for beyond its object.
     pub(super) fn accounted(&self) -> u64 {
-        48
+        match &self.kind {
+            FunctionKind::Native { .. } => 48,
+            FunctionKind::Closure { captures, .. } => 72 + 8 * captures.len() as u64,
+        }
     }
 
     pub(super) fn trace(&self, tracer: &mut Tracer<'_>) {
         tracer.cell(&self.realm);
         match &self.kind {
             FunctionKind::Native { data, .. } => tracer.value(data),
+            FunctionKind::Closure {
+                code,
+                captures,
+                this,
+                new_target,
+            } => {
+                tracer.cell(code);
+                captures.iter().for_each(|capture| tracer.value(capture));
+                tracer.value(this);
+                tracer.value(new_target);
+            }
         }
     }
 }
 
 impl Runtime {
-    fn function<'a>(&'a self, value: &'a Value) -> Option<&'a Function> {
+    pub(crate) fn function<'a>(&'a self, value: &'a Value) -> Option<&'a Function> {
         match &self.heap.payload::<JsObject>(value)?.class {
             Class::Function(function) => Some(function),
             _ => None,
@@ -88,8 +150,9 @@ impl Runtime {
     /// Whether `value` is a function `new` can be applied to.
     pub fn is_constructor(&self, value: &Value) -> bool {
         self.function(value)
-            .is_some_and(|function| match function.kind {
+            .is_some_and(|function| match &function.kind {
                 FunctionKind::Native { construct, .. } => construct.is_some(),
+                FunctionKind::Closure { code, .. } => code.kind == CodeKind::Function,
             })
     }
 
@@ -188,16 +251,78 @@ impl Runtime {
         completion
     }
 
+    /// A function object of the current realm for `code`, with no captured variable yet;
+    /// `this` and `new_target` are those an arrow keeps.
+    pub(crate) fn closure(&mut self, code: Ref<Code>, this: Value, new_target: Value) -> Object {
+        let realm = self.realm();
+        let proto = self.intrinsic(Intrinsic::FunctionPrototype);
+        let (name, length, constructs) = (
+            code.name.clone(),
+            code.length,
+            code.kind == CodeKind::Function,
+        );
+        let kind = FunctionKind::Closure {
+            code,
+            captures: Vec::new(),
+            this,
+            new_target,
+        };
+        let function = self.function_object(&proto, Function { realm, kind }, &name, length);
+        if constructs {
+            // shortcut: every function that can construct gets its prototype object when it
+            // is created; QuickJS makes it on the first read, which matters once closures
+            // are created in hot loops.
+            let prototype = self.new_object();
+            let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
+            let constructor = Descriptor::data(function.clone().into(), hidden);
+            self.ordinary_define_own_property(
+                &prototype,
+                &Name::fixed(Atom::CONSTRUCTOR),
+                &constructor,
+            );
+            let prototype = Descriptor::data(prototype.into(), Flags::WRITABLE);
+            self.ordinary_define_own_property(&function, &Name::fixed(Atom::PROTOTYPE), &prototype);
+        }
+        function
+    }
+
+    /// What a call of `function` runs, and the realm it runs in.
+    pub(crate) fn callee(&self, function: &Value) -> Option<(Callee, Ref<Realm>)> {
+        let function = self.function(function)?;
+        let callee = match &function.kind {
+            FunctionKind::Native { call, data, .. } => Callee::Native(*call, data.clone()),
+            FunctionKind::Closure { .. } => Callee::Closure,
+        };
+        Some((callee, function.realm.clone()))
+    }
+
+    /// ECMA-262's OrdinaryCreateFromConstructor: a new object whose prototype is the
+    /// `prototype` of `new_target`, or the intrinsic `default` when that is not an object.
+    pub fn create_from_constructor(
+        &mut self,
+        new_target: &Value,
+        default: Intrinsic,
+    ) -> Result<Object, Exception> {
+        let mut proto = self.get_v(new_target, Atom::PROTOTYPE)?;
+        if !proto.is::<JsObject>() {
+            // The fallback is the intrinsic of the constructor's realm.
+            let realm = self.function_realm(new_target);
+            let realm = realm.unwrap_or_else(|| self.realm());
+            proto = self.heap.get(&realm).intrinsic(default);
+        }
+        Ok(self.object_with_proto(&proto))
+    }
+
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
-        let Some(callee) = self.function(function) else {
-            return Err(self.type_error("the value called is not a function"));
-        };
-        let realm = callee.realm.clone();
-        match &callee.kind {
-            FunctionKind::Native { call, data, .. } => {
-                let (call, data) = (*call, data.clone());
+        match self.callee(function) {
+            None => Err(self.type_error("the value called is not a function")),
+            Some((Callee::Native(call, data), realm)) => {
                 self.run_native(realm, call, data, Value::UNDEFINED, this.clone(), args)
+            }
+            Some((Callee::Closure, _)) => {
+                let (this, new_target) = (this.clone(), Value::UNDEFINED);
+                self.run_closure(function, this, new_target, args, false)
             }
         }
     }
@@ -209,22 +334,23 @@ impl Runtime {
         args: &[Value],
         new_target: &Value,
     ) -> Completion {
-        let callee = self.function(function);
-        let Some((realm, kind)) = callee.map(|callee| (callee.realm.clone(), &callee.kind)) else {
+        if !self.is_constructor(function) {
             return Err(self.type_error("the value constructed is not a constructor"));
-        };
-        match kind {
+        }
+        let callee = self.function(function).expect("a constructor");
+        let realm = callee.realm.clone();
+        match &callee.kind {
             FunctionKind::Native {
-                construct: Some(construct),
-                data,
-                ..
+                construct, data, ..
             } => {
-                let (construct, data, this) = (*construct, data.clone(), Value::UNDEFINED);
+                let construct = construct.expect("a constructor");
+                let (data, this) = (data.clone(), Value::UNDEFINED);
                 self.run_native(realm, construct, data, new_target.clone(), this, args)
             }
-            FunctionKind::Native {
-                construct: None, ..
-            } => Err(self.type_error("the value constructed is not a constructor")),
+            FunctionKind::Closure { .. } => {
+                let this = self.create_from_constructor(new_target, Intrinsic::ObjectPrototype)?;
+                self.run_closure(function, this.into(), new_target.clone(), args, true)
+            }
         }
     }
 }

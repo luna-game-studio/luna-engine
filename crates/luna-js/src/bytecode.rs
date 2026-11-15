@@ -175,6 +175,8 @@ ops! {
     SetGlobal(Const, Reg, Slot): Global;
     /// Initialises a global `let`, `const` or class binding.
     InitGlobal(Const, Reg);
+    /// A `ReferenceError` when no global binding has the name.
+    CheckGlobal(Const);
     DeleteGlobal(Reg, Const);
     /// Binds a function declaration of global code.
     DefineGlobalFunction(Const, Reg);
@@ -207,6 +209,8 @@ ops! {
     /// Leaves a `finally` block for where `Gosub` came from.
     Ret(Reg);
     Throw(Reg);
+    /// Throws a value a handler took, from where it was first thrown.
+    Rethrow(Reg);
     Return(Reg);
 
     /// The result, the function, `this`, the first argument's register, their count.
@@ -215,8 +219,11 @@ ops! {
     Construct(Reg, Reg, Reg, Count, Slot): Call;
     /// A call whose result is the running function's: the frame is reused.
     TailCall(Reg, Reg, Reg, Count, Slot): Call;
-    /// A function object for the code named, capturing registers of this frame.
+    /// A function object for the code named, with no captured variable yet.
     Closure(Reg, Const);
+    /// Adds the variable reference in the second register to what the function object in
+    /// the first captures.
+    Capture(Reg, Reg);
     /// The `arguments` object of strict code and of functions with other than simple
     /// parameters.
     CreateArguments(Reg);
@@ -332,8 +339,9 @@ pub struct Code {
     pub params: u32,
     /// What `length` the function object has.
     pub length: u32,
-    /// The register of the creating frame each captured value is taken from.
-    pub captures: Box<[u32]>,
+    /// Whether a frame keeps every argument after its registers: the function has
+    /// `arguments` or a rest parameter.
+    pub all_args: bool,
     /// The handlers, innermost first.
     pub handlers: Box<[Handler]>,
     /// For runs of instructions, the source offset they come from: pairs of unsigned
@@ -366,10 +374,10 @@ pub struct Globals {
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 240;
+    const SIZE: u64 = 224;
 
     fn extra(&self) -> u64 {
-        let tables = 16 * self.constants.len() + 16 * self.handlers.len() + 4 * self.captures.len();
+        let tables = 16 * self.constants.len() + 16 * self.handlers.len();
         (self.bytes.len() + tables + self.positions.len() + self.feedback.len()) as u64
     }
 }
@@ -571,10 +579,22 @@ impl Builder {
         self.top - 1
     }
 
+    /// A register that stays in use to the function's end, whatever `top` is set back to.
+    pub(crate) fn late_register(&mut self) -> Reg {
+        self.late += 1;
+        LATE + self.late - 1
+    }
+
     /// Adds an instruction, and a feedback slot as its last operand when it names one.
     pub(crate) fn emit(&mut self, op: Op, operands: &[u32]) {
         let inst = self.inst(op, operands);
         self.insts.push(inst);
+    }
+
+    /// Adds an instruction that runs before the function's body.
+    pub(crate) fn emit_first(&mut self, op: Op, operands: &[u32]) {
+        let inst = self.inst(op, operands);
+        self.prologue.push(inst);
     }
 
     fn inst(&mut self, op: Op, given: &[u32]) -> Inst {
@@ -615,6 +635,12 @@ impl Builder {
     /// A jump's operand.
     pub(crate) fn to(label: Label) -> u32 {
         label.0
+    }
+
+    /// The instructions from `start` up to `end` hand an exception to `target` in
+    /// `register`. An inner range is added before the ranges around it.
+    pub(crate) fn handler(&mut self, start: Label, end: Label, target: Label, register: Reg) {
+        self.handlers.push((start, end, target, register));
     }
 
     /// The instructions from here on come from the source at `offset`.

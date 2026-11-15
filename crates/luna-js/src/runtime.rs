@@ -62,6 +62,11 @@ pub struct Runtime {
     /// The registers of every frame, the running one's last.
     pub(crate) stack: Vec<Value>,
     pub(crate) frames: Vec<Frame>,
+    /// How many calls from native code into JavaScript are open.
+    pub(crate) reentries: u32,
+    /// The value and the position of the exception a handler took last: a `finally` block
+    /// that throws the value on keeps the position.
+    pub(crate) caught: Option<(u64, Box<Position>)>,
     /// How many loop iterations and calls may still run; no bound when `None`.
     pub(crate) steps: Option<u64>,
 }
@@ -80,6 +85,8 @@ impl Runtime {
             realm: None,
             stack: Vec::new(),
             frames: Vec::new(),
+            reentries: 0,
+            caught: None,
             steps: None,
         }
     }
@@ -162,6 +169,7 @@ impl Runtime {
             base: 0,
             pc: 0,
             result: 0,
+            argc: 0,
             construct: false,
             caller_realm: self.realm.clone(),
         };

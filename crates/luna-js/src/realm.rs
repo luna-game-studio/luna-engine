@@ -7,7 +7,10 @@ use crate::atom::{Atom, Name};
 use crate::bytecode::Globals;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
-use crate::object::{Call, Class, Completion, Descriptor, Flags, Function, Object};
+use crate::object::{
+    Call, Class, Completion, Descriptor, Flags, Function, Object, function_to_string,
+    throw_type_error,
+};
 use crate::runtime::{Exception, Runtime};
 use crate::shape::AtomMap;
 use crate::string::JsString;
@@ -25,11 +28,13 @@ pub enum Intrinsic {
     SyntaxErrorPrototype,
     TypeErrorPrototype,
     UriErrorPrototype,
+    /// The function that throws a `TypeError` whatever it is called with.
+    ThrowTypeError,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::UriErrorPrototype as usize + 1;
+    const COUNT: usize = Intrinsic::ThrowTypeError as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors, with their `name`.
@@ -68,6 +73,11 @@ impl Realm {
     /// The intrinsic `which`, or `undefined` when the realm does not have it yet.
     pub fn intrinsic(&self, which: Intrinsic) -> Value {
         self.intrinsics[which as usize].clone()
+    }
+
+    /// The global object, as the `this` of sloppy code called without one.
+    pub(crate) fn global_this(&self) -> Value {
+        self.global.clone()
     }
 
     /// Records `value` as the intrinsic `which`.
@@ -124,6 +134,18 @@ impl Runtime {
         self.set_intrinsic(Intrinsic::ArrayPrototype, array_prototype.into());
 
         let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
+        let to_string = self.native_function("toString", 0, function_to_string, Value::UNDEFINED);
+        let function_prototype = self.intrinsic(Intrinsic::FunctionPrototype);
+        let function_prototype = function_prototype.to_ref().expect("just made");
+        let to_string = Descriptor::data(to_string.into(), hidden);
+        self.ordinary_define_own_property(
+            &function_prototype,
+            &Name::fixed(Atom::TO_STRING),
+            &to_string,
+        );
+        let thrower = self.native_function("", 0, throw_type_error, Value::UNDEFINED);
+        self.set_intrinsic(Intrinsic::ThrowTypeError, thrower.into());
+
         let mut error_prototype = object_prototype;
         for (which, name) in ERRORS {
             let prototype = self.object_with_proto(&error_prototype);
@@ -246,6 +268,12 @@ impl Runtime {
             .clone()
     }
 
+    /// Whether a global binding has the name.
+    pub(crate) fn has_global(&mut self, name: &Name) -> Result<bool, Exception> {
+        let global = self.global();
+        Ok(self.lexical(name.atom()).is_some() || self.has_property(&global, name.atom())?)
+    }
+
     /// The value of the global binding `name`, or `None` when there is none.
     pub(crate) fn get_global(&mut self, name: &Name) -> Result<Option<Value>, Exception> {
         if let Some((cell, _)) = self.lexical(name.atom()) {
@@ -322,6 +350,30 @@ impl Runtime {
         }
         let global = self.global();
         self.delete(&global, name.atom())
+    }
+
+    /// ECMA-262's CreateGlobalFunctionBinding for a script's function declaration.
+    pub(crate) fn define_global_function(
+        &mut self,
+        name: &Name,
+        function: Value,
+    ) -> Result<(), Exception> {
+        let global = self.global();
+        let own = self.get_own_property(&global, name.atom())?;
+        let binding = match own {
+            Some(own) if own.configurable != Some(true) => Descriptor {
+                value: Some(function.clone()),
+                ..Descriptor::default()
+            },
+            _ => Descriptor::data(function.clone(), Flags::WRITABLE.with(Flags::ENUMERABLE)),
+        };
+        if !self.define_own_property(&global, name, &binding)? {
+            let message = format!("cannot declare the global '{}'", self.describe(name.atom()));
+            return Err(self.type_error(&message));
+        }
+        let receiver = global.clone().into();
+        self.set(&global, name, function, &receiver)?;
+        Ok(())
     }
 
     /// ECMA-262's GlobalDeclarationInstantiation, but for the function objects, which the

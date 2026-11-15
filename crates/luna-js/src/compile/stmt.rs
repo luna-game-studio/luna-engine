@@ -8,8 +8,19 @@ use super::{Compiled, Compiler, Control, Loc};
 use crate::bytecode::{Label, Op};
 
 impl<'a> Compiler<'a, '_> {
+    /// The statements of a block or a function: its function declarations first.
     pub(super) fn statements(&mut self, body: &[Statement<'a>]) -> Compiled {
-        body.iter().try_for_each(|statement| self.stmt(statement))
+        self.hoist(body, false)?;
+        self.run(body)
+    }
+
+    /// The statements of `body` in order, its function declarations bound already.
+    pub(super) fn run(&mut self, body: &[Statement<'a>]) -> Compiled {
+        let rest = body
+            .iter()
+            .filter(|statement| !matches!(statement, Statement::FunctionDeclaration(_)));
+        rest.into_iter()
+            .try_for_each(|statement| self.stmt(statement))
     }
 
     pub(super) fn stmt(&mut self, statement: &Statement<'a>) -> Compiled {
@@ -28,15 +39,22 @@ impl<'a> Compiler<'a, '_> {
                 self.value(&statement.expression)?;
             }
             Statement::VariableDeclaration(declaration) => self.declaration(declaration)?,
-            Statement::BlockStatement(block) => {
-                let scope = block
-                    .scope_id
-                    .get()
-                    .expect("the analysis numbers each scope");
-                let mark = self.enter_scope(scope);
-                self.statements(&block.body)?;
-                self.exit_scope(scope, mark);
+            Statement::BlockStatement(block) => self.block(block)?,
+            Statement::FunctionDeclaration(function) => {
+                // Not in a list of statements, whose declarations are bound when it is
+                // entered: the body of an `if` or of a label.
+                return self
+                    .unsupported("a function declared as a statement's body", function.span);
             }
+            Statement::ReturnStatement(statement) => match &statement.argument {
+                Some(argument) => self.return_value(argument)?,
+                None => {
+                    let value = self.temp();
+                    self.emit(Op::LoadUndefined, &[value]);
+                    self.leave_function(value);
+                }
+            },
+            Statement::TryStatement(statement) => self.try_statement(statement)?,
             Statement::EmptyStatement(_) | Statement::DebuggerStatement(_) => {}
             Statement::IfStatement(first) => {
                 // `else if` chains are as deep as they are long: a loop follows them.
@@ -87,13 +105,11 @@ impl<'a> Compiler<'a, '_> {
             Statement::ForStatement(for_loop) => self.for_loop(for_loop)?,
             Statement::BreakStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
-                let to = self.leave_to(label, false);
-                self.jump(Op::Jump, None, to);
+                self.leave_to(label, false);
             }
             Statement::ContinueStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
-                let to = self.leave_to(label, true);
-                self.jump(Op::Jump, None, to);
+                self.leave_to(label, true);
             }
             Statement::LabeledStatement(labeled) => {
                 self.labels.push(labeled.label.name.as_str());
@@ -142,11 +158,12 @@ impl<'a> Compiler<'a, '_> {
             let mark = self.f().b.top;
             match (&declarator.init, binding.var) {
                 (Some(init), super::Var::Reg(register)) => {
-                    self.expr_into_binding(init, register)?;
+                    self.expr_into_binding(init, identifier.name.as_str(), register)?;
                     self.initialize(symbol, binding, register);
                 }
                 (Some(init), _) => {
-                    let value = self.value(init)?;
+                    let value = self.temp();
+                    self.named(init, identifier.name.as_str(), value)?;
                     self.initialize(symbol, binding, value);
                 }
                 // `var x;` assigns nothing; `let x;` makes it undefined.
@@ -181,29 +198,39 @@ impl<'a> Compiler<'a, '_> {
         self.bind(done);
     }
 
-    /// Where `break` or `continue` goes: the innermost loop or `switch`, or the statement
-    /// labelled `label`.
-    fn leave_to(&mut self, label: Option<&str>, continues: bool) -> Label {
-        for control in self.f().control.iter().rev() {
-            let Control::Target {
-                labels,
-                break_to,
-                continue_to,
-                breakable,
-            } = control;
-            let named = match label {
-                Some(label) => labels.contains(&label),
-                None => *breakable && (!continues || continue_to.is_some()),
-            };
-            if named {
-                return if continues {
-                    continue_to.expect("continue names a loop")
-                } else {
-                    *break_to
+    /// Leaves for where `break` or `continue` goes: the innermost loop or `switch`, or the
+    /// statement labelled `label`, after the `finally` blocks on the way.
+    fn leave_to(&mut self, label: Option<&str>, continues: bool) {
+        let found = self
+            .f()
+            .control
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, control)| {
+                let Control::Target {
+                    labels,
+                    break_to,
+                    continue_to,
+                    breakable,
+                } = control
+                else {
+                    return None;
                 };
-            }
+                let named = match label {
+                    Some(label) => labels.contains(&label),
+                    None => *breakable && (!continues || continue_to.is_some()),
+                };
+                named.then(|| match continues {
+                    true => (index, continue_to.expect("continue names a loop")),
+                    false => (index, *break_to),
+                })
+            });
+        let (index, to) = found.expect("the parser refuses a break or continue with no target");
+        for (ret, block) in self.finally_blocks(index) {
+            self.jump(Op::Gosub, Some(ret), block);
         }
-        unreachable!("the parser refuses a break or continue with no target")
+        self.jump(Op::Jump, None, to);
     }
 
     fn for_loop(&mut self, for_loop: &ForStatement<'a>) -> Compiled {
@@ -271,6 +298,9 @@ impl<'a> Compiler<'a, '_> {
             .expect("the analysis numbers each scope");
         self.switches.push(scope);
         let mark = self.enter_scope(scope);
+        for case in &switch.cases {
+            self.hoist(&case.consequent, false)?;
+        }
         let done = self.label();
         let bodies: Vec<Label> = switch.cases.iter().map(|_| self.label()).collect();
         let matched = self.temp();
@@ -296,7 +326,7 @@ impl<'a> Compiler<'a, '_> {
         });
         for (case, body) in switch.cases.iter().zip(&bodies) {
             self.bind(*body);
-            self.statements(&case.consequent)?;
+            self.run(&case.consequent)?;
         }
         self.f().control.pop();
         self.bind(done);
@@ -311,8 +341,6 @@ fn statement_name(statement: &Statement) -> &'static str {
         Statement::ForInStatement(_) | Statement::ForOfStatement(_) => "iteration over an object",
         Statement::WithStatement(_) => "with",
         Statement::ClassDeclaration(_) => "a class",
-        Statement::FunctionDeclaration(_) | Statement::ReturnStatement(_) => "a function",
-        Statement::TryStatement(_) => "try",
         _ => "a module's syntax",
     }
 }

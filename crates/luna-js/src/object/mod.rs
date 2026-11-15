@@ -10,12 +10,14 @@ mod function;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::interp::VarRef;
 use crate::runtime::{Exception, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
 use crate::string::JsString;
 
 pub use crate::shape::Flags;
 pub use function::{Call, Completion, Function, NativeFn};
+pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
 
 /// A reference to an object.
 pub type Object = Ref<JsObject>;
@@ -84,6 +86,10 @@ impl JsObject {
     /// The object's class.
     pub fn class(&self) -> &Class {
         &self.class
+    }
+
+    pub(crate) fn class_mut(&mut self) -> &mut Class {
+        &mut self.class
     }
 
     /// The elements, when the object is an array that keeps them out of its shape.
@@ -319,6 +325,27 @@ impl Runtime {
         self.heap.get_mut(object).slots[slot as usize] = value;
     }
 
+    /// The value of the data property in `slot`.
+    fn data(&self, object: &Object, slot: u32, flags: Flags) -> Value {
+        let held = self.slot(object, slot);
+        match flags.has(Flags::VARREF) {
+            true => {
+                let cell = self.heap.payload::<VarRef>(&held);
+                cell.expect("a variable reference").0.clone()
+            }
+            false => held,
+        }
+    }
+
+    fn set_data(&mut self, object: &Object, slot: u32, flags: Flags, value: Value) {
+        if !flags.has(Flags::VARREF) {
+            return self.set_slot(object, slot, value);
+        }
+        let held = self.slot(object, slot);
+        let cell = self.heap.payload_mut::<VarRef>(&held);
+        cell.expect("a variable reference").0 = value;
+    }
+
     fn accessor(&self, object: &Object, slot: u32) -> (Value, Value) {
         let cell = &self.heap.get(object).slots[slot as usize];
         let accessor = self.heap.payload::<Accessor>(cell);
@@ -338,7 +365,7 @@ impl Runtime {
                 let (get, set) = self.accessor(object, slot);
                 Descriptor::accessor(get, set, flags)
             }
-            Own::Slot(slot, flags) => Descriptor::data(self.slot(object, slot), flags),
+            Own::Slot(slot, flags) => Descriptor::data(self.data(object, slot, flags), flags),
         }
     }
 
@@ -496,7 +523,7 @@ impl Runtime {
     }
 
     /// ECMA-262's ValidateAndApplyPropertyDescriptor on an ordinary object's property.
-    fn ordinary_define_own_property(
+    pub(crate) fn ordinary_define_own_property(
         &mut self,
         object: &Object,
         key: &Name,
@@ -522,6 +549,25 @@ impl Runtime {
             // the array first.
             unreachable!("a fast array defines its elements itself");
         };
+        if flags.has(Flags::VARREF) {
+            // An element of `arguments` that is a parameter: defined as the plain property
+            // it reads as, and the parameter's again after, unless it became an accessor
+            // or read-only.
+            let (cell, value) = (self.slot(object, slot), self.data(object, slot, flags));
+            self.set_slot(object, slot, value);
+            self.reflag_property(object, slot, flags.without(Flags::VARREF));
+            let defined = self.ordinary_define_own_property(object, key, descriptor);
+            let parted =
+                defined && (descriptor.is_accessor() || descriptor.writable == Some(false));
+            if let (false, Some(Own::Slot(slot, flags))) = (parted, self.own(object, key.atom())) {
+                let value = self.slot(object, slot);
+                self.set_slot(object, slot, cell);
+                let flags = flags.with(Flags::VARREF);
+                self.reflag_property(object, slot, flags);
+                self.set_data(object, slot, flags, value);
+            }
+            return defined;
+        }
         let is_accessor = flags.has(Flags::ACCESSOR);
         let differs = |field: Option<bool>, flag| field.is_some_and(|on| on != flags.has(flag));
         if !flags.has(Flags::CONFIGURABLE) {
@@ -612,7 +658,7 @@ impl Runtime {
                         false => self.call(&get, receiver, &[]),
                     };
                 }
-                Some(Own::Slot(slot, _)) => return Ok(self.slot(&current, slot)),
+                Some(Own::Slot(slot, flags)) => return Ok(self.data(&current, slot, flags)),
                 Some(own @ Own::Element(_)) => {
                     let found = self.describe_own(&current, own);
                     return Ok(found.value.expect("an element is a data property"));
@@ -654,7 +700,7 @@ impl Runtime {
                     // changes, but for an array's length, which takes elements with it.
                     let is_length = || matches!(self.heap.get(&current).class, Class::Array(_));
                     if current.is(receiver) && !(key.atom() == Atom::LENGTH && is_length()) {
-                        self.set_slot(&current, slot, value);
+                        self.set_data(&current, slot, flags, value);
                         return Ok(true);
                     }
                     break;

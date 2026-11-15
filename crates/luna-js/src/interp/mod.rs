@@ -8,17 +8,26 @@ mod convert;
 use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
-use crate::bytecode::{Code, Op};
+use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
-use crate::object::{Completion, Descriptor, Flags, JsObject, length_value};
-use crate::realm::Realm;
+use crate::object::{
+    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
+};
+use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Runtime};
+use crate::shape::Prop;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
 
 /// How many slots the value stack may have.
 // shortcut: a fixed count until the limits are the embedder's to set.
 pub const STACK_SLOTS: usize = 256 * 1024;
+
+/// How many calls from native code back into JavaScript may be open at once: each one runs
+/// the interpreter's loop again on the Rust stack.
+// shortcut: a count alone; the Rust stack one re-entry needs is not measured yet, and the
+// bound is what fits a 2 MiB thread in an optimised build.
+pub const MAX_REENTRIES: u32 = 256;
 
 /// A variable reference: the cell a binding lives in once a closure captures it, shared by
 /// the frame that declares it and the closures.
@@ -50,6 +59,9 @@ pub(crate) struct Frame {
     pub(crate) pc: usize,
     /// Where on the value stack the caller wants the result.
     pub(crate) result: usize,
+    /// How many arguments the call passed. When the code keeps them all, they follow the
+    /// frame's registers on the value stack.
+    pub(crate) argc: u32,
     /// Whether `new` made the call: a result that is not an object is replaced by `this`.
     pub(crate) construct: bool,
     /// The realm that was current before the call.
@@ -62,11 +74,158 @@ enum Step {
     Next,
     /// The instruction at this offset.
     Goto(usize),
+    /// Another frame is the running one now.
+    Enter,
     /// The running frame returns this.
     Return(Value),
 }
 
+/// Where a call's arguments are.
+pub(crate) enum Args<'a> {
+    /// On the value stack: the first one's index, and how many.
+    Stack(usize, usize),
+    Slice(&'a [Value]),
+}
+
 impl Runtime {
+    /// Pushes the frame of a call of the closure `function`, whose result goes to the value
+    /// stack at `result`. Nothing is pushed when it fails.
+    fn enter_closure(
+        &mut self,
+        function: &Value,
+        this: Value,
+        new_target: Value,
+        args: Args<'_>,
+        result: usize,
+        construct: bool,
+    ) -> Result<(), Exception> {
+        let callee = self.function(function).expect("a closure");
+        let FunctionKind::Closure {
+            code,
+            this: kept_this,
+            new_target: kept_target,
+            ..
+        } = &callee.kind
+        else {
+            unreachable!("a closure");
+        };
+        let (code, realm) = (code.clone(), callee.realm.clone());
+        let (this, new_target) = match code.kind {
+            CodeKind::Arrow => (kept_this.clone(), kept_target.clone()),
+            _ if code.strict || this.is::<JsObject>() => (this, new_target),
+            // Sloppy code never sees a `this` that is not an object.
+            _ if this.is_undefined() || this.is_null() => {
+                (self.heap.get(&realm).global_this(), new_target)
+            }
+            _ => (self.to_object(&this)?.into(), new_target),
+        };
+        let count = match args {
+            Args::Stack(_, count) => count,
+            Args::Slice(args) => args.len(),
+        };
+        let (base, registers) = (self.stack.len(), code.registers as usize);
+        let kept = if code.all_args { count } else { 0 };
+        let top = base + registers + kept;
+        if top > STACK_SLOTS {
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        self.stack.resize(top, Value::UNDEFINED);
+        let params = code.params as usize;
+        for index in 0..count {
+            let arg = match args {
+                Args::Stack(first, _) => self.stack[first + index].clone(),
+                Args::Slice(args) => args[index].clone(),
+            };
+            if kept != 0 {
+                self.stack[base + registers + index] = arg.clone();
+            }
+            if index < params {
+                self.stack[base + index] = arg;
+            }
+        }
+        let caller_realm = self.realm.replace(realm);
+        self.frames.push(Frame {
+            code,
+            function: function.clone(),
+            this,
+            new_target,
+            base,
+            pc: 0,
+            result,
+            argc: count as u32,
+            construct,
+            caller_realm,
+        });
+        Ok(())
+    }
+
+    /// Runs a call of the closure `function` that native code makes, to its end.
+    pub(crate) fn run_closure(
+        &mut self,
+        function: &Value,
+        this: Value,
+        new_target: Value,
+        args: &[Value],
+        construct: bool,
+    ) -> Completion {
+        if self.reentries == MAX_REENTRIES {
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        self.step_taken()?;
+        self.enter_closure(function, this, new_target, Args::Slice(args), 0, construct)?;
+        self.reentries += 1;
+        let completion = self.run();
+        self.reentries -= 1;
+        completion
+    }
+
+    /// The arguments the running frame was called with, when its code keeps them all.
+    fn arguments(&self) -> &[Value] {
+        let frame = self.frame();
+        let first = frame.base + frame.code.registers as usize;
+        &self.stack[first..first + frame.argc as usize]
+    }
+
+    /// The `arguments` object of the running frame. With `cells`, the index on the value
+    /// stack of the first parameter's variable reference, the element of each parameter
+    /// an argument was passed for is that parameter's binding.
+    fn arguments_object(&mut self, cells: Option<usize>) -> Result<Value, Exception> {
+        let frame = self.frame();
+        let (callee, params) = (frame.function.clone(), frame.code.params as usize);
+        let args = self.arguments().to_vec();
+        let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
+        let (mut props, mut slots) = (Vec::new(), Vec::new());
+        for (index, arg) in args.iter().enumerate() {
+            let key = Name::index(index as u32).expect("fewer arguments than the stack has slots");
+            let (flags, slot) = match cells {
+                Some(first) if index < params => (
+                    Flags::ALL.with(Flags::VARREF),
+                    self.stack[first + index].clone(),
+                ),
+                _ => (Flags::ALL, arg.clone()),
+            };
+            props.push(Prop { key, flags });
+            slots.push(slot);
+        }
+        props.push(Prop {
+            key: Name::fixed(Atom::LENGTH),
+            flags: hidden,
+        });
+        slots.push(length_value(args.len() as u32));
+        let proto = self.intrinsic(Intrinsic::ObjectPrototype);
+        let object = self.alloc_object(&proto, props, slots, Class::Arguments);
+        // Sloppy code reads its function there; other code may not ask.
+        let callee = match cells {
+            Some(_) => Descriptor::data(callee, hidden),
+            None => {
+                let thrower = self.intrinsic(Intrinsic::ThrowTypeError);
+                Descriptor::accessor(thrower.clone(), thrower, Flags::NONE)
+            }
+        };
+        self.define_own_property(&object, &Name::fixed(Atom::CALLEE), &callee)?;
+        Ok(object.into())
+    }
+
     /// Pushes a frame for `code` whose registers start at the top of the value stack.
     pub(crate) fn push_frame(
         &mut self,
@@ -129,6 +288,7 @@ impl Runtime {
             match step {
                 Ok(Step::Next) => {}
                 Ok(Step::Goto(target)) => pc = target,
+                Ok(Step::Enter) => (code, base, pc) = running(self),
                 Ok(Step::Return(value)) => {
                     let frame = self.pop_frame();
                     let value = match frame.construct && !value.is::<JsObject>() {
@@ -154,6 +314,7 @@ impl Runtime {
                         if let Some(handler) = handler.filter(|_| exception.catchable) {
                             frame.pc = handler.target as usize;
                             let register = frame.base + handler.register as usize;
+                            self.caught = exception.at.map(|at| (exception.value.bits(), at));
                             self.stack[register] = exception.value;
                             break;
                         }
@@ -267,6 +428,13 @@ impl Runtime {
             Op::LoadThis => set!(0, self.frame().this.clone()),
             Op::LoadNewTarget => set!(0, self.frame().new_target.clone()),
             Op::LoadCallee => set!(0, self.frame().function.clone()),
+            Op::GetCapture => {
+                let function = self.function(&self.frame().function);
+                let Some(FunctionKind::Closure { captures, .. }) = function.map(|f| &f.kind) else {
+                    unreachable!("a closure is running");
+                };
+                set!(0, captures[a[1] as usize].clone())
+            }
 
             Op::Add
             | Op::Sub
@@ -375,6 +543,27 @@ impl Runtime {
                 self.define_own_property(&object, &key, &Descriptor::data(get!(2), Flags::ALL))?;
             }
 
+            Op::DefineGetter | Op::DefineSetter => {
+                let object = get!(0).to_ref().expect("an object literal");
+                let key = self.to_property_key(&get!(1))?;
+                let (function, on) = (Some(get!(2)), Some(true));
+                let accessor = match op {
+                    Op::DefineGetter => Descriptor {
+                        get: function,
+                        enumerable: on,
+                        configurable: on,
+                        ..Descriptor::default()
+                    },
+                    _ => Descriptor {
+                        set: function,
+                        enumerable: on,
+                        configurable: on,
+                        ..Descriptor::default()
+                    },
+                };
+                self.define_own_property(&object, &key, &accessor)?;
+            }
+
             Op::GetGlobal | Op::GetGlobalOrUndefined => {
                 let name = code.name(a[1]);
                 let value = match self.get_global(name)? {
@@ -386,7 +575,14 @@ impl Runtime {
             }
             Op::SetGlobal => self.set_global(code.name(a[0]), get!(1), code.strict)?,
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
+            Op::CheckGlobal => {
+                let name = code.name(a[0]);
+                if !self.has_global(name)? {
+                    return Err(self.not_defined(name));
+                }
+            }
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
+            Op::DefineGlobalFunction => self.define_global_function(code.name(a[0]), get!(1))?,
 
             Op::NewRef => set!(0, self.heap.alloc(VarRef(Value::UNDEFINED)).into()),
             Op::NewRefUninit => set!(0, self.heap.alloc(VarRef(Value::UNINITIALIZED)).into()),
@@ -443,26 +639,125 @@ impl Runtime {
                 return Ok(Step::Goto(back as usize));
             }
             Op::Throw => return Err(Exception::new(get!(0))),
+            Op::Rethrow => {
+                let mut exception = Exception::new(get!(0));
+                let caught = self.caught.take();
+                exception.at = caught
+                    .filter(|(value, _)| *value == exception.value.bits())
+                    .map(|(_, at)| at);
+                return Err(exception);
+            }
             Op::Return => return Ok(Step::Return(get!(0))),
 
-            Op::Call => {
-                let first = base + a[3] as usize;
-                let args = self.stack[first..first + a[4] as usize].to_vec();
-                set!(0, self.call(&get!(1), &get!(2), &args)?)
+            Op::Call | Op::Construct | Op::TailCall => return self.call_op(op, a, base, next),
+            Op::Closure => {
+                let code = code.code(a[1]).clone();
+                let frame = self.frame();
+                let (this, new_target) = match code.kind {
+                    CodeKind::Arrow => (frame.this.clone(), frame.new_target.clone()),
+                    _ => (Value::UNDEFINED, Value::UNDEFINED),
+                };
+                set!(0, self.closure(code, this, new_target).into())
             }
-
-            Op::GetCapture
-            | Op::DefineGetter
-            | Op::DefineSetter
-            | Op::DefineGlobalFunction
-            | Op::Construct
-            | Op::TailCall
-            | Op::Closure
-            | Op::CreateArguments
-            | Op::CreateMappedArguments
-            | Op::CreateRest => unreachable!("the compiler does not emit {} yet", op.name()),
+            Op::Capture => {
+                let (function, cell) = (get!(0), get!(1));
+                let object = self.heap.payload_mut::<JsObject>(&function);
+                let Some(Class::Function(function)) = object.map(JsObject::class_mut) else {
+                    unreachable!("a function object");
+                };
+                let FunctionKind::Closure { captures, .. } = &mut function.kind else {
+                    unreachable!("a closure");
+                };
+                captures.push(cell);
+                let function = get!(0).to_ref().expect("a function object");
+                self.heap.reaccount::<JsObject>(&function);
+            }
+            Op::CreateArguments => set!(0, self.arguments_object(None)?),
+            Op::CreateMappedArguments => {
+                set!(0, self.arguments_object(Some(base + a[1] as usize))?)
+            }
+            Op::CreateRest => {
+                let rest = self
+                    .arguments()
+                    .get(a[1] as usize..)
+                    .unwrap_or_default()
+                    .to_vec();
+                set!(0, self.new_array(rest).into())
+            }
         }
         Ok(Step::Next)
+    }
+
+    /// `Call`, `Construct` and `TailCall`: a native function runs here; a closure's frame
+    /// becomes the running one.
+    fn call_op(
+        &mut self,
+        op: Op,
+        a: &[u32; 6],
+        base: usize,
+        next: usize,
+    ) -> Result<Step, Exception> {
+        let (dst, callee, this, first, count) = match op {
+            Op::Call => (a[0], a[1], Some(a[2]), a[3], a[4]),
+            Op::Construct => (a[0], a[1], None, a[2], a[3]),
+            _ => (0, a[0], Some(a[1]), a[2], a[3]),
+        };
+        let register = |register: u32| base + register as usize;
+        let function = self.stack[register(callee)].clone();
+        let this = this.map(|this| self.stack[register(this)].clone());
+        let (first, count) = (register(first), count as usize);
+        let args = |rt: &Runtime| rt.stack[first..first + count].to_vec();
+        let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
+        match (op, this) {
+            (Op::Call, Some(this)) if is_closure => {
+                self.step_taken()?;
+                self.frames.last_mut().expect("a frame is running").pc = next;
+                let (args, result) = (Args::Stack(first, count), register(dst));
+                self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)?;
+                Ok(Step::Enter)
+            }
+            (Op::Call, Some(this)) => {
+                let value = self.call(&function, &this, &args(self))?;
+                self.stack[register(dst)] = value;
+                Ok(Step::Next)
+            }
+            (Op::Construct, _) if is_closure && self.is_constructor(&function) => {
+                self.step_taken()?;
+                let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
+                self.frames.last_mut().expect("a frame is running").pc = next;
+                let (args, result) = (Args::Stack(first, count), register(dst));
+                self.enter_closure(&function, this.into(), function.clone(), args, result, true)?;
+                Ok(Step::Enter)
+            }
+            (Op::Construct, _) => {
+                let value = self.construct(&function, &args(self), &function)?;
+                self.stack[register(dst)] = value;
+                Ok(Step::Next)
+            }
+            // A tail call: the callee's frame takes the place of this one. A frame `new`
+            // made stays, because its result is still to be checked.
+            (_, Some(this)) if is_closure && !self.frame().construct => {
+                self.step_taken()?;
+                let args = args(self);
+                let callee = self.function(&function).expect("a closure");
+                let FunctionKind::Closure { code, .. } = &callee.kind else {
+                    unreachable!("a closure");
+                };
+                let kept = if code.all_args { count } else { 0 };
+                if base + code.registers as usize + kept > STACK_SLOTS {
+                    return Err(self.range_error("Maximum call stack size exceeded"));
+                }
+                let frame = self.pop_frame();
+                let (args, result) = (Args::Slice(&args), frame.result);
+                self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)
+                    .expect("the frame fits where the caller's was");
+                Ok(Step::Enter)
+            }
+            (_, this) => {
+                let this = this.expect("a call has a receiver");
+                Ok(Step::Return(self.call(&function, &this, &args(self))?))
+            }
+        }
     }
 
     fn unary(&mut self, op: Op, value: &Value) -> Completion {
