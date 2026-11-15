@@ -263,7 +263,8 @@ fn to_well_formed(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     match text.code_units() {
         CodeUnits::Utf16(units) if !unicode::is_well_formed(units) => {
             room(rt, units.len(), false)?;
-            Ok(JsString::from_utf16(&mut rt.heap, &unicode::to_well_formed(units)).into())
+            let units = unicode::to_well_formed(units);
+            Ok(JsString::from_wide_vec(&mut rt.heap, units).into())
         }
         _ => Ok(text.into()),
     }
@@ -448,9 +449,10 @@ fn repeat(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     }
     let count = count as usize;
     room(rt, text.len().saturating_mul(count), text.is_latin1())?;
+    // Built once, where the string keeps it.
     Ok(match text.code_units() {
-        CodeUnits::Latin1(units) => JsString::from_latin1(&mut rt.heap, &units.repeat(count)),
-        CodeUnits::Utf16(units) => JsString::from_utf16(&mut rt.heap, &units.repeat(count)),
+        CodeUnits::Latin1(units) => JsString::from_latin1_vec(&mut rt.heap, units.repeat(count)),
+        CodeUnits::Utf16(units) => JsString::from_wide_vec(&mut rt.heap, units.repeat(count)),
     }
     .into())
 }

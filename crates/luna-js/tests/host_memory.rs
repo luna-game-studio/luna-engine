@@ -163,3 +163,21 @@ fn stringify_checks_the_room_after_each_closing_indent() {
         peak >> 20
     );
 }
+
+#[test]
+fn repeat_and_to_well_formed_build_their_result_once() {
+    // A result of 12 MB, and one of 6 MB: the host holds little more than it.
+    for (work, size) in [
+        ("var r = 'abcdefgh'.repeat(1.5e6);", 12_000_000),
+        ("var r = 'ab\\u0101'.repeat(1e6);", 6_000_000),
+        ("var r = lone.toWellFormed();", 6_000_000),
+    ] {
+        let (ended, peak) = peak_during("var lone = '\\ud800'.repeat(3e6);", work);
+        assert_eq!(ended, Ok(()), "{work}");
+        assert!(
+            peak < size * 5 / 4,
+            "{work}: the host held {} MiB more",
+            peak >> 20
+        );
+    }
+}

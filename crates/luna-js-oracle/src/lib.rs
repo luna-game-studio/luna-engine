@@ -112,9 +112,12 @@ mod quickjs {
     fn utc() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            // SAFETY: the C code of this process that reads the environment is QuickJS's,
-            // which runs only after this, and the C library's `tzset` below; Rust's readers
-            // take the lock `set_var` takes.
+            // SAFETY: `set_var` and `tzset` need that no other thread of the process reads
+            // or writes the environment while they run, for the whole process. Rust's
+            // readers and writers take the lock `set_var` takes; the only C code in a process
+            // that links this crate that reads the environment is QuickJS's `Date` and the C
+            // library's `tzset`, and every run of QuickJS calls this first and waits on the
+            // `Once` until it is done.
             unsafe {
                 std::env::set_var("TZ", "UTC");
                 tzset();

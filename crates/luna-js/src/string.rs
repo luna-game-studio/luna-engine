@@ -83,6 +83,19 @@ impl JsString {
         JsString(heap.alloc(StringData { units, hash }))
     }
 
+    /// The string of `units`, kept where they are: each one a Latin-1 character.
+    pub(crate) fn from_latin1_vec(heap: &mut Heap, units: Vec<u8>) -> JsString {
+        let (units, hash) = (Units::Latin1(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
+    /// The string of `units`, kept where they are, of which one at least is above 255.
+    pub(crate) fn from_wide_vec(heap: &mut Heap, units: Vec<u16>) -> JsString {
+        debug_assert!(units.iter().any(|unit| *unit > 255), "a unit above 255");
+        let (units, hash) = (Units::Utf16(units.into()), OnceCell::new());
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+
     /// The code units from `start` to `end`, not included.
     pub fn slice(&self, heap: &mut Heap, start: usize, end: usize) -> JsString {
         match &self.0.units {
