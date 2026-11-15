@@ -2,7 +2,7 @@
 //! every file names something that exists, and every capability has a summary.
 
 use luna_abi::status;
-use luna_app::testing::{DocsReport, check_docs};
+use luna_app::testing::{DocsReport, check_docs, translatable};
 use luna_app::{
     App, CapabilityDesc, DocFile, Effects, Module, ModuleContext, ModuleError, ModuleManifest,
 };
@@ -1401,6 +1401,37 @@ fn missing_translations_of_every_kind_are_reported_with_their_source() {
             ),
             (s("zh-CN"), s("wheel.get"), s("missing"), wheel_get_source()),
         ]
+    );
+}
+
+#[test]
+fn every_translatable_entry_is_listed_with_its_table_s_directory_and_the_english_it_translates() {
+    let mut app = wheel(COMPLETE, CHECK)();
+    let listed = translatable(&mut app, "game.wheel");
+    let ids: Vec<(&str, &str)> = (listed.iter())
+        .map(|(dir, id, _)| (dir.as_str(), id.as_str()))
+        .collect();
+    let dir = "crates/game-wheel/docs";
+    assert_eq!(
+        ids,
+        [
+            (dir, "game-wheel::Turned"),
+            (dir, "game-wheel::Wheel"),
+            (dir, "game.wheel"),
+            (dir, "game.wheel.check"),
+            (dir, "game.wheel.v1.turn"),
+            (dir, "wheel.get"),
+        ]
+    );
+    let check = listed.iter().find(|(_, id, _)| id == "game.wheel.check");
+    assert_eq!(
+        check.unwrap().2,
+        json!({
+            "summary": "Check the wheel.",
+            "goal": "Know the wheel's angle.",
+            "steps": ["Call `wheel.get`."],
+            "source": check_source(),
+        })
     );
 }
 

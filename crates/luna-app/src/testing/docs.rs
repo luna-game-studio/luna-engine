@@ -377,6 +377,32 @@ fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationStat
     report
 }
 
+/// Every entry of `module` a translation table can translate, in id order, as `(dir, id,
+/// english)`: the docs directory whose `<lang>.docs.toml` holds its translations, and its
+/// English under a table's keys with the `source` a translation made from it now writes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn translatable(app: &mut App, module: &str) -> Vec<(String, String, Value)> {
+    let Some(docs) = app.docs.module(module) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String, Value)> = (docs.entries.iter())
+        .filter_map(|e| {
+            let dir = match e.kind.as_str() {
+                "capability" | "singleton" => docs.home.clone()?,
+                _ => {
+                    let file = docs.files.iter().find(|f| f.0 == e.id)?;
+                    crate::docs::docs_dir(&file.1).to_string()
+                }
+            };
+            let mut english = crate::docs::english_view(e);
+            english["source"] = json!(crate::docs::source_of(e));
+            Some((dir, e.id.clone(), english))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
 /// Whether fresh translation `t` of `e` leaves out a field whose English has text.
 #[cfg(not(target_arch = "wasm32"))]
 fn partial(e: &DocEntry, t: &DocEntry) -> bool {
