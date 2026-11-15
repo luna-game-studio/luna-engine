@@ -2671,6 +2671,7 @@ dependencies = [
 name = "luna-js"
 version = "0.1.0"
 dependencies = [
+ "icu_properties",
  "luna-js-num",
  "oxc_allocator",
  "oxc_ast",

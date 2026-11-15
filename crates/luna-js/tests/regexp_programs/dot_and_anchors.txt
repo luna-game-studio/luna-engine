@@ -1,0 +1,8 @@
+/^.$/
+flags "", captures 1, registers 0
+   0: save_start 0
+   1: line_start
+   2: dot
+   3: line_end
+   4: save_end 0
+   5: match

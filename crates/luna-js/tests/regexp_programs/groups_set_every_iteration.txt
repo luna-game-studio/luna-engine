@@ -1,0 +1,14 @@
+/(a)(b)*/
+flags "", captures 3, registers 0
+   0: save_start 0
+   1: save_start 1
+   2: char 'a'
+   3: save_end 1
+   4: save_reset 2 2
+   5: split_next_first 10
+   6: save_start 2
+   7: char 'b'
+   8: save_end 2
+   9: goto 5
+  10: save_end 0
+  11: match
