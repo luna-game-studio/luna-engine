@@ -857,3 +857,24 @@ fn every_long_built_in_stops_on_a_small_budget() {
         assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{name}");
     }
 }
+
+#[test]
+fn the_values_a_rest_element_collects_while_its_iterator_runs_count_against_the_cap() {
+    // Each iterator, at its 20,000th value, is the source of another rest element: 256
+    // lists at once until the stack is full, unless they count.
+    let script = "
+        function make() {
+            var n = 0;
+            return { [Symbol.iterator]: function () { return this; },
+                     next: function () {
+                         if (++n === 20000) { depth++; var [...rest] = make(); }
+                         return { value: n, done: n > 20000 };
+                     } };
+        }
+        var [...rest] = make();";
+    let mut host = with_memory(baseline() + 2 * 1024 * 1024);
+    let source = format!("var depth = 0; try {{ {script} }} catch (e) {{ print(e.message); }}");
+    let thrown = host.run("test.js", &source).unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert!(global_number(&mut host, "depth") < 200.0);
+}
