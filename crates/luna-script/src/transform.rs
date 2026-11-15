@@ -7,7 +7,7 @@ use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
     BinaryOperator, Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    Program, Statement,
+    Program, Statement, ThrowStatement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -16,7 +16,7 @@ use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
 use oxc_semantic::{ScopeFlags, SemanticBuilder};
 use oxc_sourcemap::SourceMap;
-use oxc_span::{SPAN, SourceType, Span};
+use oxc_span::{GetSpan, SPAN, SourceType, Span};
 use oxc_transformer::{TransformOptions, Transformer};
 
 /// A file of a script module as the JS engine runs it.
@@ -28,6 +28,8 @@ pub struct Transformed {
     pub imports: Vec<String>,
     /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
+    /// The source's `throw` statements.
+    pub(crate) throws: Vec<Throw>,
     /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
     /// not use: engines round it differently and it is no `Math` function to replace.
     pub(crate) power: Option<(usize, usize)>,
@@ -117,6 +119,36 @@ impl<'a> Visit<'a> for Power {
         }
         walk::walk_assignment_expression(self, it);
     }
+}
+
+/// A `throw` statement, by line and column (from 1): where it starts and ends, and where the
+/// value it throws starts. An error built while it runs names that position, in both forms,
+/// whatever position the engine records last within the statement.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Throw {
+    from: (usize, usize),
+    to: (usize, usize),
+    at: (usize, usize),
+}
+
+/// The `throw` statements of a file, as byte spans: statement and thrown value's start.
+struct Throws(Vec<(u32, u32, u32)>);
+
+impl<'a> Visit<'a> for Throws {
+    fn visit_throw_statement(&mut self, it: &ThrowStatement<'a>) {
+        self.0
+            .push((it.span.start, it.span.end, it.argument.span().start));
+        walk::walk_throw_statement(self, it);
+    }
+}
+
+/// Position `(line, col)` of a file with `throws`: the thrown value's of the innermost
+/// statement that holds it, else itself.
+pub(crate) fn snap(throws: &[Throw], line: usize, col: usize) -> (usize, usize) {
+    let inside = throws
+        .iter()
+        .filter(|t| t.from <= (line, col) && (line, col) < t.to);
+    inside.max_by_key(|t| t.from).map_or((line, col), |t| t.at)
 }
 
 /// Line and column (both from 1) of byte `offset` in `text`.
@@ -455,6 +487,15 @@ pub(crate) fn transform_with(
     let imports = imports.into_iter().map(|(_, n)| n).collect();
     let mut power = Power::default();
     power.visit_program(&parsed.program);
+    let mut throws = Throws(Vec::new());
+    throws.visit_program(&parsed.program);
+    let throws: Vec<Throw> = (throws.0.iter())
+        .map(|&(from, to, at)| Throw {
+            from: line_col(text, from),
+            to: line_col(text, to),
+            at: line_col(text, at),
+        })
+        .collect();
     let rewrite_pow = pow && power.0.is_some();
     let power = power.0.map(|at| line_col(text, at));
     let mut program = parsed.program;
@@ -471,6 +512,7 @@ pub(crate) fn transform_with(
         code: text.to_string(),
         imports,
         map: None,
+        throws: throws.clone(),
         power,
         from_string: from_string.clone(),
     };
@@ -525,18 +567,28 @@ pub(crate) fn transform_with(
         code: out.code,
         imports,
         map: out.map.map(SourceMap::into_owned),
+        throws,
         power,
         from_string,
     })
 }
 
 /// `text` with every `<path>:<line>:<col>` of the JavaScript of `path` replaced by the position
-/// in the TypeScript that `map` gives.
-pub(crate) fn remap(text: &str, path: &str, map: &SourceMap) -> String {
-    let table = map.generate_lookup_table();
+/// in the source that `map` gives (the same, for JavaScript that runs as written), and a
+/// position within a `throw` statement by its thrown value's.
+pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[Throw]) -> String {
+    let table = map.map(SourceMap::generate_lookup_table);
     remap_with(text, path, |line, col| {
-        let token = map.lookup_token_approx(&table, line.checked_sub(1)?, col.saturating_sub(1))?;
-        Some((token.get_src_line() + 1, token.get_src_col() + 1))
+        let (line, col) = match (map, &table) {
+            (Some(map), Some(table)) => {
+                let t =
+                    map.lookup_token_approx(table, line.checked_sub(1)?, col.saturating_sub(1))?;
+                (t.get_src_line() + 1, t.get_src_col() + 1)
+            }
+            _ => (line, col),
+        };
+        let (line, col) = snap(throws, line as usize, col as usize);
+        Some((line as u32, col as u32))
     })
 }
 

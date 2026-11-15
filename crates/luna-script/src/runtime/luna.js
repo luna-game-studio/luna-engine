@@ -130,13 +130,20 @@ const setter = (name) => "set" + name[0].toUpperCase() + name.slice(1);
 const over = (T, b) =>
   ArrayBuffer.isView(b) ? new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT) : new T(b);
 
+/** The handler of a float array whose stores write a NaN as the NaN literal. */
+const LITERAL = { set(a, k, v) { a[k] = v === v ? v : NaN; return true; } };
+
 /** A view of a layout's rows in `mode`: `field(i)` and `setField(i, v)` per field (`(i, k)` and
  *  `(i, k, v)` for arrays), each one indexed load or store of a typed array over the column.
- *  Returns `[view, bind]`; `bind(buffer, marks)` points it at a column, `bind(null)` makes
+ *  Returns `[view, bind]`; `bind(buffer, marks, nans)` points it at a column, `bind(null)` makes
  *  every accessor throw. The accessors are closures over the bound arrays: an interpreter
  *  calls them faster than methods reading the arrays from `this`. The typed arrays over the
- *  last buffer are kept, so binding the same buffer again makes no new ones. */
-function makeView(desc, mode, what) {
+ *  last buffer are kept, so binding the same buffer again makes no new ones.
+ *
+ *  A float store writes a NaN as the NaN literal in a `record`'s view and in a column bound
+ *  with `nans`. Any other column's NaNs the host makes the literal when the call returns, so
+ *  the stores of a chunk's rows, which the transform inlines, take no check. */
+function makeView(desc, mode, what, record) {
   const view = {};
   const binders = [];
   let marks = null, live = null, rebinds = [], fixed = false;
@@ -177,6 +184,16 @@ function makeView(desc, mode, what) {
         a[i * s + o + k] = v ? 1 : 0;
         if (marks) marks[i] = 1;
       };
+    } else if (record && K >= 6 && K <= 7) {
+      // A record's float stores a NaN as the literal: its sign and payload are whatever the
+      // last operation left, which differs between engines and compilers.
+      if (f.count === 1) {
+        get = (i) => a[i * s + o];
+        set = (i, v) => { a[i * s + o] = v === v ? v : NaN; };
+      } else {
+        get = (i, k) => a[i * s + o + k];
+        set = (i, k, v) => { a[i * s + o + k] = v === v ? v : NaN; };
+      }
     } else if (f.count === 1) {
       get = (i) => a[i * s + o];
       set = mode === MARKED ? (i, v) => { a[i * s + o] = v; marks[i] = 1; } : (i, v) => { a[i * s + o] = v; };
@@ -194,16 +211,20 @@ function makeView(desc, mode, what) {
     view[f.name] = get;
     view[setter(f.name)] = mode === READ ? deny : set;
   }
-  let held = null, arrays = [];
-  const bind = (buffer, m) => {
+  let held = null, arrays = [], literal = false;
+  const bind = (buffer, m, nans) => {
     if (fixed && buffer && live !== null && buffer !== held) {
       throw new Error(`a host call moved the columns of \`${what}\` under accessors inlined in a function the transform found could not reach the host`);
     }
     if (!buffer) fixed = false;
-    if (buffer && buffer !== held) {
+    if (buffer && (buffer !== held || literal !== !!nans)) {
       held = buffer;
+      literal = !!nans;
       arrays = [];
-      for (const [K] of binders) arrays[K] ??= over(ARRAY[K], buffer);
+      for (const [K] of binders) {
+        const floats = literal && mode !== READ && K >= 6 && K <= 7;
+        arrays[K] ??= floats ? new Proxy(over(ARRAY[K], buffer), LITERAL) : over(ARRAY[K], buffer);
+      }
     }
     for (const [K, to] of binders) to(buffer ? arrays[K] : null);
     live = buffer ? arrays : null;
@@ -242,7 +263,7 @@ function handle(desc, id) {
 function encoder(desc, rows) {
   const n = desc.size;
   const buffer = new ArrayBuffer(n * rows), template = new ArrayBuffer(n);
-  const [w, bind] = makeView(desc, WRITE, desc.name);
+  const [w, bind] = makeView(desc, WRITE, desc.name, true);
   bind(buffer);
   // Generated per layout, as `fresh` is: the defaults copied back word by word (a record has a
   // few words; a typed array's `set` costs more), then the fields `values` has, in declaration
@@ -273,7 +294,7 @@ function encoder(desc, rows) {
  *  the arrays already there). */
 function record(desc) {
   const buffer = new ArrayBuffer(desc.size), bytes = new Uint8Array(buffer);
-  const [w, bindW] = makeView(desc, WRITE, desc.name);
+  const [w, bindW] = makeView(desc, WRITE, desc.name, true);
   const [r, bindR] = makeView(desc, READ, desc.name);
   bindW(buffer);
   bindR(buffer);
@@ -826,18 +847,22 @@ raw.unload = function (ns) {
   return typeof ns.unload === "function" ? ns.unload() : undefined;
 };
 
-// The system whose chunk call is in progress.
-let running = null;
+// The system whose chunk call is in progress, and whether its float stores write a NaN as the
+// NaN literal.
+let running = null, literal = false;
 function bindChunk(sys, entities, columns, marks) {
   sys.chunk._bind(entities);
   const m = marks ? marksOf(marks) : null;
-  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? m : null);
+  for (const t of sys.views.values()) t.bind(columns[t.column], t.mode === MARKED ? m : null, literal);
 }
 
-raw.run_chunk = function (index, len, entities, columns, marks, dt, step) {
+// `nans`: a column the call writes holds a NaN that is not the literal, which the host keeps
+// as it is, so the call's float stores write the literal themselves.
+raw.run_chunk = function (index, len, entities, columns, marks, dt, step, nans) {
   const sys = systems[index];
   const chunk = sys.chunk;
   chunk.len = len; chunk.dt = dt; chunk.step = step;
+  literal = !!nans;
   bindChunk(sys, entities, columns, marks);
   running = sys;
   let done = false;

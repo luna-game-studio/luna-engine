@@ -3025,6 +3025,7 @@ dependencies = [
  "luna-ecs",
  "luna-physics-module",
  "luna-scene",
+ "luna-script-rt",
  "luna-test-counter-library",
  "luna-tsc",
  "oxc_allocator",
@@ -3104,6 +3105,9 @@ dependencies = [
 name = "luna-tsc"
 version = "0.1.0"
 dependencies = [
+ "luna-app",
+ "luna-ecs",
+ "luna-script",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

@@ -770,8 +770,9 @@ impl Em<'_, '_> {
             FieldKind::I16 => format!("rt::to_int16({})", self.num(v)),
             FieldKind::U32 => self.conv(v, &Ty::Num(N::U32)),
             FieldKind::I32 => self.conv(v, &Ty::Num(N::I32)),
-            FieldKind::F32 => self.conv(v, &Ty::Num(N::F32)),
-            FieldKind::F64 | FieldKind::U64 | FieldKind::I64 => self.num(v),
+            FieldKind::F32 => format!("rt::store_f32({})", self.conv(v, &Ty::Num(N::F32))),
+            FieldKind::F64 => format!("rt::store_f64({})", self.num(v)),
+            FieldKind::U64 | FieldKind::I64 => self.num(v),
             FieldKind::Entity => format!("rt::Entity::from_number({})", self.num(v)),
             FieldKind::Bool if v.ty == Ty::Bool => format!("u8::from({})", self.expr(v)),
             FieldKind::Bool => format!("u8::from(rt::truthy({}))", self.num(v)),
@@ -1120,7 +1121,8 @@ impl Em<'_, '_> {
                 self.conv(&xs[0], &Ty::Num(N::U32))
             ),
             "pow" => format!("rt::pow({}, {})", a[0], a[1]),
-            "atan2" | "hypot" => format!("rt::libm::{name}({}, {})", a[0], a[1]),
+            "hypot" => format!("rt::hypot({}, {})", a[0], a[1]),
+            "atan2" => format!("rt::libm::atan2({}, {})", a[0], a[1]),
             _ => format!("rt::libm::{name}({})", a[0]),
         }
     }

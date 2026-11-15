@@ -1,0 +1,357 @@
+built-ins/Math/E/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/E/value.js: construct: uses `typeof` on number
+built-ins/Math/LN10/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/LN10/value.js: construct: uses `typeof` on number
+built-ins/Math/LN2/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/LN2/value.js: construct: uses `typeof` on number
+built-ins/Math/LOG10E/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/LOG10E/value.js: construct: uses `typeof` on number
+built-ins/Math/LOG2E/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/LOG2E/value.js: construct: uses `typeof` on number
+built-ins/Math/PI/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/PI/value.js: construct: uses `typeof` on number
+built-ins/Math/SQRT1_2/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/SQRT1_2/value.js: construct: uses `typeof` on number
+built-ins/Math/SQRT2/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/SQRT2/value.js: construct: uses `typeof` on number
+built-ins/Math/abs/length.js: includes `propertyHelper.js`
+built-ins/Math/abs/name.js: includes `propertyHelper.js`
+built-ins/Math/abs/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/abs/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/acos/length.js: includes `propertyHelper.js`
+built-ins/Math/acos/name.js: includes `propertyHelper.js`
+built-ins/Math/acos/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/acos/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/acosh/length.js: includes `propertyHelper.js`
+built-ins/Math/acosh/name.js: includes `propertyHelper.js`
+built-ins/Math/acosh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/acosh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/asin/length.js: includes `propertyHelper.js`
+built-ins/Math/asin/name.js: includes `propertyHelper.js`
+built-ins/Math/asin/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/asin/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/asinh/length.js: includes `propertyHelper.js`
+built-ins/Math/asinh/name.js: includes `propertyHelper.js`
+built-ins/Math/asinh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/asinh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/atan/length.js: includes `propertyHelper.js`
+built-ins/Math/atan/name.js: includes `propertyHelper.js`
+built-ins/Math/atan/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/atan/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/atan2/S15.8.2.5_A1.js: construct: constructs `Array`
+built-ins/Math/atan2/S15.8.2.5_A14.js: construct: constructs `Array`
+built-ins/Math/atan2/S15.8.2.5_A16.js: construct: constructs `Array`
+built-ins/Math/atan2/S15.8.2.5_A4.js: construct: constructs `Array`
+built-ins/Math/atan2/S15.8.2.5_A8.js: construct: constructs `Array`
+built-ins/Math/atan2/length.js: includes `propertyHelper.js`
+built-ins/Math/atan2/name.js: includes `propertyHelper.js`
+built-ins/Math/atan2/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/atan2/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/atanh/length.js: includes `propertyHelper.js`
+built-ins/Math/atanh/name.js: includes `propertyHelper.js`
+built-ins/Math/atanh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/atanh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/cbrt/length.js: includes `propertyHelper.js`
+built-ins/Math/cbrt/name.js: includes `propertyHelper.js`
+built-ins/Math/cbrt/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/cbrt/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/ceil/length.js: includes `propertyHelper.js`
+built-ins/Math/ceil/name.js: includes `propertyHelper.js`
+built-ins/Math/ceil/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/ceil/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/clz32/length.js: includes `propertyHelper.js`
+built-ins/Math/clz32/name.js: includes `propertyHelper.js`
+built-ins/Math/clz32/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/clz32/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/cos/length.js: includes `propertyHelper.js`
+built-ins/Math/cos/name.js: includes `propertyHelper.js`
+built-ins/Math/cos/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/cos/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/cosh/length.js: includes `propertyHelper.js`
+built-ins/Math/cosh/name.js: includes `propertyHelper.js`
+built-ins/Math/cosh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/cosh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/exp/length.js: includes `propertyHelper.js`
+built-ins/Math/exp/name.js: includes `propertyHelper.js`
+built-ins/Math/exp/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/exp/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/expm1/length.js: includes `propertyHelper.js`
+built-ins/Math/expm1/name.js: includes `propertyHelper.js`
+built-ins/Math/expm1/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/expm1/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/floor/length.js: includes `propertyHelper.js`
+built-ins/Math/floor/name.js: includes `propertyHelper.js`
+built-ins/Math/floor/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/floor/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/fround/length.js: includes `propertyHelper.js`
+built-ins/Math/fround/name.js: includes `propertyHelper.js`
+built-ins/Math/fround/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/fround/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/hypot/Math.hypot_NoArgs.js: construct: calls `Math.hypot` with 0 arguments
+built-ins/Math/hypot/Math.hypot_ToNumberErr.js: construct: calls `.throws` of `assert`
+built-ins/Math/hypot/Math.hypot_Zero_2.js: construct: calls `Math.hypot` with 1 arguments
+built-ins/Math/hypot/length.js: includes `propertyHelper.js`
+built-ins/Math/hypot/name.js: includes `propertyHelper.js`
+built-ins/Math/hypot/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/hypot/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/imul/length.js: includes `propertyHelper.js`
+built-ins/Math/imul/name.js: includes `propertyHelper.js`
+built-ins/Math/imul/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/imul/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/log/S15.8.2.10_A3.js: does not load with `let` for `var`: Identifier `x` has already been declared
+built-ins/Math/log/length.js: includes `propertyHelper.js`
+built-ins/Math/log/name.js: includes `propertyHelper.js`
+built-ins/Math/log/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/log/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/log10/Log10-specialVals.js: construct: uses `null`
+built-ins/Math/log10/length.js: includes `propertyHelper.js`
+built-ins/Math/log10/name.js: includes `propertyHelper.js`
+built-ins/Math/log10/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/log10/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/log1p/length.js: includes `propertyHelper.js`
+built-ins/Math/log1p/name.js: includes `propertyHelper.js`
+built-ins/Math/log1p/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/log1p/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/log2/length.js: includes `propertyHelper.js`
+built-ins/Math/log2/log2-basicTests.js: construct: uses `null`
+built-ins/Math/log2/name.js: includes `propertyHelper.js`
+built-ins/Math/log2/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/log2/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/max/15.8.2.11-1.js: construct: builds an object outside a send, a command, an API call or a return
+built-ins/Math/max/Math.max_each-element-coerced.js: construct: builds an object outside a send, a command, an API call or a return
+built-ins/Math/max/S15.8.2.11_A2.js: construct: constructs `Array`
+built-ins/Math/max/S15.8.2.11_A4.js: construct: reads `Math.max`
+built-ins/Math/max/length.js: includes `propertyHelper.js`
+built-ins/Math/max/name.js: includes `propertyHelper.js`
+built-ins/Math/max/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/max/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/min/15.8.2.12-1.js: construct: builds an object outside a send, a command, an API call or a return
+built-ins/Math/min/Math.min_each-element-coerced.js: construct: builds an object outside a send, a command, an API call or a return
+built-ins/Math/min/S15.8.2.12_A2.js: construct: constructs `Array`
+built-ins/Math/min/S15.8.2.12_A4.js: construct: reads `Math.min`
+built-ins/Math/min/length.js: includes `propertyHelper.js`
+built-ins/Math/min/name.js: includes `propertyHelper.js`
+built-ins/Math/min/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/min/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/pow/applying-the-exp-operator_A1.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A10.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A11.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A12.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A13.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A14.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A15.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A16.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A17.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A18.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A19.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A2.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A20.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A21.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A22.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A23.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A3.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A4.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A5.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A6.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A7.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A8.js: construct: constructs `Array`
+built-ins/Math/pow/applying-the-exp-operator_A9.js: construct: constructs `Array`
+built-ins/Math/pow/length.js: includes `propertyHelper.js`
+built-ins/Math/pow/name.js: includes `propertyHelper.js`
+built-ins/Math/pow/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/pow/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/round/S15.8.2.15_A6.js: construct: assigns to `i`, which is not a local variable
+built-ins/Math/round/length.js: includes `propertyHelper.js`
+built-ins/Math/round/name.js: includes `propertyHelper.js`
+built-ins/Math/round/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/round/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/sign/length.js: includes `propertyHelper.js`
+built-ins/Math/sign/name.js: includes `propertyHelper.js`
+built-ins/Math/sign/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/sign/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/sin/length.js: includes `propertyHelper.js`
+built-ins/Math/sin/name.js: includes `propertyHelper.js`
+built-ins/Math/sin/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/sin/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/sinh/length.js: includes `propertyHelper.js`
+built-ins/Math/sinh/name.js: includes `propertyHelper.js`
+built-ins/Math/sinh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/sinh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/sqrt/length.js: includes `propertyHelper.js`
+built-ins/Math/sqrt/name.js: includes `propertyHelper.js`
+built-ins/Math/sqrt/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/sqrt/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/sqrt/results.js: construct: uses an array (arrays compile later)
+built-ins/Math/tan/length.js: includes `propertyHelper.js`
+built-ins/Math/tan/name.js: includes `propertyHelper.js`
+built-ins/Math/tan/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/tan/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/tanh/length.js: includes `propertyHelper.js`
+built-ins/Math/tanh/name.js: includes `propertyHelper.js`
+built-ins/Math/tanh/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/tanh/prop-desc.js: includes `propertyHelper.js`
+built-ins/Math/trunc/length.js: includes `propertyHelper.js`
+built-ins/Math/trunc/name.js: includes `propertyHelper.js`
+built-ins/Math/trunc/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Math/trunc/prop-desc.js: includes `propertyHelper.js`
+built-ins/Number/EPSILON.js: includes `propertyHelper.js`
+built-ins/Number/MAX_SAFE_INTEGER.js: includes `propertyHelper.js`
+built-ins/Number/MAX_VALUE/S15.7.3.2_A2.js: includes `propertyHelper.js`
+built-ins/Number/MAX_VALUE/S15.7.3.2_A3.js: includes `propertyHelper.js`
+built-ins/Number/MAX_VALUE/S15.7.3.2_A4.js: construct: uses `for … in`
+built-ins/Number/MAX_VALUE/value.js: construct: uses `typeof` on number
+built-ins/Number/MIN_SAFE_INTEGER.js: includes `propertyHelper.js`
+built-ins/Number/MIN_VALUE/S15.7.3.3_A2.js: includes `propertyHelper.js`
+built-ins/Number/MIN_VALUE/S15.7.3.3_A3.js: includes `propertyHelper.js`
+built-ins/Number/MIN_VALUE/S15.7.3.3_A4.js: construct: uses `for … in`
+built-ins/Number/MIN_VALUE/value.js: construct: uses `typeof` on number
+built-ins/Number/NEGATIVE_INFINITY/S15.7.3.5_A1.js: construct: calls `isFinite`
+built-ins/Number/NEGATIVE_INFINITY/S15.7.3.5_A2.js: includes `propertyHelper.js`
+built-ins/Number/NEGATIVE_INFINITY/prop-desc.js: includes `propertyHelper.js`
+built-ins/Number/NaN.js: includes `propertyHelper.js`
+built-ins/Number/POSITIVE_INFINITY/S15.7.3.6_A1.js: construct: calls `isFinite`
+built-ins/Number/POSITIVE_INFINITY/S15.7.3.6_A2.js: includes `propertyHelper.js`
+built-ins/Number/POSITIVE_INFINITY/prop-desc.js: includes `propertyHelper.js`
+built-ins/Number/S9.3.1_A1.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A10.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A11.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A12.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A13.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A14.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A15.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A16.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A17.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A18.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A19.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A2.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A20.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A21.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A22.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A23.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A24.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A25.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A26.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A27.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A28.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A29.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/S9.3.1_A2_U180E.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A30.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A31.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A32.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A3_T1.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A3_T1_U180E.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A3_T2.js: construct: declares a function inside it (closures compile later)
+built-ins/Number/S9.3.1_A3_T2_U180E.js: construct: declares a function inside it (closures compile later)
+built-ins/Number/S9.3.1_A4_T1.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A4_T2.js: construct: declares a function inside it (closures compile later)
+built-ins/Number/S9.3.1_A5_T1.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A5_T2.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A5_T3.js: construct: declares a function inside it (closures compile later)
+built-ins/Number/S9.3.1_A6_T1.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A6_T2.js: construct: declares a function inside it (closures compile later)
+built-ins/Number/S9.3.1_A7.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A8.js: construct: calls `Number`
+built-ins/Number/S9.3.1_A9.js: construct: calls `Number`
+built-ins/Number/S9.3_A1_T1.js: construct: calls `Number`
+built-ins/Number/S9.3_A2_T1.js: construct: calls `Number`
+built-ins/Number/S9.3_A3_T1.js: construct: calls `Number`
+built-ins/Number/S9.3_A4.1_T1.js: construct: calls `Number`
+built-ins/Number/S9.3_A4.2_T1.js: construct: calls `Number`
+built-ins/Number/S9.3_A5_T1.js: construct: calls `Number`
+built-ins/Number/isInteger/arg-is-not-number.js: construct: uses a string outside a message (strings compile later)
+built-ins/Number/isInteger/length.js: includes `propertyHelper.js`
+built-ins/Number/isInteger/name.js: includes `propertyHelper.js`
+built-ins/Number/isInteger/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Number/isInteger/prop-desc.js: includes `propertyHelper.js`
+built-ins/Number/prototype/toString/S15.7.4.2_A1_T01.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A1_T02.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A1_T03.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T01.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T02.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T03.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T04.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T05.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T06.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T07.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T08.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T09.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T10.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T11.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T12.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T13.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T14.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T15.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T16.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T17.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T18.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T19.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T20.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T21.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T22.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T23.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T24.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T25.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T26.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T27.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T28.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T29.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T30.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T31.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T32.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T33.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A2_T34.js: construct: reads `Number.prototype`
+built-ins/Number/prototype/toString/S15.7.4.2_A3_T01.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A3_T02.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A3_T03.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A3_T04.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A4_T01.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A4_T02.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A4_T03.js: construct: constructs `Date`
+built-ins/Number/prototype/toString/S15.7.4.2_A4_T04.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/S15.7.4.2_A4_T05.js: construct: uses `try` (it compiles later)
+built-ins/Number/prototype/toString/a-z.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/length.js: includes `propertyHelper.js`
+built-ins/Number/prototype/toString/name.js: includes `propertyHelper.js`
+built-ins/Number/prototype/toString/not-a-constructor.js: includes `isConstructor.js`
+built-ins/Number/prototype/toString/numeric-literal-tostring-default-radix.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-1.js: construct: calls `.throws` of `assert`
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-10.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-11.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-12.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-13.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-14.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-15.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-16.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-17.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-18.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-19.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-2.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-20.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-21.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-22.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-23.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-24.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-25.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-26.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-27.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-28.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-29.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-3.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-30.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-31.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-32.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-33.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-34.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-35.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-36.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-37.js: construct: calls `.throws` of `assert`
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-4.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-5.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-6.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-7.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-8.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-9.js: construct: calls `.toString` of number
+built-ins/Number/prototype/toString/numeric-literal-tostring-radix-poisoned.js: construct: builds an object outside a send, a command, an API call or a return
+built-ins/Number/prototype/toString/prop-desc.js: includes `propertyHelper.js`
+built-ins/TypedArrayConstructors/internals/Set/conversion-operation-consistent-nan.js: includes `nans.js`
+built-ins/TypedArrayConstructors/internals/Set/conversion-operation.js: includes `byteConversionValues.js`
