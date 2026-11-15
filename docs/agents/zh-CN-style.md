@@ -260,3 +260,32 @@ Their repeated sentences:
 | when the type-ahead text was last typed (`search_time`) | 上一次键入查找文字的时间（`search_time`） |
 | the whole-pixel scroll position | 以整像素计的滚动位置 |
 | An item of the X it is a child of | 它作为子节点所在的 X 中的一个条目 |
+
+## UI API entries
+
+`luna.ui`'s API entries and `luna.ui_import`'s add these words, and say a Godot method's name as the English does (Godot 的 `create_item`):
+
+| English | 中文 | English | 中文 |
+|---|---|---|---|
+| code edit, code region | 代码编辑框，代码区域 | completion (code) | 代码补全 |
+| main gutter marker | 主边栏标记 | breakpoint, bookmark, executing line | 断点，书签，执行行 |
+| toggle button, value widget | 切换按钮，数值控件 | foldable container, foldable group | 可折叠容器，可折叠组 |
+| window root, popup safe rect | 窗口根节点，弹出安全矩形 | recent colours (of a picker) | 最近颜色 |
+| context menu | 上下文菜单 | occurrence (of a word) | 匹配项 |
+| undo history, saved version | 撤销历史，已保存的版本 | wrapped line | 换行后的行 |
+| inline editor, cursor cell | 内联编辑器，光标单元格 | drop section | 放置区段 |
+| check state, indeterminate | 勾选状态，不确定 | composition (IME) | 组字 |
+
+Their repeated sentences:
+
+| English | 中文 |
+|---|---|
+| `NOT_FOUND` if `node` is no code edit. | `node` 不是代码编辑框时返回 `NOT_FOUND`。 |
+| `INVALID` for another operation. | 其他操作返回 `INVALID`。 |
+| Emits nothing. | 不发出事件。 |
+| …, cause api. | …，原因为 api。 |
+| at the end of the frame | 在帧末 |
+| Emits what the edit does (`lines_edited_from` at once; `text_changed`, `caret_changed` at the end of the frame), cause api. | 发出编辑产生的事件（立即发出 `lines_edited_from`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。 |
+| After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. | 本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。 |
+
+A number a field holds is given with its meaning in the English (`0 top, 1 bottom`) and in Chinese the same way, full-width commas between the values (`0 顶部，1 底部`).

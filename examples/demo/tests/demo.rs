@@ -617,6 +617,9 @@ const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
     ("取色器", "luna-ui::UiColorPicker"),
     ("文件对话框", "luna-ui::UiFileDialog"),
     ("模拟点击", "ui.input.click"),
+    ("代码补全", "luna.ui.code_edit.v1.completion"),
+    ("创建树项", "luna.ui.tree.v1.create_item"),
+    ("导入字体", "luna.ui_import.font.v2.import"),
 ];
 
 #[test]
