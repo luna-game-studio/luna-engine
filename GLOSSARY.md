@@ -358,8 +358,12 @@ A Doc Entry that guides a task, written as a Markdown file in its Module's `docs
 _Avoid_: Recipe, tutorial
 
 **Translation**:
-A Doc Entry's text in a language other than English, kept beside the English and never in code (a file beside its English doc file, or named for the entry's id when its English is generated from code), with the hash of the English it was made from. Where it leaves a field out, the reader gets the English.
-_Avoid_: Localization (that is a game's text for its players), locale file
+A Doc Entry's text in a language other than English, an entry of its docs directory's Translation Table and never in code, with the hash of the English it was made from. Where it leaves a field out, the reader gets the English.
+_Avoid_: Localization (that is a game's text for its players), translation file, locale file
+
+**Translation Table**:
+One docs directory's Translations into one Language, a file per Language holding an entry per Doc Entry id; not an Asset.
+_Avoid_: Translation file, catalog, String Table (that holds a game's Messages)
 
 **Stale Translation**:
 A Translation, or a Message in a Language other than English, whose English has changed since it was made: still served, marked as stale, and reported until someone updates it.
