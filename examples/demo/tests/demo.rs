@@ -441,6 +441,7 @@ fn the_advanced_scene_draws_chain_character_soft_bodies_car_ragdoll_and_hair() {
 fn the_demo_modules_document_everything_they_register() {
     luna::luna_app::testing::check_docs(demo, "demo.camera").unwrap();
     luna::luna_app::testing::check_docs(demo, "demo.bodies").unwrap();
+    luna::luna_app::testing::check_docs(demo, "demo.ui").unwrap();
 }
 
 /// The ids `docs.search` ranks for `query`, best first.
@@ -596,6 +597,30 @@ fn a_chinese_query_reaches_the_text_edit_component_through_its_translation() {
         "the English file holds no Chinese keyword: {}",
         english["entry"]
     );
+}
+
+/// Chinese queries a reader would type, each with the entry it must find through its
+/// translation: in the top three with `lang` left at `en`, and served in Chinese with `zh-CN`.
+const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
+    ("生成实体", "op.ecs.edit_entities"),
+    ("剪贴板", "platform.clipboard.get"),
+    ("随机数", "luna-logic::Rng"),
+];
+
+#[test]
+fn chinese_golden_queries_find_their_entries() {
+    let mut app = demo();
+    app.add_module(luna::luna_logic::LogicModule).unwrap();
+    for (query, id) in CHINESE_GOLDEN_QUERIES {
+        let found = search(&mut app, query, None);
+        assert!(found.iter().take(3).any(|h| h == id), "{query}: {found:?}");
+        let args = json!({ "query": query, "lang": "zh-CN", "limit": 3 });
+        let found = app.invoke("docs.search", args).unwrap();
+        let hits = found["hits"].as_array().unwrap();
+        let hit = hits.iter().find(|h| h["id"] == *id);
+        let hit = hit.unwrap_or_else(|| panic!("{query} with zh-CN: {found}"));
+        assert_eq!(hit["lang"], "zh-CN", "{query}: {hit}");
+    }
 }
 
 #[test]
