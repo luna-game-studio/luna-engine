@@ -63,8 +63,14 @@ impl PlatformHost {
 
 static HOST: ModuleCache<PlatformHost> = ModuleCache::new();
 
-/// Makes `host` the one `registry`'s modules see; the caller keeps it alive.
+/// Makes `host` the one `registry`'s modules see; the caller keeps it alive. A title set on the
+/// host it replaces (while modules loaded, before the window opened) carries over and shows.
 pub fn attach(registry: &Registry, host: &Arc<PlatformHost>) {
+    if let Some(old) = self::host(registry).filter(|old| !Arc::ptr_eq(old, host)) {
+        *host.title_message.lock().unwrap() = old.title_message.lock().unwrap().clone();
+        let title = old.title.lock().unwrap().clone();
+        show_title(host, &title);
+    }
     HOST.set(registry, host);
 }
 

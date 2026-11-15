@@ -151,3 +151,16 @@ fn a_title_follows_its_table_edited_while_the_game_runs() {
     app.update();
     assert_eq!(title(&mut app), "luna showcase");
 }
+
+#[test]
+fn a_title_set_before_the_window_opens_shows_on_it_and_follows_the_language() {
+    // A game sets its title while its modules load; the runner attaches the window's host after.
+    let mut app = app();
+    luna_platform_module::set_title(&app.registry, msg("demo.title"));
+    let window = luna_platform_module::PlatformHost::new(None, luna_platform::Services::default());
+    luna_platform_module::attach(&app.registry, &window);
+    app.update();
+    assert_eq!(title(&mut app), "luna demo");
+    switch(&mut app, "zh-CN");
+    assert_eq!(title(&mut app), "luna 演示");
+}
