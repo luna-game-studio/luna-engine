@@ -308,8 +308,11 @@ pub(crate) trait Code: Send + Sync {
     fn ready(&self, _id: u32) -> bool {
         true
     }
-    /// At a frame boundary: links code that finished compiling.
-    fn land(&self, _module: &str) {}
+    /// At a frame boundary: links code that finished compiling. What a compile ended with,
+    /// once: how long it took in milliseconds, or why its code is not there.
+    fn land(&self, _module: &str) -> Option<Result<f64, String>> {
+        None
+    }
     fn unload(&mut self) {}
 }
 
@@ -397,7 +400,12 @@ fn frame_name(key: &str) -> &str {
 /// Whether the loads of a script module use the typed tier: never a sandboxed one's, and
 /// otherwise as `ScriptSettings.jit` says, in a build that carries it.
 pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
-    if !cfg!(all(feature = "jit", not(target_arch = "wasm32"))) || sandboxed {
+    if !cfg!(feature = "jit") || sandboxed {
+        return false;
+    }
+    // A page that refused the tier's code once is not asked again.
+    #[cfg(all(feature = "jit", target_arch = "wasm32"))]
+    if crate::web::tier_refused() {
         return false;
     }
     match crate::testing::jit() {
@@ -509,12 +517,9 @@ pub(crate) fn link(
     program: &Program,
     tier: Option<(luna_tsc::Module, Option<Kept>)>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
-    #[cfg_attr(
-        not(all(feature = "jit", not(target_arch = "wasm32"))),
-        allow(unused_mut)
-    )]
+    #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
     let (mut linked, mut plans, mut report) = link_library(registry, module, sandboxed, program);
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    #[cfg(feature = "jit")]
     if let Some((typed, previous)) = tier {
         crate::tier::link(
             &typed,
@@ -525,7 +530,7 @@ pub(crate) fn link(
             &mut report,
         );
     }
-    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+    #[cfg(not(feature = "jit"))]
     let _ = tier;
     (linked, plans, report)
 }
@@ -732,11 +737,11 @@ impl Linked {
         differ.collect()
     }
 
-    /// At a frame boundary: links code that finished compiling.
-    pub(crate) fn land(&self) {
-        for p in &self.parts {
-            p.code.land(&self.module);
-        }
+    /// At a frame boundary: links code that finished compiling. What the typed tier's
+    /// compile ended with, once: its milliseconds, or why its code is not there.
+    pub(crate) fn land(&self) -> Option<Result<f64, String>> {
+        let mut parts = self.parts.iter();
+        parts.find_map(|p| p.code.land(&self.module))
     }
 
     /// Function `id` run by `run`, which gets its code and the handle of `call`.

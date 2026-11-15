@@ -28,7 +28,7 @@ mod raw;
 mod replica;
 mod source;
 pub mod testing;
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+#[cfg(feature = "jit")]
 mod tier;
 mod transform;
 #[cfg(not(target_arch = "wasm32"))]
@@ -155,7 +155,19 @@ impl Module for ScriptHost {
                 ..luna_ecs::SystemDesc::new(watch::WATCH, luna_ecs::Stage::Last)
             };
             ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
+                recorded(registry);
                 watch::poll(registry, &watch)
+            })?;
+        }
+        // Nothing is watched there; what a typed-tier compile ended with is still recorded.
+        #[cfg(all(target_arch = "wasm32", feature = "jit"))]
+        {
+            let desc = luna_ecs::SystemDesc {
+                exclusive: true,
+                ..luna_ecs::SystemDesc::new("luna.script.tier", luna_ecs::Stage::Last)
+            };
+            ctx.system(desc, |registry, _: &mut luna_ecs::QueryState<()>| {
+                recorded(registry)
             })?;
         }
         ctx.capability(
@@ -404,6 +416,36 @@ pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
     all.insert(module.to_string(), status);
     let bytes = serde_json::to_vec(&all).expect("JSON serializes");
     registry.set_blob(host, blob, bytes);
+}
+
+thread_local! {
+    /// Statuses of script modules that changed at a frame's start, where no Registry is at
+    /// hand: [`recorded`] keeps them at the frame's end.
+    static LATER: std::cell::RefCell<Vec<(String, Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Has `status` kept as module `module`'s entry at the end of the frame.
+pub(crate) fn record_later(module: &str, status: Value) {
+    LATER.with_borrow_mut(|all| all.push((module.to_string(), status)));
+}
+
+/// Keeps the statuses [`record_later`] took, each under the error its module shows now.
+#[cfg_attr(
+    not(any(not(target_arch = "wasm32"), feature = "jit")),
+    allow(dead_code)
+)]
+fn recorded(registry: &mut Registry) {
+    for (module, mut status) in LATER.take() {
+        let known = registry
+            .find_singleton(MODULE)
+            .zip(registry.blob_id(SCRIPTS));
+        let blob = known.and_then(|(e, b)| registry.blob(e, b));
+        let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
+        if let Some(old) = all.filter(|a| a[&module].is_object()) {
+            status["error"] = old[&module]["error"].clone();
+            record(registry, &module, status);
+        }
+    }
 }
 
 /// Makes `why` the error `script.list` shows of module `module`, whatever else it shows.

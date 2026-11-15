@@ -76,19 +76,13 @@ pub fn jit_modules() -> usize {
 }
 
 /// Keeps why a module's typed-tier compile failed, for [`jit_failures`].
-#[cfg_attr(
-    not(all(feature = "jit", not(target_arch = "wasm32"))),
-    allow(dead_code)
-)]
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
 pub(crate) fn jit_failed(why: String) {
     JIT_FAILURES.with_borrow_mut(|all| all.push(why));
 }
 
 /// Keeps how long each function of code that landed on this thread took to compile.
-#[cfg_attr(
-    not(all(feature = "jit", not(target_arch = "wasm32"))),
-    allow(dead_code)
-)]
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
 pub(crate) fn jit_landed(times: &[std::time::Duration]) {
     JIT_TIMES.with_borrow_mut(|all| all.extend(times));
     JIT_COMPILES.set(JIT_COMPILES.get() + times.len());

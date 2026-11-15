@@ -192,6 +192,26 @@ mod tier {
     }
 
     #[test]
+    fn script_list_gives_the_compile_s_milliseconds_once_the_code_is_linked() {
+        let _serial = serial();
+        let mut app = with_jit(Jit::Hold, || {
+            let mut app = tiered("list-ms");
+            app.update();
+            app
+        });
+        let l = listed(&mut app, MODULE);
+        assert!(l["jit_ms"].is_null(), "{l}");
+        with_jit(Jit::Wait, || app.update());
+        let l = listed(&mut app, MODULE);
+        assert!(l["jit_ms"].as_f64().is_some_and(|ms| ms > 0.0), "{l}");
+        assert_eq!((&l["form"], &l["error"]), (&json!("jit"), &Value::Null));
+        // A load that waits for its code lists it from the start.
+        let mut app = with_jit(Jit::Wait, || tiered("list-ms-waited"));
+        let l = listed(&mut app, MODULE);
+        assert!(l["jit_ms"].as_f64().is_some_and(|ms| ms > 0.0), "{l}");
+    }
+
+    #[test]
     fn a_sandboxed_module_and_script_eval_never_get_the_typed_tier() {
         let _serial = serial();
         let (before, modules) = (compiled_calls(), jit_modules());

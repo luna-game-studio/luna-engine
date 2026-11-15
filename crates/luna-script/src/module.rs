@@ -119,33 +119,15 @@ impl ScriptModule {
         r.map_err(|(_, why)| failed(why))?;
         let differ = host.library.get().map(|l| l.layout_errors(ctx.registry()));
         for (form, why) in differ.unwrap_or_default() {
-            let r = &mut self.report;
-            let error = if form == "jit" {
-                "jit_error"
-            } else {
-                "library_error"
-            };
-            r[error] = json!(why);
-            let lost = r[form].as_u64().unwrap_or(0);
-            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
-            r[form] = json!(0);
-            let left = ["compiled", "jit"]
-                .into_iter()
-                .find(|f| r[*f].as_u64() > Some(0));
-            r["form"] = json!(left.unwrap_or("interpreted"));
-            let functions = r["functions"].as_array_mut().into_iter().flatten();
-            for f in functions.filter(|f| f["form"] == form) {
-                f["form"] = json!("interpreted");
-                f["reason"] = json!(why);
-            }
+            interpreted(&mut self.report, form, why);
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
         // A test that waits for the typed tier's code gets it linked by the end of the load.
         if crate::testing::jit() == Some(crate::testing::Jit::Wait)
-            && let Some(l) = host.library.get()
+            && let Some(done) = host.library.get().and_then(|l| l.land())
         {
-            l.land();
+            landed(&mut self.report, done);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let (false, Source::Dir(dir)) = (self.sandboxed, &self.source) {
@@ -184,6 +166,38 @@ impl ScriptModule {
     }
 }
 
+/// Lists the functions of `form` in `report` as interpreted because of `why`: the code of
+/// that form does not run.
+fn interpreted(r: &mut Value, form: &str, why: &str) {
+    let error = if form == "jit" {
+        "jit_error"
+    } else {
+        "library_error"
+    };
+    r[error] = json!(why);
+    let lost = r[form].as_u64().unwrap_or(0);
+    r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost);
+    r[form] = json!(0);
+    let left = ["compiled", "jit"]
+        .into_iter()
+        .find(|f| r[*f].as_u64() > Some(0));
+    r["form"] = json!(left.unwrap_or("interpreted"));
+    let functions = r["functions"].as_array_mut().into_iter().flatten();
+    for f in functions.filter(|f| f["form"] == form) {
+        f["form"] = json!("interpreted");
+        f["reason"] = json!(why);
+    }
+}
+
+/// Puts what the typed tier's compile ended with into `report`: how long it took, or why its
+/// functions stay interpreted.
+fn landed(report: &mut Value, done: Result<f64, String>) {
+    match done {
+        Ok(ms) => report["jit_ms"] = json!(ms),
+        Err(why) => interpreted(report, "jit", &why),
+    }
+}
+
 impl Module for ScriptModule {
     fn manifest(&self) -> ModuleManifest {
         self.manifest.clone()
@@ -215,11 +229,11 @@ impl Module for ScriptModule {
     }
 
     fn begin_frame(&mut self) {
-        if let Some(h) = &self.host {
-            h.refuel();
-            if let Some(l) = h.library.get() {
-                l.land();
-            }
+        let Some(h) = &self.host else { return };
+        h.refuel();
+        if let Some(done) = h.library.get().and_then(|l| l.land()) {
+            landed(&mut self.report, done);
+            crate::record_later(&self.manifest.name, self.status(None));
         }
     }
 }

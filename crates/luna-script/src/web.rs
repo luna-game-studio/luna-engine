@@ -66,6 +66,107 @@ extern "C" {
     fn luna_realm_drop(realm: u32);
 }
 
+/// The page's side of the typed tier (`runtime/tier.js`).
+#[cfg(feature = "jit")]
+#[wasm_bindgen(module = "/src/runtime/tier.js")]
+extern "C" {
+    fn luna_tier_compile(
+        bytes: &[u8],
+        count: u32,
+        rt: &str,
+        table: JsValue,
+        memory: JsValue,
+    ) -> u32;
+    fn luna_tier_state(ticket: u32) -> i32;
+    fn luna_tier_error(ticket: u32) -> String;
+    fn luna_tier_ms(ticket: u32) -> f64;
+    fn luna_tier_drop(ticket: u32);
+}
+
+/// Whether the page refused a typed-tier module, as a content security policy without
+/// `'wasm-unsafe-eval'` does: the tier stays off for the page from then on.
+#[cfg(feature = "jit")]
+static TIER_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "jit")]
+pub(crate) fn tier_refused() -> bool {
+    TIER_REFUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A load's typed functions as a WebAssembly module the browser compiles: once it has, they
+/// are in the engine module's function table, until this is dropped.
+#[cfg(feature = "jit")]
+pub(crate) struct TierCompile {
+    ticket: u32,
+    entries: Vec<luna_jit::flat::Entry>,
+    texts: Vec<String>,
+}
+
+#[cfg(feature = "jit")]
+impl TierCompile {
+    /// Hands the page the WebAssembly of `lowered`, with where the engine module's table
+    /// holds each runtime function it imports.
+    pub(crate) fn start(lowered: luna_jit::flat::Lowered) -> TierCompile {
+        let bytes = luna_jit::wasm::module(&lowered);
+        let rt: serde_json::Map<String, Json> = (luna_jit::wasm::imports(&lowered).iter())
+            .map(|&k| {
+                let f = &luna_jit::rt::RT[k];
+                // A function's address is its index in the table.
+                (f.name.to_string(), json!((f.addr)()))
+            })
+            .collect();
+        let ticket = luna_tier_compile(
+            &bytes,
+            lowered.funcs.len() as u32,
+            &Json::Object(rt).to_string(),
+            wasm_bindgen::function_table(),
+            wasm_bindgen::memory(),
+        );
+        TierCompile {
+            ticket,
+            entries: lowered.entries,
+            texts: lowered.texts,
+        }
+    }
+
+    /// What the compile ended with, once it has: the browser never blocks for one.
+    pub(crate) fn done(&self, _wait: bool) -> Option<crate::tier::Compiled> {
+        match luna_tier_state(self.ticket) {
+            -1 => None,
+            base if base >= 0 => {
+                let (entries, texts) = (self.entries.clone(), self.texts.clone());
+                // SAFETY: the page put the module's function `k` at `base + k` in the table,
+                // where it stays until this is dropped, after the library made here.
+                let code = unsafe {
+                    luna_jit::Library::installed(
+                        entries,
+                        texts,
+                        crate::library::TIER_IDS,
+                        base as u32,
+                    )
+                };
+                Some(Ok((code, luna_tier_ms(self.ticket))))
+            }
+            _ => {
+                TIER_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                Some(Err(format!(
+                    "the page refused its WebAssembly, so the typed tier is off for this page \
+                     (a content security policy must allow 'wasm-unsafe-eval', and the engine \
+                     module's function table must be growable): {}",
+                    luna_tier_error(self.ticket)
+                )))
+            }
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+impl Drop for TierCompile {
+    fn drop(&mut self) {
+        luna_tier_drop(self.ticket);
+    }
+}
+
 const PENDING: &str = "a promise was still pending when the call returned: in the browser a \
                        call cannot wait for one, so script callbacks there return values";
 

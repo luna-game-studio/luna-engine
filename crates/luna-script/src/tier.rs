@@ -1,9 +1,12 @@
 //! The typed tier: at a trusted script module's load, the functions `luna-tsc` types
-//! completely are lowered by `luna-jit` and compiled on another thread. They are linked by key
-//! as a module library's are, after the library's own; until their code lands at a frame
-//! boundary they run interpreted.
+//! completely are lowered by `luna-jit` and compiled off the frame: to machine code on another
+//! thread natively, to WebAssembly by the browser on the web. They are linked by key as a
+//! module library's are, after the library's own; until their code lands at a frame boundary
+//! they run interpreted.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -17,7 +20,60 @@ use crate::source::Program;
 use crate::testing::Jit;
 use crate::transform::Rewrite;
 
-type Compiled = Result<luna_jit::Library, String>;
+#[cfg(target_arch = "wasm32")]
+use crate::web::TierCompile as Compile;
+
+/// A compile's code and how long it took in milliseconds, or why there is none.
+pub(crate) type Compiled = Result<(luna_jit::Library, f64), String>;
+
+/// The width of a pointer in the code the tier generates.
+const POINTER: luna_jit::flat::T = if cfg!(target_arch = "wasm32") {
+    luna_jit::flat::T::I32
+} else {
+    luna_jit::flat::T::I64
+};
+
+/// A load's functions compiling on another thread.
+#[cfg(not(target_arch = "wasm32"))]
+struct Compile(Receiver<Compiled>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Compile {
+    /// Starts compiling the functions of `lowered` that `reuse` does not keep.
+    fn start(lowered: luna_jit::flat::Lowered, reuse: Option<luna_jit::Reuse>) -> Compile {
+        let (send, compiling) = channel();
+        std::thread::spawn(move || {
+            let code = luna_jit::assemble(lowered, TIER_IDS, reuse.as_ref());
+            let timed = code.map(|c| {
+                let ms = c
+                    .compile_times
+                    .iter()
+                    .sum::<std::time::Duration>()
+                    .as_secs_f64()
+                    * 1e3;
+                (c, ms)
+            });
+            // The module may have unloaded meanwhile: then nobody takes the code.
+            let _ = send.send(timed);
+        });
+        Compile(compiling)
+    }
+
+    /// What the compile ended with, once it has; `wait` blocks until then.
+    fn done(&self, wait: bool) -> Option<Compiled> {
+        let done = match wait {
+            true => self.0.recv().map_err(|_| TryRecvError::Disconnected),
+            false => self.0.try_recv(),
+        };
+        match done {
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("the compile ended without a result".into()))
+            }
+            Ok(done) => Some(done),
+        }
+    }
+}
 
 /// The first id of the interpreted functions the typed tier's code calls. A function keeps
 /// its id across the loads that keep code, which names it by that id.
@@ -29,8 +85,9 @@ struct Tier {
     kept: Option<Arc<luna_jit::Library>>,
     /// Every function, once the compile landed.
     code: OnceLock<Arc<luna_jit::Library>>,
-    /// The compile in progress, until its code lands or fails.
-    compiling: Mutex<Option<Receiver<Compiled>>>,
+    /// The compile, and whether what it ended with was taken.
+    compiling: Mutex<Option<Compile>>,
+    landed: AtomicBool,
     /// What the module's next load keeps code by. Each typed function's place in the
     /// library, by its key and fingerprint.
     functions: HashMap<(String, u64), usize>,
@@ -75,35 +132,30 @@ impl Code for Arc<Tier> {
         place.is_some_and(|k| self.current().is_some_and(|code| code.has(k)))
     }
 
-    fn land(&self, module: &str) {
-        let mut compiling = self.compiling.lock().unwrap();
-        let Some(compile) = compiling.as_ref() else {
-            return;
+    fn land(&self, module: &str) -> Option<Result<f64, String>> {
+        if self.landed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let compiling = self.compiling.lock().unwrap();
+        let wait = match crate::testing::jit() {
+            Some(Jit::Hold) => return None,
+            mode => mode == Some(Jit::Wait),
         };
-        let done = match crate::testing::jit() {
-            Some(Jit::Hold) => return,
-            Some(Jit::Wait) => compile.recv().map_err(|_| TryRecvError::Disconnected),
-            _ => compile.try_recv(),
-        };
-        let done = match done {
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("the compile ended without a result".into()),
-            Ok(done) => done,
-        };
-        *compiling = None;
-        match done {
-            Ok(code) => {
+        let done = compiling.as_ref()?.done(wait)?;
+        self.landed.store(true, Ordering::Relaxed);
+        Some(match done {
+            Ok((code, ms)) => {
                 crate::testing::jit_landed(&code.compile_times);
                 let _ = self.code.set(Arc::new(code));
+                Ok(ms)
             }
-            // shortcut: a lowering that fails here is a bug of the tier, reported on stderr;
-            // the functions stay interpreted and `script.list` still calls them `jit`.
+            // The functions stay interpreted.
             Err(why) => {
                 let why = format!("script module `{module}`: the typed tier: {why}");
-                eprintln!("{why}");
-                crate::testing::jit_failed(why);
+                crate::testing::jit_failed(why.clone());
+                Err(why)
             }
-        }
+        })
     }
 }
 
@@ -157,12 +209,13 @@ pub(crate) fn link(
             f.id = SCRIPT_IDS + place(&mut scripts, script);
             names.scripts.push(f.id);
         }
-        let lowered = luna_jit::lower::lower(&t, luna_jit::flat::T::I64, names)?;
+        let lowered = luna_jit::lower::lower(&t, POINTER, names)?;
         let source = crate::library::source(program)?;
         let tier = Tier {
             kept: None,
             code: OnceLock::new(),
             compiling: Mutex::new(None),
+            landed: AtomicBool::new(false),
             functions: HashMap::new(),
             environment,
             sites,
@@ -224,28 +277,33 @@ pub(crate) fn link(
     let places = typed_functions
         .filter_map(|f| Some(((f.key.clone(), f.fingerprint?), (f.id - TIER_IDS) as usize)));
     tier.functions = places.collect();
-    let reuse = previous.and_then(|p| {
-        let library = p.current()?.clone();
-        let mut keep = vec![None; tier.functions.len()];
-        for (function, k) in &tier.functions {
-            keep[*k] = p
-                .functions
-                .get(function)
-                .copied()
-                .filter(|j| library.has(*j));
+    #[cfg(not(target_arch = "wasm32"))]
+    let compile = {
+        let reuse = previous.and_then(|p| {
+            let library = p.current()?.clone();
+            let mut keep = vec![None; tier.functions.len()];
+            for (function, k) in &tier.functions {
+                keep[*k] = p
+                    .functions
+                    .get(function)
+                    .copied()
+                    .filter(|j| library.has(*j));
+            }
+            Some(luna_jit::Reuse { library, keep })
+        });
+        if let Some(reuse) = &reuse {
+            let kept = luna_jit::Library::keeping(&lowered, TIER_IDS, Some(reuse));
+            tier.kept = Some(Arc::new(kept));
         }
-        Some(luna_jit::Reuse { library, keep })
-    });
-    if let Some(reuse) = &reuse {
-        let kept = luna_jit::Library::keeping(&lowered, TIER_IDS, Some(reuse));
-        tier.kept = Some(Arc::new(kept));
-    }
-    let (send, compiling) = channel();
-    std::thread::spawn(move || {
-        // The module may have unloaded meanwhile: then nobody takes the code.
-        let _ = send.send(luna_jit::assemble(lowered, TIER_IDS, reuse.as_ref()));
-    });
-    tier.compiling = Mutex::new(Some(compiling));
+        Compile::start(lowered, reuse)
+    };
+    // Nothing reloads a module for a save there, so no load keeps code.
+    #[cfg(target_arch = "wasm32")]
+    let compile = {
+        let _ = previous;
+        Compile::start(lowered)
+    };
+    tier.compiling = Mutex::new(Some(compile));
     let sites = json!({ "sites": tier.sites });
     let tier = Arc::new(tier);
     let part = Part {
