@@ -52,6 +52,20 @@ fn the_oracle_prints_what_the_program_prints_and_reports_a_thrown_constructor() 
 }
 
 #[test]
+fn a_limit_nothing_catches_ends_the_program_at_a_limit() {
+    let overflow = ran("print('before'); function down() { down(); } down();");
+    assert_eq!(overflow.printed, "before\n");
+    assert_eq!(overflow.ended, Ended::Limit);
+    // Caught, it is an InternalError like any.
+    let caught = ran("function down() { down(); } try { down(); } catch (e) { print(e.name); }");
+    assert_eq!(caught.printed, "InternalError\n");
+    // An InternalError of another message is no limit.
+    let own = ran("throw new InternalError('mine')");
+    let constructor = "InternalError".to_string();
+    assert_eq!(own.ended, Ended::Threw { constructor });
+}
+
+#[test]
 fn missing_quickjs_sources_fail_naming_the_fetch_script() {
     let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-sources-here");
     let failed = sources_in(Some(nowhere.clone())).unwrap_err();

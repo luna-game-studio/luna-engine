@@ -25,6 +25,9 @@ pub enum Ended {
     },
     /// It is not a program: no part of it ran.
     SyntaxError,
+    /// It met one of QuickJS's limits, its memory, its stack or the length of a string, and
+    /// nothing caught the `InternalError` that says which.
+    Limit,
 }
 
 /// What a program did.
@@ -116,6 +119,7 @@ mod quickjs {
                 constructor: raw.constructor.text(),
             }),
             2 => Ok(Ended::SyntaxError),
+            4 => Ok(Ended::Limit),
             _ => Err("the program did not end on official QuickJS".to_string()),
         };
         // SAFETY: `raw` is what `luna_oracle_run` filled in, freed once.
