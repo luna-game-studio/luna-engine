@@ -1,13 +1,15 @@
 //! Module libraries: a script module's TypeScript compiled to Rust function by function, opened
-//! when the module loads and linked by function key and fingerprint. Linked systems and
+//! when the module loads and linked, every function of it by its key, when the module loaded
+//! has the fingerprint of the one the library was built from. Linked systems and
 //! capability handlers run from the library; interpreted code enters linked helpers through
 //! checked entries, and the library calls interpreted functions through the trampoline. Compiled
 //! code reaches the host through `luna-app`'s host table, whose handle names a [`Call`]: it acts
 //! on the scope of the call in progress with the checks interpreted calls get.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::{LinkedModule, status};
 use luna_app::{App, HostScope, NativeLibrary, with_handle};
@@ -228,9 +230,8 @@ impl Type {
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
     pub(crate) key: String,
-    /// `None` for an interpreted function the library calls through the trampoline.
-    fingerprint: Option<u64>,
-    /// `system`, `handler`, `api_entry`, `helper` or `script`.
+    /// `system`, `handler`, `api_entry`, `helper`, or `script` for an interpreted function
+    /// the library calls through the trampoline.
     kind: String,
     pub(crate) id: u32,
     captures: Vec<(String, Type)>,
@@ -238,19 +239,14 @@ pub(crate) struct Function {
     result: Type,
     /// The module cells it reads or writes, by index.
     cells: Vec<usize>,
+    /// The enums it was compiled against, by their place in the description.
+    enums: Vec<u64>,
 }
 
 impl Function {
     fn parse(v: &Value) -> Result<Function, String> {
         let text = |k: &str| v[k].as_str().map(str::to_string);
         let key = text("key").ok_or("a function without a key")?;
-        let fingerprint = match v.get("fingerprint") {
-            Some(f) => Some(f.as_str().and_then(|f| u64::from_str_radix(f, 16).ok()))
-                .flatten()
-                .map(Some)
-                .ok_or_else(|| format!("`{key}`: a fingerprint is 16 hex digits"))?,
-            None => None,
-        };
         let id = v["id"].as_u64().and_then(|id| u32::try_from(id).ok());
         let types = |k: &str| {
             v.get(k)
@@ -266,7 +262,6 @@ impl Function {
             Ok((name.to_string(), Type::parse(&c[1])?))
         });
         Ok(Function {
-            fingerprint,
             kind: text("kind").unwrap_or_default(),
             id: id.ok_or_else(|| format!("`{key}`: no id"))?,
             captures: captures.collect::<Result<_, String>>()?,
@@ -278,6 +273,7 @@ impl Function {
             cells: (types("cells").iter())
                 .filter_map(|k| k.as_u64().map(|k| k as usize))
                 .collect(),
+            enums: types("enums").iter().filter_map(Value::as_u64).collect(),
             key,
         })
     }
@@ -337,6 +333,38 @@ pub(crate) struct Linked {
     pub(crate) cells: usize,
     /// Why the layouts differ from the Registry's, once compared.
     differs: OnceLock<Option<String>>,
+    /// The compiled helpers a call could not take the captures of, by key: how many calls ran
+    /// the interpreted body for that, and why the last one did.
+    mismatches: Mutex<BTreeMap<String, (u64, String)>>,
+    /// Its number among the libraries linked in this process, which `script.list`'s stored
+    /// entry holds as `link`.
+    link: u64,
+    /// The enums the library was compiled against: each one's file and variable.
+    enums: Vec<(String, String)>,
+    /// Once the module's top level has run and the runtime has looked at each enum's object:
+    /// why an enum is not the constants the library holds for it, by its place in `enums`.
+    /// Every context of the module looks at its own objects, and an enum one of them finds
+    /// unlike is unlike for all.
+    unlike: Mutex<Option<BTreeMap<u64, String>>>,
+}
+
+/// The libraries modules run with now, by number: what changes while a module runs is read
+/// from them when `script.list` is asked, since a system may not write the host's blob.
+static LIVE: Mutex<Vec<(u64, Weak<Linked>)>> = Mutex::new(Vec::new());
+
+/// Lets `script.list` read `linked` for as long as its module keeps it.
+pub(crate) fn watch(linked: &Arc<Linked>) {
+    let mut live = LIVE.lock().unwrap();
+    live.retain(|(_, l)| l.strong_count() > 0);
+    live.push((linked.link, Arc::downgrade(linked)));
+}
+
+/// The helpers of the library numbered `link` whose captures a call could not take, if a
+/// module still runs with it and there are any.
+pub(crate) fn mismatches(link: u64) -> Option<Value> {
+    let live = LIVE.lock().unwrap();
+    let found = live.iter().find(|(n, _)| *n == link);
+    found.and_then(|(_, l)| l.upgrade())?.mismatches()
 }
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
@@ -374,13 +402,16 @@ fn frame_name(key: &str) -> &str {
 }
 
 /// Opens and links module `module`'s library when the App names one: the library (none for a
-/// sandboxed module, whose code stays interpreted), the rewrites of the files whose functions
-/// it links, and what `script.list` and `script.describe` show of it.
+/// sandboxed module, whose code stays interpreted, and none for a library built from another
+/// module than `program` is), the rewrites of the files whose functions it links, and what
+/// `script.list` and `script.describe` show of it. `contract` gives the contract of a module
+/// this one requires, as the compiler takes it.
 pub(crate) fn link(
     registry: &Registry,
     module: &str,
     sandboxed: bool,
     program: &Program,
+    contract: &dyn Fn(&str) -> Option<luna_tsc::Contract>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     let Some(entry) = named(registry, module) else {
         return (
@@ -445,23 +476,10 @@ pub(crate) fn link(
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let relative = |name: &str| name.starts_with("./") || name.starts_with("../");
-    let resolve = |base: &str, name: &str| {
-        let file = relative(name).then(|| program.link(base, name)).flatten();
-        file.map(str::to_string)
-    };
-    let source = match luna_tsc::front::functions(&files, resolve) {
+    let source = match luna_tsc::front::functions(&files) {
         Ok(f) => f,
         Err(why) => return unlinked(library, format!("reading the source: {why}")),
     };
-    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
-    struct Refuse;
-    impl HostScope for Refuse {}
-    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
-    if loaded < 0 {
-        return unlinked(library, format!("the library's load returned {loaded}"));
-    }
-
     let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
     let text = |file: &str| {
         program
@@ -470,62 +488,100 @@ pub(crate) fn link(
             .find(|(p, _)| p == file)
             .map(|(_, t)| t)
     };
-    // The library's cells that are cells of this source too: the same binding, every use of
-    // which can be a use of the cell.
-    let cells = description["cells"].as_array().cloned().unwrap_or_default();
-    let cells: Vec<Option<(&str, luna_tsc::front::Cell)>> = (cells.iter())
-        .map(|c| {
-            let file = c["file"].as_str()?;
-            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
-            let found = luna_tsc::front::cells(file, text, &source);
-            let same = |x: &luna_tsc::front::Cell| {
-                Some(x.name.as_str()) == c["name"].as_str()
-                    && x.function.as_deref() == c["function"].as_str()
-            };
-            Some((file.as_str(), found.into_iter().find(same)?))
-        })
-        .collect();
+    // The module's functions as `script.describe` lists them, each in the form `form` gives
+    // the library's function of its key.
     let reasons = description["interpreted"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let mut used = std::collections::BTreeSet::new();
+    let list = |form: &dyn Fn(&Function) -> &'static str| -> Vec<Value> {
+        let listed = source.iter().map(|f| {
+            let ours = by_key.get(f.key.as_str());
+            let form = ours.map_or("interpreted", |d| form(d));
+            let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
+            let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
+            // Why the build left it interpreted; a function the library does not know was
+            // added or renamed since.
+            let why = reasons.iter().find(|w| w[0] == f.key.as_str());
+            let (reason, detail) = match (form, why) {
+                ("interpreted", Some(w)) => (w[1].clone(), w[2].clone()),
+                ("interpreted", None) if ours.is_none() => {
+                    (Value::Null, json!("the library was built without it"))
+                }
+                ("stale", _) => (
+                    Value::Null,
+                    json!("compiled, but the module changed since the library was built"),
+                ),
+                _ => (Value::Null, Value::Null),
+            };
+            json!({ "key": f.key, "at": at, "form": form, "reason": reason, "detail": detail })
+        });
+        listed.collect()
+    };
+    let count = |listed: &[Value], form: &str| listed.iter().filter(|f| f["form"] == form).count();
+    // What the library holds of the module is true of the module it was built from, and of
+    // no other: the same name, files and contracts, byte for byte.
+    let typed = description["contracts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let typed: Option<Vec<luna_tsc::Contract>> =
+        typed.iter().map(|m| contract(m.as_str()?)).collect();
+    let ours = typed.map(|typed| luna_tsc::fingerprint(module, &files, &typed));
+    let theirs = description["fingerprint"].as_str();
+    let theirs = theirs.and_then(|f| u64::from_str_radix(f, 16).ok());
+    if theirs.is_none() || ours != theirs {
+        let listed = list(&|d| {
+            if d.kind == "script" {
+                "interpreted"
+            } else {
+                "stale"
+            }
+        });
+        let hex = |f: Option<u64>| f.map_or("none".into(), |f| format!("{f:016x}"));
+        let why = format!(
+            "the library is stale: it was built from another module than the one loaded, which \
+             differs in a file, a contract it is typed against or the compiler (the library's \
+             fingerprint is {}, the module's {}); every function runs interpreted until the \
+             library is built again",
+            hex(theirs),
+            hex(ours)
+        );
+        let report = json!({
+            "form": "interpreted",
+            "library": library,
+            "shadow": lib.shadow(),
+            "build": build,
+            "compiled": 0,
+            // Every function the library compiled, in the source still or not.
+            "stale": functions.iter().filter(|f| f.kind != "script").count(),
+            "interpreted": count(&listed, "interpreted"),
+            "functions": listed,
+            "library_error": why,
+        });
+        return (None, HashMap::new(), report);
+    }
+    // A TypeScript-only library's load calls nothing: its scope refuses every host call.
+    struct Refuse;
+    impl HostScope for Refuse {}
+    let loaded = with_handle(&mut Refuse, |h| lib.load(h));
+    if loaded < 0 {
+        return unlinked(library, format!("the library's load returned {loaded}"));
+    }
+
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
-    let mut listed = Vec::new();
-    let (mut compiled, mut stale) = (0, 0);
+    let mut used = std::collections::BTreeSet::new();
+    let listed = list(&|d| {
+        if d.kind == "script" {
+            "interpreted"
+        } else {
+            "compiled"
+        }
+    });
+    let compiled = count(&listed, "compiled");
     for f in &source {
-        let ours = by_key.get(f.key.as_str());
-        let has_cells =
-            |d: &Function| (d.cells.iter()).all(|k| cells.get(*k).is_some_and(Option::is_some));
-        let form = match ours {
-            Some(d) if d.kind == "script" => "interpreted",
-            Some(d) if d.fingerprint == Some(f.fingerprint) && has_cells(d) => "compiled",
-            Some(_) => "stale",
-            None => "interpreted",
-        };
-        let at = text(&f.file).map(|t| crate::transform::line_col(t, f.start));
-        let at = at.map_or(String::new(), |(l, c)| format!("{}:{l}:{c}", f.file));
-        // Why the build left it interpreted; a function the library does not know was added
-        // or renamed since.
-        let why = reasons.iter().find(|w| w[0] == f.key.as_str());
-        let (reason, detail) = match (form, why) {
-            ("interpreted", Some(w)) => (w[1].clone(), w[2].clone()),
-            ("interpreted", None) if ours.is_none() => {
-                (Value::Null, json!("the library was built without it"))
-            }
-            ("stale", _) => (
-                Value::Null,
-                json!("compiled, but it or something it uses changed since the library was built"),
-            ),
-            _ => (Value::Null, Value::Null),
-        };
-        listed.push(
-            json!({ "key": f.key, "at": at, "form": form, "reason": reason, "detail": detail }),
-        );
-        compiled += usize::from(form == "compiled");
-        stale += usize::from(form == "stale");
-        let Some(d) = ours.filter(|d| form == "compiled" || d.kind == "script") else {
+        let Some(d) = by_key.get(f.key.as_str()) else {
             continue;
         };
         let names = || d.captures.iter().map(|(n, _)| n.clone()).collect();
@@ -553,23 +609,49 @@ pub(crate) fn link(
             _ => None,
         };
         plans.entry(f.file.clone()).or_default().extend(rewrite);
-        if form == "compiled" {
-            used.extend(d.cells.iter().copied());
-        }
+        used.extend(d.cells.iter().copied());
         linked.insert(d.id, (*d).clone());
     }
+    // The cells the linked functions use: the library names each, and the source, which is
+    // the library's own, says where its declaration and uses are.
+    let cell_list = description["cells"].as_array().cloned().unwrap_or_default();
     for k in used {
-        let Some((file, cell)) = &cells[k] else {
-            unreachable!("a linked function's cells are the source's")
+        let found = cell_list.get(k).and_then(|c| {
+            let file = c["file"].as_str()?;
+            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
+            let same = |x: &luna_tsc::front::Cell| {
+                Some(x.name.as_str()) == c["name"].as_str()
+                    && x.function.as_deref() == c["function"].as_str()
+            };
+            let cell = luna_tsc::front::cells(file, text, &source)
+                .into_iter()
+                .find(same)?;
+            Some((file, cell))
+        });
+        let Some((file, cell)) = found else {
+            return unlinked(
+                library,
+                format!("the library's cell {k} is no cell of the module"),
+            );
         };
-        plans
-            .entry(file.to_string())
-            .or_default()
-            .push(Rewrite::Cell {
-                index: k as u32,
-                init: cell.init.0,
-                uses: cell.uses.clone(),
-            });
+        plans.entry(file.clone()).or_default().push(Rewrite::Cell {
+            index: k as u32,
+            init: cell.init.0,
+            uses: cell.uses.clone(),
+        });
+    }
+    // The file of each enum the library was compiled against checks the enum's object.
+    let described = description["enums"].as_array().cloned().unwrap_or_default();
+    let mut enums = Vec::new();
+    for (id, e) in described.iter().enumerate() {
+        let text = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+        let (file, name) = (text("file"), text("name"));
+        plans.entry(file.clone()).or_default().push(Rewrite::Enum {
+            id: id as u32,
+            name: name.clone(),
+            members: e["members"].to_string(),
+        });
+        enums.push((file, name));
     }
     let starts: HashMap<&str, (&str, u32)> = source
         .iter()
@@ -580,19 +662,23 @@ pub(crate) fn link(
         let (key, offset) = (s[0].as_str()?, s[1].as_u64()? as u32);
         let (file, start) = *starts.get(key)?;
         let (line, col) = crate::transform::line_col(text(file)?, start + offset);
+        let (file, line, col) = program.author(file, line, col);
         Some(format!(
             "    at {} ({file}{KEEP}:{line}:{col})",
             frame_name(key)
         ))
     });
+    static LINKS: AtomicU64 = AtomicU64::new(0);
+    let link = LINKS.fetch_add(1, Ordering::Relaxed);
     let report = json!({
+        "link": link,
         "form": if compiled > 0 { "compiled" } else { "interpreted" },
         "library": library,
         "shadow": lib.shadow(),
         "build": build,
         "compiled": compiled,
-        "stale": stale,
-        "interpreted": source.len() - compiled - stale,
+        "stale": 0,
+        "interpreted": source.len() - compiled,
         "functions": listed,
     });
     let linked = Linked {
@@ -602,8 +688,12 @@ pub(crate) fn link(
         functions: linked,
         sites: sites.collect(),
         layouts: description["layouts"].clone(),
-        cells: cells.len(),
+        cells: cell_list.len(),
         differs: OnceLock::new(),
+        mismatches: Mutex::default(),
+        link,
+        enums,
+        unlike: Mutex::default(),
     };
     (Some(linked), plans, report)
 }
@@ -621,9 +711,69 @@ impl Linked {
     /// Linked function `id` if the Registry's layouts are the ones the library was typed
     /// against (compared at the first use).
     pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
-        self.layout_error(registry)
-            .is_none()
-            .then(|| self.functions.get(&id))?
+        let f = (self.layout_error(registry).is_none()).then(|| self.functions.get(&id))??;
+        // Its enums' values are written into its Rust: every one must have been found to be
+        // those values.
+        if f.enums.is_empty() {
+            return Some(f);
+        }
+        let unlike = self.unlike.lock().unwrap();
+        let constant = |e| unlike.as_ref().is_some_and(|u| !u.contains_key(e));
+        f.enums.iter().all(constant).then_some(f)
+    }
+
+    /// Takes what the runtime found of each enum's object once the module's top level had
+    /// run, `[[enum, why it is not its constants or null], …]`. An enum it says nothing of is
+    /// not its constants either.
+    pub(crate) fn checked(&self, found: &Value) {
+        let found = found.as_array().map_or(&[][..], Vec::as_slice);
+        let unlike = (0..self.enums.len() as u64).filter_map(|e| {
+            let said = found.iter().find(|f| f[0].as_u64() == Some(e));
+            match said.map(|f| &f[1]) {
+                Some(Value::Null) => None,
+                Some(why) => Some((e, why.as_str().unwrap_or("it is not its constants").into())),
+                None => Some((e, "its file does not declare it".to_string())),
+            }
+        });
+        let mut all = self.unlike.lock().unwrap();
+        all.get_or_insert_default().extend(unlike);
+    }
+
+    /// The enums that are not the constants the library holds for them, each with why, and
+    /// the keys of the functions that run interpreted for it; `None` when every enum is, or
+    /// the library has none.
+    pub(crate) fn enum_errors(&self) -> Option<(Vec<String>, Vec<&str>)> {
+        if self.enums.is_empty() {
+            return None;
+        }
+        let unchecked = || (0..self.enums.len() as u64).map(|e| (e, "it was not checked".into()));
+        let unlike = self.unlike.lock().unwrap().clone();
+        let unlike = unlike.unwrap_or_else(|| unchecked().collect());
+        let errors = unlike.iter().map(|(e, why)| {
+            let (file, name) = &self.enums[*e as usize];
+            format!("the enum `{name}` of `{file}` is not the constants the library was compiled against: {why}")
+        });
+        let errors: Vec<String> = errors.collect();
+        let reads = |f: &&Function| f.enums.iter().any(|e| unlike.contains_key(e));
+        let readers = self.functions.values().filter(reads);
+        (!errors.is_empty()).then(|| (errors, readers.map(|f| f.key.as_str()).collect()))
+    }
+
+    /// Counts a call of compiled helper `key` that ran the interpreted body because its
+    /// captures could not be read or were not what it was compiled for, `why`.
+    pub(crate) fn mismatch(&self, key: &str, why: String) {
+        let mut all = self.mismatches.lock().unwrap();
+        let entry = all.entry(key.to_string()).or_default();
+        *entry = (entry.0 + 1, why);
+    }
+
+    /// The helpers whose captures a call could not take, as `script.list` shows them.
+    pub(crate) fn mismatches(&self) -> Option<Value> {
+        let all = self.mismatches.lock().unwrap();
+        let listed = all
+            .iter()
+            .map(|(key, (calls, why))| json!({ "key": key, "calls": calls, "reason": why }));
+        (!all.is_empty()).then(|| listed.collect())
     }
 
     /// Linked function `key`, as [`Linked::function`].

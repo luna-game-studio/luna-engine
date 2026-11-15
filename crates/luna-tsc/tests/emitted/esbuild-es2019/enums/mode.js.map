@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/enums/mode.ts"],
+  "sourcesContent": ["export enum Mode { Idle, Run = 4, Back = -1 }\n"],
+  "mappings": "AAAO,IAAK,OAAL,kBAAKA,UAAL;AAAY,EAAAA,YAAA;AAAM,EAAAA,YAAA,SAAM,KAAN;AAAS,EAAAA,YAAA,UAAO,MAAP;AAAtB,SAAAA;AAAA,GAAA;",
+  "names": ["Mode"]
+}

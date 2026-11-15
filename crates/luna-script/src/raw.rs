@@ -1054,6 +1054,7 @@ pub(crate) enum Raw {
     Capture,
     CellGet,
     CellSet,
+    Enums,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1109,6 +1110,7 @@ pub(crate) const RAW: &[RawFn] = &[
     f("capture", Raw::Capture, &[Num, Text]),
     f("cell_get", Raw::CellGet, &[Num]),
     f("cell_set", Raw::CellSet, &[Num, Num]),
+    f("enums", Raw::Enums, &[Text]),
 ];
 
 impl Shared {
@@ -1296,6 +1298,15 @@ impl Shared {
                 }
                 Ret::Undefined
             }
+            Raw::Enums => {
+                // `[[enum, why it is not its constants or null], …]`, once the module's top
+                // level has run.
+                let checked = parse(a[0].text()).ok();
+                if let (Some((_, library)), Some(checked)) = (self.library(), checked) {
+                    library.checked(&checked);
+                }
+                Ret::Undefined
+            }
         }
     }
 
@@ -1323,7 +1334,7 @@ impl Shared {
     }
 
     /// Keeps compiled helper `id`'s capture record, from the values `json` lists; undefined
-    /// when it is not linked.
+    /// when it is not linked or a value is not of its capture's type.
     fn capture(&self, id: u32, json: &str) -> Ret {
         let p = self.current();
         // SAFETY: as in `call`.
@@ -1333,15 +1344,25 @@ impl Shared {
         let Some(f) = library.function(id, scope.reader()) else {
             return Ret::Undefined;
         };
-        let record = parse(json).and_then(|v| f.captures(&v).map_err(invalid));
+        // A capture that could not be read (what reading it threw comes as text) or is not
+        // of its type (a local before its declaration has run): this call runs the
+        // interpreted body, and `script.list` counts it.
+        let record = match parse(json) {
+            Ok(Json::String(thrown)) => Err(format!("reading its captures threw {thrown}")),
+            Ok(values) => f.captures(&values),
+            Err((s, why)) => {
+                *self.error.lock().unwrap() = why;
+                return Ret::Num(f64::from(s));
+            }
+        };
         match record {
             Ok(r) => {
                 self.captures.lock().unwrap().insert(id, r);
                 Ret::Num(0.0)
             }
-            Err((s, why)) => {
-                *self.error.lock().unwrap() = why;
-                Ret::Num(f64::from(s))
+            Err(why) => {
+                library.mismatch(&f.key, why);
+                Ret::Undefined
             }
         }
     }

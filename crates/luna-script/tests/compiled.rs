@@ -2029,23 +2029,27 @@ fn edited_forms() -> String {
     edited + "\nexport function fresh(x: number): number {\n  return x + 1;\n}\n"
 }
 
-/// An App with the edited module `t.forms` and the library of the one not edited.
-fn forms_app() -> App {
+/// An App with the module `t.forms`, `edited` or not, and the library of the one not edited.
+fn forms_app(edited: bool) -> App {
     let built = build_ts("t.forms", FORMS);
     let mut app = app();
     luna_script::add_library(&mut app, "t.forms", Library::File(built.library));
-    ts(&mut app, "t.forms", "", &edited_forms()).unwrap();
+    let code = if edited { edited_forms() } else { FORMS.into() };
+    ts(&mut app, "t.forms", "", &code).unwrap();
     app
+}
+
+/// `script.describe`'s functions of `t.forms`: key, position, form, reason and detail.
+fn described_forms(app: &mut App) -> Vec<Value> {
+    let d = app.invoke("script.describe", json!({ "module": "t.forms" }));
+    let functions = d.unwrap()["functions"].clone();
+    (functions.as_array().unwrap().iter())
+        .map(|f| json!([f["key"], f["at"], f["form"], f["reason"], f["detail"]]))
+        .collect()
 }
 
 #[test]
 fn script_describe_lists_every_function_with_its_form_and_reason() {
-    let mut app = forms_app();
-    let d = app.invoke("script.describe", json!({ "module": "t.forms" }));
-    let functions = d.unwrap()["functions"].clone();
-    let listed: Vec<Value> = (functions.as_array().unwrap().iter())
-        .map(|f| json!([f["key"], f["at"], f["form"], f["reason"], f["detail"]]))
-        .collect();
     let at = |key: &str, at: &str, form: &str, reason: Value, detail: Value| {
         json!([
             format!("main.ts#{key}"),
@@ -2056,70 +2060,101 @@ fn script_describe_lists_every_function_with_its_form_and_reason() {
         ])
     };
     let null = Value::Null;
+    let stale = json!("compiled, but the module changed since the library was built");
+    let interpreted = [
+        at(
+            "load",
+            "7:8",
+            "interpreted",
+            json!("construct"),
+            json!("registers the module, which runs interpreted"),
+        ),
+        at(
+            "load/system[t.forms.tally].run",
+            "16:8",
+            "interpreted",
+            json!("parallel_cell"),
+            json!("a parallel system writes module cell 'seen'"),
+        ),
+        at(
+            "load/capability[t.forms.label]",
+            "23:5",
+            "interpreted",
+            json!("construct"),
+            json!("uses a string outside a message (strings compile later)"),
+        ),
+        at(
+            "load/capability[t.forms.words]",
+            "25:5",
+            "interpreted",
+            json!("capture"),
+            json!("captures 'names', an array"),
+        ),
+    ];
+    let [load, tally, label, words] = interpreted;
+    let step = |form: &str, detail: &Value| {
+        at(
+            "load/system[t.forms.step].run",
+            "10:8",
+            form,
+            null.clone(),
+            detail.clone(),
+        )
+    };
+    let count = |form: &str, detail: &Value| {
+        at(
+            "load/capability[t.forms.count]",
+            "21:5",
+            form,
+            null.clone(),
+            detail.clone(),
+        )
+    };
     assert_eq!(
-        json!(listed),
-        json!([
-            at(
-                "load",
-                "7:8",
-                "interpreted",
-                json!("construct"),
-                json!("registers the module, which runs interpreted")
-            ),
-            at(
-                "load/system[t.forms.step].run",
-                "10:8",
-                "compiled",
-                null.clone(),
-                null.clone()
-            ),
-            at(
-                "load/system[t.forms.tally].run",
-                "16:8",
-                "interpreted",
-                json!("parallel_cell"),
-                json!("a parallel system writes module cell 'seen'")
-            ),
-            at(
-                "load/capability[t.forms.count]",
-                "21:5",
-                "stale",
-                null.clone(),
-                json!("compiled, but it or something it uses changed since the library was built")
-            ),
-            at(
-                "load/capability[t.forms.label]",
-                "23:5",
-                "interpreted",
-                json!("construct"),
-                json!("uses a string outside a message (strings compile later)")
-            ),
-            at(
-                "load/capability[t.forms.words]",
-                "25:5",
-                "interpreted",
-                json!("capture"),
-                json!("captures 'names', an array")
-            ),
-            at(
-                "fresh",
-                "28:8",
-                "interpreted",
-                null,
-                json!("the library was built without it")
-            ),
-        ])
+        described_forms(&mut forms_app(false)),
+        [
+            load.clone(),
+            step("compiled", &null),
+            tally.clone(),
+            count("compiled", &null),
+            label.clone(),
+            words.clone(),
+        ]
+    );
+    // An edit anywhere makes every function the library compiled stale.
+    let fresh = at(
+        "fresh",
+        "28:8",
+        "interpreted",
+        null.clone(),
+        json!("the library was built without it"),
+    );
+    assert_eq!(
+        described_forms(&mut forms_app(true)),
+        [
+            load,
+            step("stale", &stale),
+            tally,
+            count("stale", &stale),
+            label,
+            words,
+            fresh
+        ]
     );
 }
 
 #[test]
 fn script_list_counts_compiled_interpreted_and_stale() {
-    let mut app = forms_app();
-    let listed = listed(&mut app, "t.forms");
-    assert_eq!(listed["form"], "compiled");
-    let counts = ["compiled", "interpreted", "stale"].map(|k| listed[k].clone());
-    assert_eq!(counts, [json!(1), json!(5), json!(1)], "{listed}");
-    // The stale function runs as its source says now.
+    let counts = |app: &mut App| {
+        let listed = listed(app, "t.forms");
+        let counts = ["form", "compiled", "interpreted", "stale"].map(|k| listed[k].clone());
+        json!(counts)
+    };
+    let mut app = forms_app(false);
+    assert_eq!(counts(&mut app), json!(["compiled", 2, 4, 0]));
+    let mut app = forms_app(true);
+    assert_eq!(counts(&mut app), json!(["interpreted", 0, 5, 2]));
+    // A stale function runs as its source says now.
     let count = app.invoke("t.forms.count", json!({})).unwrap();
     assert_eq!(count, json!({ "count": 2 }));
 }

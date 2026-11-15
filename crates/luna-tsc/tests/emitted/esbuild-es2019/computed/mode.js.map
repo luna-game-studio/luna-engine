@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/computed/mode.ts"],
+  "sourcesContent": ["export enum Computed { A = \"abc\".length, B = 2 }\nexport enum Text { A = \"a\", B = 2 }\n"],
+  "mappings": "AAAO,IAAK,YAAL,CAAKA,cAAL;AAAgB,EAAAA,oBAAA,OAAI,MAAM,UAAV;AAAkB,EAAAA,oBAAA,OAAI,KAAJ;AAA7B,SAAAA;AAAA,GAAA;AACL,IAAK,OAAL,kBAAKC,UAAL;AAAY,EAAAA,MAAA,OAAI;AAAK,EAAAA,YAAA,OAAI,KAAJ;AAAhB,SAAAA;AAAA,GAAA;",
+  "names": ["Computed", "Text"]
+}

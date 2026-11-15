@@ -31,7 +31,7 @@ crates/luna-script/examples/guide/
   api/<table>.luna        API tables it provides, with their .lock.luna (§7)
 ```
 
-The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.ts` (or `.js`). `limits` applies only when the module runs sandboxed (§10):
+The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.ts` (or `.js`, where no `.ts` is beside it). `limits` applies only when the module runs sandboxed (§10):
 
 ```luna
 // The example spin script module's manifest, read before any of its code runs. Its entry file is
@@ -49,6 +49,15 @@ docs = "docs"
 
 [requires luna.scene version="^0.1"]
 ```
+
+**The source** is TypeScript or JavaScript, as ES modules. A `.ts` file is transformed by luna when the module loads. A `.js` file runs as written: written by hand, or built from TypeScript (or another language) by `tsc`, esbuild, swc or a bundler, which is how a game with its own build usually brings its scripts. Such a tool must emit ES modules, and should leave a source map, so that errors name the file the author wrote (§9):
+
+```text
+tsc --module es2020 --target es2020 --sourceMap --outDir <module directory> <files>
+esbuild <files> --format=esm --target=es2020 --sourcemap --outdir=<module directory>
+```
+
+The map is the file that the `//# sourceMappingURL=` comment at the end of a `.js` file names, by a path from that file inside the module's directory, or an inline `data:` URL (`--inlineSourceMap`, `--sourcemap=inline`). The map names the author's files by paths from itself. A module built this way compiles as its TypeScript does (§16).
 
 Imports reach only three places, checked before any code runs: `luna` (the runtime), relative paths inside the module's directory (`.ts` and `.js` files import each other), and the **contract module** of a module it depends on (a `[requires]` section, or the provider of a table in `uses.apis`), named after that module. A contract module is generated when the importing module loads, from the running provider: a handle per component and channel of its data contract, named after the part after `::`, and a constant per API table it provides. Importing any other module fails the load and names the missing requirement, so dependencies stay declared:
 
@@ -219,6 +228,8 @@ Plain data edits and API entries need no capability: agents reach every componen
 | an access outside the declaration, a write the grants do not allow | `DENIED`; a system faults, a capability fails |
 | fuel, memory or stack exhausted (sandboxed) | `LIMIT`; the module faults while the frame finishes |
 
+A position in a `.js` file that a tool built is given in the file the tool built it from, through the file's source map: `../src/combat.ts:42:7` for a module whose directory is the tool's output directory beside `src`. A map that cannot be read or does not parse is ignored: positions are then the JavaScript's, and `script.list` gives the reason as the module's `source_map_error`.
+
 The engine never type-checks: a script with type errors that transforms cleanly runs. Type checking is the editor's (§14).
 
 ## 10. Trust, sandboxing and backends
@@ -323,6 +334,8 @@ The gameplay guide's damage zone is written as a script module too: `examples/ga
 A script module runs in one of two forms, chosen per build by the project. **Interpreted** is everything above: the source on QuickJS-NG or the browser's engine. **Compiled** is the same source plus a module library: at build time `luna-tsc` compiles each function it can type completely to Rust, and the rest of the module keeps running on the interpreter. Nothing about the module changes: manifest, contract, tests and faults are the same, and its tests pass in both forms with equal snapshot hashes (design §11).
 
 **What compiles.** Systems, capability handlers, API entries and helpers, function by function: numbers, views, chunk and registry reads, commands, events, sends, API calls, `Math`, and thrown messages first (T2); then records, arrays, `Map`, closures and `try` (T4). `load` and top-level code always run interpreted: they register the module once per load. Types come from luna (layouts, channels, API descriptions, capability `args`), never from annotations alone, so `any`, `as` and `!` keep a function interpreted unless luna proves them. `eval` of a string and `new Function` fail the load in every form. Write what the module means; the compiler takes what it can type.
+
+**JavaScript from other tools** (K1). The compiler reads the JavaScript the runtime loads, so a module built by `tsc` or esbuild compiles as the TypeScript it came from: the same functions, the same reasons for the rest. It takes what those tools write for the constructs it admits: a `var` that is read only after its declaration and inside the block that declares it, `void 0`, `?.` and `??` written out with temporaries for targets below ES2020, a TypeScript `enum` declared at the top level of a file (its members' numbers, where every member is a number literal and every other use of the enum, in any file, reads a member by name), and a bundle's renamed bindings, directives and export list. A `.js` file has no annotations, so the warning for an annotation that disagrees with luna's type is for `.ts` files only.
 
 **What runs interpreted, and why.** Every fallback is reported with its reason and position: as a warning when the library builds, in `.luna-cache/modules/<module>/report.luna`, and by `script.describe` (each function's `form` and `reason`) and `script.list` (counts per module):
 

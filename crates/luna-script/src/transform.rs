@@ -37,6 +37,23 @@ pub struct Transformed {
     /// Code built from a string (`eval`, `Function`) at `path:line:column`, which no script
     /// module may run.
     pub(crate) from_string: Option<String>,
+    /// The URL of the file's source map comment, when it has one.
+    pub(crate) map_url: Option<String>,
+}
+
+/// The URL in the last `//# sourceMappingURL=` comment after the code of `program`, whose text
+/// is `text`: the comment a tool leaves at the end of the file it wrote. The same text in a
+/// string or between statements names no map.
+fn map_url(program: &Program, text: &str) -> Option<String> {
+    let last = |spans: &mut dyn Iterator<Item = Span>| spans.last().map_or(0, |s| s.end);
+    let code = last(&mut program.directives.iter().map(|d| d.span))
+        .max(last(&mut program.body.iter().map(GetSpan::span)));
+    let after = program.comments.iter().rev();
+    after.take_while(|c| c.span.start >= code).find_map(|c| {
+        let comment = &text[c.span.start as usize..c.span.end as usize];
+        let url = comment.strip_prefix("//# sourceMappingURL=")?;
+        Some(url.trim().to_string())
+    })
 }
 
 /// Rewrites `a ** b` to `Math.pow(a, b)` and `x **= b` to `x = Math.pow(x, b)` for a variable
@@ -224,13 +241,21 @@ pub(crate) enum Rewrite {
         init: u32,
         uses: Vec<u32>,
     },
+    /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
+    /// object of the file's variable `name` against `members`, the JSON of the values the
+    /// library holds for enum `id`, `[name, value]` each.
+    Enum {
+        id: u32,
+        name: String,
+        members: String,
+    },
 }
 
 /// The runtime's glue a rewritten file imports.
 const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
-                    __luna_enter, script as __luna_script, cx as __luna_cx, f64 as __luna_f64, \
-                    view as __luna_view, out as __luna_out, outView as __luna_outv, cells as \
-                    __luna_cells } from \"luna:contract\";";
+                    __luna_enter, script as __luna_script, enumOf as __luna_enum, cx as \
+                    __luna_cx, f64 as __luna_f64, view as __luna_view, out as __luna_out, \
+                    outView as __luna_outv, cells as __luna_cells } from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -269,7 +294,7 @@ impl<'a> Link<'a, '_> {
     fn at(&self, start: u32) -> Option<&Rewrite> {
         self.plan.iter().find(|r| match r {
             Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
-            Rewrite::Script { .. } | Rewrite::Cell { .. } => false,
+            Rewrite::Script { .. } | Rewrite::Cell { .. } | Rewrite::Enum { .. } => false,
         })
     }
 
@@ -344,6 +369,9 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
         let scripts = self.plan.iter().filter_map(|r| match r {
             Rewrite::Script { id, sig, name } => {
                 Some(format!("__luna_script({id}, {sig:?}, {name});"))
+            }
+            Rewrite::Enum { id, name, members } => {
+                Some(format!("__luna_enum({id}, () => {name}, {members});"))
             }
             _ => None,
         });
@@ -587,6 +615,7 @@ pub(crate) fn transform_with(
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")
     });
+    let map_url = map_url(&program, text);
     let as_written = |imports| Transformed {
         code: text.to_string(),
         imports,
@@ -594,6 +623,7 @@ pub(crate) fn transform_with(
         throws: throws.clone(),
         power,
         from_string: from_string.clone(),
+        map_url: map_url.clone(),
     };
     let scoping = if ts {
         first_error(path, text, semantic.diagnostics.errors())?;
@@ -661,15 +691,23 @@ pub(crate) fn transform_with(
         throws,
         power,
         from_string,
+        map_url,
     })
 }
 
 /// `text` with every `<path>:<line>:<col>` of the JavaScript of `path` replaced by the position
-/// in the source that `map` gives (the same, for JavaScript that runs as written), and a
-/// position within a `throw` statement by its thrown value's.
-pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[Throw]) -> String {
+/// in the source that `map` gives (the same, for JavaScript that runs as written), a position
+/// within a `throw` statement by its thrown value's, and that by the author's file and
+/// position when the file came with a tool's source map, `tool`.
+pub(crate) fn remap(
+    text: &str,
+    path: &str,
+    map: Option<&SourceMap>,
+    throws: &[Throw],
+    tool: Option<&ToolMap>,
+) -> String {
     let table = map.map(SourceMap::generate_lookup_table);
-    remap_with(text, path, |line, col| {
+    remap_to(text, path, |line, col| {
         let (line, col) = match (map, &table) {
             (Some(map), Some(table)) => {
                 let t =
@@ -679,17 +717,156 @@ pub(crate) fn remap(text: &str, path: &str, map: Option<&SourceMap>, throws: &[T
             _ => (line, col),
         };
         let (line, col) = snap(throws, line as usize, col as usize);
-        Some((line as u32, col as u32))
+        let (line, col) = (line as u32, col as u32);
+        Some(match tool.and_then(|t| author(t, line, col)) {
+            // Marked, so no file of the module that has the author's file's name maps it again.
+            Some((file, line, col)) => format!("{file}{}:{line}:{col}", crate::library::KEEP),
+            None => format!("{path}:{line}:{col}"),
+        })
     })
+}
+
+/// The source map a tool left for a `.js` file, and the file its relative sources are paths
+/// from: the map's own file, or the `.js` file for a map inside it.
+pub(crate) type ToolMap = (SourceMap<'static>, String);
+
+/// Where the author wrote `(line, col)` (both from 1) of a `.js` file that a tool made with the
+/// source map `tool`: the author's file, as a path from the module's directory, and the
+/// position in it. `None` where the map has nothing for that line.
+pub(crate) fn author(tool: &ToolMap, line: u32, col: u32) -> Option<(String, u32, u32)> {
+    let (tool, from) = tool;
+    let (line, col) = (line.checked_sub(1)?, col.saturating_sub(1));
+    // The last token at or before the position: tokens are in the order of the file.
+    let (mut low, mut high) = (0, tool.get_tokens().len() as u32);
+    while low < high {
+        let mid = (low + high) / 2;
+        let t = tool.get_token(mid)?;
+        if (t.get_dst_line(), t.get_dst_col()) <= (line, col) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let t = tool.get_token(low.checked_sub(1)?)?;
+    let source = tool.get_source(t.get_source_id()?)?;
+    if t.get_dst_line() != line {
+        return None;
+    }
+    // The root goes before the source as it is: `webpack:///` keeps its slashes.
+    let source = match tool.get_source_root() {
+        Some(root) if root.is_empty() || root.ends_with('/') => format!("{root}{source}"),
+        Some(root) => format!("{root}/{source}"),
+        None => source.to_string(),
+    };
+    // A relative source is a path from the map.
+    let file = if source.contains("://") || source.starts_with('/') {
+        source
+    } else {
+        let mut parts: Vec<&str> = from.split('/').collect();
+        parts.pop();
+        for p in source.split('/') {
+            match p {
+                "." | "" => {}
+                ".." if parts.last().is_some_and(|l| *l != "..") => {
+                    parts.pop();
+                }
+                p => parts.push(p),
+            }
+        }
+        parts.join("/")
+    };
+    Some((file, t.get_src_line() + 1, t.get_src_col() + 1))
+}
+
+/// The source map a tool left for a `.js` file whose source map comment gives `url`, with
+/// the file the map is in when it is one: `Err` when the map cannot be had. `read` reads the
+/// file a URL names, a path from the `.js` file, and gives its text and its path from the
+/// module's directory.
+pub(crate) fn tool_map(
+    url: &str,
+    read: impl FnOnce(&str) -> Result<(String, String), String>,
+) -> Result<(SourceMap<'static>, Option<String>), String> {
+    let (json, file, named) = match url.strip_prefix("data:") {
+        Some(data) => {
+            let payload = data
+                .strip_prefix("application/json;")
+                .and_then(|d| d.split_once("base64,"));
+            let bytes = payload.and_then(|(_, b)| base64(b));
+            let json = bytes.and_then(|b| String::from_utf8(b).ok());
+            let why = "its inline source map is not base64 JSON in a `data:` URL";
+            (json.ok_or(why)?, None, "inline source map".to_string())
+        }
+        None => {
+            let path = percent_decoded(url);
+            let (json, file) = read(&path).map_err(|why| format!("its source map: {why}"))?;
+            (json, Some(file), format!("source map `{path}`"))
+        }
+    };
+    match SourceMap::from_json_string(&json) {
+        Ok(map) => Ok((map.into_owned(), file)),
+        Err(e) => Err(format!("its {named} does not parse: {e}")),
+    }
+}
+
+/// `url` with its percent escapes decoded (`%2E` is a dot); as it is where that is no UTF-8.
+fn percent_decoded(url: &str) -> String {
+    let (mut out, mut rest) = (Vec::with_capacity(url.len()), url.as_bytes());
+    while let [b, tail @ ..] = rest {
+        let hex = |k: usize| (tail.get(k).copied().map(char::from)?.to_digit(16)).map(|d| d as u8);
+        match (b, hex(0), hex(1)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(high << 4 | low);
+                rest = &tail[2..];
+            }
+            _ => {
+                out.push(*b);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| url.to_string())
+}
+
+/// The bytes of standard base64 `text`, padded or not; `None` for anything else.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut have) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(v);
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// `text` with every `<path>:<line>:<col>` replaced by the position `to` gives for it (both
 /// from 1); positions `to` has none for stay.
+// Only the browser backend maps positions itself.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn remap_with(
     text: &str,
     path: &str,
     to: impl Fn(u32, u32) -> Option<(u32, u32)>,
 ) -> String {
+    remap_to(text, path, |line, col| {
+        to(line, col).map(|(l, c)| format!("{path}:{l}:{c}"))
+    })
+}
+
+/// `text` with every `<path>:<line>:<col>` (both from 1) replaced by the text `to` gives for
+/// it; positions `to` has none for stay.
+fn remap_to(text: &str, path: &str, to: impl Fn(u32, u32) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let pattern = format!("{path}:");
@@ -701,8 +878,7 @@ pub(crate) fn remap_with(
         let (n, tail) = after.split_at(digits(after));
         let pos = tail.strip_prefix(':').and_then(|t| {
             let (c, tail) = t.split_at(digits(t));
-            let (l, c) = to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?;
-            Some((format!("{pattern}{l}:{c}"), tail))
+            Some((to(n.parse::<u32>().ok()?, c.parse::<u32>().ok()?)?, tail))
         });
         match pos {
             Some((mapped, tail)) if whole => {

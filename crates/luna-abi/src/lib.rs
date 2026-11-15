@@ -241,8 +241,8 @@ pub type CompiledCall =
 /// The functions compiled from a script module's TypeScript, as `luna_module!(…, compiled = …)`
 /// takes them: what `luna.script` links and calls.
 pub struct Compiled {
-    /// The library's description (JSON): the module, the build and each compiled function's
-    /// key, fingerprint, kind, id, signature, captures, and the fallible sites.
+    /// The library's description (JSON): the module, its fingerprint, the build and each
+    /// compiled function's key, kind, id, signature, captures, and the fallible sites.
     pub description: &'static str,
     /// Runs compiled system `system` (an id from [`COMPILED_IDS`] up) over one chunk.
     pub run_chunk: fn(system: u32, chunk: Chunk<'_>) -> Result<(), i32>,

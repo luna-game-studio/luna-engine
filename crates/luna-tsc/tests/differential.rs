@@ -344,6 +344,26 @@ fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
 }
 
 #[test]
+fn the_generator_writes_what_tools_emit_too() {
+    // The seeds of the tests above: a `var`, `void 0`, and `?.` and `??` written out as `tsc`
+    // and as esbuild write them, each many times.
+    let sources: Vec<String> = (0..20)
+        .map(|seed| fuzz::batch("t.fz.same", seed, PER_BATCH).source)
+        .collect();
+    for form in [
+        "var n",
+        " void 0)",
+        ") === null || _a === void 0 ? void 0 : _a.",
+        ") !== null && _b !== void 0 ? _b : ",
+        ") == null ? void 0 : _a.",
+        ") != null ? _b : ",
+    ] {
+        let times: usize = sources.iter().map(|s| s.matches(form).count()).sum();
+        assert!(times >= 100, "`{form}` is written {times} times");
+    }
+}
+
+#[test]
 fn no_compiled_run_panics() {
     // Every run of the test above checks this too.
     checks("t.fz.panic", 1000..1005, false, None);
