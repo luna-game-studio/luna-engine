@@ -225,6 +225,15 @@ pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<
                          - `name`: description",
                     );
                 };
+                if described.trim().is_empty() {
+                    return fail(
+                        range.start,
+                        &format!(
+                            "the item of `{name}` describes nothing: \
+                             write its description, or leave the item out"
+                        ),
+                    );
+                }
                 // The name is at the item's first backtick.
                 let at = range.start + slice.find('`').unwrap_or(0);
                 let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);

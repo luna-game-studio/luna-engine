@@ -973,6 +973,18 @@ fn a_field_item_without_its_name_or_text_beside_the_list_fails_at_its_line() {
 }
 
 #[test]
+fn a_field_item_without_a_description_fails_naming_the_field() {
+    let file = wheel_file("", "## Fields\n\n- `angle`:\n");
+    assert_eq!(
+        problems_with(&[(WHEEL_NAME, &file)]),
+        [format!(
+            "`game.wheel`: doc file {WHEEL_FILE}:8:1: the item of `angle` describes nothing: \
+             write its description, or leave the item out"
+        )]
+    );
+}
+
+#[test]
 fn a_file_for_a_component_the_module_does_not_register_fails_naming_the_nearest() {
     let whel = WHEEL_DOC.replace("::Wheel", "::Whel");
     assert_eq!(
