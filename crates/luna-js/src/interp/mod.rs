@@ -4,30 +4,25 @@
 #![forbid(unsafe_code)]
 
 mod convert;
+mod for_in;
 
 use luna_js_num::{to_int32, to_uint32};
 
 use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::limits::{
+    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
+};
 use crate::object::{
     Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Runtime};
 use crate::shape::Prop;
+use crate::string::STRING_SIZE;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
-
-/// How many slots the value stack may have.
-// shortcut: a fixed count until the limits are the embedder's to set.
-pub const STACK_SLOTS: usize = 256 * 1024;
-
-/// How many calls from native code back into JavaScript may be open at once: each one runs
-/// the interpreter's loop again on the Rust stack.
-// shortcut: a count alone; the Rust stack one re-entry needs is not measured yet, and the
-// bound is what fits a 2 MiB thread in an optimised build.
-pub const MAX_REENTRIES: u32 = 256;
 
 /// A variable reference: the cell a binding lives in once a closure captures it, shared by
 /// the frame that declares it and the closures.
@@ -126,7 +121,7 @@ impl Runtime {
         let (base, registers) = (self.stack.len(), code.registers as usize);
         let kept = if code.all_args { count } else { 0 };
         let top = base + registers + kept;
-        if top > STACK_SLOTS {
+        if top > self.stack_limit() {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -159,6 +154,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// How many slots the frames may take: the stack's, but for those of the open
+    /// re-entries.
+    fn stack_limit(&self) -> usize {
+        let reserved = self.reentries as usize * REENTRY_SLOTS as usize;
+        self.stack_slots.saturating_sub(reserved)
+    }
+
     /// Runs a call of the closure `function` that native code makes, to its end.
     pub(crate) fn run_closure(
         &mut self,
@@ -171,12 +173,23 @@ impl Runtime {
         if self.reentries == MAX_REENTRIES {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
-        self.step_taken()?;
-        self.enter_closure(function, this, new_target, Args::Slice(args), 0, construct)?;
+        self.charge(1)?;
+        // The frame that waits for this call is in the middle of an instruction.
+        let waiting = self.pc;
+        if let Some(frame) = self.frames.last_mut() {
+            frame.pc = waiting;
+        }
         self.reentries += 1;
+        let native = std::mem::replace(&mut self.in_native, false);
+        let args = Args::Slice(args);
+        if let Err(thrown) = self.enter_closure(function, this, new_target, args, 0, construct) {
+            (self.reentries, self.in_native) = (self.reentries - 1, native);
+            return Err(thrown);
+        }
         let completion = self.run();
-        self.reentries -= 1;
-        completion
+        (self.reentries, self.in_native) = (self.reentries - 1, native);
+        self.pc = waiting;
+        self.settle(completion)
     }
 
     /// The arguments the running frame was called with, when its code keeps them all.
@@ -235,7 +248,7 @@ impl Runtime {
     ) -> Result<(), Exception> {
         let base = self.stack.len();
         let top = base + code.registers as usize + extra;
-        if top > STACK_SLOTS {
+        if top > self.stack_limit() {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -266,6 +279,49 @@ impl Runtime {
         }
     }
 
+    /// The call stack as an error's `stack` has it: a line for each frame, the innermost
+    /// first, with the function's name and the place it is at.
+    pub(crate) fn stack_trace(&mut self) -> Option<crate::string::JsString> {
+        use std::fmt::Write as _;
+        let mut lines = String::new();
+        let innermost = self.frames.len().saturating_sub(1);
+        let frames = self.frames.iter().enumerate().rev().take(STACK_FRAMES);
+        for (index, frame) in frames {
+            let code = &frame.code;
+            // Where the frame goes on is just after the instruction it is in.
+            let after = if index == innermost {
+                self.pc
+            } else {
+                frame.pc
+            };
+            let offset = code.offset_at(after.saturating_sub(1) as u32);
+            let (line, column) = code.source.position(offset);
+            let name = match code.kind {
+                CodeKind::Script => "<script>".to_string(),
+                _ if code.name.is_empty() => "<anonymous>".to_string(),
+                _ => {
+                    let units: Vec<u16> = code.name.units().take(STACK_NAME_LENGTH).collect();
+                    let mut name = String::from_utf16_lossy(&units);
+                    if code.name.len() > STACK_NAME_LENGTH {
+                        name.push_str("...");
+                    }
+                    name
+                }
+            };
+            let source = &code.source.name;
+            let _ = writeln!(lines, "    at {name} ({source}:{line}:{column})");
+        }
+        // A unit a frame and for each 64 bytes, charged with the next charge.
+        let frames = self.frames.len().min(STACK_FRAMES) as u64;
+        self.owed += frames + lines.len() as u64 / BYTES_PER_UNIT;
+        // Out of room, the error has no stack, and the next charge ends the call.
+        if !self.fits(STRING_SIZE + 2 * lines.len() as u64) {
+            self.out_of_room = true;
+            return None;
+        }
+        Some(self.string(&lines))
+    }
+
     /// Runs the frame on top of the frame stack until it returns or throws.
     pub(crate) fn run(&mut self) -> Completion {
         let entry = self.frames.len();
@@ -278,12 +334,16 @@ impl Runtime {
             let at = pc;
             let (op, operands, next) = code.decode(at);
             pc = next;
+            self.pc = next;
             let mut step = self.step(op, &operands, &code, base, at, next);
             if let Ok(Step::Goto(target)) = step
                 && target <= at
             {
                 // A loop went round.
-                step = self.step_taken().map(|()| Step::Goto(target));
+                step = self.charge(1).map(|()| Step::Goto(target));
+            } else if step.is_ok() && self.owes() {
+                // What the instruction owes is paid before the next one runs.
+                step = self.charge(0).and(step);
             }
             match step {
                 Ok(Step::Next) => {}
@@ -311,7 +371,7 @@ impl Runtime {
                     loop {
                         let frame = self.frames.last_mut().expect("a frame is running");
                         let handler = frame.code.handler_at(thrower as u32);
-                        if let Some(handler) = handler.filter(|_| exception.catchable) {
+                        if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
                             frame.pc = handler.target as usize;
                             let register = frame.base + handler.register as usize;
                             self.caught = exception.at.map(|at| (exception.value.bits(), at));
@@ -331,11 +391,14 @@ impl Runtime {
     }
 
     /// The value a property key is: what `ToPropertyKey` leaves in a register.
-    fn key_value(&self, key: &Name) -> Value {
+    pub(crate) fn key_value(&self, key: &Name) -> Value {
         match self.atoms.key(key.atom()) {
             Key::Index(index) => length_value(index),
             Key::String(string) => string.clone().into(),
-            Key::Symbol(_) => key.symbol().expect("a symbol's name holds it").into(),
+            Key::Symbol(_) => {
+                let symbol = self.atoms.as_symbol(key.atom());
+                symbol.expect("the key is a symbol").into()
+            }
         }
     }
 
@@ -476,6 +539,7 @@ impl Runtime {
                 set!(0, self.name_string(kind).into())
             }
             Op::ToString => set!(0, self.to_string(&get!(1))?.into()),
+            Op::CheckCoercible => self.nullish_base(&get!(0), &get!(1), "read")?,
             Op::ToPropertyKey => {
                 let key = self.to_property_key(&get!(1))?;
                 set!(0, self.key_value(&key))
@@ -649,7 +713,9 @@ impl Runtime {
             }
             Op::Return => return Ok(Step::Return(get!(0))),
 
-            Op::Call | Op::Construct | Op::TailCall => return self.call_op(op, a, base, next),
+            Op::Call | Op::Construct | Op::TailCall => {
+                return self.call_op(op, a, code, base, next);
+            }
             Op::Closure => {
                 let code = code.code(a[1]).clone();
                 let frame = self.frame();
@@ -684,6 +750,11 @@ impl Runtime {
                     .to_vec();
                 set!(0, self.new_array(rest).into())
             }
+            Op::ForInStart => set!(0, self.for_in_start(&get!(1))?),
+            Op::ForInNext => match self.for_in_next(&get!(1))? {
+                Some(key) => set!(0, key.into()),
+                None => return Ok(jump(a[2])),
+            },
         }
         Ok(Step::Next)
     }
@@ -694,23 +765,36 @@ impl Runtime {
         &mut self,
         op: Op,
         a: &[u32; 6],
+        code: &Ref<Code>,
         base: usize,
         next: usize,
     ) -> Result<Step, Exception> {
-        let (dst, callee, this, first, count) = match op {
-            Op::Call => (a[0], a[1], Some(a[2]), a[3], a[4]),
-            Op::Construct => (a[0], a[1], None, a[2], a[3]),
-            _ => (0, a[0], Some(a[1]), a[2], a[3]),
+        let (dst, callee, this, first, count, slot) = match op {
+            Op::Call => (a[0], a[1], Some(a[2]), a[3], a[4], a[5]),
+            Op::Construct => (a[0], a[1], None, a[2], a[3], a[4]),
+            _ => (0, a[0], Some(a[1]), a[2], a[3], a[4]),
         };
         let register = |register: u32| base + register as usize;
         let function = self.stack[register(callee)].clone();
+        let callable = match op {
+            Op::Construct => self.is_constructor(&function),
+            _ => self.is_callable(&function),
+        };
+        if let (false, Some(name)) = (callable, code.callee(slot)) {
+            let kind = match op {
+                Op::Construct => "constructor",
+                _ => "function",
+            };
+            let message = format!("'{}' is not a {kind}", self.describe(name.atom()));
+            return Err(self.type_error(&message));
+        }
         let this = this.map(|this| self.stack[register(this)].clone());
         let (first, count) = (register(first), count as usize);
         let args = |rt: &Runtime| rt.stack[first..first + count].to_vec();
         let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
         match (op, this) {
             (Op::Call, Some(this)) if is_closure => {
-                self.step_taken()?;
+                self.charge(1)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
                 let (args, result) = (Args::Stack(first, count), register(dst));
                 self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)?;
@@ -722,7 +806,7 @@ impl Runtime {
                 Ok(Step::Next)
             }
             (Op::Construct, _) if is_closure && self.is_constructor(&function) => {
-                self.step_taken()?;
+                self.charge(1)?;
                 let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
                 let (args, result) = (Args::Stack(first, count), register(dst));
@@ -737,14 +821,14 @@ impl Runtime {
             // A tail call: the callee's frame takes the place of this one. A frame `new`
             // made stays, because its result is still to be checked.
             (_, Some(this)) if is_closure && !self.frame().construct => {
-                self.step_taken()?;
+                self.charge(1)?;
                 let args = args(self);
                 let callee = self.function(&function).expect("a closure");
                 let FunctionKind::Closure { code, .. } = &callee.kind else {
                     unreachable!("a closure");
                 };
                 let kept = if code.all_args { count } else { 0 };
-                if base + code.registers as usize + kept > STACK_SLOTS {
+                if base + code.registers as usize + kept > self.stack_limit() {
                     return Err(self.range_error("Maximum call stack size exceeded"));
                 }
                 let frame = self.pop_frame();

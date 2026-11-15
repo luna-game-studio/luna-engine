@@ -68,6 +68,9 @@ pub(crate) fn jit() -> Option<Jit> {
     JIT.get()
 }
 
+/// Whether this build carries the typed tier natively, which [`with_jit`] turns on.
+pub const TIER: bool = cfg!(all(feature = "jit", not(target_arch = "wasm32")));
+
 /// How many script modules' typed-tier code is in memory in this process.
 pub fn jit_modules() -> usize {
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]

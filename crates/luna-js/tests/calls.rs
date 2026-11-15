@@ -137,7 +137,7 @@ fn function_to_string_returns_the_source_text_of_the_function() {
         (x) =>  x * 2\n\
         method(a) { return a; }\n\
         function () {}\n\
-        function print() { [native code] }\n\
+        function print() {\n    [native code]\n}\n\
         function declared(a, b) { return a + b; /* kept */ }\n";
     assert_eq!(printed(source), expected);
 
@@ -359,4 +359,66 @@ fn an_element_of_arguments_is_its_parameter_until_it_is_redefined() {
         Some(8)
     );
     assert!(!host.rt.delete(&args, zero.atom()).unwrap());
+}
+
+#[test]
+fn a_call_of_what_is_not_a_function_names_what_the_source_calls() {
+    let failure = |source: &str| {
+        let mut host = Host::new();
+        let thrown = host.run("test.js", source).unwrap_err();
+        host.describe(&thrown)
+    };
+    assert_eq!(
+        failure("var object = {}; object.missing(1 ? 2 : 3);"),
+        "TypeError: 'missing' is not a function"
+    );
+    assert_eq!(
+        failure("var value = 1; value();"),
+        "TypeError: 'value' is not a function"
+    );
+    assert_eq!(
+        failure("var object = { plain: {} }; new object.plain();"),
+        "TypeError: 'plain' is not a constructor"
+    );
+    assert_eq!(
+        failure("'use strict'; function f(g) { return g.tail(); } f({});"),
+        "TypeError: 'tail' is not a function"
+    );
+    // What a call's result or a computed member is has no name in the source.
+    assert_eq!(
+        failure("function f() { return 1; } f()();"),
+        "TypeError: the value called is not a function"
+    );
+}
+
+#[test]
+fn a_null_object_throws_before_the_key_of_a_member_read_and_written_is_converted() {
+    let source = "
+        var log = '', key = { toString() { log += 'key '; return 'k'; } };
+        var value = () => { log += 'value '; return 1; };
+        var object = null;
+        try { object[key] += value(); } catch (error) { log += error.constructor.name + ' '; }
+        try { object[key]++; } catch (error) { log += error.constructor.name + ' '; }
+        // A plain assignment evaluates its right side first, and converts the key last.
+        try { object[key] = value(); } catch (error) { log += error.constructor.name + ' '; }
+        object = { k: 1 };
+        object[key] += value();
+        print(log + object.k);";
+    assert_eq!(
+        printed(source),
+        "TypeError TypeError value TypeError key value 2\n"
+    );
+}
+
+#[test]
+fn a_value_defined_on_an_element_of_arguments_reaches_its_parameter() {
+    let source = "
+        (function (a, b) {
+            Object.defineProperty(arguments, '0', { value: 20, writable: false });
+            Object.defineProperty(arguments, '1', { value: 30 });
+            print(a, arguments[0], b, arguments[1]);
+            a = 1; b = 2;
+            print(a, arguments[0], b, arguments[1]);
+        })(0, 1);";
+    assert_eq!(printed(source), "20 20 30 30\n1 20 2 2\n");
 }

@@ -15,11 +15,12 @@ fn main() {
     // table as the page compiles them, so the web build's table must be able to grow.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         println!("cargo::rustc-link-arg-cdylib=--growable-table");
-        // The compiled form of two script modules, linked into the web build for its page
+        // The compiled form of three script modules, linked into the web build for its page
         // checks to compare the typed tier with.
         let orbit = "../../crates/luna-script/examples/orbit/orbit.ts";
         compile("gate", "gate.js", "src/gate/gate.js", "gate_compiled.rs");
         compile("example.orbit", "orbit.ts", orbit, "orbit_compiled.rs");
+        compile("heap", "heap.js", "src/heap/heap.js", "heap_compiled.rs");
     }
     luna_abi::docs::embed_files(&["docs/bodies", "docs/ui"]);
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());

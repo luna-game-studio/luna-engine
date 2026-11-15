@@ -16,10 +16,11 @@ searches the page's own docs
 (`luna_search` through `docs.search`, `docs.get`), checks the linked counter and jump modules
 are listed with `build: linked` and run, checks the example counter script module runs on
 the browser backend in its script realm (pruned globals, reload, a fault at its TypeScript line,
-the 100k-row timing gate), checks the typed tier (the counter's, the orbit's and the gate's typed
-functions compiled by the page as WebAssembly: their tests, the orbit's snapshot hash against the
-interpreted run and the library linked into the module, and the 100k-row system within 1.5 times
-that library's; and a page that refuses the WebAssembly, which runs them interpreted and says
+the 100k-row timing gate), checks the typed tier (the typed functions of the counter, the orbit,
+`game.combat`, the gate and the heap fixture compiled by the page as WebAssembly: their tests, the
+orbit's snapshot hash and the heap fixture's rows against the interpreted run and the library
+linked into the module, and the 100k-row system and the heap fixture within 1.5 times that
+library's; and a page that refuses the WebAssembly, which runs them interpreted and says
 why), performs one step through `script.eval` (spawns a body, lets the page
 step, reads the body's position), renames the page with
 `platform.title.set`, drives the hidden text field (IME focus, inputmode, a composition, a paste, a
@@ -733,11 +734,16 @@ return luna.registry.get(%d, Transform).translation;"""
 JIT_START = "import('./pkg/luna_demo.js').then((m) => m.script_jit_start(%d))"
 JIT_POLL = "import('./pkg/luna_demo.js').then((m) => m.script_jit_poll())"
 JIT_FINISH = "import('./pkg/luna_demo.js').then((m) => m.script_jit_finish())"
-# The 100k-row system through the typed tier in Chrome takes at most this many times what the
-# same system compiled and linked into the module takes (Intel Core i5-14490F).
+# The 100k-row system and the heap fixture through the typed tier in Chrome take at most this
+# many times what the same system compiled and linked into the module takes (Intel Core
+# i5-14490F).
 JIT_GATE = 1.5
-# The counter's and the orbit's two tests each, on the browser backend and on QuickJS-NG.
-JIT_TESTS = 8
+# The counter's, the orbit's and `game.combat`'s two tests each, on the browser backend and on
+# QuickJS-NG.
+JIT_TESTS = 12
+# The loads whose code is linked: the gate, the orbit, three Apps per example module and
+# backend for the tests, and the heap fixture.
+JIT_COMPILES = 1 + 1 + 3 * 3 * 2 + 1
 # A page whose `WebAssembly.compile` rejects, as under a content security policy without
 # 'wasm-unsafe-eval' (which would not let the engine module itself start, so the policy cannot
 # be the page's): the engine module loads by `instantiateStreaming`, the typed tier compiles.
@@ -752,26 +758,30 @@ def script_jit(browser):
     def js(code):
         return browser.run("eval", code, timeout=120).strip()
 
-    # The gate (the page's first compile), the orbit (a later one), the Apps of the tests.
-    for stage in range(3):
+    # The gate (the page's first compile), the orbit (a later one), the Apps of the tests, the
+    # heap fixture.
+    for stage in range(4):
         js(JIT_START % stage)
         wait_for("the page compiling the typed tier's WebAssembly", 60, lambda: (js(JIT_POLL) == "true", None))
     return page_json(js(JIT_FINISH))
 
 
 def check_script_jit(browser):
-    """The typed tier on the web: the page compiles the counter's, the orbit's and the gate's
-    typed functions as WebAssembly (`script.list` counts them `jit`); the counter's and the orbit's tests pass with that code linked; the orbit's
-    snapshot hash is the same through the typed tier, from the library linked into the module
-    and interpreted; and the 100k-row system through the typed tier takes at most `JIT_GATE`
-    times what the linked library takes."""
+    """The typed tier on the web: the page compiles the typed functions of the counter, the
+    orbit, `game.combat`, the gate and the heap fixture as WebAssembly (`script.list` counts
+    them `jit`); the counter's, the orbit's and `game.combat`'s tests pass with that code
+    linked; the orbit's snapshot hash and the hash of the heap fixture's rows (objects, an
+    array, a map, captures, a module cell and `try`) are the same through the typed tier, from
+    the library linked into the module and interpreted; and the 100k-row system and the heap
+    fixture through the typed tier take at most `JIT_GATE` times what the linked library
+    takes."""
     r = script_jit(browser)
     for name, l in r["lists"].items():
         if not l or not l.get("jit", 0) > 0 or l.get("jit_error"):
             raise RuntimeError(f"script.list of {name} with the typed tier: {l}")
     tests = r["tests"]
-    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0 or len(r["compile_ms"]) != 14:
-        raise RuntimeError(f"the counter's and the orbit's tests through the typed tier: {tests}; compiles linked: {r['compile_ms']}")
+    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0 or len(r["compile_ms"]) != JIT_COMPILES:
+        raise RuntimeError(f"the example modules' tests through the typed tier: {tests}; compiles linked: {r['compile_ms']}")
     if len(set(r["orbit"].values())) != 1:
         raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
     jit, compiled = r["gate"]["jit"], r["gate"]["compiled"]
@@ -779,6 +789,12 @@ def check_script_jit(browser):
     ratio = jit["ms"] / compiled["ms"]
     if forms != ("jit", "compiled") or not jit["x"] > 0 or ratio > JIT_GATE:
         raise RuntimeError(f"script_jit_gate: the typed tier {jit['ms']} ms, compiled {compiled['ms']} ms ({forms}); the gate is {JIT_GATE}x")
+    heap = r["heap"]
+    forms = tuple(heap[f]["listed"].get("form") for f in ("jit", "compiled", "interpreted"))
+    hashes = {f: heap[f]["hash"] for f in heap}
+    heap_ratio = heap["jit"]["ms"] / heap["compiled"]["ms"]
+    if forms != ("jit", "compiled", "interpreted") or len(set(hashes.values())) != 1 or heap_ratio > JIT_GATE:
+        raise RuntimeError(f"the heap fixture by form: {forms}, hashes {hashes}, the typed tier {heap['jit']['ms']} ms, compiled {heap['compiled']['ms']} ms; the gate is {JIT_GATE}x")
     return {
         # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
         # are twelve loads in one call, whose compiles wait for it to return.
@@ -787,6 +803,10 @@ def check_script_jit(browser):
         "tests": tests,
         "orbit": r["orbit"],
         "gate": {"jit_ms": jit["ms"], "compiled_ms": compiled["ms"], "ratio": round(ratio, 3)},
+        "heap": {
+            "hash": hashes["jit"], "jit_ms": heap["jit"]["ms"], "compiled_ms": heap["compiled"]["ms"],
+            "interpreted_ms": heap["interpreted"]["ms"], "ratio": round(heap_ratio, 3),
+        },
     }
 
 

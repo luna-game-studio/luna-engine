@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use crate::limits::CELLS_PER_UNIT;
 use std::fmt;
 
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
@@ -67,6 +67,9 @@ impl Atom {
     pub const INFINITY: Atom = Atom(40);
     pub const ARGUMENTS: Atom = Atom(41);
     pub const CALLEE: Atom = Atom(42);
+    pub const STACK: Atom = Atom(43);
+    pub const CAUSE: Atom = Atom(44);
+    pub const ERRORS: Atom = Atom(45);
 
     /// The atom of the integer `index`, when it is below 2^31.
     pub const fn from_index(index: u32) -> Option<Atom> {
@@ -233,7 +236,7 @@ const SYMBOLS: [&str; 13] = [
 ];
 
 /// The strings of the predefined names after the symbols, in the order of their ids.
-const MORE_NAMES: [&str; 16] = [
+const MORE_NAMES: [&str; 19] = [
     "default",
     "number",
     "string",
@@ -250,6 +253,9 @@ const MORE_NAMES: [&str; 16] = [
     "Infinity",
     "arguments",
     "callee",
+    "stack",
+    "cause",
+    "errors",
 ];
 
 /// How many atoms every table starts with and never drops.
@@ -270,11 +276,23 @@ enum Entry {
     Symbol(Symbol),
 }
 
+/// A slot of [`AtomTable::slots`] that holds no id.
+const EMPTY: u32 = u32::MAX;
+
+/// How many probes a lookup of a string makes before each further one is charged as fuel.
+const FREE_PROBES: u64 = 4;
+
 /// The atoms of one runtime.
 pub struct AtomTable {
-    /// The atom of each string that has one. Declared before `entries`, so that a table
-    /// gives its strings back in the order of their ids.
-    strings: HashMap<JsString, Atom>,
+    /// Where the atom of each string that has one is: open addressing on the string's hash,
+    /// probed linearly, a slot holding an id or `EMPTY`, never more than half of them full.
+    /// The hash is QuickJS's, which a script can make collide: the probes past the fourth
+    /// of each lookup are counted and the runtime charges them as fuel.
+    slots: Vec<u32>,
+    /// How many slots hold an id.
+    used: usize,
+    /// The probes to charge.
+    excess: u64,
     /// What each atom that is not an integer stands for, by its id; `None` where an entry
     /// was dropped and its id waits for the next one.
     entries: Vec<Option<Entry>>,
@@ -287,7 +305,9 @@ impl AtomTable {
     /// allocated in `heap`.
     pub fn new(heap: &mut Heap) -> AtomTable {
         let mut table = AtomTable {
-            strings: HashMap::new(),
+            slots: vec![EMPTY; 256],
+            used: 0,
+            excess: 0,
             entries: Vec::new(),
             free: Vec::new(),
         };
@@ -310,14 +330,74 @@ impl AtomTable {
         if let Some(atom) = array_index(string).and_then(Atom::from_index) {
             return Name::fixed(atom);
         }
-        if let Some((held, atom)) = self.strings.get_key_value(string) {
-            let hold = held.clone().into();
-            return Name { atom: *atom, hold };
-        }
+        let slot = match self.find(string) {
+            Ok(atom) => return self.name(atom),
+            Err(slot) => slot,
+        };
         let atom = self.push(|_| Entry::String(string.clone()));
-        self.strings.insert(string.clone(), atom);
+        self.slots[slot] = atom.0;
+        self.used += 1;
+        if self.used * 2 > self.slots.len() {
+            self.rebuild(self.slots.len() * 2);
+        }
         let hold = string.clone().into();
         Name { atom, hold }
+    }
+
+    /// The atom of `string`, or the empty slot where it goes.
+    fn find(&mut self, string: &JsString) -> Result<Atom, usize> {
+        let mask = self.slots.len() - 1;
+        // The hash's bits are mixed first, so hashes that differ in their low bits only, as
+        // those of names that differ in their last character do, do not fill neighbouring
+        // slots and probe through them.
+        let bits = self.slots.len().trailing_zeros();
+        let mixed = u64::from(string.hash()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut slot = (mixed >> (64 - bits).min(63)) as usize & mask;
+        let (mut probes, mut compared): (u64, u64) = (0, 0);
+        let found = loop {
+            let id = self.slots[slot];
+            if id == EMPTY {
+                break Err(slot);
+            }
+            if let Some(Entry::String(held)) = &self.entries[id as usize]
+                && held.hash() == string.hash()
+            {
+                // A comparison of contents reads up to the whole name: a unit for each 64
+                // code units of it, free probes or not.
+                compared += held.comparison_units(string, false);
+                if held == string {
+                    break Ok(Atom(id));
+                }
+            }
+            slot = (slot + 1) & mask;
+            probes += 1;
+        };
+        self.excess += probes.saturating_sub(FREE_PROBES) + compared;
+        found
+    }
+
+    /// Places every string's id again, in `size` slots.
+    fn rebuild(&mut self, size: usize) {
+        self.slots = vec![EMPTY; size];
+        self.used = 0;
+        for id in 0..self.entries.len() {
+            let string = match &self.entries[id] {
+                Some(Entry::String(string)) => string.clone(),
+                _ => continue,
+            };
+            let slot = self.find(&string).expect_err("each string has one entry");
+            self.slots[slot] = id as u32;
+            self.used += 1;
+        }
+    }
+
+    /// The probes past the fourth of each lookup since the last time this was asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess != 0
+    }
+
+    pub(crate) fn take_excess(&mut self) -> u64 {
+        std::mem::take(&mut self.excess)
     }
 
     /// A new symbol: a key equal to no other, whatever its description.
@@ -377,22 +457,27 @@ impl AtomTable {
     }
 
     /// Drops every entry that nothing but this table refers to, in the order of the ids,
-    /// and keeps the ids for the entries made next. The predefined ones stay.
+    /// and keeps the ids for the entries made next. The predefined ones stay. The entries
+    /// visited, and the slots of a rebuild, are owed as fuel at the cycle passes' rate.
     pub fn sweep(&mut self) {
+        let mut visited = (self.entries.len() - FIXED) as u64;
+        let mut strings = false;
         for id in FIXED..self.entries.len() {
             let unused = match &self.entries[id] {
-                // The table itself refers to a string twice: here and in `strings`.
-                Some(Entry::String(string)) => string.references() == 2,
+                Some(Entry::String(string)) => string.references() == 1,
                 Some(Entry::Symbol(symbol)) => symbol.0.count() == 1,
                 None => false,
             };
             if unused {
-                if let Some(Entry::String(string)) = self.entries[id].take() {
-                    self.strings.remove(&string);
-                }
+                strings |= matches!(self.entries[id].take(), Some(Entry::String(_)));
                 self.free.push(id as u32);
             }
         }
+        if strings {
+            visited += self.slots.len() as u64;
+            self.rebuild(self.slots.len());
+        }
+        self.excess += visited.div_ceil(CELLS_PER_UNIT);
     }
 
     /// How many entries the table has.

@@ -79,3 +79,23 @@ fn the_deepest_function_the_typer_takes_lowers_compiles_and_runs_on_a_1_mib_stac
     assert_eq!(run(deepest, Form::Jit), Some(row.clone()));
     assert_eq!(run(deepest, Form::Wasm), Some(row));
 }
+
+#[test]
+fn arena_records_arrays_and_maps_lower_to_the_runtime_s_calls() {
+    heap_operations();
+}
+
+#[test]
+fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
+    try_paths();
+}
+
+#[test]
+fn a_closure_s_captures_are_read_from_the_capture_record() {
+    closure_captures();
+}
+
+#[test]
+fn module_cells_written_by_generated_code_are_seen_through_the_cell_block() {
+    module_cells();
+}

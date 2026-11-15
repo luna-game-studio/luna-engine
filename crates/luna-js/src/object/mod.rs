@@ -11,12 +11,12 @@ mod function;
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
-use crate::string::JsString;
+use crate::string::{JsString, comparison_units};
 
 pub use crate::shape::Flags;
-pub use function::{Call, Completion, Function, NativeFn};
+pub use function::{Bound, Call, Completion, Function, NativeFn};
 pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
 
 /// A reference to an object.
@@ -36,7 +36,7 @@ pub enum Class {
     /// array is extensible with a writable `length` equal to their count.
     Array(Option<Vec<Value>>),
     Function(Box<Function>),
-    BoundFunction,
+    BoundFunction(Box<Bound>),
     Arguments,
     Error,
     /// A wrapper of the boolean it holds; so the next four of their primitives.
@@ -75,6 +75,8 @@ pub struct JsObject {
     extensible: bool,
     /// How often a property was deleted or its attributes changed, while the shape is shared.
     reshapes: u8,
+    /// Whether the prototype can never change: `%Object.prototype%`'s.
+    fixed_proto: bool,
 }
 
 impl JsObject {
@@ -108,6 +110,7 @@ impl Accounted for JsObject {
         let class = match &self.class {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
+            Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -124,6 +127,12 @@ impl Trace for JsObject {
         match &self.class {
             Class::Array(Some(elements)) => elements.iter().for_each(|value| tracer.value(value)),
             Class::Function(function) => function.trace(tracer),
+            Class::BoundFunction(bound) => {
+                tracer.value(&bound.target);
+                tracer.value(&bound.end);
+                tracer.value(&bound.this);
+                bound.args.iter().for_each(|value| tracer.value(value));
+            }
             Class::Boolean(value)
             | Class::Number(value)
             | Class::String(value)
@@ -246,6 +255,60 @@ pub fn length_value(number: u32) -> Value {
     i32::try_from(number).map_or_else(|_| Value::number(f64::from(number)), Value::int32)
 }
 
+/// The keys `[[OwnPropertyKeys]]` lists, counted against the memory cap for as long as
+/// they are held, iterated or not.
+pub struct Keys {
+    list: Vec<Name>,
+    _room: Ref<Room>,
+}
+
+impl Keys {
+    /// The list, no longer counted.
+    pub fn into_vec(self) -> Vec<Name> {
+        self.list
+    }
+}
+
+impl std::ops::Deref for Keys {
+    type Target = Vec<Name>;
+
+    fn deref(&self) -> &Vec<Name> {
+        &self.list
+    }
+}
+
+impl std::ops::DerefMut for Keys {
+    fn deref_mut(&mut self) -> &mut Vec<Name> {
+        &mut self.list
+    }
+}
+
+impl IntoIterator for Keys {
+    type Item = Name;
+    type IntoIter = KeysIter;
+
+    fn into_iter(self) -> KeysIter {
+        KeysIter {
+            keys: self.list.into_iter(),
+            _room: self._room,
+        }
+    }
+}
+
+/// The keys of [`Keys`], counted against the memory cap until the last is taken.
+pub struct KeysIter {
+    keys: std::vec::IntoIter<Name>,
+    _room: Ref<Room>,
+}
+
+impl Iterator for KeysIter {
+    type Item = Name;
+
+    fn next(&mut self) -> Option<Name> {
+        self.keys.next()
+    }
+}
+
 impl Runtime {
     // Creating objects.
 
@@ -263,6 +326,7 @@ impl Runtime {
             class,
             extensible: true,
             reshapes: 0,
+            fixed_proto: false,
         })
     }
 
@@ -496,7 +560,8 @@ impl Runtime {
         if self.proto(object).bits() == proto.bits() {
             return Ok(true);
         }
-        if !self.heap.get(object).extensible {
+        let payload = self.heap.get(object);
+        if !payload.extensible || payload.fixed_proto {
             return Ok(false);
         }
         let mut above = proto.to_ref::<JsObject>();
@@ -504,6 +569,7 @@ impl Runtime {
             if Ref::ptr_eq(&ancestor, object) {
                 return Ok(false);
             }
+            self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
         }
         match self.shape_to_change(object) {
@@ -517,6 +583,11 @@ impl Runtime {
         Ok(true)
     }
 
+    /// Makes the prototype of `object` one that `[[SetPrototypeOf]]` never changes.
+    pub(crate) fn fix_prototype(&mut self, object: &Object) {
+        self.heap.get_mut(object).fixed_proto = true;
+    }
+
     /// `[[IsExtensible]]`.
     pub fn is_extensible(&mut self, object: &Object) -> Result<bool, Exception> {
         Ok(self.heap.get(object).extensible)
@@ -524,7 +595,7 @@ impl Runtime {
 
     /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&mut self, object: &Object) -> Result<bool, Exception> {
-        self.array_to_ordinary_properties(object);
+        self.array_to_ordinary_properties(object)?;
         self.heap.get_mut(object).extensible = false;
         Ok(true)
     }
@@ -595,6 +666,13 @@ impl Runtime {
             }
             let parted =
                 defined && (descriptor.is_accessor() || descriptor.writable == Some(false));
+            if let (true, false, Some(value)) =
+                (defined, descriptor.is_accessor(), &descriptor.value)
+            {
+                // The parameter gets the value, also when this ends the sharing.
+                let parameter = self.heap.payload_mut::<VarRef>(&cell);
+                parameter.expect("a variable reference").0 = value.clone();
+            }
             if let (false, Some(Own::Slot(slot, flags))) = (parted, self.own(object, key.atom())) {
                 self.set_slot(object, slot, cell);
                 self.reflag_property(object, slot, flags.with(Flags::VARREF));
@@ -610,6 +688,11 @@ impl Runtime {
                 || (descriptor.is_data() && is_accessor)
             {
                 return false;
+            }
+            if let Some(value) = &descriptor.value {
+                // A long string compared with the value is owed as fuel.
+                let current = self.slot(object, slot);
+                self.owed += comparison_units(value, &current, false);
             }
             if is_accessor {
                 let (get, set) = self.accessor(object, slot);
@@ -674,6 +757,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(false);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -701,6 +785,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(Value::UNDEFINED);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -751,6 +836,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 break;
             };
+            self.charge(1)?;
             current = proto;
         }
         // A writable data property was found, or none: the receiver gets the value.
@@ -774,7 +860,7 @@ impl Runtime {
     pub fn delete(&mut self, object: &Object, atom: Atom) -> Result<bool, Exception> {
         if let Some(Own::Element(_)) = self.own(object, atom) {
             // A hole: the array keeps its other elements as ordinary properties.
-            self.array_to_ordinary_properties(object);
+            self.array_to_ordinary_properties(object)?;
         }
         match self.own(object, atom) {
             Some(Own::Slot(_, flags)) if !flags.has(Flags::CONFIGURABLE) => Ok(false),
@@ -788,7 +874,13 @@ impl Runtime {
 
     /// `[[OwnPropertyKeys]]`: the array indices in ascending order, then the other strings
     /// and then the symbols, each in the order the properties were created.
-    pub fn own_property_keys(&mut self, object: &Object) -> Result<Vec<Name>, Exception> {
+    /// The list is counted against the memory cap while it is held.
+    pub fn own_property_keys(&mut self, object: &Object) -> Result<Keys, Exception> {
+        let payload = self.heap.get(object);
+        let count = payload.fast_elements().map_or(0, <[Value]>::len) as u64
+            + self.heap.get(&payload.shape).props().len() as u64;
+        self.charge(count)?;
+        let room = self.room(count * Room::KEY)?;
         let payload = self.heap.get(object);
         let elements = payload.fast_elements().map_or(0, <[Value]>::len) as u32;
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
@@ -806,7 +898,10 @@ impl Runtime {
         keys.extend(indices.into_iter().map(|(_, key)| key));
         keys.extend(strings);
         keys.extend(symbols);
-        Ok(keys)
+        Ok(Keys {
+            list: keys,
+            _room: room,
+        })
     }
 
     // ECMA-262's SetIntegrityLevel and TestIntegrityLevel.
@@ -816,6 +911,8 @@ impl Runtime {
             return Ok(false);
         }
         for key in self.own_property_keys(object)? {
+            // Each key may change the object's layout: the charge sees the cap passed.
+            self.charge(1)?;
             let Some(current) = self.get_own_property(object, key.atom())? else {
                 continue;
             };

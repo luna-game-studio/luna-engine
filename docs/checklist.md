@@ -455,7 +455,7 @@
 - [x] 设计：`luna-js`、类型层 JIT、网页分工、编译器输入为 JavaScript，ADR 0050–0053，切片 E0、A1–K2 共 55 个 — #461
 - [x] E0 移除 V8：特性、依赖、后端、测试、门槛和文档 — #462
 - [x] 包 1 核心（A1–A4）：`luna-js` 的值、堆、atom、字符串与 `luna-js-num`；对象、shape、属性、原生函数；oxc 前端、寄存器字节码、全局代码与 test262 运行器；函数、闭包、调用、异常与尾调用 — #463
-- [ ] 包 2 全局对象、对照与限额（A5、A6、H1）：全局对象与基础对象（第 19–20 章）；测试专用的官方 QuickJS、语料与程序生成器；fuel、计量内存、栈，原生与 wasm32 一致 — #467
+- [x] 包 2 全局对象、对照与限额（A5、A6、H1）：全局对象与基础对象（第 19–20 章）；测试专用的官方 QuickJS、语料与程序生成器；fuel、计量内存、栈，原生与 wasm32 一致 — #467
 - [ ] 包 3 语言（B1–B5）：解构、展开、迭代、模板与计算键；类与私有名；生成器；Promise、任务队列、async 函数与异步迭代；Annex B 的语言部分与非严格模式 — #469
 - [ ] 包 4 数字与文本（C1、C2、C3、C8、C11）：`Number` 与 `Math`（`dtoa` 移植进 `luna-js-num`）、`BigInt`、`String`（不含正则）与 URI 函数、`JSON`、`Date` — #474
 - [ ] 包 5 集合、迭代与反射（C4、C7、C9、C10、C12）：`Array`；`Map`、`Set`、`WeakMap`、`WeakSet` 与 `groupBy`；`Iterator` 及其辅助方法；`Reflect` 与 `Proxy`；`WeakRef` 与 `FinalizationRegistry` — #477
@@ -465,7 +465,7 @@
 - [ ] 包 9 嵌入与切换（H2、H3、H4、Q1、Q2）：嵌入 API 与上下文模板；`luna.script` 的 `Backend::Luna`（原生与网页模块）；`luna-js` 成为默认、编译器的参照随之迁移；移除 QuickJS-NG — #495
 - [ ] 包 10 Intl（I1–I7）：locale 与协商、`Intl.Locale`；`NumberFormat` 与 `PluralRules`；`Collator`、`Segmenter`；`DateTimeFormat`；`ListFormat`、`DisplayNames`、`RelativeTimeFormat`、`DurationFormat`；构建里的 Intl 数据与 `luna.script` 里的 Intl；Intl 符合度扫尾 — #500
 - [ ] 包 11 提速（P1–P3）：内联缓存与反馈；快速路径与分发；无类型脚本的耗时与 V8-v7 门槛 — #507
-- [ ] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
+- [x] 包 12 类型层（J1–J5）：Cranelift 降级与 `Library::Jit`；类型层上的编辑循环与带它的构建；网页上降到 WebAssembly；T4 的构造进两种降级（在 T4 之后） — #510
 - [ ] 包 13 编译器读 JavaScript（K1、K2）：工具产出的 JavaScript 作为输入与组合的 source map；`luna-js` 上的编译形式（在包 9 和 T4 之后） — #515
 
 ## D. 遗留缺口

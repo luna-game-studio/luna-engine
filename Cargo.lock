@@ -2906,8 +2906,10 @@ version = "0.1.0"
 dependencies = [
  "icu_properties",
  "luna-js-num",
+ "luna-js-oracle",
  "oxc_allocator",
  "oxc_ast",
+ "oxc_ast_visit",
  "oxc_diagnostics",
  "oxc_parser",
  "oxc_semantic",
@@ -2922,6 +2924,13 @@ dependencies = [
  "libm",
  "luna-script-rt",
  "rquickjs",
+]
+
+[[package]]
+name = "luna-js-oracle"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

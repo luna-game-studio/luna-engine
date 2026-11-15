@@ -248,6 +248,32 @@ impl Call {
         channel: u32,
         cursor: f64,
     ) -> Result<Events<T>, Fault> {
+        self.events_as(site, channel, cursor, size_of::<T>(), |bytes| {
+            let mut r: T = zeroed();
+            bytes_mut(&mut r).copy_from_slice(bytes);
+            r
+        })
+    }
+
+    /// [`Call::events`] of records of `size` bytes, each as its bytes.
+    pub fn events_bytes(
+        &mut self,
+        site: u32,
+        channel: u32,
+        cursor: f64,
+        size: usize,
+    ) -> Result<Events<Vec<u8>>, Fault> {
+        self.events_as(site, channel, cursor, size, <[u8]>::to_vec)
+    }
+
+    fn events_as<T>(
+        &mut self,
+        site: u32,
+        channel: u32,
+        cursor: f64,
+        size: usize,
+        record: impl Fn(&[u8]) -> T,
+    ) -> Result<Events<T>, Fault> {
         let valid = cursor >= 0.0 && cursor.fract() == 0.0;
         let mut next = if valid { cursor as u64 } else { 0 };
         let events = self.host.read_events(channel, &mut next);
@@ -263,12 +289,10 @@ impl Call {
             next: next as f64,
         };
         for e in events {
-            if e.record.len() != size_of::<T>() {
+            if e.record.len() != size {
                 return Err(Fault::host(site, status::INVALID));
             }
-            let mut r: T = zeroed();
-            bytes_mut(&mut r).copy_from_slice(&e.record);
-            out.records.push(r);
+            out.records.push(record(&e.record));
             out.heads
                 .push((e.seq as f64, e.step as f64, e.resimulating));
         }
@@ -659,6 +683,11 @@ impl<'a> Writer<'a> {
     /// A record as its layout's bytes.
     pub fn record<T: Plain>(&mut self, v: &T) -> Result<(), i32> {
         self.put(bytes(v))
+    }
+
+    /// Values encoded already.
+    pub fn bytes(&mut self, b: &[u8]) -> Result<(), i32> {
+        self.put(b)
     }
 
     /// How many bytes were written.

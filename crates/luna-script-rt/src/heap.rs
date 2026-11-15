@@ -505,12 +505,37 @@ impl<K: MapKey, V: Copy> JsMap<K, V> {
 
     /// An iteration over the entries, from the first: `for (const [k, v] of m)`.
     pub fn walk(&self) -> Walk<'_, K, V> {
-        let mut walks = self.walks.borrow_mut();
-        walks.push(0);
         Walk {
             map: self,
-            slot: walks.len() - 1,
+            slot: self.start(),
         }
+    }
+
+    /// Starts an iteration over the entries, from the first: its place among the map's
+    /// iterations, which [`JsMap::next_at`] moves and [`JsMap::end`] ends.
+    pub fn start(&self) -> usize {
+        let mut walks = self.walks.borrow_mut();
+        walks.push(0);
+        walks.len() - 1
+    }
+
+    /// The next entry of iteration `slot`, which it moves past; `None` at the end.
+    pub fn next_at(&self, slot: usize) -> Option<(K, V)> {
+        let entries = self.entries.borrow();
+        let mut walks = self.walks.borrow_mut();
+        let at = walks.get_mut(slot)?;
+        while let Some(e) = entries.get(*at) {
+            *at += 1;
+            if e.is_some() {
+                return *e;
+            }
+        }
+        None
+    }
+
+    /// Ends iteration `slot` and every one started after it.
+    pub fn end(&self, slot: usize) {
+        self.walks.borrow_mut().truncate(slot);
     }
 }
 
@@ -525,15 +550,7 @@ impl<K: MapKey, V: Copy> Walk<'_, K, V> {
     /// The next entry, which the iteration moves past; `None` at the end.
     #[allow(clippy::should_implement_trait)] // the map changes between two entries
     pub fn next(&self) -> Option<(K, V)> {
-        let entries = self.map.entries.borrow();
-        let at = &mut self.map.walks.borrow_mut()[self.slot];
-        while let Some(e) = entries.get(*at) {
-            *at += 1;
-            if e.is_some() {
-                return *e;
-            }
-        }
-        None
+        self.map.next_at(self.slot)
     }
 }
 

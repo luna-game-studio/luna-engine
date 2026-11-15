@@ -1,0 +1,855 @@
+//! A generator of programs from a seed, for comparing `luna-js` with an oracle: every
+//! operator over the edge values of [`EDGES`], and statements over what the engine has:
+//! expressions and their coercions, objects and arrays whose shapes change, closures,
+//! exceptions and control flow. A program prints what it computes through the printer of
+//! [`crate::testing::oracle`], and [`check`] runs it on both engines and reduces a
+//! difference to the statements that keep it.
+//!
+//! A generated program stays inside what the two engines are compared on. It never reads
+//! a message or `stack`, never recurses or grows a value without bound, never lists the
+//! keys of an intrinsic or of the global object, and uses `**` only where ECMA-262 gives
+//! the result exactly: the other powers are the math library's.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use crate::testing::oracle::{Ended, Outcome, difference, program, run};
+
+/// The edge values operands take, as JavaScript writes them.
+pub const EDGES: &[&str] = &[
+    "NaN",
+    "0",
+    "-0",
+    "Infinity",
+    "-Infinity",
+    "1",
+    "-1",
+    "0.5",
+    "-1.5",
+    "2147483647",
+    "2147483648",
+    "2147483649",
+    "-2147483648",
+    "-2147483649",
+    "4294967295",
+    "4294967296",
+    "4294967297",
+    "9007199254740991",
+    "9007199254740992",
+    "9007199254740993",
+    "-9007199254740992",
+    "-9007199254740993",
+    "1e21",
+    "1e-7",
+    "5e-324",
+    "1.7976931348623157e308",
+    "\"\"",
+    "\"\\uD800\"",
+    "\"a\\uDC00\"",
+    "\"1\"",
+    "\" 12 \"",
+    "\"0x1f\"",
+    "\"abc\"",
+    "\"1e3\"",
+    "\"-0\"",
+    "null",
+    "undefined",
+    "true",
+    "false",
+    "({})",
+    "[]",
+    "[7]",
+    "[1, 2]",
+    "({ valueOf: function () { return 42; } })",
+    "({ toString: function () { return \"7\"; } })",
+    "({ valueOf: function () { return \"v\"; }, toString: function () { return \"s\"; } })",
+    "({ valueOf: function () { return {}; }, toString: function () { return {}; } })",
+    "({ [Symbol.toPrimitive]: function (hint) { return hint; } })",
+    "Symbol.for(\"s\")",
+    "(function f(a) { return a; })",
+];
+
+/// How an operator is written around its operands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// Between two operands.
+    Binary,
+    /// Before one operand.
+    Prefix,
+    /// An assignment to a variable that holds the left operand.
+    Assign,
+    /// `++` or `--` before or after a variable that holds the operand.
+    Update,
+    /// `?:`, whose test is the left operand.
+    Conditional,
+}
+
+/// Every operator, by the name the generator records it under.
+pub const OPERATORS: &[&str] = &[
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "**",
+    "|",
+    "&",
+    "^",
+    "<<",
+    ">>",
+    ">>>",
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "==",
+    "!=",
+    "===",
+    "!==",
+    "&&",
+    "||",
+    "??",
+    "in",
+    "instanceof",
+    ",",
+    "unary -",
+    "unary +",
+    "!",
+    "~",
+    "typeof",
+    "void",
+    "=",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "**=",
+    "|=",
+    "&=",
+    "^=",
+    "<<=",
+    ">>=",
+    ">>>=",
+    "&&=",
+    "||=",
+    "??=",
+    "prefix ++",
+    "prefix --",
+    "postfix ++",
+    "postfix --",
+    "?:",
+];
+
+/// The operands a power takes opposite an edge value: with one of these as base or as
+/// exponent ECMA-262 gives the result exactly.
+const POWERS: &[&str] = &["NaN", "0", "-0", "Infinity", "-Infinity", "1"];
+
+/// The operators statements outside the table of edge values draw from.
+const BINARY: &[&str] = &[
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "|",
+    "&",
+    "^",
+    "<<",
+    ">>",
+    ">>>",
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "==",
+    "!=",
+    "===",
+    "!==",
+    "&&",
+    "||",
+    "??",
+    "in",
+    "instanceof",
+    ",",
+];
+const PREFIX: &[&str] = &["-", "+", "!", "~", "typeof", "void"];
+const ASSIGN: &[&str] = &[
+    "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "<<=", ">>=", ">>>=", "&&=", "||=", "??=",
+];
+/// Calls of built-in functions an expression makes: each `@` is an argument.
+const CALLS: &[&str] = &[
+    "String(@)",
+    "Boolean(@)",
+    "parseInt(@, @)",
+    "parseFloat(@)",
+    "isNaN(@)",
+    "isFinite(@)",
+    "Object.is(@, @)",
+    "Array.isArray(@)",
+    "Object.keys(keyed(@))",
+    "Object.values(keyed(@))",
+    "Object.entries(keyed(@))",
+    "Object.getOwnPropertyNames(keyed(@))",
+    "Object.assign({}, keyed(@), keyed(@))",
+    "Object.isFrozen(@)",
+    "Object.isExtensible(@)",
+];
+/// The property names objects are given.
+const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
+
+/// What every program starts with: `t`, the variable assignments of the table of edge
+/// values go through, and what keeps a program inside what is compared. `cap` keeps a
+/// stored string short. `flat` keeps an array out of an array, so that no array holds
+/// itself, and `near` keeps a key of an array a small index or no index, so that no array
+/// is long: converting an array to a string visits every index below its length, and
+/// itself again when it holds itself. `keyed` keeps a string from what lists an object's
+/// keys, until a String object has its indices and `length` as keys.
+const START: &[&str] = &[
+    "var t;",
+    "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
+    "function flat(x) { return Array.isArray(x) ? x.length : x; }",
+    "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
+    "function keyed(x) { return typeof x === \"string\" ? x.length : x; }",
+];
+
+fn form(operator: usize) -> Form {
+    match OPERATORS[operator] {
+        "unary -" | "unary +" | "!" | "~" | "typeof" | "void" => Form::Prefix,
+        "prefix ++" | "prefix --" | "postfix ++" | "postfix --" => Form::Update,
+        "?:" => Form::Conditional,
+        name if name.ends_with('=')
+            && !matches!(name, "<=" | ">=" | "==" | "!=" | "===" | "!==") =>
+        {
+            Form::Assign
+        }
+        _ => Form::Binary,
+    }
+}
+
+/// How many operands the operator at `operator` of [`OPERATORS`] takes edge values as.
+pub fn operands(operator: usize) -> usize {
+    match form(operator) {
+        Form::Prefix | Form::Update => 1,
+        Form::Binary | Form::Assign | Form::Conditional => 2,
+    }
+}
+
+/// The expression that applies the operator at `operator` to `left` and `right`.
+fn apply(operator: usize, left: &str, right: &str) -> String {
+    let name = OPERATORS[operator];
+    match form(operator) {
+        Form::Binary => format!("(({left}) {name} ({right}))"),
+        Form::Prefix => format!("({} ({left}))", name.trim_start_matches("unary ")),
+        Form::Assign => format!("(t = ({left}), [t {name} ({right}), t])"),
+        Form::Conditional => format!("(({left}) ? ({right}) : \"else\")"),
+        Form::Update => match name.split_once(' ').expect("an update has a side") {
+            ("prefix", sign) => format!("(t = ({left}), [{sign}t, t])"),
+            (_, sign) => format!("(t = ({left}), [t{sign}, t])"),
+        },
+    }
+}
+
+/// The statement `body`, with what it throws printed.
+fn guarded(body: &str) -> String {
+    format!("try {{ {body} }} catch (e) {{ out(e); }}")
+}
+
+/// SplitMix64.
+pub struct Rng(u64);
+
+impl Rng {
+    /// A generator that starts from `seed`.
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+
+    /// The next 64 bits.
+    pub fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `n`.
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.bits() % n as u64) as usize
+    }
+
+    /// True `percent` times of a hundred.
+    pub fn chance(&mut self, percent: u64) -> bool {
+        self.bits() % 100 < percent
+    }
+
+    /// One of `items`.
+    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+/// A generated program.
+pub struct Generated {
+    /// Its statements, in order: each stands on its own, so that a program without some
+    /// of them is still a program.
+    pub statements: Vec<String>,
+    /// The operands the program's table of edge values gives operators: the index of an
+    /// operator in [`OPERATORS`], the index of an edge value in [`EDGES`], and which
+    /// operand the value is, 0 or 1.
+    pub reached: BTreeSet<(usize, usize, usize)>,
+}
+
+impl Generated {
+    /// The program's text.
+    pub fn source(&self) -> String {
+        self.statements.join("\n")
+    }
+}
+
+struct Generator {
+    rng: Rng,
+    /// The names an expression reads.
+    names: Vec<String>,
+    /// Those of `names` an expression assigns.
+    assignable: Vec<String>,
+    /// The objects and the arrays statements change: never assigned, so each stays one.
+    objects: Vec<String>,
+    arrays: Vec<String>,
+    /// How many functions are declared: `f0`, `f1`, and so on. A function's body calls
+    /// the ones declared before it, so no call recurses.
+    functions: usize,
+    /// Whether expressions may call functions and read properties: not in a getter, which
+    /// a read of its own property would run again without end.
+    calls: bool,
+    /// Whether expressions are in a function, where `arguments` is, and in a strict one,
+    /// where `this` is not the global object.
+    function: Option<bool>,
+    /// What the next name made is numbered.
+    next: usize,
+}
+
+impl Generator {
+    fn edge(&mut self) -> String {
+        (*self.rng.pick(EDGES)).to_string()
+    }
+
+    fn leaf(&mut self) -> String {
+        match self.rng.below(10) {
+            0..=3 => self.edge(),
+            4 => (self.rng.below(12) as i64 - 3).to_string(),
+            5 => {
+                let strings = ["\"a\"", "\"b\"", "\"length\"", "\"0\"", "\"1\""];
+                (*self.rng.pick(&strings)).to_string()
+            }
+            6 if self.function == Some(true) => "this".to_string(),
+            6 if self.function.is_some() => "arguments".to_string(),
+            _ if self.names.is_empty() => self.edge(),
+            _ => self.rng.pick(&self.names).clone(),
+        }
+    }
+
+    /// An expression at most `depth` operators deep.
+    fn expr(&mut self, depth: u32) -> String {
+        if depth == 0 || self.rng.chance(25) {
+            return self.leaf();
+        }
+        let d = depth - 1;
+        match self.rng.below(if self.calls { 11 } else { 6 }) {
+            0..=2 => {
+                let operator = *self.rng.pick(BINARY);
+                format!("({} {operator} {})", self.expr(d), self.expr(d))
+            }
+            3 => format!("({} {})", *self.rng.pick(PREFIX), self.expr(d)),
+            4 => format!("({} ? {} : {})", self.expr(d), self.expr(d), self.expr(d)),
+            5 if self.rng.chance(50) => format!("[{}, {}]", self.expr(d), self.expr(d)),
+            5 => format!("({{ a: {}, b: {} }})", self.expr(d), self.expr(d)),
+            6 => {
+                let mut call = String::new();
+                for part in self.rng.pick(CALLS).split_inclusive('@') {
+                    match part.strip_suffix('@') {
+                        Some(before) => call = call + before + &self.expr(d),
+                        None => call += part,
+                    }
+                }
+                call
+            }
+            7 if self.functions > 0 => {
+                let function = format!("f{}", self.rng.below(self.functions));
+                let (a, b) = (self.expr(d), self.expr(d));
+                match self.rng.below(6) {
+                    0 => format!("{function}.call({a}, {b})"),
+                    1 => format!("{function}.apply({a}, [{b}, {a}])"),
+                    2 => format!("{function}.bind({a}, {b})({a})"),
+                    3 => format!("new {function}({a}, {b})"),
+                    _ => format!("{function}({a}, {b})"),
+                }
+            }
+            8 => {
+                let property = *self.rng.pick(PROPERTIES);
+                match self.rng.below(5) {
+                    0 if !self.objects.is_empty() => {
+                        format!("{}.{property}", self.rng.pick(&self.objects))
+                    }
+                    1 if !self.objects.is_empty() => {
+                        format!("{}[{}]", self.rng.pick(&self.objects).clone(), self.expr(d))
+                    }
+                    2 if !self.arrays.is_empty() => {
+                        format!("{}[{}]", self.rng.pick(&self.arrays), self.rng.below(8))
+                    }
+                    3 if !self.arrays.is_empty() => {
+                        format!("{}.length", self.rng.pick(&self.arrays))
+                    }
+                    _ => format!("({}).{property}", self.expr(d)),
+                }
+            }
+            9 if !self.assignable.is_empty() => {
+                let name = self.rng.pick(&self.assignable).clone();
+                format!("({name} = cap({}))", self.expr(d))
+            }
+            _ => self.leaf(),
+        }
+    }
+
+    fn boolean(&mut self) -> bool {
+        self.rng.chance(50)
+    }
+
+    /// A statement that changes or prints an object.
+    fn object(&mut self) -> String {
+        let object = self.rng.pick(&self.objects).clone();
+        let property = *self.rng.pick(PROPERTIES);
+        match self.rng.below(13) {
+            0 | 1 => format!("{object}.{property} = {};", self.expr(3)),
+            2 => format!("{object}[{}] = {};", self.expr(2), self.expr(2)),
+            3 => format!("out(delete {object}.{property});"),
+            4 => format!(
+                "Object.defineProperty({object}, \"{property}\", {{ value: {}, writable: {}, enumerable: {}, configurable: {} }});",
+                self.expr(2),
+                self.boolean(),
+                self.boolean(),
+                self.boolean()
+            ),
+            5 => {
+                self.calls = false;
+                let value = self.expr(2);
+                self.calls = true;
+                format!(
+                    "Object.defineProperty({object}, \"{property}\", {{ get: function () {{ return {value}; }}, enumerable: {}, configurable: {} }});",
+                    self.boolean(),
+                    self.boolean()
+                )
+            }
+            6 => {
+                let fix = ["freeze", "seal", "preventExtensions"];
+                format!("Object.{}({object});", *self.rng.pick(&fix))
+            }
+            7 => format!(
+                "Object.setPrototypeOf({object}, {});",
+                self.rng.pick(&self.objects)
+            ),
+            8 => format!(
+                "(function () {{ \"use strict\"; {object}.{property} = {}; }})();",
+                self.expr(2)
+            ),
+            9 => format!("for (var k in {object}) out(k);"),
+            10 => format!("out(Object.getOwnPropertyDescriptor({object}, \"{property}\"));"),
+            11 => format!(
+                "out(Object.assign({{}}, {object}, keyed({})));",
+                self.expr(2)
+            ),
+            _ => format!(
+                "out({object}, Object.keys({object}), Object.getOwnPropertyNames({object}));"
+            ),
+        }
+    }
+
+    /// A statement that changes or prints an array.
+    fn array(&mut self) -> String {
+        let array = self.rng.pick(&self.arrays).clone();
+        let index = self.rng.below(8);
+        match self.rng.below(8) {
+            0 => format!("out({array}.push(flat({})));", self.expr(3)),
+            1 => format!(
+                "out({array}.push(flat({}), flat({})));",
+                self.expr(2),
+                self.expr(2)
+            ),
+            2 => format!("{array}[{index}] = flat({});", self.expr(3)),
+            3 => format!("{array}.length = {index};"),
+            4 => format!("out(delete {array}[{index}]);"),
+            5 => format!("{array}[near({})] = flat({});", self.expr(2), self.expr(2)),
+            6 => format!("out({array}.join(), Object.keys({array}));"),
+            _ => format!("out({array}, {array}.length);"),
+        }
+    }
+
+    /// One statement that prints what it throws.
+    fn simple(&mut self) -> String {
+        let body = match self.rng.below(13) {
+            0..=2 => format!("out({});", self.expr(3)),
+            3 if !self.assignable.is_empty() => {
+                let name = self.rng.pick(&self.assignable).clone();
+                format!("{name} = cap({});", self.expr(3))
+            }
+            4 if !self.assignable.is_empty() => {
+                let name = self.rng.pick(&self.assignable).clone();
+                let operator = *self.rng.pick(ASSIGN);
+                format!("{name} {operator} {}; {name} = cap({name});", self.expr(3))
+            }
+            5 if !self.assignable.is_empty() => {
+                let name = self.rng.pick(&self.assignable).clone();
+                let update = ["out({}++);", "out({}--);", "out(++{});", "out(--{});"];
+                self.rng.pick(&update).replace("{}", &name)
+            }
+            6..=8 if !self.objects.is_empty() => self.object(),
+            9 | 10 if !self.arrays.is_empty() => self.array(),
+            _ => {
+                let shown: Vec<String> = (0..3).map(|_| self.leaf()).collect();
+                format!("out({});", shown.join(", "))
+            }
+        };
+        guarded(&body)
+    }
+
+    /// A name no other has, which expressions read while `body` is generated.
+    fn counter<T>(&mut self, body: impl FnOnce(&mut Generator, &str) -> T) -> T {
+        let name = format!("i{}", self.next);
+        self.next += 1;
+        self.names.push(name.clone());
+        let made = body(self, &name);
+        self.names.pop();
+        made
+    }
+
+    /// A statement that holds others: a branch, a loop, a switch, or a `try` with a
+    /// `finally`.
+    fn compound(&mut self) -> String {
+        let count = 1 + self.rng.below(4);
+        let body = match self.rng.below(7) {
+            0 => format!(
+                "if ({}) {{ {} }} else {{ {} }}",
+                self.expr(2),
+                self.simple(),
+                self.simple()
+            ),
+            1 => self.counter(|g, i| {
+                let leave = if g.boolean() { "break" } else { "continue" };
+                format!(
+                    "for (var {i} = 0; {i} < {count}; {i}++) {{ {} if ({}) {leave}; {} }}",
+                    g.simple(),
+                    g.expr(2),
+                    g.simple()
+                )
+            }),
+            2 => self.counter(|g, i| {
+                format!(
+                    "var {i} = 0; while ({i} < {count}) {{ {i}++; {} }}",
+                    g.simple()
+                )
+            }),
+            3 => self.counter(|g, i| {
+                format!(
+                    "var {i} = 0; do {{ {i}++; {} }} while ({i} < {count} && {});",
+                    g.simple(),
+                    g.expr(1)
+                )
+            }),
+            4 => format!(
+                "switch ({}) {{ case {}: {} break; case {}: {} default: {} }}",
+                self.expr(1),
+                self.expr(1),
+                self.simple(),
+                self.expr(1),
+                self.simple(),
+                self.simple()
+            ),
+            5 => {
+                return format!(
+                    "try {{ {} throw {}; }} catch (e) {{ out(e); }} finally {{ {} }}",
+                    self.simple(),
+                    self.expr(2),
+                    self.simple()
+                );
+            }
+            _ => self.counter(|g, i| {
+                g.counter(|g, j| {
+                    format!(
+                        "outer: for (var {i} = 0; {i} < 3; {i}++) {{ for (var {j} = 0; {j} < 3; {j}++) {{ if ({}) continue outer; if ({}) break outer; {} }} }}",
+                        g.expr(2),
+                        g.expr(2),
+                        g.simple()
+                    )
+                })
+            }),
+        };
+        guarded(&body)
+    }
+
+    /// A function, and a statement that calls it.
+    fn function(&mut self) -> [String; 2] {
+        let n = self.functions;
+        let strict = self.rng.chance(40);
+        let (a, b, c, d) = (
+            format!("a{n}"),
+            format!("b{n}"),
+            format!("c{n}"),
+            format!("d{n}"),
+        );
+        let (names, assignable) = (self.names.len(), self.assignable.len());
+        for name in [&a, &b, &c] {
+            self.names.push(name.clone());
+            self.assignable.push(name.clone());
+        }
+        self.function = Some(strict);
+        let mut body = Vec::new();
+        if strict {
+            body.push("\"use strict\";".to_string());
+        }
+        body.push(format!("var {c} = cap({});", self.expr(3)));
+        for _ in 0..1 + self.rng.below(3) {
+            body.push(self.simple());
+        }
+        let closure = self.rng.below(3);
+        match closure {
+            0 => {
+                self.names.push(d.clone());
+                let (next, shown) = (self.expr(3), self.expr(2));
+                self.names.pop();
+                body.push(format!(
+                    "return function ({d}) {{ {c} = cap({next}); return [{c}, {shown}]; }};"
+                ));
+            }
+            1 => {
+                // An arrow function has its function's `this` and `arguments`.
+                self.names.push(d.clone());
+                body.push(format!("return ({d}) => {};", self.expr(3)));
+                self.names.pop();
+            }
+            _ => body.push(format!("return {};", self.expr(3))),
+        }
+        self.function = None;
+        self.names.truncate(names);
+        self.assignable.truncate(assignable);
+        self.functions += 1;
+
+        let declaration = format!(
+            "function f{n}({a}, {b}) {{\n    {}\n}}",
+            body.join("\n    ")
+        );
+        let (x, y, z) = (self.expr(2), self.expr(2), self.expr(2));
+        let call = match closure {
+            0 | 1 => format!("var g{n} = f{n}({x}, {y}); out(g{n}({z}), g{n}({x}));"),
+            _ => format!(
+                "out(f{n}({x}, {y}), f{n}.call({z}, {x}), new f{n}({y}), f{n}.length, f{n}.name);"
+            ),
+        };
+        [declaration, guarded(&call)]
+    }
+
+    /// A declaration of a variable, an object or an array.
+    fn declaration(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        match self.rng.below(6) {
+            0 | 1 => {
+                let name = format!("v{n}");
+                self.names.push(name.clone());
+                self.assignable.push(name.clone());
+                format!("var {name} = {};", self.edge())
+            }
+            2 => {
+                let name = format!("l{n}");
+                self.names.push(name.clone());
+                self.assignable.push(name.clone());
+                format!("let {name} = {};", self.edge())
+            }
+            3 => {
+                // Assigned too: a constant refuses.
+                let name = format!("k{n}");
+                self.names.push(name.clone());
+                self.assignable.push(name.clone());
+                format!("const {name} = {};", self.edge())
+            }
+            4 => {
+                let name = format!("o{n}");
+                self.names.push(name.clone());
+                self.objects.push(name.clone());
+                let (a, b) = (self.edge(), self.edge());
+                match self.rng.below(3) {
+                    0 => format!("var {name} = {{}};"),
+                    1 => format!("var {name} = {{ a: {a}, b: {b} }};"),
+                    _ => format!("var {name} = {{ b: {a}, 1: {b}, a: 1, 0: 2 }};"),
+                }
+            }
+            _ => {
+                let name = format!("a{n}_");
+                self.names.push(name.clone());
+                self.arrays.push(name.clone());
+                let (a, b) = (self.edge(), self.edge());
+                match self.rng.below(3) {
+                    0 => format!("var {name} = [];"),
+                    1 => format!("var {name} = [flat({a}), flat({b})];"),
+                    _ => format!("var {name} = [flat({a}), , flat({b}), 3];"),
+                }
+            }
+        }
+    }
+}
+
+/// The program of `seed`. Its table gives one operator, `seed` modulo their number, every
+/// edge value as an operand, opposite a value the rest of `seed` chooses.
+pub fn generate(seed: u64) -> Generated {
+    let mut statements: Vec<String> = START.iter().map(|line| line.to_string()).collect();
+    let mut reached = BTreeSet::new();
+    let operator = (seed % OPERATORS.len() as u64) as usize;
+    let shift = (seed / OPERATORS.len() as u64) as usize;
+    let power = OPERATORS[operator].starts_with("**");
+    let partners = if power { POWERS } else { EDGES };
+    for (index, edge) in EDGES.iter().enumerate() {
+        let other = (index + shift) % partners.len();
+        statements.push(guarded(&format!(
+            "out({});",
+            apply(operator, edge, partners[other])
+        )));
+        reached.insert((operator, index, 0));
+        if power {
+            statements.push(guarded(&format!(
+                "out({});",
+                apply(operator, partners[other], edge)
+            )));
+            reached.insert((operator, index, 1));
+        } else if operands(operator) == 2 {
+            reached.insert((operator, other, 1));
+        }
+    }
+
+    let mut g = Generator {
+        rng: Rng::new(seed),
+        names: Vec::new(),
+        assignable: Vec::new(),
+        objects: Vec::new(),
+        arrays: Vec::new(),
+        functions: 0,
+        calls: true,
+        function: None,
+        next: 0,
+    };
+    for _ in 0..5 {
+        statements.push(g.declaration());
+    }
+    for _ in 0..25 + g.rng.below(25) {
+        match g.rng.below(100) {
+            0..=59 => statements.push(g.simple()),
+            60..=79 => statements.push(g.compound()),
+            80..=88 if g.functions < 4 => statements.extend(g.function()),
+            89..=96 => statements.push(g.declaration()),
+            // Seldom, what a statement throws ends the program.
+            97 => statements.push(format!("out({});", g.expr(3))),
+            98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),
+            _ => statements.push(g.simple()),
+        }
+    }
+    statements.push(guarded(&format!("out({});", g.names.join(", "))));
+    Generated {
+        statements,
+        reached,
+    }
+}
+
+/// `statements` without those the difference does not need: removes runs of statements,
+/// then single ones, while `differs` says the rest still differs, until no statement can
+/// go.
+pub fn reduce(mut statements: Vec<String>, differs: &mut dyn FnMut(&str) -> bool) -> Vec<String> {
+    let mut run = statements.len().div_ceil(2).max(1);
+    loop {
+        let (mut start, mut removed) = (0, false);
+        while start < statements.len() {
+            let end = (start + run).min(statements.len());
+            let mut rest = statements.clone();
+            rest.drain(start..end);
+            if differs(&rest.join("\n")) {
+                (statements, removed) = (rest, true);
+            } else {
+                start = end;
+            }
+        }
+        match (run, removed) {
+            (1, false) => return statements,
+            (_, false) => run = run.div_ceil(2),
+            _ => {}
+        }
+    }
+}
+
+/// A generated program the two engines differ on.
+pub struct Found {
+    /// The program's seed.
+    pub seed: u64,
+    /// How many statements the program has.
+    pub statements: usize,
+    /// The statements the difference needs.
+    pub reduced: Vec<String>,
+    /// What differs in what the reduced program does.
+    pub difference: String,
+}
+
+impl fmt::Display for Found {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kept, of) = (self.reduced.len(), self.statements);
+        writeln!(f, "{}", self.difference)?;
+        writeln!(
+            f,
+            "seed {}, reduced to {kept} of {of} statements:",
+            self.seed
+        )?;
+        write!(f, "{}", self.reduced.join("\n"))
+    }
+}
+
+/// What both engines printed before official QuickJS met one of its limits, which are not
+/// compared, and no end. `None` when it met none.
+fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)> {
+    let kept = oracle.limit?;
+    let cut = |outcome: &Outcome| Outcome {
+        printed: outcome
+            .printed
+            .lines()
+            .take(kept)
+            .map(|line| format!("{line}\n"))
+            .collect(),
+        ended: Ended::Normal,
+        limit: None,
+    };
+    Some((cut(luna), cut(oracle)))
+}
+
+/// Runs the program of `seed` on `luna-js` and on `oracle`, which is given the program
+/// after the printer. `None` when both print the same and end the same way, else the
+/// difference, with the program reduced.
+pub fn check(seed: u64, oracle: &mut dyn FnMut(&str) -> Result<Outcome, String>) -> Option<Found> {
+    let generated = generate(seed);
+    let name = format!("seed {seed}");
+    let mut differs = |source: &str| {
+        let program = program(source);
+        match (run(&program), oracle(&program)) {
+            (Ok(luna), Ok(oracle)) => match before_a_limit(&luna, &oracle) {
+                Some((luna, oracle)) => difference(&name, &luna, &oracle),
+                None => difference(&name, &luna, &oracle),
+            },
+            (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
+        }
+    };
+    differs(&generated.source())?;
+    let statements = generated.statements.len();
+    let reduced = reduce(generated.statements, &mut |source| {
+        differs(source).is_some()
+    });
+    let difference = differs(&reduced.join("\n")).expect("the reduced program differs");
+    Some(Found {
+        seed,
+        statements,
+        reduced,
+        difference,
+    })
+}

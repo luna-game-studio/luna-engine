@@ -288,7 +288,7 @@ pub(crate) struct Function {
     params: Vec<Type>,
     result: Type,
     /// The module cells it reads or writes, by index.
-    cells: Vec<usize>,
+    pub(crate) cells: Vec<usize>,
     /// The enums it was compiled against, by their place in the description.
     enums: Vec<u64>,
 }
@@ -576,6 +576,42 @@ pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
             _ => cfg!(debug_assertions),
         },
     }
+}
+
+/// Adds to `plans` the rewrite of each cell of `description` in `used`, the cells the linked
+/// functions use: the description names each, and the source, which is the code's own, says
+/// where its declaration and uses are. How many cells the description lists.
+pub(crate) fn cell_rewrites(
+    description: &Value,
+    used: impl IntoIterator<Item = usize>,
+    program: &Program,
+    source: &[luna_tsc::front::Function],
+    plans: &mut HashMap<String, Vec<Rewrite>>,
+) -> Result<usize, String> {
+    let cell_list = description["cells"].as_array().cloned().unwrap_or_default();
+    for k in used {
+        let found = cell_list.get(k).and_then(|c| {
+            let file = c["file"].as_str()?;
+            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
+            let same = |x: &luna_tsc::front::Cell| {
+                Some(x.name.as_str()) == c["name"].as_str()
+                    && x.function.as_deref() == c["function"].as_str()
+            };
+            let cell = luna_tsc::front::cells(file, text, source)
+                .into_iter()
+                .find(same)?;
+            Some((file, cell))
+        });
+        let Some((file, cell)) = found else {
+            return Err(format!("the library's cell {k} is no cell of the module"));
+        };
+        plans.entry(file.clone()).or_default().push(Rewrite::Cell {
+            index: k as u32,
+            init: cell.init.0,
+            uses: cell.uses.clone(),
+        });
+    }
+    Ok(cell_list.len())
 }
 
 /// The module's functions as its source names them, in the order `luna-tsc` numbers them.
@@ -914,37 +950,13 @@ fn link_library(
         used.extend(d.cells.iter().copied());
         linked.insert(d.id, (*d).clone());
     }
-    // The cells the linked functions use: the library names each, and the source, which is
-    // the library's own, says where its declaration and uses are.
-    let cell_list = description["cells"].as_array().cloned().unwrap_or_default();
-    for k in used {
-        let found = cell_list.get(k).and_then(|c| {
-            let file = c["file"].as_str()?;
-            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
-            let same = |x: &luna_tsc::front::Cell| {
-                Some(x.name.as_str()) == c["name"].as_str()
-                    && x.function.as_deref() == c["function"].as_str()
-            };
-            let cell = luna_tsc::front::cells(file, text, &source)
-                .into_iter()
-                .find(same)?;
-            Some((file, cell))
-        });
-        let Some((file, cell)) = found else {
-            return unlinked(
-                library,
-                format!("the library's cell {k} is no cell of the module"),
-            );
-        };
-        plans.entry(file.clone()).or_default().push(Rewrite::Cell {
-            index: k as u32,
-            init: cell.init.0,
-            uses: cell.uses.clone(),
-        });
-    }
+    let cells = match cell_rewrites(&description, used, program, &source, &mut plans) {
+        Ok(n) => n,
+        Err(why) => return unlinked(library, why),
+    };
     let enums = enums(&description, &mut plans);
     let mut code = Linked::new(module);
-    code.cells = cell_list.len();
+    code.cells = cells;
     let link = code.link;
     let report = json!({
         "link": link,
