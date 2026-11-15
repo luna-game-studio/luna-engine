@@ -145,6 +145,10 @@ impl<'a> Compiler<'a, '_> {
                 self.bind(done);
             }
             Statement::SwitchStatement(switch) => self.switch(switch)?,
+            Statement::ClassDeclaration(class) => {
+                let constructor = self.temp();
+                self.class(class, super::class::ClassName::Units(&[]), constructor)?;
+            }
             Statement::ThrowStatement(throw) => {
                 let value = self.value(&throw.argument)?;
                 self.position(throw.span);
@@ -465,7 +469,6 @@ impl<'a> Compiler<'a, '_> {
 fn statement_name(statement: &Statement) -> &'static str {
     match statement {
         Statement::WithStatement(_) => "with",
-        Statement::ClassDeclaration(_) => "a class",
         _ => "a module's syntax",
     }
 }

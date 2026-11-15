@@ -119,7 +119,7 @@ fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
     };
     let tests = [
         // No syntax error, but syntax the compiler does not take yet.
-        ("test/language/a/unsupported.js", negative("class A {}")),
+        ("test/language/a/unsupported.js", negative("import('a');")),
         (
             "test/language/a/unsupported-module.js",
             negative("export var a;").replace("---*/", "flags: [module]\n---*/"),
@@ -160,7 +160,7 @@ fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
     assert!(
         report.failures[1]
             .1
-            .contains("a class is not supported yet"),
+            .contains("a module's syntax is not supported yet"),
         "{:?}",
         report.failures[1]
     );

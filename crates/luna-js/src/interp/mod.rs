@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod class;
 mod convert;
 mod for_in;
 mod iterate;
@@ -15,7 +16,7 @@ use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::limits::{MAX_REENTRIES, REENTRY_SLOTS};
 use crate::object::{
-    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
+    Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, PrivateKind, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Runtime};
@@ -104,6 +105,13 @@ impl Runtime {
             unreachable!("a closure");
         };
         let (code, realm) = (code.clone(), callee.realm.clone());
+        if code.kind.is_class_constructor() && !construct {
+            let message = format!(
+                "the class constructor {} cannot be called without 'new'",
+                crate::testing::text(&code.name)
+            );
+            return Err(self.type_error(&message));
+        }
         let (this, new_target) = match code.kind {
             CodeKind::Arrow => (kept_this.clone(), kept_target.clone()),
             _ if code.strict || this.is::<JsObject>() => (this, new_target),
@@ -334,44 +342,83 @@ impl Runtime {
                 Ok(Step::Goto(target)) => pc = target,
                 Ok(Step::Enter) => (code, base, pc) = running(self),
                 Ok(Step::Return(value)) => {
+                    let constructed = self.constructed(value);
                     let frame = self.pop_frame();
-                    let value = match frame.construct && !value.is::<JsObject>() {
-                        true => frame.this,
-                        false => value,
+                    let thrower = match constructed {
+                        Ok(value) if self.frames.len() < entry => return Ok(value),
+                        Ok(value) => {
+                            self.stack[frame.result] = value;
+                            (code, base, pc) = running(self);
+                            continue;
+                        }
+                        // What a constructor's result throws, its caller's call throws.
+                        Err(exception) if self.frames.len() < entry => return Err(exception),
+                        Err(exception) => (exception, self.frame().pc - 1),
                     };
-                    if self.frames.len() < entry {
-                        return Ok(value);
-                    }
-                    self.stack[frame.result] = value;
+                    self.unwind(thrower.0, thrower.1, entry)?;
                     (code, base, pc) = running(self);
                 }
                 Err(mut exception) => {
                     if exception.at.is_none() {
                         exception.at = Some(Box::new(self.position(at)));
                     }
-                    // The innermost handler around the instruction that threw, or around
-                    // the call each caller is waiting for.
-                    let mut thrower = at;
-                    loop {
-                        let frame = self.frames.last_mut().expect("a frame is running");
-                        let handler = frame.code.handler_at(thrower as u32);
-                        if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
-                            frame.pc = handler.target as usize;
-                            let register = frame.base + handler.register as usize;
-                            self.caught = exception.at.map(|at| (exception.value.bits(), at));
-                            self.stack[register] = exception.value;
-                            break;
-                        }
-                        self.pop_frame();
-                        if self.frames.len() < entry {
-                            return Err(exception);
-                        }
-                        thrower = self.frame().pc - 1;
-                    }
+                    self.unwind(exception, at, entry)?;
                     (code, base, pc) = running(self);
                 }
             }
         }
+    }
+
+    /// Gives `exception` to the innermost handler around the instruction at `thrower` of
+    /// the running frame, or around the call each caller is waiting for; frames without one
+    /// are left. Fails with the exception when it leaves the frames this run entered.
+    fn unwind(
+        &mut self,
+        exception: Exception,
+        mut thrower: usize,
+        entry: usize,
+    ) -> Result<(), Exception> {
+        loop {
+            let frame = self.frames.last_mut().expect("a frame is running");
+            let handler = frame.code.handler_at(thrower as u32);
+            if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
+                frame.pc = handler.target as usize;
+                let register = frame.base + handler.register as usize;
+                self.caught = exception.at.map(|at| (exception.value.bits(), at));
+                self.stack[register] = exception.value;
+                return Ok(());
+            }
+            self.pop_frame();
+            if self.frames.len() < entry {
+                return Err(exception);
+            }
+            thrower = self.frame().pc - 1;
+        }
+    }
+
+    /// What the running frame's call gives for `value`, its returned value: for `new`, an
+    /// object or else `this`. A derived class's constructor has its `this` in the variable
+    /// reference in the register after its parameters, which `super()` must have bound, and
+    /// may return no value other than an object or `undefined`.
+    fn constructed(&mut self, value: Value) -> Completion {
+        let frame = self.frame();
+        if !frame.construct || value.is::<JsObject>() {
+            return Ok(value);
+        }
+        if frame.code.kind != CodeKind::DerivedConstructor {
+            return Ok(frame.this.clone());
+        }
+        if !value.is_undefined() {
+            let message = "a derived class's constructor may return only an object or undefined";
+            return Err(self.type_error(message));
+        }
+        let cell = self.stack[frame.base + frame.code.params as usize].clone();
+        let this = self.load_ref(&cell, None)?;
+        if this.is_uninitialized() {
+            let message = "a derived class's constructor returned before calling super()";
+            return Err(self.reference_error(message));
+        }
+        Ok(this)
     }
 
     /// The value a property key is: what `ToPropertyKey` leaves in a register.
@@ -802,6 +849,80 @@ impl Runtime {
                 self.set_function_name(&get!(0), &get!(1), prefix)?;
             }
             Op::GetTemplate => set!(0, self.template_object(code, a[1])),
+
+            Op::SetHome => self.set_closure_field(&get!(0), get!(1), false),
+            Op::SetFields => self.set_closure_field(&get!(0), get!(1), true),
+            Op::GetFields => set!(0, self.closure_fields(&get!(1))),
+            Op::ClassHeritage => {
+                let (proto, parent) = self.class_heritage(&get!(2))?;
+                set!(0, proto);
+                set!(1, parent);
+            }
+            Op::MakeClass => self.make_class(&get!(0), &get!(1), &get!(2))?,
+            Op::NewObjectProto => set!(0, self.object_with_proto(&get!(1)).into()),
+            Op::DefineMethod => self.define_method(&get!(0), &get!(1), get!(2), a[3])?,
+            Op::InitField => {
+                let object = get!(0).to_ref().expect("an object the code made or got");
+                let key = self.to_property_key(&get!(1))?;
+                self.create_data_property(&object, &key, get!(2))?;
+            }
+            Op::NewPrivateName => {
+                let text = code.name(a[1]);
+                let description = self.key_string(text);
+                let symbol = self.atoms.private_symbol(&mut self.heap, description);
+                set!(0, symbol.into())
+            }
+            Op::GetPrivate => set!(0, self.private_get(&get!(1), &get!(2))?),
+            Op::SetPrivate => self.private_set(&get!(0), &get!(1), get!(2))?,
+            Op::HasPrivate => set!(0, Value::boolean(self.private_has(&get!(2), &get!(1))?)),
+            Op::AddPrivate => self.private_add(&get!(0), &get!(1), get!(2))?,
+            Op::AddPrivateMethod => {
+                let kind = match a[3] {
+                    1 => PrivateKind::Getter,
+                    2 => PrivateKind::Setter,
+                    _ => PrivateKind::Method,
+                };
+                self.private_add_method(&get!(0), &get!(1), get!(2), kind)?
+            }
+            Op::SuperBase => set!(0, self.super_base(&get!(1))?),
+            Op::GetSuper => {
+                let (base, this) = (get!(1), get!(3));
+                self.nullish_base(&base, &get!(2), "read")?;
+                let key = self.to_property_key(&get!(2))?;
+                set!(0, self.get_super(&base, &key, &this)?)
+            }
+            Op::SetSuper => {
+                let (base, this) = (get!(0), get!(3));
+                self.nullish_base(&base, &get!(1), "set")?;
+                let key = self.to_property_key(&get!(1))?;
+                self.set_super(&base, &key, get!(2), &this, code.strict)?
+            }
+            Op::SuperConstructor => {
+                let function = get!(1).to_ref::<JsObject>().expect("a class constructor");
+                set!(0, self.get_prototype_of(&function)?)
+            }
+            Op::SuperConstruct => {
+                let (parent, new_target) = (get!(1), get!(2));
+                if !self.is_constructor(&parent) {
+                    return Err(self.type_error("the class's heritage is not a constructor"));
+                }
+                let list = get!(3);
+                let args = self.heap.payload::<JsObject>(&list);
+                let args = args.and_then(JsObject::fast_elements);
+                let args = args.expect("the arguments' array is dense").to_vec();
+                set!(0, self.construct(&parent, &args, &new_target)?)
+            }
+            Op::InitThis => {
+                let cell = get!(0);
+                if !self.load_ref(&cell, None)?.is_uninitialized() {
+                    return Err(self.reference_error("super() was called twice"));
+                }
+                self.store_ref(&cell, get!(1));
+            }
+            Op::ThrowReferenceError => {
+                let message = self.describe(code.name(a[0]).atom());
+                return Err(self.reference_error(&message));
+            }
         }
         Ok(Step::Next)
     }
@@ -889,14 +1010,14 @@ impl Runtime {
             }
             (true, _) if is_closure && self.is_constructor(&function) => {
                 self.charge(1)?;
-                let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
+                let this = self.construct_this(&function, &function)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
                 let list = match &spread {
                     Some(spread) => Args::Slice(spread),
                     None => Args::Stack(first, count),
                 };
                 let (result, target) = (register(dst), function.clone());
-                self.enter_closure(&function, this.into(), target, list, result, true)?;
+                self.enter_closure(&function, this, target, list, result, true)?;
                 Ok(Step::Enter)
             }
             (true, _) => {
@@ -906,7 +1027,11 @@ impl Runtime {
             }
             // A tail call: the callee's frame takes the place of this one. A frame `new`
             // made stays, because its result is still to be checked.
-            (_, Some(this)) if is_closure && !self.frame().construct => {
+            (_, Some(this))
+                if is_closure
+                    && !self.frame().construct
+                    && !self.is_class_constructor(&function) =>
+            {
                 self.charge(1)?;
                 let args = args(self);
                 let callee = self.function(&function).expect("a closure");

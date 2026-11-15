@@ -1,0 +1,11 @@
+key,static
+first | first then second | computed 0
+static static!
+key,static,first,computed
+key,static,first,computed,first,computed
+true true true
+first,second,key,count
+undefined extra
+method arrow true computed
+true undefined
+10,6,other

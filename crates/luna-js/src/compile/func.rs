@@ -81,7 +81,69 @@ impl<'a> Compiler<'a, '_> {
                 .arguments
                 .expect("the function has its own arguments"),
             Outer::Arguments(_) => self.capture(outer),
+            Outer::Hidden(id) => self.hidden(id),
         }
+    }
+
+    /// Keeps the value in `register` of the function being compiled as a hidden value.
+    pub(super) fn hide(&mut self, register: Reg) -> u32 {
+        let scope = self.f().scope;
+        self.hidden.push((scope, register));
+        self.hidden.len() as u32 - 1
+    }
+
+    /// The register of the function being compiled that holds the hidden value `id`.
+    pub(super) fn hidden(&mut self, id: u32) -> Reg {
+        let (scope, register) = self.hidden[id as usize];
+        match scope == self.f().scope {
+            true => register,
+            false => self.capture(Outer::Hidden(id)),
+        }
+    }
+
+    /// The function nearest the code being compiled that is not an arrow: what `this`,
+    /// `super` and `new.target` are those of.
+    fn this_function(&self) -> usize {
+        let index = self.funcs.iter().rposition(|f| f.kind != CodeKind::Arrow);
+        index.expect("the script is not an arrow")
+    }
+
+    /// Loads `this` into `dst`: in a derived class's constructor, from the variable
+    /// reference that `super()` binds.
+    pub(super) fn load_this(&mut self, dst: Reg) {
+        let index = self.this_function();
+        match self.funcs[index].this_cell {
+            Some(id) => {
+                let cell = self.hidden(id);
+                let name = self.name_const("this");
+                self.emit(Op::LoadRefChecked, &[dst, cell, name]);
+            }
+            None => self.emit(Op::LoadThis, &[dst]),
+        }
+    }
+
+    /// A register that holds the method `super` refers to in the code being compiled.
+    pub(super) fn super_function(&mut self) -> Reg {
+        let index = self.this_function();
+        if index + 1 == self.funcs.len() {
+            let register = self.temp();
+            self.emit(Op::LoadCallee, &[register]);
+            return register;
+        }
+        let id = match self.funcs[index].callee {
+            Some(id) => id,
+            None => {
+                let f = &mut self.funcs[index];
+                let register = f.b.late_register();
+                f.b.emit_first(Op::LoadCallee, &[register]);
+                let scope = f.scope;
+                self.hidden.push((scope, register));
+                let id = self.hidden.len() as u32 - 1;
+                self.funcs[index].callee = Some(id);
+                id
+            }
+        };
+        self.hidden(id)
     }
 
     /// How the code being compiled reaches `arguments`, when a function around it has one.
@@ -112,13 +174,77 @@ impl<'a> Compiler<'a, '_> {
         self.labels = labels;
         self.leave();
         let (code, captures) = compiled?;
+        self.emit_closure(code, captures, dst);
+        Ok(())
+    }
+
+    /// Makes the function object of `code` in `dst`, with the variable references and
+    /// hidden values it captures.
+    pub(super) fn emit_closure(
+        &mut self,
+        code: crate::heap::Ref<Code>,
+        captures: Vec<Outer>,
+        dst: Reg,
+    ) {
         let constant = self.f().b.constant(Constant::Code(code));
         self.emit(Op::Closure, &[dst, constant]);
         for outer in captures {
             let cell = self.cell_of(outer);
             self.emit(Op::Capture, &[dst, cell]);
         }
-        Ok(())
+    }
+
+    /// Compiles a function the source has no syntax of its own for, such as a class's
+    /// default constructor or the initializer of its fields: `body` emits all of its code.
+    /// It runs in `scope`, strict.
+    pub(super) fn synthetic(
+        &mut self,
+        scope: ScopeId,
+        kind: CodeKind,
+        name: &[u16],
+        span: Span,
+        body: impl FnOnce(&mut Self) -> Compiled,
+    ) -> Compiled<(crate::heap::Ref<Code>, Vec<Outer>)> {
+        self.enter(span)?;
+        let labels = std::mem::take(&mut self.labels);
+        self.funcs.push(Func::new(scope, true, kind));
+        let compiled = body(self);
+        let Func { b, captures, .. } = self.funcs.pop().expect("the function");
+        self.labels = labels;
+        self.leave();
+        compiled?;
+        let assembled = b.assemble(span.start);
+        let name = JsString::from_utf16(&mut self.rt.heap, name);
+        let code = self.rt.heap.alloc(Code {
+            bytes: assembled.bytes,
+            constants: assembled.constants,
+            registers: assembled.registers,
+            params: 0,
+            length: 0,
+            all_args: kind == CodeKind::DerivedConstructor,
+            handlers: assembled.handlers,
+            positions: assembled.positions,
+            feedback: assembled.feedback,
+            callees: assembled.callees,
+            strict: true,
+            kind,
+            name,
+            source: self.source.clone(),
+            span: (span.start, span.end),
+            globals: Globals::default(),
+        });
+        let captures = captures.into_iter().map(|(outer, _)| outer).collect();
+        Ok((code, captures))
+    }
+
+    /// Calls the instance initializer of the class constructor in `function`, if it has one,
+    /// on the object in `this`: what gives a new instance its fields.
+    pub(super) fn initialize_fields(&mut self, function: Reg, this: Reg) {
+        let (fields, skip) = (self.temp(), self.label());
+        self.emit(Op::GetFields, &[fields, function]);
+        self.jump(Op::JumpIfNullish, Some(fields), skip);
+        self.emit(Op::Call, &[fields, fields, this, fields, 0]);
+        self.bind(skip);
     }
 
     /// Compiles a function to its code and what it captures, in the order it numbers them.
@@ -139,6 +265,25 @@ impl<'a> Compiler<'a, '_> {
         // The arguments arrive in the first registers, one for each parameter.
         let count = params.items.len() as u32;
         (0..count).for_each(|_| _ = self.temp());
+        match kind {
+            // A base class's instance gets its fields before the parameters are bound.
+            CodeKind::BaseConstructor => {
+                let mark = self.f().b.top;
+                let (function, this) = (self.temp(), self.temp());
+                self.emit(Op::LoadCallee, &[function]);
+                self.emit(Op::LoadThis, &[this]);
+                self.initialize_fields(function, this);
+                self.f().b.top = mark;
+            }
+            CodeKind::DerivedConstructor => {
+                // In the register after the parameters, where a return looks for it.
+                let cell = self.temp();
+                self.emit(Op::NewRefUninit, &[cell]);
+                let id = self.hide(cell);
+                self.f().this_cell = Some(id);
+            }
+            _ => {}
+        }
         let symbol_of = |name: &BindingIdentifier| {
             name.symbol_id
                 .get()
@@ -403,6 +548,9 @@ impl<'a> Compiler<'a, '_> {
                 self.function_object(function, CodeKind::Function, name, function.span, dst)
             }
             Expression::ArrowFunctionExpression(arrow) => self.arrow(arrow, name, dst),
+            Expression::ClassExpression(class) if class.id.is_none() => {
+                self.class(class, super::class::ClassName::Units(name), dst)
+            }
             _ => self.expr(e, dst),
         }
     }
@@ -438,6 +586,7 @@ impl<'a> Compiler<'a, '_> {
         let f = self.f();
         f.strict
             && f.kind != CodeKind::Script
+            && f.this_cell.is_none()
             && f.control
                 .iter()
                 .all(|c| matches!(c, Control::Target { iterator: None, .. }))
@@ -462,7 +611,9 @@ impl<'a> Compiler<'a, '_> {
     fn tail(&mut self, e: &Expression<'a>) -> Compiled {
         match e {
             Expression::CallExpression(call)
-                if !call.optional && !call.arguments.iter().any(Argument::is_spread) =>
+                if !call.optional
+                    && !call.callee.is_super()
+                    && !call.arguments.iter().any(Argument::is_spread) =>
             {
                 let (callee, this, first) = self.call_parts(call)?;
                 self.position(call.span);
@@ -685,6 +836,8 @@ impl Func<'_> {
             arguments: None,
             returned: Vec::new(),
             finalizers: 0,
+            this_cell: None,
+            callee: None,
         }
     }
 }

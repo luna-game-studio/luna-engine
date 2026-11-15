@@ -76,19 +76,21 @@ fn is_simple(e: &Expression) -> bool {
 pub(super) enum Key<'a, 'b> {
     Name(&'b str),
     Computed(&'b Expression<'a>),
+    /// A private name, spelled without its `#`.
+    Private(&'b str),
 }
 
-fn member<'a, 'b>(
-    member: &'b MemberExpression<'a>,
-) -> Option<(&'b Expression<'a>, Key<'a, 'b>, bool)> {
+fn member<'a, 'b>(member: &'b MemberExpression<'a>) -> (&'b Expression<'a>, Key<'a, 'b>, bool) {
     match member {
         MemberExpression::StaticMemberExpression(m) => {
-            Some((&m.object, Key::Name(m.property.name.as_str()), m.optional))
+            (&m.object, Key::Name(m.property.name.as_str()), m.optional)
         }
         MemberExpression::ComputedMemberExpression(m) => {
-            Some((&m.object, Key::Computed(&m.expression), m.optional))
+            (&m.object, Key::Computed(&m.expression), m.optional)
         }
-        MemberExpression::PrivateFieldExpression(_) => None,
+        MemberExpression::PrivateFieldExpression(m) => {
+            (&m.object, Key::Private(m.field.name.as_str()), m.optional)
+        }
     }
 }
 
@@ -119,6 +121,20 @@ enum Arguments {
 pub(super) enum Place {
     Field(Reg, u32),
     Elem(Reg, Reg),
+    /// The object's register and the private name's.
+    Private(Reg, Reg),
+    /// A property of `super`: where the lookup starts, the key, and `this`.
+    Super(Reg, Reg, Reg),
+}
+
+impl Place {
+    /// The register of what a call of the member gets as `this`.
+    fn this(self) -> Reg {
+        match self {
+            Place::Field(object, _) | Place::Elem(object, _) | Place::Private(object, _) => object,
+            Place::Super(_, _, this) => this,
+        }
+    }
 }
 
 impl<'a> Compiler<'a, '_> {
@@ -194,7 +210,7 @@ impl<'a> Compiler<'a, '_> {
                 self.position(identifier.span);
                 self.read(resolved, dst);
             }
-            Expression::ThisExpression(_) => self.emit(Op::LoadThis, &[dst]),
+            Expression::ThisExpression(_) => self.load_this(dst),
             Expression::ArrayExpression(array) => {
                 let literal = self.temp();
                 self.array_literal(&array.elements, literal)?;
@@ -227,9 +243,10 @@ impl<'a> Compiler<'a, '_> {
                     self.expr(expression, dst)?;
                 }
             }
-            Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
-                let (object, key, optional) =
-                    member(e.to_member_expression()).expect("not a private field");
+            Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::PrivateFieldExpression(_) => {
+                let (object, key, optional) = member(e.to_member_expression());
                 let place = self.place(object, key, optional, true)?;
                 self.position(e.span());
                 self.get(place, dst);
@@ -242,15 +259,13 @@ impl<'a> Compiler<'a, '_> {
                     ChainElement::TSNonNullExpression(non_null) => {
                         self.unsupported("TypeScript", non_null.span)
                     }
-                    element => match member(element.to_member_expression()) {
-                        Some((object, key, optional)) => {
-                            let place = self.place(object, key, optional, true)?;
-                            self.position(chain.span);
-                            self.get(place, dst);
-                            Ok(())
-                        }
-                        None => self.unsupported("a private name", chain.span),
-                    },
+                    element => {
+                        let (object, key, optional) = member(element.to_member_expression());
+                        let place = self.place(object, key, optional, true)?;
+                        self.position(chain.span);
+                        self.get(place, dst);
+                        Ok(())
+                    }
                 };
                 self.f().chains.pop();
                 compiled?;
@@ -262,7 +277,7 @@ impl<'a> Compiler<'a, '_> {
             Expression::CallExpression(call) => self.call(call, dst)?,
             Expression::NewExpression(new) => {
                 let callee = self.value(&new.callee)?;
-                match self.arguments(&new.arguments)? {
+                match self.arguments(&new.arguments, false)? {
                     Arguments::Registers(first) => {
                         self.position(new.span);
                         let count = new.arguments.len() as u32;
@@ -281,6 +296,10 @@ impl<'a> Compiler<'a, '_> {
             }
             Expression::TaggedTemplateExpression(tagged) => self.tagged_template(tagged, dst)?,
             Expression::ArrowFunctionExpression(arrow) => self.arrow(arrow, &[], dst)?,
+            Expression::ClassExpression(class) => {
+                self.class(class, super::class::ClassName::Units(&[]), dst)?;
+            }
+            Expression::PrivateInExpression(private) => self.private_in(private, dst)?,
             other => return self.unsupported(expression_name(other), other.span()),
         }
         Ok(())
@@ -307,8 +326,11 @@ impl<'a> Compiler<'a, '_> {
     }
 
     pub(super) fn call(&mut self, call: &CallExpression<'a>, dst: Reg) -> Compiled {
+        if let Expression::Super(_) = call.callee {
+            return self.super_call(call, dst);
+        }
         let (callee, this) = self.callee_parts(call)?;
-        match self.arguments(&call.arguments)? {
+        match self.arguments(&call.arguments, false)? {
             Arguments::Registers(first) => {
                 self.position(call.span);
                 let count = call.arguments.len() as u32;
@@ -339,7 +361,7 @@ impl<'a> Compiler<'a, '_> {
     /// arguments' being the first of as many as there are. The call has no spread argument.
     pub(super) fn call_parts(&mut self, call: &CallExpression<'a>) -> Compiled<(Reg, Reg, Reg)> {
         let (callee, this) = self.callee_parts(call)?;
-        match self.arguments(&call.arguments)? {
+        match self.arguments(&call.arguments, false)? {
             Arguments::Registers(first) => Ok((callee, this, first)),
             Arguments::Array(_) => unreachable!("a call with a spread argument has its own path"),
         }
@@ -350,18 +372,16 @@ impl<'a> Compiler<'a, '_> {
         let (callee, this) = (self.temp(), self.temp());
         match call.callee.as_member_expression().map(member) {
             // A method call: the object is `this`.
-            Some(Some((object, key, optional))) => {
+            Some((object, key, optional)) => {
                 let place = self.place(object, key, optional, false)?;
-                let (Place::Field(object, _) | Place::Elem(object, _)) = place;
-                self.emit(Op::Move, &[this, object]);
+                self.emit(Op::Move, &[this, place.this()]);
                 self.position(call.callee.span());
                 self.get(place, callee);
             }
-            Some(None) => return self.unsupported("a private name", call.span),
             None => match &call.callee {
                 // `(a?.b)()`: the chain ends before the call, and `a` is still `this`.
                 Expression::ChainExpression(chain)
-                    if let Some(Some((object, key, optional))) =
+                    if let Some((object, key, optional)) =
                         chain.expression.as_member_expression().map(member) =>
                 {
                     let (short, end) = (self.label(), self.label());
@@ -370,8 +390,7 @@ impl<'a> Compiler<'a, '_> {
                     let place = self.place(object, key, optional, false);
                     self.f().chains.pop();
                     let place = place?;
-                    let (Place::Field(object, _) | Place::Elem(object, _)) = place;
-                    self.emit(Op::Move, &[this, object]);
+                    self.emit(Op::Move, &[this, place.this()]);
                     self.position(chain.span);
                     self.get(place, callee);
                     self.jump(Op::Jump, None, end);
@@ -397,10 +416,18 @@ impl<'a> Compiler<'a, '_> {
         Ok((callee, this))
     }
 
+    /// The arguments of a call in an array.
+    pub(super) fn argument_array(&mut self, arguments: &[Argument<'a>]) -> Compiled<Reg> {
+        match self.arguments(arguments, true)? {
+            Arguments::Array(array) => Ok(array),
+            Arguments::Registers(_) => unreachable!("asked for an array"),
+        }
+    }
+
     /// Evaluates the arguments of a call into registers that follow each other, or with a
-    /// spread argument into an array.
-    fn arguments(&mut self, arguments: &[Argument<'a>]) -> Compiled<Arguments> {
-        if arguments.iter().any(Argument::is_spread) {
+    /// spread argument or when `array` asks into an array.
+    fn arguments(&mut self, arguments: &[Argument<'a>], array: bool) -> Compiled<Arguments> {
+        if array || arguments.iter().any(Argument::is_spread) {
             let array = self.temp();
             self.emit(Op::NewArray, &[array]);
             for argument in arguments {
@@ -465,14 +492,12 @@ impl<'a> Compiler<'a, '_> {
     ) -> Compiled<(Reg, Reg, Reg, u32)> {
         let (callee, this) = (self.temp(), self.temp());
         match tagged.tag.as_member_expression().map(member) {
-            Some(Some((object, key, optional))) => {
+            Some((object, key, optional)) => {
                 let place = self.place(object, key, optional, false)?;
-                let (Place::Field(object, _) | Place::Elem(object, _)) = place;
-                self.emit(Op::Move, &[this, object]);
+                self.emit(Op::Move, &[this, place.this()]);
                 self.position(tagged.tag.span());
                 self.get(place, callee);
             }
-            Some(None) => return self.unsupported("a private name", tagged.span),
             None => {
                 self.expr(&tagged.tag, callee)?;
                 self.emit(Op::LoadUndefined, &[this]);
@@ -524,8 +549,25 @@ impl<'a> Compiler<'a, '_> {
         optional: bool,
         stable: bool,
     ) -> Compiled<Place> {
+        if let Expression::Super(_) = object {
+            // `this` is read before the key is evaluated, the base after.
+            let this = self.temp();
+            self.load_this(this);
+            let key = match key {
+                Key::Name(name) => {
+                    let key = self.temp();
+                    self.load_string(&utf16(name), key);
+                    key
+                }
+                Key::Computed(expression) => self.value(expression)?,
+                Key::Private(_) => unreachable!("the analysis refuses super.#name"),
+            };
+            let (base, function) = (self.temp(), self.super_function());
+            self.emit(Op::SuperBase, &[base, function]);
+            return Ok(Place::Super(base, key, this));
+        }
         let key_is_simple = match &key {
-            Key::Name(_) => true,
+            Key::Name(_) | Key::Private(_) => true,
             Key::Computed(expression) => is_simple(expression),
         };
         let object = self.operand(object, stable && key_is_simple)?;
@@ -540,13 +582,16 @@ impl<'a> Compiler<'a, '_> {
         Ok(match key {
             Key::Name(name) => Place::Field(object, self.name_const(name)),
             Key::Computed(expression) => Place::Elem(object, self.operand(expression, stable)?),
+            Key::Private(name) => Place::Private(object, self.private_register(name)),
         })
     }
 
-    fn get(&mut self, place: Place, dst: Reg) {
+    pub(super) fn get(&mut self, place: Place, dst: Reg) {
         match place {
             Place::Field(object, name) => self.emit(Op::GetField, &[dst, object, name]),
             Place::Elem(object, key) => self.emit(Op::GetElem, &[dst, object, key]),
+            Place::Private(object, name) => self.emit(Op::GetPrivate, &[dst, object, name]),
+            Place::Super(base, key, this) => self.emit(Op::GetSuper, &[dst, base, key, this]),
         }
     }
 
@@ -554,6 +599,8 @@ impl<'a> Compiler<'a, '_> {
         match place {
             Place::Field(object, name) => self.emit(Op::SetField, &[object, name, value]),
             Place::Elem(object, key) => self.emit(Op::SetElem, &[object, key, value]),
+            Place::Private(object, name) => self.emit(Op::SetPrivate, &[object, name, value]),
+            Place::Super(base, key, this) => self.emit(Op::SetSuper, &[base, key, value, this]),
         }
     }
 
@@ -564,14 +611,19 @@ impl<'a> Compiler<'a, '_> {
         target: &MemberExpression<'a>,
         reads: bool,
     ) -> Compiled<Place> {
-        let Some((object, key, _)) = member(target) else {
-            return self.unsupported("a private name", target.span());
-        };
+        let (object, key, _) = member(target);
         let place = self.place(object, key, false, false)?;
-        if let (Place::Elem(object, key), true) = (place, reads) {
-            self.position(target.span());
-            self.emit(Op::CheckCoercible, &[object, key]);
-            self.emit(Op::ToPropertyKey, &[key, key]);
+        match (place, reads) {
+            (Place::Elem(object, key), true) => {
+                self.position(target.span());
+                self.emit(Op::CheckCoercible, &[object, key]);
+                self.emit(Op::ToPropertyKey, &[key, key]);
+            }
+            (Place::Super(_, key, _), true) => {
+                self.position(target.span());
+                self.emit(Op::ToPropertyKey, &[key, key]);
+            }
+            _ => {}
         }
         Ok(place)
     }
@@ -641,12 +693,19 @@ impl<'a> Compiler<'a, '_> {
                     let called = [&utf16(prefix), called].concat();
                     let (method, span) = (CodeKind::Method, property.span);
                     self.function_object(function, method, &called, span, value)?;
+                    self.emit(Op::SetHome, &[value, literal]);
                     true
                 }
-                (expression, _) => {
-                    self.named(expression, called, value)?;
-                    expression.is_anonymous_function_definition()
-                }
+                (expression, _) => match key {
+                    Some(key) => {
+                        self.keyed(expression, key, value)?;
+                        false
+                    }
+                    None => {
+                        self.named(expression, called, value)?;
+                        false
+                    }
+                },
             };
             if let (Some(key), true) = (key, named) {
                 // A function defined under a computed key is named after the key.
@@ -715,12 +774,18 @@ impl<'a> Compiler<'a, '_> {
     fn delete(&mut self, argument: &Expression<'a>, dst: Reg) -> Compiled {
         match argument {
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
-                let (object, key, _) =
-                    member(argument.to_member_expression()).expect("not a private field");
+                let (object, key, _) = member(argument.to_member_expression());
                 self.position(argument.span());
                 match self.place(object, key, false, true)? {
+                    Place::Super(..) => {
+                        let message = self.name_const("a property of super cannot be deleted");
+                        self.emit(Op::ThrowReferenceError, &[message]);
+                    }
                     Place::Field(object, name) => self.emit(Op::DeleteField, &[dst, object, name]),
                     Place::Elem(object, key) => self.emit(Op::DeleteElem, &[dst, object, key]),
+                    Place::Private(..) => {
+                        unreachable!("the analysis refuses deleting a private name")
+                    }
                 }
             }
             Expression::Identifier(identifier) => match self.reference(identifier).var {
@@ -891,15 +956,10 @@ fn expression_name(e: &Expression) -> &'static str {
     match e {
         Expression::BigIntLiteral(_) => "a BigInt",
         Expression::RegExpLiteral(_) => "a regular expression",
-        Expression::ClassExpression(_) => "a class",
         Expression::TaggedTemplateExpression(_) => "a tagged template",
         Expression::YieldExpression(_) => "a generator",
         Expression::AwaitExpression(_) => "an async function",
         Expression::ImportExpression(_) => "a module's syntax",
-        Expression::Super(_) => "super",
-        Expression::PrivateInExpression(_) | Expression::PrivateFieldExpression(_) => {
-            "a private name"
-        }
         _ => "this syntax",
     }
 }

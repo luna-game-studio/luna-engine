@@ -721,6 +721,30 @@ impl Generator {
         guarded(&body)
     }
 
+    /// A class with public, private and static fields, methods and accessors, and a class
+    /// that extends it, used at once.
+    fn class(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c) = (self.expr(2), self.expr(2), self.expr(2));
+        let base = format!(
+            "class C{n} {{ #p = {a}; q = this.#p; static s = {b}; \
+             constructor(x) {{ this.x = x; }} m(y) {{ return [this.#p, this.x, y]; }} \
+             get g() {{ return this.#p; }} set g(v) {{ this.#p = v; }} \
+             #h() {{ return this.q; }} h() {{ return this.#h(); }} \
+             static has(o) {{ return #p in o; }} }}"
+        );
+        let derived = format!(
+            "class D{n} extends C{n} {{ #r = 1; constructor(x) {{ super(x); this.#r = x; }} \
+             m(y) {{ return [super.m(y), this.#r]; }} static {{ this.t = super.s; }} }}"
+        );
+        let uses = format!(
+            "var d{n} = new D{n}({c}); out(d{n}.m({a}), d{n}.g, d{n}.h(), C{n}.has(d{n}), \
+             C{n}.has({{}}), D{n}.t); d{n}.g = {b}; out(d{n}.g, Object.keys(d{n}));"
+        );
+        guarded(&format!("{base} {derived} {uses}"))
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -814,7 +838,8 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=59 => statements.push(g.simple()),
+            0..=57 => statements.push(g.simple()),
+            58 | 59 => statements.push(g.class()),
             60..=79 => statements.push(g.compound()),
             80..=88 if g.functions < 4 => statements.extend(g.function()),
             89..=92 => statements.push(g.modern()),

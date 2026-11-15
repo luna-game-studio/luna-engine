@@ -154,6 +154,8 @@ impl fmt::Debug for Name {
 /// The payload of a symbol's cell.
 struct SymbolData {
     atom: Atom,
+    /// Whether the symbol is a class's private name: a key no list of own keys has.
+    private: bool,
     description: Option<JsString>,
 }
 
@@ -177,6 +179,11 @@ impl Symbol {
     /// The symbol `value` refers to, when it refers to one.
     pub fn from_value(value: &Value) -> Option<Symbol> {
         value.to_ref().map(Symbol)
+    }
+
+    /// Whether the symbol is a class's private name.
+    pub fn is_private(&self) -> bool {
+        self.0.private
     }
 
     /// The description the symbol was made with.
@@ -387,9 +394,28 @@ impl AtomTable {
 
     /// A new symbol: a key equal to no other, whatever its description.
     pub fn symbol(&mut self, heap: &mut Heap, description: Option<JsString>) -> Symbol {
+        self.new_symbol(heap, description, false)
+    }
+
+    /// A new private name of a class, described by its text (`#x`).
+    pub fn private_symbol(&mut self, heap: &mut Heap, description: JsString) -> Symbol {
+        self.new_symbol(heap, Some(description), true)
+    }
+
+    fn new_symbol(
+        &mut self,
+        heap: &mut Heap,
+        description: Option<JsString>,
+        private: bool,
+    ) -> Symbol {
         let mut symbol = None;
         self.push(|atom| {
-            let made = Symbol(heap.alloc(SymbolData { atom, description }));
+            let data = SymbolData {
+                atom,
+                private,
+                description,
+            };
+            let made = Symbol(heap.alloc(data));
             symbol = Some(made.clone());
             Entry::Symbol(made)
         });

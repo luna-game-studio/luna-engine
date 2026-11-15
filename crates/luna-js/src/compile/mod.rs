@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod class;
 mod expr;
 mod func;
 mod pattern;
@@ -52,6 +53,8 @@ enum Outer {
     Symbol(SymbolId),
     /// The `arguments` of the function with this scope.
     Arguments(ScopeId),
+    /// A value with no name in the source, by its index in [`Compiler::hidden`].
+    Hidden(u32),
 }
 
 /// How the code being compiled reaches a binding.
@@ -124,6 +127,12 @@ struct Func<'a> {
     returned: Vec<Reg>,
     /// How many `finally` blocks the code being compiled is inside of.
     finalizers: usize,
+    /// For a derived class's constructor: the hidden value that is the variable reference
+    /// its `this` is in, which `super()` binds.
+    this_cell: Option<u32>,
+    /// The hidden value that is the function itself, once a function inside it refers to
+    /// `super`.
+    callee: Option<u32>,
 }
 
 struct Compiler<'a, 'r> {
@@ -153,6 +162,15 @@ struct Compiler<'a, 'r> {
     /// The labels of the statement about to be compiled.
     labels: Vec<&'a str>,
     depth: u32,
+    /// The values the code keeps that no name in the source binds, such as a class's
+    /// private names: the scope of the function that keeps each, and its register there.
+    /// A function inside reaches one by capturing it, as it would a variable reference.
+    hidden: Vec<(ScopeId, Reg)>,
+    /// The private names of the class bodies being compiled, the innermost last: each
+    /// name, with the hidden value that is its private name.
+    classes: Vec<Vec<(&'a str, u32)>>,
+    /// The bindings of the names of the classes being compiled.
+    class_names: Vec<SymbolId>,
 }
 
 /// Compiles `text`, the source called `name`, to the code of a script or module.
@@ -175,7 +193,7 @@ pub(crate) fn compile(
             rt,
             semantic: &semantic,
             source: source.clone(),
-            captured: front::captured(semantic.scoping()),
+            captured: front::captured(semantic.scoping(), &program),
             locs: vec![None; symbols],
             initialized: vec![false; symbols],
             uninit: vec![None; symbols],
@@ -186,6 +204,9 @@ pub(crate) fn compile(
             switches: Vec::new(),
             labels: Vec::new(),
             depth: 0,
+            hidden: Vec::new(),
+            classes: Vec::new(),
+            class_names: Vec::new(),
         };
         compiler.names_arguments = compiler.functions_naming_arguments();
         compiler.script(&program)
@@ -394,7 +415,10 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each reference");
         if let Some(symbol) = self.scoping().get_reference(reference).symbol_id() {
-            return self.symbol(symbol);
+            let mut resolved = self.symbol(symbol);
+            // Inside its class a class's name is a constant.
+            resolved.constant |= self.class_names.contains(&symbol);
+            return resolved;
         }
         let name = self.name_const(identifier.name.as_str());
         let arguments = match identifier.name.as_str() {

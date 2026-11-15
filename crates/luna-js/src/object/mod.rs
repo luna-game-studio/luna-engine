@@ -7,6 +7,7 @@
 
 mod array;
 mod function;
+mod private;
 
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
@@ -18,6 +19,7 @@ use crate::string::JsString;
 pub use crate::shape::Flags;
 pub use function::{Bound, Call, Completion, Function, NativeFn};
 pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
+pub(crate) use private::PrivateKind;
 
 /// A reference to an object.
 pub type Object = Ref<JsObject>;
@@ -821,6 +823,8 @@ impl Runtime {
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
         for prop in self.heap.get(&payload.shape).props() {
             match self.atoms.key(prop.key.atom()) {
+                // A class's private names are no keys of the object's.
+                Key::Symbol(_) if prop.key.symbol().is_some_and(|symbol| symbol.is_private()) => {}
                 Key::Symbol(_) => symbols.push(prop.key.clone()),
                 _ => match self.array_index(prop.key.atom()) {
                     Some(index) => indices.push((index, prop.key.clone())),

@@ -53,6 +53,12 @@ pub(crate) enum FunctionKind {
         /// An arrow's `this` and `new.target`: those of the code that created it.
         this: Value,
         new_target: Value,
+        /// A method's home object, where `super` starts from; `undefined` for a function
+        /// that does not use `super`.
+        home: Value,
+        /// A class constructor's initializer of the instance's fields and private methods,
+        /// a method run on each new instance; `undefined` when the class has none.
+        fields: Value,
     },
 }
 
@@ -130,7 +136,7 @@ impl Function {
     pub(super) fn accounted(&self) -> u64 {
         match &self.kind {
             FunctionKind::Native { .. } => 48,
-            FunctionKind::Closure { captures, .. } => 72 + 8 * captures.len() as u64,
+            FunctionKind::Closure { captures, .. } => 88 + 8 * captures.len() as u64,
         }
     }
 
@@ -143,11 +149,15 @@ impl Function {
                 captures,
                 this,
                 new_target,
+                home,
+                fields,
             } => {
                 tracer.cell(code);
                 captures.iter().for_each(|capture| tracer.value(capture));
                 tracer.value(this);
                 tracer.value(new_target);
+                tracer.value(home);
+                tracer.value(fields);
             }
         }
     }
@@ -190,8 +200,16 @@ impl Runtime {
         self.function(&target)
             .is_some_and(|function| match &function.kind {
                 FunctionKind::Native { construct, .. } => construct.is_some(),
-                FunctionKind::Closure { code, .. } => code.kind == CodeKind::Function,
+                FunctionKind::Closure { code, .. } => code.kind.constructs(),
             })
+    }
+
+    /// Whether `value` is a class's constructor, which a call without `new` refuses.
+    pub(crate) fn is_class_constructor(&self, value: &Value) -> bool {
+        match self.function(value).map(|function| &function.kind) {
+            Some(FunctionKind::Closure { code, .. }) => code.kind.is_class_constructor(),
+            _ => false,
+        }
     }
 
     /// The realm the function `value` belongs to: a bound function's is its target's.
@@ -338,6 +356,8 @@ impl Runtime {
             captures: Vec::new(),
             this,
             new_target,
+            home: Value::UNDEFINED,
+            fields: Value::UNDEFINED,
         };
         let function = self.function_object(&proto, Function { realm, kind }, &name, length);
         if constructs {
@@ -395,6 +415,25 @@ impl Runtime {
         Ok(self.object_with_proto(&proto))
     }
 
+    /// The `this` a construction of the closure `function` starts with: a new object, or for
+    /// a derived class's constructor none until `super()` gives it one.
+    pub(crate) fn construct_this(
+        &mut self,
+        function: &Value,
+        new_target: &Value,
+    ) -> Result<Value, Exception> {
+        let derived = match self.function(function).map(|function| &function.kind) {
+            Some(FunctionKind::Closure { code, .. }) => code.kind == CodeKind::DerivedConstructor,
+            _ => false,
+        };
+        match derived {
+            true => Ok(Value::UNINITIALIZED),
+            false => Ok(self
+                .create_from_constructor(new_target, Intrinsic::ObjectPrototype)?
+                .into()),
+        }
+    }
+
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
         if let Some((target, this, args)) = self.unbind(function, args) {
@@ -444,8 +483,8 @@ impl Runtime {
                 self.run_native(realm, construct, data, new_target.clone(), this, args)
             }
             FunctionKind::Closure { .. } => {
-                let this = self.create_from_constructor(new_target, Intrinsic::ObjectPrototype)?;
-                self.run_closure(function, this.into(), new_target.clone(), args, true)
+                let this = self.construct_this(function, new_target)?;
+                self.run_closure(function, this, new_target.clone(), args, true)
             }
         }
     }

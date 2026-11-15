@@ -276,6 +276,56 @@ ops! {
     SetFunctionName(Reg, Reg, Int);
     /// The template object of a tagged template's site.
     GetTemplate(Reg, Const);
+
+    /// Makes the object in the second register the home object of the method in the first.
+    SetHome(Reg, Reg);
+    /// The instance initializer of the class constructor in the second register, or
+    /// `undefined`.
+    GetFields(Reg, Reg);
+    /// Gives the class constructor in the first register its instance initializer.
+    SetFields(Reg, Reg);
+    /// For a class's heritage in the third register: the prototype of its prototype in the
+    /// first, and the prototype of its constructor in the second.
+    ClassHeritage(Reg, Reg, Reg);
+    /// Makes the function in the first register a class constructor whose prototype is the
+    /// second register's value and whose `prototype` is the object in the third.
+    MakeClass(Reg, Reg, Reg);
+    /// A new object whose prototype is the second register's value.
+    NewObjectProto(Reg, Reg);
+    /// A class's method on the object in the first register, under the key in the second:
+    /// the function in the third as a method (0), getter (1) or setter (2), not enumerable.
+    DefineMethod(Reg, Reg, Reg, Int);
+    /// A class's field: the object, the key, the value; a `TypeError` when it cannot be.
+    InitField(Reg, Reg, Reg);
+    /// A new private name, described by the constant.
+    NewPrivateName(Reg, Const);
+    /// `result = object.#name`: the result, the object, the name.
+    GetPrivate(Reg, Reg, Reg);
+    /// `object.#name = value`: the object, the name, the value.
+    SetPrivate(Reg, Reg, Reg);
+    /// `#name in object`: the result, the name, the object.
+    HasPrivate(Reg, Reg, Reg);
+    /// Adds a private field: the object, the name, the value.
+    AddPrivate(Reg, Reg, Reg);
+    /// Adds a private method (0), getter (1) or setter (2): the object, the name, the
+    /// function.
+    AddPrivateMethod(Reg, Reg, Reg, Int);
+    /// The prototype of the home object of the method in the second register: where
+    /// `super.x` is looked up.
+    SuperBase(Reg, Reg);
+    /// `super[key]`: the result, the base, the key, `this`.
+    GetSuper(Reg, Reg, Reg, Reg);
+    /// `super[key] = value`: the base, the key, the value, `this`.
+    SetSuper(Reg, Reg, Reg, Reg);
+    /// The prototype of the constructor in the second register: what `super()` constructs.
+    SuperConstructor(Reg, Reg);
+    /// `super(...)`: the result, the constructor, `new.target`, an array of the arguments.
+    SuperConstruct(Reg, Reg, Reg, Reg);
+    /// Binds the `this` the variable reference in the first register holds to the value in
+    /// the second: a `ReferenceError` when it is bound already.
+    InitThis(Reg, Reg);
+    /// Throws a `ReferenceError` that the constant says.
+    ThrowReferenceError(Const);
 }
 
 impl Op {
@@ -372,6 +422,28 @@ pub enum CodeKind {
     Arrow,
     /// A method, a getter or a setter: called, never constructed.
     Method,
+    /// The constructor of a class without `extends`: constructed, never called.
+    BaseConstructor,
+    /// The constructor of a class with `extends`: `this` is bound by `super()`.
+    DerivedConstructor,
+}
+
+impl CodeKind {
+    /// Whether `new` can be applied to a function of this code.
+    pub fn constructs(self) -> bool {
+        matches!(
+            self,
+            CodeKind::Function | CodeKind::BaseConstructor | CodeKind::DerivedConstructor
+        )
+    }
+
+    /// Whether the code is a class's constructor, which a call without `new` refuses.
+    pub fn is_class_constructor(self) -> bool {
+        matches!(
+            self,
+            CodeKind::BaseConstructor | CodeKind::DerivedConstructor
+        )
+    }
 }
 
 /// The compiled form of a function or a script.

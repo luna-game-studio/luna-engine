@@ -260,10 +260,7 @@ impl<'a> Compiler<'a, '_> {
             let prepared = self.prepare(property.elem)?;
             let element = self.temp();
             self.position(property.elem.span());
-            match place {
-                Place::Field(object, name) => self.emit(Op::GetField, &[element, object, name]),
-                Place::Elem(object, key) => self.emit(Op::GetElem, &[element, object, key]),
-            }
+            self.get(place, element);
             self.finish(property.elem, prepared, property.default, element)?;
             self.f().b.top = mark;
         }
