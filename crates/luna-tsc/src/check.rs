@@ -2856,10 +2856,20 @@ impl<'c, 'a> Fx<'c, 'a> {
                     ),
                 }
             }
-            _ => why(
-                Reason::Capture,
-                format!("captures '{name}', which luna cannot type"),
-            ),
+            init => {
+                // What the binding holds, when its initialiser says.
+                let what = match init {
+                    Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => "a string",
+                    Expression::ArrayExpression(_) => "an array",
+                    Expression::ObjectExpression(_) => "an object",
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+                        "a function luna has no key for"
+                    }
+                    Expression::NewExpression(_) => "an object",
+                    _ => "which luna cannot type",
+                };
+                why(Reason::Capture, format!("captures '{name}', {what}"))
+            }
         }
     }
 

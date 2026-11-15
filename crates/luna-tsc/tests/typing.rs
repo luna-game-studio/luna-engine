@@ -625,3 +625,52 @@ fn a_catch_that_reads_its_binding_is_interpreted() {
         "{detail}"
     );
 }
+
+#[test]
+fn a_closure_that_captures_a_string_is_interpreted_with_capture() {
+    let code = |declared: &str, used: &str| {
+        format!(
+            r#"import {{ component, f64, system }} from "luna";
+import type {{ Chunk }} from "luna";
+const P = component("t.typing::P", {{ x: f64, y: f64 }});
+export function load(): void {{
+  {declared}
+  system({{ name: "t.typing.step", query: {{ write: [P] }},
+    run(chunk: Chunk) {{
+      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) p.setX(i, {used});
+    }},
+  }});
+}}
+"#
+        )
+    };
+    // Numbers and booleans cross by value.
+    let out = compile(&code("const scale = 2.5, on = true;", "on ? scale : 0"));
+    let rust = compiled(&out, STEP);
+    assert!(rust.contains("cap.scale"), "{rust}");
+    for (declared, used, what) in [
+        (
+            "const label = \"zone\";",
+            "label.length",
+            "captures 'label', a string",
+        ),
+        (
+            "const names = [\"a\", \"b\"];",
+            "names.length",
+            "captures 'names', an array",
+        ),
+        (
+            "const sizes = new Map<number, number>();",
+            "sizes.size",
+            "captures 'sizes', an object",
+        ),
+    ] {
+        let out = compile(&code(declared, used));
+        let (reason, detail) = interpreted(&out, STEP);
+        assert_eq!(reason, Reason::Capture, "{detail}");
+        assert_eq!(detail, what);
+        let warned = out.warnings.iter().any(|w| w.contains(what));
+        assert!(warned, "{:?}", out.warnings);
+    }
+}

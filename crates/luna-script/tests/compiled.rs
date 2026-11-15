@@ -1498,3 +1498,57 @@ export function load(): void {
         "{error}"
     );
 }
+
+#[test]
+fn a_function_that_mutates_a_record_it_received_has_no_checked_entry() {
+    // `hit` writes through the record it is given: compiled code calls it with the one object,
+    // and nothing crosses to it from interpreted code, which runs its interpreted body.
+    let code = r#"import { capability, component, f32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Health = component("t.hit::Health", { current: f32, max: f32 });
+
+function hit(h: { current: number; max: number }, amount: number): void {
+  h.current = Math.max(0, Math.fround(h.current - amount));
+}
+
+export function load(): void {
+  capability({ id: "t.hit.twice", effects: "mutating", summary: "Hits `e` twice.",
+    args: { e: "entity", amount: "number" } },
+    (cx: CapabilityContext, { e, amount }: { e: Entity; amount: number }) => {
+    const h = cx.registry.get(e, Health);
+    if (!h) return { left: -1 };
+    hit(h, amount);
+    hit(h, amount);
+    cx.commands.insert(e, Health, h);
+    return { left: h.current };
+  });
+  capability({ id: "t.hit.told", effects: "read_only", summary: "A hit, told.",
+    args: { amount: "number" } },
+    (cx: CapabilityContext, { amount }: { amount: number }) => {
+    const h = { current: 10, max: 10 };
+    hit(h, amount);
+    return { told: `${h.current} left` };
+  });
+}
+"#;
+    let keys = ["main.ts#hit", "main.ts#load/capability[t.hit.twice]"];
+    let built = build_ts("t.hit", code);
+    let told = built.output.entry("main.ts#load/capability[t.hit.told]");
+    assert_eq!(told.map(|e| e.form), Some(Form::Interpreted));
+    let (r, ..) = same_in_both_forms("t.hit", code, &keys, |app| {
+        let health = [10.0f32.to_ne_bytes(), 10.0f32.to_ne_bytes()].concat();
+        let e = spawn(app, &[("t.hit::Health", &health)]);
+        let args = json!({ "e": e.to_bits(), "amount": 3.25 });
+        let twice = app.invoke("t.hit.twice", args).unwrap();
+        app.update();
+        // The interpreted handler's call of `hit` enters nothing compiled.
+        let before = compiled_calls();
+        let told = app.invoke("t.hit.told", json!({ "amount": 0.5 })).unwrap();
+        assert_eq!(compiled_calls(), before);
+        json!([twice, f32s(app, e, "t.hit::Health"), told])
+    });
+    assert_eq!(r[0], json!({ "left": 3.5 }));
+    assert_eq!(r[1], json!([3.5f32.to_bits(), 10.0f32.to_bits()]));
+    assert_eq!(r[2], json!({ "told": "9.5 left" }));
+}
