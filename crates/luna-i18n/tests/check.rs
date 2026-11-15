@@ -168,7 +168,7 @@ fn check_strings_fails_on_what_english_lacks_and_on_a_translation_of_another_sha
                 "{file}:5:1: demo.dialog.drop_spheres: English has the plural forms one, \
                  other; write the forms zh-Hans selects: other"
             ),
-            format!("{posix}: write the language as a BCP 47 tag: zh-TW"),
+            format!("{posix}: write the language as zh-Hant"),
         ]
     );
 }
