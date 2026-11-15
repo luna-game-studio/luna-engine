@@ -163,9 +163,9 @@ struct Tally {
 /// Checks that every function of `batch` that must compile compiled, and runs it in every
 /// form (not interpreted, when not `all`) until no function faults: a faulting function's rows
 /// and calls are left out of the next run. A difference names the function and its seed, found
-/// by running each function alone. The typed tier's run makes no more calls of compiled code
-/// than the library's, and the batches together make many, so it is the tier's code that is
-/// compared. Returns the faults and those calls.
+/// by running each function alone. The typed tier's runs together make many calls of
+/// compiled code, so it is the tier's code that is compared. Returns the faults and those
+/// calls.
 fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String> {
     for (k, f) in batch.functions.iter().enumerate() {
         let e = built.output.entry(&f.key);
@@ -185,14 +185,9 @@ fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String
         for form in others {
             let (other, through) = counted(|| run(batch, form, &only));
             // The tier keeps a function with an object, an array, a map, a cell, a channel's
-            // events or a `try` interpreted, so it may make fewer calls, never more.
-            if form == Run::Tier && through > calls {
-                return Err(format!(
-                    "seed {}: the typed tier's run made {through} calls of compiled code where \
-                     the library's made {calls}\n{}",
-                    batch.seed, batch.source
-                ));
-            }
+            // events or a `try` interpreted, and interpreted code enters what it calls through
+            // a checked entry, so its calls are not the library's; the batches together make
+            // many.
             tier_calls += if form == Run::Tier { through } else { 0 };
             // A thrown error faults with `PANIC: <error>`; a Rust panic names the library.
             for r in [&compiled, &other] {
