@@ -655,7 +655,7 @@ pub fn set_fonts(
         None => (registry.intern(&lang::parse(key)?).0, [0; 4]),
     };
     let old = state_blob(registry, I18N, FONTS_BLOB).unwrap_or_default();
-    let mut bytes: Vec<u8> = (old.chunks_exact(16))
+    let mut bytes: Vec<u8> = (old.as_chunks::<16>().0.iter())
         .filter(|r| r[8..12] != language.to_le_bytes() || r[12..] != script)
         .flatten()
         .copied()

@@ -191,7 +191,7 @@ fn fonts_are_named_for_a_language_or_a_script_and_a_key_that_is_neither_is_refus
     // Naming a key again replaces its fonts.
     luna_i18n::set_fonts(&mut w, "zh-Hans", &[b]).unwrap();
     let blob = luna_app::state_blob(&w, I18N, luna_i18n::FONTS_BLOB).unwrap();
-    let records: Vec<(u64, &str, [u8; 4])> = (blob.chunks_exact(16))
+    let records: Vec<(u64, &str, [u8; 4])> = (blob.as_chunks::<16>().0.iter())
         .map(|r| {
             let symbol = u32::from_le_bytes(r[8..12].try_into().unwrap());
             let language = match symbol {

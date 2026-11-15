@@ -164,7 +164,7 @@ fn chinese_project(test: &str, tail: &str) -> PathBuf {
 fn font_records(app: &App) -> Vec<(luna::luna_ecs::Entity, String, [u8; 4])> {
     let w = &app.registry;
     let blob = luna::luna_app::state_blob(w, luna::luna_i18n::I18N, luna::luna_i18n::FONTS_BLOB);
-    (blob.unwrap_or_default().chunks_exact(16))
+    (blob.unwrap_or_default().as_chunks::<16>().0.iter())
         .map(|r| {
             let bits = u64::from_le_bytes(r[..8].try_into().unwrap());
             let symbol = Symbol(u32::from_le_bytes(r[8..12].try_into().unwrap()));
