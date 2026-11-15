@@ -145,11 +145,11 @@ title = "重载模块"
 summary = "禁用并重新启用一个模块；热模块会从它的文件中取得新代码。"
 keywords = ["重载模块", "热重载", "重启模块", "更新代码"]
 details = '''
-Registry 中的数据保持不变，因此重载后的热模块从已存储的组件值继续运行。如果新代码改变了某个组件的布局，重载失败，模块保持禁用。
+Registry 中的数据保持不变，因此重载后的热模块从已存储的组件值继续运行。新代码改变了模块自己拥有的组件的布局时，这些组件的行按字段名迁移。新代码改变了它不拥有的组件的布局时，重载失败，模块保持禁用。
 '''
 params.name = "模块名，与 module.list 列出的一致"
 examples.1.title = "重启渲染器"
-source = "ec3dcab4a583cf19"
+source = "4cccad0258c09286"
 
 ["op.docs.find"]
 summary = "查找做某件事的方法：搜索已加载模块的文档，再读取其中一条。"
@@ -241,7 +241,7 @@ title = "列出调度"
 summary = "按运行顺序列出每个阶段的系统，以及它们的模块、排序标签、约束、声明的访问和并行开关。"
 keywords = ["调度", "系统顺序", "阶段", "并行"]
 details = '''
-各阶段按列出的顺序运行；`fixed` 每帧运行 0..n 次，每次一个固定步，由 `luna.core` 单例上的 `luna-ecs::FixedTime` 决定。在一个阶段内，系统按 `before` / `after`（同一模块的排序标签或系统）的稳定拓扑顺序运行，顺序相同时先加载的模块在前，其次是先注册的系统。在 `fixed` 中，没有约束的系统位于排序标签 `fixed.gameplay` 处：在 `before` 它的系统之后，在 `after` 它的系统之前。`access` 列出查询项，以及系统在查询项之外读取、写入、发送和读取的内容；在调试构建中，系统访问了其他任何内容，它的模块就会故障。`exclusive` 系统获得整个 Registry，不受检查。`parallel` 是系统的开关：打开时，它的行分段在线程池上运行。
+各阶段按列出的顺序运行；`fixed` 每帧运行 0..n 次，每次一个固定步，由 `luna.core` 单例上的 `luna-ecs::FixedTime` 决定。在一个阶段内，系统按 `before` / `after`（同一模块的排序标签或系统）的稳定拓扑顺序运行，顺序相同时先加载的模块在前，其次是先注册的系统。在 `fixed` 中，没有约束的系统位于排序标签 `fixed.gameplay` 处：在 `before` 它的系统之后，在 `after` 它的系统之前。`access` 列出查询（`terms`、`with`、`without`、`changed`），以及查询之外系统读取和写入的组件（`reads`、`writes`）、读取和写入的 blob（`blob_reads`、`blob_writes`）、发送到的通道（`sends`）和读取其事件的通道（`reads_events`）；在调试构建中，系统访问了其他任何内容，它的模块就会故障。`exclusive` 系统获得整个 Registry，不受检查。`parallel` 是系统的开关：打开时，它的行分段在线程池上运行。
 '''
 examples.1.title = "显示哪些系统按什么顺序运行"
-source = "66bc6292fdc5e9da"
+source = "009f0e2a145d667b"

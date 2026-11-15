@@ -302,7 +302,8 @@ impl App {
 
     /// Unloads the module and loads it again; a hot module loads its file again, picking up
     /// new code. Its dependents are suspended meanwhile and loaded again after it. Components
-    /// re-bind by name. If loading fails (e.g. a component changed its layout) the module stays
+    /// re-bind by name; a component the module owns whose layout changed migrates by field name.
+    /// If loading fails (e.g. the layout of a component it does not own changed) the module stays
     /// unloaded and the error is returned.
     pub fn reload_module(&mut self, name: &str) -> Result<(), ModuleError> {
         self.disable_module(name)?;

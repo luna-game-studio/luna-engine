@@ -252,8 +252,9 @@ impl Module for CoreModule {
                 title: "Reload module".into(),
                 summary: "Disables and re-enables a module; a hot module picks up the new code from its file.".into(),
                 description: "Registry data is kept, so a reloaded hot module continues from the stored component \
-                              values. If the new code changes a component's layout the reload fails and the \
-                              module stays disabled."
+                              values. A component the module owns whose layout the new code changes \
+                              migrates its rows by field name. If the new code changes the layout \
+                              of a component it does not own, the reload fails and the module stays disabled."
                     .into(),
                 keywords: strings(&["module", "reload", "hot reload", "restart", "update code"]),
                 input_schema: name_schema(),
@@ -318,8 +319,11 @@ impl Module for CoreModule {
                               module), ties going to the earlier loaded module, then the earlier registered system. \
                               In `fixed`, systems without constraints sit at the label `fixed.gameplay`: after the \
                               systems `before` it, before the systems `after` it. \
-                              `access` lists the query terms and what the system reads, writes, sends and reads \
-                              beyond them; debug builds fault a module whose system touches anything else. \
+                              `access` lists the query (`terms`, `with`, `without`, `changed`) and, beyond it, the \
+                              components the system reads and writes (`reads`, `writes`), the blobs it reads and \
+                              writes (`blob_reads`, `blob_writes`), the channels it sends to (`sends`) and the \
+                              channels whose events it reads (`reads_events`); debug builds fault a module whose \
+                              system touches anything else. \
                               `exclusive` systems get the whole Registry and are not checked. `parallel` is the \
                               system's switch: on, its rows run in ranges on the thread pool."
                     .into(),
