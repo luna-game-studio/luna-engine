@@ -1748,14 +1748,14 @@ fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: 
         .partition(|(name, _)| name.ends_with(".docs.toml"));
     // Each file parses on its own, so a large directory parses on rayon's pool too.
     let parsed = par_map(&markdown, |(name, text)| match reference_kind(name) {
-        None => Err(parse_operation(text)),
+        None => Err(Box::new(parse_operation(text))),
         Some(kind) => Ok((kind, parse_reference(text, kind))),
     });
     for ((name, _), read) in markdown.into_iter().zip(parsed) {
         let (kind, read) = match read {
             Ok(read) => read,
             Err(operation) => {
-                match operation {
+                match *operation {
                     Ok(e) => {
                         docs.files.push((e.id.clone(), name.clone()));
                         docs.entries.push(e);
