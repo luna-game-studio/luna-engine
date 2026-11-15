@@ -347,7 +347,12 @@ impl AtomTable {
     /// The atom of `string`, or the empty slot where it goes.
     fn find(&mut self, string: &JsString) -> Result<Atom, usize> {
         let mask = self.slots.len() - 1;
-        let mut slot = string.hash() as usize & mask;
+        // The hash's bits are mixed first, so hashes that differ in their low bits only, as
+        // those of names that differ in their last character do, do not fill neighbouring
+        // slots and probe through them.
+        let bits = self.slots.len().trailing_zeros();
+        let mixed = u64::from(string.hash()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut slot = (mixed >> (64 - bits).min(63)) as usize & mask;
         let mut probes: u64 = 0;
         let found = loop {
             let id = self.slots[slot];

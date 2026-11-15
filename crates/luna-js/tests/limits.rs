@@ -736,6 +736,21 @@ fn a_run_with_little_fuel_left_ends_in_about_the_time_that_fuel_buys() {
 }
 
 #[test]
+fn names_that_differ_in_their_last_character_are_found_in_a_few_probes() {
+    // 8,000 globals named by consecutive code points, as test262's identifier tests have.
+    let source: String = (0..8000)
+        .map(|n| format!("var {};\n", char::from_u32(0x4E00 + n).unwrap()))
+        .collect();
+    let mut host = with_fuel(1 << 40);
+    host.run("names.js", &source).unwrap();
+    host.run("empty.js", "").unwrap();
+    // A few units a name: 445,627 were charged before the table mixed the bits of a hash,
+    // and 37,905,796 for test262's names of Unicode 10.
+    let used = host.rt.fuel_used() - source.len() as u64;
+    assert!(used < 8000 * 20, "{used}");
+}
+
+#[test]
 fn a_bound_function_passes_at_most_65535_arguments_in_all() {
     let mut host = Host::new();
     let source = "
