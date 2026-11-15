@@ -133,3 +133,69 @@ pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
+
+/// A work whose time grows with what a script gives it, and what it is charged.
+#[derive(Clone, Copy, Debug)]
+pub struct Charge {
+    /// The work.
+    pub work: &'static str,
+    /// A unit of fuel for each of what.
+    pub per: &'static str,
+}
+
+/// The table of charges: every work whose time a script controls pays a unit of fuel for
+/// each step of it.
+pub const CHARGES: [Charge; 13] = [
+    Charge {
+        work: "a loop's back-edge",
+        per: "time round the loop",
+    },
+    Charge {
+        work: "a call",
+        per: "call, from bytecode or from native code",
+    },
+    Charge {
+        work: "compiling",
+        per: "byte of the source",
+    },
+    Charge {
+        work: "a concatenation",
+        per: "64 bytes of the string made",
+    },
+    Charge {
+        work: "Array.prototype.join",
+        per: "element, and 64 bytes of the string made",
+    },
+    Charge {
+        work: "CreateListFromArrayLike",
+        per: "element (Function.prototype.apply, and until iteration Object.fromEntries and AggregateError)",
+    },
+    Charge {
+        work: "a bound function's call",
+        per: "argument the function was bound with",
+    },
+    Charge {
+        work: "a list of own keys",
+        per: "key (Object.keys and its kin, assign, defineProperties, create, freeze and seal, for-in)",
+    },
+    Charge {
+        work: "ToNumber of a string",
+        per: "code unit",
+    },
+    Charge {
+        work: "parseInt and parseFloat",
+        per: "code unit",
+    },
+    Charge {
+        work: "an error's stack",
+        per: "frame",
+    },
+    Charge {
+        work: "Function.prototype.toString",
+        per: "64 bytes of the source",
+    },
+    Charge {
+        work: "a property key's lookup",
+        per: "probe of the table of names or of shapes past the fourth",
+    },
+];

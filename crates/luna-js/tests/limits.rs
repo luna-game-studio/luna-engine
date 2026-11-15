@@ -4,7 +4,8 @@
 use luna_js::Completion;
 use luna_js::heap::Value;
 use luna_js::limits::{
-    Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS, Terminated,
+    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS,
+    Terminated,
 };
 use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
@@ -338,4 +339,105 @@ fn the_rust_stack_of_a_re_entry() {
         widest = widest.max(bytes);
     }
     println!("the widest takes {widest} bytes");
+}
+
+/// For each work in the table of charges, a script that makes a large input with no bound
+/// on fuel, and one that does the work on it: under 10,000 units without the charge.
+fn long_work() -> Vec<(&'static str, String, String)> {
+    let double = |name: &str, unit: &str| {
+        format!("var {name} = '{unit}'; for (var i = 0; i < 22; i++) {name} += {name};")
+    };
+    // 4,096 names of 24 code units with one hash: each block is one of two pairs of code
+    // units that hash alike.
+    let colliding = "var names = [];
+        for (var n = 0; n < 4096; n++) {
+            var name = '';
+            for (var b = 0; b < 12; b++) name += (n >> b) & 1 ? '\\u0001\\u0200' : '\\u0002\\u00f9';
+            names.push(name);
+        }
+        var o = {};
+        for (var n = 0; n < 4096; n++) o[names[n]] = n;";
+    let cases = [
+        ("a loop's back-edge", "", "for (;;) {}"),
+        (
+            "a call",
+            "function f(n) { return n ? f(n - 1) : 0; }",
+            "f(20000);",
+        ),
+        ("compiling", "", ""),
+        ("a concatenation", "", "s + s;"),
+        (
+            "Array.prototype.join",
+            "var a = []; a.length = 1e9;",
+            "a.join();",
+        ),
+        (
+            "CreateListFromArrayLike",
+            "function f() {} var b = { length: 65535 };",
+            "f.apply(null, b);",
+        ),
+        (
+            "a bound function's call",
+            "function f() {} var g = f.bind.apply(f, { length: 65535 });",
+            "g();",
+        ),
+        (
+            "a list of own keys",
+            "var o = {}; for (var i = 0; i < 100000; i++) o['k' + i] = i;",
+            "Object.keys(o);",
+        ),
+        ("ToNumber of a string", "", "+s;"),
+        ("parseInt and parseFloat", "", "parseFloat(s);"),
+        (
+            "an error's stack",
+            "function down(depth) { return depth ? down(depth - 1) : new Error(); }",
+            "down(5000);",
+        ),
+        (
+            "Function.prototype.toString",
+            "",
+            "Function.prototype.toString.call(g);",
+        ),
+        (
+            "a property key's lookup",
+            colliding,
+            "for (var n = 0; n < 4096; n++) o[names[n]];",
+        ),
+    ];
+    cases
+        .into_iter()
+        .map(|(name, setup, work)| {
+            let (setup, work) = match name {
+                "a concatenation" => (double("s", "a"), work.to_string()),
+                "ToNumber of a string" | "parseInt and parseFloat" => {
+                    (double("s", " ") + " s += '1';", work.to_string())
+                }
+                "Function.prototype.toString" => (
+                    format!("var g = function () {{ /*{}*/ }};", " ".repeat(2 << 20)),
+                    work.to_string(),
+                ),
+                "compiling" => (String::new(), " ".repeat(20_000)),
+                _ => (setup.to_string(), work.to_string()),
+            };
+            (name, setup, work)
+        })
+        .collect()
+}
+
+#[test]
+fn every_long_built_in_stops_on_a_small_budget() {
+    let cases = long_work();
+    let names: Vec<&str> = CHARGES.iter().map(|charge| charge.work).collect();
+    let covered: Vec<&str> = cases.iter().map(|(name, ..)| *name).collect();
+    assert_eq!(
+        names, covered,
+        "a case for each charge in the table, in its order"
+    );
+    for (name, setup, work) in cases {
+        let mut host = Host::new();
+        host.run("setup.js", &setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", &work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{name}");
+    }
 }

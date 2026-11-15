@@ -127,6 +127,8 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         rt.define(&error, &Name::fixed(Atom::ERRORS), errors.into(), HIDDEN);
     }
     rt.capture_stack(&error);
+    // Its frames are charged now.
+    rt.charge(0)?;
     Ok(error.into())
 }
 

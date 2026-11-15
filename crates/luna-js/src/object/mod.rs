@@ -828,6 +828,7 @@ impl Runtime {
         keys.extend(indices.into_iter().map(|(_, key)| key));
         keys.extend(strings);
         keys.extend(symbols);
+        self.charge(keys.len() as u64)?;
         Ok(keys)
     }
 

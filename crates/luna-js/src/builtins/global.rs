@@ -67,7 +67,9 @@ pub(super) fn install(rt: &mut Runtime) {
 
 /// The code units of the argument at `index`, as a string.
 fn units(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<Vec<u16>, crate::Exception> {
-    Ok(call.rt.to_string(&arg(args, index))?.units().collect())
+    let string = call.rt.to_string(&arg(args, index))?;
+    call.rt.charge(string.len() as u64)?;
+    Ok(string.units().collect())
 }
 
 fn parse_int(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

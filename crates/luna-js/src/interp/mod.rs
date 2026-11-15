@@ -281,6 +281,8 @@ impl Runtime {
         use std::fmt::Write as _;
         let mut lines = String::new();
         let innermost = self.frames.len().saturating_sub(1);
+        // A unit a frame, charged with the next charge.
+        self.owed += self.frames.len() as u64;
         for (index, frame) in self.frames.iter().enumerate().rev() {
             let code = &frame.code;
             // Where the frame goes on is just after the instruction it is in.

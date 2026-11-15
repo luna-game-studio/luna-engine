@@ -4,10 +4,12 @@
 use super::arg;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, JsObject, length_value};
 use crate::realm::Intrinsic;
+use crate::runtime::Exception;
 use crate::runtime::Runtime;
-use crate::string::StringBuilder;
+use crate::string::{JsString, StringBuilder};
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::ArrayPrototype);
@@ -69,13 +71,22 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         separator => rt.to_string(&separator)?,
     };
     let mut joined = StringBuilder::new();
+    let mut append = |rt: &mut Runtime, piece: &JsString| {
+        let latin1 = joined.is_latin1() && piece.is_latin1();
+        let bytes = rt.string_room(joined.len() + piece.len(), latin1)?;
+        rt.charge(bytes.saturating_sub(joined.len() as u64) / BYTES_PER_UNIT)?;
+        joined.push_string(piece);
+        Ok::<_, Exception>(())
+    };
     for index in 0..length {
+        rt.charge(1)?;
         if index > 0 {
-            joined.push_string(&separator);
+            append(rt, &separator)?;
         }
         let element = rt.element(&object, index)?;
         if !element.is_undefined() && !element.is_null() {
-            joined.push_string(&rt.to_string(&element)?);
+            let piece = rt.to_string(&element)?;
+            append(rt, &piece)?;
         }
     }
     Ok(joined.finish(&mut rt.heap).into())

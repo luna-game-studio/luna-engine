@@ -91,8 +91,10 @@ pub struct Runtime {
     /// The fuel this runtime holds; drawn from `pool` when there is one.
     fuel: u64,
     pool: Option<Arc<FuelPool>>,
-    /// Every unit charged.
+    /// The units used.
     used: u64,
+    /// Units of work done where it could not fail, charged with the next charge.
+    pub(crate) owed: u64,
     stop: Terminator,
     /// How many slots the value stack may have.
     pub(crate) stack_slots: usize,
@@ -127,6 +129,7 @@ impl Runtime {
             fuel: 0,
             pool: None,
             used: 0,
+            owed: 0,
             stop: Terminator::default(),
             stack_slots: limits.stack_slots as usize,
             pc: 0,
@@ -184,6 +187,8 @@ impl Runtime {
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop.
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+        let owed = std::mem::take(&mut self.owed) + self.atoms.take_excess();
+        let units = units + owed + self.shapes.take_excess();
         if self.stop.0.load(Ordering::Relaxed) {
             return Err(Exception::terminated(Terminated::Stopped));
         }

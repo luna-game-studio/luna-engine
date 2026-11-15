@@ -202,9 +202,11 @@ impl Runtime {
             Type::Undefined => Ok(f64::NAN),
             Type::Null => Ok(0.0),
             Type::Boolean => Ok(f64::from(u8::from(value.as_boolean() == Some(true)))),
-            Type::String => Ok(string_to_number(
-                &JsString::from_value(value).expect("a string"),
-            )),
+            Type::String => {
+                let string = JsString::from_value(value).expect("a string");
+                self.charge(string.len() as u64)?;
+                Ok(string_to_number(&string))
+            }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
             Type::Object | Type::Number => {
                 let primitive = self.to_primitive(value, Hint::Number)?;

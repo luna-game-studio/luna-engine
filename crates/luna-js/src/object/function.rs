@@ -4,6 +4,7 @@ use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
+use crate::limits::BYTES_PER_UNIT;
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -98,6 +99,7 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
         let start = rt.concat(&start, &name)?;
         return Ok(rt.concat(&start, &end)?.into());
     };
+    rt.charge(source.len() as u64 / BYTES_PER_UNIT)?;
     Ok(rt.string(&source).into())
 }
 
@@ -396,6 +398,7 @@ impl Runtime {
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
         if let Some((target, this, args)) = self.unbind(function, args) {
+            self.charge(args.len() as u64)?;
             return self.call(&target, &this, &args);
         }
         match self.callee(function) {
@@ -421,6 +424,7 @@ impl Runtime {
             return Err(self.type_error("the value constructed is not a constructor"));
         }
         if let Some((target, _, args)) = self.unbind(function, args) {
+            self.charge(args.len() as u64)?;
             // `new` on a bound function constructs its target, which is also what
             // `new.target` is unless a subclass was named.
             let new_target = match new_target.bits() == function.bits() {

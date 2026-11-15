@@ -152,11 +152,18 @@ impl Runtime {
             return Err(self.type_error("the list of values is not an object"));
         };
         if let Some(elements) = self.heap.get(&object).fast_elements() {
-            return Ok(elements.to_vec());
+            let elements = elements.to_vec();
+            self.charge(elements.len() as u64)?;
+            return Ok(elements);
         }
         let length = self.length_of(&object)?;
         let mut list = Vec::new();
         for index in 0..length {
+            self.charge(1)?;
+            // The list is counted against the memory cap as it grows.
+            if index % 4096 == 0 && !self.heap.fits(8 * index) {
+                return Err(Exception::terminated(crate::limits::Terminated::Memory));
+            }
             list.push(self.element(&object, index)?);
         }
         Ok(list)
