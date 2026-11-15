@@ -1,7 +1,7 @@
 ["demo.ui"]
-summary = "`demo.ui` 的单例，持有 `DemoUi`。"
+summary = "`demo.ui` 的单例。"
 keywords = ["演示界面", "单例"]
-source = "a896c97afba4955e"
+source = "137e4313d3c1d149"
 
 ["luna-demo::DemoUi"]
 summary = "演示程序 UI 面板的控件，位于 `demo.ui` 单例上；agent 在这里找到要点击和输入的地方。"

@@ -1743,13 +1743,17 @@ fn docs_get_serves_a_chinese_capability_entry_with_its_descriptor_in_english() {
 }
 
 #[test]
-fn a_singleton_s_entry_names_the_components_it_holds() {
+fn a_singleton_s_entry_lists_the_components_and_blobs_it_holds_under_one_summary() {
     let mut app = spinning();
     let e = &get(&mut app, "game.spin").unwrap()["entry"];
     assert_eq!(e["kind"], "singleton");
+    assert_eq!(e["summary"], "Singleton of `game.spin`.");
     assert_eq!(
-        e["summary"],
-        "Singleton of `game.spin` holding `Wheel` and the blob `marks`."
+        e["fields"],
+        json!([
+            {"name": "game-spin::Wheel", "type": "component"},
+            {"name": "game-spin::marks", "type": "blob"},
+        ])
     );
     assert_eq!(e["see_also"], json!(["game-spin::Wheel"]));
 }

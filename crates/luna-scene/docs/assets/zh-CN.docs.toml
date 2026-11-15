@@ -102,9 +102,9 @@ source = "8ae690fd66b22ba2"
 summary = "一个资产：从项目文件加载或从源文件导入的实体。"
 keywords = ["资产", "资产状态", "导入版本"]
 details = '''
-一个资产：从项目文件加载或从源文件导入的实体。`kind` 是文件类型的符号（`scene`、`material`、`import`……）；`importer` 是导入器 API 表名称的符号，`version` 是写出导入结果的导入器版本（实体文件为 `u32::MAX` 和 0）；`key`（高位字在前）是实体文件字节的 FNV-1a 128 哈希，或导入的键：源、导入器及其版本、解析后的设置、依赖以及描述文件条目的模型共同的哈希；`state` 是 `Asset::READY`（1）、`Asset::FAILED`（2）或 `Asset::UNLOADED`（3）。最后一种是存根：因无人使用而释放了负载的导入，它的实体、行和由代码写入的 blob 保留，加载它或某个字段指向它时会恢复。它的 id 是它的 `luna-scene::AssetId`；它的文件在哪里，由项目的索引知道（`luna.assets.v1`）。
+一个资产：从项目文件加载或从源文件导入的实体。`kind` 是文件类型的符号（`scene`、`material`、`import`……）；`importer` 是导入器 API 表名称的符号，`version` 是写出导入结果的导入器版本（实体文件为 `u32::MAX` 和 0）；`key`（高位字在前）是实体文件字节的 FNV-1a 128 哈希，或导入的键：源、导入器及其版本、解析后的设置、依赖以及描述文件条目的模型共同的哈希；`state` 是 1（就绪）、2（失败）或 3（已卸载）。最后一种是存根：因无人使用而释放了负载的导入，它的实体、行和由代码写入的 blob 保留，加载它或某个字段指向它时会恢复。它的 id 是它的 `luna-scene::AssetId`；它的文件在哪里，由项目的索引知道（`luna.assets.v1`）。
 '''
-source = "35a8066de03063b2"
+source = "dbdc5522f7e1b81d"
 
 ["luna-scene::AssetResidency"]
 summary = "位于每个导入的根实体上：负载的字节数、最近一次被使用或加载的时间，以及最近一次清扫是否发现它正在使用。"
@@ -133,9 +133,9 @@ details = '''
 source = "dae92430f1202c71"
 
 ["luna.assets"]
-summary = "`luna.assets` 的单例，持有 `AssetSettings` 和 blob `contracts`。"
+summary = "`luna.assets` 的单例。"
 keywords = ["资产单例", "项目文件"]
-source = "cca970b5e35d5ffc"
+source = "45bf6d0ce3ec6235"
 
 ["luna.assets.importer.v2.register"]
 summary = "把由符号 `importer` 命名的 API 表注册为带版本和设置组件的导入器，并设为某个扩展名的默认导入器。"
@@ -197,7 +197,7 @@ source = "1548ef22ed71182d"
 summary = "读取、修改并写入项目的资产文件，同时让指向它们的引用保持有效。"
 keywords = ["资产文件", "编辑资产", "文件"]
 goal = '''
-项目的 `.luna` 文件通过引擎修改，引擎负责保持 id、路径提示和规范形式。
+项目的资产文件（实体文件 `<name>.<kind>.toml`、描述文件 `<source>.import.toml` 和预设 `<name>.preset.toml`）通过引擎修改，引擎负责保持 id、路径提示和规范形式。
 '''
 steps = [
     "用 `asset.list` 列出项目的资产，用 `asset.get`（按 `id` 或 `path`）读取其中一个：它的文本、引用和引用方。",
@@ -207,7 +207,7 @@ steps = [
     "用 `luna.assets.v1` `load` 按 id 加载资产，或用 `asset.create` 把一个实体提取到它自己的文件中。",
 ]
 examples.1.title = "按路径和 id 列出项目中导入的资产"
-source = "f6a67a89b4d6ccb7"
+source = "36b484f37c4235dd"
 
 ["op.assets.residency"]
 summary = "限制已加载的导入在内存中占用的空间，并在空闲一段时间后释放无人使用的导入。"

@@ -13,8 +13,9 @@ refs = [
 ]
 +++
 
-The project's `.luna` files change through the engine, which keeps ids, path hints and canonical
-form.
+The project's asset files (entity files `<name>.<kind>.toml`, import descriptions
+`<source>.import.toml` and presets `<name>.preset.toml`) change through the engine, which keeps
+ids, path hints and canonical form.
 
 1. List the project's assets with `asset.list` and read one with `asset.get` (by `id` or `path`):
    its text, references and referrers.

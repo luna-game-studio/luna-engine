@@ -10,9 +10,9 @@ examples.1.title = "128 MiB VRAM，5 秒后释放"
 source = "74f758624b1398c3"
 
 ["luna.resource"]
-summary = "`luna.resource` 的单例，持有 `ResourceSettings`。"
+summary = "`luna.resource` 的单例。"
 keywords = ["资源单例", "显存设置"]
-source = "d5adfadc9deea48d"
+source = "8faba0c9f4cb5ae2"
 
 ["luna.resources.v1.evicted"]
 summary = "某个使用方被预算或空闲时间逐出的下一个条目，交给它去释放。"

@@ -1657,46 +1657,30 @@ pub(crate) fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-/// A singleton's entry, generated: `module` made it, and it holds `components` and `blobs`.
+/// A singleton's entry, generated: `module` made it, and it holds `components` and `blobs`. The
+/// summary is one sentence in every App, so one translation serves it wherever it runs; what the
+/// singleton holds now is listed as its fields, by name and with no text to translate.
 pub(crate) fn singleton_entry(
     name: &str,
     module: &str,
     components: Vec<String>,
     blobs: &[String],
 ) -> DocEntry {
-    let short = |names: &[String]| -> Vec<String> {
-        let short = names.iter().map(|n| n.rsplit("::").next().unwrap_or(n));
-        short.map(|n| format!("`{n}`")).collect()
+    let held = |names: &[String], ty: &str| -> Vec<DocField> {
+        let field = |n: &String| DocField {
+            name: n.clone(),
+            ty: ty.into(),
+            ..Default::default()
+        };
+        names.iter().map(field).collect()
     };
-    let mut held = short(&components).join(", ");
-    let named = short(blobs).join(", ");
-    let blobs_said = match blobs.len() {
-        0 => String::new(),
-        1 => format!("the blob {named}"),
-        _ => format!("the blobs {named}"),
-    };
-    match (held.is_empty(), blobs_said.is_empty()) {
-        (_, true) => {}
-        (true, false) => held = blobs_said,
-        (false, false) => held = format!("{held} and {blobs_said}"),
-    }
-    let summary = match held.is_empty() {
-        true => format!("Singleton of `{module}`."),
-        false => format!("Singleton of `{module}` holding {held}."),
-    };
-    // Too many to name in a summary: its see-also names the components.
-    let summary = match summary.chars().count() > 160 {
-        true => format!(
-            "Singleton of `{module}` holding {} components and {} blobs.",
-            components.len(),
-            blobs.len()
-        ),
-        false => summary,
-    };
+    let mut fields = held(&components, "component");
+    fields.extend(held(blobs, "blob"));
     DocEntry {
         id: name.to_string(),
         kind: "singleton".into(),
-        summary,
+        summary: format!("Singleton of `{module}`."),
+        fields,
         see_also: components,
         ..Default::default()
     }
