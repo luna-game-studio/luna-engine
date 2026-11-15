@@ -140,6 +140,8 @@ struct Func<'a> {
 struct Compiler<'a, 'r> {
     rt: &'r mut Runtime,
     semantic: &'a Semantic<'a>,
+    /// The bindings of the functions declared in blocks of sloppy code, and their twins.
+    blocks: front::BlockFunctions,
     source: Ref<Source>,
     /// For each symbol, whether a closure captures it.
     captured: Vec<bool>,
@@ -186,14 +188,16 @@ pub(crate) fn compile(
     let allocator = Allocator::default();
     let compiled = (|| {
         let program = front::parse(&allocator, text, goal)?;
-        let semantic = front::analyze(&program)?;
+        let mut semantic = front::analyze(&program)?;
         if goal == Goal::Module {
             return Err(SyntaxError::unsupported("modules are", 0));
         }
+        let blocks = front::block_functions(semantic.scoping_mut(), &program);
         let symbols = semantic.scoping().symbols_len();
         let mut compiler = Compiler {
             rt,
             semantic: &semantic,
+            blocks,
             source: source.clone(),
             captured: front::captured(semantic.scoping(), &program),
             locs: vec![None; symbols],
@@ -441,6 +445,23 @@ impl<'a> Compiler<'a, '_> {
             .symbol_id
             .get()
             .expect("the analysis numbers each binding");
+        self.binding_of(symbol)
+    }
+
+    /// The binding a function declaration makes: for one in a block of sloppy code, the
+    /// block's.
+    fn declared(&mut self, function: &oxc_ast::ast::Function<'a>) -> (SymbolId, Resolved) {
+        let scope = function
+            .scope_id
+            .get()
+            .expect("the analysis numbers each scope");
+        match self.blocks.inner.get(&scope) {
+            Some(&symbol) => self.binding_of(symbol),
+            None => self.binding(function.id.as_ref().expect("a declaration has a name")),
+        }
+    }
+
+    fn binding_of(&mut self, symbol: SymbolId) -> (SymbolId, Resolved) {
         // A declaration gives the binding its value without reading the marking.
         let marking = self.uninit[symbol.index()];
         let resolved = self.symbol(symbol);
@@ -548,10 +569,9 @@ impl<'a> Compiler<'a, '_> {
     /// What a script declares at its top level.
     fn globals(&mut self, scope: ScopeId, body: &[Statement<'a>]) -> Globals {
         // A function declared in a block is a `var` here, which the block assigns.
-        let declared = body.iter().filter_map(|statement| match statement {
-            Statement::FunctionDeclaration(function) => function.id.as_ref()?.symbol_id.get(),
-            _ => None,
-        });
+        let declared = body
+            .iter()
+            .filter_map(|statement| declared_function(statement)?.id.as_ref()?.symbol_id.get());
         let declared: Vec<SymbolId> = declared.collect();
         let mut globals = Globals::default();
         let mut symbols: Vec<SymbolId> = self
@@ -575,5 +595,16 @@ impl<'a> Compiler<'a, '_> {
             }
         }
         globals
+    }
+}
+
+/// The function `statement` declares, also behind labels.
+fn declared_function<'s, 'a>(
+    statement: &'s Statement<'a>,
+) -> Option<&'s oxc_ast::ast::Function<'a>> {
+    match statement {
+        Statement::FunctionDeclaration(function) => Some(function),
+        Statement::LabeledStatement(labeled) => declared_function(&labeled.body),
+        _ => None,
     }
 }

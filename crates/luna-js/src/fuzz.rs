@@ -781,6 +781,22 @@ impl Generator {
         guarded(&body)
     }
 
+    /// Sloppy code's Annex B: functions declared in blocks and as an `if` clause, read
+    /// before and after, `__proto__` in a literal, and legacy octal literals and escapes.
+    fn annex_b(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (a, b, c) = (self.expr(2), self.expr(2), self.expr(2));
+        let condition = self.boolean();
+        let body = format!(
+            "out(typeof B{n}); {{ out(typeof B{n}); function B{n}() {{ return {a}; }} }} \
+             out(B{n}()); if ({condition}) function I{n}() {{ return {b}; }} out(typeof I{n}); \
+             var P{n} = {{ __proto__: {{ p: {c} }}, q: 010 }}; out(P{n}.p, P{n}.q, \"\\101\\7\" === \"A\\x07\"); \
+             {{ let L{n} = {a}; {{ function L{n}() {{}} }} out(L{n}); }}"
+        );
+        format!("try {{ {body} }} catch (e) {{ out(e); }}")
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -874,7 +890,8 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=53 => statements.push(g.simple()),
+            0..=51 => statements.push(g.simple()),
+            52 | 53 => statements.push(g.annex_b()),
             54 | 55 => statements.push(g.asynchronous()),
             56 | 57 => statements.push(g.generator()),
             58 | 59 => statements.push(g.class()),

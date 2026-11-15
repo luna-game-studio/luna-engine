@@ -675,6 +675,17 @@ impl<'a> Compiler<'a, '_> {
                 Ok(name) => name,
                 Err(span) => return self.unsupported("this property key", span),
             };
+            let proto_setter = name.as_deref() == Some(&utf16("__proto__")[..])
+                && !property.shorthand
+                && !property.method
+                && property.kind == PropertyKind::Init;
+            if proto_setter {
+                // Not a property: the literal's prototype, and the function is not named.
+                let value = self.value(&property.value)?;
+                self.emit(Op::SetLiteralProto, &[literal, value]);
+                self.f().b.top = literal + 1;
+                continue;
+            }
             // A key that is computed is evaluated before the value.
             let key = match &name {
                 Some(_) => None,

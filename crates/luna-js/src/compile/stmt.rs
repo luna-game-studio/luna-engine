@@ -5,7 +5,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
 use super::{Compiled, Compiler, Control, Loc, utf16};
-use crate::bytecode::{Builder, Label, Op, Reg};
+use crate::bytecode::{Builder, CodeKind, Label, Op, Reg};
 
 impl<'a> Compiler<'a, '_> {
     /// The statements of a block or a function: its function declarations first.
@@ -14,13 +14,59 @@ impl<'a> Compiler<'a, '_> {
         self.run(body)
     }
 
-    /// The statements of `body` in order, its function declarations bound already.
+    /// The statements of `body` in order, its function declarations bound already: where
+    /// one is, its twin takes its value.
     pub(super) fn run(&mut self, body: &[Statement<'a>]) -> Compiled {
-        let rest = body
-            .iter()
-            .filter(|statement| !matches!(statement, Statement::FunctionDeclaration(_)));
-        rest.into_iter()
-            .try_for_each(|statement| self.stmt(statement))
+        for statement in body {
+            match super::declared_function(statement) {
+                Some(function) => self.twin(function),
+                None => self.stmt(statement)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluates the declaration of a function declared in a block of sloppy code: its
+    /// `var` twin, if it has one, takes the value the block's binding has.
+    fn twin(&mut self, function: &Function<'a>) {
+        let scope = function
+            .scope_id
+            .get()
+            .expect("the analysis numbers each scope");
+        let Some(&symbol) = self.blocks.inner.get(&scope) else {
+            return;
+        };
+        let Some(&twin) = self.blocks.twins.get(&symbol) else {
+            return;
+        };
+        let mark = self.f().b.top;
+        let value = self.temp();
+        let inner = self.symbol(symbol);
+        self.read(inner, value);
+        let outer = self.symbol(twin);
+        self.write(outer, value);
+        self.f().b.top = mark;
+    }
+
+    /// A function declared as the clause of an `if` in sloppy code, as if in a block of its
+    /// own: made when the clause runs, and given to its binding and its twin.
+    fn clause_function(&mut self, function: &Function<'a>) -> Compiled {
+        let own = function
+            .scope_id
+            .get()
+            .expect("the analysis numbers each scope");
+        let block = self
+            .scoping()
+            .scope_parent_id(own)
+            .expect("a function is in a scope");
+        let mark = self.enter_scope(block);
+        let (symbol, binding) = self.declared(function);
+        let object = self.temp();
+        self.function_object(function, CodeKind::Function, &[], function.span, object)?;
+        self.initialize(symbol, binding, object);
+        self.twin(function);
+        self.exit_scope(block, mark);
+        Ok(())
     }
 
     pub(super) fn stmt(&mut self, statement: &Statement<'a>) -> Compiled {
@@ -40,12 +86,9 @@ impl<'a> Compiler<'a, '_> {
             }
             Statement::VariableDeclaration(declaration) => self.declaration(declaration)?,
             Statement::BlockStatement(block) => self.block(block)?,
-            Statement::FunctionDeclaration(function) => {
-                // Not in a list of statements, whose declarations are bound when it is
-                // entered: the body of an `if` or of a label.
-                return self
-                    .unsupported("a function declared as a statement's body", function.span);
-            }
+            // Not in a list of statements, whose declarations are bound when it is entered:
+            // the clause of an `if`.
+            Statement::FunctionDeclaration(function) => self.clause_function(function)?,
             Statement::ReturnStatement(statement) => match &statement.argument {
                 Some(argument) => self.return_value(argument)?,
                 None => {
@@ -114,6 +157,11 @@ impl<'a> Compiler<'a, '_> {
                 self.leave_to(label, true);
             }
             Statement::LabeledStatement(labeled) => {
+                if let Some(function) = super::declared_function(statement) {
+                    // Bound with the declarations of its list of statements.
+                    self.twin(function);
+                    return Ok(());
+                }
                 self.labels.push(labeled.label.name.as_str());
                 let is_loop = matches!(
                     labeled.body,
@@ -320,6 +368,17 @@ impl<'a> Compiler<'a, '_> {
             .get()
             .expect("the analysis numbers each scope");
         let mark = self.enter_scope(scope);
+        // In sloppy code a `var` of the head may have an initialiser, evaluated first.
+        if let ForStatementLeft::VariableDeclaration(declaration) = &for_in.left
+            && declaration
+                .declarations
+                .iter()
+                .any(|declarator| declarator.init.is_some())
+        {
+            let mark = self.f().b.top;
+            self.declaration(declaration)?;
+            self.f().b.top = mark;
+        }
         // The object is evaluated while a `let` or `const` of the head is not initialised.
         let (walk, key) = (self.temp(), self.temp());
         self.expr(&for_in.right, key)?;
@@ -351,9 +410,6 @@ impl<'a> Compiler<'a, '_> {
                 let [declarator] = declaration.declarations.as_slice() else {
                     unreachable!("the parser takes one binding in the head of a loop");
                 };
-                if declarator.init.is_some() {
-                    return self.unsupported("an initializer in a for-in head", declarator.span);
-                }
                 let mut symbols: Vec<SymbolId> = self
                     .scoping()
                     .get_bindings(scope)

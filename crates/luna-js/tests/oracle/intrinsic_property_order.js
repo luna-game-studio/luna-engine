@@ -58,10 +58,7 @@ list("globalThis", globalThis, [
     "FinalizationRegistry", "Intl",
 ]);
 list("Object", Object, [], ["groupBy"]);
-list("Object.prototype", Object.prototype, [], [
-    "__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__",
-    "__lookupSetter__",
-]);
+list("Object.prototype", Object.prototype, [], []);
 list("Function", Function, [], []);
 list("Function.prototype", Function.prototype, ["fileName", "lineNumber", "columnNumber"], []);
 list("%ThrowTypeError%", Object.getOwnPropertyDescriptor(Function.prototype, "caller").get, [], []);

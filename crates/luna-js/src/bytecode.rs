@@ -381,6 +381,9 @@ ops! {
     YieldStarResult(Reg, Reg, Jump, Jump);
     /// Jumps when the generator was resumed with `return`, its value in the register.
     JumpIfReturned(Reg, Jump);
+    /// `__proto__: value` in an object literal: the prototype of the new object in the first
+    /// register becomes the second's value when that is an object or `null`.
+    SetLiteralProto(Reg, Reg);
 }
 
 impl Op {

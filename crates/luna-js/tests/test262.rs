@@ -422,3 +422,90 @@ fn phase_a_reaches_its_target() {
     assert!(rate >= 0.90, "{:.2}% of phase A's tests pass", 100.0 * rate);
     assert!(whole >= 0.25, "{:.2}% of the scope pass", 100.0 * whole);
 }
+
+/// Phase B's target: of the tests of `language` and of `built-ins/Promise` that do not wait
+/// for what a slice after phase B brings (modules, `eval` and `with` among them), 95% and
+/// 98% pass; and 50% of the whole scope pass. A test that waits for a slice of phase B
+/// counts as failing.
+#[test]
+#[ignore = "the whole of test262 in scope: minutes"]
+fn phase_b_reaches_its_target() {
+    let run = Run::at_the_pin().unwrap();
+    let report = run.run(threads()).unwrap();
+    let later = Later::new(&run.test262).unwrap();
+    // A ReferenceError that an assertion swallows does not say what was not defined: a
+    // test that calls a global a slice after phase B brings waits for it.
+    let unnamed = [
+        ("eval(", "eval", "M2"),
+        ("(eval)", "eval", "M2"),
+        ("Reflect.", "Reflect", "C10"),
+        ("new Proxy(", "Proxy", "C10"),
+    ];
+    let after_b = |path: &str, why: &str| {
+        let swallowed =
+            why.contains("but got a ReferenceError") || why.contains("AsyncTestFailure");
+        let source = fs::read_to_string(run.test262.join(path)).unwrap_or_default();
+        let named = unnamed
+            .iter()
+            .find(|(call, ..)| swallowed && source.contains(call))
+            .map(|(_, name, slice)| (format!("{name} in an assertion"), *slice));
+        named
+            .or_else(|| later.waits_for(why))
+            .filter(|(_, slice)| !slice.starts_with('B'))
+    };
+    let mut ours = Vec::new();
+    let mut rates = Vec::new();
+    for directory in ["language/", "built-ins/Promise/"] {
+        let (mut fail, mut wait) = (0, 0);
+        let mut waits: std::collections::BTreeMap<String, u32> = Default::default();
+        let failing = report.failures.iter().chain(&report.known);
+        for (path, why) in
+            failing.filter(|(path, _)| path.starts_with(&format!("test/{directory}")))
+        {
+            match after_b(path, why) {
+                Some((what, slice)) => {
+                    wait += 1;
+                    *waits.entry(format!("{what} ({slice})")).or_default() += 1;
+                }
+                None => {
+                    fail += 1;
+                    ours.push(format!("{path}: {why}\n"));
+                }
+            }
+        }
+        let pass = report.counts(directory.trim_end_matches('/')).passed;
+        let rate = f64::from(pass) / f64::from((pass + fail).max(1));
+        println!(
+            "{directory}: {pass} pass, {fail} fail, {wait} wait for a slice after phase B ({:.2}%)",
+            100.0 * rate
+        );
+        let mut waits: Vec<(String, u32)> = waits.into_iter().collect();
+        waits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        for (what, count) in waits.iter().take(12) {
+            println!("  waiting for {what}: {count}");
+        }
+        rates.push(rate);
+    }
+    let everything = report.counts("");
+    let whole = f64::from(everything.passed) / f64::from(everything.scope());
+    println!(
+        "the scope: {} of {} pass ({:.2}%)",
+        everything.passed,
+        everything.scope(),
+        100.0 * whole
+    );
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test262");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("phase_b_failures.txt"), ours.concat()).unwrap();
+    assert!(
+        rates[0] >= 0.95,
+        "{:.2}% of phase B's language tests pass",
+        100.0 * rates[0]
+    );
+    assert!(
+        rates[1] >= 0.98,
+        "{:.2}% of phase B's Promise tests pass",
+        100.0 * rates[1]
+    );
+    assert!(whole >= 0.50, "{:.2}% of the scope pass", 100.0 * whole);
+}

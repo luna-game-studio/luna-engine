@@ -3,7 +3,7 @@
 use super::arg;
 use crate::atom::{Atom, Key, Name};
 use crate::heap::Value;
-use crate::object::{Call, Class, Completion, Descriptor, JsObject, Object, same_value};
+use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, Object, same_value};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 
@@ -50,7 +50,105 @@ pub(super) fn install(rt: &mut Runtime) {
             ("propertyIsEnumerable", 1, property_is_enumerable),
         ],
     );
+    let get = rt.native_function("get __proto__", 0, get_proto, Value::UNDEFINED);
+    let set = rt.native_function("set __proto__", 1, set_proto, Value::UNDEFINED);
+    let accessor = Descriptor::accessor(get.into(), set.into(), Flags::CONFIGURABLE);
+    let key = rt.name("__proto__");
+    let defined = rt.define_own_property(&prototype, &key, &accessor);
+    assert!(
+        matches!(defined, Ok(true)),
+        "a built-in object takes its properties"
+    );
+    rt.methods(
+        &prototype,
+        &[
+            ("__defineGetter__", 2, define_getter),
+            ("__defineSetter__", 2, define_setter),
+            ("__lookupGetter__", 1, lookup_getter),
+            ("__lookupSetter__", 1, lookup_setter),
+        ],
+    );
     rt.link(&object, &prototype);
+}
+
+/// `get Object.prototype.__proto__`.
+fn get_proto(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let object = call.rt.to_object(&this)?;
+    call.rt.get_prototype_of(&object)
+}
+
+/// `set Object.prototype.__proto__`: a value that is not an object or `null`, or a receiver
+/// that is not an object, changes nothing.
+fn set_proto(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    rt.require_object_coercible(&this)?;
+    let proto = arg(args, 0);
+    if !proto.is::<JsObject>() && !proto.is_null() {
+        return Ok(Value::UNDEFINED);
+    }
+    if let Some(object) = this.to_ref::<JsObject>()
+        && !rt.set_prototype_of(&object, &proto)?
+    {
+        return Err(rt.type_error("the object's prototype cannot be changed"));
+    }
+    Ok(Value::UNDEFINED)
+}
+
+fn define_getter(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    define_accessor(call.rt, this, args, false)
+}
+
+fn define_setter(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    define_accessor(call.rt, this, args, true)
+}
+
+/// `__defineGetter__` and `__defineSetter__`: an enumerable, configurable accessor half.
+fn define_accessor(rt: &mut Runtime, this: Value, args: &[Value], setter: bool) -> Completion {
+    let object = rt.to_object(&this)?;
+    let function = arg(args, 1);
+    if !rt.is_callable(&function) {
+        return Err(rt.type_error("an accessor is a function"));
+    }
+    let mut descriptor = Descriptor {
+        enumerable: Some(true),
+        configurable: Some(true),
+        ..Descriptor::default()
+    };
+    match setter {
+        true => descriptor.set = Some(function),
+        false => descriptor.get = Some(function),
+    }
+    let key = rt.to_property_key(&arg(args, 0))?;
+    if !rt.define_own_property(&object, &key, &descriptor)? {
+        return Err(rt.type_error("the property cannot be defined"));
+    }
+    Ok(Value::UNDEFINED)
+}
+
+fn lookup_getter(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    lookup_accessor(call.rt, this, args, false)
+}
+
+fn lookup_setter(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    lookup_accessor(call.rt, this, args, true)
+}
+
+/// `__lookupGetter__` and `__lookupSetter__`: the accessor half of the first property of
+/// the key along the prototype chain, a unit of fuel each object.
+fn lookup_accessor(rt: &mut Runtime, this: Value, args: &[Value], setter: bool) -> Completion {
+    let mut object = rt.to_object(&this)?;
+    let key = rt.to_property_key(&arg(args, 0))?;
+    loop {
+        rt.charge(1)?;
+        if let Some(own) = rt.get_own_property(&object, key.atom())? {
+            let half = if setter { own.set } else { own.get };
+            return Ok(half.unwrap_or(Value::UNDEFINED));
+        }
+        match rt.get_prototype_of(&object)?.to_ref::<JsObject>() {
+            Some(proto) => object = proto,
+            None => return Ok(Value::UNDEFINED),
+        }
+    }
 }
 
 /// What `Object.keys`, `values` and `entries` list of each property.

@@ -597,3 +597,62 @@ fn a_constant_is_found_without_comparing_it_with_every_other() {
         );
     }
 }
+
+/// Whether `source` compiles as `goal`.
+fn compiles(source: &str, goal: Goal) -> bool {
+    let mut host = Host::new();
+    host.rt.compile("test.js", source, goal).is_ok()
+}
+
+#[test]
+fn html_like_comments_are_syntax_errors_in_modules() {
+    for source in ["<!-- a comment\nvar a;", "var a;\n--> a comment\nvar b;"] {
+        assert!(compiles(source, Goal::Script), "{source}");
+        assert!(!compiles(source, Goal::Module), "{source}");
+    }
+}
+
+#[test]
+fn legacy_octal_literals_and_escapes_are_syntax_errors_in_strict_code_and_templates() {
+    for source in [
+        "var a = 010;",
+        "var a = 08;",
+        "var a = '\\101';",
+        "var a = '\\08';",
+    ] {
+        assert!(compiles(source, Goal::Script), "{source}");
+        assert!(
+            !compiles(&format!("'use strict'; {source}"), Goal::Script),
+            "{source}"
+        );
+        assert!(!compiles(source, Goal::Module), "{source}");
+    }
+    for source in ["var a = `\\101`;", "var a = `\\01`;"] {
+        assert!(!compiles(source, Goal::Script), "{source}");
+    }
+    // A tagged template takes the escape as a cooked `undefined`.
+    assert!(compiles("var a = String.raw`\\101`;", Goal::Script));
+}
+
+#[test]
+fn a_duplicate_proto_key_in_a_literal_is_a_syntax_error_but_not_in_a_destructuring_pattern() {
+    let early = [
+        "var o = { __proto__: 1, __proto__: 2 };",
+        "var o = { __proto__: 1, '__proto__': 2 };",
+        "var o = { \"__proto__\": 1, __proto__: 2 };",
+    ];
+    for source in early {
+        assert!(!compiles(source, Goal::Script), "{source}");
+    }
+    let allowed = [
+        "var o = { __proto__: 1, ['__proto__']: 2 };",
+        "var __proto__; var o = { __proto__, __proto__: 2 };",
+        "var o = { __proto__: 1, __proto__() {} };",
+        "var a, b; ({ __proto__: a, __proto__: b } = {});",
+        "var a, b; [{ __proto__: a, __proto__: b }] = [{}];",
+        "for ({ __proto__: a, __proto__: b } of []) ;",
+    ];
+    for source in allowed {
+        assert!(compiles(source, Goal::Script), "{source}");
+    }
+}

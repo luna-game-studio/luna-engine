@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod annex_b;
 mod depth;
 mod nesting;
 
@@ -22,6 +23,7 @@ use oxc_semantic::{
 };
 use oxc_span::SourceType;
 
+pub(crate) use annex_b::{BlockFunctions, block_functions};
 pub use depth::{FUNCTION_UNITS, MAX_DEPTH};
 pub use nesting::MAX_NESTING;
 

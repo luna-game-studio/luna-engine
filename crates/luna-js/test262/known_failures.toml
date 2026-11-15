@@ -1,16 +1,6 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["Annex B"]
-"test/annexB/built-ins/String/prototype/blink/this-val-tostring-err.js" = "B5"
-
-["Annex B's function declarations in blocks"]
-"test/annexB/language/function-code/switch-dflt-func-skip-early-err-switch.js" = "B5"
-
-["a function declared as a statement's body"]
-"test/annexB/language/function-code/if-decl-else-stmt-func-no-skip-try.js" = "B5"
-"test/annexB/language/global-code/if-decl-no-else-global-existing-fn-update.js" = "B5"
-
 ["the built-in function atan2"]
 "test/built-ins/Math/atan2/S15.8.2.5_A4.js" = "C"
 
@@ -129,6 +119,9 @@
 "test/built-ins/BigInt/prototype/toString/string-is-code-units-of-decimal-digits-only.js" = "C2"
 "test/built-ins/DataView/prototype/getBigInt64/toindex-byteoffset-wrapped-values.js" = "C2"
 "test/language/expressions/less-than/bigint-and-bigint.js" = "C2"
+
+["Annex B's methods of String"]
+"test/annexB/built-ins/String/prototype/blink/this-val-tostring-err.js" = "C3"
 
 ["the built-in String"]
 "test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "C3"

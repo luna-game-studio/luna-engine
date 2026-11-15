@@ -560,11 +560,10 @@ impl<'a> Compiler<'a, '_> {
     /// Binds the function declarations among `body` before any of its statements runs.
     pub(super) fn hoist(&mut self, body: &[Statement<'a>], global: bool) -> Compiled {
         for statement in body {
-            let Statement::FunctionDeclaration(function) = statement else {
+            let Some(function) = super::declared_function(statement) else {
                 continue;
             };
-            let id = function.id.as_ref().expect("a declaration has a name");
-            let (symbol, binding) = self.binding(id);
+            let (symbol, binding) = self.declared(function);
             let mark = self.f().b.top;
             let object = match binding.var {
                 Var::Reg(register) => register,

@@ -1118,6 +1118,14 @@ impl Runtime {
                     return Ok(jump(a[1]));
                 }
             }
+            Op::SetLiteralProto => {
+                let proto = get!(1);
+                if proto.is_null() || proto.is::<JsObject>() {
+                    let literal = get!(0).to_ref().expect("a new object");
+                    let set = self.set_prototype_of(&literal, &proto)?;
+                    debug_assert!(set, "a new object takes any prototype");
+                }
+            }
             Op::ThrowReferenceError => {
                 let message = self.describe(code.name(a[0]).atom());
                 return Err(self.reference_error(&message));
