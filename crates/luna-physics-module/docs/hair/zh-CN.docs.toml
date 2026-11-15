@@ -1,0 +1,21 @@
+["luna-physics-module::PhysicsHair"]
+summary = "实体上的一束发束：`strands` 根发丝，每根由 `segments` 段杆组成，长 `length`。"
+keywords = ["毛发", "头发", "发丝", "发束"]
+details = '''
+实体上的一束发束：`strands` 根发丝，每根由 `segments` 段杆组成，长 `length`；发根长在以实体原点为中心、半径为 `radius` 的球的上半部分，向外生长。毛发跟随实体的 `Transform`；移除这个组件就移除毛发。
+'''
+examples.1.title = "在 2 m 处一个 0.1 m 的头上长出 128 根 0.3 m 长的头发"
+examples.2.title = "移除每个长了头发的头上的头发"
+source = "3f3388ec4c939431"
+
+["physics_hair.get"]
+title = "获取毛发"
+summary = "发丝数和顶点数、毛发是否在 GPU 上运行（以及为什么不）、已模拟的帧数、包围盒和最低的发梢。"
+keywords = ["毛发状态", "发丝数量", "毛发模拟"]
+details = '''
+查询会开始从 GPU 回读发丝；数据在几帧之后到达，并在最后一次查询后持续到达 120 帧。第一批数据到达之前没有包围盒和最低的发梢。
+'''
+params.entity = "带有 `PhysicsHair` 的实体。"
+params.positions = "包含每根发丝的每个顶点（世界空间）。"
+examples.1.title = "实体 1 的毛发是否在模拟，垂得多低"
+source = "3272aadda073afe9"

@@ -335,6 +335,7 @@ fn bound_functions_have_the_bound_name_and_length_and_construct_with_the_target(
         print(bound.name, bound.length, bound(2, 3), bound.call({ tag: 'other' }, 4));
         print(list.bind(null, 1, 2, 3, 4).length, bound.bind(null).name);
         print(Object.prototype.hasOwnProperty.call(bound, 'prototype'), typeof bound);
+        // Its text is ECMA-262's NativeFunction, which a name with a space is not.
         print(Object.getPrototypeOf(bound) === Function.prototype, bound.toString());
 
         function Point(x, y) { this.x = x; this.y = y; this.target = new.target; }
@@ -358,7 +359,7 @@ fn bound_functions_have_the_bound_name_and_length_and_construct_with_the_target(
     assert_eq!(
         printed(source),
         "bound list 2 t,1,2,3 t,1,4,\n0 bound bound list\nfalse function\n\
-         true function bound list() {\n    [native code]\n}\n1 2 true undefined\ntrue true true\n\
+         true function () {\n    [native code]\n}\n1 2 true undefined\ntrue true true\n\
          Infinity Infinity\n0\n0 [bound ]\ntrue\ntrue\n"
     );
 }
@@ -541,4 +542,25 @@ fn a_power_of_two_takes_the_fewest_digits_that_read_back_as_it() {
         shown,
         "5.960464477539063e-8 -5.960464477539063e-8 2.9802322387695312e-8 8.470329472543003e-22\n"
     );
+}
+
+#[test]
+fn apply_reads_the_length_of_an_array_like_once() {
+    let source = "
+        var reads = 0;
+        var list = { get length() { reads++; return 2; }, 0: 'a', 1: 'b' };
+        var count = function () { return arguments.length; }.apply(null, list);
+        print(count, reads);";
+    assert_eq!(printed(source), "2 1\n");
+}
+
+#[test]
+fn the_function_that_throws_a_type_error_is_frozen_in_its_length_and_name() {
+    let source = "
+        var thrower = Object.getOwnPropertyDescriptor(Function.prototype, 'caller').get;
+        var length = Object.getOwnPropertyDescriptor(thrower, 'length');
+        var name = Object.getOwnPropertyDescriptor(thrower, 'name');
+        print(Object.isExtensible(thrower), length.value, length.configurable,
+            name.value === '', name.configurable);";
+    assert_eq!(printed(source), "false 0 false true false\n");
 }

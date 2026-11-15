@@ -11,7 +11,7 @@ use crate::bytecode::Code;
 use crate::compile::compile;
 use crate::embed::{Host, NoHost};
 use crate::front::Goal;
-use crate::heap::{Heap, Ref, Value};
+use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::interp::Frame;
 use crate::limits::{BATCH, Fuel, FuelPool, Limits, Terminated, Terminator};
 use crate::object::Completion;
@@ -86,6 +86,8 @@ pub struct Runtime {
     pub(crate) frames: Vec<Frame>,
     /// How many calls from native code into JavaScript are open.
     pub(crate) reentries: u32,
+    /// Whether native code is running: a call it makes takes the Rust stack a re-entry does.
+    pub(crate) in_native: bool,
     /// The value and the position of the exception a handler took last: a `finally` block
     /// that throws the value on keeps the position.
     pub(crate) caught: Option<(u64, Box<Position>)>,
@@ -96,6 +98,11 @@ pub struct Runtime {
     used: u64,
     /// Units of work done where it could not fail, charged with the next charge.
     pub(crate) owed: u64,
+    /// Whether something the running call needed found no room under the cap where it
+    /// could not fail: the next charge ends the call.
+    pub(crate) out_of_room: bool,
+    /// Whether charges count: not while a realm's intrinsics are made.
+    pub(crate) charging: bool,
     stop: Terminator,
     /// How many slots the value stack may have.
     pub(crate) stack_slots: usize,
@@ -105,6 +112,39 @@ pub struct Runtime {
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
     /// What the embedder answers: the clock and the time zone.
     pub(crate) host: Box<dyn Host>,
+}
+
+/// Room under the memory cap for a list native code builds outside the heap from what a
+/// script gave it, counted in the accounted size for as long as it is held.
+pub(crate) struct Room(u64);
+
+impl Room {
+    /// The bytes it holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.0
+    }
+
+    /// The bytes counted for each value of a list.
+    pub(crate) const VALUE: u64 = 8;
+    /// The bytes counted for each property key of a list.
+    pub(crate) const KEY: u64 = 16;
+    /// The bytes counted for each property key and descriptor of a list.
+    pub(crate) const DESCRIPTOR: u64 = 64;
+}
+
+impl Accounted for Room {
+    const SIZE: u64 = 40;
+
+    fn extra(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Trace for Room {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
 }
 
 impl Runtime {
@@ -128,11 +168,14 @@ impl Runtime {
             stack: Vec::new(),
             frames: Vec::new(),
             reentries: 0,
+            in_native: false,
             caught: None,
             fuel: 0,
             pool: None,
             used: 0,
             owed: 0,
+            charging: true,
+            out_of_room: false,
             stop: Terminator::default(),
             stack_slots: limits.stack_slots as usize,
             pc: 0,
@@ -196,13 +239,22 @@ impl Runtime {
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop.
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+        if !self.charging {
+            return Ok(());
+        }
         let owed = std::mem::take(&mut self.owed) + self.atoms.take_excess();
-        let units = units + owed + self.shapes.take_excess();
+        let units = units + owed + self.shapes.take_excess() + self.heap.take_walked();
         if self.stop.0.load(Ordering::Relaxed) {
             return Err(Exception::terminated(Terminated::Stopped));
         }
-        if self.heap.over_cap() {
+        if self.out_of_room {
             return Err(Exception::terminated(Terminated::Memory));
+        }
+        if self.heap.over_cap() {
+            self.heap.clear_over_cap();
+            if !self.fits(0) {
+                return Err(Exception::terminated(Terminated::Memory));
+            }
         }
         if self.fuel < units
             && let Some(pool) = &self.pool
@@ -229,24 +281,71 @@ impl Runtime {
     }
 
     /// What the outermost call into the runtime ends with: a stop is over once it ended a
-    /// call, and the cells a call that ran out of memory left in cycles are freed.
+    /// call, the cells a call that ran out of memory left in cycles are freed, and a cap
+    /// passed during the call no longer counts.
     pub(crate) fn settle(&mut self, completion: Completion) -> Completion {
-        if self.frames.is_empty()
-            && let Err(Exception {
-                terminated: Some(why),
-                ..
-            }) = &completion
+        if !self.frames.is_empty() {
+            return completion;
+        }
+        // A call that ends past the cap ran out of memory; whether the next call has room is
+        // decided at its first charge, by the size then.
+        let completion = match completion {
+            Ok(_) if self.heap.over_cap() && !self.fits(0) => {
+                Err(Exception::terminated(Terminated::Memory))
+            }
+            completion => completion,
+        };
+        self.heap.clear_over_cap();
+        self.out_of_room = false;
+        if let Err(Exception {
+            terminated: Some(why),
+            ..
+        }) = &completion
         {
             match why {
                 Terminated::Stopped => self.stop.0.store(false, Ordering::Relaxed),
-                Terminated::Memory => {
-                    self.collect();
-                    self.heap.clear_over_cap();
-                }
+                Terminated::Memory => self.collect(),
                 Terminated::Fuel => {}
             }
         }
         completion
+    }
+
+    /// Whether work is owed, or the heap passed its cap, since the last charge: the
+    /// interpreter charges after any instruction that leaves it so.
+    pub(crate) fn owes(&self) -> bool {
+        self.owed != 0
+            || self.out_of_room
+            || self.atoms.owes()
+            || self.shapes.owes()
+            || self.heap.owes()
+    }
+
+    /// Forgets the work owed: what making a realm's intrinsics did.
+    pub(crate) fn forgive(&mut self) {
+        self.owed = 0;
+        self.atoms.take_excess();
+        self.shapes.take_excess();
+        self.heap.take_walked();
+    }
+
+    /// Room for `bytes` under the memory cap, counted until the room is dropped; the call
+    /// ends out of memory when there is none.
+    pub(crate) fn room(&mut self, bytes: u64) -> Result<Ref<Room>, Exception> {
+        if !self.fits(Room::SIZE + bytes) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        Ok(self.heap.alloc(Room(bytes)))
+    }
+
+    /// Whether `size` more bytes fit under the memory cap, after freeing what only cycles
+    /// keep alive and the shapes and names nothing uses when they do not fit before.
+    pub(crate) fn fits(&mut self, size: u64) -> bool {
+        if self.heap.within_cap(size) {
+            return true;
+        }
+        self.collect();
+        self.heap.within_cap(size)
     }
 
     /// Compiles `text`, the source called `name`, without running it. A source that is not

@@ -88,6 +88,7 @@ impl Runtime {
                 let Some(object) = object.to_ref::<JsObject>() else {
                     return Ok(None);
                 };
+                self.charge(1)?;
                 let proto = self.get_prototype_of(&object)?;
                 if proto.is_null() {
                     return Ok(None);

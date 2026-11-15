@@ -1,19 +1,247 @@
+["docs.get"]
+title = "获取文档条目"
+summary = "返回一条文档条目；能力的条目附带它的描述符，操作的条目附带它用到的条目。"
+keywords = ["读取文档", "文档", "帮助", "参考"]
+details = '''
+`{entry, module, capability?, refs?}`。`entry` 包含 `id`、`kind`、`summary`，以及它所记录的其他内容：`details`、`params`、`fields`、`returns`、`errors`、`examples`、`since`、`deprecated`、`see_also`；操作还有 `goal`、`steps` 和 `refs`。`entry` 和 `refs` 以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文）：译文中有的字段替换英文字段，示例代码保持英文，`lang` 说明提供的是哪种语言，`stale` 标记译文所依据的英文此后已经改动。`capability` 保持英文。能力别名指向它的能力。NOT_FOUND 时给出最接近的 id；`lang` 不是 BCP 47 标签时返回 INVALID。
+'''
+params.id = "来自 docs.search 的条目 id"
+params.lang = "提供条目所用的 BCP 47 语言标签（`zh-CN`）；默认为英文"
+examples.1.title = "如何编辑实体"
+examples.2.title = "一篇中文指南"
+source = "6513e517c0782fc4"
+
+["docs.search"]
+title = "搜索文档"
+summary = "按关键词查找已加载模块的文档条目：能力、组件、函数和操作指南。"
+keywords = ["搜索文档", "查找", "帮助", "参考"]
+details = '''
+用 BM25 搜索每个已启用模块附带的结构化文档、没有条目的能力，以及它们的译文：一条条目通过它的英文或任何一种译文匹配，只算一个结果。结果是 `{id, kind, module, title, summary, score, lang, stale?}`，从好到差排列，以 `lang` 解析到的语言提供（一个 BCP 47 标签，默认为英文；没有该语言译文的条目以英文提供，`lang` 说明是哪种语言，`stale` 标记译文所依据的英文此后已经改动）；id 或标题完全匹配的排在最前。`total` 统计 `limit` 截断前的匹配数。空查询列出通过筛选的每一条目，按 id 排序，不限数量。用 docs.get 读取一个结果。`lang` 不是 BCP 47 标签（`zh_CN`）时返回 INVALID。
+'''
+params.kind = "只要这一种或这几种类型的条目"
+params.lang = "提供结果所用的 BCP 47 语言标签（`zh-CN`）；默认为英文"
+params.module = "只要这个模块的条目，或这个能力领域的能力"
+params.query = "关键词或简短的短语；为空时列出每一条目"
+params.since = "只要在这个版本或之后加入的条目"
+examples.1.title = "查找如何创建实体"
+examples.2.title = "关于加载的指南"
+examples.3.title = "中文查询，结果为中文"
+source = "88780ebdb82044ed"
+
+["ecs.component.list"]
+title = "列出组件类型"
+summary = "列出已注册的组件类型，以及它们的大小、对齐和字段。"
+keywords = ["组件类型", "字段", "内存布局", "反射"]
+details = '''
+字段的 `kind` 是 u8、u16、u32、u64、i8、i16、i32、i64、f32、f64、bool、entity 之一。`count` > 1 的字段是数组。`default` 保存缺失字段取用的字段值（没有时为零）。`flags` 列出 `output` 和 `managed`（只由其所有者写入）、`transient`（不保存）以及 `rollback`（保留在回滚历史中）。script.eval 通过 `luna.registry` 按这些名称和字段读写它们。每个字段是 `{name, offset, kind, count}`，字段有提示时还带一个 `hint`，说明它的值的含义：`{unit: "kg"}`、`{values: {static: 0, dynamic: 2}}`（枚举）、`{flags: {contacts: 1}}`（单比特掩码）、`{color: "linear"}` 或 `{color: "srgb"}`，或 `{symbol: true}`（存放符号的 `u32`）。
+'''
+examples.1.title = "列出所有组件类型"
+source = "6443165c59a98216"
+
+["ecs.snapshot.restore"]
+title = "恢复 Registry 快照"
+summary = "用快照替换 Registry，或把其中的实体作为新实体载入。"
+keywords = ["恢复快照", "读档", "回滚", "重映射"]
+details = '''
+不带 `remap` 时，Registry 的实体、blob、符号和单例被替换，实体 id 保持不变。带 `remap: true` 时，快照中的实体作为新实体添加，实体字段改写为新的 id，`remapped` 列出 `[saved, new]` id 对。组件按名称匹配；布局有变化的组件按字段名转换。返回存活实体的数量。字节不是快照时返回 INVALID（此时什么都不改变）。
+'''
+params.remap = "作为新实体载入，而不是替换 Registry"
+examples.1.title = "把空 Registry 的快照中的实体作为新实体载入"
+source = "1158c6903cc8a465"
+
+["ecs.snapshot.save"]
+title = "保存 Registry 快照"
+summary = "把整个 Registry 保存为快照字节。"
+keywords = ["保存快照", "存档", "保存状态", "序列化"]
+details = '''
+快照包含组件描述符、符号、单例、实体 id、所有未标记为 transient 的组件、blob，以及（带 `channels` 时）各通道保留的事件。把返回的 `snapshot` 传给 ecs.snapshot.restore。
+'''
+params.channels = "同时保存各通道保留的事件"
+examples.1.title = "保存 Registry"
+source = "71fcb62a807c6766"
+
+["ecs.symbol.list"]
+title = "列出符号"
+summary = "列出 Registry 中驻留的符号：下标即其 id 的名称。"
+keywords = ["符号", "名称", "字符串驻留", "标签"]
+details = '''
+符号是名称的 `u32` id（UI 名称、动作名、标签、状态名）。id 0 是空名称（没有名称）；其余按名称首次驻留的顺序排列；带点的名称的父名称（`status.burning` 的 `status`）先于它驻留。
+'''
+examples.1.title = "列出每个符号"
+source = "8d133d4c89ed3a7d"
+
+["luna-app::Catalog"]
+summary = "位于 `luna.core` 单例上：帧开始时能力目录的版本。"
+keywords = ["能力目录", "目录版本"]
+source = "42af87f83b9003e3"
+
+["luna-app::InvokeRequest"]
+summary = "排队中的一次调用；`ticket` 是它在通道中的序号。"
+keywords = ["调用请求", "能力调用", "队列"]
+details = '''
+排队中的一次调用；`ticket` 是它在通道中的序号。负载是 JSON `{"id": capability, "args": {..}}`，请求能力目录时是 `{"catalog": true}`。
+'''
+source = "025532da7157c34f"
+
+["luna-app::InvokeResult"]
+summary = "带 `ticket` 的那次调用的结果：`status` 取自状态码表。"
+keywords = ["调用结果", "状态码"]
+details = '''
+带 `ticket` 的那次调用的结果：`status` 取自状态码表。`status` 为 0 时负载是 JSON 输出，否则是 `{"message"}`（未知能力时为 `{"unknown", "suggestions"}`）。
+'''
+examples.1.title = "从游标读取通道的事件；保留 `next` 供下次读取"
+source = "ef24fd092e84ffd1"
+
+["luna.core"]
+summary = "`luna.core` 的单例。"
+keywords = ["核心单例", "单例"]
+source = "1c52d0c77b42f119"
+
+["module.disable"]
+title = "禁用模块"
+summary = "禁用一个模块：移除它的系统和能力，保留它在 Registry 中的数据。"
+keywords = ["禁用模块", "关闭功能", "卸载"]
+details = '''
+依赖它的已启用模块被挂起，直到它再次启用。`luna.core` 不能禁用。禁用一个已禁用的模块不做任何事。
+'''
+params.name = "模块名，与 module.list 列出的一致"
+examples.1.title = "停止渲染"
+source = "8802b175e2df4486"
+
+["module.enable"]
+title = "启用模块"
+summary = "启用一个已禁用的模块，重新注册它的系统和能力。"
+keywords = ["启用模块", "开启功能", "加载"]
+details = '''
+它的某个依赖未启用时失败。因缺少它而被挂起的模块也会重新启用。启用一个已启用的模块不做任何事。
+'''
+params.name = "模块名，与 module.list 列出的一致"
+examples.1.title = "恢复渲染"
+source = "ba453cee62778250"
+
+["module.list"]
+title = "列出模块"
+summary = "列出每个已注册的模块，以及它的清单、插件、状态和它拥有的内容。"
+keywords = ["模块列表", "插件", "模块状态", "依赖"]
+details = '''
+模块按依赖顺序列出，附带清单（version、build、determinism、requires、provides、uses、contract、grants、docs）。`state` 是 enabled、disabled、faulted、suspended（它依赖的某个模块被禁用或出现故障），对 `luna.core` 则是 core：ECS、调度和模块宿主，它没有清单。`systems` 和 `capabilities` 是模块上次启用时注册的内容；已卸载的模块不拥有任何东西。
+'''
+examples.1.title = "列出所有模块"
+source = "90ceacc67afa62bc"
+
+["module.load"]
+title = "加载热模块"
+summary = "从原生共享库加载一个热模块并启用它。"
+keywords = ["热模块", "加载模块", "动态库", "共享库"]
+details = '''
+模块名是去掉扩展名和 `lib` 前缀的文件名。它的系统和能力立即出现；它的组件按名称加入 Registry。热模块是原生共享库；web 构建以静态方式链接源码模块，并通过脚本进一步扩展。
+'''
+params.path = ".so/.dll/.dylib 文件的路径"
+examples.1.title = "加载 counter 模块"
+source = "277dac34e65c1002"
+
+["module.reload"]
+title = "重载模块"
+summary = "禁用并重新启用一个模块；热模块会从它的文件中取得新代码。"
+keywords = ["重载模块", "热重载", "重启模块", "更新代码"]
+details = '''
+Registry 中的数据保持不变，因此重载后的热模块从已存储的组件值继续运行。新代码改变了模块自己拥有的组件的布局时，这些组件的行按字段名迁移。新代码改变了它不拥有的组件的布局时，重载失败，模块保持禁用。
+'''
+params.name = "模块名，与 module.list 列出的一致"
+examples.1.title = "重启渲染器"
+source = "4cccad0258c09286"
+
 ["op.docs.find"]
 summary = "查找做某件事的方法：搜索已加载模块的文档，再读取其中一条。"
-keywords = ["文档", "帮助"]
+keywords = ["文档", "帮助", "查找", "用法"]
+goal = '''
+知道哪个能力、组件或函数能完成你需要的事，以及如何调用它。
+'''
+steps = [
+    "用几个关键词调用 `docs.search`；可以用 `kind`（`capability`、`component`、`operation` 等）或 `module` 筛选。",
+    "用某个结果的 id 调用 `docs.get`。能力的条目附带它的描述符（输入 schema、示例）；操作的条目附带它用到的条目。",
+    "只有已启用的模块才有文档：启用一个模块（`module.enable`）就能看到它的条目。",
+]
 source = "82a3769eedca8812"
+
+["op.ecs.edit_entities"]
+summary = "用几行 script.eval 生成实体，按名称读取和修改它的组件，再销毁它。"
+keywords = ["实体", "组件", "生成实体", "编辑数据", "反射"]
+goal = '''
+任何模块中任何经过反射的组件都可以按名称读写。
+'''
+steps = [
+    "用 `ecs.component.list` 列出组件类型及其字段，或用 `script.describe` 获取某个模块的 TypeScript 声明。",
+    '在 `script.eval` 中，从模块的契约模块导入组件句柄（`import { Transform } from "luna.scene"`）。',
+    "用 `luna.registry.spawn([[Transform, { translation: [1, 2, 3] }]])` 生成实体：缺失的字段取组件的默认值。",
+    "用 `luna.registry.query(Transform)` 查找实体，用 `luna.registry.get(e, Transform)` 读取其中一个，用 `luna.registry.set(e, Transform, { ... })` 修改字段；模块的单例是 `luna.registry.singleton(name)`。",
+    "用 `luna.registry.despawn(e)` 移除它；它的子实体随之移除。",
+]
+examples.1.title = "生成一个带 Transform 的实体，移动它并读回"
+examples.2.title = "查找拥有所有给定组件的实体"
+examples.3.title = "从模块的单例读取它的设置"
+examples.4.title = "销毁一个实体及其子实体"
+source = "a52b6da65ba75131"
 
 ["op.ecs.save_restore"]
 summary = "把整个 Registry 保存为快照，之后再恢复它，或把其中的实体作为新实体载入。"
-keywords = ["存档"]
+keywords = ["存档", "快照", "回滚", "检查点"]
+goal = '''
+Registry 精确地回到保存时的状态，实体 id 保持不变。
+'''
+steps = [
+    "调用 `ecs.snapshot.save`（带 `channels` 可保留事件），保存返回的字节。",
+    "用这些字节调用 `ecs.snapshot.restore` 替换 Registry；带 `remap` 时，实体改为作为新实体添加。",
+]
 source = "ccbc2002729f5363"
+
+["op.module.disable_enable"]
+summary = "关闭一个模块再重新打开；在此期间，依赖它的模块被挂起。"
+keywords = ["禁用模块", "启用模块", "关闭功能", "挂起"]
+goal = '''
+模块的系统、能力和文档在它再次启用之前都不存在；它在 Registry 中的数据保留下来。
+'''
+steps = [
+    "用 `module.list` 找到模块的名称。",
+    "用这个名称调用 `module.disable`。依赖它的已启用模块变为 `suspended`。",
+    "调用 `module.enable` 重新加载它，以及因缺少它而被挂起的模块。",
+]
+source = "d5259367047aa663"
 
 ["op.module.hot_reload"]
 summary = "从原生共享库加载热模块，重新构建后再重载它。"
-keywords = ["热重载", "热插拔"]
+keywords = ["热重载", "热插拔", "热模块", "动态库"]
+goal = '''
+新的模块代码无需重启引擎即可运行，Registry 保留它的数据。
+'''
+steps = [
+    "把模块的清单 `<stem>.luna`（以及它的 `docs/` 目录）放在构建出的文件旁边。",
+    "用文件路径调用 `module.load`；结果中给出模块名。",
+    "重新构建文件，然后用模块名调用 `module.reload`。它的组件保留各自的行；它自己的组件布局有变化时，按字段名迁移。",
+    "用 `module.list` 检查模块的状态：`faulted` 表示它的代码出错并已被卸载。",
+]
 source = "9edd75ab5829bb20"
 
 ["op.module.write"]
 summary = "编写一个模块：清单、在 load 中完成的注册，以及文档、能力与契约检查。"
-keywords = ["模块"]
-source = "4af05f14f3aafbd3"
+keywords = ["编写模块", "模块开发", "插件", "扩展"]
+goal = '''
+一个新功能，像每个引擎模块一样加载、卸载、重载，并向 agent 描述自己。
+'''
+steps = [
+    "编写清单：`<owner>.<area>` 形式的名称、semver 版本、`requires`、`provides`、`uses`、`contract` 和 `grants`（热模块：文件旁边的 `<stem>.luna`，其中有 `[module <name>]`，每个依赖一个 `[requires <module> version=…]` 节）。",
+    "在 `load` 中注册契约中的组件、通道和 blob，带有声明访问的系统，能力和 API 表。状态保存在 Registry 中；缓存在 `load` 中重建。",
+    "在清单的 `docs` 指定的目录中编写文档：每个任务一个操作，写成 `docs/<name>.md`（`+++` 行之间的 TOML front matter、目标、写成有序列表的步骤、`## Example: <title>` 节）；每个组件、通道和 API 条目一个文件，分别是 `docs/component/<Name>.md`、`docs/channel/<Name>.md` 和 `docs/api/<table>/<entry>.md`（front matter、详细说明，以及可选的 `## Fields`、`## Params`、`## Returns` 和 `## Errors` 列表；类型、状态码和版本来自声明）。能力的条目来自它的描述符，单例的条目来自它持有的内容；译文是 `docs/<lang>.docs.toml` 中的条目。静态模块的 `build.rs` 用 `luna_abi::docs::embed_files` 列出这些文件，它的 `docs()` 用 `luna_app::doc_files!` 嵌入它们。",
+    "在无头 App 上用 `luna_app::testing::check_module`、`check_capabilities` 和 `check_docs` 测试。",
+]
+source = "e1723f985a539568"
+
+["schedule.list"]
+title = "列出调度"
+summary = "按运行顺序列出每个阶段的系统，以及它们的模块、排序标签、约束、声明的访问和并行开关。"
+keywords = ["调度", "系统顺序", "阶段", "并行"]
+details = '''
+各阶段按列出的顺序运行；`fixed` 每帧运行 0..n 次，每次一个固定步，由 `luna.core` 单例上的 `luna-ecs::FixedTime` 决定。在一个阶段内，系统按 `before` / `after`（同一模块的排序标签或系统）的稳定拓扑顺序运行，顺序相同时先加载的模块在前，其次是先注册的系统。在 `fixed` 中，没有约束的系统位于排序标签 `fixed.gameplay` 处：在 `before` 它的系统之后，在 `after` 它的系统之前。`access` 列出查询（`terms`、`with`、`without`、`changed`），以及查询之外系统读取和写入的组件（`reads`、`writes`）、读取和写入的 blob（`blob_reads`、`blob_writes`）、发送到的通道（`sends`）和读取其事件的通道（`reads_events`）；在调试构建中，系统访问了其他任何内容，它的模块就会故障。`exclusive` 系统获得整个 Registry，不受检查。`parallel` 是系统的开关：打开时，它的行分段在线程池上运行。
+'''
+examples.1.title = "显示哪些系统按什么顺序运行"
+source = "009f0e2a145d667b"

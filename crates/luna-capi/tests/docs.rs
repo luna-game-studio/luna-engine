@@ -41,3 +41,15 @@ fn c_reads_a_doc_entry_of_a_c_function() {
         Err(LUNA_ERR_NOT_FOUND)
     );
 }
+
+#[test]
+fn luna_docs_get_serves_english() {
+    let app = app();
+    let got = docs_get(&app, "luna_docs_get").unwrap();
+    assert_eq!(got["entry"]["lang"], "en");
+    assert_eq!(got["entry"]["params"][2]["type"], "size_t");
+    assert_eq!(
+        got["entry"]["params"][2]["summary"],
+        "Length of `id` in bytes."
+    );
+}

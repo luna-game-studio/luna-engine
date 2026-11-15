@@ -1,0 +1,16 @@
+# example.orbit 文档的简体中文译文。
+["example.orbit"]
+summary = "`example.orbit` 的单例。"
+keywords = ["轨道单例", "环绕中心"]
+source = "2f218008bdf2b082"
+
+["example.orbit::Body"]
+summary = "环绕 `example.orbit` 单例运行的物体，由固定步系统 `example.orbit.step` 用 luna.math 推进，在每个后端上结果都相同。"
+keywords = ["环绕物体", "轨道运动", "确定性脚本"]
+source = "f1c5e740655ad79d"
+
+["orbit.spawn"]
+summary = "生成 `count` 个环绕 `example.orbit` 单例运行的物体，返回它们的实体。"
+keywords = ["生成环绕物体", "轨道物体"]
+examples.1.title = "生成八个物体"
+source = "cfdaa88bab533184"

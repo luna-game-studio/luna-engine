@@ -2,13 +2,15 @@
 //! with its type and every fallible operation with its site. Evaluation order is the order of
 //! the tree: operands left to right, statements in sequence.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::decl::Layout;
 
 /// What luna proved about a number beyond its being a double.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum N {
+pub enum N {
     /// Any number: `f64`.
     Num,
     /// An integer of magnitude at most the bound, which is below 2^53: `f64`.
@@ -23,7 +25,7 @@ pub(crate) enum N {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Ty {
+pub enum Ty {
     Num(N),
     Bool,
     /// A record of the module's shape `n`, by value.
@@ -31,19 +33,83 @@ pub(crate) enum Ty {
     /// `T | undefined`.
     Opt(Box<Ty>),
     Void,
+    /// A record of the module's object shape `n` in the call's heap: a reference.
+    Obj(usize),
+    /// An array of one element type in the call's heap. An array of `Opt` may have holes.
+    Arr(Box<Ty>),
+    /// A `Map` in the call's heap.
+    Map(Box<Ty>, Box<Ty>),
+    /// The element type of an array or map made empty, known from its first use.
+    Var(Var),
+}
+
+/// A type not known yet. Every copy of it learns the type when one does.
+#[derive(Clone, Debug, Default)]
+pub struct Var(Rc<RefCell<Option<Ty>>>);
+
+impl Var {
+    pub(crate) fn get(&self) -> Option<Ty> {
+        self.0.borrow().clone()
+    }
+
+    pub(crate) fn set(&self, ty: Ty) {
+        *self.0.borrow_mut() = Some(ty);
+    }
+}
+
+impl PartialEq for Var {
+    fn eq(&self, other: &Var) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || (self.get().is_some() && self.get() == other.get())
+    }
 }
 
 impl Ty {
-    pub(crate) const NUM: Ty = Ty::Num(N::Num);
+    pub const NUM: Ty = Ty::Num(N::Num);
 
-    pub(crate) fn is_num(&self) -> bool {
+    pub fn is_num(&self) -> bool {
         matches!(self, Ty::Num(_))
+    }
+
+    /// The type with every variable that is known replaced by what it is.
+    pub fn real(&self) -> Ty {
+        match self {
+            Ty::Var(v) => v.get().map_or_else(|| self.clone(), |t| t.real()),
+            Ty::Opt(t) => Ty::Opt(Box::new(t.real())),
+            Ty::Arr(t) => Ty::Arr(Box::new(t.real())),
+            Ty::Map(k, v) => Ty::Map(Box::new(k.real()), Box::new(v.real())),
+            t => t.clone(),
+        }
+    }
+
+    /// Whether a variable in it is not known.
+    pub(crate) fn unknown(&self) -> bool {
+        match self.real() {
+            Ty::Var(_) => true,
+            Ty::Opt(t) | Ty::Arr(t) => t.unknown(),
+            Ty::Map(k, v) => k.unknown() || v.unknown(),
+            _ => false,
+        }
+    }
+
+    /// Whether it is a reference into the call's heap.
+    pub(crate) fn heap(&self) -> bool {
+        matches!(self, Ty::Obj(_) | Ty::Arr(_) | Ty::Map(..))
+    }
+
+    /// The type an array, a map or an object's field holds a value of this type as: a number
+    /// as a double, since any number may be stored there later.
+    pub(crate) fn stored(&self) -> Ty {
+        match self.real() {
+            Ty::Num(_) => Ty::NUM,
+            Ty::Opt(t) => Ty::Opt(Box::new(t.stored())),
+            t => t,
+        }
     }
 }
 
 /// A record's shape.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Shape {
+pub enum Shape {
     /// A layout the host reads or writes: a `repr(C)` struct of the layout's bytes.
     Layout { rust: String, layout: Layout },
     /// A record of values: a handler's arguments or result, a helper's record.
@@ -51,25 +117,73 @@ pub(crate) enum Shape {
         rust: String,
         fields: Vec<(String, Ty)>,
     },
+    /// A record in the call's heap, which names share: each field a cell of a stored type.
+    Object {
+        rust: String,
+        fields: Vec<(String, Ty)>,
+    },
 }
 
 impl Shape {
-    pub(crate) fn rust(&self) -> &str {
+    pub fn rust(&self) -> &str {
         match self {
-            Shape::Layout { rust, .. } | Shape::Value { rust, .. } => rust,
+            Shape::Layout { rust, .. } | Shape::Value { rust, .. } | Shape::Object { rust, .. } => {
+                rust
+            }
         }
     }
 
-    pub(crate) fn names(&self) -> Vec<&str> {
+    pub fn names(&self) -> Vec<&str> {
         match self {
             Shape::Layout { layout, .. } => layout.fields.iter().map(|f| f.name.as_str()).collect(),
-            Shape::Value { fields, .. } => fields.iter().map(|(n, _)| n.as_str()).collect(),
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
+                fields.iter().map(|(n, _)| n.as_str()).collect()
+            }
         }
     }
 }
 
+/// An operation of an array or a map, on its receiver and arguments.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Arith {
+pub enum Method {
+    /// `a.length`.
+    Len,
+    /// `a[k]`: `T | undefined`.
+    Index,
+    /// `a.push(x)`: the new length.
+    Push,
+    /// `a.pop()`: `T | undefined`.
+    Pop,
+    /// `a.slice(start[, end])`.
+    Slice,
+    /// `a.splice(start[, count, …items])`: the removed elements.
+    Splice,
+    /// `a.indexOf(x[, from])`.
+    IndexOf,
+    /// `a.includes(x[, from])`.
+    Includes,
+    /// `a.fill(x[, start[, end]])`: the array.
+    Fill,
+    /// `m.get(k)`: `V | undefined`.
+    MapGet,
+    MapHas,
+    MapDelete,
+    /// `m.set(k, v)`: the map.
+    MapSet,
+    /// `m.size`.
+    MapSize,
+}
+
+/// What a header accessor of an events view reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Head {
+    Seq,
+    Step,
+    Resimulating,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arith {
     Add,
     Sub,
     Mul,
@@ -78,7 +192,7 @@ pub(crate) enum Arith {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Bits {
+pub enum Bits {
     Or,
     And,
     Xor,
@@ -89,7 +203,7 @@ pub(crate) enum Bits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Cmp {
+pub enum Cmp {
     Eq,
     Ne,
     Lt,
@@ -100,7 +214,7 @@ pub(crate) enum Cmp {
 
 /// Where a record literal's fields not given come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Base {
+pub enum Base {
     /// The layout's defaults (sends, spawns, inserts).
     Default,
     /// Zeros (API inputs and outputs).
@@ -110,13 +224,13 @@ pub(crate) enum Base {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Expr {
-    pub(crate) ty: Ty,
-    pub(crate) e: E,
+pub struct Expr {
+    pub ty: Ty,
+    pub e: E,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum E {
+pub enum E {
     Num(f64),
     Bool(bool),
     Undefined,
@@ -195,20 +309,73 @@ pub(crate) enum E {
     /// The inner value held as the expression's type: a number widened to `num` or narrowed
     /// as a typed array stores it.
     Conv(Box<Expr>),
-    /// A record literal: each given field's values in source order (one per element).
+    /// A record literal: each given field's values in source order (one per element). An
+    /// element of an array field may be optional: `undefined` is stored as the runtime's
+    /// encoder stores it.
     Record {
         shape: usize,
         fields: Vec<(usize, Vec<Expr>)>,
         base: Base,
     },
+
+    // ---- records, arrays and maps of the call's heap ----
+    /// `{ let name = value; body }`: `value` evaluated once, before `body`.
+    With {
+        name: String,
+        value: Box<Expr>,
+        body: Box<Expr>,
+    },
+    /// A new object of object shape `shape`: its fields' values by field, in source order.
+    Object {
+        shape: usize,
+        fields: Vec<(usize, Expr)>,
+    },
+    /// A record by value, or an optional one, as a new object of the heap: each field read as
+    /// a script reads it, an array field as a new array.
+    ToObj(Box<Expr>),
+    /// Array field `n` of a record by value, as a new array.
+    FieldArray(Box<Expr>, usize),
+    /// `[a, b, …]`.
+    Array(Vec<Expr>),
+    /// `new Array(len).fill(value)`.
+    Filled {
+        site: u32,
+        len: Box<Expr>,
+        value: Box<Expr>,
+    },
+    /// `new Map()`.
+    NewMap,
+    /// An operation of an array or map `recv` with `args`; `site` where it may fail.
+    Method {
+        op: Method,
+        recv: Box<Expr>,
+        args: Vec<Expr>,
+        site: u32,
+    },
+    /// `ev.len` of the events view held in local `name`.
+    EvLen(String),
+    /// `ev.next`.
+    EvNext(String),
+    /// `ev.seq(row)`, `ev.step(row)` or `ev.resimulating(row)`.
+    EvHead(String, Head, Box<Expr>),
+    /// Element `elem` of field `field` of event `row`'s record, of layout shape `shape`.
+    EvField {
+        name: String,
+        shape: usize,
+        field: usize,
+        elem: u32,
+        row: Box<Expr>,
+    },
+    /// Module cell `n`.
+    Cell(usize),
 }
 
 impl Expr {
-    pub(crate) fn new(ty: Ty, e: E) -> Expr {
+    pub fn new(ty: Ty, e: E) -> Expr {
         Expr { ty, e }
     }
 
-    pub(crate) fn num(v: f64) -> Expr {
+    pub fn num(v: f64) -> Expr {
         let ty = if v.fract() == 0.0
             && v.abs() < 9007199254740992.0
             && !(v == 0.0 && v.is_sign_negative())
@@ -223,7 +390,7 @@ impl Expr {
 
 /// What a `throw` constructs.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Thrown {
+pub enum Thrown {
     /// `Error`, `RangeError` or `TypeError`.
     Error(&'static str),
     /// `Status` with a status name.
@@ -232,13 +399,13 @@ pub(crate) enum Thrown {
 
 /// A piece of a message string.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Part {
+pub enum Part {
     Text(String),
     Value(Expr),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Cmd {
+pub enum Cmd {
     Insert {
         entity: Expr,
         handle: String,
@@ -257,7 +424,7 @@ pub(crate) enum Cmd {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum S {
+pub enum S {
     /// A TypeScript line, written as a comment above its statements.
     Line(String),
     Let {
@@ -326,11 +493,68 @@ pub(crate) enum S {
         record: Expr,
     },
     Block(Vec<S>),
+
+    // ---- records, arrays and maps of the call's heap ----
+    /// `obj.field = value`.
+    SetField {
+        obj: Expr,
+        field: usize,
+        value: Expr,
+    },
+    /// `arr[index] = value`: within the array when `grow` is none, else growing it at that
+    /// site.
+    SetIndex {
+        arr: Expr,
+        index: Expr,
+        value: Expr,
+        grow: Option<u32>,
+    },
+    /// `for (const var of array)`: the elements from the first, while the array has more.
+    ForOf {
+        var: String,
+        array: Expr,
+        label: String,
+        body: Vec<S>,
+    },
+    /// `for (const [key, value] of map)`: the entries in insertion order.
+    ForMap {
+        key: String,
+        value: String,
+        map: Expr,
+        label: String,
+        body: Vec<S>,
+    },
+    /// `for (let var = 0; var < ev.len; var++)` over the events view held in local `events`:
+    /// `var` is a row of it.
+    Count {
+        var: String,
+        events: String,
+        label: String,
+        body: Vec<S>,
+    },
+    /// `const name = chunk.events(channel, cursor)`: the events of layout shape `shape`.
+    Events {
+        name: String,
+        site: u32,
+        channel: String,
+        shape: usize,
+        cursor: Expr,
+    },
+    /// Module cell `n` = `value`.
+    SetCell(usize, Expr),
+    /// `try { body } catch { catch } finally { finally }`.
+    Try {
+        body: Vec<S>,
+        catch: Option<Vec<S>>,
+        finally: Vec<S>,
+    },
+    /// `throw e` of the error the `catch` around it caught.
+    Rethrow,
 }
 
 /// What a compiled function is to the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     System,
     Handler,
     ApiEntry,
@@ -338,7 +562,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::System => "system",
             Kind::Handler => "handler",
@@ -350,7 +574,7 @@ impl Kind {
 
 /// A parameter of a compiled function after the call (and chunk) every function takes.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Param {
+pub enum Param {
     /// The context of the call.
     Cx,
     Value(String, Ty),
@@ -358,7 +582,7 @@ pub(crate) enum Param {
 
 /// The type a capture crosses as.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Capture {
+pub enum Capture {
     Num,
     Entity,
     Bool,
@@ -376,23 +600,45 @@ pub(crate) struct Enum {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Function {
-    pub(crate) key: String,
-    pub(crate) kind: Kind,
-    pub(crate) params: Vec<Param>,
-    pub(crate) captures: Vec<(String, Capture)>,
-    pub(crate) result: Ty,
-    pub(crate) body: Vec<S>,
+pub struct Function {
+    pub key: String,
+    pub kind: Kind,
+    pub params: Vec<Param>,
+    pub captures: Vec<(String, Capture)>,
+    pub result: Ty,
+    pub body: Vec<S>,
     /// The query terms it takes a column of: term, shape, written.
-    pub(crate) columns: Vec<(usize, usize, bool)>,
+    pub columns: Vec<(usize, usize, bool)>,
     /// The site of reading the chunk's clock, when it reads `dt` or `step`.
-    pub(crate) time: Option<u32>,
+    pub time: Option<u32>,
     /// The site of reading its captures.
-    pub(crate) entry_site: u32,
+    pub entry_site: u32,
     /// Its locals' types, for tests.
-    pub(crate) locals: BTreeMap<String, String>,
+    pub locals: BTreeMap<String, String>,
     /// The component (false) and channel (true) layouts it uses by handle.
-    pub(crate) handles: Vec<(Layout, bool)>,
+    pub handles: Vec<(Layout, bool)>,
+    /// The site of taking the module's cells and the cells it reads or writes, when it uses
+    /// one.
+    pub cells: Option<(u32, Vec<usize>)>,
     /// The enums it and the functions it calls read.
     pub(crate) enums: Vec<Enum>,
+}
+
+/// Whether control never reaches past `stmts`.
+pub fn always_exits(stmts: &[S]) -> bool {
+    stmts.iter().any(|s| match s {
+        S::Return(_) | S::Throw { .. } | S::Rethrow | S::Break(_) | S::Continue(_) => true,
+        S::Block(b) => always_exits(b),
+        // A `catch` takes what its block throws; a `finally` that leaves, leaves for all.
+        S::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            always_exits(finally)
+                || (always_exits(body) && catch.as_ref().is_none_or(|c| always_exits(c)))
+        }
+        S::If { then, els, .. } => always_exits(then) && always_exits(els),
+        _ => false,
+    })
 }

@@ -19,6 +19,16 @@ fn commit(quickjs: &Path) -> String {
     .to_string()
 }
 
+/// The messages of the InternalErrors QuickJS throws for its limits: its memory, a regular
+/// expression's memory, its stack, the length of a string and the time it was given.
+const LIMITS: [&str; 5] = [
+    "out of memory",
+    "out of memory in regexp execution",
+    "stack overflow",
+    "string too long",
+    "interrupted",
+];
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(quickjs)");
     println!("cargo::rerun-if-env-changed=LUNA_JS_SOURCES");
@@ -57,13 +67,24 @@ fn main() {
         .define("CONFIG_TEMPORAL_INTL", None)
         .include(&quickjs)
         .file("src/shim.c");
-    let top = [
-        "quickjs.c",
-        "libregexp.c",
-        "libunicode.c",
-        "dtoa.c",
-        "cutils.c",
-    ];
+    // quickjs.c with a call of the shim's `luna_oracle_limit` where QuickJS throws for one
+    // of its limits, so the shim knows QuickJS met it, caught or not.
+    let source = std::fs::read_to_string(quickjs.join("quickjs.c")).expect("QuickJS's source");
+    let mut hooked = source.replacen(
+        "#include \"quickjs.h\"\n",
+        "#include \"quickjs.h\"\nvoid luna_oracle_limit(JSContext *ctx);\n",
+        1,
+    );
+    for limit in LIMITS {
+        let throw = format!("JS_ThrowInternalError(ctx, \"{limit}\")");
+        assert!(hooked.contains(&throw), "QuickJS throws {throw}");
+        hooked = hooked.replace(&throw, &format!("(luna_oracle_limit(ctx), {throw})"));
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let hooked_file = out.join("quickjs.c");
+    std::fs::write(&hooked_file, hooked).expect("the hooked source is written");
+    build.file(hooked_file);
+    let top = ["libregexp.c", "libunicode.c", "dtoa.c", "cutils.c"];
     build.files(top.iter().map(|file| quickjs.join(file)));
     for directory in ["intl", "temporal"] {
         let files = std::fs::read_dir(quickjs.join(directory)).expect("QuickJS's Intl");

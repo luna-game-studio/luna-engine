@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use oxc_allocator::{Allocator, TakeIn};
 use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
-    BinaryOperator, Expression, Function, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    Program, Statement, ThrowStatement,
+    BinaryOperator, Expression, Function, NewExpression, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, Program, SimpleAssignmentTarget, Statement, ThrowStatement,
+    VariableDeclarator,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
@@ -28,7 +29,7 @@ pub struct Transformed {
     pub imports: Vec<String>,
     /// Positions in `code` back to the source; `None` for JavaScript that runs as written.
     pub(crate) map: Option<SourceMap<'static>>,
-    /// The source's `throw` statements.
+    /// The source's `throw` statements and `new Array(…)` expressions.
     pub(crate) throws: Vec<Throw>,
     /// Line and column of the first `**` or `**=` in the source, which a `platform` module may
     /// not use: engines round it differently and it is no `Math` function to replace.
@@ -140,7 +141,8 @@ impl<'a> Visit<'a> for Power {
 
 /// A `throw` statement, by line and column (from 1): where it starts and ends, and where the
 /// value it throws starts. An error built while it runs names that position, in both forms,
-/// whatever position the engine records last within the statement.
+/// whatever position the engine records last within the statement. A `new Array(…)`, which
+/// throws for a length that is none, is one too, named by its start.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Throw {
     from: (usize, usize),
@@ -156,6 +158,13 @@ impl<'a> Visit<'a> for Throws {
         self.0
             .push((it.span.start, it.span.end, it.argument.span().start));
         walk::walk_throw_statement(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        if matches!(&it.callee, Expression::Identifier(id) if id.name == "Array") {
+            self.0.push((it.span.start, it.span.end, it.span.start));
+        }
+        walk::walk_new_expression(self, it);
     }
 }
 
@@ -224,6 +233,14 @@ pub(crate) enum Rewrite {
     },
     /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
     Script { id: u32, sig: String, name: String },
+    /// The binding whose initialiser starts at `init` is module cell `index`: its initialiser
+    /// `v` becomes `__luna_cells[index] = v` and each use of it, starting at one of `uses`,
+    /// `__luna_cells[index]`.
+    Cell {
+        index: u32,
+        init: u32,
+        uses: Vec<u32>,
+    },
     /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
     /// object of the file's variable `name` against `members`, the JSON of the values the
     /// library holds for enum `id`, `[name, value]` each.
@@ -238,7 +255,7 @@ pub(crate) enum Rewrite {
 const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
                     __luna_enter, script as __luna_script, enumOf as __luna_enum, cx as \
                     __luna_cx, f64 as __luna_f64, view as __luna_view, out as __luna_out, \
-                    outView as __luna_outv } from \"luna:contract\";";
+                    outView as __luna_outv, cells as __luna_cells } from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -269,14 +286,37 @@ struct Link<'a, 'p> {
     allocator: &'a Allocator,
     ast: AstBuilder<'a>,
     plan: &'p [Rewrite],
+    /// How many uses and initialisers of cells were rewritten.
+    cells: usize,
 }
 
-impl Link<'_, '_> {
+impl<'a> Link<'a, '_> {
     fn at(&self, start: u32) -> Option<&Rewrite> {
         self.plan.iter().find(|r| match r {
             Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
-            Rewrite::Script { .. } | Rewrite::Enum { .. } => false,
+            Rewrite::Script { .. } | Rewrite::Cell { .. } | Rewrite::Enum { .. } => false,
         })
+    }
+
+    /// `__luna_cells[k]` for the use of a cell that starts at `start`.
+    fn cell(&mut self, start: u32) -> Option<Expression<'a>> {
+        let index = self.plan.iter().find_map(|r| match r {
+            Rewrite::Cell { index, uses, .. } if uses.contains(&start) => Some(*index),
+            _ => None,
+        })?;
+        self.cells += 1;
+        Some(self.parsed(&format!("__luna_cells[{index}]")))
+    }
+
+    /// The expression `text`, which maps to nothing in the source.
+    fn parsed(&self, text: &str) -> Expression<'a> {
+        let text = self.allocator.alloc_str(text);
+        let parsed = Parser::new(self.allocator, text, SourceType::mjs()).parse_expression();
+        let Ok(mut e) = parsed else {
+            unreachable!("the glue parses")
+        };
+        NoSpans.visit_expression(&mut e);
+        e
     }
 
     /// `__luna_compiled(key, 0, captures)` for a tagged callback starting at `start`, its
@@ -348,6 +388,12 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
+        if let Expression::Identifier(id) = it {
+            if let Some(cell) = self.cell(id.span.start) {
+                *it = cell;
+            }
+            return;
+        }
         let text = match it {
             Expression::FunctionExpression(f) => self.tag(f.span.start),
             Expression::ArrowFunctionExpression(f) => self.tag(f.span.start),
@@ -379,6 +425,39 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             }
             _ => walk_mut::walk_object_property(self, it),
         }
+        // `{ name }` whose value became a cell is `{ name: cell }`.
+        it.shorthand &= matches!(it.value, Expression::Identifier(_));
+    }
+
+    fn visit_simple_assignment_target(&mut self, it: &mut SimpleAssignmentTarget<'a>) {
+        walk_mut::walk_simple_assignment_target(self, it);
+        let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it else {
+            return;
+        };
+        if let Some(Expression::ComputedMemberExpression(m)) = self.cell(id.span.start) {
+            *it = SimpleAssignmentTarget::ComputedMemberExpression(m);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, it: &mut VariableDeclarator<'a>) {
+        walk_mut::walk_variable_declarator(self, it);
+        let Some(init) = &mut it.init else {
+            return;
+        };
+        let start = init.span().start;
+        let index = self.plan.iter().find_map(|r| match r {
+            Rewrite::Cell { index, init, .. } if *init == start => Some(*index),
+            _ => None,
+        });
+        let Some(index) = index else {
+            return;
+        };
+        let mut set = self.parsed(&format!("__luna_cells[{index}] = 0"));
+        if let Expression::AssignmentExpression(a) = &mut set {
+            a.right = init.take_in(&self.ast);
+        }
+        *init = set;
+        self.cells += 1;
     }
 
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
@@ -580,12 +659,24 @@ pub(crate) fn transform_with(
         }
     }
     if !plan.is_empty() {
-        Link {
+        let mut link = Link {
             allocator: &allocator,
             ast: AstBuilder::new(&allocator),
             plan,
+            cells: 0,
+        };
+        link.visit_program(&mut program);
+        // Every use of a cell is a use of the one cell, or the forms would differ.
+        let cells = plan.iter().map(|r| match r {
+            Rewrite::Cell { uses, .. } => uses.len() + 1,
+            _ => 0,
+        });
+        if link.cells != cells.sum::<usize>() {
+            return Err(format!(
+                "{path}: a variable the module's library keeps as a module cell is used where \
+                 the cell cannot be"
+            ));
         }
-        .visit_program(&mut program);
     }
     let out = Codegen::new()
         .with_options(CodegenOptions {

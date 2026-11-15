@@ -86,8 +86,9 @@ pub(super) fn install(rt: &mut Runtime) {
 impl Runtime {
     /// Gives a new error its `stack`: the call stack where it was made.
     pub(crate) fn capture_stack(&mut self, error: &Object) {
-        let stack = self.stack_trace();
-        self.define(error, &Name::fixed(Atom::STACK), stack.into(), HIDDEN);
+        if let Some(stack) = self.stack_trace() {
+            self.define(error, &Name::fixed(Atom::STACK), stack.into(), HIDDEN);
+        }
     }
 }
 
@@ -122,7 +123,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     if kind == AGGREGATE {
         // shortcut: the errors are read as an array-like's elements; the iteration protocol
         // replaces this when `for…of` exists.
-        let errors = rt.list_from_array_like(&arg(args, 0))?;
+        let (errors, _room) = rt.list_from_array_like(&arg(args, 0), usize::MAX)?;
         let errors = rt.new_array(errors);
         rt.define(&error, &Name::fixed(Atom::ERRORS), errors.into(), HIDDEN);
     }

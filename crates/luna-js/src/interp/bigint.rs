@@ -26,7 +26,7 @@ impl Runtime {
         let Ok(limbs) = limbs else {
             return Err(self.range_error("the BigInt would be larger than 2^20 bits"));
         };
-        if limbs.len() > 1 && !self.heap.fits(BIGINT_SIZE + 8 * limbs.len() as u64) {
+        if limbs.len() > 1 && !self.fits(BIGINT_SIZE + 8 * limbs.len() as u64) {
             return Err(Exception::terminated(Terminated::Memory));
         }
         Ok(self.heap.alloc(BigInt::from_limbs(limbs)).into())

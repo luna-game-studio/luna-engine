@@ -112,7 +112,7 @@ impl Accounted for JsObject {
         let class = match &self.class {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
-            Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
+            Class::BoundFunction(bound) => 56 + 8 * bound.args.len() as u64,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -131,6 +131,7 @@ impl Trace for JsObject {
             Class::Function(function) => function.trace(tracer),
             Class::BoundFunction(bound) => {
                 tracer.value(&bound.target);
+                tracer.value(&bound.end);
                 tracer.value(&bound.this);
                 bound.args.iter().for_each(|value| tracer.value(value));
             }
@@ -548,6 +549,7 @@ impl Runtime {
             if Ref::ptr_eq(&ancestor, object) {
                 return Ok(false);
             }
+            self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
         }
         match self.shape_to_change(object) {
@@ -740,6 +742,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(false);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -767,6 +770,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(Value::UNDEFINED);
             };
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -818,6 +822,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 break;
             };
+            self.charge(1)?;
             current = proto;
         }
         // A writable data property was found, or none: the receiver gets the value.

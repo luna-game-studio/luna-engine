@@ -64,6 +64,7 @@ fn a_difference_names_the_corpus_file_and_the_first_differing_line() {
     let outcome = |printed: &str, ended| Outcome {
         printed: printed.to_string(),
         ended,
+        limit: None,
     };
     let constructor = "TypeError".to_string();
     let (ours, theirs) = (
@@ -99,6 +100,7 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
     let outcome = |printed: &str| Outcome {
         printed: printed.to_string(),
         ended: Ended::Normal,
+        limit: None,
     };
     let (ours, theirs) = (
         outcome("[5.960464477539063e-8, \"x\"] -1.1641532182693481e-10\n"),

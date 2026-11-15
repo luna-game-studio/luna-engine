@@ -1,24 +1,1766 @@
+# luna.ui 文档的简体中文译文。
+["luna-ui::UiA11y"]
+summary = "无障碍覆盖：`role` 是角色名称的符号（0：组件给出的角色），`live` 决定如何朗读变化（0 关闭，1 礼貌，2 立即）。"
+keywords = ["无障碍", "屏幕阅读器", "无障碍角色", "朗读"]
+details = '''
+无障碍覆盖：`role` 是角色名称的符号（0 保留节点的组件给出的角色），`live` 决定如何朗读变化（0 关闭，1 礼貌，2 立即）。角色名称有 `unknown`、`container`、`static_text`、`panel`、`button`、`default_button`、`link`、`check_box`、`radio_button`、`check_button`、`scroll_bar`、`scroll_view`、`splitter`、`slider`、`spin_button`、`progress_indicator`、`text_field`、`multiline_text_field`、`color_picker`、`table`、`cell`、`row`、`row_group`、`row_header`、`column_header`、`tree`、`tree_item`、`list`、`list_item`、`list_box`、`list_box_option`、`tab_bar`、`tab`、`tab_panel`、`menu_bar`、`menu`、`menu_item`、`menu_item_check_box`、`menu_item_radio`、`image`、`window`、`title_bar`、`dialog`、`tooltip`、`region`、`text_run`、`audio`、`video`；其他名称保留组件给出的角色。礼貌的变化在屏幕阅读器空闲时朗读，立即的变化马上朗读。
+'''
+source = "fd5ed91bf6813e4d"
+
+["luna-ui::UiAspect"]
+summary = "给每个子节点一个宽高比为 `ratio`（宽 / 高）的框，大小由 `stretch` 决定，至少为子节点的最小尺寸。"
+keywords = ["宽高比", "比例容器", "保持比例"]
+details = '''
+给每个子节点一个宽高比为 `ratio`（宽 / 高）的框，大小由 `stretch` 决定（0 宽度决定高度，1 高度决定宽度，2 放进节点之内，3 盖满节点），至少为子节点的最小尺寸，并在节点内按 `align_h` 和 `align_v`（0 起点，1 居中，2 终点；RTL 下水平方向镜像）对齐。
+'''
+source = "1f13430dfc08f261"
+
+["luna-ui::UiBitMap"]
+summary = "`width` x `height` 的位图，存放在它的 blob `luna-ui::bits` 中，用作纹理按钮的点击遮罩。"
+keywords = ["位图", "点击遮罩", "点击区域"]
+source = "47f0c4c19741e1f6"
+
+["luna-ui::UiBox"]
+summary = "把子节点排成一行，`vertical` 时排成一列，间隔 `separation` 像素（-1：主题的 `separation`）。"
+keywords = ["盒式容器", "水平排列", "垂直排列", "间距"]
+details = '''
+把子节点排成一行，`vertical` 时排成一列，间隔 `separation` 像素（-1：主题的 `separation`）。没有子节点扩展时，由 `alignment`（0 起点，1 居中，2 终点）决定它们的位置。
+'''
+source = "b1e6f885b731139f"
+
+["luna-ui::UiButton"]
+summary = "带文字和图标的主题化按钮。"
+keywords = ["按钮", "图标按钮", "按钮文字"]
+details = '''
+带文字和图标的主题化按钮（Godot 的 Button）。它的文字是 `luna-ui::text` blob，由它的 `UiLabel` 排版（`h_align` 即 Godot 的 `alignment`；自动换行、溢出、裁剪、修剪标志和方向与文本标签相同）。`icon` 是一个纹理实体（没有时用主题的 `icon`，如果有的话）；`icon_align` 决定它的水平位置（0 左，1 居中，2 右），`v_icon_align` 决定垂直位置（0 上，1 居中，2 下）；`expand_icon` 让图标适应文字留出的空间。
+'''
+source = "47c8c1792fdcb56b"
+
+["luna-ui::UiButtonGroup"]
+summary = "一组切换按钮（在 `UiPressable::group` 中指向它的按钮），其中最多一个处于开启状态。"
+keywords = ["按钮组", "单选组", "互斥按钮"]
+details = '''
+按钮组（Godot 的 ButtonGroup）：在 `UiPressable::group` 中指向它的切换按钮最多有一个处于开启状态；设置 `allow_unpress` 时，这个按钮可以被关闭。
+'''
+source = "312f449d07b1ed79"
+
+["luna-ui::UiCanvas"]
+summary = "绘制标志。"
+keywords = ["绘制标志", "可见性", "隐藏节点"]
+examples.1.title = "隐藏一个节点并给它半透明的颜色；下一帧重新布局"
+source = "294e3c1141e0a95f"
+
+["luna-ui::UiCenter"]
+summary = "把每个子节点按最小尺寸居中；设置 `use_top_left` 时以左上角（RTL 下为右上角）为中心，并按零尺寸测量。"
+keywords = ["居中容器", "居中"]
+source = "b9b984913aa3ed48"
+
+["luna-ui::UiCheck"]
+summary = "按钮文字旁的勾选指示，由 `style` 决定：0 是文字前的方框（按钮在组中时为单选按钮），1 是文字后的开关。"
+keywords = ["复选框", "单选按钮", "开关按钮"]
+source = "c62da7bb16949fcd"
+
+["luna-ui::UiCodeEdit"]
+summary = "代码编辑框的选项（Godot 的 CodeEdit 属性）：缩进、自动缩进、括号补全、行折叠，以及绘制哪些边栏。"
+keywords = ["代码编辑", "代码补全", "断点", "行号"]
+details = '''
+代码编辑框的选项（Godot 的 CodeEdit 属性）：每级缩进和每个制表符的列数（`indent_size`，0 按 4 计）、用空格缩进（`indent_use_spaces`）、在自动缩进前缀之后的新行上缩进（`auto_indent`）、输入括号对的开括号后自动输入闭括号（`auto_brace_completion`）、折叠行（`line_folding`）；以及边栏：主边栏中的断点（也可点击）、书签（Shift 点击）和正在执行的行，至少 `line_numbers_min_digits` 位宽的行号（`zero_pad_line_numbers` 时用零补齐），以及折叠边栏。辅助功能：按请求补全（`code_completion`；`luna.ui` 把补全弹出窗口中选中的选项写入 `completion_selected`，关闭时为 -1）、在文本光标所在行下方或上方显示代码提示（`code_hint_draw_below`）、按住 Ctrl 指向符号时发出 `symbol_validate`（`symbol_lookup_on_click`），以及指针停留在符号上时发出 `symbol_hovered`（`symbol_tooltip_on_hover`）。
+'''
+source = "c7bbab7e538b77bd"
+
+["luna-ui::UiCodeHighlighter"]
+summary = "放在多行文本框上：`luna.ui` 像 Godot 的 CodeHighlighter 那样给它的文字着色，使用这些颜色和 `luna-ui::highlight_rules` blob。"
+keywords = ["语法高亮", "代码高亮", "代码着色"]
+details = '''
+放在多行文本框上：它的文字像 Godot 的 CodeHighlighter 那样着色，用这些颜色分别给数字、符号、函数名（`(` 之前的单词）和成员变量（`.` 之后的单词）着色，`uint_suffix` 时数字可带 `u` 后缀，并应用 `luna-ui::highlight_rules` blob 中的规则；其余文字使用多行文本框的 `font_color`。
+'''
+source = "0ad16608b98f2505"
+
+["luna-ui::UiColorEyedropper"]
+summary = "吸管的全屏节点：它为 `picker` 在指针下方采样自己的 blob `luna-ui::capture`（`size` 像素）。"
+keywords = ["吸管", "屏幕取色"]
+source = "63597b7e9a00db38"
+
+["luna-ui::UiColorPicker"]
+summary = "取色器：它的颜色（可以超亮）、设置 `display_old_color` 时在旁边显示的旧颜色、滑块模式 `mode` 和取色器的形状 `shape`。"
+keywords = ["取色器", "颜色选择", "调色板"]
+details = '''
+取色器：它的颜色（可以超亮）、设置 `display_old_color` 时在旁边显示的旧颜色、滑块模式 `mode`（0 RGB，1 HSV，2 线性，3 OKHSL）、取色器的形状 `shape`（0 HSV 矩形，1 HSV 色轮，2 VHS 圆形，3 OKHSL 圆形，4 无，5 OK HS 矩形，6 OK HL 矩形），以及 Godot 的各个开关。
+'''
+source = "74671d97e1c74e40"
+
+["luna-ui::UiColorPickerButton"]
+summary = "取色器按钮：它的颜色、取色器的 alpha 和强度开关，以及创建之后（第一次按下时）它的弹出窗口和取色器。"
+keywords = ["取色按钮", "颜色按钮"]
+details = '''
+取色器按钮：它的颜色、取色器的 alpha 和强度开关，以及创建之后（第一次按下时）它的弹出窗口和取色器。`luna.ui` 写入 `shown`（上一次交给取色器的颜色）和 `placing`（弹出窗口在等待它的矩形）。
+'''
+source = "c8d6a09cfff698be"
+
+["luna-ui::UiColorPickerParts"]
+summary = "构成取色器的各个控件，由 `luna.ui` 在第一次布局之前创建。"
+keywords = ["取色器部件", "取色器控件"]
+details = '''
+构成取色器的各个控件，由 `luna.ui` 在第一次布局之前创建：形状的 `main` 控件和侧边的 `bar`、各行及其按钮、滑块网格（每行一组 `labels`、`slider`、`spin`：模式的三行、强度、alpha）、十六进制输入框、色板列表、打开的吸管弹出窗口，以及彩色滑块的空 `track` 盒子。它们是取色器的普通子节点，由各自的容器布局。
+'''
+source = "025aeea7fed0dcd3"
+
+["luna-ui::UiColorPickerState"]
+summary = "由 `luna.ui` 写入：控件显示的颜色（`shown`；与它不同的 `UiColorPicker::color` 是从外部写入的）。"
+keywords = ["取色器状态"]
+details = '''
+由 `luna.ui` 写入：控件显示的颜色（`shown`；与它不同的 `UiColorPicker::color` 是从外部写入的），它的归一化部分和以档计的强度，为了让色相在灰色时得以保留而记下的 HSV 和 OKHSL，每种模式（HSV、OKHSL）各自保留的色相和饱和度，使用吸管之前的颜色，按键重复系数，正在拖动哪个形状控件（1 main，2 bar），以及构建部件时所用的模式和形状。
+'''
+source = "ad5a2f70210a87a8"
+
+["luna-ui::UiColorRect"]
+summary = "用 `color` 填满节点。"
+keywords = ["纯色矩形", "颜色填充"]
+source = "8d2683e91c6051b1"
+
+["luna-ui::UiColorSwatch"]
+summary = "取色器色板（`recent` 时为最近使用的颜色）中的一个色块按钮：按下它即选中 `color`。"
+keywords = ["色板", "色块", "最近颜色"]
+source = "2dbf5c380056e9f7"
+
+["luna-ui::UiCompletionOption"]
+summary = "代码编辑框打开的补全弹出窗口中的一个选项，即屏幕阅读器读到的样子；由 `luna.ui` 写入。"
+keywords = ["补全选项", "代码补全"]
+details = '''
+代码编辑框打开的补全弹出窗口中的一个选项，即屏幕阅读器读到的样子；由 `luna.ui` 写入。它是代码编辑框的 `completion` 部件下的普通实体（不是 UI 节点），每个显示的选项一个，最佳的在前，它的文字（选项的显示文字）是 `luna-ui::text` blob。`index` 是它在显示的选项中的位置，`selected` 表示它是否是选中的那一个（`UiCodeEdit::completion_selected`）。有选项时，这个部件在代码编辑框内读作一个列表框，由代码编辑框控制，选中的选项是它的活动后代；屏幕阅读器的焦点落到某个选项上即选中它，点击则接受它。弹出窗口关闭时这些选项随之消失。
+'''
+source = "e07a6150f154a4f7"
+
+["luna-ui::UiContentScale"]
+summary = "根节点的内容如何缩放到它的尺寸：屏幕根节点或窗口的拉伸设置。"
+keywords = ["内容缩放", "拉伸模式", "界面缩放"]
+source = "0b417788b46d12a3"
+
+["luna-ui::UiDialog"]
+summary = "提示或确认对话框（类型为 `accept_dialog` 或 `confirmation_dialog` 的窗口根节点），带消息、内容和一行按钮。"
+keywords = ["对话框", "确认对话框", "提示对话框", "弹窗"]
+details = '''
+提示或确认对话框（类型为 `accept_dialog` 或 `confirmation_dialog` 的窗口根节点）。它的消息是它的 `luna-ui::text` blob，由文本标签部件 `message` 显示；游戏把内容作为子节点加入；它的按钮在水平盒部件 `buttons` 中。`hide_on_ok` 在按下确定时隐藏它（随后发出 `confirmed`），`close_on_escape` 在它持有窗口焦点时于 `ui_close_dialog`（Escape）上取消它，`autowrap` 让消息按单词换行。`with_cancel` 在创建部件时给它一个取消按钮（确认对话框会设置它）。取消、Escape 和关闭请求会发出 `canceled`，并在帧末隐藏它。
+'''
+source = "37f275dbe8de987e"
+
+["luna-ui::UiDialogButton"]
+summary = "`dialog` 按钮行中的一个按钮：它的 `role`（0 其他，1 确定，2 取消）、间隔和动作。"
+keywords = ["对话框按钮", "确定按钮", "取消按钮"]
+details = '''
+`dialog` 按钮行中的一个按钮：它的 `role`（0 其他，1 确定，2 取消）、与它一同显示和隐藏的间隔，以及按下它时在对话框的 `custom_action` 中报告的动作（一个符号；0 表示没有）。查询它可以找到对话框的确定和取消按钮。
+'''
+source = "6c7beef4902da796"
+
+["luna-ui::UiDrag"]
+summary = "进行中的拖动，在 `luna.ui` 单例上：它的 `source`、负载 `kind`、`preview`，以及指针下方接收它的 `target`。"
+keywords = ["拖放", "拖动状态"]
+details = '''
+进行中的拖动，在 `luna.ui` 单例上：它的 `source`、负载 `kind`、`preview`，以及指针下方接收它的 `target`；`successful` 表示上一次拖动是否以放下结束。
+'''
+source = "f8f0b038543a5374"
+
+["luna-ui::UiDragSource"]
+summary = "可以从这里开始左键拖动的节点。"
+keywords = ["拖动源", "拖放"]
+details = '''
+可以从这里开始左键拖动的节点。负载的类型为 `kind`（一个符号），字节内容是节点的 blob `luna-ui::drag_data`。
+'''
+source = "145d400718d8673f"
+
+["luna-ui::UiDropTarget"]
+summary = "当指针位于 `area` 内时，接收类型属于 `kinds` 之一的放下负载的节点。"
+keywords = ["放置目标", "拖放"]
+details = '''
+当指针位于 `area`（x、y、宽、高，在节点的矩形空间中；宽或高为零表示整个矩形）内时，接收类型属于 `kinds` 之一（符号；0 不指向任何类型）的放下负载的节点。
+'''
+source = "96780b04855837ec"
+
+["luna-ui::UiEvent"]
+summary = "一个 UI 事件。"
+keywords = ["界面事件", "按钮事件", "事件通道"]
+details = '''
+一个 UI 事件。`kind` 是驻留的名称（`pressed`、`resized`……），`source` 是发出它的节点；`item`、`other`、`i` 和 `f` 携带该类事件的参数。字符串和列表作为事件的负载传递。
+'''
+examples.1.title = "从游标读取 UI 事件（按下、切换、尺寸改变……）；保留 `next` 供下次读取"
+source = "a12b1945b75d20ad"
+
+["luna-ui::UiFileDialog"]
+summary = "文件对话框（类型为 `file_dialog` 的窗口根节点）：浏览文件系统，选择一个文件、多个文件或一个文件夹，或把选择交给操作系统的对话框。"
+keywords = ["文件对话框", "打开文件", "保存文件", "选择文件夹"]
+details = '''
+文件对话框（类型为 `file_dialog` 的窗口根节点，一个按下确定后仍保持显示的确认对话框）。`file_mode` 为 0 打开一个文件，1 打开多个文件，2 打开文件夹，3 打开文件或文件夹，或 4 保存文件（默认）；`display_mode` 为 0 缩略图或 1 列表；`sort` 为 0 按名称，1 按名称倒序，2 按类型，3 按类型倒序，4 按修改时间（最新的在前），5 按修改时间倒序；`customization` 中每一位对应它显示的一个工具：1 隐藏文件，2 新建文件夹，4 文件名筛选，8 排序，16 收藏夹，32 最近访问，64 布局，128 覆盖警告（默认 255，全部显示）。`show_hidden` 列出隐藏文件，`show_filename_filter` 显示文件名筛选行（隐藏它会清空筛选）。设置 `use_native` 时，如果平台有自己的文件对话框且对话框没有选项，显示它时会改为打开操作系统的文件对话框。它的文件夹是 blob `luna-ui::current_dir`，筛选器是 blob `luna-ui::filters`（每行一个 `patterns ; description`），文件名筛选是 `luna-ui::filename_filter`，不能离开的文件夹是 `luna-ui::root`；收藏和最近访问的文件夹是 `luna.ui` 单例上的 blob `luna-ui::file_favorites` 和 `luna-ui::file_recents`。结果是它隐藏之后发出的事件：`file_selected`、`files_selected`（每行一个路径）、`dir_selected`；`filename_filter_changed` 携带筛选文字。
+'''
+source = "27435fdcf28eb887"
+
+["luna-ui::UiFileDialogParts"]
+summary = "构成文件对话框的控件，由 `luna.ui` 在第一次同步时写入；agent 点击和读取它们。"
+keywords = ["文件对话框部件"]
+details = '''
+构成文件对话框的控件，由 `luna.ui` 在第一次同步时写入：`main` 垂直盒（它的内容），工具栏上的 `back`、`forward`、`up` 按钮、`path` 输入框、`refresh` 按钮、`favorite` 开关和 `new_folder` 按钮，`places` 分割容器及其中的 `favorites` 列表（在 `favorites_box` 中，带 `favorite_up` 和 `favorite_down`）和 `recents` 列表（在 `recents_box` 中），`hidden`、`thumbnails`、`list` 和 `find` 开关以及 `sort` 菜单按钮，带 `message` 文本标签的 `files` 条目列表，`filename_filter_row` 中的 `filename_filter` 输入框，`file_row` 中的 `filename` 输入框和 `filter` 选项按钮，选项容器 `checks` 和 `selects`，以及它拥有的四个窗口根节点：`confirm_save`（覆盖）、`invalid`（名称无效）、带 `make_dir_name` 输入框的 `make_dir`，以及 `make_dir_error`。
+'''
+source = "b1ff886bf7a9abc1"
+
+["luna-ui::UiFileDialogState"]
+summary = "文件对话框记住的内容，由 `luna.ui` 写入：它的列表所显示内容的键、它在历史中的位置，以及是否为它打开了原生对话框。"
+keywords = ["文件对话框状态", "浏览历史"]
+details = '''
+文件对话框记住的内容，由 `luna.ui` 写入：它的文件列表（`listed`）、收藏和最近访问列表（`places`）、筛选按钮（`filters`）和路径输入框（`dir`）所显示内容的键（键改变时重新列出；0 表示请求列出），它在 blob `luna-ui::history` 所存历史中的位置（`history_pos`，-1 为空），是否为它打开了原生对话框（`native`），以及文件名筛选是否要求选中第一项（`select_first`）。
+'''
+source = "e7807bdfb5f3d06c"
+
+["luna-ui::UiFileEntry"]
+summary = "文件对话框文件列表中的一项：`dir` 时是文件夹，否则是文件；它的文字是名称。"
+keywords = ["文件条目", "文件列表"]
+source = "b2b25275a3de0bb2"
+
+["luna-ui::UiFlow"]
+summary = "把子节点排成若干行（`vertical` 时为若干列），在节点边缘换行，间隔为主题的 `h_separation` 和 `v_separation`。"
+keywords = ["流式布局", "自动换行容器"]
+details = '''
+把子节点排成若干行（`vertical` 时为若干列），在节点边缘换行，间隔为主题的 `h_separation` 和 `v_separation`。`alignment`（0 起点，1 居中，2 终点）决定每行子节点的位置，`last_wrap_alignment` 让最后一行与上一行对齐（0 与 `alignment` 相同，1 起点，2 居中，3 终点），`reverse_fill` 从底部（垂直时从右侧）开始堆叠各行。
+'''
+source = "73c286a5c5189f2d"
+
+["luna-ui::UiFocus"]
+summary = "焦点模式（0 无，1 点击，2 全部，3 无障碍）和焦点邻居。"
+keywords = ["焦点", "焦点模式", "键盘导航"]
+source = "a35bc5e226ccccff"
+
+["luna-ui::UiFoldable"]
+summary = "可折叠容器：不处于 `folded` 时显示它的内容。"
+keywords = ["可折叠容器", "折叠面板", "展开收起"]
+details = '''
+可折叠容器：不处于 `folded` 时显示它的内容。`group` 是它所属的 `UiFoldableGroup` 实体。标题栏位于 `title_position`（0 顶部，1 底部）；标题文字有 `title_alignment`（0 左，1 居中，2 右）、`title_text_direction`（0 自动，1 从左到右，2 从右到左，3 节点的布局方向）和 `title_overrun`（0 不裁剪，1 按字符裁剪，2 按单词裁剪，3 省略号，4 按单词加省略号，5 总是加省略号，6 总是按单词加省略号）。`hovered`（由 `luna.ui` 写入）表示指针是否在标题栏上方。
+'''
+source = "db0da7a3e064da05"
+
+["luna-ui::UiFoldableGroup"]
+summary = "可折叠组：`group` 为这个实体的可折叠容器中最多一个展开；除非设置 `allow_folding_all`，总有一个展开。"
+keywords = ["折叠组", "手风琴"]
+source = "2c4d79b86438a424"
+
+["luna-ui::UiFont"]
+summary = "字体资源实体（Godot 的 FontFile 和 FontVariation）。"
+keywords = ["字体", "字体变体", "后备字体"]
+details = '''
+字体资源实体（Godot 的 FontFile 和 FontVariation）。它的字体面来自 `luna-ui::font_data` blob，或来自 `base`（另一个字体实体）并在其上叠加这些设置。导入的字体在被字段、字体的 `fallbacks`、主题项或覆盖项、富文本路径指向期间保持加载；它有 `luna-ui::scripts` blob 时也保持加载，这个 blob 列出它作为后备字体所服务的文字系统（ISO 15924 代码，例如 `Hani`），文字的字体栈中没有字体包含某个字符时使用它，不需要别的实体指向它；只被脚本变量或模块自身状态指向的字体用 `luna-scene::Preload` 保持。导入的字体卸载期间，它的字体面离开字体数据库，它的文字用内置字体面排版，直到它再次加载。
+'''
+source = "029ef67312ec4c1d"
+
+["luna-ui::UiGlobal"]
+summary = "由 `luna.ui` 写入：根空间中的仿射变换 `xform`（x 轴、y 轴、原点）、累积的调制色、z 和 `flags`。"
+keywords = ["全局变换", "累积调制"]
+details = '''
+由 `luna.ui` 写入：根空间中的仿射变换 `xform`（x 轴、y 轴、原点）、累积的调制色、z 和 `flags`（1 在树中可见，2 从右到左，4 禁用）。
+'''
+source = "0e8375f66e23cc55"
+
+["luna-ui::UiGraphEdit"]
+summary = "节点图编辑器：可平移、可缩放的画布，元素位于 `position_offset × zoom − scroll_offset`，按 `zoom` 缩放，下方是供它们吸附的网格。"
+keywords = ["节点图编辑器", "节点编辑器", "图编辑", "连线"]
+details = '''
+节点图编辑器：元素放在 `position_offset × zoom − scroll_offset`，按 `zoom` 缩放（在 `zoom_min`..`zoom_max` 之内；工具栏按 `zoom_step` 步进）。网格（`show_grid`，`grid_pattern` 为 0 线条或 1 点）的间距为 `snapping_distance`（2..100），`snapping_enabled` 时拖动的元素吸附到网格上（按住 Ctrl 反转）。`minimap_enabled` 是小地图开关的状态；`show_menu` 显示工具栏，其他 `show_*` 显示工具栏上的各个控件。拖动元素时由 `luna.ui` 写入：`drag_accum`（按下以来指针的移动量）、`drag_last`（最后看到的指针位置）、`dragging`、`moving`（已发出 `begin_node_move`）和 `just_selected`。连接是 `thickness` 宽的曲线（`connection_lines_curvature`，0 为直线）；`right_disconnects` 让在任一已连接的输入端口上按下即可断开它的连接。小地图大小为 `minimap_size`，不透明度为 `minimap_opacity`。
+'''
+source = "31fbd603e75da775"
+
+["luna-ui::UiGraphElement"]
+summary = "图元素，节点图编辑器的子节点：在图空间中位于 `position_offset`，大小为 `size`（至少为最小尺寸；0 即最小尺寸）。"
+keywords = ["图元素", "节点位置"]
+details = '''
+图元素，节点图编辑器的子节点：在图空间中位于 `position_offset`，大小为 `size`（至少为最小尺寸；0 即最小尺寸）。只有 `selectable` 的元素才会被 `selected`；选中的 `draggable` 元素随指针移动；`resizable` 的元素可以从右下角的 `resizer` 图标调整大小。由 `luna.ui` 写入：`drag_from`（拖动开始时的偏移）、`resizing`、`resize_from`（调整大小开始时的指针位置，在元素空间中）和 `resize_size`（当时的尺寸）、`box_was`（框选开始时是否已选中）。`frame` 是它附着的图框。
+'''
+source = "5d626790d249658b"
+
+["luna-ui::UiGraphFrame"]
+summary = "图框：包住附着在它上面的元素，四周留出 `autoshrink_margin`（设置 `autoshrink_enabled` 时正好贴合，否则只会变大）。"
+keywords = ["图框", "节点分组"]
+details = '''
+图框：包住附着在它上面的元素，四周留出 `autoshrink_margin`（设置 `autoshrink_enabled` 时正好贴合，否则只会变大）；指针可以通过它的标题栏、调整大小手柄或沿边缘的 `drag_margin` 宽的条带抓住它。设置 `tint_color_enabled` 时，它的主体颜色为 `tint_color`。
+'''
+source = "1f379a6d5f563d22"
+
+["luna-ui::UiGraphGesture"]
+summary = "`luna.ui` 为节点图编辑器的手势保存的内容。"
+keywords = ["连线拖动", "框选", "图编辑手势"]
+details = '''
+`luna.ui` 为节点图编辑器的手势保存的内容。连接拖动（`connecting`，`keyboard_connecting` 时来自键盘）从 `connecting_from` 的端口 `connecting_port`（`from_output` 时为输出端口）开始，类型为 `connecting_type`，颜色为 `connecting_color`；它的线结束于 `connecting_to`（节点图编辑器的矩形空间），`target_valid` 时结束于 `connecting_target` 的 `target_port` 端口。指针离开端口、距 `click_pos` 达到 20 个图单位后（或拖动断开了一条连接，`just_disconnected`）设置 `connecting_valid`；在端口上按下后一直按住左键期间设置 `port_pressed`。框选（`box_selecting`）从 `box_from` 到 `box_to`，进行选择（`box_additive`）或取消选择。`hovered` 是指针下方连接的下标（-1 表示没有）。小地图处于 `minimap_pressing`（移动视图）或 `minimap_resizing` 状态，起点为 `minimap_last`。
+'''
+source = "0c5f2ac31207f8d2"
+
+["luna-ui::UiGraphNode"]
+summary = "作为图节点的图元素（它的插槽、端口、标题栏和绘制）。"
+keywords = ["图节点", "端口", "插槽"]
+details = '''
+作为图节点的图元素（它的插槽、端口、标题栏和绘制）。`slots_focus_mode` 为 2（全部）时，或在连接了屏幕阅读器且它为 3（无障碍）时，它的插槽接收键盘输入（`ui_up`、`ui_down` 移动 `selected_slot`，-1 表示没有；`ui_left`、`ui_right` 连接它的端口）；设置 `ignore_invalid_connection_type` 时，任何类型的拖动连接都可以结束在它上面。
+'''
+source = "cab16faf100bee89"
+
+["luna-ui::UiGrid"]
+summary = "把子节点排成 `columns` 列（至少 1）的网格，逐行填充，间隔为主题的 `h_separation` 和 `v_separation`。"
+keywords = ["网格容器", "网格布局"]
+source = "c9aea6157feac861"
+
+["luna-ui::UiHandledInput"]
+summary = "`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它。"
+keywords = ["已处理输入", "输入拦截"]
+details = '''
+`luna-ui::UiHandledInput` 通道的一条记录：游戏在 UI 路由 `luna-platform-module::InputEvent` 记录 `seq` 之前已经处理了它，所以 UI 只更新悬停和按住的按钮，并且不把它放进 `UnhandledInput`。在 `First` 阶段发送它，在 `luna.platform` 发出这条记录之后、`luna.ui.route` 之前。
+'''
+source = "9a550dec2558f72d"
+
+["luna-ui::UiInputLog"]
+summary = "标记组件：节点收到的路由输入作为 `input` 事件追加到事件日志中。"
+keywords = ["输入日志", "输入记录"]
+details = '''
+标记组件：节点收到的路由输入作为 `input` 事件追加到事件日志中（`i0` 是记录的 `kind`（1 按键，2 文本，3 输入法开始，4 输入法预编辑，5 输入法结束，6 输入法提交，7 输入法删除周围文本，8 修饰键，9 指针移动，10 指针离开，11 鼠标按键，12 滚轮，13 触摸，14 手柄连接，15 手柄断开，16 手柄按键，17 手柄轴，18 缩放手势，19 平移手势，20 文件拖入，21 失去焦点，22 窗口，23 请求关闭，24 无障碍），`i1` 是该记录在 `InputEvent` 通道中的序号，`f0`、`f1` 是指针在节点矩形空间中的位置，负载是 `InputEvent` 记录的字节）。
+'''
+source = "df9099f0103fa8ec"
+
+["luna-ui::UiItemList"]
+summary = "条目列表的设置（选择、图标、列、文字行数、自动尺寸、换行、滚动提示），以及 luna.ui 写入的滚动位置。"
+keywords = ["条目列表", "列表控件", "列表选择"]
+details = '''
+条目列表的配置。`select_mode`（0 单选，1 多选，2 切换）；`icon_mode`（0 图标在文字上方，1 在文字左侧）；`max_columns`（0：能放下多少就多少）；`max_text_lines`（至少 1）是顶部图标下方的文字行数；`fixed_column_width`（0：条目自身的宽度）；`fixed_icon_size`（两个轴都大于 0 时生效）和 `icon_scale`；`same_column_width`；`auto_width` 和 `auto_height` 让内容成为列表的最小尺寸；`wraparound_items` 把条目换行排成多行（否则排成一行并横向滚动）；`text_overrun`（0 不裁剪，1 按字符裁剪，2 按单词裁剪，3 省略号，4 按单词加省略号，5 总是加省略号，6 总是按单词加省略号）；`scroll_hint_mode`（0 没有，1 两端，2 顶部，3 底部），用 `tile_scroll_hint` 平铺；`allow_reselect`、`allow_rmb_select`、`allow_search`。由 `luna.ui` 写入：`scroll`，以整像素计的滚动位置（滚动条的值，截断取整）。
+'''
+source = "f091fa4ab73a54b4"
+
+["luna-ui::UiItemListState"]
+summary = "条目列表在两次输入之间记住的内容：当前、悬停和 Shift 锚点条目、等待松开的按下、上一次点击以及键入查找的时间。"
+keywords = ["条目列表状态", "列表游标"]
+details = '''
+条目列表在两次输入之间记住的内容，由 `luna.ui` 写入（`current` 也由选择函数写入）：`current` 条目（键盘游标）、`hovered` 条目、Shift 范围选择的锚点、一次单选要等到松开才生效的按下（`deferred`）、上一次左键按下（`clicked`，时间为 `click_at`、`click_time`）、上一次键入查找文字的时间（`search_time`）、待处理的 `ensure_visible`，以及 `layout_key`，即上一次测量条目时所用的条目设置。
+'''
+source = "e294e79b3cf4476d"
+
+["luna-ui::UiJoystick"]
+summary = "虚拟摇杆的配置（Godot 的 `VirtualJoystick`）。"
+keywords = ["虚拟摇杆", "触屏摇杆", "死区"]
+details = '''
+虚拟摇杆的配置（Godot 的 `VirtualJoystick`）。各个动作是指向 `luna.platform` 动作的符号（默认为 `ui_left`、`ui_right`、`ui_up`、`ui_down`）。`joystick_size` 和 `tip_size` 是底座和摇杆头的直径；限制区的半径是 `joystick_size / 2 × clampzone_ratio`，死区的半径是它的 `deadzone_ratio` 倍。
+'''
+source = "786430e6b089409b"
+
+["luna-ui::UiJoystickState"]
+summary = "虚拟摇杆的状态，由 `luna.ui` 写入：驱动它的手指、底座和摇杆头的中心以及静止时的中心（在节点的矩形空间中）。"
+keywords = ["摇杆状态", "摇杆输入"]
+details = '''
+虚拟摇杆的状态，由 `luna.ui` 写入：驱动它的手指、底座和摇杆头的中心以及静止时的中心（在节点的矩形空间中），输入向量（超出死区的部分经过缩放，长度最大为 1）和原始向量（摇杆头的偏移除以限制半径），以及它是否被按下、是否产生输入、按下后是否移动过，以及产生输入后是否回到了死区内。
+'''
+source = "d00a3357f3d9862b"
+
+["luna-ui::UiKind"]
+summary = "控件类型（一个驻留的名称）。"
+keywords = ["控件类型", "创建控件"]
+examples.1.title = "在屏幕根节点 (10, 10) 处放一个 100 x 30 的控件：下一帧它会得到所属类型的组件"
+source = "5d1555b524f7aab2"
+
+["luna-ui::UiKindDef"]
+summary = "名为 `name`（一个符号）的控件类型。"
+keywords = ["控件类型定义", "自定义控件"]
+details = '''
+名为 `name`（一个符号）的控件类型。实体上的其他组件是该类型的默认值：新节点得到每个组件的一份副本，仍缺少的部分再由 `UiBase` 补上。
+'''
+source = "e5f2e18836e3cb36"
+
+["luna-ui::UiLabel"]
+summary = "文本标签：它的文字是 `luna-ui::text` blob。"
+keywords = ["文本标签", "显示文字"]
+source = "a2660c71c89f62ab"
+
+["luna-ui::UiLabelSettings"]
+summary = "文本标签设置资源实体（Godot 的 LabelSettings）。"
+keywords = ["标签设置", "文字样式"]
+source = "8b08ff0119080b63"
+
 ["luna-ui::UiLineEdit"]
 summary = "单行文本框：对齐方式、清除按钮、扁平外观、提交行为，以及 luna.ui 写入的滚动和按下状态。"
-keywords = ["单行输入"]
-source = "1c6bfa48fcd575e3"
+keywords = ["单行输入", "单行文本框", "输入框"]
+details = '''
+单行文本框：文字的 `alignment`（0 左，1 居中，2 右）、有文字时显示的 `clear_button`、与文字一样宽的最小尺寸（`expand_to_text_length`）、不画框（`flat`），以及提交后是否保持编辑模式。其余由 `luna.ui` 写入：适应输入框宽度的 `scroll` 偏移（≤ 0），以及按下状态（正在进行的选择、最近几次点击、一次拖动尝试、按住的清除按钮）。
+'''
+source = "829166af6ef28a9b"
+
+["luna-ui::UiLink"]
+summary = "链接按钮：它的文字按 `underline` 加下划线（0 总是，1 悬停时，2 从不）；按下它会打开它的 blob `luna-ui::uri` 中的 URI。"
+keywords = ["链接按钮", "超链接"]
+source = "1fc88f51378d657a"
+
+["luna-ui::UiListItem"]
+summary = "它作为子节点所在的条目列表中的一个条目；它的文字是它的 `luna-ui::text` blob。"
+keywords = ["列表条目", "列表项"]
+details = '''
+它作为子节点所在的条目列表中的一个条目；它的文字是它的 `luna-ui::text` blob。`icon` 是一个纹理实体，用 `icon_modulate` 绘制，裁剪到 `icon_region`（x、y、宽、高；尺寸为零时取整个纹理），`icon_transposed` 时横向绘制。`custom_fg` 的 alpha 大于 0 时替换文字颜色，`custom_bg` 的 alpha 大于 0 时填充条目。只有 `selectable` 且未 `disabled` 的条目可以被选中；禁用的条目忽略点击，并以一半的 alpha 绘制。`look` 由 `luna.ui` 写入，每种情况一位：1 指针在条目上方，2 它是列表的当前条目，4 列表显示焦点，8 它上方有一条引导线。
+'''
+source = "757a618e760fb88d"
+
+["luna-ui::UiMargin"]
+summary = "把每个子节点铺满节点，并按主题常量 `margin_left`、`margin_top`、`margin_right` 和 `margin_bottom` 向内缩进。"
+keywords = ["边距容器", "内边距"]
+details = '''
+把每个子节点铺满节点，并按主题常量 `margin_left`、`margin_top`、`margin_right` 和 `margin_bottom` 向内缩进（RTL 下不镜像；负值向外扩大）。
+'''
+source = "abbc9904b649aa64"
+
+["luna-ui::UiMaterial"]
+summary = "材质资源实体，由 `UiCanvas::material` 引用：节点的绘制如何混合（`blend`）。"
+keywords = ["界面材质", "混合模式", "自定义着色器"]
+details = '''
+材质资源实体，由 `UiCanvas::material` 引用：节点的绘制如何混合（`blend`：0 混合，1 相加，2 相减，3 相乘，4 预乘 alpha，5 不混合）。它有 blob `luna-ui::wgsl` 时，这个 blob 是自定义的片元函数。
+'''
+source = "48efbf0bd8a2f3cd"
+
+["luna-ui::UiMeasure"]
+summary = "由 `luna.ui` 写入：合并后的最小、期望和最大尺寸（-1 表示没有）。"
+keywords = ["测量尺寸", "最小尺寸"]
+source = "3570a2ef0965198b"
+
+["luna-ui::UiMenu"]
+summary = "弹出菜单的配置（Godot 的 PopupMenu 属性）。"
+keywords = ["弹出菜单", "右键菜单", "菜单"]
+source = "692b73c34933dc57"
+
+["luna-ui::UiMenuBar"]
+summary = "菜单栏（Godot 的 MenuBar）：由子节点中的菜单按钮排成的一行，间隔 `h_separation`。"
+keywords = ["菜单栏"]
+details = '''
+菜单栏（Godot 的 MenuBar）：由子节点中的菜单按钮排成的一行，间隔 `h_separation`。它的 `flat`、`switch_on_hover` 和 `disable_shortcuts` 作用于其中的每个菜单按钮。
+'''
+source = "c5cbf304958ec8cb"
+
+["luna-ui::UiMenuButton"]
+summary = "菜单按钮（Godot 的 MenuButton）：`popup` 是它的 `popup_menu`（缺少时创建）。"
+keywords = ["菜单按钮", "下拉菜单"]
+details = '''
+菜单按钮（Godot 的 MenuButton）：`popup` 是它的 `popup_menu`（缺少时创建）。设置 `switch_on_hover` 时，在同级按钮的菜单打开期间悬停在它上面，会改为打开它的菜单。设置 `disable_shortcuts` 时，它的菜单的快捷键不会触发。
+'''
+source = "204cc3e3b904b667"
+
+["luna-ui::UiMenuItem"]
+summary = "它作为子节点所在的弹出菜单中的一项（Godot 的 PopupMenu 菜单项）。"
+keywords = ["菜单项", "子菜单", "多状态菜单项"]
+details = '''
+它作为子节点所在的弹出菜单中的一项（Godot 的 PopupMenu 菜单项）。`id` 小于 0 时，菜单项报告自己的下标。`checkable` 为 0 无，1 复选框或 2 单选按钮；`max_states` 大于 0 时它是多状态菜单项。`accel` 是按键绑定的符号（`ctrl+s`），除非设置了 `shortcut`（一个 `UiShortcutDef` 实体），否则显示并匹配它。`submenu` 是它打开的一个 `popup_menu` 窗口。它的文字是它的 `luna-ui::text` blob，工具提示是它的 `luna-ui::tooltip` blob。
+'''
+source = "1a08e72bcd4ddc2e"
+
+["luna-ui::UiMenuRow"]
+summary = "菜单项所在行显示的内容，由 `luna.ui` 写入，内容改变时该行重绘。"
+keywords = ["菜单行"]
+details = '''
+菜单项所在行显示的内容，由 `luna.ui` 写入，内容改变时该行重绘：它是否高亮，以及它所在菜单的边栏（最宽的图标、勾选框宽度、是否有菜单项带勾选框、是否紧凑）。
+'''
+source = "0883c023d56d77a7"
+
+["luna-ui::UiMenuState"]
+summary = "弹出菜单的状态，由 `luna.ui` 写入：高亮的菜单项、打开的子菜单和计时器。"
+keywords = ["菜单状态"]
+details = '''
+弹出菜单的状态，由 `luna.ui` 写入。`focused` 是高亮的菜单项（下标，-1 表示没有）；`active_submenu` 是子菜单已打开的菜单项；`submenu_over` 是计时器为之计时的子菜单项；`index` 是这个菜单作为子菜单打开时，它在父菜单中对应的菜单项。时间是 `Time::elapsed` 的秒数（小于 0：计时器已停止）。
+'''
+source = "1025c7e58558c7a8"
+
+["luna-ui::UiModulate"]
+summary = "`color` 乘到节点及其子节点上，`self_color` 只乘到节点自身。"
+keywords = ["调制颜色", "透明度", "着色"]
+source = "1c6e9d5c8edf75ad"
+
+["luna-ui::UiMouse"]
+summary = "鼠标过滤（0 拦截，1 穿透，2 忽略）、滚轮是否穿过拦截的节点（默认开启）以及光标形状。"
+keywords = ["鼠标过滤", "光标形状", "点击穿透"]
+source = "a1eb940e07d7725d"
+
+["luna-ui::UiNinePatch"]
+summary = "纹理实体 `texture` 的九宫格：`region` 以纹素计，`patch_margins` 不缩放地绘制，中间部分拉伸或平铺。"
+keywords = ["九宫格", "九宫格纹理", "可拉伸图片"]
+details = '''
+纹理实体 `texture` 的九宫格：`region` 以纹素计（全为零 = 整个纹理），`patch_margins`（左、上、右、下）不缩放地绘制并构成最小尺寸，中间的条带按轴拉伸或平铺（`axis_stretch`，先水平后垂直：0 拉伸，1 平铺，2 平铺并适配）。用 `set_nine_patch_texture` 更换纹理以发出 `texture_changed`。
+'''
+source = "4f4bd6b9150d9c3c"
+
+["luna-ui::UiNode"]
+summary = "标记一个 UI 节点并存放它的 `flags`（1 顶层，2 部件）；它的链接是 Registry 的 `Hierarchy`。"
+keywords = ["界面节点", "节点树", "移动节点"]
+examples.1.title = "把一个节点移到另一个节点下，放在它的第一个子节点之前；detach 把它移出"
+source = "6317808203f538c1"
+
+["luna-ui::UiOffsetTransform"]
+summary = "围绕轴心的额外变换；`visual_only` 让它不参与命中测试。"
+keywords = ["偏移变换", "视觉变换"]
+source = "9e0d91a089c45472"
+
+["luna-ui::UiOptionButton"]
+summary = "选项按钮（Godot 的 OptionButton）：`popup` 存放它的选项，`selected` 是选中的下标（-1 表示没有）。"
+keywords = ["选项按钮", "下拉框", "下拉选择"]
+details = '''
+选项按钮（Godot 的 OptionButton）：`popup` 存放它的选项，`selected` 是选中的下标（-1 表示没有）。设置 `fit_to_longest_item` 时，它与最宽的选项及其菜单一样宽。由 `luna.ui` 写入：`longest`（最宽选项的文字和图标）和 `popup_width`（它的菜单的最小宽度）。
+'''
+source = "ee87d09b3d3a6ec2"
+
+["luna-ui::UiOverlays"]
+summary = "在 `luna.ui` 单例上：持有窗口焦点的窗口（按键发给它的焦点所有者）；屏幕持有窗口焦点时没有。"
+keywords = ["窗口焦点", "叠加窗口"]
+source = "1f2957a59a5d2319"
+
+["luna-ui::UiPanel"]
+summary = "在节点上绘制主题的 `panel` 样式框。"
+keywords = ["面板", "背景面板"]
+source = "81dea2cf4fa34d41"
+
+["luna-ui::UiPanelBox"]
+summary = "把每个子节点铺在节点上 `panel` 样式框的内容边距之内，并绘制这个样式框。"
+keywords = ["面板容器"]
+source = "62cb47d017db0d24"
+
+["luna-ui::UiPart"]
+summary = "`owner` 的内部部件（例如滚动容器的滚动条），名为 `part`。"
+keywords = ["内部部件", "控件部件"]
+source = "a3548705a506a15d"
+
+["luna-ui::UiPlace"]
+summary = "在父矩形内的放置：每条边（左、上、右、下）的锚点和偏移、每个轴的增长方向、尺寸标志。"
+keywords = ["锚点", "偏移", "布局位置", "尺寸标志"]
+details = '''
+在父矩形内的放置：每条边（左、上、右、下）的锚点和偏移、每个轴的增长方向、尺寸标志、自定义的最小和最大尺寸（-1 = 没有）。
+'''
+source = "1b7846292b4c395c"
+
+["luna-ui::UiPopup"]
+summary = "标记组件：这个窗口是弹出窗口；父窗口获得窗口焦点、`ui_cancel` 和关闭请求时它会关闭。"
+keywords = ["弹出窗口", "弹窗"]
+details = '''
+标记组件：这个窗口是弹出窗口（Godot 的 `Popup`）：它的某个父窗口获得窗口焦点时、`ui_cancel` 时和收到关闭请求时，它会关闭，并报告 `popup_hidden`。
+'''
+source = "97c9362efc0c7475"
+
+["luna-ui::UiPressable"]
+summary = "按钮的按下和切换行为：`pressed` 是切换状态，`group` 是一个 `UiButtonGroup`；其余由 `luna.ui` 写入。"
+keywords = ["按下状态", "切换按钮", "按钮按下"]
+details = '''
+按下和切换行为（Godot 的 BaseButton）。`pressed` 是切换状态；`group` 是一个 `UiButtonGroup` 实体，其中可切换的成员互斥。由 `luna.ui` 写入：`press_attempt`（正按住）、`pressing_inside`（按住期间指针在按钮上方）、`down`（一个 `button_down` 在等待它的 `button_up`）、`touch`（按住的手指，它的 id + 1；0 表示没有）和 `feedback_until`（快捷键按下的反馈显示到这个 `Time::elapsed` 时刻；0 表示没有）。
+'''
+source = "4b4dceb79a63bfb0"
+
+["luna-ui::UiProgress"]
+summary = "基于节点 `UiRange` 的进度条：填充到当前值、可选的百分比，或不确定进度的扫动。"
+keywords = ["进度条", "加载进度", "百分比"]
+details = '''
+基于节点 `UiRange` 的进度条（Godot 的 ProgressBar）：主题的 `background` 框，然后是它的 `fill` 框，填充到当前值（`fill_mode`：0 从起点到终点，1 从终点到起点，2 从上到下，3 从下到上），`show_percentage` 时在部件文本标签 `percentage` 中显示取整的百分比。`indeterminate` 时改为一段两倍于进度条粗细的填充沿进度条扫动，速度至少每秒 200 个单位；`offset` 是它扫到的位置（由 `luna.ui` 写入）。
+'''
+source = "4427a4ae132ae871"
+
+["luna-ui::UiRange"]
+summary = "`min` 与 `max` 之间的一个值，带步长、页和取整，由滑动条、滚动条和进度条共用。"
+keywords = ["数值范围", "步长", "取值范围"]
+details = '''
+`min` 与 `max` 之间的一个值（Godot 的 Range）。设置值时，先把它对齐到从 `min` 起的整数个 `step`（`step` > 0 时，按十进制计算），`rounded` 时取整，然后限制到 `max - page` 以内，并且不小于 `min`，除非设置了 `allow_greater` / `allow_lesser`。`share` 指向另一个范围的范围加入那个范围的组：组共用一个模型（除 `share` 和 `rounded` 之外的所有字段），由 `luna.ui` 同步到每个成员。
+'''
+source = "ea8ab31bfd1724f1"
+
+["luna-ui::UiRect"]
+summary = "由 `luna.ui` 写入：父节点空间中的矩形（应用节点的变换之前）。"
+keywords = ["布局矩形", "节点矩形", "节点大小"]
+examples.1.title = "读取节点的放置、变换和布局后的矩形"
+source = "589dcae8ba840efe"
+
+["luna-ui::UiReferenceRect"]
+summary = "用 `border_color` 给节点描边，宽 `border_width`（小于 0 按 0 绘制），除非设置了 `editor_only`。"
+keywords = ["参考矩形", "描边框"]
+source = "2ee6fb32255f9d5a"
+
+["luna-ui::UiRichText"]
+summary = "富文本标签的设置：BBCode、段落默认值、断行、对齐、适应内容、滚动、选择、链接和后台排版。"
+keywords = ["富文本", "BBCode", "富文本标签"]
+details = '''
+富文本标签（Godot 的 `RichTextLabel`）：它的文字是 `luna-ui::text` blob，`bbcode` 时为 BBCode；`luna-ui::tab_stops` blob 存放它的默认制表位。`h_align`、`text_direction`、`justification`、`language`（一个符号；0 表示当前语言）、`st_parser` 和制表位是没有自己设置的段落的默认值；`autowrap`（0 不换行，1 任意位置，2 在单词处，3 在单词处，单词放不下时任意位置）和 `trim_flags` 决定断行；`tab_size` 个空格构成一级缩进，也是没有制表位时一个制表符的宽度；`v_align` 放置较短的内容；`fit_content` 让内容成为最小尺寸；`scroll_active` 在内容更高时显示滚动条；`scroll_following` 在读者位于末尾时让末尾保持可见。写入 `luna-ui::text` blob 会替换整个文档；`luna.ui.rich_text.v1`（或 Rust 中的 `rich_text_append`、`rich_text_edit`）向它追加内容并闭合标记，追加的文字来自 `luna-ui::rich_append` blob。滚动条是 `v_scroll` 部件（一个步长为 1 的 `vscroll_bar`）；滚轮每格滚动十六分之一页，获得焦点的文本标签用 `ui_page_up`、`ui_page_down`、`ui_up`、`ui_down`、`ui_home` 和 `ui_end` 滚动。段落排版之后发出 `finished`。设置 `selection_enabled`（焦点模式为全部）时，按下和拖动选择字符，双击选择一个单词，三击选择一个段落，主选区获得选中的文字；`shortcut_keys` 让 `ui_copy` 复制、`ui_text_select_all` 全选；`context_menu` 在右键和 `ui_menu` 时打开一个 `popup_menu`（复制、全选）；`deselect_on_focus_loss` 在焦点离开时取消选择。链接（`[url]`）以链接为文字发出 `meta_hover_started`、`meta_hover_ended` 和 `meta_clicked`，并显示手形指针；`meta_underlined` 按链接的模式给它们加下划线，`hint_underlined` 在提示下方画虚线；指针位于提示、图片或链接上方时，提示的描述、图片的工具提示或链接的工具提示就是文本标签的工具提示。`threaded` 每帧排版 4096 个字符，绘制已完成的段落，并在 `progress_bar_delay` 毫秒后沿底部显示 ProgressBar 的 `background` 和 `fill` 框；最后一个段落之后发出 `finished`。`[img]` 和 `[font=…]` 的路径指向由 `asset.import` 导入的资产（图片由 `luna.render_import` 导入，从 `luna-renderer::Texture` 的纹素绘制；字体由 `luna.ui_import` 导入）；它们之后被导入或重新导入时，文本标签会跟着更新，没有对应导入资产的路径不添加任何内容，并在日志中记录错误。文本标签持有它的文字所指向的资产，所以在它显示这些资产期间它们保持加载；被卸载的资产显示为透明图片或用内置字体面显示，直到下一次清扫重新加载它。
+'''
+source = "68b0eaa11ebe1f32"
+
+["luna-ui::UiRichTextState"]
+summary = "富文本标签的排版，由 `luna.ui` 写入：内容尺寸、滚动、换行宽度、计数、选区、悬停的链接、特效时间、进度。"
+keywords = ["富文本状态", "富文本选区"]
+details = '''
+富文本标签的排版，由 `luna.ui` 写入：内容的尺寸、滚动位置、换行宽度、换行后的行数、段落数、字符数、是否跟随末尾以及是否显示滚动条；`selection`（Godot 的 `get_selection_from` 和 `get_selection_to`：第一个和最后一个字符，-1 表示没有）、`hovered` 链接项（-1 表示没有）、特效时间 `fx_time`（秒；文本标签显示、带有特效且已排版时它会前进）、已排版的比例（`loaded`，完成时为 1），以及创建之后的右键菜单 `menu`。
+'''
+source = "99a50fa4602b4019"
+
+["luna-ui::UiRoot"]
+summary = "一棵树的根：屏幕、嵌入式窗口、离屏目标或世界面板。"
+keywords = ["根节点", "屏幕根", "界面树"]
+details = '''
+一棵树的根：屏幕、嵌入式窗口、离屏目标或世界面板。`size` 以逻辑单位计；屏幕的 `size` 由 `luna.ui` 写入。
+'''
+examples.1.title = "所有根下的 UI 节点，按树的顺序，带类型、深度和矩形"
+source = "0e45302dd5188362"
+
+["luna-ui::UiScroll"]
+summary = "滚动容器：滚动条何时显示，滚轮、手指和焦点行为，提示，以及 luna.ui 写入的滚动偏移和手指状态。"
+keywords = ["滚动容器", "滚动视图", "惯性滚动"]
+details = '''
+滚动容器。`horizontal_mode` 和 `vertical_mode` 决定各个滚动条何时显示、是否预留空间，以及内容的最小尺寸是否传到容器上：0 不滚动（内容的最小尺寸就是容器的），1 内容更大时显示滚动条，2 总是显示滚动条，3 滚动但不显示滚动条，4 与 1 相同但总是保留滚动条的空间，5 与 1 相同但容器的最小尺寸随内容增长，直到它的最大尺寸；`custom_step`（x、y）是滚动条的步长（小于 0：用滚动条自己的）；`deadzone` 是手指移动多远之后才开始滚动；设置 `horizontal_by_default` 时滚轮横向滚动（按住 Shift 切换回来）。`follow_focus` 把获得焦点的后代滚动到可见区域；`draw_focus_border` 在容器或某个后代显示焦点时于内容上方绘制 `focus` 框（并让内容保持在它的边距之内）。`hint_mode`（0 没有，1 所有边缘，2 顶部和左侧，3 底部和右侧）在还有更多内容的边缘显示阴影，用 `tile_hint` 平铺。由 `luna.ui` 写入：`scroll`（放置内容所用的整像素偏移，即滚动条的值截断取整）、`followed`（最后看到的获得焦点的后代），以及手指拖动状态：`finger`（它的 id + 1；0 表示没有）、`drag_at`、`drag_from`、`drag_accum`、`last_accum`、`drag_speed`、`since_motion`、`touching`、`decelerating`（被甩动）和 `beyond_deadzone`。
+'''
+source = "5f3a70e7acca3953"
+
+["luna-ui::UiScrollBar"]
+summary = "基于节点 `UiRange` 的滚动条；滑块与一页一样长。"
+keywords = ["滚动条", "滑块"]
+details = '''
+基于节点 `UiRange` 的滚动条（Godot 的 ScrollBar；最小值在左侧，`vertical` 时在顶部）；滑块与一页一样长。在 `decrement` / `increment` 按钮上左键按下按 `custom_step` 步进（小于 0 时用范围的步长），在滑块之前或之后按下翻一页（设置 `smooth_scroll` 时以每秒 500 个单位平滑滚动），在滑块上按下则拖动它；滚轮每行滚动八分之一页（没有页时为范围的十六分之一）；获得焦点的滚动条用方向键步进，用 `ui_home` / `ui_end` 跳到两端，但不消耗这些动作。这些操作引起的每次改变都在 `value_changed` 之后发出 `scrolling`。`luna.ui` 写入 `target`、`drag_ratio`、`drag_from`、`dragging`、`scrolling`、`incr_active`、`decr_active`、`highlight` 和 `held`。
+'''
+source = "458f33ccd8e7ab92"
+
+["luna-ui::UiSeparator"]
+summary = "横穿节点的一条线（`vertical` 时纵穿）：主题的 `separator` 样式框，画在居中的条带中，粗细为样式框的最小尺寸。"
+keywords = ["分隔线", "分割线"]
+details = '''
+横穿节点的一条线（`vertical` 时纵穿）：主题的 `separator` 样式框，画在居中的条带中，粗细为样式框的最小尺寸；`separation` 是最小粗细。
+'''
+source = "8189576984b633af"
+
+["luna-ui::UiSettings"]
+summary = "UI 设置，在 `luna.ui` 生成的一个实体上。"
+keywords = ["界面设置", "布局方向", "从右到左"]
+details = '''
+UI 设置，在 `luna.ui` 生成的一个实体上。`root_layout_direction` 取 `UiPlace::layout_dir` 的值（0 继承，1 按语言，2 从左到右，3 从右到左）：默认值 1 在 `luna.i18n` 的当前语言从右向左书写时（阿拉伯语、迪维希语、希伯来语、波斯语、富拉语、库尔德语、乌尔都语）为从右到左。`swap_cancel_ok` 决定对话框中取消和确定按钮的顺序（0 在 Windows 和 Web 上确定在前，其他地方取消在前；1 取消在前；2 确定在前）。`embed_subwindows`（默认为 true）关闭时，在平台能打开系统窗口的地方，每个窗口都显示为单独的系统窗口（Godot 的 `display/window/subwindows/embed_subwindows`）。
+'''
+source = "377db06c3ab30a46"
+
+["luna-ui::UiShortcut"]
+summary = "在节点上：触发它的快捷键实体。"
+keywords = ["快捷键", "热键"]
+details = '''
+在节点上：触发它的快捷键实体。节点可见时，快捷键的某个输入被按下且没有被其他地方处理，就会发出 `shortcut`（source 是这个节点，`item` 是快捷键）并被处理。设置了 `UiFocus::shortcut_context` 时，节点只在焦点所有者是那个节点或位于其中时才触发，并且先于没有上下文的节点；否则树顺序中靠后的节点优先。
+'''
+source = "4acbf3999db5943a"
+
+["luna-ui::UiShortcutDef"]
+summary = "快捷键实体的标记组件；它的输入是它的 blob `luna-ui::events`。"
+keywords = ["快捷键定义", "按键绑定"]
+details = '''
+快捷键实体的标记组件；它的输入是它的 blob `luna-ui::events`，每行一个，写成动作绑定（`cmd+s`、`code:KeyW`、`pad:south`），或写成 `action:<name>` 表示该动作的任意输入。按下时的修饰键与绑定的完全相同才算匹配。
+'''
+source = "7bca440877e27075"
+
+["luna-ui::UiSlider"]
+summary = "基于节点 `UiRange` 的滑动条；最小值在左侧，`vertical` 时在底部。"
+keywords = ["滑动条", "拖动条", "音量滑块"]
+details = '''
+基于节点 `UiRange` 的滑动条（Godot 的 Slider；最小值在左侧，`vertical` 时在底部）。在 `editable` 时：左键按下把值跳到指针下方并拖动它（`drag_started`，即使值不变也发出 `value_changed`，之后每次移动发出 `value_changed`，值移动过时以 `i0` 为 1 发出 `drag_ended`），`scrollable` 时滚轮让它步进，获得焦点的滑动条用 `ui_left` / `ui_right`（或 `ui_up` / `ui_down`）按 `custom_step`（小于 0 时用范围的步长）步进，并用 `ui_home` / `ui_end` 跳到两端；它会消耗这些动作。`tick_count` 个刻度（2 个或更多）画在 `ticks_position`（0 下方或右侧，1 上方或左侧，2 两侧，3 中间），两端的刻度只在 `ticks_on_borders` 时绘制。`luna.ui` 写入 `dragging`、`grab_pos`、`grab_ratio`、`ratio_before` 和 `held`。
+'''
+source = "6a1b48507e66bc7f"
 
 ["luna-ui::UiSpinBox"]
 summary = "基于 `UiRange` 的数字输入框：箭头的步长与取整、交给其单行输入框的设置，以及 luna.ui 写入的按钮、连按和拖动状态。"
-keywords = ["数字输入"]
+keywords = ["数字输入", "数字输入框", "微调框"]
+details = '''
+数字输入框（它的值是它的 `UiRange`）：箭头按 `custom_arrow_step` 步进（0：范围的步长），设置 `custom_arrow_round` 时对齐到这个步长；`alignment`、`editable` 和 `select_all_on_focus` 属于它的单行文本框；设置 `update_on_text_changed` 时每次编辑都会提交。其余由 `luna.ui` 写入：按钮的按下和悬停状态、按住的箭头下一次重复的时间（`repeat_at`，`Time::elapsed`；0 表示没有）、调整值的拖动（`drag_allowed` 来自在 `capture` 处的按下，移动超过 2 个单位后 `drag_enabled`，从 `drag_base` 起按向下的 `drag_diff` 个单位调整）、指针上一次的位置，以及文字是否已提交（`accepted`）。
+'''
 source = "cbb9c5c6df3e7ea8"
 
+["luna-ui::UiSplit"]
+summary = "把可见的子节点作为窗格沿一行（`vertical` 时为一列）排列，每两个之间有一条主题 `separation` 宽（至少为拖柄图标宽）的分隔条。"
+keywords = ["分割容器", "可拖动分隔条", "窗格"]
+details = '''
+把可见的子节点作为窗格沿一行（`vertical` 时为一列）排列，每两个之间有一条主题 `separation` 宽（至少为拖柄图标宽）的分隔条。第 `i` 条分隔条位于它的默认位置加上 `luna-ui::split_offsets` blob 中的第 `i` 个偏移，并受窗格的最小和最大尺寸限制；`collapsed` 把每条分隔条放在默认位置并停止拖动。`dragger_visibility` 显示拖柄（0）、隐藏拖柄（1），或隐藏拖柄和间隙（2）。分隔条的拖动区域在垂直于轴的方向上按边距内缩，并沿轴平移 `drag_area_offset`。
+'''
+source = "bbb069bf5e1e83eb"
+
+["luna-ui::UiSplitDragger"]
+summary = "它作为部件所属的分割容器中第 `index` 条分隔条的拖动区域。"
+keywords = ["分隔条拖动"]
+details = '''
+它作为部件所属的分割容器中第 `index` 条分隔条的拖动区域。`dragging` 期间，`start_offset` 是按下时分隔条的偏移，`from` 是按下时在分割容器中沿轴的位置。
+'''
+source = "6a387f14d505a926"
+
+["luna-ui::UiState"]
+summary = "由 `luna.ui` 写入：`flags`，1 悬停（节点或某个后代），2 悬停在节点自身，4 按下，8 获得焦点，16 显示焦点，32 有拖动经过它的上方。"
+keywords = ["节点状态", "状态标志"]
+source = "6130d3aec279a0e6"
+
+["luna-ui::UiStyle"]
+summary = "主题类型和变体（驻留的名称）以及节点自己的主题。"
+keywords = ["主题类型", "主题变体", "样式"]
+source = "202c45d3f672f888"
+
+["luna-ui::UiStyleBoxEmpty"]
+summary = "什么都不绘制的样式框。"
+keywords = ["空样式框"]
+source = "a96e0d95ad4de7bc"
+
+["luna-ui::UiStyleBoxFlat"]
+summary = "圆角矩形，每条边有各自的边框，每个角有各自的半径，带倾斜和投影。"
+keywords = ["圆角矩形", "边框", "投影", "样式框"]
+details = '''
+圆角矩形，每条边有各自的边框，每个角有各自的半径，带倾斜和投影。`corner_detail`（1..20）是每段圆角弧的分段数；`aa_size`（0.01..10）是抗锯齿边缘的宽度，以物理像素计。不倾斜的直角框从不做抗锯齿。
+'''
+source = "5099d740360d5e1c"
+
+["luna-ui::UiStyleBoxLine"]
+summary = "沿矩形上边缘（`vertical` 时为左边缘）的一条 `thickness` 粗的实心条，两端分别延长 `grow_begin` 和 `grow_end`。"
+keywords = ["线条样式框", "分隔线样式"]
+source = "3a02f6b4603e3abb"
+
+["luna-ui::UiStyleBoxTexture"]
+summary = "纹理实体 `texture` 的九宫格：`region` 以纹素计（全为零 = 整个纹理），`texture_margins` 不缩放地绘制。"
+keywords = ["纹理样式框", "九宫格样式框"]
+details = '''
+纹理实体 `texture` 的九宫格：`region` 以纹素计（全为零 = 整个纹理），`texture_margins` 不缩放地绘制，中间的条带按轴拉伸或平铺（`axis_stretch`，先水平后垂直：0 拉伸，1 平铺，2 平铺并适配）。
+'''
+source = "b17cc2e5c7172677"
+
+["luna-ui::UiSubViewportHost"]
+summary = "在节点中显示 `root`（离屏 UI 根节点，或 `GpuTexture` 渲染目标），并把输入路由进去。"
+keywords = ["子视口", "离屏界面", "视口容器"]
+details = '''
+在节点中显示 `root`（离屏 UI 根节点，或 `GpuTexture` 渲染目标），并把输入路由进去。设置 `stretch` 时，根节点的尺寸是节点尺寸除以 `shrink`（截断取整，至少为 1；UI 根节点的目标纹理按它的缩放跟随），绘制时铺满整个节点，指针位置除以 `shrink` 后传给它；不设置时根节点保持自己的尺寸，以这个尺寸从节点左上角绘制，并给节点提供最小尺寸。设置 `mouse_target` 时，拖动期间的放下落在宿主上，而不是根节点的节点上。
+'''
+source = "1bd8b350adb71249"
+
+["luna-ui::UiTab"]
+summary = "父选项卡栏的一个选项卡（选项卡的标题是它的 `luna-ui::text` blob，工具提示是它的 `luna-ui::tooltip` blob）。"
+keywords = ["选项卡", "标签页"]
+details = '''
+父选项卡栏的一个选项卡（选项卡的标题是它的 `luna-ui::text` blob，工具提示是它的 `luna-ui::tooltip` blob）：`icon` 和右侧按钮的 `button_icon` 是纹理实体；`icon_max_width`（0 表示没有）限制图标的宽度。`page` 是这个选项卡所代表的选项卡容器页面。
+'''
+source = "b6343a927a0c76d9"
+
+["luna-ui::UiTabBar"]
+summary = "选项卡栏：`current` 是当前选项卡在其选项卡中的下标（-1 表示没有），`offset` 是选项卡被裁剪时绘制的第一个选项卡。"
+keywords = ["选项卡栏", "标签栏"]
+details = '''
+选项卡栏：`current` 是当前选项卡在其选项卡中的下标（-1 表示没有），`offset` 是选项卡被裁剪时绘制的第一个选项卡。宽于 `max_tab_width`（0 表示没有）的选项卡会被截断。`alignment` 决定选项卡的位置（0 左，1 居中，2 右）；`close_policy` 决定关闭按钮显示在哪里：不显示（0）、当前选项卡上（1）或每个选项卡上（2）。两个选项卡栏都设置了 `drag_to_rearrange` 且有相同的、不为 -1 的 `rearrange_group` 时，可以把选项卡在它们之间拖动。
+'''
+source = "36e140d861b17128"
+
+["luna-ui::UiTabBarState"]
+summary = "选项卡栏的状态，由 `luna.ui` 写入：`previous` 当前选项卡。"
+keywords = ["选项卡栏状态"]
+details = '''
+选项卡栏的状态，由 `luna.ui` 写入：`previous` 当前选项卡，指针下方的选项卡（`hover`），以及指针位于哪个选项卡的右侧按钮（`rb_hover`）或关闭按钮（`cb_hover`）上方（-1 表示没有），指针位于哪个偏移箭头上方（`arrow`：0 递减，1 递增，-1 表示没有），选项卡栏还没有选项卡时设置的当前选项卡（`queued`，-2 表示没有），一次有效的放下会落在哪里（`drop_x`，在选项卡栏的矩形空间中，`drop_valid` 时有效），拖动从何时开始悬停在一个非当前的选项卡上（`hover_since`，`Time::elapsed`，-1 表示没有），上一次让偏移保持在范围内时的宽度（`width`），选项卡栏是否曾在某个根节点的树中或曾被设置选项卡数量（`initialized`）、是否正在树中（`entered`），以及一次按下是否已让右侧按钮（`rb_pressing`）或关闭按钮（`cb_pressing`）处于待触发状态。
+'''
+source = "a2c43479c9179b89"
+
+["luna-ui::UiTabContainer"]
+summary = "选项卡容器：`tabs_visible` 时，它的选项卡栏位于 `tabs_position`（0 顶部，1 底部）；栏末的菜单按钮打开 `popup`。"
+keywords = ["选项卡容器", "多页面板"]
+details = '''
+选项卡容器：它的选项卡栏位于 `tabs_position`（0 顶部，1 底部），`tabs_visible` 时显示；栏末的菜单按钮打开 `popup`（一个弹出窗口）。两个容器都设置了 `drag_to_rearrange` 且它们的选项卡栏有相同的重排组时，可以把页面在它们之间拖动。设置 `use_hidden_tabs_for_min_size` 时，每个页面都计入最小尺寸。由 `luna.ui` 写入：`setup_current`（在根节点的树之外设置的当前选项卡，-2 表示没有）、`last_current`（页面显示的当前选项卡）和 `entered`（在根节点的树中）。
+'''
+source = "2249cbaf3e2a50c3"
+
+["luna-ui::UiText"]
+summary = "元素按 id 显示的消息；0 让那段文字保持原样。"
+keywords = ["界面文字", "本地化文字", "多语言", "翻译键"]
+details = '''
+元素按 id 显示的消息（`luna.i18n` 消息 id 的符号）；0 让那段文字保持原样。`key` 是元素显示的内容：文本标签、按钮、复选框、链接按钮、菜单项、选项卡、可折叠标题、条目列表条目或对话框的文字；单行文本框或多行文本框的占位文本（编辑的文字仍是玩家输入的）；富文本标签的 BBCode（保留其中的标记）；选项卡容器页面的选项卡标题。`tooltip` 替换 `luna-ui::tooltip` blob，`name` 替换 `luna-ui::a11y_name` blob。它们的参数是 blob `luna-ui::text_args`，一个 JSON 对象：键的参数在顶层（`{"count": 3, "title": {"key": "demo.layout.physics"}}`），工具提示的参数在 `@tooltip` 下，名称的参数在 `@name` 下，树列的参数在 `@<column>` 下（`{"@tooltip": {"count": 1}}`），所以每个绑定各自保留自己的参数；启用 `luna.ui_import` 时，实体文件把它写成一个表（`text_args = { count = 3 }`）。树项的单元格和树的列标题通过 blob `luna-ui::text_keys` 绑定：每列一个键，与 `cell_text` 和 `column_titles` 一样以 NUL 分隔，每列的参数在 `text_args` 的 `@<column>` 下；空键让那一列保持原样，玩家编辑过的单元格会失去它的键。绑定或其参数改变时，以及每次 `luna-i18n::LanguageChanged` 时，`luna.ui` 都在切换发生的那一帧用当前语言解析绑定；改变了的文字会重新测量和绘制，没有改变的不会。任何表中都没有的键显示键本身。luna.ui 自己的文字（对话框按钮、文件对话框、取色器、编辑菜单、快捷键的键名、告诉屏幕阅读器的内容）是它的 `ui.*` 消息，有英文和中文：项目的表可以按 id 改写其中一条，没有 `luna.i18n` 时它们显示为英文。各个 blob 保留代码写入的内容，设置了键时不显示。在 Rust 中，`text::set_text`、`set_tooltip`、`a11y::set_name`、`menu::add_item`、`add_tab`、`set_item_text`、`set_column_title` 以及其他接收文字的辅助函数会绑定一个 `luna_i18n::Message`，并像以前一样写入纯文本，同时清除它的键；在单行文本框或多行文本框上，纯文本是输入框的文字，占位文本的键保持不变。
+'''
+source = "5c12948985785327"
+
 ["luna-ui::UiTextArea"]
-summary = "多行文本编辑框自身的选项（制表符宽度、多光标、自动换行、滚动、小地图、高亮、光标外观、输入模式），以及 luna.ui 写入的版本和撤销状态。"
-keywords = ["多行文本", "编辑器"]
-source = "25630a18428e9384"
+summary = "多行文本框自身的选项（制表符宽度、多光标、自动换行、滚动、小地图、高亮、光标外观、输入模式），以及 luna.ui 写入的版本和撤销状态。"
+keywords = ["多行文本", "多行文本框", "文本编辑器", "撤销"]
+details = '''
+多行文本框自身的选项（在共用的 `UiTextEdit` 之外的 Godot TextEdit 属性）：每个制表符的列数（`tab_size`，0 按 4 计）、多个文本光标（`caret_multiple`），以及除空白之外还有哪些字符结束单词（`use_default_word_separators` 时用 Godot 的默认分隔符，`use_custom_word_separators` 时用 `luna-ui::word_separators` blob）。视图：`wrap_mode`（0 不换行，1 在输入框边缘换行）按 `autowrap_mode` 的方式断行，换行后的行与原行一样缩进（`indent_wrapped_lines`），可以滚动到最后一行之后（`scroll_past_end_of_file`），以每秒 `v_scroll_speed` 行平滑滚动（`scroll_smooth`），最小尺寸随文字增长（`fit_content_width`、`fit_content_height`），小地图（`minimap_draw`、`minimap_width`），文本光标所在行和选中单词各处出现的高亮，制表符和空格标记，以及文本光标的外观（`caret_type`：0 竖线，1 方块；`caret_blink` 时每 `caret_blink_interval` 秒闪烁一次；设置 `caret_draw_when_editable_disabled` 时，不可编辑也绘制）。输入：`tab_input_mode` 时 Tab 键输入制表符，`overtype` 时输入会替换字符，右键点击会先移动文本光标（`caret_move_on_right_click`），没有选中内容时复制或剪切取整行（`empty_selection_clipboard`）。文字是 `luna-ui::text` blob，文本光标是 `luna-ui::carets` blob（每个文本光标五个小端序 `u32`：行、列、选区起点行、起点列、选中时为 1）；`luna-ui::search_text` blob 按 `search_flags`（1 区分大小写，2 全词匹配）高亮，`luna-ui::highlights` blob 给文字着色（由行、列和 RGBA 组成的记录，每条从它的列开始给它所在的行着色）。边栏是 `luna-ui::gutters` blob（每个 16 字节：名称符号、类型 0 字符串 1 图标 2 自定义、宽度、标志 1 绘制 2 可点击 4 可覆盖），各行在边栏中显示的内容是 `luna-ui::line_gutters` blob，行的背景色是 `luna-ui::line_backgrounds` blob，两者都随它们的行移动。其余由 `luna.ui` 写入：最后一次编辑的 `version`、标记为已保存的版本、是否有可撤销或重做的内容，以及 `selection_mode`（0 无，1 Shift，2 指针，3 单词，4 行）。
+'''
+source = "2b3a65a3f6a3cae6"
 
 ["luna-ui::UiTextEdit"]
 summary = "文本框的设置（能否编辑、最大长度、密文显示、功能开关），以及 luna.ui 写入的光标、选区和编辑模式。"
-keywords = ["文本框", "输入"]
+keywords = ["文本框", "输入", "文本光标", "密码输入"]
+details = '''
+各种文本框共用的部分（Godot 的 LineEdit 属性）：文字能否修改（`editable`），最多 `max_length` 个字符（0：不限），`secret` 时显示为 `secret_char`，以及开启了哪些功能。`luna.ui` 写入下面的状态：`editing`（编辑模式，与焦点无关）、`caret` 列、`selection`（`[from, to]`，两者相等时没有选区）和它的 `anchor`，以及显示之后的右键菜单 `menu` 窗口。
+'''
 source = "01abd47b663af194"
+
+["luna-ui::UiTextEditPaint"]
+summary = "在多行文本框的文字部件上：它所绘制内容的摘要，内容改变时写入，让部件重新绘制。"
+keywords = ["绘制摘要", "重绘"]
+source = "0fc08310fe0a02d1"
+
+["luna-ui::UiTextEffect"]
+summary = "自定义富文本特效（Godot 的 `RichTextEffect`）：每个富文本标签中的 `[name …]` 标记都成为它的特效项（`name` 是一个符号）。"
+keywords = ["富文本特效", "文字特效", "字形动画"]
+details = '''
+自定义富文本特效（Godot 的 `RichTextEffect`）：每个富文本标签中的 `[name …]` 标记都成为它的特效项（`name` 是一个符号）；没有指向任何特效的标记仍是字面文字，文本标签只在文字改变时才重新解析。每次排版之后，`luna.ui` 为这类特效项下的每个字形（最内层的特效项在前）向文本标签的 `luna-ui::fx` blob 写入一条 72 字节的 `RichFxGlyph` 记录：`effect`（u64 实体位表示）、`item`、`glyph`（它在文本标签绘制顺序中的位置）、`range`（u32[2]，文档字符）、`relative_index`、`glyph_index`、`glyph_flags`、`glyph_count`（各为 u32）、`elapsed`（f32，文本标签的特效秒数）、`visible`（u32）、`offset`（f32[2]）、`color`（f32[4]，由它的标记和淡化得到的颜色）。排在 `luna.ui.layout` 之后、`luna.ui.draw` 之前的模块系统改写这些记录：`offset` 加到字形的位置上，`color` 替换它的颜色，`visible` 为 0 隐藏它，`glyph_index` 替换字形；内置特效之后再应用。每个特效项的选项是文本标签 `luna-ui::fx_env` blob 中的一行：特效项，然后是以制表符分隔的 `key=value` 对。
+'''
+source = "ca3afe2eb8052d72"
+
+["luna-ui::UiTexture"]
+summary = "纹理资源实体；它的像素是 `luna-ui::pixels` blob（`width * height * 4` 字节）。"
+keywords = ["界面纹理", "图片", "SVG 图标"]
+details = '''
+纹理资源实体；它的像素是 `luna-ui::pixels` blob（`width * height * 4` 字节，RGBA8，sRGB 编码，非预乘 alpha），或者是 `luna-ui::svg` 中按它的尺寸光栅化的 SVG。两者都没有、而实体又是同样尺寸的 `luna-renderer::Texture` 时，它绘制那个纹理的纹素（纹素未加载时什么都不画），并且只保存一份：在通道读取绑定数组的地方，渲染器的 GPU 副本同时服务于场景和 UI，其他地方由 UI 的 GPU 端复制它们。UI 用来绘制的每份 GPU 副本都是 VRAM 缓存（`luna-resource::ResourceSettings`）中的一项，UI 显示它期间保留，否则在空闲时间过后或超出预算时被逐出。
+'''
+source = "b0506c29f4beb441"
+
+["luna-ui::UiTextureButton"]
+summary = "每种状态用一张纹理绘制的按钮，可选用 `UiBitMap` 点击遮罩。"
+keywords = ["纹理按钮", "图片按钮"]
+details = '''
+用纹理绘制的按钮（Godot 的 TextureButton）：每种状态一张（缺少时像 Godot 那样回退），显示焦点时在上面绘制 `focused`；`click_mask` 是一个 `UiBitMap`，只有它置位的地方才能点中按钮；`stretch_mode` 取纹理矩形的值（0 缩放，1 平铺，2 保持原尺寸，3 保持原尺寸并居中，4 保持宽高比，5 保持宽高比并居中，6 保持宽高比并盖满）。
+'''
+source = "3c121bb9a2546e7e"
+
+["luna-ui::UiTextureProgress"]
+summary = "基于节点 `UiRange`、用纹理绘制的进度条：`under`，按 `fill_mode` 填充到当前值的 `progress`，然后是 `over`。"
+keywords = ["纹理进度条", "环形进度条", "血条"]
+details = '''
+基于节点 `UiRange` 的纹理进度条（Godot 的 TextureProgressBar）：纹理实体 `under` 位于原点，`progress` 按 `fill_mode`（0 从左到右，1 从右到左，2 从上到下，3 从下到上，4 顺时针，5 逆时针，6 从中间向左右，7 从中间向上下，8 同时顺时针和逆时针；从 `progress_offset` 开始；径向模式从 `radial_initial_angle` 起扫过 `radial_fill_degrees`，从顶部顺时针，围绕按 `radial_center_offset` 移动后的纹理中心）填充到当前值，然后是 `over`，每张都带着色。设置 `nine_patch_stretch` 时，纹理拉伸铺满节点，`stretch_margins`（左、上、右、下）保持不缩放。用 `set_radial_initial_angle` 和 `set_fill_degrees` 设置角度。
+'''
+source = "a9f13a297e3e48e9"
+
+["luna-ui::UiTextureRect"]
+summary = "绘制纹理实体 `texture`：`expand_mode` 决定最小尺寸，`stretch_mode` 决定绘制的矩形；翻转在原位镜像它。"
+keywords = ["纹理矩形", "显示图片"]
+details = '''
+绘制纹理实体 `texture`：`expand_mode` 决定最小尺寸，`stretch_mode` 决定绘制的矩形；翻转在原位镜像它。`expand_mode` 为 0 纹理的尺寸，1 没有最小尺寸，2 最小宽度等于节点的高度，3 最小宽度等于节点的高度乘以纹理的宽高比，4 最小高度等于节点的宽度，5 最小高度等于节点的宽度除以纹理的宽高比。`stretch_mode` 为 0 缩放到矩形，1 平铺，2 在左上角保持原尺寸，3 保持原尺寸并居中，4 保持宽高比，5 保持宽高比并居中，6 保持宽高比并盖满矩形。
+'''
+source = "42a9aaa2374164a7"
+
+["luna-ui::UiTheme"]
+summary = "主题资源实体。"
+keywords = ["主题", "界面主题", "默认字体"]
+details = '''
+主题资源实体。`default_font` 回应非变体类型在这个主题中查找的每种字体；`default_font_size`（> 0 时）回应每个字号；`default_base_scale`（> 0 时）是制作主题时所用的缩放。
+'''
+source = "af50934451362bb5"
+
+["luna-ui::UiThemeFallbacks"]
+summary = "任何主题对缺失的图标或样式框给出的回退；由默认主题持有。"
+keywords = ["主题回退", "默认图标"]
+source = "314433f3dce59849"
+
+["luna-ui::UiTransform"]
+summary = "布局之后应用的旋转（弧度）、缩放和轴心；从不改变矩形。"
+keywords = ["节点变换", "旋转缩放"]
+source = "5afa05aafc954640"
+
+["luna-ui::UiTree"]
+summary = "树的配置：`columns`（至少 1）、`select_mode`（0 单个单元格，1 整行，2 多选）、`column_titles_visible`、`hide_root`、`hide_folding`。"
+keywords = ["树控件", "树形列表", "多列树"]
+details = '''
+树的配置：`columns`（至少 1）、`select_mode`（0 单个单元格，1 整行，2 多选）、`column_titles_visible`、`hide_root`、`hide_folding`（没有折叠箭头）、`enable_recursive_folding`（按住 Shift 折叠整个分支）、`allow_reselect`、`allow_rmb_select`、`allow_search`（键入查找）、`scroll_horizontal_enabled` 和 `scroll_vertical_enabled`（不滚动的轴让内容成为树的最小尺寸）、`scroll_hint_mode`（0 没有，1 两端，2 顶部，3 底部），用 `tile_scroll_hint` 平铺，`drop_mode_flags`（拖到它上方时会放在哪里，拖动进行中时显示：1 放在条目上，2 放在条目之间）和 `enable_drag_unfolding`（拖动停留在折叠的行上时展开它）。由 `luna.ui` 写入：`content`，所有行的尺寸（Godot 的内部最小尺寸），`title_height`，以及 `scroll`，以整像素计的滚动位置。
+'''
+source = "a06e663ef3dd4cac"
+
+["luna-ui::UiTreeButton"]
+summary = "树项单元格中的一个按钮，是它的 `luna-ui::cell_buttons` blob 中的一条记录：单元格的按钮是 `column` 为它的记录，按 blob 中的顺序。"
+keywords = ["单元格按钮", "树按钮"]
+details = '''
+树项单元格中的一个按钮，是它的 `luna-ui::cell_buttons` blob 中的一条记录：单元格的按钮是 `column` 为它的记录，按 blob 中的顺序，从单元格末端开始绘制。`texture` 用 `color` 绘制（`disabled` 时为一半 alpha），`id` 由 `button_clicked` 报告。
+'''
+source = "361958def7f23669"
+
+["luna-ui::UiTreeCell"]
+summary = "树项的一个单元格，是它的 `luna-ui::cells` blob 中的一条记录（每列一条，按列的顺序；缺少的记录取默认值）。"
+keywords = ["单元格", "树单元格"]
+details = '''
+树项的一个单元格，是它的 `luna-ui::cells` blob 中的一条记录（每列一条，按列的顺序；缺少的记录取默认值）。`mode`（0 字符串，1 勾选，2 范围，3 图标，4 自定义）；`icon`（一个纹理，`icon_region` 尺寸不为零时裁剪到它，用 `icon_modulate` 绘制，`icon_max_width` 大于 0 时宽度不超过它）；文字的 `text_alignment`（0 左，1 居中，2 右，3 两端对齐）、`overrun`（0 不裁剪，1 按字符裁剪，2 按单词裁剪，3 省略号，4 按单词加省略号，5 总是加省略号，6 总是按单词加省略号；默认为 3）和 `text_direction`（0 自动，1 从左到右，2 从右到左，3 节点的布局方向）；范围单元格在 `min`、`max` 之间按 `step` 变化的 `value`；勾选单元格的 `checked` 和 `indeterminate`；`selectable`、`selected`、`editable`；设置了 `edit_multiline` 的可编辑字符串单元格在多行文本框中编辑；设置了 `custom_button` 的可编辑自定义单元格绘制成按钮，只从它的箭头弹出；自定义单元格在自己的空间中绘制它的 `custom_draw` 实体的 `luna-ui::draw` blob（Godot 的自定义绘制回调）；`expand_right` 让它延伸到其后的空单元格中；`custom_color` 时 `color` 替换文字颜色，`custom_bg` 时 `bg_color` 填充它（`bg_outline` 时为描边）。
+'''
+source = "f944e99ef604356c"
+
+["luna-ui::UiTreeColumn"]
+summary = "树的一列，是树的 `luna-ui::columns` blob 中的一条记录（缺少的记录取默认值）：至少 `custom_min_width` 宽。"
+keywords = ["树列", "列宽"]
+details = '''
+树的一列，是树的 `luna-ui::columns` blob 中的一条记录（缺少的记录取默认值）：至少 `custom_min_width` 宽；设置 `expand` 时按 `expand_ratio` 分享剩余的空间；设置 `clip_content` 时它的单元格不会让它变宽；它的标题（在 `luna-ui::column_titles` 中）按 `title_alignment`（0 左，1 居中，2 右）对齐，方向为 `title_direction`（0 自动，1 从左到右，2 从右到左，3 节点的布局方向）。
+'''
+source = "6af3999c7fe05c1e"
+
+["luna-ui::UiTreeEditor"]
+summary = "树的内联编辑器，在它的窗口（`popup`，选项则为 `popup_menu`）上，由 `luna.ui` 写入：它的 `tree`、它编辑的单元格（`item`、`column`）。"
+keywords = ["内联编辑", "单元格编辑"]
+details = '''
+树的内联编辑器，在它的窗口（`popup`，选项则为 `popup_menu`）上，由 `luna.ui` 写入：它的 `tree`、它编辑的单元格（`item`、`column`）、它的部件（`line` 单行文本框、多行的 `text` 文本框、数值范围的 `slider`；菜单没有部件）、这次编辑是否已 `committed`，以及测量部件之后它是否已 `placed` 到单元格上方。
+'''
+source = "992755ddb92ccccf"
+
+["luna-ui::UiTreeItem"]
+summary = "树的一行（Godot 的 TreeItem）：根项挂在树节点下，其他项挂在各自的父项下。"
+keywords = ["树项", "树节点", "折叠"]
+details = '''
+树的一行（Godot 的 TreeItem）：根项挂在树节点下，其他项挂在各自的父项下。`collapsed` 的项隐藏它的子项；隐藏的项（`visible` 为 false）隐藏它的子树；`disable_folding` 去掉它的折叠箭头；它的行至少 `custom_min_height` 高。它的单元格是它的 `luna-ui::cells`、`luna-ui::cell_text` 和 `luna-ui::cell_buttons` blob。
+'''
+source = "0ae0547666e130ac"
+
+["luna-ui::UiTreeState"]
+summary = "树在两次输入之间记住的内容，由 `luna.ui` 写入（`cursor` 和 `cursor_column` 也由选择函数写入）。"
+keywords = ["树状态", "树游标"]
+details = '''
+树在两次输入之间记住的内容，由 `luna.ui` 写入（`cursor` 和 `cursor_column` 也由选择函数写入）：`cursor` 单元格（Godot 的选中项和列），悬停的项、列、按钮和列标题，Shift 范围选择的锚点，一次单选要等到松开才生效的按下（`deferred`），按下的单元格按钮或标题，上一次左键按下（`clicked`，时间为 `click_at`、`click_time`），上一次键入查找文字的时间（`search_time`），以及待处理的滚动：滚动到游标（`ensure_visible`）或滚动到 `scroll_to`（`scroll_center` 时居中），创建之后它的内联 `editor` 和 `option_menu` 窗口，在可编辑单元格上等待松开以开始编辑的按下（`edit_press`，在 `edit_item`、`edit_column` 上，最近一次在 `edit_at`）或拖动范围的值（`range_drag`，从 `range_value` 开始），按住的范围微调按钮（`range_item`、`range_column`、`range_up`，下一次步进在 `range_time`），树在本帧输入之前是否持有焦点（`focus_seen`），以及拖动期间会放在哪里（`drop_item`、`drop_section`，从 `drop_since` 起位于指针下方的项）。列和按钮为 -1 表示没有。
+'''
+source = "432c11daa4f84d32"
+
+["luna-ui::UiTreeText"]
+summary = "树中显示单元格或列标题文字的文本标签部件，由 `luna.ui` 写入：与单元格状态相应的文字颜色。"
+keywords = ["树文字", "单元格文字"]
+source = "4a730c4abb2b9bc4"
+
+["luna-ui::UiVideo"]
+summary = "视频播放器（Godot 的 `VideoStreamPlayer`）：播放 `stream`，并显示它在播放位置 `position`（秒）的帧 `texture`。"
+keywords = ["视频播放器", "播放视频", "过场动画"]
+details = '''
+视频播放器（Godot 的 `VideoStreamPlayer`）：播放 `stream`，并显示它在 `position`（秒）的帧 `texture`，按纹理的尺寸显示，设置 `expand` 时铺满整个节点；不设置 `expand` 时，纹理的尺寸是节点的最小尺寸。`speed_scale` 缩放播放的推进。`volume_db`、`audio_track`、`buffering_msec` 和 `bus`（一个符号）为音频模块保存。`luna.ui` 为图像序列写入 `texture`，并写入 `in_tree`、`ran` 和 `at`（它的播放状态）。播放即数据：`playing` 为 true 时从 `position` 开始播放（第一帧不推进），为 false 时停在那里；写入 `position` 即跳转。播到结尾时，播放器停在总长度处并发出 `finished`，设置 `looping` 时则从 0 重新开始。离开它的树会停止并倒回开头；进入一棵树时，如果设置了 `autoplay` 且有流，就开始播放。
+'''
+source = "f2b738105549b11d"
+
+["luna-ui::UiVideoStream"]
+summary = "长 `length` 秒的视频流；有 blob `luna-ui::frames` 时是每秒 `fps` 帧的图像序列。"
+keywords = ["视频流", "图像序列", "序列帧"]
+details = '''
+长 `length` 秒的视频流。有 blob `luna-ui::frames`（以小端序 `u64` 实体位表示存放的纹理实体）时，它是每秒 `fps` 帧的图像序列：`luna.ui` 写入它的 `length` 以及每个播放器显示的帧。解码器模块自己写入 `length` 和播放器的 `texture`。
+'''
+source = "581087ba91c0fa54"
+
+["luna-ui::UiViewPanner"]
+summary = "视图平移器的配置和状态。"
+keywords = ["视图平移", "平移缩放", "拖动画布"]
+details = '''
+视图平移器的配置和状态。`shortcut` 是按住即平移的按键的 `UiShortcutDef` 实体（没有：Space）。`scroll_speed` 是滚轮每行的平移量，小于 1 按 1 计；`scroll_zoom_factor` 是滚轮每一步的缩放量，不大于 1 按 1.1 计。`enable_rmb` 允许右键拖动，`force_drag` 允许左键拖动；设置 `simple_panning` 时，单独按平移键即可平移。`scheme` 是不按 Ctrl 时滚轮的作用（0 缩放，1 平移），`pan_axis` 是滚轮平移的轴（0 两个轴，1 水平，2 垂直，滚轮的两个轴都并到这个轴上），`zoom_style` 是 Ctrl + 中键拖动缩放时所用的指针轴（0 垂直，1 水平）。`luna.ui` 把节点的路由输入交给平移器，在节点的矩形空间中发出 `panned`（`f0`、`f1` 是移动量）和 `zoomed`（`f0` 是缩放倍数，`f1`、`f2` 是不动点），并写入它在两次输入之间记住的内容：`drag`（0 没有，1 平移中，2 缩放中）、`pan_key`（按住）、`zoom_origin`（拖动缩放的不动点）、`last`（最后看到的指针位置）、`finger`（驱动平移的触摸，它的 id + 1；0 表示没有）和 `finger_at`（它所在的位置）。
+'''
+source = "d95815662f97b706"
+
+["luna-ui::UiWindow"]
+summary = "嵌入式窗口（类型为 1 的根节点）：以屏幕逻辑单位计的位置和尺寸、限制（0 = 没有）、`flags`。"
+keywords = ["嵌入式窗口", "子窗口", "窗口大小"]
+details = '''
+嵌入式窗口（`kind` 为 1 的 `luna-ui::UiRoot`）：以屏幕逻辑单位计的位置和尺寸、限制（0 = 没有），以及 `flags`，每种情况一位：1 不可调整大小，2 无边框，4 总在最前，8 透明，16 从不获得焦点，32 弹出窗口，128 让鼠标穿透。`owner` 是它所属的节点：持有 `owner` 的窗口是它的父窗口（没有：屏幕）。根节点的 `UiCanvas::visible` 置位时显示窗口。`luna.ui` 放置、适配、移动或调整窗口大小时写入 `position` 和 `size`。在平台能打开系统窗口的地方，`force_native` 把它显示为单独的系统窗口（Godot 的 `force_native`）；其他地方它仍是嵌入的。
+'''
+source = "fe5d95eba37ffbd0"
+
+["luna-ui::UiWindowFocus"]
+summary = "在根节点上：持有它的键盘焦点的节点，以及它的焦点样式是否隐藏。"
+keywords = ["键盘焦点", "焦点样式"]
+details = '''
+在根节点上：持有它的键盘焦点的节点，以及它的焦点样式是否隐藏（点击获得的焦点会隐藏焦点样式，除非 `UiSettings::show_focus_on_pointer` 为总是）。
+'''
+source = "375ffd02019bdbb5"
+
+["luna-ui::UiWindowState"]
+summary = "由 `luna.ui` 写在每个窗口根节点上：弹出安全矩形、待处理的放置、是否显示以及弹出状态。"
+keywords = ["窗口状态", "弹出状态"]
+details = '''
+由 `luna.ui` 写在每个窗口根节点上：弹出安全矩形（隐藏时为空）、等待布局的放置、窗口是否显示（已向管理器注册）、弹出窗口的状态（已弹出、帧末关闭、隐藏的原因），以及是否有一次在它的关闭按钮上的按下正被按住。
+'''
+source = "f9ad2846daeafd10"
+
+["luna-ui::UiWorldPanel"]
+summary = "在这个实体的四边形上显示 UI 根节点 `root`，并把指针路由给它。"
+keywords = ["世界面板", "三维界面", "世界空间界面"]
+details = '''
+在这个实体的四边形上显示 UI 根节点 `root`，并把指针路由给它。四边形大小为 `size`（本地单位），以实体原点为中心，位于它的本地 XY 平面内，+Y 向上：根节点的左上角位于本地 `(-size.x / 2, size.y / 2)`，右下角位于 `(size.x / 2, -size.y / 2)`，所以一个纹理坐标 (0, 0) 在左上角、材质采样根节点目标纹理的四边形网格，会按路由的样子显示根节点。姿态是实体的 `luna-scene` 姿态；根节点通常是离屏根节点。
+'''
+source = "c7506ef49354ba36"
+
+["luna-ui::UnhandledInput"]
+summary = "没有 UI 节点处理的输入记录，复制到这里供游戏使用。"
+keywords = ["未处理输入", "游戏输入"]
+source = "5a4195d422be360d"
+
+["luna.ui"]
+summary = "`luna.ui` 的单例。"
+keywords = ["界面单例", "拖放状态"]
+source = "e886dadc030c8056"
+
+["luna.ui.api.v1.button_press"]
+summary = "像无障碍点击那样按下按钮 `node`。"
+keywords = ["按下按钮", "无障碍点击", "触发按钮"]
+details = '''
+像无障碍点击那样按下按钮 `node`：切换按钮翻转状态（打开时会让同组的其他按钮弹起，这时组发出 `pressed`，`item` 为该按钮）并发出 `toggled`，然后按钮发出 `pressed`；不发出 `button_down` 或 `button_up`。`node` 没有 `luna-ui::UiPressable` 时返回 `NOT_FOUND`，按钮被禁用时返回 `FAILED`。
+'''
+source = "1ca87247fc63cf5d"
+
+["luna.ui.api.v1.button_set_pressed"]
+summary = "打开（`pressed` 为 1）或关闭（0）切换按钮 `node`；不处于切换模式时什么都不改变。"
+keywords = ["切换按钮", "按钮状态", "设置按下"]
+details = '''
+打开（`pressed` 为 1）或关闭（0）切换按钮 `node`；不处于切换模式时什么都不改变。除非 `silent` 为 1，状态改变时发出 `toggled`；打开时先让同组的其他按钮弹起，组的 `pressed` 指向该按钮。`node` 没有 `luna-ui::UiPressable` 时返回 `NOT_FOUND`。
+'''
+source = "685a7216acba9ac4"
+
+["luna.ui.api.v1.drag_cancel"]
+summary = "结束进行中的拖动（如果有），不放下：`luna.ui` 单例上的 `luna-ui::UiDrag` 显示既未在拖动也未成功。"
+keywords = ["取消拖动", "拖放", "中止拖动"]
+details = '''
+结束进行中的拖动（如果有），不放下：`luna.ui` 单例上的 `luna-ui::UiDrag` 显示既未在拖动也未成功，拖动源发出 `drag_end`，`i0` 为 0。
+'''
+source = "86780151d5ae72c3"
+
+["luna.ui.api.v1.drag_force"]
+summary = "不经按下，从 UI 节点 `source` 开始一次拖动：它的 blob `luna-ui::drag_data` 是负载，类型为符号 `kind`。"
+keywords = ["开始拖动", "强制拖动", "拖放"]
+details = '''
+不经按下，从 UI 节点 `source` 开始一次拖动：它的 blob `luna-ui::drag_data` 是负载，类型为符号 `kind`；`preview` 不为 0 时在指针下方显示它作为预览；下一次左键按下把它放到被按下的节点上。`source` 不是 UI 节点时返回 `NOT_FOUND`，另一个拖动正在进行时返回 `CONFLICT`，`preview` 无法显示（它包含 `source`）时返回 `INVALID`。
+'''
+source = "9b7207c0f3b0c305"
+
+["luna.ui.api.v1.range_set"]
+summary = "设置数值控件 `node`（任何带 `luna-ui::UiRange` 的 UI 节点）及与它共享范围的控件的值，按范围的规则吸附、取整和限制。"
+keywords = ["设置数值", "范围值", "滑动条数值"]
+details = '''
+设置数值控件 `node`（任何带 `luna-ui::UiRange` 的 UI 节点）及与它共享范围的控件的值，按范围的规则吸附、取整和限制。除非设置了 `silent`，值改变时它们各自发出 `value_changed`（`f0` 为新值）。`node` 不是带范围的 UI 节点时返回 `NOT_FOUND`。
+'''
+source = "55aec4f7c9b36a52"
+
+["luna.ui.code_edit.v1.clear_markers"]
+summary = "在代码编辑框 `node` 的每一行上关闭主边栏标记 `marker`（Godot 的 `clear_breakpointed_lines` 及同类方法）。"
+keywords = ["清除断点", "清除书签", "边栏标记"]
+details = '''
+在代码编辑框 `node` 的每一行上关闭主边栏标记 `marker`（位：1 断点，2 书签，4 执行行）（Godot 的 `clear_breakpointed_lines` 及同类方法）；每个断点发出 `breakpoint_toggled`（`i0` 为行号），原因为 api。`node` 不是代码编辑框时返回 `NOT_FOUND`，其他位返回 `INVALID`。
+'''
+source = "a00495c2217d9c3c"
+
+["luna.ui.code_edit.v1.completion"]
+summary = "请求、确认、取消代码编辑框 `node` 的代码补全，或移动其选中项。"
+keywords = ["代码补全", "自动补全", "补全弹窗"]
+details = '''
+驱动代码编辑框 `node` 的代码补全：`op` 为 0 时，在文本光标位于单词字符之后、字符串之内或补全前缀之后时发出 `code_completion_requested`（Godot 的 `request_code_completion`）；1 总是发出它（除非显示的选项全是路径或全是信号）；2 用选中的选项替换已键入的文字（`confirm_code_completion`）；3 还替换单词或字符串的其余部分；4 关闭弹窗（`cancel_code_completion`）；5 选中打开的弹窗中的第 `index` 个选项（`set_code_completion_selected_index`；弹窗关闭时什么都不做）。候选项来自 `luna-ui::completion_options` blob；显示的选项是 `luna-ui::completion_shown` blob，选中的选项是 `UiCodeEdit::completion_selected`。确认时发出编辑产生的事件，原因为 api。`node` 不是代码编辑框时返回 `NOT_FOUND`，其他操作或超出打开的弹窗选项范围的下标返回 `INVALID`。
+'''
+source = "088dc0f08e7a9737"
+
+["luna.ui.code_edit.v1.edit"]
+summary = "按文本光标的位置，对代码编辑框 `node` 缩进、取消缩进、转换缩进、创建代码区域或复制选区。"
+keywords = ["缩进代码", "代码区域", "复制选区"]
+details = '''
+按文本光标和选区编辑代码编辑框 `node`：`op` 为 0 时缩进（Godot 的 `do_indent`：缩进选中的行，没有选区时在每个文本光标处插入一级缩进），1 缩进文本光标所在的行，2 取消它们的缩进，3 按 `indent_use_spaces` 把每一行的缩进转换为制表符或空格，4 把选中的行包进一个新的代码区域并折叠它（`create_code_region`），5 把每个选区复制到它自身之后，没有选区时复制文本光标所在的行。不可编辑时什么都不做。发出编辑产生的事件（立即发出 `lines_edited_from`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。`node` 不是代码编辑框时返回 `NOT_FOUND`，其他操作返回 `INVALID`。
+'''
+source = "757582c6426e9d0b"
+
+["luna.ui.code_edit.v1.fold"]
+summary = "在 `line_folding` 时折叠、展开或切换代码编辑框 `node` 的一行、所有行或文本光标所在的行。"
+keywords = ["折叠代码", "展开代码", "代码折叠"]
+details = '''
+在 `line_folding` 时折叠代码编辑框 `node` 的行：`op` 为 0 时折叠第 `line` 行（它下方缩进更深的部分、一段整行注释或字符串，或一个代码区域；其中的文本光标移到它的末尾），1 展开它，2 切换它，3 折叠所有行，4 展开所有行，5 切换文本光标所在的行（从 3 起不使用 `line`）。被隐藏的行是 `luna-ui::hidden_lines` blob。文本光标移动过时在帧末发出 `caret_changed`，原因为 api。`node` 不是代码编辑框时返回 `NOT_FOUND`，其他操作返回 `INVALID`，0 到 2 的操作遇到超出范围的行也返回 `INVALID`。
+'''
+source = "a8ca7fb78cec7b10"
+
+["luna.ui.code_edit.v1.lines"]
+summary = "把代码编辑框 `node` 中文本光标和选区所在的行上移、下移、删除或复制。"
+keywords = ["移动行", "删除行", "复制行"]
+details = '''
+对代码编辑框 `node` 中文本光标和选区所在的行执行行命令（止于第 0 列的选区不包括那一行），并展开它涉及的折叠：`op` 为 0 时与上一行交换（Godot 的 `move_lines_up`），1 与下一行交换（`move_lines_down`），2 删除它们并取消选择（`delete_lines`），3 在它们上方插入它们的副本（`duplicate_lines`）。文本光标和选区随文字移动。发出编辑产生的事件（立即发出 `lines_edited_from`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。`node` 不是代码编辑框时返回 `NOT_FOUND`，其他操作返回 `INVALID`。
+'''
+source = "05b71e25c83b6ccd"
+
+["luna.ui.code_edit.v1.query"]
+summary = "代码编辑框 `node` 中（`line`，`column`）周围的字符串或注释区域、它的起止位置，以及该行的折叠标志。"
+keywords = ["字符串区域", "注释区域", "折叠标志"]
+details = '''
+读取代码编辑框 `node` 中（`line`，`column`）处的信息：它所在区域的字符串或注释分隔符的下标（-1 表示没有；Godot 的 `is_in_string`、`is_in_comment`），该区域的起止位置（Godot 的 `get_delimiter_start_position` 和 `_end_position`；不存在时为 -1），以及该行的 `flags`：1 可折叠，2 已折叠，4 已隐藏，8 开始一个代码区域，16 结束一个代码区域。不发出事件。`node` 不是代码编辑框时返回 `NOT_FOUND`，位置超出文字时返回 `INVALID`。
+'''
+source = "95df34bc58ac70fb"
+
+["luna.ui.code_edit.v1.set_marker"]
+summary = "打开（`on` 为 1）或关闭（0）代码编辑框 `node` 第 `line` 行的主边栏标记 `marker`（位：1 断点，2 书签，4 执行行）。"
+keywords = ["设置断点", "添加书签", "执行行"]
+details = '''
+打开（`on` 为 1）或关闭（0）代码编辑框 `node` 第 `line` 行的主边栏标记 `marker`（位：1 断点，2 书签，4 执行行），作为该行的主边栏元数据（Godot 的 `set_line_as_breakpoint`、`set_line_as_bookmarked`、`set_line_as_executing`）。断点发出 `breakpoint_toggled`（`i0` 为行号），原因为 api，即使它原本就是这个状态。`node` 不是代码编辑框时返回 `NOT_FOUND`，没有标记、其他位或行超出最后一行时返回 `INVALID`。
+'''
+source = "502e2deef3de8917"
+
+["luna.ui.color_picker.v1.add_preset"]
+summary = "把色块 `color` 加到取色器 `picker`，已有时把它移到色板末尾（Godot 的 `add_preset`）。"
+keywords = ["添加色块", "预设颜色", "色板"]
+details = '''
+把色块 `color` 加到取色器 `picker`，已有时把它移到色板末尾（Godot 的 `add_preset`）。不发出事件。`picker` 不是取色器时返回 `NOT_FOUND`。
+'''
+source = "b04f138e752fb12d"
+
+["luna.ui.color_picker.v1.add_recent_preset"]
+summary = "把 `color` 加到取色器 `picker` 的最近颜色中，超过九个时丢弃最旧的；已有的颜色保持不动（Godot 的 `add_recent_preset`）。"
+keywords = ["最近颜色", "添加最近颜色"]
+details = '''
+把 `color` 加到取色器 `picker` 的最近颜色中，超过九个时丢弃最旧的；已有的颜色保持不动（Godot 的 `add_recent_preset`）。不发出事件。`picker` 不是取色器时返回 `NOT_FOUND`。
+'''
+source = "f83cd1cdd8c968e1"
+
+["luna.ui.color_picker.v1.button_picker"]
+summary = "取色按钮 `node` 的取色器和弹出窗口。"
+keywords = ["取色按钮", "取色弹窗"]
+details = '''
+取色按钮 `node` 的取色器和弹出窗口，首次使用时按按钮的颜色和开关创建（Godot 的 `get_picker` 和 `get_popup`；创建时发出 `picker_created`）。`node` 不是取色按钮时返回 `NOT_FOUND`。
+'''
+source = "039d3367c14c304d"
+
+["luna.ui.color_picker.v1.erase_preset"]
+summary = "从取色器 `picker` 中移除色块 `color`（Godot 的 `erase_preset`）。"
+keywords = ["删除色块", "移除预设颜色"]
+details = '''
+从取色器 `picker` 中移除色块 `color`（Godot 的 `erase_preset`）。不发出事件。`picker` 不是取色器时返回 `NOT_FOUND`。
+'''
+source = "ed46699e7027bced"
+
+["luna.ui.color_picker.v1.erase_recent_preset"]
+summary = "从取色器 `picker` 的最近颜色中移除 `color`（Godot 的 `erase_recent_preset`）。"
+keywords = ["删除最近颜色", "最近颜色"]
+details = '''
+从取色器 `picker` 的最近颜色中移除 `color`（Godot 的 `erase_recent_preset`）。不发出事件。`picker` 不是取色器时返回 `NOT_FOUND`。
+'''
+source = "0ee07c6a24a12331"
+
+["luna.ui.default_theme"]
+summary = "`luna.ui` 的单例。"
+keywords = ["默认主题", "主题单例"]
+source = "e886dadc030c8056"
+
+["luna.ui.dialog.v1.add_button"]
+summary = "在对话框 `dialog` 的按钮行中添加一个按钮：放在最前，`right` 为 1 时放在最后，旁边带一个它自己的间隔。"
+keywords = ["对话框按钮", "添加按钮", "自定义动作"]
+details = '''
+在对话框 `dialog` 的按钮行中添加一个按钮：放在最前，`right` 为 1 时放在最后，旁边带一个它自己的间隔，与它一同显示和隐藏。它的文字是它的 `luna-ui::text` blob（设置之前为空）。设置了 `action`（一个符号；0 表示没有）时，按下它会让对话框发出 `custom_action`（`item` 为该按钮，负载为动作的名称），并让对话框保持显示。返回该按钮。`dialog` 不是对话框时返回 `NOT_FOUND`。
+'''
+source = "9b0ea94e521ff406"
+
+["luna.ui.dialog.v1.add_cancel_button"]
+summary = "在对话框 `dialog` 的按钮行中添加一个显示“Cancel”的取消按钮，放在最前，`UiSettings::swap_cancel_ok` 让确定在前时放在最后。"
+keywords = ["取消按钮", "对话框取消"]
+details = '''
+在对话框 `dialog` 的按钮行中添加一个显示“Cancel”的取消按钮：放在最前，`luna-ui::UiSettings::swap_cancel_ok` 让确定在前时放在最后。按下它会让对话框发出 `canceled`，并在帧末隐藏。返回该按钮。`dialog` 不是对话框时返回 `NOT_FOUND`。
+'''
+source = "6b133c00f8861a2f"
+
+["luna.ui.dialog.v1.remove_button"]
+summary = "把按钮 `button` 从对话框 `dialog` 的按钮行中取出，让它没有父节点，并销毁它的间隔。"
+keywords = ["移除按钮", "对话框按钮"]
+details = '''
+把按钮 `button` 从对话框 `dialog` 的按钮行中取出，让它没有父节点，并销毁它的间隔。`dialog` 不是对话框时返回 `NOT_FOUND`，`button` 是确定按钮或不是该对话框的按钮时返回 `INVALID`。
+'''
+source = "34b1b7420b5d5918"
+
+["luna.ui.file_dialog.v1.deselect_all"]
+summary = "取消选择文件对话框 `dialog` 文件列表中的所有条目；之后确定按钮重新显示该模式自己的文字。"
+keywords = ["取消选择文件", "文件列表"]
+details = '''
+取消选择文件对话框 `dialog` 文件列表中的所有条目（Godot 的 `deselect_all`）；之后确定按钮重新显示该模式自己的文字。不发出事件。`dialog` 不是文件对话框时返回 `NOT_FOUND`。
+'''
+source = "5576f6dddc2f1ff3"
+
+["luna.ui.file_dialog.v1.invalidate"]
+summary = "在下一次布局之前重新列出文件对话框 `dialog` 的文件夹，以及它的收藏夹和最近访问的文件夹。"
+keywords = ["刷新文件列表", "重新列出文件夹"]
+details = '''
+在下一次布局之前重新列出文件对话框 `dialog` 的文件夹，以及它的收藏夹和最近访问的文件夹（Godot 的 `invalidate`）；对话框靠它发现磁盘上改变了的文件。`dialog` 不是文件对话框时返回 `NOT_FOUND`。
+'''
+source = "f431269aa47d0309"
+
+["luna.ui.focus.v1.grab"]
+summary = "把根节点的键盘焦点交给 `node`，根节点上 `luna-ui::UiWindowFocus` 中的焦点所有者显示它：原所有者收到 `focus_exited`。"
+keywords = ["获取焦点", "键盘焦点", "设置焦点"]
+details = '''
+把根节点的键盘焦点交给 `node`，根节点上 `luna-ui::UiWindowFocus` 中的焦点所有者显示它：原所有者收到 `focus_exited`，根节点收到 `focus_changed`，`node` 收到 `focus_entered`（原因为 api）。`node` 不在某个 UI 根节点的树中时返回 `NOT_FOUND`，它的焦点模式（应用 `behavior_recursive` 之后）为无时返回 `FAILED`。
+'''
+source = "5cbfff6f18b856b9"
+
+["luna.ui.focus.v1.release"]
+summary = "如果 `node` 持有键盘焦点，就把焦点从它那里拿走；`node` 收到 `focus_exited`。"
+keywords = ["释放焦点", "失去焦点"]
+source = "e02b4e6484a5c850"
+
+["luna.ui.foldable.v1.set_allow_folding_all"]
+summary = "设置可折叠组 `group` 的所有成员是否都可以折叠（`allow` 为 1）。"
+keywords = ["全部折叠", "可折叠组"]
+details = '''
+设置可折叠组 `group` 的所有成员是否都可以折叠（`allow` 为 1）。在所有成员都已折叠时禁止它，会展开第一个成员（实体下标最小的），并由组发出 `expanded`。`group` 不是可折叠组时返回 `NOT_FOUND`。
+'''
+source = "50b7139be14bb1e4"
+
+["luna.ui.foldable.v1.set_folded"]
+summary = "按组的规则折叠（`folded` 为 1）或展开（0）可折叠容器 `node`。"
+keywords = ["折叠容器", "展开容器", "折叠面板"]
+details = '''
+按组的规则折叠（`folded` 为 1）或展开（0）可折叠容器 `node`：展开时，组先发出 `expanded`（`item` 为该容器），然后（静默地）折叠组中的其他成员；除非组允许全部折叠，折叠组中展开着的容器什么都不做。`report` 为 1 时，容器随后以它所处的状态发出 `folding_changed`（`i0` 为 1 表示已折叠），即使什么都没有改变（Godot 的 `fold` 和 `expand`）；为 0 时什么都不发出（Godot 的 `set_folded`）。原因为 api。`node` 不是可折叠容器时返回 `NOT_FOUND`。
+'''
+source = "b382d969aa7690a1"
+
+["luna.ui.foldable.v1.set_group"]
+summary = "把可折叠容器 `node` 移入 `luna-ui::UiFoldableGroup` 实体 `group`（0：移出任何组）。"
+keywords = ["可折叠组", "折叠分组"]
+details = '''
+把可折叠容器 `node` 移入 `luna-ui::UiFoldableGroup` 实体 `group`（0：移出任何组）。以折叠状态加入一个没有展开成员、又不允许全部折叠的组时，它会被展开；以展开状态加入一个已有展开成员的组时，它会被折叠。不发出事件。`node` 不是可折叠容器时返回 `NOT_FOUND`，`group` 不是可折叠组时返回 `INVALID`。
+'''
+source = "f24490fb4f097b85"
+
+["luna.ui.foldable.v1.title_bar_control"]
+summary = "`add` 为 1 时把 UI 节点 `control` 移入可折叠容器 `node` 的标题栏，放在其他标题栏控件之后（`node` 的部件 `title_bar`）。"
+keywords = ["标题栏控件", "折叠标题栏"]
+details = '''
+`add` 为 1 时把 UI 节点 `control` 移入可折叠容器 `node` 的标题栏，放在其他标题栏控件之后（`node` 的部件 `title_bar`）；为 0 时把它取出，让它没有父节点。`node` 不是可折叠容器时返回 `NOT_FOUND`，`control` 无法添加（不是 UI 节点，或它包含 `node`）或无法移除（不在标题栏中）时返回 `INVALID`。
+'''
+source = "3fb64e82c086a6d9"
+
+["luna.ui.graph.v1.arrange"]
+summary = "沿连接把节点图编辑器 `node` 中选中的图节点（没有选中时为全部）分层排列。"
+keywords = ["自动排列", "排列节点", "节点布局"]
+details = '''
+沿连接把节点图编辑器 `node` 中选中的图节点（没有选中时为全部）分层排列，每次排法都相同（Godot 的 `arrange_nodes`）：发出 `begin_node_move`，每个节点发出 `position_offset_changed` 和 `dragged`，然后发出 `end_node_move`，原因为 api。`node` 不是节点图编辑器时返回 `NOT_FOUND`。
+'''
+source = "e06cef485d759e35"
+
+["luna.ui.graph.v1.attach_to_frame"]
+summary = "把图元素 `node` 附加到同一节点图编辑器中的图框 `frame`。"
+keywords = ["附加到图框", "节点分组框"]
+details = '''
+把图元素 `node` 附加到同一节点图编辑器中的图框 `frame`，图框随后包住它并发出 `frame_rect_changed`（Godot 的 `attach_graph_element_to_frame`）；`frame` 为 0 时把它从图框上分离（`detach_graph_element_from_frame`）。`node` 不是图元素时返回 `NOT_FOUND`，`frame` 不是它所在节点图编辑器的图框、就是 `node` 本身或附加在 `node` 上时返回 `INVALID`。
+'''
+source = "eb0318fa96e21a64"
+
+["luna.ui.graph.v1.clear_slot"]
+summary = "清除图节点 `node` 的第 `index` 个插槽，`index` 为负时清除所有插槽（Godot 的 `clear_slot` 和 `clear_all_slots`）。"
+keywords = ["清除插槽", "图节点插槽"]
+details = '''
+清除图节点 `node` 的第 `index` 个插槽，`index` 为负时清除所有插槽（Godot 的 `clear_slot` 和 `clear_all_slots`）。不发出事件。`node` 不是图节点时返回 `NOT_FOUND`。
+'''
+source = "0395151243b6d37a"
+
+["luna.ui.graph.v1.closest_connection"]
+summary = "节点图编辑器 `node` 中连线离 `at`（它的矩形空间）最近、且在 `max_distance` 之内的连接（Godot 的 `get_closest_connection_at_point`）。"
+keywords = ["最近连接", "连线拾取"]
+details = '''
+节点图编辑器 `node` 中连线离 `at`（它的矩形空间）最近、且在 `max_distance` 之内的连接（Godot 的 `get_closest_connection_at_point`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，没有这么近的连接时返回 `INVALID`。
+'''
+source = "ff608e937cf57dbb"
+
+["luna.ui.graph.v1.connect"]
+summary = "在节点图编辑器 `node` 中把图节点 `from` 的输出端口 `from_port` 连到 `to` 的输入端口 `to_port`，已连接时不重复连接。"
+keywords = ["连接节点", "连接端口", "节点连线"]
+details = '''
+在节点图编辑器 `node` 中把图节点 `from` 的输出端口 `from_port` 连到 `to` 的输入端口 `to_port`，已连接时不重复连接（Godot 的 `connect_node`）；`keep_alive` 为 1 时，节点缺失期间也保留这个连接。不发出事件，也不检查节点、端口及其类型。`node` 不是节点图编辑器时返回 `NOT_FOUND`，缺少 `from` 或 `to` 时返回 `INVALID`。
+'''
+source = "b5e2d1532e987a8d"
+
+["luna.ui.graph.v1.connection"]
+summary = "节点图编辑器 `node` 的第 `index` 个连接，按创建的顺序（Godot 的 `connections`）。"
+keywords = ["读取连接", "连接列表"]
+details = '''
+节点图编辑器 `node` 的第 `index` 个连接，按创建的顺序（Godot 的 `connections`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，超出最后一个时返回 `INVALID`。
+'''
+source = "5a26ad5993c9ff5f"
+
+["luna.ui.graph.v1.disconnect"]
+summary = "从节点图编辑器 `node` 中移除从 `from` 的端口 `from_port` 到 `to` 的端口 `to_port` 的连接（如果有；Godot 的 `disconnect_node`）。"
+keywords = ["断开连接", "删除连线"]
+details = '''
+从节点图编辑器 `node` 中移除从 `from` 的端口 `from_port` 到 `to` 的端口 `to_port` 的连接（如果有；Godot 的 `disconnect_node`）。不发出事件。`node` 不是节点图编辑器时返回 `NOT_FOUND`，缺少 `from` 或 `to` 时返回 `INVALID`。
+'''
+source = "6dae726fd44cfe97"
+
+["luna.ui.graph.v1.end_connection_drag"]
+summary = "不发请求地结束节点图编辑器 `node` 的连接拖动，并发出 `connection_drag_ended`，原因为 api（Godot 的 `force_connection_drag_end`）。"
+keywords = ["结束连线拖动", "取消连线"]
+details = '''
+不发请求地结束节点图编辑器 `node` 的连接拖动，并发出 `connection_drag_ended`，原因为 api（Godot 的 `force_connection_drag_end`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，没有正在拖动的连接时返回 `INVALID`。
+'''
+source = "73389a6936466af2"
+
+["luna.ui.graph.v1.port"]
+summary = "图节点 `node` 上次布局后的输入端口（`output` 为 0）或输出端口 `index`：它的位置、插槽、类型和颜色。"
+keywords = ["端口位置", "读取端口"]
+details = '''
+图节点 `node` 上次布局后的第 `index` 个端口：输入端口（`output` 为 0）或输出端口，在可见子节点上该侧已启用的端口中编号（Godot 的 `get_input_port_*` 和 `get_output_port_*`）。返回它在节点空间中的 `position`（未缩放，整像素）、它所属的 `slot`、它的 `kind`（插槽的类型）和 `color`。`node` 不是图节点时返回 `NOT_FOUND`，没有这个端口时返回 `INVALID`。
+'''
+source = "ad3fa667e91d9c61"
+
+["luna.ui.graph.v1.select_only"]
+summary = "在节点图编辑器 `node` 的元素中只选中图元素 `element`（0：一个都不选），从最后一个子节点开始处理。"
+keywords = ["单独选中", "选中图元素"]
+details = '''
+在节点图编辑器 `node` 的元素中只选中图元素 `element`（0：一个都不选），从最后一个子节点开始处理，发出 `set_selected` 的那些事件（Godot 的 `GraphEdit.set_selected`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，`element` 不是图元素时返回 `INVALID`。
+'''
+source = "5f7179ae346a88c7"
+
+["luna.ui.graph.v1.set_connection_activity"]
+summary = "设置节点图编辑器 `node` 中一个连接的 `activity`（0..1；Godot 的 `set_connection_activity`）。"
+keywords = ["连接活跃度", "连线高亮"]
+details = '''
+设置节点图编辑器 `node` 中从 `from` 的端口 `from_port` 到 `to` 的端口 `to_port` 的连接的 `activity`（0..1，连接的颜色向主题的 `activity` 靠近的程度；Godot 的 `set_connection_activity`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，缺少 `from` 或 `to` 时返回 `INVALID`。
+'''
+source = "a8b7f4245758b91d"
+
+["luna.ui.graph.v1.set_position_offset"]
+summary = "把图元素 `node` 移到图空间中的 `at`（Godot 的 `set_position_offset`）；位置改变时发出 `position_offset_changed`，原因为 api。"
+keywords = ["移动图元素", "节点位置"]
+details = '''
+把图元素 `node` 移到图空间中的 `at`（Godot 的 `set_position_offset`）；位置改变时发出 `position_offset_changed`，原因为 api。`node` 不是图元素时返回 `NOT_FOUND`。
+'''
+source = "a3311121265336b9"
+
+["luna.ui.graph.v1.set_scroll_offset"]
+summary = "把节点图编辑器 `node` 滚动到 `at`，限制在它的滚动范围减去上次布局的尺寸之内（Godot 的 `set_scroll_offset`）。"
+keywords = ["滚动画布", "滚动偏移"]
+details = '''
+把节点图编辑器 `node` 滚动到 `at`，限制在它的滚动范围减去上次布局的尺寸之内（Godot 的 `set_scroll_offset`）。不发出事件。`node` 不是节点图编辑器时返回 `NOT_FOUND`。
+'''
+source = "7467ed0a95e632f0"
+
+["luna.ui.graph.v1.set_selected"]
+summary = "图元素 `node` 可选时选中（`selected` 为 1）或取消选中它（Godot 的 `GraphElement.set_selected`）。"
+keywords = ["选中节点", "取消选中节点"]
+details = '''
+图元素 `node` 可选时选中（`selected` 为 1）或取消选中它（Godot 的 `GraphElement.set_selected`）：状态改变时，它发出 `node_selected` 或 `node_deselected`，然后它的节点图编辑器发出同样的事件，`item` 为该元素，原因为 api。`node` 不是图元素时返回 `NOT_FOUND`。
+'''
+source = "a93a247f3570d82a"
+
+["luna.ui.graph.v1.set_slot"]
+summary = "设置图节点 `node` 的第 `index` 个插槽（Godot 的 `set_slot`）：端口的启用、类型、颜色和图标，以及是否绘制它的 `slot` 框。"
+keywords = ["设置插槽", "端口类型", "插槽颜色"]
+details = '''
+设置图节点 `node` 的第 `index` 个插槽（Godot 的 `set_slot`）：左侧（输入）和右侧（输出）端口的启用、类型、颜色和图标（0：主题的 `port`），以及是否绘制 `slot` 框。它发出 `slot_updated`（`i0` 为下标），原因为 api；空白的插槽（两个端口都关闭、类型为 0、白色、没有图标）则被静默地清除。`node` 不是图节点时返回 `NOT_FOUND`，下标为负时返回 `INVALID`。
+'''
+source = "c0c34911080aa61a"
+
+["luna.ui.graph.v1.set_type_rule"]
+summary = "添加（`on` 为 1）或移除节点图编辑器 `node` 的一条类型规则。"
+keywords = ["连接类型规则", "端口类型"]
+details = '''
+添加（`on` 为 1）或移除节点图编辑器 `node` 的一条类型规则：`rule` 为 0 时，类型为 `a` 的输出可以连到类型为 `b` 的输入（Godot 的 `add_valid_connection_type`）；为 1 或 2 时，在类型为 `a` 的已连接输出或输入端口上按下会断开它的连接（`add_valid_left_disconnect_type`、`add_valid_right_disconnect_type`）。`node` 不是节点图编辑器时返回 `NOT_FOUND`，其他规则返回 `INVALID`。
+'''
+source = "3a4eec665b644398"
+
+["luna.ui.graph.v1.set_zoom"]
+summary = "把节点图编辑器 `node` 缩放到 `zoom`，限制在它的 `zoom_min`..`zoom_max` 之内。"
+keywords = ["缩放画布", "节点图缩放"]
+details = '''
+把节点图编辑器 `node` 缩放到 `zoom`，限制在它的 `zoom_min`..`zoom_max` 之内，并在节点图编辑器显示时让 `center`（它的矩形空间；`custom` 为 0 时为它的中心）下方的图上的点保持不动（Godot 的 `set_zoom_custom` 和 `set_zoom`）。缩放改变时发出 `scroll_offset_changed`（`f0`、`f1` 为滚动偏移），原因为 api。`node` 不是节点图编辑器时返回 `NOT_FOUND`。
+'''
+source = "16e9a5185bcda32f"
+
+["luna.ui.item_list.v1.deselect"]
+summary = "取消选择条目列表 `node` 的条目 `item`，`item` 为 0 时取消选择所有条目。"
+keywords = ["取消选择条目", "条目列表"]
+details = '''
+取消选择条目列表 `node` 的条目 `item`（Godot 的 `deselect`；单选模式下列表随后没有当前条目），`item` 为 0 时取消选择所有条目，不留当前条目（Godot 的 `deselect_all`）。不发出事件。`node` 不是条目列表或 `item` 不是它的条目时返回 `NOT_FOUND`。
+'''
+source = "e1e9bf2b0ca6aee2"
+
+["luna.ui.item_list.v1.select"]
+summary = "选中条目列表 `node` 的条目 `item`：`single` 为 1 或处于单选模式时单独选中并作为当前条目，否则加入选择。"
+keywords = ["选中条目", "条目列表选择"]
+details = '''
+选中条目列表 `node` 的条目 `item`（Godot 的 `select`）：`single` 为 1 或处于单选模式时，它成为唯一选中的条目和列表的当前条目；否则它加入选择。不可选或被禁用的条目保持原样。不发出事件。`node` 不是条目列表或 `item` 不是它的条目时返回 `NOT_FOUND`。
+'''
+source = "7229cf7129c713c9"
+
+["luna.ui.line_edit.v1.edit"]
+summary = "让单行文本框进入编辑模式（`edit` 为 1，获取焦点和输入法）或退出编辑模式（0）。"
+keywords = ["编辑模式", "进入编辑", "输入框编辑"]
+details = '''
+`edit` 为 1 时让单行文本框 `node` 进入编辑模式（获取焦点，请求输入法和屏幕键盘）；为 0 时退出编辑模式，丢弃未完成的输入法组字。模式改变时发出 `editing_toggled`（`i0` 为 1 表示进入），原因为 api。`node` 不是单行文本框时返回 `NOT_FOUND`。
+'''
+source = "126d7c1d769a7689"
+
+["luna.ui.line_edit.v1.menu_option"]
+summary = "执行单行文本框的上下文菜单动作：0 剪切，1 复制，2 粘贴，3 清空，4 全选，5 撤销，6 重做。"
+keywords = ["剪切复制粘贴", "右键菜单", "输入框菜单"]
+details = '''
+像单行文本框 `node` 的菜单那样执行上下文菜单动作 `option`：0 剪切，1 复制，2 粘贴，3 清空，4 全选，5 撤销，6 重做。不可编辑的输入框上，会改变文字的动作什么都不做；文字改变时发出 `text_changed`（负载为文字），原因为 api。`node` 不是单行文本框时返回 `NOT_FOUND`，其他选项返回 `INVALID`。
+'''
+source = "398ef073f5eba525"
+
+["luna.ui.line_edit.v1.select"]
+summary = "选中单行文本框的第 `from`..`to` 个字符（0、0 取消选择；`to` 小于 0 表示末尾）。"
+keywords = ["选中文字", "输入框选区"]
+details = '''
+在允许选择时选中单行文本框 `node` 的第 `from`..`to` 列（按字符而不是字节计）：`from` 为 0 且 `to` 为 0 时取消选择，`to` 小于 0 或超出末尾时表示末尾，`from` 限制在文字之内，空范围什么都不改变。文本光标保持原位。不发出事件。`node` 不是单行文本框时返回 `NOT_FOUND`。
+'''
+source = "4ae188a76cbce90d"
+
+["luna.ui.line_edit.v1.spin_box_apply"]
+summary = "提交数字输入框中键入的文字：把它作为常量算术表达式求值并设置值，否则恢复原值。"
+keywords = ["数字输入框", "表达式求值", "提交数值"]
+details = '''
+提交数字输入框 `node` 的单行文本框中的文字：去掉前缀和后缀，其余部分作为常量算术表达式（`10+5`、`2*(3-1)`、`PI`）求值，结果通过范围设置为值（限制并吸附；值改变时发出 `value_changed`，原因为 api）；无法解析的文字被替换为当前值。`node` 不是数字输入框时返回 `NOT_FOUND`。
+'''
+source = "db9cd65a1a49e843"
+
+["luna.ui.menu.v1.activate_item"]
+summary = "像点击或 `ui_accept` 那样激活弹出菜单 `menu` 的第 `index` 项：菜单隐藏，然后菜单发出 `id_pressed`。"
+keywords = ["激活菜单项", "点击菜单项"]
+details = '''
+像点击或 `ui_accept` 那样激活弹出菜单 `menu` 的第 `index` 项：隐藏各级父菜单，直到第一个对这种菜单项保持打开的菜单；除非菜单自己保持打开，也隐藏它；然后菜单发出 `id_pressed`（`item` 为该菜单项，`i0` 为它的 id，`i1` 为它的下标；原因为 api）。拥有该菜单的选项按钮会选中该项并发出 `item_selected`。勾选状态保持不变。`menu` 不是弹出菜单时返回 `NOT_FOUND`，`index` 不是菜单项或是分隔线时返回 `INVALID`。
+'''
+source = "6a293188ea007ff9"
+
+["luna.ui.menu.v1.option_select"]
+summary = "选中选项按钮 `node` 的第 `index` 项（-1 表示没有），不发出 `item_selected`：只有该项显示为已勾选，按钮显示它的文字和图标。"
+keywords = ["选项按钮", "下拉选择"]
+details = '''
+选中选项按钮 `node` 的第 `index` 项（-1 表示没有），不发出 `item_selected`：只有该项显示为已勾选，按钮显示它的文字和图标。`node` 不是选项按钮时返回 `NOT_FOUND`，`index` 不是菜单项时返回 `INVALID`。
+'''
+source = "0d439e0cb0ad4ebb"
+
+["luna.ui.menu.v1.set_focused_item"]
+summary = "高亮弹出菜单 `menu` 的第 `index` 项（-1 清除高亮），不发出事件。"
+keywords = ["高亮菜单项", "菜单焦点"]
+details = '''
+高亮弹出菜单 `menu` 的第 `index` 项（-1 清除高亮），不发出事件。`menu` 不是弹出菜单时返回 `NOT_FOUND`，`index` 不是菜单项时返回 `INVALID`。
+'''
+source = "9f96dabf99668b5d"
+
+["luna.ui.menu.v1.show_popup"]
+summary = "在菜单按钮或选项按钮 `node` 下方弹出它的菜单，高亮选中的项（选项按钮）或第一个启用的项。"
+keywords = ["弹出菜单", "打开菜单", "下拉菜单"]
+details = '''
+在菜单按钮或选项按钮 `node` 下方弹出它的菜单，高亮选中的项（选项按钮）或第一个启用的项；菜单按钮发出 `about_to_popup`，并在菜单显示期间显示为按下。`node` 是弹出菜单时，它在自己的位置弹出，并缩小到内容的大小。`node` 不是这几种之一时返回 `NOT_FOUND`。
+'''
+source = "0b79e64ef6dec10e"
+
+["luna.ui.rich_text.v1.append_text"]
+summary = "把富文本标签 `node` 的 `luna-ui::rich_append` blob 追加到它的文档（`bbcode` 时为 Godot 的 `append_text`，否则为 `add_text`）。"
+keywords = ["追加富文本", "追加文字"]
+details = '''
+把富文本标签 `node` 的 `luna-ui::rich_append` blob 追加到它的文档（`bbcode` 时为 Godot 的 `append_text`，否则为 `add_text`）；未闭合的标记在下一次追加时仍然打开。`luna-ui::text` blob 保持不变。不发出事件。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "cffdc4238b354fff"
+
+["luna.ui.rich_text.v1.clear"]
+summary = "清空富文本标签 `node` 的文档并闭合它的标记（Godot 的 `clear`）；`luna-ui::text` blob 保持不变。"
+keywords = ["清空富文本", "清除文档"]
+details = '''
+清空富文本标签 `node` 的文档并闭合它的标记（Godot 的 `clear`）；`luna-ui::text` blob 保持不变。不发出事件。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "82c7cc50fa4e63a4"
+
+["luna.ui.rich_text.v1.deselect"]
+summary = "清除富文本标签 `node` 的选区（Godot 的 `deselect`）。"
+keywords = ["清除选区", "取消选中文字"]
+details = '''
+清除富文本标签 `node` 的选区（Godot 的 `deselect`）。不发出事件。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "47cbd7e65d887ad0"
+
+["luna.ui.rich_text.v1.menu_option"]
+summary = "像菜单项那样执行富文本标签 `node` 的上下文菜单选项 `option`（Godot 的 `menu_option`）：0 复制，1 全选。"
+keywords = ["富文本菜单", "复制富文本"]
+details = '''
+像菜单项那样执行富文本标签 `node` 的上下文菜单选项 `option`（Godot 的 `menu_option`）：0 把选区复制到剪贴板，没有选区时复制不含标记的全部文字；1 全选。其他选项什么都不做。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "d7aacd0edb067814"
+
+["luna.ui.rich_text.v1.pop"]
+summary = "闭合富文本标签 `node` 文档中最内层的标记、直到最内层上下文的标记，或全部标记。"
+keywords = ["闭合标记", "富文本标记"]
+details = '''
+闭合富文本标签 `node` 文档中的标记：`mode` 为 0 时闭合最内层的一个（Godot 的 `pop`），1 闭合直到并包括最内层上下文的标记（`pop_context`），2 闭合全部（`pop_all`）。不发出事件。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "c835679b4b2b6c5b"
+
+["luna.ui.rich_text.v1.scroll_to"]
+summary = "把富文本标签 `node` 滚动到换行后的第 `index` 行（Godot 的 `scroll_to_line`），`paragraph` 为 1 时滚动到第 `index` 段（`scroll_to_paragraph`）。"
+keywords = ["滚动到行", "滚动到段落"]
+details = '''
+把富文本标签 `node` 滚动到换行后的第 `index` 行（Godot 的 `scroll_to_line`），`paragraph` 为 1 时滚动到第 `index` 段（`scroll_to_paragraph`）：0 及以下滚动到顶部，超出最后一个时滚动到末尾。移动时它的滚动条发出 `value_changed`。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "ec1664ab5ba8d069"
+
+["luna.ui.rich_text.v1.select_all"]
+summary = "在 `selection_enabled` 打开时选中富文本标签 `node` 的全部文字（Godot 的 `select_all`）；选区显示在它的 `UiRichTextState` 中。"
+keywords = ["全选富文本", "选中全部文字"]
+details = '''
+在 `selection_enabled` 打开时选中富文本标签 `node` 的全部文字（Godot 的 `select_all`）；选区显示在它的 `UiRichTextState` 中。不发出事件。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "cf8f4d8b302eb634"
+
+["luna.ui.rich_text.v1.selected_text"]
+summary = "把富文本标签 `node` 选中的文字（Godot 的 `get_selected_text`）写入它的 `luna-ui::rich_selected` blob。"
+keywords = ["读取选中文字", "富文本选区"]
+details = '''
+把富文本标签 `node` 选中的文字（Godot 的 `get_selected_text`：文字，每个段落结尾一个换行符，每张图片一个空格）写入它的 `luna-ui::rich_selected` blob；没有选区或 `selection_enabled` 关闭时为空。`node` 不是富文本标签时返回 `NOT_FOUND`。
+'''
+source = "56f4db48d0d40334"
+
+["luna.ui.scroll.v1.ensure_visible"]
+summary = "按上次布局，让滚动容器 `node` 以最小的滚动量完整显示它的后代 `control`（Godot 的 `ensure_control_visible`）。"
+keywords = ["滚动到控件", "确保可见"]
+details = '''
+按上次布局，让滚动容器 `node` 以最小的滚动量完整显示它的后代 `control`（Godot 的 `ensure_control_visible`）；比视图大的控件显示它的右端和底端。滚动条无法移动的轴保持不动。`node` 不是滚动容器时返回 `NOT_FOUND`，`control` 不在它里面时返回 `INVALID`。
+'''
+source = "89b7f88083b758ec"
+
+["luna.ui.scroll.v1.set_scroll"]
+summary = "把滚动容器 `node` 水平（`vertical` 为 0）或垂直（1）滚动到 `value` 像素。"
+keywords = ["设置滚动位置", "滚动容器"]
+details = '''
+把滚动容器 `node` 水平（`vertical` 为 0）或垂直（1）滚动到 `value` 像素，限制在它的滚动条的范围之内（Godot 的 `set_h_scroll` 和 `set_v_scroll`）。滚动条移动时发出 `value_changed`；容器正在进行的手指拖动或甩动随之结束，已经滚动过时发出 `scroll_ended`。原因为 api。`node` 不是滚动容器时返回 `NOT_FOUND`。
+'''
+source = "67f92d9dd1add10b"
+
+["luna.ui.tabs.v1.ensure_visible"]
+summary = "滚动选项卡栏或选项卡容器 `node` 中被裁剪的选项卡，让选项卡 `tab` 被绘制出来（Godot 的 `ensure_tab_visible`）。"
+keywords = ["显示选项卡", "滚动选项卡"]
+details = '''
+滚动选项卡栏或选项卡容器 `node` 中被裁剪的选项卡，让选项卡 `tab` 被绘制出来（Godot 的 `ensure_tab_visible`）。`node` 不是选项卡栏或选项卡容器时返回 `NOT_FOUND`，`tab` 超出范围时返回 `INVALID`。
+'''
+source = "386f758e43aa4066"
+
+["luna.ui.tabs.v1.move_tab"]
+summary = "把选项卡栏 `node` 的选项卡 `from` 移到下标 `to`；当前选项卡跟随它原来的选项卡，不发出事件。"
+keywords = ["移动选项卡", "选项卡排序"]
+details = '''
+把选项卡栏 `node` 的选项卡 `from` 移到下标 `to`；当前选项卡跟随它原来的选项卡，不发出事件。在选项卡容器上，这会移动页面和它的选项卡。`node` 不是选项卡栏或选项卡容器时返回 `NOT_FOUND`，`from` 或 `to` 超出范围时返回 `INVALID`。
+'''
+source = "4c53276d99d28a39"
+
+["luna.ui.tabs.v1.select"]
+summary = "把选项卡栏或选项卡容器 `node` 的选项卡 `tab` 设为当前选项卡（-1：没有，在允许取消选择或没有可选选项卡时），与 Godot 的 `set_current_tab` 相同。"
+keywords = ["切换选项卡", "选中选项卡", "当前选项卡"]
+details = '''
+把选项卡栏或选项卡容器 `node` 的选项卡 `tab` 设为当前选项卡（-1：没有，在允许取消选择或没有可选选项卡时），与 Godot 的 `set_current_tab` 相同：发出 `tab_selected`，选项卡改变时再发出 `tab_changed`（选项卡容器以 `item` 为页面再发出一次）。不在根节点树中的选项卡容器保留这个选项卡，直到它进入某棵树。原因为 api。`node` 不是选项卡栏或选项卡容器时返回 `NOT_FOUND`，`tab` 超出范围或不允许取消选择时返回 `INVALID`。
+'''
+source = "350ff00448764b6e"
+
+["luna.ui.tabs.v1.select_available"]
+summary = "选中选项卡栏或选项卡容器 `node` 中下一个（`forward` 为 1）或上一个（0）既未禁用也未隐藏的选项卡，不回绕。"
+keywords = ["下一个选项卡", "上一个选项卡"]
+details = '''
+选中选项卡栏或选项卡容器 `node` 中下一个（`forward` 为 1）或上一个（0）既未禁用也未隐藏的选项卡，不回绕，并发出 `tab_selected` 和 `tab_changed`。原因为 api。`node` 不是选项卡栏或选项卡容器时返回 `NOT_FOUND`，没有这样的选项卡时返回 `FAILED`。
+'''
+source = "ac59bf9280b7fe74"
+
+["luna.ui.text_edit.v1.action"]
+summary = "在多行文本框上执行一个编辑动作：撤销、重做、历史、选择、下一个匹配项、上方或下方的文本光标、清空。"
+keywords = ["撤销重做", "编辑动作", "多光标"]
+details = '''
+用每个文本光标在多行文本框 `node` 上执行编辑动作 `action`，与 Godot 的同名方法相同：0 撤销，1 重做（两者在不可编辑时什么都不做），2 清除撤销历史，3 标记已保存的版本，4 全选，5 取消选择，6 删除选区，7 选中每个文本光标下的单词，8 为下一个匹配项添加选区，9 跳到下一个匹配项，10 在每个文本光标下方添加一个文本光标，11 在上方添加，12 移除次要的文本光标，13 清空文字。发出动作产生的事件（`lines_edited_from`、`text_set`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，其他动作返回 `INVALID`。
+'''
+source = "afb37e442d83c476"
+
+["luna.ui.text_edit.v1.add_caret"]
+summary = "在多行文本框的某行某列添加一个文本光标并返回它的下标（那里已有文本光标或选区时为 -1）。"
+keywords = ["添加光标", "多光标编辑"]
+details = '''
+在多行文本框 `node` 的（`line`，`column`）处添加一个文本光标，位置限制在文字之内，并返回它的 `index`；多光标关闭或那里已有文本光标或选区时为 -1。在帧末发出 `caret_changed`，原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`。
+'''
+source = "66dd1b6a93f145f2"
+
+["luna.ui.text_edit.v1.add_gutter"]
+summary = "在多行文本框 `node` 的下标 `at` 处添加一个边栏（为负或超出末尾：最后；Godot 的 `add_gutter`）。"
+keywords = ["添加边栏", "行号边栏"]
+details = '''
+在多行文本框 `node` 的下标 `at` 处添加一个边栏（为负或超出末尾：最后；Godot 的 `add_gutter`）：一个绘制出来的字符串边栏，宽 24 个单位，各行在其中不显示内容，后面边栏的单元格随它们的边栏右移。返回它的 `index` 并发出 `gutter_added`，原因为 api。它的名称、类型、宽度和标志在 `luna-ui::gutters` blob 中。`node` 不是多行文本框时返回 `NOT_FOUND`。
+'''
+source = "469b9eee85cbd15d"
+
+["luna.ui.text_edit.v1.clipboard"]
+summary = "像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`。"
+keywords = ["剪切粘贴", "复制文字", "粘贴主选区"]
+details = '''
+像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`：0 剪切、1 复制选区（`empty_selection_clipboard` 时没有选区则取整行），2 粘贴剪贴板，3 在指针处（一个文本光标）或每个文本光标处粘贴主选区并获取焦点。不可编辑时剪切和粘贴什么都不做。发出编辑产生的事件（立即发出 `lines_edited_from`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，其他操作返回 `INVALID`。
+'''
+source = "ace4f08abe8e610c"
+
+["luna.ui.text_edit.v1.merge_gutters"]
+summary = "把多行文本框 `node` 中第 `from_line` 行在可覆盖边栏里显示的内容复制到第 `to_line` 行有内容的地方（Godot 的 `merge_gutters`）。"
+keywords = ["合并边栏", "边栏内容"]
+details = '''
+把多行文本框 `node` 中第 `from_line` 行在可覆盖边栏里显示的内容复制到第 `to_line` 行有内容的地方（Godot 的 `merge_gutters`）：文字和颜色、图标和颜色、元数据，以及设置了的可点击。两行相同或其中一行超出末尾时什么都不做。`node` 不是多行文本框时返回 `NOT_FOUND`，行号为负时返回 `INVALID`。
+'''
+source = "4c84e908cadf2e49"
+
+["luna.ui.text_edit.v1.remove_gutter"]
+summary = "移除多行文本框 `node` 的边栏 `gutter` 及各行在其中显示的内容（Godot 的 `remove_gutter`）；后面边栏的单元格随它们的边栏左移。"
+keywords = ["移除边栏", "删除边栏"]
+details = '''
+移除多行文本框 `node` 的边栏 `gutter` 及各行在其中显示的内容（Godot 的 `remove_gutter`）；后面边栏的单元格随它们的边栏左移。发出 `gutter_removed`，原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，没有边栏 `gutter` 时返回 `INVALID`。
+'''
+source = "a21c45b687dd44d3"
+
+["luna.ui.text_edit.v1.remove_text"]
+summary = "作为一个可撤销的步骤删除多行文本框中的一段文字；其中的文本光标移到它的起点，其后的文本光标向前移。"
+keywords = ["删除文字", "删除文本范围"]
+details = '''
+作为一个可撤销的步骤删除多行文本框 `node` 中从（`from_line`，`from_column`）到（`to_line`，`to_column`）的文字，不可编辑时也一样（Godot 的 `remove_text`）：其中的文本光标移到它的起点，其后的文本光标向前移。立即发出 `lines_edited_from`（`i0` 为 `to_line`，`i1` 为 `from_line`），并在帧末发出 `text_changed`，原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，位置在文字之外或终点在起点之前时返回 `INVALID`。
+'''
+source = "018e1199cd2a2f9f"
+
+["luna.ui.text_edit.v1.select"]
+summary = "用多行文本框的一个文本光标从起点选到光标位置（限制在文字之内；两者重合时不选中）。"
+keywords = ["选中文本", "设置选区"]
+details = '''
+用多行文本框 `node` 的文本光标 `caret` 从（`origin_line`，`origin_column`）选到（`caret_line`，`caret_column`）（Godot 的 `select`；行和列按字符计，限制在文字之内），并把文本光标移到那里；两者重合或选择关闭时什么都不选中。文本光标移动过时在帧末发出 `caret_changed`，原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，没有文本光标 `caret` 时返回 `INVALID`。
+'''
+source = "4ebfe4511f2ba58e"
+
+["luna.ui.tree.v1.create_item"]
+summary = "在树 `node` 中创建一个树项（Godot 的 `create_item`）：放在树项 `parent` 之下的 `index` 处（-1 或超出末尾：最后）。"
+keywords = ["创建树项", "添加树节点", "树形列表"]
+details = '''
+在树 `node` 中创建一个树项（Godot 的 `create_item`）：放在树项 `parent` 之下的 `index` 处（-1 或超出末尾：最后）；`parent` 为 0 时，树还没有根则作为根，否则作为根的子项。返回新的树项。`node` 不是树或 `parent` 不是它的树项时返回 `NOT_FOUND`。
+'''
+source = "f18a29cd1838556c"
+
+["luna.ui.tree.v1.drop_target"]
+summary = "在树 `node` 的点（`x`，`y`）处拖动会放到哪里：树项和它的放置区段（Godot 的 `get_drop_section_at_position`）。"
+keywords = ["拖放位置", "放置区段"]
+details = '''
+按树的 `drop_mode_flags`，在树 `node` 矩形空间中的点（`x`，`y`）处拖动会放到哪里（Godot 的 `get_drop_section_at_position`，用那里的树项）：`item` 和它的 `section`，-1 在它之前，0 在它上面，1 在它之后，2 作为它的第一个子项；不会放下或没有放置模式时，没有树项，`section` 为 -100。`node` 不是树时返回 `NOT_FOUND`。
+'''
+source = "1e9e4e290b935c68"
+
+["luna.ui.tree.v1.edit_selected"]
+summary = "编辑树 `node` 的光标单元格（Godot 的 `edit_selected`）：可编辑的勾选单元格切换状态，树发出 `item_edited`。"
+keywords = ["编辑单元格", "树项编辑"]
+details = '''
+编辑树 `node` 的光标单元格（Godot 的 `edit_selected`）：可编辑的勾选单元格切换状态，树发出 `item_edited`；可编辑的字符串单元格或数值范围在单元格上方打开它的内联编辑器，选项范围在下方打开它的选项菜单，自定义单元格先发出 `custom_popup_edited` 再发出 `item_edited`。单元格进入编辑时返回 `edited` 为 1。`node` 不是树或没有选中任何内容时返回 `NOT_FOUND`。
+'''
+source = "1847aec5d608b37b"
+
+["luna.ui.tree.v1.propagate_check"]
+summary = "Godot 的 `propagate_check`：把 `item` 在 `column` 中的勾选状态向下传到它的子树，并调整它上方的树项。"
+keywords = ["传播勾选", "勾选状态"]
+details = '''
+Godot 的 `propagate_check`：`item` 下方的树项采用它在 `column` 中的勾选状态，它上方的树项根据各自的子项变为已勾选、未勾选或不确定。`report` 为 1 时，树依次为 `item`、按先序为它下方的每个树项、再为它上方的每个树项发出 `check_propagated_to_item`。`item` 不是树的树项或 `column` 超出范围时返回 `NOT_FOUND`。
+'''
+source = "a1079491e0b5c800"
+
+["luna.ui.tree.v1.scroll_to_item"]
+summary = "在下一次布局时垂直滚动 `item` 所在的树，让该树项显示出来，`center` 为 1 时居中（Godot 的 `scroll_to_item`）。"
+keywords = ["滚动到树项", "定位树项"]
+details = '''
+在下一次布局时垂直滚动 `item` 所在的树，让该树项显示出来，`center` 为 1 时居中（Godot 的 `scroll_to_item`）。`item` 不是树的树项时返回 `NOT_FOUND`。
+'''
+source = "65d0b2e8ef7dc1ba"
+
+["luna.ui.tree.v1.select"]
+summary = "选中树 `node` 中 `item` 的单元格 `column`：`add` 为 0 时在任何模式下都作为树唯一的选择（Godot 的 `set_selected`）。"
+keywords = ["选中树项", "树选择"]
+details = '''
+选中树 `node` 中 `item` 的单元格 `column`：`add` 为 0 时在任何模式下都作为树唯一的选择（Godot 的 `set_selected`），`add` 为 1 时与 Godot 的 `TreeItem.select` 相同（多选模式下该单元格加入选择，并静默地获得光标）。不处于多选模式时，以及多选模式下的 `set_selected`，树会发出它的选择事件。`item` 为 0 时取消选择所有单元格并忘掉光标（Godot 的 `deselect_all`，静默）。`node` 不是树、`item` 不是它的树项或 `column` 超出范围时返回 `NOT_FOUND`。
+'''
+source = "9930fef5d2494ec3"
+
+["luna.ui.tree.v1.set_collapsed"]
+summary = "折叠（`collapsed` 为 1）或展开 `item`，`recursive` 为 1 时也包括它下方的每个树项（Godot 的 `set_collapsed` 和 `set_collapsed_recursive`）。"
+keywords = ["折叠树项", "展开树项"]
+details = '''
+折叠（`collapsed` 为 1）或展开 `item`，`recursive` 为 1 时也包括它下方的每个树项（Godot 的 `set_collapsed` 和 `set_collapsed_recursive`）：位于折叠子树中的光标移到该树项上，每次改变发出 `item_collapsed`。`item` 不是树的树项时返回 `NOT_FOUND`。
+'''
+source = "9f7c44fd7f3f1019"
+
+["luna.ui.window.v1.grab_focus"]
+summary = "把窗口焦点交给窗口根节点 `window` 并把它提到最前；`luna.ui` 单例上的 `luna-ui::UiOverlays` 显示窗口焦点。"
+keywords = ["窗口焦点", "激活窗口", "置顶窗口"]
+details = '''
+把窗口焦点交给窗口根节点 `window` 并把它提到最前，`luna.ui` 单例上的 `luna-ui::UiOverlays` 显示窗口焦点：失去焦点的窗口发出 `window_focus_exited`，`window` 发出 `window_focus_entered`，`window` 之下的弹出窗口在帧末关闭。`luna-ui::UiWindow` 的标志含 16（从不获得焦点）的窗口只会被提到最前，原来获得焦点的窗口失去焦点。`window` 不是窗口根节点时返回 `NOT_FOUND`。
+'''
+source = "c969cac4d6f8a99a"
+
+["luna.ui.window.v1.hide"]
+summary = "立即隐藏窗口根节点 `window`：它持有的窗口焦点交给它的父窗口（或屏幕），弹出窗口发出 `popup_hidden`。"
+keywords = ["隐藏窗口", "关闭弹窗"]
+details = '''
+立即隐藏窗口根节点 `window`：它持有的窗口焦点交给它的父窗口（或屏幕），弹出窗口发出 `popup_hidden`，然后窗口发出 `visibility_changed`。`window` 不是窗口根节点时返回 `NOT_FOUND`。
+'''
+source = "ca1e88e58f53f7c0"
+
+["luna.ui.window.v1.popup"]
+summary = "在 `rect` 处显示窗口根节点 `window`（空矩形保留它原来的矩形），除非它的标志含 16（从不获得焦点），否则获取窗口焦点。"
+keywords = ["显示窗口", "弹出窗口", "打开弹窗"]
+details = '''
+在 `rect` 处显示窗口根节点 `window`（x、y、宽、高，以屏幕逻辑单位计；空矩形保留它原来的矩形）：发出 `about_to_popup`，然后窗口显示（除非它的 `luna-ui::UiWindow` 标志含 16，即从不获得焦点，否则获取窗口焦点）并发出 `visibility_changed`。本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。`window` 不是窗口根节点时返回 `NOT_FOUND`。
+'''
+source = "3a667a353d20f83c"
+
+["luna.ui.window.v1.popup_centered"]
+summary = "与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，至少 `size` 大（零：它自己的尺寸）。"
+keywords = ["居中弹窗", "居中显示窗口"]
+details = '''
+与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，至少 `size` 大（零：它自己的尺寸）。本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。不使用 `ratio`。`window` 不是窗口根节点时返回 `NOT_FOUND`。
+'''
+source = "c1682975850cac50"
+
+["luna.ui.window.v1.popup_centered_clamped"]
+summary = "与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，尺寸为 `size`（零：它自己的尺寸），但不超过屏幕的 `ratio`。"
+keywords = ["居中弹窗", "限制弹窗大小"]
+details = '''
+与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，尺寸为 `size`（零：它自己的尺寸），但不超过屏幕的 `ratio`。本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。`window` 不是窗口根节点时返回 `NOT_FOUND`。
+'''
+source = "3660345bc4ad4442"
+
+["luna.ui.window.v1.popup_centered_ratio"]
+summary = "与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，尺寸为屏幕尺寸的 `ratio`。"
+keywords = ["按比例弹窗", "居中弹窗"]
+details = '''
+与 `popup` 一样显示窗口根节点 `window`，在屏幕中居中，尺寸为屏幕尺寸的 `ratio`。本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。不使用 `size`。`window` 不是窗口根节点时返回 `NOT_FOUND`，`ratio` 不满足 0 < `ratio` <= 1 时返回 `INVALID`。
+'''
+source = "70e95cbcd1cfd9e8"
+
+["luna.ui.window.v1.set_popup_safe_rect"]
+summary = "设置已显示的窗口根节点 `window` 的弹出安全矩形，可从根节点上 `luna-ui::UiWindowState` 的 `safe_rect` 读取。"
+keywords = ["弹出安全矩形", "安全区域"]
+details = '''
+设置已显示的窗口根节点 `window` 的弹出安全矩形，可从根节点上 `luna-ui::UiWindowState` 的 `safe_rect` 读取；窗口隐藏后它重新读出为空。`window` 不是窗口根节点时返回 `NOT_FOUND`，没有显示时返回 `FAILED`。
+'''
+source = "ba1f9edfbd1024a2"
 
 ["op.ui.build"]
 summary = "用节点搭建界面：在屏幕根节点下生成控件，设置它们的属性并检查布局。"
-keywords = ["界面", "控件"]
+keywords = ["搭建界面", "创建控件", "界面布局", "添加按钮"]
+goal = '''
+一棵已布局的 UI 树，agent 可以检查它并点击其中的节点。
+'''
+steps = [
+    '在 `script.eval` 中生成一个带 `luna-ui::UiKind`（类型的符号，`luna.registry.symbol("button")`）的实体，并用 `luna.registry.attach` 把它挂到某个节点下；下一帧把它变成该类型的节点，并带上该类型的组件。',
+    "用 `luna.registry.set` 修改它的 `luna-ui::*` 组件（`UiPlace`、`UiCanvas`……）上的属性；用 `luna.registry.attach` 和 `luna.registry.detach` 移动节点。",
+    "从 `luna.registry.query(UiRoot, UiNode)` 出发沿 `Hierarchy` 遍历来读取这棵树，并从 `luna-ui::UiRect` 读取布局后的矩形；`ui.layout.explain` 说明节点为什么得到它的尺寸。",
+    "用 `ui.input.click` 点击，并用 `luna.registry.events(UiEvent, since)` 读取产生的事件。",
+]
+examples.1.title = "屏幕上的一个按钮；下一帧把它变成节点并完成布局"
 source = "462066ca456dc605"
+
+["ui.find"]
+title = "查找界面文字"
+summary = "按当前显示的语言，查找所显示文字包含某个字符串的 UI 节点。"
+keywords = ["查找文字", "查找节点", "界面文字"]
+details = '''
+匹配节点显示的内容：用当前语言解析的绑定消息（不匹配键本身），否则是它的 `luna-ui::text` blob；单行文本框的文字是玩家输入的内容。返回 `nodes`：`entity`、`text` 和 `rect`（x、y 以其根节点的逻辑单位计，然后是宽和高），按实体顺序排列。
+'''
+params.text = "节点显示的文字，或其中的一部分。"
+examples.1.title = "显示 OK 的节点"
+source = "4be59651a5b6af4f"
+
+["ui.input.click"]
+title = "点击界面"
+summary = "在节点或某个点上排入一次指针移动以及一次按键按下和松开。"
+keywords = ["模拟点击", "点击按钮", "鼠标点击"]
+details = '''
+输入在下一帧像用户输入一样被路由（悬停、焦点、捕获、冒泡），并标记为来自 agent；一帧之后读取它的效果（`luna-ui::UiEvent` 记录）。`at` 返回被点击的物理像素。其他指针输入（拖动、滚轮、触摸）以物理像素通过 platform.input.simulate 发送（Godot：通过 `Viewport::push_input` 发送的鼠标点击）。
+'''
+params.entity = "要点击其矩形中心的节点。"
+params.at = "或者屏幕逻辑单位中的一个点。"
+examples.1.title = "点击屏幕中央"
+examples.2.title = "右键点击一个点"
+source = "e412b179c2f6115f"
+
+["ui.layout.explain"]
+title = "解释界面布局"
+summary = "解释 UI 节点为什么得到它的矩形：放置、测量、排布槽和取整。"
+keywords = ["布局解释", "布局调试", "节点尺寸"]
+details = '''
+`placed_by` 是 `root`、`anchors` 或父节点的排布器（`box`、`center`），节点被放进该排布器的 `slot`。`measure` 存放内容最小尺寸，以及合并后的最小、期望和最大尺寸；`arranger` 是节点自己的排布器（Godot：Container 排序、`fit_child_in_rect`、合并最小尺寸）。
+'''
+params.entity = "UI 节点。"
+examples.1.title = "屏幕根节点"
+source = "e02741f01f603d3a"
+
+["ui.screenshot"]
+title = "界面截图"
+summary = "把最后一帧裁剪到某个节点的矩形，写成 PNG 文件（仅原生平台）。"
+keywords = ["界面截图", "节点截图", "控件截图"]
+details = '''
+裁剪区域是节点上一帧布局后的矩形，变换到屏幕上并向外取整到整像素；`x`、`y`、`width`、`height` 说明它的位置。它显示那里绘制的一切，而不只是这个节点（Godot：把 `Viewport.get_texture().get_image()` 裁剪到 `get_global_rect()`）。
+'''
+params.entity = "要捕获的节点（默认：屏幕根节点）。"
+params.path = "要写入的 PNG 文件；默认为临时目录中的 luna-ui-screenshot.png"
+examples.1.title = "整个屏幕"
+source = "5a206d5273a028fc"
+
+["ui.stats"]
+title = "界面统计"
+summary = "报告最后一帧做了多少 UI 工作：测量、排布和绘制的节点数、图元、批次、绘制调用、上传字节数、时间。"
+keywords = ["界面统计", "界面性能", "绘制调用"]
+details = '''
+`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随了宽度；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。
+'''
+examples.1.title = "最后一帧的计数器"
+source = "663d3f27b86c42bf"

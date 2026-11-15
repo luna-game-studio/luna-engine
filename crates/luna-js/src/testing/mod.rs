@@ -124,6 +124,8 @@ impl Host {
         let property = Descriptor::data(function.into(), hidden);
         rt.define_own_property(&global, &name, &property)
             .expect("the global object takes a property");
+        // Making `print` is the host's work, not a script's to pay for.
+        rt.forgive();
         Host { rt, printed }
     }
 

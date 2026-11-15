@@ -27,7 +27,7 @@ crates/luna-script/examples/guide/
   spin.test.ts            its tests (§13)
   docs/component/Spin.md  the Spin component's docs; its fields come from component()
   docs/<name>.md          operations, as for any module
-  docs/*.luna             other reference entries, as for any module
+  docs/api/<table>/<e>.md an API entry's docs; its fields and statuses come from the table
   api/<table>.luna        API tables it provides, with their .lock.luna (§7)
 ```
 
@@ -317,7 +317,7 @@ Test files themselves run on QuickJS-NG with every grant; the module under test 
 
 ## 14. Editor setup
 
-The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their docs), from the running App, so they always match the providers. The example program writes them, with a `tsconfig.json` mapping each module name to its declarations, for the script modules under a directory:
+The engine generates the TypeScript declarations editors need: `luna.d.ts` for the runtime and a `<module>.d.ts` per contract module (component interfaces and views, channel records, API entries with their summaries), from the running App, so they always match the providers. The example program writes them, with a `tsconfig.json` mapping each module name to its declarations, for the script modules under a directory:
 
 ```text
 cargo run -p luna-script --example luna-script-types -- crates/luna-script/examples

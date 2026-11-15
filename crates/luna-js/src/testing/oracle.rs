@@ -73,6 +73,10 @@ pub struct Outcome {
     pub printed: String,
     /// How it ended.
     pub ended: Ended,
+    /// When the oracle met one of its limits (its memory, its stack, the length of a
+    /// string), caught or not: how many lines it had printed before the first. What it
+    /// printed after, and how it ended, are not compared. Never set for `luna-js`.
+    pub limit: Option<usize>,
 }
 
 /// The program both engines run for `source`: the printer, then `source`.
@@ -127,7 +131,11 @@ pub fn run(source: &str) -> Result<Outcome, String> {
     let name = "program.js";
     if host.rt.compile(name, source, Goal::Script).is_err() {
         let (printed, ended) = (String::new(), Ended::SyntaxError);
-        return Ok(Outcome { printed, ended });
+        return Ok(Outcome {
+            printed,
+            ended,
+            limit: None,
+        });
     }
     host.rt.refuel(FUEL);
     let ended = match host.run(name, source) {
@@ -138,7 +146,11 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         },
     };
     let printed = host.take_output();
-    Ok(Outcome { printed, ended })
+    Ok(Outcome {
+        printed,
+        ended,
+        limit: None,
+    })
 }
 
 /// The line split into the numbers written in it and the text between them.

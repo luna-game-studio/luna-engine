@@ -9,6 +9,7 @@
 /* How a program ended. */
 enum { ENDED_NORMAL, ENDED_THREW, ENDED_SYNTAX_ERROR, ENDED_NEVER };
 
+
 /* How often QuickJS may ask whether to go on, about once per 10,000 jumps and calls,
    before a program counts as one that does not end. */
 #define ASKED_MOST 20000
@@ -23,6 +24,9 @@ typedef struct {
     Text printed;
     /* The name of the constructor of what was thrown. */
     Text constructor;
+    /* Whether QuickJS met one of its limits, and how many lines were printed then. */
+    int limited;
+    size_t limit_lines;
 } Outcome;
 
 static void push(Text *text, const char *bytes, size_t len)
@@ -66,6 +70,19 @@ static int push_value(JSContext *ctx, Text *text, JSValueConst value)
     }
     JS_FreeCString(ctx, bytes);
     return 0;
+}
+
+/* Called where QuickJS throws for one of its limits: records the first, with the lines
+   printed before it. */
+void luna_oracle_limit(JSContext *ctx)
+{
+    Outcome *outcome = JS_GetContextOpaque(ctx);
+    size_t i;
+    if (!outcome || outcome->limited)
+        return;
+    outcome->limited = 1;
+    for (i = 0; i < outcome->printed.len; i++)
+        outcome->limit_lines += outcome->printed.bytes[i] == '\n';
 }
 
 /* print(...values): a line of the values as strings, a space between them. */

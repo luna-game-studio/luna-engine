@@ -37,12 +37,7 @@ pub const COMPILED: Compiled = Compiled {
     call,
 };
 
-luna_abi::luna_module!(
-    Counter,
-    manifest = "counter.luna",
-    docs = [],
-    compiled = COMPILED
-);
+luna_abi::luna_module!(Counter, manifest = "counter.luna", compiled = COMPILED);
 
 const INCREMENT: u32 = COMPILED_IDS;
 const SCALE: u32 = COMPILED_IDS + 1;

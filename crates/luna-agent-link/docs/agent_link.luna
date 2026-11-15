@@ -1,5 +1,0 @@
-// luna.agent_link: the engine's connection to the MCP bridge.
-[docs]
-
-[entry agent_link.get kind=capability]
-summary = "Reports whether the engine is connected to the MCP bridge, and its URL."

@@ -26,7 +26,7 @@ pub(super) fn install(rt: &mut Runtime) {
 /// Checks, as a list the walk keeps grows by 4,096, that `bytes` more fit under the memory
 /// cap.
 fn fits(rt: &mut Runtime, count: usize, bytes: usize) -> Result<(), Exception> {
-    match !count.is_multiple_of(4096) || rt.heap.fits((count * bytes) as u64) {
+    match !count.is_multiple_of(4096) || rt.fits((count * bytes) as u64) {
         true => Ok(()),
         false => Err(Exception::terminated(Terminated::Memory)),
     }
