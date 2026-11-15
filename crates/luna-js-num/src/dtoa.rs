@@ -73,9 +73,12 @@ impl Mpb {
     }
 
     fn cmp(&self, b: &Mpb) -> std::cmp::Ordering {
-        self.len
-            .cmp(&b.len)
-            .then_with(|| self.tab[..self.len].iter().rev().cmp(b.tab[..b.len].iter().rev()))
+        self.len.cmp(&b.len).then_with(|| {
+            self.tab[..self.len]
+                .iter()
+                .rev()
+                .cmp(b.tab[..b.len].iter().rev())
+        })
     }
 
     /// `round(self / 2^shift)`; a negative `shift` multiplies.
@@ -322,11 +325,11 @@ const DIGITS_PER_LIMB: [u8; RADIX_MAX as usize - 1] = [
 
 /// radix^DIGITS_PER_LIMB, modulo 2^32.
 const RADIX_BASE: [u32; RADIX_MAX as usize - 1] = [
-    0x00000000, 0xcfd41b91, 0x00000000, 0x48c27395, 0x81bf1000, 0x75db9c97, 0x40000000,
-    0xcfd41b91, 0x3b9aca00, 0x8c8b6d2b, 0x19a10000, 0x309f1021, 0x57f6c100, 0x98c29b81,
-    0x00000000, 0x18754571, 0x247dbc80, 0x3547667b, 0x4c4b4000, 0x6b5a6e1d, 0x94ace180,
-    0xcaf18367, 0x0b640000, 0x0e8d4a51, 0x1269ae40, 0x17179149, 0x1cb91000, 0x23744899,
-    0x2b73a840, 0x34e63b41, 0x40000000, 0x4cfa3cc1, 0x5c13d840, 0x6d91b519, 0x81bf1000,
+    0x00000000, 0xcfd41b91, 0x00000000, 0x48c27395, 0x81bf1000, 0x75db9c97, 0x40000000, 0xcfd41b91,
+    0x3b9aca00, 0x8c8b6d2b, 0x19a10000, 0x309f1021, 0x57f6c100, 0x98c29b81, 0x00000000, 0x18754571,
+    0x247dbc80, 0x3547667b, 0x4c4b4000, 0x6b5a6e1d, 0x94ace180, 0xcaf18367, 0x0b640000, 0x0e8d4a51,
+    0x1269ae40, 0x17179149, 0x1cb91000, 0x23744899, 0x2b73a840, 0x34e63b41, 0x40000000, 0x4cfa3cc1,
+    0x5c13d840, 0x6d91b519, 0x81bf1000,
 ];
 
 /// The digits that always read back: 1 + ceil(53 / log2(radix)).
@@ -503,7 +506,13 @@ fn round_to_d(a: &mut Mpb, e_offset: i32, rnd: Round) -> (u64, i32) {
 }
 
 /// (m, e) with m × 2^(e − 53) = round(a × radix^f).
-fn mul_pow_round_to_d(a: &mut Mpb, radix1: u32, radix_shift: i32, f: i32, rnd: Round) -> (u64, i32) {
+fn mul_pow_round_to_d(
+    a: &mut Mpb,
+    radix1: u32,
+    radix_shift: i32,
+    f: i32,
+    rnd: Round,
+) -> (u64, i32) {
     let e_offset = mul_pow(a, radix1, radix_shift, f, false, 55);
     round_to_d(a, e_offset, rnd)
 }
@@ -584,8 +593,15 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                     ee = e0;
                     let mut mant;
                     loop {
-                        mant = mul_pow_round(m, e - 53, radix1, radix_shift, pp - ee, Round::NearestEven)
-                            .get_u64();
+                        mant = mul_pow_round(
+                            m,
+                            e - 53,
+                            radix1,
+                            radix_shift,
+                            pp - ee,
+                            Round::NearestEven,
+                        )
+                        .get_u64();
                         if mant < mant_max {
                             break;
                         }
@@ -594,14 +610,26 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                     let reads_back = |mant: u64, pp: i32| {
                         let mut tmp = Mpb::new();
                         tmp.set_u64(mant);
-                        mul_pow_round_to_d(&mut tmp, radix1, radix_shift, ee - pp, Round::NearestEven)
-                            == (m, e)
+                        mul_pow_round_to_d(
+                            &mut tmp,
+                            radix1,
+                            radix_shift,
+                            ee - pp,
+                            Round::NearestEven,
+                        ) == (m, e)
                     };
                     let mut found = p_found == 0 || reads_back(mant, pp);
                     if !found && radix == 10 {
                         // The neighbour on the other side of the exact value.
-                        let floor = mul_pow_round(m, e - 53, radix1, radix_shift, pp - ee, Round::TowardZero)
-                            .get_u64();
+                        let floor = mul_pow_round(
+                            m,
+                            e - 53,
+                            radix1,
+                            radix_shift,
+                            pp - ee,
+                            Round::TowardZero,
+                        )
+                        .get_u64();
                         let other = if floor == mant { mant + 1 } else { floor };
                         if other < mant_max && reads_back(other, pp) {
                             (mant, found) = (other, true);
@@ -626,11 +654,18 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
             }
             Format::Frac(n) => {
                 let n = n as i32;
-                let mut digits = mul_pow_round(m, e - 53, radix1, radix_shift, n, Round::NearestAway);
+                let mut digits =
+                    mul_pow_round(m, e - 53, radix1, radix_shift, n, Round::NearestAway);
                 // One more digit on the left, dropped when it is a zero.
                 let width = (ee + 1).max(1);
                 let start = q.len();
-                output_digits(&mut q, &mut digits, radix, (width + n) as usize, width as usize);
+                output_digits(
+                    &mut q,
+                    &mut digits,
+                    radix,
+                    (width + n) as usize,
+                    width as usize,
+                );
                 if q[start] == b'0' && q.len() - start >= 2 && q[start + 1] != b'.' {
                     q.remove(start);
                 }
@@ -643,7 +678,8 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
                 let shift = mul_pow(&mut mant_max, radix1, radix_shift, p, false, 0);
                 mant_max.shr_round(shift, Round::TowardZero);
                 loop {
-                    tmp1 = mul_pow_round(m, e - 53, radix1, radix_shift, p - ee, Round::NearestAway);
+                    tmp1 =
+                        mul_pow_round(m, e - 53, radix1, radix_shift, p - ee, Round::NearestAway);
                     if tmp1.cmp(&mant_max).is_lt() {
                         break;
                     }
@@ -658,7 +694,9 @@ fn dtoa(d: f64, radix: u32, format: Format, exponent: Exponent) -> String {
         Format::Fixed(n) => n as i32,
         _ => i32::from(DTOA_MAX_DIGITS[radix as usize - 2]) + 4,
     };
-    if exponent == Exponent::Always || (exponent == Exponent::Auto && (big_e <= -6 || big_e > e_max)) {
+    if exponent == Exponent::Always
+        || (exponent == Exponent::Auto && (big_e <= -6 || big_e > e_max))
+    {
         output_digits(&mut q, &mut tmp1, radix, p as usize, 1);
         big_e -= 1;
         if radix == 10 {
@@ -711,7 +749,8 @@ fn atod(text: &[u8], radix: u32, int_only: bool) -> f64 {
     let mut tmp0 = Mpb::new();
     let (mut cur_limb, mut limb_digits, mut digit_count) = (0u32, 0u32, 0u32);
     let (mut extra_digits, mut pos, mut dot_pos) = (0u32, 0i32, -1i32);
-    let is_dot = |p: usize| at(p) == b'.' && (p > p_start || to_digit(at(p + 1)) < radix) && !int_only;
+    let is_dot =
+        |p: usize| at(p) == b'.' && (p > p_start || to_digit(at(p + 1)) < radix) && !int_only;
     // Leading zeros.
     loop {
         if is_dot(p) {
@@ -846,7 +885,9 @@ fn atod(text: &[u8], radix: u32, int_only: bool) -> f64 {
                 over_or_under = Some(false);
             }
             (m, e) = match over_or_under {
-                None => mul_pow_round_to_d(&mut tmp0, radix1, radix_shift, expn, Round::NearestEven),
+                None => {
+                    mul_pow_round_to_d(&mut tmp0, radix1, radix_shift, expn, Round::NearestEven)
+                }
                 Some(_) => (0, 0),
             };
         }
@@ -900,7 +941,11 @@ pub(crate) struct Scanned {
 /// conversion).
 pub(crate) fn scan(text: &[u8], mut radix: u32, accept: Accept) -> Scanned {
     let at = |i: usize| text.get(i).copied().unwrap_or(0);
-    let sep: u16 = if accept.underscores { u16::from(b'_') } else { 256 };
+    let sep: u16 = if accept.underscores {
+        u16::from(b'_')
+    } else {
+        256
+    };
     let is_sep = |i: usize| u16::from(at(i)) == sep && i < text.len();
     let mut sep_allowed = sep;
     let mut scanned = Scanned {

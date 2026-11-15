@@ -26,7 +26,12 @@ fn ecma_layout(x: f64) -> String {
     } else {
         let point = if k > 1 { "." } else { "" };
         let sign = if n > 0 { '+' } else { '-' };
-        format!("{}{point}{}e{sign}{}", &digits[..1], &digits[1..], (n - 1).abs())
+        format!(
+            "{}{point}{}e{sign}{}",
+            &digits[..1],
+            &digits[1..],
+            (n - 1).abs()
+        )
     };
     format!("{}{body}", if x < 0.0 { "-" } else { "" })
 }
@@ -53,7 +58,10 @@ fn number_to_string_prints_the_fewest_digits_for_every_power_of_two() {
                     (mantissa.len(), mantissa.bytes().last().unwrap())
                 };
                 let ((at, ours), (_, theirs)) = (last(&text), last(&rust));
-                assert!(ours % 2 == 0 && theirs == ours + 1, "2^{exponent}: {text}, {rust}");
+                assert!(
+                    ours % 2 == 0 && theirs == ours + 1,
+                    "2^{exponent}: {text}, {rust}"
+                );
                 assert_eq!(text[..at - 1], rust[..at - 1], "2^{exponent}");
             }
         }
@@ -65,7 +73,10 @@ fn number_to_string_of_a_tie_between_shortest_digits_takes_the_even_one() {
     // Math.fround(78.793): 78.792999267578125 exactly, half way between two strings of 16
     // digits that both read back.
     assert_eq!(number_to_string(f64::from(78.793f32)), "78.79299926757812");
-    assert_eq!(number_to_string(2097152.0 + 1.0 / 2048.0), "2097152.0004882812");
+    assert_eq!(
+        number_to_string(2097152.0 + 1.0 / 2048.0),
+        "2097152.0004882812"
+    );
     for (x, text) in [
         (0.0, "0"),
         (-0.0, "0"),
@@ -130,7 +141,11 @@ fn to_fixed_to_exponential_and_to_precision_round_half_up_on_the_exact_value() {
         (0.0, 3, "0.00"),
         (-1.5, 1, "-2"),
     ] {
-        assert_eq!(to_precision(x, precision), text, "({x:e}).toPrecision({precision})");
+        assert_eq!(
+            to_precision(x, precision),
+            text,
+            "({x:e}).toPrecision({precision})"
+        );
     }
     for (x, radix, text) in [
         (255.0, 16, "ff"),
@@ -187,8 +202,22 @@ fn string_to_number_reads_every_literal_form_and_rounds_to_nearest_even() {
         .collect();
     assert_eq!(read(&half), 0.0, "exactly 2^-1075");
     for text in [
-        "1_000", "0x", "0x1g", "-0x10", "+0b1", "1e", "e5", ".", "infinity", "Infinity1",
-        "12abc", "0b2", "0o8", "1n", "１２", "--1",
+        "1_000",
+        "0x",
+        "0x1g",
+        "-0x10",
+        "+0b1",
+        "1e",
+        "e5",
+        ".",
+        "infinity",
+        "Infinity1",
+        "12abc",
+        "0b2",
+        "0o8",
+        "1n",
+        "１２",
+        "--1",
     ] {
         assert!(read(text).is_nan(), "Number({text:?}) is NaN");
     }

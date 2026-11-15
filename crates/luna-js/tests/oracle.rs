@@ -109,7 +109,10 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
     for (ours, theirs) in [
         ("5.9604644775390625e-8\n", "5.960464477539063e-8\n"),
         ("5.960464477539062e-8\n", "5.9604644775390625e-8\n"),
-        ("[5.960464477539063e-8, \"y\"]\n", "[5.9604644775390625e-8, \"x\"]\n"),
+        (
+            "[5.960464477539063e-8, \"y\"]\n",
+            "[5.9604644775390625e-8, \"x\"]\n",
+        ),
         ("1.5 2\n", "1.5\n"),
     ] {
         assert!(difference("power.js", &outcome(ours), &outcome(theirs)).is_some());
