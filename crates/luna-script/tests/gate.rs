@@ -19,7 +19,8 @@
 //! The typed tier's gates (feature `jit`) time the same two systems from the code the typed
 //! tier generates at load against their libraries in the same run, and how long that code
 //! takes to generate per function of the example modules (a function with an entry wrapper is
-//! two generated functions).
+//! two generated functions). The save gate writes the test counter's file with one function
+//! edited and runs frames until the code of that function and its callers is linked.
 //!
 //! The parallel gates run the system gate's system with `parallel` on over 1M rows on pools
 //! of 1, 8 and 12 threads (one replica per thread), and the large-scale study's frame of eight
@@ -752,7 +753,7 @@ mod tier {
 
     #[test]
     #[ignore = "timing gate: release build, pinned"]
-    fn a_save_reaches_the_new_code_within_50_ms() {
+    fn a_save_reaches_the_new_code_within_24_ms() {
         use luna_script::testing::jit_compiles;
         let manifest = install("gate-save").0;
         let mut app = app();
@@ -792,6 +793,7 @@ mod tier {
         }
         let median = median_us(times) / 1e3;
         println!("a save of the test counter to its new code linked: {median:.2} ms");
-        assert!(median <= 50.0, "{median:.2} ms");
+        // Twice the 12.0 ms measured on the Intel Core i5-14490F.
+        assert!(median <= 24.0, "{median:.2} ms");
     }
 }

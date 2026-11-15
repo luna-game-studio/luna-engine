@@ -445,6 +445,21 @@ With the typed tier in the build, `luna.script` watches script modules' files na
   - typing and lowering, which a load waits for: 63 to 77 µs for a module of one system;
   - a stripped release binary that loads a script module grows from 8.72 MB to 14.58 MB with the feature (+5.86 MB: Cranelift, `luna-jit`, and `luna-tsc`'s checker and typer).
 
+### 16.8 As built (J2)
+
+- **Settings.** `ScriptSettings.watch_ms` (0, off, by default) joins `jit`, which J1 already brought. `examples/demo`'s project sets `watch_ms` to 250 under `[when debug]`; `examples/gameplay` has no project file, so the App its tests build sets it in debug builds.
+- **The watch** is `luna.script.watch`, an exclusive system of `luna.script` in the `Last` stage, native only (`src/watch.rs`). Each loaded trusted script module that came from a directory registers its files (`Program::build`'s list) with their size and modification time; every `watch_ms` the system compares them. A changed module is checked first, then reloaded by `module.reload`, queued with `luna_app::invoke_async` for the frame's invoke boundary: the frame that sees the save runs the old module, the next one the new.
+- **A failed reload** (departure). `App::reload_module` unloads before it loads, so a load that fails leaves the module unloaded, which is not "keeps the old module running". The watch therefore builds the new program before it queues anything: every file transformed, every import checked against the module's dependencies (`ModuleContext::dependencies`, new). A source that does not read leaves the module running, and `script.list`'s `error` names the file, line and column until the next save. An error that only shows when the code runs (a throw in `load()`) still ends as a failed `module.reload` does, with the module unloaded and the error listed; the watch keeps looking at its files, and the next good save loads it again.
+- **Code kept across a reload.** Only a reload the watch queued keeps code; `module.reload` asked for by anyone else compiles everything again, and an unload frees the code, as in J1. The module keeps the typed tier's state of the load being replaced (`library::Kept`), and the next load:
+  - keeps the code of every typed function whose key and fingerprint are the same, if both loads were typed against the same declarations (contracts, provided tables and layouts, compared as text), and links those functions at once;
+  - lowers and compiles only the others, on the thread; a call from new code to a kept function goes to the kept code's address;
+  - holds the earlier loads' code through the functions that link it (`luna_jit::Library`'s slots each hold their code), so code is freed when the last function that links it is replaced or the module unloads.
+- **Numbers that code names things by stay the same across those loads** (departure: J1 numbered them per load). Kept code and new code run in one call, so a fault site, a thrown text and an interpreted function called through the trampoline have one number each for as long as code is kept: `luna_jit::lower::Names` carries them into the lowering, and the tier keeps the tables (sites by function key and offset, so a kept function's fault names its line in the edited file; interpreted functions by key and signature, ids from `0xE000_0000`; texts by content).
+- **Two saves within one compile.** The second load keeps what the first kept (the first's own compile never landed, so it has nothing else), and the first compile's result is dropped with its load.
+- **Tests.** `tests/watch.rs` (seven, the four about code under the feature), three more in `tests/jit.rs` for the setting, and the gate `a_save_reaches_the_new_code_within_24_ms` on `tests/library/counter` (T4 has not landed; the gate moves to `game.combat` with it).
+- **Not done.** The operation `op.script.develop` has no Chinese text in `docs/zh-CN.docs.toml`. The C program of the gameplay example (`luna-capi/tests/c/gameplay.c`) does not set `watch_ms`.
+- **Measured** on the Intel Core i5-14490F, release, pinned to threads 0–11, load average 14 from other worktrees' builds: from the write of `counter.ts` with `scaled` edited to the code of `scaled`, the `scale` system and the `scaled_sum` handler linked, a median 12.0 ms over 21 saves (11.5, 12.0 and 12.2 ms in three runs), with `watch_ms` 1 and frames run back to back. The time is the reload itself (the module's context, its files transformed and typed, `load()` run); the three functions compile in under a millisecond.
+
 ## 17. The compiler
 
 [`compiled-scripts.md`](compiled-scripts.md) §18 holds the revision; in short:
@@ -473,7 +488,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | the full test262 run in scope, 16 threads | not measured | recorded — A3 onwards |
 | the typed tier: `gate.rs`'s 100k-row system and the counter's `scale` | the kernel through Cranelift 0.257 ms against emitted Rust 0.209 ms (jit §4.1); as built 1.17× and 1.11× the compiled form (§16.7) | within 1.5× the compiled form — J1 |
 | the typed tier: compile per function | 50–110 µs for the kernel (jit §4.1); as built a median 230 µs per function of the example modules (§16.7) | median ≤ 460 µs — J1 |
-| the typed tier: save to running, `game.combat` | not measured | ≤ 50 ms — J2 |
+| the typed tier: save to running | as built 12.0 ms on the test counter (§16.8); `game.combat` not measured until T4 | ≤ 24 ms on the test counter — J2; moves to `game.combat` with T4 |
 | the typed tier on the web: `gate.rs`'s system in Chrome | the kernel 0.264–0.275 ms in V8 (jit §4.2) | within 1.5× the compiled form linked into the module — J4 |
 | a checked entry, scalar arguments, on `luna-js` | QuickJS-NG 0.59 µs (compiled-scripts §14) | ≤ 0.2 µs — K2 |
 
