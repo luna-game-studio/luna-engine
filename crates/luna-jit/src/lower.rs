@@ -131,9 +131,8 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
     let mut frames = Vec::new();
     let mut calls = Vec::new();
     let mut faults = Vec::new();
-    let mut slots = 0;
     for f in &m.functions {
-        let mut fx = Fx::new(m, f, pointer, ids, &mut texts, &mut slots);
+        let mut fx = Fx::new(m, f, pointer, ids, &mut texts);
         funcs.push(fx.function()?);
         frames.push(fx.frame);
         calls.push(std::mem::take(&mut fx.callees));
@@ -154,6 +153,8 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
         unchecked(&mut f.body, &faults);
     }
     // The frame a call of each function needs: its own and the largest of those it calls.
+    // Typed functions never recurse (the typer keeps one that does interpreted), so the calls
+    // hold no cycle; recursion compiled one day needs a frame of its own per activation.
     fn need(k: usize, frames: &[u32], calls: &[Vec<usize>], memo: &mut [Option<u32>]) -> u32 {
         if let Some(n) = memo[k] {
             return n;
@@ -362,14 +363,12 @@ struct Fx<'a> {
     result: Option<u32>,
     /// How many of the locals are its parameters, once known.
     params: usize,
-    /// The next `try` slot of the module: each `try` keeps the fault it caught in its own.
-    slots: &'a mut u32,
     /// The `try` blocks and `catch` clauses around, innermost last: the label their faults
-    /// and returns leave to, and the local saying what they leave with (1 a return, 2 a
-    /// fault).
-    tries: Vec<(u32, u32)>,
+    /// and returns leave to, the local saying what they leave with (1 a return, 2 a fault),
+    /// and how many map walks were around when they began.
+    tries: Vec<(u32, u32, usize)>,
     /// The slots of the `catch` clauses around, innermost last: `throw e` throws the last's.
-    catching: Vec<u32>,
+    catching: Vec<X>,
     /// The map iterations around: how many labels were around when each started, the map,
     /// its kind and the iteration's place.
     walks: Vec<(usize, X, i32, X)>,
@@ -384,7 +383,6 @@ impl<'a> Fx<'a> {
         p: T,
         ids: u32,
         texts: &'a mut Vec<String>,
-        slots: &'a mut u32,
     ) -> Self {
         Fx {
             m,
@@ -407,7 +405,6 @@ impl<'a> Fx<'a> {
             frame_end: None,
             result: None,
             params: 0,
-            slots,
             tries: Vec::new(),
             catching: Vec::new(),
             walks: Vec::new(),
@@ -605,9 +602,22 @@ impl<'a> Fx<'a> {
         });
         if crate::rt::RT[f].sig.starts_with('c') {
             self.faults = true;
-            self.out.push(St::Check);
+            self.check();
         }
         Ok(dst.map(X::Local))
+    }
+
+    /// Returns when the call is failing; inside a `try`, the walks begun in it end first, as
+    /// the fault leaves them for the `try`'s end.
+    fn check(&mut self) {
+        let from = self.tries.last().map_or(self.walks.len(), |t| t.2);
+        if from == self.walks.len() {
+            self.out.push(St::Check);
+            return;
+        }
+        let mut ends = self.walk_ends(from);
+        ends.push(St::Check);
+        self.out.push(St::If(fault(), ends, vec![]));
     }
 
     /// A runtime function of numbers: its result.
@@ -989,27 +999,35 @@ impl<'a> Fx<'a> {
     /// leaves (all of them for `None`, a return); an iteration a loop's own end ends is not
     /// among them.
     fn end_walks(&mut self, k: Option<usize>) {
-        let left: Vec<_> = (self.walks.iter())
-            .filter(|w| k.is_none_or(|k| k < w.0))
-            .map(|w| (w.1.clone(), w.2, w.3.clone()))
-            .collect();
-        for (m, kind, w) in left.into_iter().rev() {
-            let end = crate::rt::index("map_end").expect("map_end");
-            self.out.push(St::Call {
+        let from = (self.walks.iter())
+            .position(|w| k.is_none_or(|k| k < w.0))
+            .unwrap_or(self.walks.len());
+        let ends = self.walk_ends(from);
+        self.out.extend(ends);
+    }
+
+    /// The calls that end the walks around from the one at `from` on, innermost first.
+    fn walk_ends(&self, from: usize) -> Vec<St> {
+        let end = crate::rt::index("map_end").expect("map_end");
+        (self.walks[from..].iter().rev())
+            .map(|(_, m, kind, w)| St::Call {
                 dst: None,
                 f: Callee::Rt(end),
-                args: vec![m, X::I32(kind), w],
-            });
-        }
+                args: vec![m.clone(), X::I32(*kind), w.clone()],
+            })
+            .collect()
     }
 
     /// Leaves the function with `value`: through the `finally` blocks of the `try` blocks
-    /// around, which return it once they ran.
+    /// around, which return it once they ran. Only the walks begun inside the innermost `try`
+    /// end on the way to its `finally`, which may go on with the others.
     fn leave(&mut self, value: Option<X>) {
-        self.end_walks(None);
+        let from = self.tries.last().map_or(0, |t| t.2);
+        let ends = self.walk_ends(from);
+        self.out.extend(ends);
         match self.tries.last().copied() {
             None => self.out.push(St::Return(value)),
-            Some((label, pending)) => {
+            Some((label, pending, _)) => {
                 if let Some(x) = value {
                     let t = self.result_type().expect("a scalar result");
                     let ret = match self.ret {
@@ -1036,9 +1054,9 @@ impl<'a> Fx<'a> {
 
     /// When the call is failing, takes the fault into `try` slot `slot` and sets `pending`
     /// to 2; a panic, which no `catch` takes, goes on failing.
-    fn catch_fault(&mut self, slot: u32, pending: u32) -> R<()> {
+    fn catch_fault(&mut self, slot: &X, pending: u32) -> R<()> {
         let take = self.within(|s| {
-            let t = s.pure("try_take", vec![X::Local(CX), X::I32(slot as i32)], T::I32)?;
+            let t = s.pure("try_take", vec![X::Local(CX), slot.clone()], T::I32)?;
             s.out
                 .push(St::If(X::un(Un::Eqz, t), vec![St::Check], vec![]));
             s.out.push(St::Set(pending, X::I32(2)));
@@ -1052,7 +1070,7 @@ impl<'a> Fx<'a> {
     /// which.
     fn guarded(&mut self, body: &[S], pending: u32) -> R<()> {
         let label = self.label();
-        self.tries.push((label, pending));
+        self.tries.push((label, pending, self.walks.len()));
         let b = self.block(body);
         self.tries.pop();
         let mut b = b?;
@@ -1259,33 +1277,29 @@ impl<'a> Fx<'a> {
                 catch,
                 finally,
             } => {
-                let slot = *self.slots;
-                *self.slots += 1;
+                // The slot of this activation's `try`, which holds the fault it caught.
+                let slot = self.pure("try_open", vec![cx()], T::I32)?;
                 let pending = self.local(T::I32);
                 self.out.push(St::Set(pending, X::I32(0)));
                 self.guarded(body, pending)?;
-                self.catch_fault(slot, pending)?;
+                self.catch_fault(&slot, pending)?;
                 let is = |n: i32| X::bin(Bin::Eq, T::I32, X::Local(pending), X::I32(n));
                 if let Some(c) = catch {
                     let caught = self.within(|s| {
                         s.out.push(St::Set(pending, X::I32(0)));
-                        s.catching.push(slot);
+                        s.catching.push(slot.clone());
                         let r = s.guarded(c, pending);
                         s.catching.pop();
                         r?;
-                        s.catch_fault(slot, pending)
+                        s.catch_fault(&slot, pending)
                     })?;
                     self.out.push(St::If(is(2), caught, vec![]));
                 }
                 let f = self.block(finally)?;
                 self.out.extend(f);
-                // What the block or the clause left with goes on after `finally`.
-                let resume = self.within(|s| {
-                    s.rt("try_resume", vec![cx(), X::I32(slot as i32)], None)?;
-                    s.out.push(St::Check);
-                    Ok(())
-                })?;
-                self.out.push(St::If(is(2), resume, vec![]));
+                // What the block or the clause left with goes on after `finally`: a fault fails
+                // the call again, and the slot closes.
+                self.rt("try_end", vec![cx(), slot, X::Local(pending)], None)?;
                 let returned = self.within(|s| {
                     s.leave_returned();
                     Ok(())
@@ -1293,12 +1307,10 @@ impl<'a> Fx<'a> {
                 self.out.push(St::If(is(1), returned, vec![]));
             }
             S::Rethrow => {
-                let slot = *self
-                    .catching
-                    .last()
+                let slot = (self.catching.last().cloned())
                     .ok_or_else(|| format!("`{}` throws again outside a `catch`", self.f.key))?;
-                self.rt("try_rethrow", vec![cx(), X::I32(slot as i32)], None)?;
-                self.out.push(St::Check);
+                self.rt("try_rethrow", vec![cx(), slot], None)?;
+                self.check();
             }
             S::Let { name, ty, init, .. } => {
                 let v = self.conv(init, ty)?;
@@ -1987,7 +1999,7 @@ impl<'a> Fx<'a> {
                     f: Callee::Fn(k),
                     args: values,
                 });
-                self.out.push(St::Check);
+                self.check();
                 self.callees.push(k);
                 result
             }
@@ -2525,8 +2537,8 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
         return Ok(None);
     }
     // A wrapper names no site, text, interpreted function or `try`.
-    let (mut texts, mut slots) = (Vec::new(), 0);
-    let mut fx = Fx::new(m, f, p, 0, &mut texts, &mut slots);
+    let mut texts = Vec::new();
+    let mut fx = Fx::new(m, f, p, 0, &mut texts);
     let (args, out) = (fx.local(p), fx.local(p));
     let params = fx.locals.len();
     let (args, out) = (X::Local(args), X::Local(out));

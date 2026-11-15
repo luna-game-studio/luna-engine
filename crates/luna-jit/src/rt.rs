@@ -33,7 +33,7 @@ pub struct Cx<'a> {
     taken: usize,
     /// The events the call read, by handle.
     events: Vec<rt::Events<Vec<u8>>>,
-    /// The fault each `try` caught, by the `try`'s slot.
+    /// The fault each `try` in progress caught, by the slot it opened.
     caught: Vec<Option<Fault>>,
     /// The encoded result of a call whose result has arrays, which has no fixed size.
     pub(crate) result: Vec<u8>,
@@ -162,7 +162,7 @@ table! {
     ev_read "ciidi:i", ev_len "xi:i", ev_next "xi:d", ev_seq "cid:d", ev_step "cid:d",
     ev_resim "cid:i", ev_record "cid:p",
     cell_get "ciii:d", cell_set "ciiid:",
-    try_take "xi:i", try_rethrow "xi:", try_resume "xi:",
+    try_open "x:i", try_take "xi:i", try_rethrow "xi:", try_end "cii:",
     out_num "xd:", out_bool "xi:", out_len "xi:",
 }
 
@@ -908,9 +908,6 @@ unsafe extern "C" fn try_take(cx: *mut Cx, slot: u32) -> i32 {
     let Some(f) = cx.failure.take() else {
         return 0;
     };
-    if cx.caught.len() <= slot as usize {
-        cx.caught.resize(slot as usize + 1, None);
-    }
     cx.caught[slot as usize] = Some(f);
     cx.fault = 0;
     1
@@ -924,11 +921,23 @@ unsafe extern "C" fn try_rethrow(cx: *mut Cx, slot: u32) {
     cx.failure = f;
 }
 
-/// The call fails with the fault `try` slot `slot` holds, after its `finally`.
-unsafe extern "C" fn try_resume(cx: *mut Cx, slot: u32) {
+/// Opens the slot of a `try` that begins: each activation's `try` has its own.
+unsafe extern "C" fn try_open(cx: *mut Cx) -> u32 {
     let cx = unsafe { &mut *cx };
-    cx.fault = 1;
-    cx.failure = cx.caught[slot as usize].take();
+    cx.caught.push(None);
+    cx.caught.len() as u32 - 1
+}
+
+/// Closes `try` slot `slot` after its `finally`, with the slots a `finally` left by a jump
+/// did not close; when the `try` left with a fault (`pending` 2) the call fails with it again.
+unsafe extern "C" fn try_end(cx: *mut Cx, slot: u32, pending: u32) {
+    let cx = unsafe { &mut *cx };
+    let f = cx.caught[slot as usize].take();
+    cx.caught.truncate(slot as usize);
+    if pending == 2 {
+        cx.fault = 1;
+        cx.failure = f;
+    }
 }
 
 unsafe extern "C" fn out_num(cx: *mut Cx, x: f64) {

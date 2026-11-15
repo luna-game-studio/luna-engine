@@ -546,7 +546,7 @@ pub fn fault_sites() {
     assert_eq!(site(&refused.1), boost);
 }
 
-/// T4's constructs: objects of the call's heap written through another name, object spread,
+/// Objects of the call's heap written through another name, object spread,
 /// arrays and their methods at edge indices, maps walked while they change, a record's array
 /// field, a helper that takes an array, results that hold arrays, and a system that reads a
 /// channel's events from a module cell and inserts what a map gathered.
@@ -940,6 +940,116 @@ export function load(): void {
 
 /// Each mode of `t.try.run` in both forms, with the module's cell of finished `finally`
 /// blocks: what each call gave, its fault and the cell after.
+/// `return`, `break` and `continue` inside a `try` in a map's walk, with a `finally` that
+/// overrides them: the walks around go on.
+const WALKS: &str = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+function three(): Map<number, number> {
+  const m = new Map<number, number>();
+  m.set(1, 1);
+  m.set(2, 2);
+  m.set(3, 4);
+  return m;
+}
+
+function cont(stop: number): number {
+  const m = three();
+  let n = 0;
+  for (const [k, v] of m) {
+    try {
+      if (k === stop) return -1;
+      n += v;
+    } finally {
+      continue;
+    }
+  }
+  return n;
+}
+
+function caught(stop: number): number {
+  const m = three();
+  let n = 0;
+  for (let j = 0; j < 2; j++) {
+    for (const [k, v] of m) {
+      try {
+        if (k === stop) throw new RangeError("r");
+        n += v;
+      } catch {
+        if (j === 0) return -5;
+      } finally {
+        continue;
+      }
+    }
+  }
+  return n;
+}
+
+function broken(stop: number): number {
+  const m = three();
+  let n = 0;
+  for (const [k, v] of m) {
+    for (let j = 0; j < 2; j++) {
+      try {
+        if (k === stop) return -1;
+        n += v;
+      } finally {
+        break;
+      }
+    }
+    n += 100;
+  }
+  return n;
+}
+
+function inner(stop: number): number {
+  const m = three();
+  let n = 0;
+  for (const [k, v] of m) {
+    try {
+      for (const [k2, v2] of m) {
+        if (k2 === stop) throw new RangeError("x");
+        n += v2;
+      }
+    } catch {
+      n += 1000;
+    }
+    n += k * 10;
+  }
+  return n;
+}
+
+export function load(): void {
+  capability({ id: "t.walk.cont", effects: "read_only", summary: "Test.", args: { n: "integer" } },
+    (cx: CapabilityContext, { n }: { n: number }) => ({ v: cont(n) }));
+  capability({ id: "t.walk.caught", effects: "read_only", summary: "Test.", args: { n: "integer" } },
+    (cx: CapabilityContext, { n }: { n: number }) => ({ v: caught(n) }));
+  capability({ id: "t.walk.broken", effects: "read_only", summary: "Test.", args: { n: "integer" } },
+    (cx: CapabilityContext, { n }: { n: number }) => ({ v: broken(n) }));
+  capability({ id: "t.walk.inner", effects: "read_only", summary: "Test.", args: { n: "integer" } },
+    (cx: CapabilityContext, { n }: { n: number }) => ({ v: inner(n) }));
+}
+"#;
+
+/// What each of `WALKS`' capabilities gives in both forms for each of `stops`.
+fn walked(stops: &[f64]) -> Vec<(String, f64, f64)> {
+    let forms = forms("t.walk", WALKS);
+    let mut out = Vec::new();
+    for id in ["cont", "caught", "broken", "inner"] {
+        let key = format!("main.ts#load/capability[t.walk.{id}]");
+        for &stop in stops {
+            let (r, _) = both(|form| {
+                let mut world = World::default();
+                let r = forms.call(form, &key, &mut world, &args(&[stop], &[]));
+                (r, world)
+            });
+            let v = f64::from_le_bytes(r.unwrap()[..8].try_into().unwrap());
+            out.push((id.to_string(), stop, v));
+        }
+    }
+    out
+}
+
 pub fn try_paths() {
     let forms = forms("t.try", TRY);
     let run = "main.ts#load/capability[t.try.run]";
@@ -975,6 +1085,26 @@ pub fn try_paths() {
     let description: serde_json::Value = serde_json::from_str(&forms.typed.description).unwrap();
     let site = out[4].1.as_ref().unwrap().1 as usize;
     assert_eq!(description["sites"][site][0], "main.ts#risky");
+    // A `return` overridden by its `finally` leaves the walks around going on; a throw caught
+    // around a walk ends that walk only.
+    let row = |id: &str, stop: f64, v: f64| (id.to_string(), stop, v);
+    assert_eq!(
+        walked(&[1.0, 2.0, 9.0]),
+        [
+            row("cont", 1.0, 6.0),
+            row("cont", 2.0, 5.0),
+            row("cont", 9.0, 7.0),
+            row("caught", 1.0, 12.0),
+            row("caught", 2.0, 10.0),
+            row("caught", 9.0, 14.0),
+            row("broken", 1.0, 306.0),
+            row("broken", 2.0, 305.0),
+            row("broken", 9.0, 307.0),
+            row("inner", 1.0, 3060.0),
+            row("inner", 2.0, 3063.0),
+            row("inner", 9.0, 81.0),
+        ]
+    );
     // A message's values are computed before its text is put together: a throw caught while
     // computing one leaves the text whole.
     assert_eq!(out[5].0, Err(panic));
