@@ -7,11 +7,11 @@ use std::collections::HashSet;
 use super::annex_b::hex;
 use super::{arg, number};
 use crate::atom::{Atom, Key, Name};
-use crate::heap::Value;
+use crate::heap::{Ref, Value};
 use crate::limits::Terminated;
 use crate::object::{Call, Class, Completion, Descriptor, Flags, JsObject, Object};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::string::{CodeUnits, JsString, StringBuilder};
 
 pub(super) fn install(rt: &mut Runtime) {
@@ -309,10 +309,22 @@ struct Walk {
     next: u64,
 }
 
-/// The members of a value: an array's indices up to its length, an object's keys.
+/// The members of a value: an array's indices up to its length, an object's keys, counted
+/// while the walk calls back into the script, or the keys of the property list `stringify`
+/// was given.
 enum Members {
     Indices(u64),
-    Keys(Vec<Name>),
+    Keys { keys: Vec<Name>, _room: Ref<Room> },
+    Listed,
+}
+
+impl Members {
+    /// The own enumerable string keys of `object`.
+    fn keys(rt: &mut Runtime, object: &Object) -> Result<Members, Exception> {
+        let keys = enumerable_keys(rt, object)?;
+        let room = rt.room(keys.len() as u64 * Room::KEY)?;
+        Ok(Members::Keys { keys, _room: room })
+    }
 }
 
 impl Walk {
@@ -320,8 +332,8 @@ impl Walk {
         let value = rt.get(&holder, key.atom(), &holder.clone().into())?;
         let members = match value.to_ref::<JsObject>() {
             Some(object) if is_array(rt, &value) => Members::Indices(rt.length_of(&object)?),
-            Some(object) => Members::Keys(enumerable_keys(rt, &object)?),
-            None => Members::Keys(Vec::new()),
+            Some(object) => Members::keys(rt, &object)?,
+            None => Members::Indices(0),
         };
         let next = 0;
         Ok(Walk {
@@ -337,7 +349,9 @@ impl Walk {
     fn next_key(&mut self, rt: &mut Runtime) -> Option<Name> {
         let key = match &self.members {
             Members::Indices(length) => (self.next < *length).then(|| rt.index_key(self.next)),
-            Members::Keys(keys) => keys.get(self.next as usize).cloned(),
+            Members::Keys { keys, .. } => keys.get(self.next as usize).cloned(),
+            // The reviver walk has no property list.
+            Members::Listed => None,
         };
         self.next += 1;
         key
@@ -380,6 +394,8 @@ fn internalize(rt: &mut Runtime, holder: Object, key: Name, reviver: &Value) -> 
 struct Stringify {
     replacer: Option<Value>,
     list: Option<Vec<Name>>,
+    /// The property list, counted while the walk calls back into the script.
+    listed: Option<Ref<Room>>,
     gap: JsString,
     out: StringBuilder,
     /// The bits of each object the walk is inside, to find a cycle.
@@ -403,6 +419,7 @@ fn stringify(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let mut state = Stringify {
         replacer: None,
         list: None,
+        listed: None,
         gap: rt.string(""),
         out: StringBuilder::new(),
         open: HashSet::new(),
@@ -414,7 +431,9 @@ fn stringify(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         .to_ref::<JsObject>()
         .filter(|_| is_array(rt, &replacer))
     {
-        state.list = Some(property_list(rt, &array)?);
+        let list = property_list(rt, &array)?;
+        state.listed = Some(rt.room(list.len() as u64 * Room::KEY)?);
+        state.list = Some(list);
     }
     state.gap = gap(rt, &arg(args, 2))?;
     let wrapper = rt.new_object();
@@ -432,7 +451,8 @@ fn stringify(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         let (object, array) = (frame.object.clone(), frame.array);
         let key = match &frame.members {
             Members::Indices(length) => (frame.next < *length).then(|| rt.index_key(frame.next)),
-            Members::Keys(keys) => keys.get(frame.next as usize).cloned(),
+            Members::Keys { keys, .. } => keys.get(frame.next as usize).cloned(),
+            Members::Listed => state.listed(frame.next),
         };
         frame.next += 1;
         let Some(key) = key else {
@@ -494,6 +514,7 @@ enum Written {
 fn property_list(rt: &mut Runtime, array: &Object) -> Result<Vec<Name>, Exception> {
     let length = rt.length_of(array)?;
     let mut list: Vec<Name> = Vec::new();
+    let mut listed = HashSet::new();
     for index in 0..length {
         rt.charge(1)?;
         let item = rt.element(array, index)?;
@@ -506,9 +527,9 @@ fn property_list(rt: &mut Runtime, array: &Object) -> Result<Vec<Name>, Exceptio
         }
         let text = rt.to_string(&item)?;
         let key = rt.intern(&text);
-        if !list.iter().any(|known| known.atom() == key.atom()) {
+        if listed.insert(key.atom()) {
             list.push(key);
-            fits(rt, list.len(), 8)?;
+            fits(rt, list.len(), 32)?;
         }
     }
     Ok(list)
@@ -589,8 +610,8 @@ impl Stringify {
             let array = is_array(rt, &value);
             let members = match (array, &self.list) {
                 (true, _) => Members::Indices(rt.length_of(&object)?),
-                (false, Some(list)) => Members::Keys(list.clone()),
-                (false, None) => Members::Keys(enumerable_keys(rt, &object)?),
+                (false, Some(_)) => Members::Listed,
+                (false, None) => Members::keys(rt, &object)?,
             };
             self.out.push_str(if array { "[" } else { "{" });
             let (next, written) = (0, 0);
@@ -605,6 +626,11 @@ impl Stringify {
             return Err(rt.type_error("JSON.stringify: a BigInt has no JSON form"));
         }
         Ok(Written::Done)
+    }
+
+    /// The key at `index` of the property list.
+    fn listed(&self, index: u64) -> Option<Name> {
+        self.list.as_ref()?.get(index as usize).cloned()
     }
 
     /// A new line, and the gap `depth` times.

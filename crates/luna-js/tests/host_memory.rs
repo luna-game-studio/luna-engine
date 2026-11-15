@@ -108,3 +108,12 @@ fn listing_the_keys_of_a_long_string_checks_the_room_for_them_first() {
         );
     }
 }
+
+#[test]
+fn stringify_keeps_one_property_list_however_deep_it_goes() {
+    // A list of 20,000 keys, 1,000 objects deep.
+    let setup = "
+        var list = []; for (var i = 0; i < 20000; i++) list.push('k' + i);
+        var o = {}, p = o; for (var i = 0; i < 1000; i++) { p.k0 = {}; p = p.k0; }";
+    assert_bounded(setup, &["JSON.stringify(o, list);"]);
+}

@@ -282,7 +282,7 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
 
 /// Built-ins that hold a list the script made while they call back into it, re-entered
 /// until the stack is full: 256 lists at once.
-const NESTED_LISTS: [&str; 4] = [
+const NESTED_LISTS: [&str; 6] = [
     "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
      Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
          depth++; Object.defineProperties({}, props); return {}; } });
@@ -291,6 +291,13 @@ const NESTED_LISTS: [&str; 4] = [
      Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
          depth++; Object.assign({}, src); return 1; } });
      Object.assign({}, src);",
+    "var src = {}; for (var i = 0; i < 200000; i++) src['k' + i] = i;
+     Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
+         depth++; JSON.stringify(src); return 1; } });
+     JSON.stringify(src);",
+    "var list = []; for (var i = 0; i < 200000; i++) list.push('k' + i);
+     var o = { get k0() { depth++; JSON.stringify(o, list); return 1; } };
+     JSON.stringify(o, list);",
     "var big = []; for (var i = 0; i < 65535; i++) big.push(i);
      function f() { depth++; return f.apply(null, big); }
      f();",
@@ -868,4 +875,18 @@ fn json_on_long_texts_and_wide_values_stops_on_a_small_budget() {
         let thrown = host.run("work.js", work).unwrap_err();
         assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
     }
+}
+
+#[test]
+fn a_long_property_list_finds_its_repeated_keys_in_time_linear_in_its_length() {
+    let mut host = Host::new();
+    let setup = "var list = []; for (var i = 0; i < 200000; i++) list.push('k' + i);";
+    host.run("setup.js", setup).unwrap();
+    host.rt.refuel(1_000_000);
+    let started = std::time::Instant::now();
+    host.run("work.js", "JSON.stringify({}, list);").unwrap();
+    let took = started.elapsed();
+    // The 200,000 keys take 30 to 90 ms in a debug build here (Intel Core i5-14490F, load
+    // 8 to 15), and took 5.9 s while each key was compared with every key before it.
+    assert!(took.as_secs_f64() < 0.5, "{took:?}");
 }
