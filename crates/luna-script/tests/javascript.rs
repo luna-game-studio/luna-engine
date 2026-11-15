@@ -13,8 +13,20 @@ use luna_script::testing::{check_script_module, compiled_calls};
 use luna_tsc::Form;
 use serde_json::{Value, json};
 
-/// The corpus's directories, one per tool and target.
-const TOOLS: [&str; 3] = ["tsc-es2020", "tsc-es2022", "esbuild-es2020"];
+/// The corpus's directories that hold example modules, one per tool and target. Below ES2020,
+/// where the tools write `?.` and `??` out, the corpus holds the counter, which uses both.
+const TOOLS: [&str; 5] = [
+    "tsc-es2020",
+    "tsc-es2022",
+    "esbuild-es2020",
+    "tsc-es2019",
+    "esbuild-es2019",
+];
+
+/// The corpus of `luna-tsc`: script modules as other tools wrote them.
+fn corpus() -> PathBuf {
+    root().join("crates/luna-tsc/tests/emitted")
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -42,8 +54,7 @@ fn emitted(tool: &str, name: &str, example: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("emitted/{tool}/{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     copy(&example, &dir);
-    let corpus = root().join(format!("crates/luna-tsc/tests/emitted/{tool}/{name}"));
-    copy(&corpus, &dir);
+    copy(&corpus().join(tool).join(name), &dir);
     let manifest = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path());
     let manifest = manifest
         .into_iter()
@@ -87,8 +98,13 @@ const EXAMPLES: [Example; 5] = [
 
 #[test]
 fn the_example_modules_built_by_tsc_and_esbuild_pass_their_tests_with_equal_hashes_in_both_forms() {
+    let mut checked = 0;
     for tool in TOOLS {
         for (name, example, add) in EXAMPLES {
+            if !corpus().join(tool).join(name).is_dir() {
+                continue;
+            }
+            checked += 1;
             let manifest = emitted(tool, name, example);
             // The entry file of the module in every App the check runs it in.
             let entries = std::cell::RefCell::new(std::collections::BTreeSet::new());
@@ -114,6 +130,32 @@ fn the_example_modules_built_by_tsc_and_esbuild_pass_their_tests_with_equal_hash
             let entries = entries.into_inner();
             assert!(entries.iter().all(|e| e.ends_with(".js")), "{entries:?}");
         }
+    }
+    // Every example at ES2020 and ES2022, and the counter below.
+    assert_eq!(checked, 17);
+}
+
+#[test]
+fn the_enums_tsc_and_esbuild_wrote_are_read_the_same_in_both_forms() {
+    // The corpus's module `enums`: its system adds `Mode.Run + Local.Back + Dir.Up`, 4 - 1 + 1,
+    // of an enum of another file, one of its own and one it exports.
+    let name = "t.enums";
+    let step = "main.js#load/system[t.enums.step].run";
+    for tool in ["tsc-es2019", "esbuild-es2019"] {
+        let read = |file: &str| {
+            let path = corpus().join(tool).join("enums").join(file);
+            (file.to_string(), std::fs::read_to_string(path).unwrap())
+        };
+        let files = ["main.js", "mode.js", "main.js.map", "mode.js.map"].map(read);
+        let files: Vec<(&str, &str)> = (files.iter())
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let built = library(name, &files[..2]);
+        assert_eq!(built.output.form(step), Some(Form::Compiled), "{tool}");
+        let before = compiled_calls();
+        let (x, forms) = both_forms(name, &files, &built.library, 1);
+        assert_eq!((x, forms), (json!(5.0), (1, 0)), "{tool}");
+        assert!(compiled_calls() > before, "{tool}: nothing ran compiled");
     }
 }
 
@@ -348,13 +390,14 @@ fn a_typescript_file_luna_transforms_keeps_its_annotation_warnings_and_a_javascr
 
 // ---- a library and the source it is linked against ----
 
-/// `enum Mode { Run = 4 }` as `tsc` writes it.
+/// `enum Mode { Run = 4 }` in the shape `tsc` writes an enum, written by hand; the tools' own
+/// output is the corpus's module `enums`, which the test above runs.
 const TSC_ENUM: &str = "var Mode;
 (function (Mode) {
     Mode[Mode[\"Run\"] = 4] = \"Run\";
 })(Mode || (Mode = {}));";
 
-/// The same enum as esbuild writes it.
+/// The same enum in the shape esbuild writes one.
 const ESBUILD_ENUM: &str = "var Mode = /* @__PURE__ */ ((Mode2) => {
   Mode2[Mode2[\"Run\"] = 4] = \"Run\";
   return Mode2;

@@ -1,17 +1,99 @@
 //! JavaScript as other tools emit it: a module built by `tsc`, esbuild or a bundler types and
 //! compiles as the TypeScript it came from does through luna's own transform. The corpus under
-//! `tests/emitted/` is luna's example modules as those tools built them.
+//! `tests/emitted/` is luna's example modules, and the forms they do not hold, as those tools
+//! built them; `emitted.toml` there records the tools and the modules.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use luna_app::App;
 use luna_tsc::{Form, Module, Output, Reason};
 
-/// The corpus's directories, one per tool and target.
-const TOOLS: [&str; 3] = ["tsc-es2020", "tsc-es2022", "esbuild-es2020"];
-
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The corpus's directory.
+fn corpus() -> PathBuf {
+    root().join("crates/luna-tsc/tests/emitted")
+}
+
+/// The corpus's record: its tools' directories, each with the modules the tool built, and
+/// its modules, each with the directory its TypeScript is in and the files the tools were
+/// given.
+struct Record {
+    tools: BTreeMap<String, Vec<String>>,
+    modules: BTreeMap<String, (String, Vec<String>)>,
+}
+
+fn record() -> Record {
+    let text = std::fs::read_to_string(corpus().join("emitted.toml")).unwrap();
+    let record: toml::Table = toml::from_str(&text).unwrap();
+    let strings = |v: &toml::Value| {
+        let all = v.as_array().expect("an array").iter();
+        all.map(|s| s.as_str().expect("a string").to_string())
+            .collect::<Vec<_>>()
+    };
+    let table = |name: &str| record[name].as_table().expect("a table").iter();
+    Record {
+        tools: table("tool")
+            .map(|(tool, t)| (tool.clone(), strings(&t["modules"])))
+            .collect(),
+        modules: table("module")
+            .map(|(module, m)| {
+                let source = m["source"].as_str().expect("a string").to_string();
+                (module.clone(), (source, strings(&m["files"])))
+            })
+            .collect(),
+    }
+}
+
+/// The names of what directory `dir` holds.
+fn names(dir: &Path) -> BTreeSet<String> {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir:?}: {e}"));
+    entries
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_corpus_holds_what_its_record_lists_and_nothing_else() {
+    let record = record();
+    let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let mut top = set(&["emitted.toml", "build.sh", "src"]);
+    top.extend(record.tools.keys().cloned());
+    assert_eq!(names(&corpus()), top);
+    let mut built = BTreeSet::new();
+    for (tool, modules) in &record.tools {
+        let dir = corpus().join(tool);
+        assert_eq!(names(&dir), modules.iter().cloned().collect(), "{tool}");
+        for module in modules {
+            built.insert(module.clone());
+            let (source, files) = &record.modules[module];
+            let dir = dir.join(module);
+            let written = files.iter().flat_map(|f| {
+                let js = f.replace(".ts", ".js");
+                [format!("{js}.map"), js]
+            });
+            assert_eq!(names(&dir), written.collect(), "{tool}/{module}");
+            // Each file's source map names the TypeScript the record says it was built from.
+            for file in files {
+                let map = dir.join(file.replace(".ts", ".js.map"));
+                let map: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&map).unwrap()).unwrap();
+                let first = map["sources"][0].as_str().expect("a source");
+                let named = dir.join(first).canonicalize();
+                let named = named.unwrap_or_else(|e| panic!("{tool}/{module}: {first}: {e}"));
+                let from = root().join(source).join(file).canonicalize().unwrap();
+                assert_eq!(named, from, "{tool}/{module}");
+            }
+        }
+    }
+    // Every module is built by a tool, and is an example or one of the forms tested below.
+    assert_eq!(built, record.modules.keys().cloned().collect());
+    let mut tested = set(&["ops", "enums", "bundle"]);
+    tested.extend(EXAMPLES.iter().map(|(name, ..)| name.to_string()));
+    assert_eq!(built, tested);
 }
 
 /// An App with the script host, the modules `add` adds and the script module of `manifest`.
@@ -94,8 +176,8 @@ fn forms(out: &Output) -> Vec<(String, Form, Option<Reason>, String)> {
 
 #[test]
 fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does() {
-    let record = std::fs::read_to_string(root().join("crates/luna-tsc/tests/emitted/emitted.toml"));
-    let record = record.unwrap();
+    let record = record();
+    let mut compared = 0;
     for (name, manifest, add) in EXAMPLES {
         let dir = root().join(manifest).parent().unwrap().to_path_buf();
         let typescript = luna_script::testing::module(|| app(manifest, add), &dir).unwrap();
@@ -109,11 +191,9 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
             all.filter(|e| e.form == Form::Compiled).count()
         };
         assert!(compiled(&expected) > 0 || name == "game.combat", "{name}");
-        for tool in TOOLS {
-            assert!(record.contains(&format!("[tool.{tool}]")), "{tool}");
-            let path = root().join(format!(
-                "crates/luna-tsc/tests/emitted/{tool}/{name}/{entry}"
-            ));
+        let tools = record.tools.iter();
+        for (tool, _) in tools.filter(|(_, modules)| modules.iter().any(|m| m == name)) {
+            let path = corpus().join(format!("{tool}/{name}/{entry}"));
             let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
             let emitted = luna_tsc::compile(&Module {
                 name: typescript.name.clone(),
@@ -123,8 +203,11 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
             });
             let emitted = emitted.unwrap();
             assert_eq!(forms(&emitted), forms(&expected), "{name} built by {tool}");
+            compared += 1;
         }
     }
+    // Every example at ES2020 and ES2022, and the counter, which uses `?.` and `??`, below.
+    assert_eq!(compared, 17);
 }
 
 /// The module `t.emitted` with the JavaScript `main` as its only file.
@@ -134,9 +217,16 @@ fn compile(main: &str) -> Output {
 
 /// The module `t.emitted` of `main.js` and the files `others`, by path.
 fn compile_files(main: &str, others: &[(&str, &str)]) -> Output {
-    let files = [("main.js", main)]
+    let files: Vec<_> = [("main.js", main)]
         .into_iter()
-        .chain(others.iter().copied());
+        .chain(others.iter().copied())
+        .collect();
+    compile_module(&files)
+}
+
+/// The module `t.emitted` of `files`, by path, its entry first.
+fn compile_module(files: &[(&str, &str)]) -> Output {
+    let files = files.iter();
     let module = Module {
         name: "t.emitted".into(),
         files: files.map(|(p, t)| (p.to_string(), t.to_string())).collect(),
@@ -325,30 +415,50 @@ fn code(rust: &str) -> Vec<String> {
     lines.map(str::to_string).collect()
 }
 
+/// A module whose system uses `?.` and `??`, and what `tsc` and esbuild wrote of it for ES2019.
+const OPS: &str = include_str!("emitted/src/ops/main.ts");
+const OPS_TSC: &str = include_str!("emitted/tsc-es2019/ops/main.js");
+const OPS_ESBUILD: &str = include_str!("emitted/esbuild-es2019/ops/main.js");
+
 #[test]
 fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() {
+    let step = |file: &str| format!("{file}#load/system[t.ops.step].run");
+    // The operators as the author wrote them, through luna's own transform.
+    let expected = compile_module(&[("main.ts", OPS)]);
+    let rust = compiled(&expected, &step("main.ts"));
+    assert!(rust.contains("None => 2.0_f64"), "{rust}");
+    for (tool, text, written) in [
+        (
+            "tsc",
+            OPS_TSC,
+            "=== null || _a === void 0 ? void 0 : _a.value",
+        ),
+        ("esbuild", OPS_ESBUILD, "== null ? void 0 : _a.value"),
+    ] {
+        assert!(text.contains(written), "{tool} wrote no `{written}`");
+        let out = compile_module(&[("main.js", text)]);
+        assert_eq!(
+            code(&compiled(&out, &step("main.js"))),
+            code(&rust),
+            "{tool}"
+        );
+        for local in ["gain", "v", "w"] {
+            let ty = out.type_of(&step("main.js"), local);
+            assert_eq!(
+                ty,
+                expected.type_of(&step("main.ts"), local),
+                "{tool}: {local}"
+            );
+        }
+    }
+    // swc was not run: this is `tsc`'s test with temporaries named as swc names them, written
+    // by hand, beside the operators it stands for.
     let rows = "      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) * gain + w);";
-    // What the author wrote, and what `tsc --target es2019` and `esbuild --target=es2019`
-    // write of it.
     let operators = "      const p = chunk.write(P);
       const gain = chunk.get(input, G)?.value ?? 1;
       const g = chunk.get(input, G);
       const v = g?.value;
       const w = v ?? 2;";
-    let tsc = "      var _a;
-      var _b;
-      const p = chunk.write(P);
-      const gain = (_b = (_a = chunk.get(input, G)) === null || _a === void 0 ? void 0 : _a.value) !== null && _b !== void 0 ? _b : 1;
-      const g = chunk.get(input, G);
-      const v = g === null || g === void 0 ? void 0 : g.value;
-      const w = v !== null && v !== void 0 ? v : 2;";
-    let esbuild = "      var _a, _b;
-      const p = chunk.write(P);
-      const gain = (_b = (_a = chunk.get(input, G)) == null ? void 0 : _a.value) != null ? _b : 1;
-      const g = chunk.get(input, G);
-      const v = g == null ? void 0 : g.value;
-      const w = v != null ? v : 2;";
-    // Written by hand as swc names its temporaries; swc was not run.
     let swc = "      var _chunk_get;
       var _chunk_get_value;
       const p = chunk.write(P);
@@ -358,15 +468,13 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
       const w = v !== null && v !== void 0 ? v : 2;";
     let build = |body: &str| compile(&system("", &format!("{body}\n{rows}")));
     let expected = build(operators);
-    let rust = compiled(&expected, STEP);
-    assert!(rust.contains("None => 2.0_f64"), "{rust}");
-    for (tool, body) in [("tsc", tsc), ("esbuild", esbuild), ("swc", swc)] {
-        let out = build(body);
-        assert_eq!(code(&compiled(&out, STEP)), code(&rust), "{tool}");
-        for local in ["gain", "v", "w"] {
-            let ty = out.type_of(STEP, local);
-            assert_eq!(ty, expected.type_of(STEP, local), "{tool}: {local}");
-        }
+    let out = build(swc);
+    assert_eq!(
+        code(&compiled(&out, STEP)),
+        code(&compiled(&expected, STEP))
+    );
+    for local in ["gain", "v", "w"] {
+        assert_eq!(out.type_of(STEP, local), expected.type_of(STEP, local));
     }
     // A temporary holds a value only inside the operator written out with it.
     let out = build(
@@ -379,7 +487,20 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
     assert_eq!(interpreted(&out, STEP), (Reason::Construct, unset));
 }
 
-/// `enum Mode { Idle, Run = 4, Back = -1 }` as `tsc` writes it.
+/// A module that reads three enums (one of its own, one it exports and one of `mode.ts`), as
+/// `tsc` and esbuild wrote its two files for ES2019. esbuild writes a read of an enum of the
+/// same file as the number, so its `main.js` reads only the imported one by name.
+const ENUMS_TSC: [&str; 2] = [
+    include_str!("emitted/tsc-es2019/enums/main.js"),
+    include_str!("emitted/tsc-es2019/enums/mode.js"),
+];
+const ENUMS_ESBUILD: [&str; 2] = [
+    include_str!("emitted/esbuild-es2019/enums/main.js"),
+    include_str!("emitted/esbuild-es2019/enums/mode.js"),
+];
+
+/// `enum Mode { Idle, Run = 4, Back = -1 }` as `tsc` writes it: the corpus's `mode.js`
+/// without its `export`, which a test checks.
 const TSC_ENUM: &str = r#"var Mode;
 (function (Mode) {
     Mode[Mode["Idle"] = 0] = "Idle";
@@ -387,7 +508,8 @@ const TSC_ENUM: &str = r#"var Mode;
     Mode[Mode["Back"] = -1] = "Back";
 })(Mode || (Mode = {}));"#;
 
-/// The same enum as esbuild writes it.
+/// The same enum as esbuild writes it: the corpus's `mode.js` without its export list, which
+/// a test checks.
 const ESBUILD_ENUM: &str = r#"var Mode = /* @__PURE__ */ ((Mode2) => {
   Mode2[Mode2["Idle"] = 0] = "Idle";
   Mode2[Mode2["Run"] = 4] = "Run";
@@ -395,7 +517,8 @@ const ESBUILD_ENUM: &str = r#"var Mode = /* @__PURE__ */ ((Mode2) => {
   return Mode2;
 })(Mode || {});"#;
 
-/// The same enum in the shape swc writes it, written by hand; swc was not run.
+/// The same enum in the shape swc is known to write, written by hand: swc was not run, so
+/// nothing here is swc's own output.
 const SWC_ENUM: &str = r#"var Mode = /*#__PURE__*/ function(Mode) {
     Mode[Mode["Idle"] = 0] = "Idle";
     Mode[Mode["Run"] = 4] = "Run";
@@ -412,12 +535,35 @@ const READS_MODE: &str = "      const p = chunk.write(P);
 
 #[test]
 fn a_tsc_enum_and_an_esbuild_enum_become_numeric_constants() {
+    let step = "main.js#load/system[t.enums.step].run";
+    let numbers = |main: &str| {
+        let main = main.replace("Mode.Run", "4").replace("Local.Back", "-1");
+        main.replace("Dir.Up", "1")
+    };
+    for (tool, [main, mode]) in [("tsc", ENUMS_TSC), ("esbuild", ENUMS_ESBUILD)] {
+        assert!(
+            main.contains("Mode.Run"),
+            "{tool} wrote no read of a member"
+        );
+        let out = compile_module(&[("main.js", main), ("mode.js", mode)]);
+        let rust = compiled(&out, step);
+        assert_eq!(out.type_of(step, "m"), Some("int53"), "{tool}");
+        // The same Rust as with the members' numbers written where they are read.
+        let expected = compile_module(&[("main.js", &numbers(main)), ("mode.js", mode)]);
+        assert_eq!(code(&rust), code(&compiled(&expected, step)), "{tool}");
+    }
+    // The enum the tests below declare is the one the tools wrote for `mode.ts`.
+    let [_, tsc] = ENUMS_TSC;
+    let tsc = tsc.replace("export var Mode;", "var Mode;");
+    assert_eq!(tsc.split("\n//# ").next(), Some(TSC_ENUM));
+    let [_, esbuild] = ENUMS_ESBUILD;
+    assert_eq!(esbuild.split("\nexport {").next(), Some(ESBUILD_ENUM));
+    // In one file with its reader, where `tsc` leaves the read as it is, and in the shape
+    // swc writes.
     let literals = READS_MODE.replace("Mode.Run + Mode.Back", "4 + -1");
     let expected = compile(&system("", &literals));
-    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
     for (tool, top) in [
         ("tsc", TSC_ENUM),
-        ("tsc, exported", &exported),
         ("esbuild", ESBUILD_ENUM),
         ("swc", SWC_ENUM),
     ] {
@@ -426,13 +572,6 @@ fn a_tsc_enum_and_an_esbuild_enum_become_numeric_constants() {
         assert_eq!(code(&rust), code(&compiled(&expected, STEP)), "{tool}");
         assert_eq!(out.type_of(STEP, "m"), Some("int53"), "{tool}");
     }
-    // Read in another file than the one that declares it.
-    let main = system("import { Mode } from \"./mode.js\";", READS_MODE);
-    let out = compile_files(&main, &[("mode.js", &exported)]);
-    assert_eq!(
-        code(&compiled(&out, STEP)),
-        code(&compiled(&expected, STEP))
-    );
 }
 
 #[test]
@@ -481,42 +620,9 @@ fn an_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
 }
 
 /// A module of `main.ts` and `lib/math.ts` (each declares a `count`, and `lib/math.ts` an enum
-/// `Mode` that `main.ts` reads) as `esbuild main.ts --bundle --format=esm --target=es2020
-/// --external:luna` (0.28.2) writes it: one file, top-level bindings as `var`, the second
-/// `count` renamed, the enum's member inlined and the exports in a list at the end.
-const BUNDLE: &str = r#"// main.ts
-import { component, f64, system } from "luna";
-
-// lib/math.ts
-var count = 2;
-var LIMIT = 100;
-function scale(x) {
-  return x * count;
-}
-
-// main.ts
-var count2 = 3;
-var P = component("t.bundle::P", { x: f64, y: f64 });
-function clamp(v) {
-  return v > LIMIT ? LIMIT : v;
-}
-function load() {
-  system({
-    name: "t.bundle.step",
-    query: { write: [P] },
-    run(chunk) {
-      const p = chunk.write(P);
-      for (let i = 0; i < chunk.len; i++) {
-        p.setX(i, clamp(scale(p.x(i)) + count2 + 4 /* Run */));
-      }
-    }
-  });
-}
-export {
-  P,
-  load
-};
-"#;
+/// `Mode` that `main.ts` reads) as esbuild bundled it: one file, top-level bindings as `var`,
+/// the second `count` renamed, the enum's member inlined and the exports in a list at the end.
+const BUNDLE: &str = include_str!("emitted/esbuild-bundle/bundle/main.js");
 
 #[test]
 fn bundler_renamed_bindings_pure_comments_and_export_lists_compile() {
@@ -531,8 +637,9 @@ fn bundler_renamed_bindings_pure_comments_and_export_lists_compile() {
     // Written by hand in the shapes bundlers also emit: a directive at the top of the file
     // and of a function, a call marked as free of side effects, and a name exported under
     // another.
+    assert!(BUNDLE.contains("var count2 = 3;") && BUNDLE.contains("4 /* Run */"));
     let marked = BUNDLE
-        .replace("// main.ts\nimport", "\"use strict\";\nimport")
+        .replacen("import {", "\"use strict\";\nimport {", 1)
         .replace(
             "    run(chunk) {\n",
             "    run(chunk) {\n      \"use strict\";\n",

@@ -296,7 +296,7 @@ export function speed(x) {{ return x * Mode.Run; }}
     assert_ne!(front(4), front(5));
 }
 
-/// `enum Mode { Run = 4 }` as `tsc` writes it.
+/// `enum Mode { Run = 4 }` in the shape `tsc` writes an enum.
 const TSC_ENUM: &str = "var Mode;
 (function (Mode) {
     Mode[Mode[\"Run\"] = 4] = \"Run\";

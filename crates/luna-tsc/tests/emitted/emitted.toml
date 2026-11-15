@@ -1,47 +1,87 @@
-# The corpus: luna's example script modules as other tools emit them, with their source maps.
-# Tests read these files; no tool runs in a build or a test. To build it again, run each tool
-# from the repository's root over each module's files, into the tool's directory here.
+# The corpus: script modules as other tools emit them, with their source maps. Tests read
+# these files; no tool runs in a build or a test. `build.sh` here builds it again: each tool's
+# command over each of its modules' files, from the repository's root.
+#
+# The tests hold this record to the corpus: each tool's directory has exactly its modules, each
+# module's directory exactly what the tool writes for its files (`<file>.js` and
+# `<file>.js.map`), and each source map names its file in the module's `source`. A tool's
+# `version` and `command` are how the files were built, which no test can check.
 
 [tool.tsc-es2020]
 tool = "tsc"
 package = "typescript"
 version = "7.0.2"
 command = "tsc --noCheck --target es2020 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2020/<module> <files>"
+modules = ["counter", "orbit", "spin", "turret", "game.combat"]
 
 [tool.tsc-es2022]
 tool = "tsc"
 package = "typescript"
 version = "7.0.2"
 command = "tsc --noCheck --target es2022 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2022/<module> <files>"
+modules = ["counter", "orbit", "spin", "turret", "game.combat"]
 
 [tool.esbuild-es2020]
 tool = "esbuild"
 package = "esbuild"
 version = "0.28.2"
 command = "esbuild <files> --format=esm --target=es2020 --sourcemap --outdir=crates/luna-tsc/tests/emitted/esbuild-es2020/<module>"
+modules = ["counter", "orbit", "spin", "turret", "game.combat"]
 
-# Each module's directory under a tool's, the directory its TypeScript is in, and its files.
+# Below ES2020 the tools write optional chaining, nullish coalescing and enums out.
+[tool.tsc-es2019]
+tool = "tsc"
+package = "typescript"
+version = "7.0.2"
+command = "tsc --noCheck --target es2019 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2019/<module> <files>"
+modules = ["counter", "ops", "enums"]
+
+[tool.esbuild-es2019]
+tool = "esbuild"
+package = "esbuild"
+version = "0.28.2"
+command = "esbuild <files> --format=esm --target=es2019 --sourcemap --outdir=crates/luna-tsc/tests/emitted/esbuild-es2019/<module>"
+modules = ["counter", "ops", "enums"]
+
+# One file from a module's entry and everything it imports but `luna`.
+[tool.esbuild-bundle]
+tool = "esbuild"
+package = "esbuild"
+version = "0.28.2"
+command = "esbuild <files> --bundle --format=esm --target=es2020 --external:luna --sourcemap --outdir=crates/luna-tsc/tests/emitted/esbuild-bundle/<module>"
+modules = ["bundle"]
+
+# Each module's directory under a tool's, the directory its TypeScript is in, and the files
+# the tool is given.
 [module.counter]
-name = "example.counter_js"
 source = "examples/demo/assets/modules/counter"
 files = ["counter.ts", "counter.test.ts"]
 
 [module.orbit]
-name = "example.orbit"
 source = "crates/luna-script/examples/orbit"
 files = ["orbit.ts", "orbit.test.ts"]
 
 [module.spin]
-name = "game.spin"
 source = "crates/luna-script/examples/guide"
 files = ["spin.ts", "spin.test.ts"]
 
 [module.turret]
-name = "game.turret"
 source = "crates/luna-script/examples/turret"
 files = ["turret.ts", "turret.test.ts"]
 
 [module."game.combat"]
-name = "game.combat"
 source = "examples/gameplay/scripts/combat"
 files = ["combat.ts", "combat.test.ts"]
+
+# Not example modules: the forms the examples do not hold, written for this corpus.
+[module.ops]
+source = "crates/luna-tsc/tests/emitted/src/ops"
+files = ["main.ts"]
+
+[module.enums]
+source = "crates/luna-tsc/tests/emitted/src/enums"
+files = ["main.ts", "mode.ts"]
+
+[module.bundle]
+source = "crates/luna-tsc/tests/emitted/src/bundle"
+files = ["main.ts"]
