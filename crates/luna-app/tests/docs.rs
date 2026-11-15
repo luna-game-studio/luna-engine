@@ -1203,6 +1203,44 @@ fn a_hot_module_s_component_files_are_read_from_its_docs_directory_at_load() {
     assert_eq!(e["kind"], "channel");
 }
 
+/// A module enabled empty, as a C module is, whose wheel is registered afterwards.
+struct Late;
+
+impl Module for Late {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.late", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        let wheel = "+++\nid = \"game-late::Wheel\"\nsummary = \"A late wheel.\"\n+++\n";
+        vec![("crates/game-late/docs/component/Wheel.md", wheel)]
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_component_registered_after_its_module_is_enabled_is_served_with_its_fields() {
+    let mut app = App::new();
+    app.add_module(Late).unwrap();
+    assert!(
+        get(&mut app, "game-late::Wheel").is_err(),
+        "nothing registered yet"
+    );
+    app.with_module("game.late", |ctx| {
+        ctx.registry()
+            .register_dynamic(wheel_desc("game-late::Wheel"))
+            .unwrap();
+    })
+    .unwrap();
+    let e = &get(&mut app, "game-late::Wheel").unwrap()["entry"];
+    assert_eq!(e["summary"], "A late wheel.");
+    assert_eq!(
+        e["fields"][0],
+        json!({ "name": "angle", "type": "f32", "unit": "rad" })
+    );
+}
+
 luna_ecs::component! {
     /// Never served: a doc comment is for readers of the code.
     pub struct Gauge {
