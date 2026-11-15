@@ -372,13 +372,11 @@ fn every_widget(language: &str, dir: &str) -> UiTestApp {
     ui.input(vec![]);
     grab_focus(ui.registry(), nodes[0]).unwrap();
     ui.get_mut::<UiGraphNode>(nodes[0]).selected_slot = 0;
-    for p in [pickers[1]] {
-        let x = ui.get::<UiColorPickerParts>(p);
-        for t in [x.presets_toggle, x.recent_toggle] {
-            widgets::button::press(ui.registry(), t.unwrap()).unwrap();
-        }
+    let x = ui.get::<UiColorPickerParts>(pickers[1]);
+    for t in [x.presets_toggle, x.recent_toggle] {
+        widgets::button::press(ui.registry(), t.unwrap()).unwrap();
     }
-    // A folder selected in the dialogs opening one.
+    // A folder selected where a file or a folder opens; saving over a file asks first.
     for f in dialogs {
         let mode = ui.get::<UiFileDialog>(f).file_mode;
         if mode == FILE_MODE_OPEN_ANY {
@@ -392,8 +390,6 @@ fn every_widget(language: &str, dir: &str) -> UiTestApp {
             widgets::button::press(ui.registry(), ok).unwrap();
         }
     }
-    ui.step();
-
     ui.step();
     ui.step();
     ui
