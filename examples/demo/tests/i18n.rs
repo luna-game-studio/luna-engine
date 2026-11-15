@@ -10,7 +10,7 @@ use luna::luna_renderer::{Backend, RendererConfig, Target};
 use luna::luna_scene::Pack;
 use luna::luna_ui::text;
 use luna::luna_ui::widgets::menu_button::option_items;
-use luna::luna_ui::{UiNode, set_screen_size};
+use luna::luna_ui::{GLOBAL_VISIBLE_IN_TREE, UiGlobal, UiNode, UiRect, set_screen_size};
 use luna::{App, Entity};
 use luna_demo::DemoUi;
 use serde_json::{Map, Value, json};
@@ -71,18 +71,28 @@ fn messages(toml: &str) -> Vec<(String, serde_json::Map<String, serde_json::Valu
     out
 }
 
-/// The demo on the null renderer, its player's languages `system`, after three frames.
-fn demo(system: &[&str]) -> App {
-    luna::luna_i18n::testing::set_system_languages(system);
-    let mut app = luna_demo::app(RendererConfig {
+fn null_renderer() -> RendererConfig {
+    RendererConfig {
         target: Target::Offscreen {
             width: 1280,
             height: 720,
         },
         backend: Backend::Null,
         ..RendererConfig::default()
-    });
+    }
+}
+
+/// The demo on the null renderer, its player's languages `system`, before its first frame.
+fn unstepped(system: &[&str]) -> App {
+    luna::luna_i18n::testing::set_system_languages(system);
+    let mut app = luna_demo::app(null_renderer());
     set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
+    app
+}
+
+/// The demo on the null renderer, its player's languages `system`, after three frames.
+fn demo(system: &[&str]) -> App {
+    let mut app = unstepped(system);
     for _ in 0..3 {
         frame(&mut app);
     }
@@ -296,7 +306,8 @@ fn the_panel_in_en_xa_shows_no_unbound_text() {
         std::iter::successors(Some(e), |&n| w.parent(n)).any(|n| Some(n) == top)
     };
     // Shown as written: what the player typed into a text field, the files the file dialog
-    // lists and colour codes.
+    // lists, colour codes and the language menu's tag for `en-XA`, which no table names. A
+    // field's placeholder is still checked: the label inside the field draws it.
     let as_written = |e: Entity| {
         w.get::<luna::luna_ui::UiLineEdit>(e).is_some()
             || w.get::<luna::luna_ui::UiTextEdit>(e).is_some()
@@ -309,7 +320,9 @@ fn the_panel_in_en_xa_shows_no_unbound_text() {
         .filter(|&e| !as_written(e))
         .flat_map(|e| texts_of(&app, e))
         .filter(|s| s.chars().any(|c| c.is_ascii_alphabetic()))
-        .filter(|s| !s.starts_with('«') && s != "scene.json" && !code(s))
+        .filter(|s| {
+            !s.starts_with('«') && !["scene.json", "en-XA"].contains(&s.as_str()) && !code(s)
+        })
         .collect();
     assert!(unbound.is_empty(), "text outside the tables: {unbound:?}");
 }
@@ -433,4 +446,87 @@ fn every_chinese_character_of_the_tables_is_in_the_packed_font() {
     let all: String = chars.into_iter().collect();
     assert!(all.contains('渲') && all.contains('确'), "{all}");
     assert_eq!(has(&font, &all), all, "the packed font has every character");
+}
+
+#[test]
+fn a_switch_before_the_first_frame_reaches_the_flow_and_the_menu() {
+    let mut app = unstepped(&["en-US"]);
+    luna::luna_i18n::set_language(&mut app.registry, "zh-CN").unwrap();
+    for _ in 0..3 {
+        frame(&mut app);
+    }
+    let chinese = ["流式布局", "会把", "子控件", "排到", "更多的", "行", "上"];
+    assert_eq!(flow_words(&mut app), chinese);
+    let menu = widgets(&app).language.unwrap();
+    assert_eq!(text::shown(&app.registry, menu), "简体中文");
+}
+
+/// The menu's items as shown.
+fn menu_items(app: &App) -> Vec<String> {
+    let menu = widgets(app).language.unwrap();
+    let items = option_items(&app.registry, menu);
+    items
+        .into_iter()
+        .map(|i| text::shown(&app.registry, i))
+        .collect()
+}
+
+#[test]
+fn the_language_menu_lists_the_languages_the_project_lists() {
+    // A project listing English only, its Chinese table still on disk.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-english-only");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), &dir);
+    let project = std::fs::read_to_string(dir.join("project.luna")).unwrap();
+    let project = project.replace("languages = [en, zh-CN]", "languages = [en]");
+    let project = project
+        .replace("[fonts]\n", "")
+        .replace("zh-CN = [@fonts/", "// [@fonts/");
+    std::fs::write(dir.join("project.luna"), project).unwrap();
+    luna::luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut app = luna_demo::app_in(null_renderer(), dir.to_str().unwrap());
+    for _ in 0..3 {
+        frame(&mut app);
+    }
+    assert_eq!(luna::luna_i18n::languages(&app.registry), ["en"]);
+    assert_eq!(menu_items(&app), ["English"]);
+}
+
+#[test]
+fn in_a_language_the_game_does_not_list_the_menu_shows_its_tag() {
+    let mut app = demo(&["en-US"]);
+    switch(&mut app, "en-XA");
+    let menu = widgets(&app).language.unwrap();
+    assert_eq!(text::shown(&app.registry, menu), "en-XA");
+    assert_eq!(menu_items(&app), ["«Éñĝļíšĥ~~~»", "«简体中文~~»", "en-XA"]);
+    switch(&mut app, "en");
+    assert_eq!(text::shown(&app.registry, menu), "English");
+    assert_eq!(menu_items(&app), ["English", "简体中文"]);
+}
+
+#[test]
+fn in_en_xa_the_panel_stays_inside_the_window() {
+    let mut app = demo(&["en-US"]);
+    switch(&mut app, "en-XA");
+    let panel = widgets(&app).panel.unwrap();
+    let w = &mut app.registry;
+    let mut outside = Vec::new();
+    w.query::<(Entity, &UiGlobal, &UiRect)>()
+        .for_each(w, |(e, g, r)| {
+            let (left, right) = (g.xform[4], g.xform[4] + r.size[0]);
+            if g.flags & GLOBAL_VISIBLE_IN_TREE != 0 && (left < -0.5 || right > 1280.5) {
+                outside.push((e, left, right));
+            }
+        });
+    let w = &app.registry;
+    let under_panel =
+        |e: Entity| std::iter::successors(Some(e), |&n| w.parent(n)).any(|n| n == panel);
+    let outside: Vec<_> = (outside.into_iter())
+        .filter(|(e, _, _)| under_panel(*e))
+        .map(|(e, l, r)| (text::shown(w, e), l, r))
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "nodes past the window's sides: {outside:?}"
+    );
 }

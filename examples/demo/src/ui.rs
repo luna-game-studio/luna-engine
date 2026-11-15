@@ -19,7 +19,7 @@ use luna::luna_ui::widgets::menu::{
     add_submenu_item,
 };
 use luna::luna_ui::widgets::menu_button::{
-    button_popup, menu_bar_add_menu, option_add_item, option_select,
+    UiOptionButton, button_popup, menu_bar_add_menu, option_add_item, option_clear, option_select,
 };
 use luna::luna_ui::widgets::range::{FILL_CLOCKWISE, UiProgress, UiRange, UiTextureProgress};
 use luna::luna_ui::widgets::visuals;
@@ -125,57 +125,94 @@ impl Module for UiPanelModule {
             registry.insert(s, (ui,));
         }
         luna::luna_platform_module::set_title(registry, msg("demo.title"));
-        let (mut picks, mut switches) = (None, None);
+        let mut follow = Follow::default();
         ctx.add_system(Stage::Update, "demo.ui.language", move |w| {
-            follow_language(w, s, &mut picks, &mut switches);
+            follow.run(w, s);
         });
         Ok(())
     }
 }
 
-/// The language menu's choice asks for that language; a language change rebuilds the text code
-/// built from messages (the flow's buttons) and shows the active language in the menu.
-fn follow_language(
-    registry: &mut Registry,
-    s: Entity,
-    picks: &mut Option<EventCursor>,
-    switches: &mut Option<EventCursor>,
-) {
-    let Some(ui) = registry.get::<DemoUi>(s).copied() else {
-        return;
-    };
-    let picks = picks.get_or_insert_with(|| luna_ui::events::cursor(registry));
-    let picked = luna_ui::events::read(registry, picks).unwrap_or_default();
-    let selected = registry.intern("item_selected").0;
-    let languages = luna::luna_i18n::languages(registry);
-    for (ev, _) in picked {
-        if ev.kind == selected && ev.source == ui.language {
-            let tag = usize::try_from(ev.i[0]).ok().and_then(|i| languages.get(i));
-            if let Some(tag) = tag {
-                let _ = luna::luna_i18n::set_language(registry, tag);
+/// What `demo.ui.language` keeps between frames.
+#[derive(Default)]
+struct Follow {
+    /// Read to the end of the `UiEvent` channel.
+    picks: Option<EventCursor>,
+    /// Read to the end of `LanguageChanged`; none before the first run.
+    switches: Option<EventCursor>,
+    /// The language of each item of the menu.
+    tags: Vec<String>,
+}
+
+impl Follow {
+    /// The language menu's choice asks for that language. A language change, and the first run
+    /// (a switch before it is not in the channel it starts reading), rebuild the text code built
+    /// from messages (the flow's buttons). The menu lists the game's languages, and the active
+    /// one by its tag when the game does not list it, and shows the active one.
+    fn run(&mut self, registry: &mut Registry, s: Entity) {
+        let Some(ui) = registry.get::<DemoUi>(s).copied() else {
+            return;
+        };
+        let picks = (self.picks).get_or_insert_with(|| luna_ui::events::cursor(registry));
+        let picked = luna_ui::events::read(registry, picks).unwrap_or_default();
+        let selected = registry.intern("item_selected").0;
+        for (ev, _) in picked {
+            if ev.kind == selected && ev.source == ui.language {
+                let tag = usize::try_from(ev.i[0]).ok().and_then(|i| self.tags.get(i));
+                if let Some(tag) = tag {
+                    let _ = luna::luna_i18n::set_language(registry, tag);
+                }
             }
         }
-    }
-    let changed = match switches {
-        Some(c) => registry
-            .read_events(c)
-            .map_or(true, |mut e| e.next().is_some()),
-        None => {
-            let id = registry.channel_id(LanguageChanged::NAME);
-            *switches = id.map(|id| registry.channel_cursor(id));
-            false
-        }
-    };
-    if changed {
-        if let Some(flow) = ui.flow {
+        let changed = match &mut self.switches {
+            Some(c) => registry
+                .read_events(c)
+                .map_or(true, |mut e| e.next().is_some()),
+            None => {
+                let id = registry.channel_id(LanguageChanged::NAME);
+                self.switches = id.map(|id| registry.channel_cursor(id));
+                true
+            }
+        };
+        if changed && let Some(flow) = ui.flow {
             let _ = flow_buttons(registry, flow);
         }
-        if let Some(menu) = ui.language {
-            let active = luna::luna_i18n::language(registry);
-            let at = languages.iter().position(|l| *l == active);
-            let _ = option_select(registry, menu, at.map_or(-1, |i| i as i32));
+        let Some(menu) = ui.language else {
+            return;
+        };
+        let active = luna::luna_i18n::language(registry);
+        let mut tags = luna::luna_i18n::languages(registry);
+        if !tags.contains(&active) {
+            tags.push(active.clone());
+        }
+        if tags != self.tags {
+            let _ = language_items(registry, menu, &tags);
+            self.tags = tags;
+        }
+        let at = self.tags.iter().position(|l| *l == active);
+        let at = at.map_or(-1, |i| i as i32);
+        if registry
+            .get::<UiOptionButton>(menu)
+            .is_some_and(|o| o.selected != at)
+        {
+            let _ = option_select(registry, menu, at);
         }
     }
+}
+
+/// The menu's items: each listed language by its own name, one the game does not list by its
+/// tag.
+fn language_items(registry: &mut Registry, menu: Entity, tags: &[String]) -> Result<(), String> {
+    option_clear(registry, menu)?;
+    let listed = luna::luna_i18n::languages(registry);
+    for (i, tag) in tags.iter().enumerate() {
+        let name: Text = match listed.contains(tag) {
+            true => msg(format!("demo.language.{tag}")).into(),
+            false => tag.as_str().into(),
+        };
+        option_add_item(registry, menu, name, None, i as i64)?;
+    }
+    Ok(())
 }
 
 /// The flow's buttons, one per word of `demo.containers.flow` in the active language, in place
@@ -191,26 +228,12 @@ fn flow_buttons(registry: &mut Registry, flow: Entity) -> Result<(), String> {
     Ok(())
 }
 
-/// A row under the panel's heading: a label and an option button listing each language the
-/// game has by its own name, showing the active one.
+/// A row under the panel's heading: a label and an option button listing the game's languages,
+/// which `demo.ui.language` fills.
 fn language_menu(registry: &mut Registry, body: Entity) -> Result<Entity, String> {
     let row = add(registry, "hbox", body)?;
     add_text(registry, "label", row, msg("demo.language"))?;
-    let menu = add(registry, "option_button", row)?;
-    let languages = luna::luna_i18n::languages(registry);
-    for (i, tag) in languages.iter().enumerate() {
-        option_add_item(
-            registry,
-            menu,
-            msg(format!("demo.language.{tag}")),
-            None,
-            i as i64,
-        )?;
-    }
-    let active = luna::luna_i18n::language(registry);
-    let at = languages.iter().position(|l| *l == active);
-    option_select(registry, menu, at.map_or(-1, |i| i as i32))?;
-    Ok(menu)
+    add(registry, "option_button", row)
 }
 
 /// Spawns `kind` last under `parent`.
@@ -279,10 +302,12 @@ fn checker(registry: &mut Registry, size: u32, cells: u32, a: [u8; 4], b: [u8; 4
 fn panel(registry: &mut Registry) -> Result<DemoUi, String> {
     let root = screen_root(registry).ok_or("no screen root")?;
     let panel = add(registry, "panel_container", root)?;
-    // Along the right edge, `WIDTH` wide, `MARGIN` from the screen's edges.
+    // Along the right edge, `WIDTH` wide, `MARGIN` from the screen's edges; wider text (a longer
+    // language) widens it leftward, so it stays on the screen.
     let place = registry.get_mut::<UiPlace>(panel).unwrap();
     place.anchors = [1.0, 0.0, 1.0, 1.0];
     place.offsets = [-WIDTH - MARGIN, MARGIN, -MARGIN, -MARGIN];
+    place.grow[0] = luna_ui::GROW_BEGIN;
     let body = add(registry, "vbox", panel)?;
     add_text(registry, "label", body, msg("demo.panel.title"))?;
     let language = language_menu(registry, body)?;
