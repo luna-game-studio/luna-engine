@@ -466,7 +466,10 @@ fn bundler_renamed_bindings_pure_comments_and_export_lists_compile() {
     // another.
     let marked = BUNDLE
         .replace("// main.ts\nimport", "\"use strict\";\nimport")
-        .replace("    run(chunk) {\n", "    run(chunk) {\n      \"use strict\";\n")
+        .replace(
+            "    run(chunk) {\n",
+            "    run(chunk) {\n      \"use strict\";\n",
+        )
         .replace("var P = component(", "var P = /* @__PURE__ */ component(")
         .replace("  P,\n", "  P as Body,\n");
     let out = compile(&marked);
