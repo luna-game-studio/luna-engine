@@ -483,6 +483,24 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
 }
 
 #[test]
+fn a_chinese_query_reaches_the_text_edit_component_through_its_translation() {
+    let mut app = demo();
+    let found = search(&mut app, "文本框", None);
+    assert!(
+        found.iter().take(3).any(|id| id == "luna-ui::UiTextEdit"),
+        "{found:?}"
+    );
+    let english = app
+        .invoke("docs.get", json!({ "id": "luna-ui::UiTextEdit" }))
+        .unwrap();
+    assert!(
+        !english["entry"]["keywords"].to_string().contains("文本框"),
+        "the English file holds no Chinese keyword: {}",
+        english["entry"]
+    );
+}
+
+#[test]
 fn search_with_lang_zh_cn_serves_the_deferred_operation_s_chinese_summary() {
     let mut app = demo();
     let args = json!({ "query": "延迟渲染", "lang": "zh-CN", "limit": 5 });

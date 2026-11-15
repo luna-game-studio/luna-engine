@@ -119,7 +119,10 @@ impl Module for HotModule {
 
     fn docs(&self) -> Vec<crate::DocFile> {
         match &self.source {
-            Source::Linked(l) => l.docs.to_vec(),
+            Source::Linked(l) => {
+                let files = l.doc_files.iter().flat_map(|d| d.1.iter().copied());
+                l.docs.iter().copied().chain(files).collect()
+            }
             Source::File(_) => Vec::new(),
         }
     }

@@ -209,8 +209,15 @@ impl HotModule for Spin {
         Err(status::NOT_FOUND)                                      // no capabilities in this sketch
     }
 }
-luna_abi::luna_module!(Spin, manifest = "spin.luna", docs = ["docs/spin.luna"]);
+luna_abi::luna_module!(
+    Spin,
+    manifest = "spin.luna",
+    docs = [],
+    doc_files = luna_abi::embedded_docs!()
+);
 ```
+
+- `Spin`'s docs are `docs/component/Spin.md`: TOML front matter between `+++` lines (`id = "spin::Spin"`, `summary`), its details and `## Example:` sections; its fields and their types come from the component as registered. The crate's `build.rs` lists the docs directory's Markdown files with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), which `doc_files` embeds for a linked build; a loaded library's docs are read from the directory its manifest's `docs` names.
 
 - Load with `app.load_hot_module("libspin.so")` or `module.load`, or put `spin.luna` and the library below one of the project's `module_dirs` and the runner loads it (`luna::run_project`); reload with `module.reload`. The `Spin` rows stay in the Registry across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
 - Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data. Writes beyond the query go through deferred commands.
@@ -314,7 +321,7 @@ A `chunk`-class entry may be called from a parallel chunk; an `exclusive` one on
 
 - Id: `<area>.<verb>` or `<area>.<group>.<verb>`, `area` = the module's short name, `verb` from the list in paradigm §15.2 (`get`, `list`, `find`, `set`, `create`, `remove`, `spawn`, `step`, `import`, `press`, `stats`, …).
 - Required: `summary` (≤ 120 chars), `input_schema`, `effects` (`read_only`, `mutating`, `destructive`), 1–3 runnable `examples`. Read-only capabilities must not block on the GPU.
-- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Give your components, channels and API entries doc entries with `lang = "eval"` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
+- Plain data edits and API entries need no capability: agents reach every reflected item through `luna.registry` and every entry through `luna.api(name)` in `script.eval`. Give your components and channels doc files, and your API entries doc entries, with `eval` examples instead. Add a capability only for what eval cannot do from inside the invoke boundary (a readback, simulated input, files, the operating system; paradigm §15.1).
 - Errors use the one status table (paradigm §15.3); `INVALID` reaches agents as JSON-RPC −32602.
 
 ## 8. Extension points

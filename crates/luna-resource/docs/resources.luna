@@ -5,22 +5,6 @@
 summary = "The `luna.resource` singleton: holds `luna-resource::ResourceSettings`."
 details = "Holds the engine's resource policy, `luna-resource::ResourceSettings`. Write it like any entity's component, with `script.eval`, a C call or a Rust write; the VRAM cache applies it on its next sweep."
 
-[entry luna-resource::ResourceSettings kind=component]
-summary = "The VRAM budget and the idle time of the engine's one VRAM cache."
-details = "On the `luna.resource` singleton. `vram_budget_mb` bounds the bytes every consumer's entries hold together, 0 for no limit: the renderer's material textures and grading tables, the UI's textures, and what modules register through `luna.resources.v1`. Meshes, render targets and the frame's own images are outside it. `idle_ms` is how long an entry nothing uses stays before a sweep evicts it, 0 for no idle eviction. Defaults are 512 MiB and 10 s, placeholders no measurement stands behind; without the `luna.resource` module the cache runs on them and nothing can change them. The cache evicts the least recently used unpinned entries of any consumer while over budget, and never a pinned one: the renderer pins the textures a frame draws and the UI textures its batches sample, so `vram_budget_mb` holds whenever what the frame uses fits in it."
-fields = [
-    {name = vram_budget_mb, type = u32},
-    {name = idle_ms, type = u32},
-]
-
-[example lang=eval title="128 MiB of VRAM, releasing after 5 seconds"]
-code = """
-    import { ResourceSettings } from "luna.resource";
-    const singleton = luna.registry.singleton("luna.resource");
-    luna.registry.set(singleton, ResourceSettings, { vram_budget_mb: 128, idle_ms: 5000 });
-    return luna.invoke("resource.stats", {});
-    """
-
 [entry resource.stats kind=capability]
 summary = "The resource policy and the VRAM cache's entries, bytes, pins and evictions, of all consumers and of each."
 details = "Read-only. Returns `vram_budget_bytes` and `idle_ms` from `luna-resource::ResourceSettings`, and `vram` with the cache's `entries`, `bytes`, `pinned`, `inserted`, `evicted`, `evicted_idle`, `evicted_budget` and `evicted_bytes`, and `consumers`: each consumer's name with its `entries` and `bytes`. The engine's consumers are `luna-renderer.textures` (material textures), `luna-renderer.grading_luts` and `luna-ui.textures`. The renderer's uploads, reloads and its own evictions are in `render.stats`. Never waits for the GPU and never sweeps."

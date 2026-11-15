@@ -15,8 +15,11 @@ A new feature that loads, unloads, reloads and is described to agents like every
    in `load`.
 3. Write the docs in the directory the manifest's `docs` names: an operation per task as
    `docs/<name>.md` (TOML front matter between `+++` lines, the goal, the steps as an ordered list,
-   `## Example: <title>` sections) and the reference entries in `docs/*.luna` (`[docs]`, then
-   `[entry <id> kind=…]` sections); a static module embeds the Markdown with
+   `## Example: <title>` sections), a file per component and channel as
+   `docs/component/<Name>.md` and `docs/channel/<Name>.md` (front matter, details, an optional
+   `## Fields` list; the fields' types come from the descriptor), and the other reference entries
+   in `docs/*.luna` (`[docs]`, then `[entry <id> kind=…]` sections); a static module's `build.rs`
+   lists the Markdown with `luna_abi::docs::embed_files` and its `docs()` embeds it with
    `luna_app::doc_files!`.
 4. Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless
    App.

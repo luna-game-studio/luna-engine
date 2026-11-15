@@ -7,59 +7,6 @@ summary = "Spawns a scene from an entity file as JSON, its binary form or a proj
 [entry scene.save kind=capability]
 summary = "Writes an entity and its descendants as an entity file, or into a project file."
 
-[entry luna-scene::Transform kind=component]
-summary = "Position, orientation (quaternion xyzw) and scale of an entity relative to its parent, or to the world for a root."
-fields = [
-    {name = translation, type = "f32[3]"},
-    {name = rotation, type = "f32[4]"},
-    {name = scale, type = "f32[3]"},
-]
-
-[entry luna-scene::Visibility kind=component]
-summary = "Whether an entity is shown."
-details = "Whether an entity is shown. A hidden entity hides its whole subtree; an entity without `Visibility` counts as visible."
-fields = [{name = visible, type = bool}]
-
-[entry luna-scene::GlobalTransform kind=component]
-summary = "Where an entity is in the world: its parent's `GlobalTransform` times its `Transform`, written by propagation."
-fields = [
-    {name = x_axis, type = "f32[3]"},
-    {name = y_axis, type = "f32[3]"},
-    {name = z_axis, type = "f32[3]"},
-    {name = translation, type = "f32[3]"},
-]
-
-[entry luna-scene::InheritedVisibility kind=component]
-summary = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible."
-details = "Whether an entity with a `Transform` is shown: it and every ancestor with a `Transform` are visible. Written by `luna.scene` only."
-fields = [{name = visible, type = bool}]
-
-[entry luna-scene::RenderTransform kind=component]
-summary = "Where an `Interpolated` entity is drawn: its pose blended between its last two fixed steps."
-fields = [
-    {name = x_axis, type = "f32[3]"},
-    {name = y_axis, type = "f32[3]"},
-    {name = z_axis, type = "f32[3]"},
-    {name = translation, type = "f32[3]"},
-]
-
-[entry luna-scene::Interpolated kind=component]
-summary = "Marks an entity moved in the `Fixed` stage whose drawn pose, `RenderTransform`, blends its last two fixed steps."
-
-[entry luna-scene::AssetId kind=component]
-summary = "The id of an asset entity, the same across files and sessions."
-details = "The id of an asset entity, the same across files and sessions: 50 bits, so JavaScript reads it exactly. Files and `asset.import` write it as 10 characters of lower-case Crockford base 32 (`7n6g68cgg2`). A scene's entity fields that point at an asset, or at a part below one, keep pointing at it by id when the scene is saved and loaded."
-fields = [{name = id, type = u64}]
-
-[entry luna-scene::Name kind=component]
-summary = "An entity's local name, a symbol unique among its siblings."
-details = "An entity's local name, a symbol unique among its siblings, so a path of names finds a part below an asset (`@rock.lvgm#7n6g68cgg2:lid` in a scene file's entity field). Scenes keep it when saved and loaded; reflection shows it as a string."
-fields = [{name = name, type = u32}]
-
-[entry luna-scene::PrefabInstance kind=component]
-summary = "On the root of a prefab's copy: the prefab it was copied from."
-fields = [{name = prefab, type = entity}]
-
 [entry luna.scene.v1.instantiate kind=api]
 summary = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies."
 details = "Copies the tree of `prefab` with its blobs, pointing entity fields inside the tree at the copies and the others at the same entities as before; the copies lose the `luna-ecs::Prefab` tag, the copy's root gets `luna-scene::PrefabInstance` and is attached under `parent` unless it is 0. `NOT_FOUND` if `prefab` or `parent` is dead."

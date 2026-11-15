@@ -89,9 +89,9 @@ impl Module for Provider {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let health = "[docs]\n\n[entry t-prov::Health kind=component]\n\
-                      summary = \"Hit points and where they show.\"\n";
-        vec![("crates/t-prov/docs/prov.luna", health)]
+        let health = "+++\nid = \"t-prov::Health\"\n\
+                      summary = \"Hit points and where they show.\"\n+++\n";
+        vec![("crates/t-prov/docs/component/Health.md", health)]
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

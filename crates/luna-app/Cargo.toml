@@ -23,6 +23,9 @@ rayon.workspace = true
 # Operation files; the browser takes operations from the pack as JSON.
 pulldown-cmark = { version = "0.13.6", default-features = false }
 
+[build-dependencies]
+luna-abi = { path = "../luna-abi" }
+
 [dev-dependencies]
 luna-example-hot-counter = { path = "../../examples/hot-counter", features = ["linked"] }
 # The script host and a module library of a script module, linked beside the hot counter.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use luna_ecs::{FieldHint, Registry};
+use luna_ecs::Registry;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -79,16 +79,19 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 }
 
 /// Checks `module`'s structured docs against the App from `make_app`, which must contain it:
-/// every doc file parses; every capability, component, channel, singleton and API table entry
-/// the module registers has an entry, and every entry of those kinds names one; `see_also` and
-/// `refs` name loaded entries; `errors` use status names of the status table; operations have a
-/// goal and steps; `invoke` examples run on a fresh App from `make_app`, and so do `eval`
-/// examples, through `script.eval`, when that App has it (with eval on); every translation
-/// table of its docs keeps a table's rules. For a static module, the `*.md` files and
-/// translation tables of its docs directory are exactly the files it embeds.
+/// every doc file parses; every capability, singleton and API table entry the module registers
+/// has an entry, and every component and channel its file (`docs/component/<Name>.md`), and
+/// every entry or file of those kinds names one; a component's or channel's `## Fields` items
+/// name its fields, each once; `see_also` and `refs` name loaded entries; `errors` use status
+/// names of the status table; operations have a goal and steps; `invoke` examples run on a fresh
+/// App from `make_app`, and so do `eval` examples, through `script.eval`, when that App has it
+/// (with eval on); every translation table of its docs keeps a table's rules. For a static
+/// module, the `*.md` files of its docs directory and of its kind directories and its
+/// translation tables are exactly the files it embeds.
 ///
-/// With `LUNA_DOCS_DRAFT` set to a file path, each missing entry is appended to that file as one
-/// JSON line `{module, kind, id, descriptor}` for `tools/docs_draft.py`.
+/// With `LUNA_DOCS_DRAFT` set to a file path, each missing entry but a component's or channel's
+/// (whose failure names the file to write) is appended to that file as one JSON line
+/// `{module, kind, id, descriptor}` for `tools/docs_draft.py`.
 ///
 /// Returns every problem found.
 pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport, Vec<String>> {
@@ -107,8 +110,13 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         files_problems(dir, &rec.module.docs(), &mut problem);
     }
     let docs = app.docs.module(module);
-    let (entries, errors, operation_files) = docs.map_or_else(Default::default, |d| {
-        (d.entries.clone(), d.errors.clone(), d.files.clone())
+    let (entries, errors, entry_files, unjoined) = docs.map_or_else(Default::default, |d| {
+        (
+            d.entries.clone(),
+            d.errors.clone(),
+            d.files.clone(),
+            d.unjoined.clone(),
+        )
     });
     errors.into_iter().for_each(&mut problem);
     #[cfg(not(target_arch = "wasm32"))]
@@ -131,9 +139,41 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         });
     }
 
+    // Where a missing component's or channel's file goes: the docs directory of its crate, else
+    // the module's.
+    let mut dirs: Vec<&str> = match rec.manifest.build {
+        crate::Build::Static => files.iter().map(|f| crate::docs::docs_dir(f)).collect(),
+        _ => Vec::new(),
+    };
+    dirs.extend(rec.manifest.docs.as_deref());
+    let dir_of = |id: &str| {
+        let krate = id.split_once("::").map_or("", |(c, _)| c);
+        let own = dirs.iter().find(|d| d.split('/').any(|part| part == krate));
+        own.or(dirs.last()).map_or("docs", |d| d)
+    };
     let mut drafts = Vec::new();
     for (kind, id) in &needed {
-        if !entries.iter().any(|e| e.id == *id && e.kind == *kind) {
+        if entries.iter().any(|e| e.id == *id && e.kind == *kind) {
+            continue;
+        }
+        if matches!(*kind, "component" | "channel") {
+            let name = id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n);
+            // A file that holds it, or that did not parse at its path, fails on its own.
+            let path = std::path::Path::new(kind).join(format!("{name}.md"));
+            let at = |p: &str| std::path::Path::new(p).ends_with(&path);
+            let filed = |(i, p): &(String, String)| i == id || (i.is_empty() && at(p));
+            if entry_files.iter().any(filed) {
+                continue;
+            }
+            let desc = descriptor(&app, kind, id);
+            let fields = desc["fields"].as_array().into_iter().flatten();
+            let names: Vec<&str> = fields.filter_map(|f| f["name"].as_str()).collect();
+            problem(format!(
+                "{kind} `{id}` has no doc: write {}/{kind}/{name}.md; its fields: {}",
+                dir_of(id),
+                names.join(", ")
+            ));
+        } else {
             problem(format!("{kind} `{id}` has no doc entry"));
             let descriptor = descriptor(&app, kind, id);
             drafts.push(
@@ -141,6 +181,14 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
                                 "descriptor": descriptor }),
             );
         }
+    }
+    for (kind, id, path) in &unjoined {
+        let of_kind = needed.iter().filter(|(k, _)| k == kind);
+        let near = of_kind.min_by_key(|(_, n)| crate::capability::edit_distance(id, n));
+        let near = near.map_or(String::new(), |(_, n)| format!("; nearest: {n}"));
+        problem(format!(
+            "doc file {path}: no {kind} `{id}` is registered{near}"
+        ));
     }
     let evals = app.capabilities.get("script.eval").is_some();
     let w = &app.registry;
@@ -184,32 +232,14 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
                 e.kind, e.id
             ));
         }
-        let fields = desc.into_iter().flat_map(|d| &d.fields);
-        for (doc, f) in e
-            .fields
-            .iter()
-            .filter(|f| !f.unit.is_empty())
-            .filter_map(|doc| Some((doc, fields.clone().find(|f| f.name == doc.name)?)))
-        {
-            let declared = match f.hint {
-                FieldHint::Unit(u) => Some(u.name()),
-                _ => None,
-            };
-            if declared != Some(doc.unit.as_str()) {
-                let declared = declared.map_or("no unit".into(), |u| format!("`{u}`"));
-                bad(format!(
-                    "field `{}` has unit `{}`, its descriptor {declared}",
-                    doc.name, doc.unit
-                ));
-            }
-        }
         if e.kind == "operation" && (e.goal.is_empty() || e.steps.is_empty()) {
             bad("an operation needs a goal and steps".into());
         }
-        let file = operation_files.iter().find(|f| f.0 == e.id).map(|f| &f.1);
-        for k in (e.keywords.iter()).filter(|k| e.kind == "operation" && k.chars().any(is_cjk)) {
+        // An entry read from a file: its Chinese keywords go in its directory's table.
+        let file = entry_files.iter().find(|f| f.0 == e.id).map(|f| &f.1);
+        for k in (e.keywords.iter()).filter(|k| file.is_some() && k.chars().any(is_cjk)) {
             let to = file.map_or("its translation".into(), |f| {
-                format!("{}/zh-CN.docs.toml", crate::docs::split_dir(f).0)
+                format!("{}/zh-CN.docs.toml", crate::docs::docs_dir(f))
             });
             bad(format!("keyword `{k}` is not English; move it to {to}"));
         }
@@ -257,14 +287,15 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
     }
 }
 
-/// Reports, for `zh-CN` and every other language the module ships, its operations whose
-/// translation is missing, stale or partial. The store left out every translation that breaks a
-/// rule of its table, with its error.
+/// Reports, for `zh-CN` and every other language the module ships, its entries read from files
+/// (operations, components and channels) whose translation is missing, stale or partial, in id
+/// order. The store left out every translation that breaks a rule of its table, with its error.
 #[cfg(not(target_arch = "wasm32"))]
 fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationState> {
-    let operations: Vec<&DocEntry> = (docs.entries.iter())
-        .filter(|e| e.kind == "operation")
+    let mut operations: Vec<&DocEntry> = (docs.entries.iter())
+        .filter(|e| docs.files.iter().any(|f| f.0 == e.id))
         .collect();
+    operations.sort_by(|a, b| a.id.cmp(&b.id));
     let mut langs = BTreeSet::from(["zh-CN"]);
     langs.extend(docs.translations.iter().map(|t| t.lang.as_str()));
     let mut report = Vec::new();
@@ -293,10 +324,13 @@ fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationStat
 fn partial(e: &DocEntry, t: &DocEntry) -> bool {
     let titles = (e.examples.iter().enumerate())
         .any(|(n, x)| !x.title.is_empty() && t.examples.get(n).is_none_or(|y| y.title.is_empty()));
+    let fields = (e.fields.iter())
+        .any(|f| !f.summary.is_empty() && !t.fields.iter().any(|t| t.name == f.name));
     (t.goal.is_empty() && !e.goal.is_empty())
         || (t.steps.is_empty() && !e.steps.is_empty())
         || (t.details.is_empty() && !e.details.is_empty())
         || titles
+        || fields
 }
 
 /// Runs an `invoke` example: a JSON list of `{id, args}` calls on a fresh App.
@@ -321,8 +355,8 @@ fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
 }
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root
-/// finds them, and every `*.md` file and translation table of the docs directory `dir` must be
-/// embedded.
+/// finds them, and every `*.md` file of the docs directory `dir` and of its kind directories,
+/// and every translation table of `dir`, must be embedded.
 #[cfg(not(target_arch = "wasm32"))]
 fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -333,14 +367,20 @@ fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(
             Err(_) => problem(format!("doc file `{path}` does not exist")),
         }
     }
-    let listed = std::fs::read_dir(root.join(dir))
+    let listed = |sub: &str| {
+        let read = std::fs::read_dir(root.join(dir).join(sub));
+        let names = read.into_iter().flatten().flatten();
+        let names = names.map(|e| e.file_name().to_string_lossy().into_owned());
+        names.map(|n| format!("{sub}{n}")).collect::<Vec<_>>()
+    };
+    let mut names: Vec<String> = listed("")
         .into_iter()
-        .flatten()
-        .flatten();
-    let mut names: Vec<String> = listed
-        .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
         .collect();
+    for kind in luna_abi::docs::FILE_KINDS {
+        let md = listed(&format!("{kind}/")).into_iter();
+        names.extend(md.filter(|n| n.ends_with(".md")));
+    }
     names.sort();
     for path in names.into_iter().map(|n| format!("{dir}/{n}")) {
         if !files.iter().any(|f| f.0 == path) {

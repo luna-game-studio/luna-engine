@@ -80,11 +80,15 @@ pub mod status {
     }
 }
 
-/// Structured docs: entries kept inside each module (`docs/*.luna` beside its crate or its
-/// manifest file) that the engine loads with the module and serves to agents and C. Every file
-/// is `[docs]`, then an `[entry <id> kind=…]` section per entry; `docs.schema.json` beside
-/// `abi.json` gives every field.
+/// Structured docs: entries kept inside each module (its docs directory, beside its crate or its
+/// manifest file) that the engine loads with the module and serves to agents and C. An
+/// operation, a component and a channel are each a Markdown file with TOML front matter, the
+/// last two in the directory named for their kind (`component/<Name>.md`); the other kinds are
+/// entries of `docs/*.luna`, each file `[docs]`, then an `[entry <id> kind=…]` section per
+/// entry. `docs.schema.json` beside `abi.json` gives every field of an entry as it is served.
 pub mod docs {
+    use std::path::Path;
+
     /// What an entry documents. `id` is the code id of the thing: a capability id, a component,
     /// channel, blob or singleton name, `<API table>.<entry>`, a host or C function name, a
     /// symbol namespace, or a free id for an `operation` (a task-oriented guide).
@@ -100,6 +104,77 @@ pub mod docs {
         "host_function",
         "operation",
     ];
+
+    /// The kinds whose entries are Markdown files in a directory named for the kind below a docs
+    /// directory (`component/<Name>.md`). A directory below a docs directory named otherwise is
+    /// another module's docs directory.
+    pub const FILE_KINDS: [&str; 2] = ["component", "channel"];
+
+    /// The doc files of a crate's docs directories `dirs` (each relative to `crate_dir`), one
+    /// list per directory: the directory's path under the docs root, then the paths under that
+    /// root of its `*.md` files, of the `*.md` files of its kind directories ([`FILE_KINDS`]:
+    /// `component/`, `channel/`) and of its translation tables (`<lang>.docs.toml`), sorted.
+    /// Files are picked by name and never opened, and another directory below it (another
+    /// module's docs directory) is not entered.
+    // shortcut: the docs root is two directories above the crate, where every module crate of
+    // the workspace sits (`crates/<name>`, `examples/<name>`); take the root as an argument when
+    // a module crate sits elsewhere.
+    pub fn files(crate_dir: &Path, dirs: &[&str]) -> Vec<(String, Vec<String>)> {
+        let mut parts = crate_dir.iter().rev().take(2);
+        let (name, parent) = (parts.next(), parts.next());
+        let under_root = |dir: &str| {
+            let parts = [parent, name].map(|p| p.unwrap_or_default().to_string_lossy());
+            format!("{}/{}/{dir}", parts[0], parts[1])
+        };
+        let names = |dir: &Path| -> Vec<String> {
+            let listed = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            listed
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let list = |dir: &&str| {
+            let at = crate_dir.join(dir);
+            let own = names(&at).into_iter();
+            let mut paths: Vec<String> = own
+                .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
+                .collect();
+            for kind in FILE_KINDS {
+                let files = names(&at.join(kind)).into_iter();
+                let files = files.filter(|n| n.ends_with(".md"));
+                paths.extend(files.map(|n| format!("{kind}/{n}")));
+            }
+            paths.sort();
+            let dir = under_root(dir);
+            let paths = paths.iter().map(|p| format!("{dir}/{p}")).collect();
+            (dir, paths)
+        };
+        dirs.iter().map(list).collect()
+    }
+
+    /// For a module crate's `build.rs`: writes `OUT_DIR/doc_files.rs`, the list [`files`] gives
+    /// for the crate's docs directories `dirs` with each file's text included, for
+    /// `luna_app::doc_files!` and [`luna_module!`](crate::luna_module) to embed. Cargo runs the
+    /// build script again when a file below one of the directories changes.
+    pub fn embed_files(dirs: &[&str]) {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let crate_dir = std::path::PathBuf::from(var("CARGO_MANIFEST_DIR"));
+        let root = crate_dir.join("../..");
+        let mut source = String::from("&[\n");
+        for (dir, paths) in files(&crate_dir, dirs) {
+            source += &format!("    ({dir:?}, &[\n");
+            for path in paths {
+                let file = root.join(&path);
+                source += &format!("        ({path:?}, include_str!({file:?})),\n");
+            }
+            source += "    ]),\n";
+        }
+        source += "]\n";
+        let out = Path::new(&var("OUT_DIR")).join("doc_files.rs");
+        std::fs::write(&out, source).unwrap_or_else(|e| panic!("writing {}: {e}", out.display()));
+        for dir in dirs {
+            println!("cargo:rerun-if-changed={dir}");
+        }
+    }
 }
 
 /// Log levels for [`log`].
@@ -176,6 +251,23 @@ pub struct Compiled {
     pub call: CompiledCall,
 }
 
+/// The doc files a crate's build script lists with [`docs::embed_files`]: each docs directory's
+/// path under the docs root, with the path and text of each of its files.
+pub type DocFiles = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+
+/// The list [`docs::embed_files`] wrote for this crate: natively the files with their text, none
+/// on wasm32, where docs come from the pack.
+#[macro_export]
+macro_rules! embedded_docs {
+    () => {{
+        #[cfg(not(target_arch = "wasm32"))]
+        const FILES: $crate::DocFiles = include!(concat!(env!("OUT_DIR"), "/doc_files.rs"));
+        #[cfg(target_arch = "wasm32")]
+        const FILES: $crate::DocFiles = &[];
+        FILES
+    }};
+}
+
 /// A module crate linked into the App's binary, as `linked()` of [`luna_module!`] returns it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkedModule {
@@ -183,6 +275,9 @@ pub struct LinkedModule {
     pub manifest: &'static str,
     /// Its doc files: path under the docs root (`crates/<crate>/docs/<file>.luna`) and text.
     pub docs: &'static [(&'static str, &'static str)],
+    /// The Markdown files and translation tables its build script lists, by docs directory,
+    /// natively; none on wasm32, where docs come from the pack.
+    pub doc_files: DocFiles,
     pub entries: ModuleEntries,
 }
 
@@ -905,6 +1000,9 @@ pub mod rt {
 /// luna_abi::luna_module!(CounterModule, manifest = "counter.luna", docs = ["docs/counter.luna"]);
 /// ```
 ///
+/// A crate whose build script lists its Markdown doc files and tables
+/// ([`docs::embed_files`]) passes them too, `doc_files = luna_abi::embedded_docs!()`.
+///
 /// A library compiled from a script module's TypeScript also passes its [`Compiled`] table,
 /// `compiled = TABLE`: the macro then exports `luna_module_compiled` and `luna_module_call`,
 /// and sends systems from [`COMPILED_IDS`] up to the table.
@@ -914,7 +1012,7 @@ pub mod rt {
 #[macro_export]
 macro_rules! luna_module {
     ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?]
-        $(, compiled = $compiled:expr)? $(,)?) => {
+        $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
             let c: Option<&$crate::Compiled> = None;
             $(let c = Some(&$compiled);)?
@@ -954,6 +1052,11 @@ macro_rules! luna_module {
                     concat!("crates/", env!("CARGO_PKG_NAME"), "/", $doc),
                     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $doc)),
                 )),*],
+                doc_files: {
+                    let f: $crate::DocFiles = &[];
+                    $(let f: $crate::DocFiles = $files;)?
+                    f
+                },
                 entries: $crate::ModuleEntries {
                     abi: luna_module_abi,
                     load: luna_module_load,
