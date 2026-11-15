@@ -239,6 +239,7 @@ fn concat(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let mut parts = vec![this_text(rt, &this, "concat")?];
     for value in args {
+        rt.charge(1)?;
         parts.push(rt.to_string(value)?);
     }
     join(rt, &parts).map(Value::from)
@@ -530,6 +531,7 @@ fn from_char_code(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let mut units = Vec::with_capacity(args.len());
     for value in args {
+        rt.charge(1)?;
         units.push(luna_js_num::to_uint16(rt.to_number(value)?));
     }
     room(rt, units.len(), false)?;
@@ -540,6 +542,7 @@ fn from_code_point(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion 
     let rt = &mut *call.rt;
     let mut units = Vec::with_capacity(args.len());
     for value in args {
+        rt.charge(1)?;
         let code = rt.to_number(value)?;
         if !luna_js_num::is_integer(code) || !(0.0..=1_114_111.0).contains(&code) {
             let shown = luna_js_num::number_to_string(code);

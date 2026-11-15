@@ -147,9 +147,15 @@ pub(super) fn install(rt: &mut Runtime) {
     }
 }
 
-/// Every argument as a Number, converted in order before any is used.
+/// Every argument as a Number, converted in order before any is used; a unit of fuel each.
 fn all_numbers(call: &mut Call<'_>, args: &[Value]) -> Result<Vec<f64>, crate::Exception> {
-    args.iter().map(|value| call.rt.to_number(value)).collect()
+    let rt = &mut *call.rt;
+    args.iter()
+        .map(|value| {
+            rt.charge(1)?;
+            rt.to_number(value)
+        })
+        .collect()
 }
 
 fn min(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
