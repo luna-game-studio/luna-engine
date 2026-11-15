@@ -611,6 +611,9 @@ const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
     ("刚体组件", "luna-physics-module::RigidBody"),
     ("射线检测", "luna.physics.query.v1.raycast"),
     ("加载场景", "scene.load"),
+    ("泛光", "luna-renderer::BloomSettings"),
+    ("贴花", "luna-renderer::Decal"),
+    ("截图", "render.screenshot"),
 ];
 
 #[test]
@@ -627,6 +630,17 @@ fn chinese_golden_queries_find_their_entries() {
         let hit = hit.unwrap_or_else(|| panic!("{query} with zh-CN: {found}"));
         assert_eq!(hit["lang"], "zh-CN", "{query}: {hit}");
     }
+}
+
+#[test]
+fn the_assets_singleton_is_served_in_chinese_in_an_app_built_from_a_project() {
+    let mut app = demo();
+    let got = app
+        .invoke("docs.get", json!({ "id": "luna.assets", "lang": "zh-CN" }))
+        .unwrap();
+    let e = &got["entry"];
+    assert_eq!(e["lang"], "zh-CN", "{e}");
+    assert!(e.get("stale").is_none(), "{e}");
 }
 
 #[test]

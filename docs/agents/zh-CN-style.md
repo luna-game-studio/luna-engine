@@ -153,9 +153,65 @@ The components, API entries and capabilities of `luna.physics` and `luna.assets`
 | English | 中文 |
 |---|---|
 | Settings of a hinge joint. | 铰链关节的设置。 |
-| Written by `luna.physics`: whether the entity's `Ragdoll` exists (`LIVE`) or could not be made (`INVALID`, reason logged). | 由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。 |
+| Written by `luna.physics`: whether the entity's `Ragdoll` exists (`status` 1) or could not be made (3, reason logged). | 由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`status` 1），或无法创建（3，原因写入日志）。 |
 | `layers` holds a bit per object layer to report (0 reports every layer); `flags` bit 1 leaves sensors out. | `layers` 中每一位对应一个要报告的对象层（0 报告所有层）；`flags` 的第 1 位排除传感器。 |
 | `INVALID` for a body that is not dynamic or a non-finite vector, `NOT_FOUND` without a body. | 刚体不是动态的或向量不是有限值时返回 `INVALID`，没有刚体时返回 `NOT_FOUND`。 |
 | `NOT_FOUND` if a symbol is not interned. | 某个符号未驻留时返回 `NOT_FOUND`。 |
 | FAILED in the browser, which has no project files. | 在浏览器中返回 FAILED，因为那里没有项目文件。 |
 | Ragdoll entity from physics.ragdoll.create. | 来自 physics.ragdoll.create 的布娃娃实体。 |
+
+## Rendering entries
+
+`luna.renderer` and `luna.render_import` keep in English what Chinese graphics programmers write in English: G-buffer, LOD, HZB, BVH, BRDF, HDR, TAA, FXAA, ACES, EV, sRGB, RGBA8, WGSL, LVGM, glTF, GLB, OBJ, SVG, PNG, JPEG, bindless (the bindless path), and a `debug_view`'s or a format's name in a code span. The rest take one Chinese word each:
+
+| English | 中文 | English | 中文 |
+|---|---|---|---|
+| renderer, render, draw | 渲染器，渲染，绘制 | frame, view, target | 帧，视图，目标 |
+| pass, render pass, slot | 通道，渲染通道，槽 | render graph, barrier | 渲染图，屏障 |
+| frame image, output | 帧图像，输出 | render target | 渲染目标 |
+| compute (pass, shader), workgroup, dispatch | 计算，工作组，派发 | indirect draw, fullscreen | 间接绘制，全屏 |
+| texture, texel, mip (a level) | 纹理，纹素，mip（mip 级） | upload, read back | 上传，回读 |
+| mesh, cluster, cluster slot | 网格，簇，簇槽 | virtual geometry, mesh builder | 虚拟几何，网格构建器 |
+| instance (of a mesh), primitive | 实例，图元 | material, material slot | 材质，材质槽 |
+| culling, frustum, back-face, occlusion | 剔除，视锥，背面，遮挡 | visibility buffer, depth buffer | 可见性缓冲，深度缓冲 |
+| forward pass, deferred | 前向通道，延迟 | resolve (material, temporal) | 解析 |
+| opaque, see-through, cutout | 不透明，透明，镂空 | blend, add (a material's) | 混合，叠加 |
+| lit, unlit, transmitting | 受光照，无光照，透光 | shading, shade | 着色 |
+| base colour, albedo, normal | 基础色，反照率，法线 | roughness, metalness, emission | 粗糙度，金属度，自发光 |
+| directional light, sun | 平行光，太阳 | point light, spot light | 点光源，聚光灯 |
+| illuminance, intensity, range | 照度，强度，范围 | radiance, irradiance, luma | 辐亮度，辐照度，亮度 |
+| shadow map, cascade | 阴影贴图，级联 | shadow atlas, tile | 阴影图集，图块 |
+| caster (of a shadow), bias | 投射体，偏移 | sky, atmosphere, sun disc, cloud | 天空，大气，太阳圆盘，云层 |
+| fog, height falloff | 雾，高度衰减 | probe, capture | 探针，捕获 |
+| decal | 贴花 | strand (of `StrandSet`) | 发丝 |
+| post-process setting group | 后处理设置组 | post-process volume, blend weight | 后处理体积，混合权重 |
+| override (a volume's switch) | 覆盖开关 | look (of a view) | 画面风格 |
+| bloom, threshold, knee | 泛光，阈值，拐点 | exposure, eye adaptation | 曝光，人眼适应 |
+| tone mapping, tonemap, tone curve | 色调映射，色调映射，色调曲线 | white balance | 白平衡 |
+| colour grading, grading table | 调色，调色表 | vignette, film grain | 暗角，胶片颗粒 |
+| chromatic aberration, lens flare | 色差，镜头光晕 | depth of field, motion blur | 景深，运动模糊 |
+| motion vector | 运动矢量 | ambient occlusion | 环境光遮蔽 |
+| screen-space reflections | 屏幕空间反射 | antialiasing, sharpen | 抗锯齿，锐化 |
+| jitter, history, reproject | 抖动，历史，重投影 | prefilter | 预过滤 |
+| render scale, scale-up pass | 渲染缩放，放大通道 | debug view | 调试视图 |
+| camera, field of view | 相机，视场角 | portable path | 可移植路径 |
+| VRAM cache | VRAM 缓存 | straight alpha | 非预乘 alpha |
+| rasterize (an SVG) | 光栅化 | data URI, percent-decoded | data URI，百分号解码 |
+
+Their repeated sentences:
+
+| English | 中文 |
+|---|---|
+| Read and blended as `luna-renderer::BloomSettings` is. | 读取和混合方式与 `luna-renderer::BloomSettings` 相同。 |
+| … a post-process setting group. | ……，一个后处理设置组。 |
+| It is a mode, so a volume switches it to its own from a blend weight of one half instead of blending it. | 它是一种模式，所以体积不混合它，而是在混合权重达到一半时把它切换为体积自己的值。 |
+| The shadow is the light's own. | 阴影属于光本身。 |
+| (both by default) | （默认都是如此） |
+| The settings of `luna.render_import.<x>`, written in an import description or a preset (…). | `luna.render_import.<x>` 的设置，写在描述文件或预设中（……）。 |
+| … in blob `luna-scene::source` of `source` | `source` 的 blob `luna-scene::source` 中的 … |
+| gives `asset` the component `X` and … as blob `Y` | 给 `asset` 添加组件 `X`，并把……作为 blob `Y` |
+| `FAILED` in the browser, which has no mesh builder. | 在浏览器中返回 `FAILED`，因为那里没有网格构建器。 |
+| Eye adaptation's exposure is kept on the GPU and is not reported. | 人眼适应的曝光保存在 GPU 上，不会报告。 |
+| A surface whose texture is away is drawn with its material's own factors. | 纹理不在的表面用其材质自身的系数绘制。 |
+
+A singleton's summary is generated as "Singleton of `<module>`." in every App; its translation is "`<module>` 的单例。", and what the singleton holds is listed by name under its fields, with no text to translate.
