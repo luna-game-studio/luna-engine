@@ -557,16 +557,17 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 - **Time**: 55 slices, three in flight, a critical path of about 22; at one to two days per slice with its review that is two to four months of continuous work, and quickjs-oxide's four months with four people for the engine core (engine §3.5) points to the upper end. The sweeps (M4, I7) are the least predictable: the last points of conformance are the slowest (engine §3.5), and either may split into more than one slice.
 - **Every later edition is luna's work**: ES2027's Temporal alone is 6,737 tests (engine §2.3).
 
-## 20. Open for the user
+## 20. Decided with this design
 
-Questions for the user, raised with this design on #461; until they are answered the design assumes what the user already decided, else the recommendation.
+The questions this design raised, decided by the lead on 2026-11-14 (the user delegated them; the engine route and its scope are the user's own, on #396).
 
-1. **Unicode data**: ported `libunicode` tables (decided) beside ICU4X's data in the same binary, or ICU4X's properties, case mapping and normalization for `luna-js` too, with `libregexp`'s matcher still ported. Recommended: ICU4X's, for one Unicode version in luna and no second set of tables in the web module (R1 would wrap ICU4X instead of porting tables). Assumed: `libunicode` as decided, with the cross-check of §8.
-2. **Intl data on the web**: the build's languages as a blob in the pack (§15), all locales compiled in, or no Intl in the web module. Assumed: the build's languages.
-3. **test262 and QuickJS sources**: fetched once into a shared cache (§14.1), a git submodule, or vendored. Assumed: the shared cache.
-4. **The oracle's reach**: kinds of exceptions and values, or also error messages. Assumed: no messages.
-5. **Intl's place**: after the switch (§19.3), or before modules as the map's comment listed the phases. Assumed: after the switch.
-6. **The second track now**: J1, T4 and K1 start beside the engine on today's boundary (§19.3), or wait for the switch. Assumed: now.
+1. **Unicode data**: `luna-js` ports `libunicode`'s tables, as the user chose with the engine's route, generated from the Unicode version the pinned test262 expects; ICU4X's data serves Intl only. A test cross-checks the two where they overlap (§8). Wrapping ICU4X instead is reconsidered only if the web module's size shows the second set of tables matters.
+2. **Intl data on the web**: the build's languages as a blob in the pack (§15).
+3. **test262 and QuickJS sources**: fetched once into the shared cache (§14.1), never vendored; a test that needs them fails naming the script to run.
+4. **The oracle's reach**: kinds of exceptions and values; error messages are luna's own.
+5. **Intl's place**: after the switch (§19.3), so QuickJS-NG leaves earlier.
+6. **The second track**: J1, T4 and K1 start beside the engine on today's boundary (§19.3).
+7. **Proper tail calls**: implemented in strict mode, as ES2026 requires, though official QuickJS, V8 and SpiderMonkey skip them.
 
 ## 21. What this design does not do
 
