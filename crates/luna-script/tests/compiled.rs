@@ -297,8 +297,8 @@ fn build_ts(name: &str, code: &str) -> luna_tsc::testing::Built {
     luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// What `run` returns on module `name` of `code`, linked to `library` when there is one, with
-/// the module's state and the first two lines of its error after.
+/// What `run` returns on module `name` of `code`, linked to `library` or interpreted when
+/// there is none, with the module's state and the first two lines of its error after.
 type Outcome = (Value, Option<ModuleState>, String);
 
 fn outcome(
@@ -308,9 +308,10 @@ fn outcome(
     run: &dyn Fn(&mut App) -> Value,
 ) -> Outcome {
     let mut app = app();
-    if let Some(lib) = library {
-        luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
-    }
+    // The module ships compiled in both runs: a library that does not open leaves it
+    // interpreted, as while its build is not done.
+    let library = library.unwrap_or(Path::new("no-library-for-the-interpreted-form"));
+    luna_script::add_library(&mut app, name, Library::File(library.to_path_buf()));
     ts(&mut app, name, "", code).unwrap();
     let r = run(&mut app);
     let e = error(&mut app, name);
