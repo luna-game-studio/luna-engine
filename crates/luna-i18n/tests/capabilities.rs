@@ -74,9 +74,9 @@ fn i18n_check_reports_counts_per_module_and_language_and_problems_with_positions
             { "module": "project", "language": "zh-CN", "messages": 3, "missing": 1, "stale": 1,
               "path": "strings/zh-CN.strings.toml" },
             { "module": "test.i18n", "language": "en", "messages": 1, "missing": 0, "stale": 0,
-              "path": "strings/en.strings.toml" },
+              "path": "crates/luna-i18n/tests/module/strings/en.strings.toml" },
             { "module": "test.i18n", "language": "zh-CN", "messages": 1, "missing": 0, "stale": 0,
-              "path": "strings/zh-CN.strings.toml" },
+              "path": "crates/luna-i18n/tests/module/strings/zh-CN.strings.toml" },
         ]),
         "{out:#}"
     );
@@ -175,6 +175,18 @@ fn i18n_missing_list_gives_english_description_source_and_the_file_to_write() {
         )
         .unwrap();
     assert_eq!(none, json!({ "entries": [], "total": 0 }));
+
+    // A static module's translations go beside its English table, in its own crate.
+    let out = app
+        .invoke(
+            "i18n.missing.list",
+            json!({ "language": "fr", "module": "test.i18n" }),
+        )
+        .unwrap();
+    assert_eq!(
+        out["entries"][0]["write_to"], "crates/luna-i18n/tests/module/strings/fr.strings.toml",
+        "{out:#}"
+    );
 }
 
 #[test]

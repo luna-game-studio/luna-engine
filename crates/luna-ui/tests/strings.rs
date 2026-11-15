@@ -29,7 +29,7 @@ const PLURAL_FORMS: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 /// Each message of luna-ui's table in `language`: its id and its fields, from the JSON the
 /// module hands `luna.i18n`.
 fn table(language: &str) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
-    let name = format!("strings/{language}.strings.toml");
+    let name = format!("crates/luna-ui/strings/{language}.strings.toml");
     let json = UiModule::default()
         .strings()
         .into_iter()

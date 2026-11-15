@@ -47,13 +47,14 @@ macro_rules! args {
 }
 
 /// A static module's string tables, embedded as the JSON its build script wrote with
-/// `luna_data::build::json` for each path: `strings!("strings/en.strings.toml",
-/// "strings/zh-CN.strings.toml")` in its `Module::strings`.
+/// `luna_data::build::json` for each path: `strings!("crates/luna-ui": "strings/en.strings.toml",
+/// "strings/zh-CN.strings.toml")` in its `Module::strings`. The first literal is the module's
+/// directory from the root of its repository, so each table is named by the path an agent edits.
 #[macro_export]
 macro_rules! strings {
-    ($($path:literal),* $(,)?) => {
+    ($dir:literal : $($path:literal),* $(,)?) => {
         vec![$($crate::StringsFile::Embedded(
-            $path,
+            concat!($dir, "/", $path),
             include_str!(concat!(env!("OUT_DIR"), "/", $path, ".json")),
         )),*]
     };
