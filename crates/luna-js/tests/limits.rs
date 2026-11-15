@@ -750,6 +750,54 @@ fn names_that_differ_in_their_last_character_are_found_in_a_few_probes() {
     assert!(used < 8000 * 20, "{used}");
 }
 
+/// How long a unit of fuel takes for `work` after `setup`, with `P` a string of `length`
+/// code units; the least of three runs.
+fn time_per_unit_with(setup: &str, work: &str, length: u32) -> f64 {
+    let setup = format!("var P = 'x'; while (P.length < {length}) P = P + P;\n{setup}");
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            host.run("setup.js", &setup).unwrap();
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", work).unwrap();
+            host.run("empty.js", "").unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_long_string_costs_a_unit_for_each_64_code_units_it_compares() {
+    // Pairs of code units whose hashes are equal: names made of them collide on all 32
+    // bits of the table's hash.
+    let colliding = "var A = 'a\\u0200', B = 'b\\u00f9';
+        var names = [P + A + A + A, P + A + A + B, P + A + B + A, P + A + B + B, P + B + A + A];
+        var o = {}; for (var i = 0; i < names.length; i++) o[names[i]] = i;
+        var last = names[4], other = P + B + A + A, same = P + 'y', also = P + 'y';";
+    let works = [
+        // The lookup of a name past four that collide with it, and of one equal to a
+        // name of the table but not the same string.
+        "for (var i = 0; i < 200; i++) o[last];",
+        "for (var i = 0; i < 200; i++) o[other];",
+        // Comparisons of equal strings that are not the same string.
+        "for (var i = 0; i < 200; i++) same === also;",
+        "for (var i = 0; i < 200; i++) same < also;",
+        "for (var i = 0; i < 200; i++) switch (same) { case also: break; }",
+    ];
+    let mut slower = Vec::new();
+    for work in works {
+        let short = time_per_unit_with(colliding, work, 1);
+        let long = time_per_unit_with(colliding, work, 1 << 21);
+        println!("{work}: {:.2} times as long a unit", long / short);
+        // A unit buys about as much time for names of 2 Mi code units as for names of 4.
+        if long >= 4.0 * short {
+            slower.push(format!("{work}: {long:e} s a unit against {short:e} s"));
+        }
+    }
+    assert!(slower.is_empty(), "{slower:#?}");
+}
+
 #[test]
 fn a_bound_function_passes_at_most_65535_arguments_in_all() {
     let mut host = Host::new();

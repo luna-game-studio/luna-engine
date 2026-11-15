@@ -7,7 +7,7 @@ use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::{JsString, STRING_SIZE, StringBuilder};
+use crate::string::{JsString, STRING_SIZE, StringBuilder, comparison_units};
 
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -300,8 +300,9 @@ impl Runtime {
         }
     }
 
-    /// IsStrictlyEqual: `===`.
-    pub fn strictly_equal(&self, a: &Value, b: &Value) -> bool {
+    /// IsStrictlyEqual: `===`. Comparing two long strings is owed as fuel.
+    pub fn strictly_equal(&mut self, a: &Value, b: &Value) -> bool {
+        self.owed += comparison_units(a, b, false);
         match (a.as_number(), b.as_number()) {
             (Some(x), Some(y)) => x == y,
             (None, None) => match (JsString::from_value(a), JsString::from_value(b)) {
@@ -363,6 +364,7 @@ impl Runtime {
             (self.to_primitive(a, Hint::Number)?, b)
         };
         if let (Some(x), Some(y)) = (JsString::from_value(&a), JsString::from_value(&b)) {
+            self.charge(comparison_units(&a, &b, true))?;
             return Ok(Some(x < y));
         }
         let (x, y) = (self.to_number(&a)?, self.to_number(&b)?);

@@ -357,8 +357,11 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     Ok(descriptors.into())
 }
 
-fn is(_: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    Ok(Value::boolean(same_value(&arg(args, 0), &arg(args, 1))))
+fn is(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let (a, b) = (arg(args, 0), arg(args, 1));
+    call.rt
+        .charge(crate::string::comparison_units(&a, &b, false))?;
+    Ok(Value::boolean(same_value(&a, &b)))
 }
 
 fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

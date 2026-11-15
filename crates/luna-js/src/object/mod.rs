@@ -13,7 +13,7 @@ use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::runtime::{Exception, Room, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
-use crate::string::JsString;
+use crate::string::{JsString, comparison_units};
 
 pub use crate::shape::Flags;
 pub use function::{Bound, Call, Completion, Function, NativeFn};
@@ -688,6 +688,11 @@ impl Runtime {
                 || (descriptor.is_data() && is_accessor)
             {
                 return false;
+            }
+            if let Some(value) = &descriptor.value {
+                // A long string compared with the value is owed as fuel.
+                let current = self.slot(object, slot);
+                self.owed += comparison_units(value, &current, false);
             }
             if is_accessor {
                 let (get, set) = self.accessor(object, slot);
