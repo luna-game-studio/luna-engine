@@ -348,6 +348,14 @@ fn the_source_map_comment_is_the_one_after_the_file_s_code_and_its_url_is_decode
     let error = fault(&mut app);
     assert!(error.ends_with(&at), "{error} does not name {at}");
     assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+    // Nor does a comment above the file's code: a tool leaves its own after the code.
+    let js = TSC.replace("//# sourceMappingURL=main.js.map", "");
+    let js = format!("//# sourceMappingURL=nothing.map\n{js}");
+    let mut app = faulted("main.js", &[("main.js", &js)], None);
+    let at = format!("(main.js{})", thrown(&js));
+    let error = fault(&mut app);
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
     // With the file's own comment after it, that one names the map.
     let js = TSC.replace(
         "//# sourceMappingURL",
