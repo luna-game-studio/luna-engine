@@ -115,6 +115,26 @@ impl ScriptModule {
                 f["reason"] = json!(why);
             }
         }
+        if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
+            let r = &mut self.report;
+            r["enum_errors"] = json!(errors);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            let compiled = |f: &&mut Value| {
+                f["form"] == "compiled" && readers.iter().any(|key| f["key"] == *key)
+            };
+            let mut interpreted = 0;
+            for f in functions.filter(compiled) {
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(errors[0]);
+                interpreted += 1;
+            }
+            let compiled = r["compiled"].as_u64().unwrap_or(0) - interpreted;
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + interpreted);
+            r["compiled"] = json!(compiled);
+            if compiled == 0 {
+                r["form"] = json!("interpreted");
+            }
+        }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
         self.host = Some(host);

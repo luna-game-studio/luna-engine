@@ -958,3 +958,42 @@ fn script_list_counts_the_calls_of_a_helper_whose_captures_are_never_there() {
     assert_eq!(missed[0]["key"], "main.js#load/pick", "{missed}");
     assert_eq!(missed[0]["calls"], 2, "{missed}");
 }
+
+#[test]
+fn an_enum_whose_object_is_not_its_constants_after_loading_keeps_its_readers_interpreted() {
+    let name = "t.js.checked";
+    let step = "main.js#load/system[t.js.checked.step].run";
+    // An accessor on every object's prototype takes the member's assignment: the enum's object
+    // never gets the property, and reading it calls the getter. No rule over the module's
+    // text sees it.
+    let accessor = "Object.defineProperty(Object.prototype, \"Run\", \
+                    { get() { return 9; }, set(v) {}, configurable: true });";
+    let top = format!("{accessor}\n{TSC_ENUM}\nfunction run(x) {{ return x + Mode.Run; }}");
+    let main = adder(name, &top, "", "run(0) + Mode.Run");
+    let built = library(name, &[("main.js", &main)]);
+    for key in [step, "main.js#run"] {
+        assert_eq!(built.output.form(key), Some(Form::Compiled), "{key}");
+    }
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(19.0), (0, 0)));
+    assert_eq!(compiled_calls(), before, "a reader ran compiled");
+    // `script.list` names the enum and what its object holds instead.
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(built.library.clone()));
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_script::load_files(&mut app, &manifest, "main.js", [("main.js", main.as_str())]).unwrap();
+    let listed = listed(&mut app, name);
+    let why = listed["enum_errors"][0].as_str().unwrap_or_default();
+    assert!(why.contains("`Mode`") && why.contains("`Run`"), "{listed}");
+    assert_eq!(listed["form"], "interpreted", "{listed}");
+    // A function that reads no enum stays compiled beside them.
+    let top = format!("{top}\nfunction twice(x) {{ return x * 2; }}");
+    let main = adder(name, &top, "", "run(0) + twice(1)");
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form("main.js#twice"), Some(Form::Compiled));
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(12.0), (1, 0)));
+    assert!(compiled_calls() > before, "nothing ran compiled");
+}

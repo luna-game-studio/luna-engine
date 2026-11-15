@@ -216,6 +216,8 @@ pub(crate) struct Function {
     captures: Vec<(String, Type)>,
     params: Vec<Type>,
     result: Type,
+    /// The enums it was compiled against, by their place in the description.
+    enums: Vec<u64>,
 }
 
 impl Function {
@@ -253,6 +255,7 @@ impl Function {
                 .map(Type::parse)
                 .collect::<Result<_, _>>()?,
             result: Type::parse(v.get("result").unwrap_or(&json!("void")))?,
+            enums: types("enums").iter().filter_map(Value::as_u64).collect(),
             key,
         })
     }
@@ -316,6 +319,11 @@ pub(crate) struct Linked {
     /// Its number among the libraries linked in this process, which `script.list`'s stored
     /// entry holds as `link`.
     link: u64,
+    /// The enums the library was compiled against: each one's file and variable.
+    enums: Vec<(String, String)>,
+    /// Once the module's top level has run and the runtime has looked at each enum's object:
+    /// why an enum is not the constants the library holds for it, by its place in `enums`.
+    unlike: OnceLock<BTreeMap<u64, String>>,
 }
 
 /// The libraries modules run with now, by number: what changes while a module runs is read
@@ -521,6 +529,19 @@ pub(crate) fn link(
         plans.entry(f.file.clone()).or_default().extend(rewrite);
         linked.insert(d.id, (*d).clone());
     }
+    // The file of each enum the library was compiled against checks the enum's object.
+    let described = description["enums"].as_array().cloned().unwrap_or_default();
+    let mut enums = Vec::new();
+    for (id, e) in described.iter().enumerate() {
+        let text = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+        let (file, name) = (text("file"), text("name"));
+        plans.entry(file.clone()).or_default().push(Rewrite::Enum {
+            id: id as u32,
+            name: name.clone(),
+            members: e["members"].to_string(),
+        });
+        enums.push((file, name));
+    }
     let starts: HashMap<&str, (&str, u32)> = source
         .iter()
         .map(|f| (f.key.as_str(), (f.file.as_str(), f.start)))
@@ -559,6 +580,8 @@ pub(crate) fn link(
         differs: OnceLock::new(),
         mismatches: Mutex::default(),
         link,
+        enums,
+        unlike: OnceLock::new(),
     };
     (Some(linked), plans, report)
 }
@@ -576,9 +599,51 @@ impl Linked {
     /// Linked function `id` if the Registry's layouts are the ones the library was typed
     /// against (compared at the first use).
     pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
-        self.layout_error(registry)
-            .is_none()
-            .then(|| self.functions.get(&id))?
+        let f = (self.layout_error(registry).is_none()).then(|| self.functions.get(&id))??;
+        // Its enums' values are written into its Rust: every one must have been found to be
+        // those values.
+        let unlike = self.unlike.get();
+        let constant = |e| unlike.is_some_and(|u| !u.contains_key(e));
+        f.enums.iter().all(constant).then_some(f)
+    }
+
+    /// Takes what the runtime found of each enum's object once the module's top level had
+    /// run, `[[enum, why it is not its constants or null], …]`. An enum it says nothing of is
+    /// not its constants either.
+    pub(crate) fn checked(&self, found: &Value) {
+        let found = found.as_array().map_or(&[][..], Vec::as_slice);
+        let unlike = (0..self.enums.len() as u64).filter_map(|e| {
+            let said = found.iter().find(|f| f[0].as_u64() == Some(e));
+            match said.map(|f| &f[1]) {
+                Some(Value::Null) => None,
+                Some(why) => Some((e, why.as_str().unwrap_or("it is not its constants").into())),
+                None => Some((e, "its file does not declare it".to_string())),
+            }
+        });
+        let _ = self.unlike.set(unlike.collect());
+    }
+
+    /// The enums that are not the constants the library holds for them, each with why, and
+    /// the keys of the functions that run interpreted for it; `None` when every enum is, or
+    /// the library has none.
+    pub(crate) fn enum_errors(&self) -> Option<(Vec<String>, Vec<&str>)> {
+        if self.enums.is_empty() {
+            return None;
+        }
+        let unchecked = || (0..self.enums.len() as u64).map(|e| (e, "it was not checked".into()));
+        let unlike = self
+            .unlike
+            .get()
+            .cloned()
+            .unwrap_or_else(|| unchecked().collect());
+        let errors = unlike.iter().map(|(e, why)| {
+            let (file, name) = &self.enums[*e as usize];
+            format!("the enum `{name}` of `{file}` is not the constants the library was compiled against: {why}")
+        });
+        let errors: Vec<String> = errors.collect();
+        let reads = |f: &&Function| f.enums.iter().any(|e| unlike.contains_key(e));
+        let readers = self.functions.values().filter(reads);
+        (!errors.is_empty()).then(|| (errors, readers.map(|f| f.key.as_str()).collect()))
     }
 
     /// Counts a call of compiled helper `key` that ran the interpreted body because its

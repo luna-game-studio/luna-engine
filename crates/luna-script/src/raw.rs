@@ -1040,6 +1040,7 @@ pub(crate) enum Raw {
     SendEvents,
     CallCompiled,
     Capture,
+    Enums,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1093,6 +1094,7 @@ pub(crate) const RAW: &[RawFn] = &[
         &[Num, Num, Bytes, Bytes],
     ),
     f("capture", Raw::Capture, &[Num, Text]),
+    f("enums", Raw::Enums, &[Text]),
 ];
 
 impl Shared {
@@ -1270,6 +1272,15 @@ impl Shared {
                 r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
+            Raw::Enums => {
+                // `[[enum, why it is not its constants or null], …]`, once the module's top
+                // level has run.
+                let checked = parse(a[0].text()).ok();
+                if let (Some((_, library)), Some(checked)) = (self.library(), checked) {
+                    library.checked(&checked);
+                }
+                Ret::Undefined
+            }
         }
     }
 

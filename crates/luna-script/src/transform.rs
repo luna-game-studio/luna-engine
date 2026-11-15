@@ -224,13 +224,21 @@ pub(crate) enum Rewrite {
     },
     /// `__luna_script(id, sig, name)` after the file's code: the library calls `name` by `id`.
     Script { id: u32, sig: String, name: String },
+    /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
+    /// object of the file's variable `name` against `members`, the JSON of the values the
+    /// library holds for enum `id`, `[name, value]` each.
+    Enum {
+        id: u32,
+        name: String,
+        members: String,
+    },
 }
 
 /// The runtime's glue a rewritten file imports.
 const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
-                    __luna_enter, script as __luna_script, cx as __luna_cx, f64 as __luna_f64, \
-                    view as __luna_view, out as __luna_out, outView as __luna_outv } from \
-                    \"luna:contract\";";
+                    __luna_enter, script as __luna_script, enumOf as __luna_enum, cx as \
+                    __luna_cx, f64 as __luna_f64, view as __luna_view, out as __luna_out, \
+                    outView as __luna_outv } from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -267,7 +275,7 @@ impl Link<'_, '_> {
     fn at(&self, start: u32) -> Option<&Rewrite> {
         self.plan.iter().find(|r| match r {
             Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
-            Rewrite::Script { .. } => false,
+            Rewrite::Script { .. } | Rewrite::Enum { .. } => false,
         })
     }
 
@@ -321,6 +329,9 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
         let scripts = self.plan.iter().filter_map(|r| match r {
             Rewrite::Script { id, sig, name } => {
                 Some(format!("__luna_script({id}, {sig:?}, {name});"))
+            }
+            Rewrite::Enum { id, name, members } => {
+                Some(format!("__luna_enum({id}, () => {name}, {members});"))
             }
             _ => None,
         });

@@ -466,8 +466,8 @@ struct Sig {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct State {
     sigs: HashMap<usize, Sig>,
-    /// The functions that compiled: their result and captures.
-    done: HashMap<usize, (Ty, Vec<Cap>)>,
+    /// The functions that compiled: their result, captures and enums.
+    done: HashMap<usize, (Ty, Vec<Cap>, Vec<crate::ir::Enum>)>,
 }
 
 /// A function typed, with its captures, or why it runs interpreted.
@@ -602,7 +602,8 @@ impl<'a> Ctx<'a> {
             }
             for (f, r) in results.iter().enumerate() {
                 if let Ok((func, caps)) = r {
-                    next.done.insert(f, (func.result.clone(), caps.clone()));
+                    let done = (func.result.clone(), caps.clone(), func.enums.clone());
+                    next.done.insert(f, done);
                 }
             }
             let settled = next == state;
@@ -665,6 +666,7 @@ impl<'a> Ctx<'a> {
             file,
             env: HashMap::new(),
             caps: Vec::new(),
+            enums: Vec::new(),
             terms: Vec::new(),
             columns: BTreeMap::new(),
             time: None,
@@ -816,6 +818,8 @@ struct Fx<'c, 'a> {
     file: &'c File<'a>,
     env: HashMap<SymbolId, Bind>,
     caps: Vec<Cap>,
+    /// The enums it and its callees read.
+    enums: Vec<crate::ir::Enum>,
     /// A system's query terms: the component's layout name, its shape and how it is accessed.
     terms: Vec<(String, usize, Access)>,
     /// The columns the function takes: term → written.
@@ -1073,6 +1077,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             entry_site,
             locals: std::mem::take(&mut self.locals),
             handles: std::mem::take(&mut self.handles),
+            enums: std::mem::take(&mut self.enums),
         })
     }
 
@@ -2398,6 +2403,13 @@ impl<'c, 'a> Fx<'c, 'a> {
         Ok(self.capture(cap))
     }
 
+    /// Notes that the function's Rust holds the values of `read`'s members.
+    fn reads_enum(&mut self, read: crate::ir::Enum) {
+        if !self.enums.contains(&read) {
+            self.enums.push(read);
+        }
+    }
+
     /// Captures `cap`; its Rust field's name.
     fn capture(&mut self, cap: Cap) -> String {
         let rust = ident(&cap.name);
@@ -2576,7 +2588,16 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             (AstKind::VariableDeclarator(d), _) => {
                 if let Some(members) = self.cx.enums.get(&(file, sym)) {
-                    return members.clone().map(|m| V::Obj(Obj::Enum(m)));
+                    let members = members.clone()?;
+                    // The host checks the enum's object against these when it links.
+                    let name = f.scoping().symbol_name(sym).to_string();
+                    let (file, members) = (f.path.clone(), members.clone());
+                    self.reads_enum(crate::ir::Enum {
+                        file,
+                        name,
+                        members: members.clone(),
+                    });
+                    return Ok(V::Obj(Obj::Enum(members)));
                 }
                 if let Some(what) = f.unfit(sym) {
                     return why(Reason::Capture, format!("captures '{name}', {what}"));
@@ -3875,7 +3896,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             .next()
             .unwrap_or(&callee.key)
             .to_string();
-        if let Some((result, caps)) = self.state.done.get(&g)
+        if let Some((result, caps, enums)) = self.state.done.get(&g)
             && callee.kind == FunKind::Helper
             && self.state.sigs.get(&g).is_some_and(|s| s.poly.is_none())
         {
@@ -3900,6 +3921,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             let mut names = Vec::new();
             for c in caps.clone() {
                 names.push(self.capture(c));
+            }
+            for e in enums.clone() {
+                self.reads_enum(e);
             }
             return Ok(Expr::new(
                 result.clone(),
