@@ -10,7 +10,11 @@ MCP server over stdio for luna-engine. Engines connect to ws://127.0.0.1:<port> 
 capabilities and docs.
   --port <port>           engine link port (default 7710, 0 = any free port)
   --allow-origin <origin> extra browser origin allowed to connect, e.g. http://192.168.1.5:8080
-                          (always allowed: http(s)://localhost:* and http(s)://127.0.0.1:*)";
+                          (always allowed: http(s)://localhost:* and http(s)://127.0.0.1:*)
+
+Environment:
+  LUNA_DOCS_LANG=<tag>    the language of docs when a call sets no `lang`, e.g. zh-Hans
+                          (default: English)";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,6 +49,7 @@ async fn run() -> Result<(), String> {
     })?;
     eprintln!("luna-mcp: engine link on ws://{}", link.local_addr());
     let service = Bridge::new(link)
+        .with_lang(std::env::var("LUNA_DOCS_LANG").ok())
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|e| format!("MCP startup failed: {e}"))?;
