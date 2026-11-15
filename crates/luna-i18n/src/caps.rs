@@ -99,6 +99,14 @@ fn check(app: &mut App, args: Value) -> Result<Value, CapError> {
             problems.extend(check_file(f, &english).iter().map(|p| located(p)));
         }
     }
+    // English's `[assets]` is check_file's; a translation's needs the project's assets.
+    let remapping: Vec<&crate::table::File> = (c.sources.iter())
+        .filter(|s| module.is_none_or(|m| m == s.owner))
+        .flat_map(|s| &s.files)
+        .filter(|f| f.language != "en" && shown(&f.language))
+        .collect();
+    let remaps = crate::remap::check(&app.registry, &remapping);
+    problems.extend(remaps.iter().map(|p| located(p)));
     if module.is_none() {
         let bound = bound_keys(&app.registry);
         for (at, key) in bound.iter().flat_map(|of| of(&mut app.registry)) {
@@ -218,7 +226,10 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                     .into(),
             description: "Fails (`ok` false) on what `check_strings` fails on, with each \
                           problem's `at` (`path:line:col`) and `message`, and on a key that UI \
-                          text or the window title binds and English lacks. Missing and stale \
+                          text or the window title binds and English lacks, and on an asset a \
+                          translation's `[assets]` shows in place of another that is no import \
+                          of the same importer, names nothing or is remapped itself. Missing and \
+                          stale \
                           translations are counted, never failures: list them with \
                           `i18n.missing.list`. `luna-asset check` runs it."
                 .into(),

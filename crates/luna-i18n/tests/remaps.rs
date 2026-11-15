@@ -246,3 +246,28 @@ fn a_target_added_to_the_project_is_shown_once_the_index_has_it() {
     app.update();
     assert_eq!(remaps(&app), [(bits(TITLE), bits("4nqfxpn5nv"))]);
 }
+
+#[test]
+fn i18n_check_reports_a_bad_remap_with_its_position() {
+    let zh = format!("[assets]\n\"@textures/gone.png\" = \"@textures/title.png#{TITLE}\"\n");
+    let tables = [
+        ("strings/en.strings.toml", EN),
+        ("strings/zh-CN.strings.toml", zh.as_str()),
+    ];
+    let mut app = app(&remap_project("i18n-check", &tables));
+    let out = app.invoke("i18n.check", serde_json::json!({})).unwrap();
+    assert_eq!(out["ok"], false);
+    assert_eq!(
+        out["problems"],
+        serde_json::json!([{
+            "at": "strings/zh-CN.strings.toml:2:1",
+            "message": "@textures/gone.png names no asset of the project",
+        }])
+    );
+    let other = serde_json::json!({ "language": "fr" });
+    assert_eq!(
+        app.invoke("i18n.check", other).unwrap()["ok"],
+        true,
+        "not asked for"
+    );
+}
