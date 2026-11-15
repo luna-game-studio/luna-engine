@@ -1,6 +1,7 @@
 // Tests of the example orbit script module, run on every backend by
 // `luna_script::testing::check_script_module` and in the browser smoke. The known hash after
-// 240 fixed steps is the same on QuickJS-NG, V8 and the browser, natively and in the web build.
+// 240 fixed steps is the same on QuickJS-NG, compiled and in the browser, natively and in the
+// web build.
 
 import type { Test } from "luna";
 import { Body } from "example.orbit";

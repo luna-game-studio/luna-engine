@@ -5,7 +5,10 @@ mod common;
 
 use common::*;
 use luna_app::App;
-use luna_script::testing::{Backend, backends, check_script_module, with_backend};
+use luna_script::Library;
+use luna_script::testing::{
+    Backend, backends, build_library, check_script_module, compiled_calls, with_backend,
+};
 use serde_json::json;
 
 type Libm = fn(f64, f64) -> f64;
@@ -95,36 +98,6 @@ fn luna_math_matches_the_rust_libm() {
     }
 }
 
-#[test]
-fn luna_math_gives_the_same_bits_on_quickjs_and_v8() {
-    let mut apps: Vec<(Backend, App)> = backends()
-        .into_iter()
-        .map(|b| (b, mathbits_app(b)))
-        .collect();
-    for &(op, _) in OPS {
-        let mut first: Option<(Backend, Vec<[f64; 3]>)> = None;
-        for (backend, app) in &mut apps {
-            let rows = results(app, op);
-            let Some((b0, rows0)) = &first else {
-                first = Some((*backend, rows));
-                continue;
-            };
-            let at = rows0
-                .iter()
-                .zip(&rows)
-                .position(|(a, b)| !a.iter().zip(b).all(|(a, b)| same(*a, *b)));
-            assert!(
-                at.is_none() && rows.len() == rows0.len(),
-                "{op} on {} and {} differ at input {at:?}: {:?} against {:?}",
-                b0.name(),
-                backend.name(),
-                at.map(|i| rows0[i]),
-                at.map(|i| rows[i]),
-            );
-        }
-    }
-}
-
 const PLATFORM: &str = r#"
 import { capability, math } from "luna";
 export function load() {
@@ -161,62 +134,51 @@ fn a_platform_module_sees_luna_math_for_math_sin() {
     }
 }
 
+fn orbit_app() -> App {
+    let mut app = app();
+    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    app
+}
+
 #[test]
 fn the_example_orbit_keeps_the_module_contract_and_passes_its_tests() {
-    let orbit_app = || {
-        let mut app = app();
-        luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
-        app
-    };
     check_script_module(orbit_app, "examples/orbit").unwrap();
 }
 
-/// FNV-1a of `bytes`.
-fn fnv(bytes: &[u8]) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    for b in bytes {
-        h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+/// The hash the example's own test takes of 64 bodies after 240 fixed steps: FNV-1a over the
+/// 32-bit halves of every body's fields. The module runs from `library` when given.
+fn orbit_hash(library: Option<std::path::PathBuf>) -> u32 {
+    let mut app = app();
+    if let Some(library) = library {
+        luna_script::add_library(&mut app, "example.orbit", Library::File(library));
+    }
+    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+    let spawned = app.invoke("orbit.spawn", json!({ "count": 64 })).unwrap();
+    app.run_fixed(240);
+    let mut h = 0x811c9dc5u32;
+    for e in spawned["entities"].as_array().unwrap() {
+        let e = luna_ecs::Entity::from_bits(e.as_u64().unwrap()).unwrap();
+        let body = read(&app, e, "example.orbit::Body").unwrap();
+        for half in body.as_chunks::<4>().0 {
+            h = (h ^ u32::from_ne_bytes(*half)).wrapping_mul(16777619);
+        }
     }
     h
 }
 
-const ORBIT: &str = include_str!("../examples/orbit/orbit.luna");
-const ORBIT_TS: &str = include_str!("../examples/orbit/orbit.ts");
-
-/// The hash of the orbit singleton's tree after 200 fixed steps of 300 bodies on `backend`,
-/// with the manifest's `determinism` line kept or not.
-fn orbit_hash(backend: Backend, platform: bool) -> u64 {
-    with_backend(backend, || {
-        let mut app = app();
-        let plain = ORBIT.replace("determinism = platform", "");
-        let manifest = if platform { ORBIT } else { &plain };
-        let files = [("orbit.ts", ORBIT_TS)];
-        luna_script::load_files(&mut app, manifest, "orbit.ts", files).unwrap();
-        app.invoke("orbit.spawn", json!({ "count": 300 })).unwrap();
-        app.run_fixed(200);
-        let root = app.registry.find_singleton("example.orbit").unwrap();
-        fnv(&app.registry.snapshot_tree(root).unwrap())
-    })
-}
-
 #[test]
-fn a_platform_module_gives_the_same_snapshot_on_every_backend() {
-    let all = backends();
-    let hashes: Vec<u64> = all.iter().map(|b| orbit_hash(*b, true)).collect();
-    for (b, h) in all.iter().zip(&hashes) {
-        assert_eq!(*h, hashes[0], "{} against {}", b.name(), all[0].name());
-    }
-    // Without `platform` the engines' own `Math` functions make the backends drift apart.
-    if all.len() > 1 {
-        let plain: Vec<u64> = all.iter().map(|b| orbit_hash(*b, false)).collect();
-        assert_ne!(
-            plain[0],
-            plain[1],
-            "{} and {}",
-            all[0].name(),
-            all[1].name()
-        );
-    }
+fn orbit_is_platform_deterministic_interpreted_and_compiled() {
+    assert_eq!(orbit_hash(None), 0xf6f07fed, "interpreted on QuickJS-NG");
+    let library = build_library(orbit_app, "examples/orbit").unwrap().library;
+    let calls = compiled_calls();
+    assert_eq!(orbit_hash(Some(library)), 0xf6f07fed, "compiled");
+    assert!(compiled_calls() > calls, "the step ran interpreted");
+    // Without `platform` the two forms drift apart: QuickJS-NG's own `Math.sin` is not
+    // luna.math's.
+    let mut app = mathbits_app(Backend::QuickJs);
+    let (luna, engine) = (results(&mut app, "sin"), results(&mut app, "engine_sin"));
+    let differ = luna.iter().zip(&engine).filter(|(l, e)| !same(l[2], e[2]));
+    assert!(differ.count() > 0, "QuickJS-NG's Math.sin is luna.math's");
 }
 
 #[test]
