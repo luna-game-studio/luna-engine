@@ -27,3 +27,5 @@ luna adds modules three ways. Natively, a module is a shared library loaded thro
 ## Status
 
 Accepted with the scripting design (#175). The V8 backend (trusted script modules on V8 natively, the feature `v8`) is superseded by ADR 0044 (2026-11-14): V8 is removed, QuickJS-NG runs interpreted code natively, and development compiles on save. The future option above is realized by ADR 0042 and ADR 0043, not as a translator of a typed subset into a separate Rust module but as the same module's functions compiled to Rust per function, in one crate with any Rust the module holds, with the rest of the module interpreted. The three paths stand; a compiled module's library is linked into the engine's wasm build on the web like a source module. Design: `docs/design/compiled-scripts.md`.
+
+Amended by ADR 0050 and ADR 0052 (2026-11-14): QuickJS-NG's place, natively and in the web module, goes to `luna-js`, luna's own engine; V8 is removed by that design's first slice, not by the compiled form. The three paths stand.

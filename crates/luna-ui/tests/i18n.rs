@@ -51,7 +51,7 @@ impl Module for Demo {
     fn strings(&self) -> Vec<StringsFile> {
         vec![
             StringsFile::Embedded("strings/en.strings.json", EN),
-            StringsFile::Embedded("strings/zh-Hans.strings.json", ZH),
+            StringsFile::Embedded("strings/zh-CN.strings.json", ZH),
             StringsFile::Embedded("strings/ar.strings.json", AR),
         ]
     }
@@ -87,7 +87,7 @@ fn a_bound_label_shows_its_message_and_follows_a_switch() {
     );
     let english = ui.size(l);
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(text::shown(ui.registry(), l), "开始");
     assert_ne!(
         ui.size(l),
@@ -110,7 +110,7 @@ fn a_switch_measures_again_only_labels_whose_text_changed() {
     text::set_text(ui.registry(), plain, "luna");
     ui.step();
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     let switched = layout_stats(&ui.app.registry).unwrap();
     assert_eq!(text::shown(ui.registry(), ok), "OK");
     assert_eq!(
@@ -148,7 +148,7 @@ fn text_args_fill_placeholders_and_a_changed_argument_resolves_again() {
     assert_eq!(text::shown(ui.registry(), keys), "You found 3 keys.");
     assert_ne!(ui.size(keys), one, "measured again");
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(text::shown(ui.registry(), keys), "你找到了 3 把钥匙。");
     assert_eq!(text::shown(ui.registry(), title), "物理设置");
 }
@@ -268,7 +268,7 @@ fn a_key_english_lacks_shows_the_key() {
     text::set_text(ui.registry(), l, msg("demo.strat"));
     ui.step();
     assert_eq!(text::shown(ui.registry(), l), "demo.strat");
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(text::shown(ui.registry(), l), "demo.strat");
 }
 
@@ -309,7 +309,7 @@ fn a_bound_tooltip_and_accessibility_name_follow_the_language() {
     ui.mouse_motion([110.0, 110.0]);
     assert_eq!(tooltip(&mut ui).as_deref(), Some("Starts the game"));
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     let n = ui.a11y_tree().node(b).clone();
     assert_eq!((n.label(), n.tooltip()), (Some("开始"), Some("开始游戏")));
     ui.mouse_motion([111.0, 111.0]);
@@ -342,7 +342,7 @@ fn the_accessibility_tree_announces_the_resolved_text() {
     assert_eq!(mirror.node(label).value(), Some("Start"));
     assert_eq!(mirror.node(button).label(), Some("OK"));
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     let updates = services(&mut ui).take_a11y_updates();
     let ids: Vec<_> = updates
         .iter()
@@ -388,7 +388,7 @@ fn a_line_edit_key_binds_its_placeholder_and_leaves_the_player_text_alone() {
     ui.step();
     assert_eq!(part_text(&mut ui, field, "text"), "Search…");
     assert_eq!(ui.a11y_tree().node(field).placeholder(), Some("Search…"));
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(part_text(&mut ui, field, "text"), "搜索…");
 
     ui.click([110.0, 120.0]);
@@ -418,7 +418,7 @@ fn plain_text_written_to_a_field_keeps_its_placeholder_binding() {
             n.placeholder().map(str::to_string)
         };
         assert_eq!(placeholder(&mut ui).as_deref(), Some("Search…"), "{kind}");
-        switch(&mut ui, "zh-Hans");
+        switch(&mut ui, "zh-CN");
         assert_eq!(placeholder(&mut ui).as_deref(), Some("搜索…"), "{kind}");
         switch(&mut ui, "en");
     }
@@ -433,7 +433,7 @@ fn a_rich_text_key_binds_its_bbcode_and_keeps_its_tags() {
     ui.step();
     let parsed = |ui: &mut UiTestApp| rich_text_parsed_text(ui.registry(), r).unwrap();
     assert_eq!(parsed(&mut ui), "luna draws its own rich text");
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(parsed(&mut ui), "luna 自己绘制富文本");
 }
 
@@ -453,8 +453,8 @@ fn rich_text_with_language_zero_shapes_in_the_active_language() {
         .unwrap()
     };
     assert_eq!(language(&mut ui, own).as_deref(), Some("en"));
-    switch(&mut ui, "zh-Hans");
-    assert_eq!(language(&mut ui, own).as_deref(), Some("zh-Hans"));
+    switch(&mut ui, "zh-CN");
+    assert_eq!(language(&mut ui, own).as_deref(), Some("zh-CN"));
     assert_eq!(language(&mut ui, ja).as_deref(), Some("ja"));
 }
 
@@ -479,7 +479,7 @@ fn tree_columns_bind_through_text_keys_and_an_edited_cell_loses_its_key() {
     let keys = w.register_blob(text::TEXT_KEYS_BLOB);
     assert_eq!(w.blob(it, keys), Some(&b"demo.cube"[..]));
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     let w = ui.registry();
     assert_eq!(column_titles(w, t), ["节点", "Visible"]);
     assert_eq!(item_texts(w, it), ["立方体", "yes"]);
@@ -526,7 +526,7 @@ fn a_tree_whose_only_binding_is_a_column_title_shows_it_after_a_switch() {
     set_item_text(ui.registry(), it, 0, "cube").unwrap();
     ui.step();
     assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["Node"]);
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(part_texts(&mut ui, t, TREE_TITLE_PART), ["节点"]);
 }
 
@@ -543,7 +543,7 @@ fn a_tab_container_page_key_titles_its_tab() {
     ui.step();
     let titles = |ui: &mut UiTestApp| [0, 1].map(|i| tab_title(ui.registry(), c, i));
     assert_eq!(titles(&mut ui), ["Scene", "Physics"]);
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(titles(&mut ui), ["Scene", "物理"]);
 }
 
@@ -560,7 +560,7 @@ fn a_page_whose_key_goes_titles_its_tab_by_its_name_again() {
     text::set_text(w, page, physics);
     ui.step();
     assert_eq!(tab_title(ui.registry(), c, 0), "Physics settings");
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(tab_title(ui.registry(), c, 0), "物理设置");
 
     ui.registry().remove::<text::UiText>(page);
@@ -604,7 +604,7 @@ fn a_helper_given_a_message_binds_and_given_plain_text_clears_the_binding() {
             ["Start", "Physics", "Start", "Physics", "Start"].map(String::from)
         )
     );
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(
         shown(&mut ui),
         (
@@ -645,7 +645,7 @@ fn right_to_left_layout_follows_the_active_language() {
         ui.position(a)[0] > ui.position(b)[0],
         "the row runs from the right"
     );
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert!(!rtl(&ui) && ui.position(a)[0] < ui.position(b)[0]);
 }
 
@@ -672,7 +672,7 @@ fn ui_find_matches_the_resolved_text() {
         "the key is not what it shows"
     );
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(find(&mut ui, "开始")[0]["entity"], l.to_bits());
     assert!(find(&mut ui, "Start").is_empty());
 }
@@ -732,7 +732,7 @@ fn a_switch_repaints_a_bound_label_whose_size_stays() {
     };
     let english = drawn(&mut app);
     assert_eq!(english, "Start".len());
-    luna_i18n::set_language(&mut app.registry, "zh-Hans").unwrap();
+    luna_i18n::set_language(&mut app.registry, "zh-CN").unwrap();
     assert_ne!(
         drawn(&mut app),
         english,

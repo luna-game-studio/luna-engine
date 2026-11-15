@@ -83,8 +83,9 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 /// the module registers has an entry, and every entry of those kinds names one; `see_also` and
 /// `refs` name loaded entries; `errors` use status names of the status table; operations have a
 /// goal and steps; `invoke` examples run on a fresh App from `make_app`, and so do `eval`
-/// examples, through `script.eval`, when that App has it (with eval on). For a static module,
-/// the `*.luna` files in its doc directories are exactly the files it embeds.
+/// examples, through `script.eval`, when that App has it (with eval on); every translation
+/// table of its docs keeps a table's rules. For a static module, the `*.md` files and
+/// translation tables of its docs directory are exactly the files it embeds.
 ///
 /// With `LUNA_DOCS_DRAFT` set to a file path, each missing entry is appended to that file as one
 /// JSON line `{module, kind, id, descriptor}` for `tools/docs_draft.py`.
@@ -111,7 +112,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
     });
     errors.into_iter().for_each(&mut problem);
     #[cfg(not(target_arch = "wasm32"))]
-    let report = docs.map_or_else(Vec::new, |d| translations(module, d, &mut problem));
+    let report = docs.map_or_else(Vec::new, |d| translations(module, d));
     #[cfg(target_arch = "wasm32")]
     let report = Vec::new();
     let loaded: BTreeSet<String> = app
@@ -208,7 +209,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         let file = operation_files.iter().find(|f| f.0 == e.id).map(|f| &f.1);
         for k in (e.keywords.iter()).filter(|k| e.kind == "operation" && k.chars().any(is_cjk)) {
             let to = file.map_or("its translation".into(), |f| {
-                format!("the translation {f}.zh-Hans.md")
+                format!("{}/zh-CN.docs.toml", crate::docs::split_dir(f).0)
             });
             bad(format!("keyword `{k}` is not English; move it to {to}"));
         }
@@ -256,22 +257,15 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
     }
 }
 
-/// Checks the translations of `module`'s operations and reports, for `zh-Hans` and every other
-/// language the module ships, its operations whose translation is missing, stale or partial.
-/// A translation fails without a summary or a `source`; a fresh one (its `source` the hash of
-/// the English as it is now) also fails with a summary over 160 characters, another number of
-/// steps or examples, example code other than the English's, or code spans or link targets
-/// that differ from those of the English field it translates. A stale one is never compared.
+/// Reports, for `zh-CN` and every other language the module ships, its operations whose
+/// translation is missing, stale or partial. The store left out every translation that breaks a
+/// rule of its table, with its error.
 #[cfg(not(target_arch = "wasm32"))]
-fn translations(
-    module: &str,
-    docs: &crate::docs::Parsed,
-    problem: &mut impl FnMut(String),
-) -> Vec<TranslationState> {
+fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationState> {
     let operations: Vec<&DocEntry> = (docs.entries.iter())
         .filter(|e| e.kind == "operation")
         .collect();
-    let mut langs = BTreeSet::from(["zh-Hans"]);
+    let mut langs = BTreeSet::from(["zh-CN"]);
     langs.extend(docs.translations.iter().map(|t| t.lang.as_str()));
     let mut report = Vec::new();
     for lang in langs {
@@ -279,24 +273,8 @@ fn translations(
             let source = crate::docs::source_of(e);
             let state = match docs.translation(&e.id, lang) {
                 None => Some("missing"),
-                Some(t) => {
-                    let at = |line: u32| format!("{}:{line}:1", t.file);
-                    if t.entry.summary.is_empty() {
-                        problem(format!("{}: summary is missing", at(t.lines.front)));
-                    }
-                    if t.source.is_empty() {
-                        problem(format!(
-                            "{}: source is missing; the English hashes to \"{source}\"",
-                            at(t.lines.front)
-                        ));
-                        None
-                    } else if t.source != source {
-                        Some("stale")
-                    } else {
-                        compare(e, t, problem);
-                        partial(e, &t.entry).then_some("partial")
-                    }
-                }
+                Some(t) if t.source != source => Some("stale"),
+                Some(t) => partial(e, &t.entry).then_some("partial"),
             };
             report.extend(state.map(|state| TranslationState {
                 module: module.to_string(),
@@ -321,88 +299,6 @@ fn partial(e: &DocEntry, t: &DocEntry) -> bool {
         || titles
 }
 
-/// Compares fresh translation `t` with its English `e`.
-#[cfg(not(target_arch = "wasm32"))]
-fn compare(e: &DocEntry, t: &crate::docs::Translation, problem: &mut impl FnMut(String)) {
-    let (tr, lines) = (&t.entry, &t.lines);
-    let at = |line: u32| format!("{}:{line}:1", t.file);
-    if tr.summary.chars().count() > 160 {
-        problem(format!(
-            "{}: summary is longer than 160 characters",
-            at(lines.summary)
-        ));
-    }
-    let mut fields = vec![(
-        "the summary".to_string(),
-        lines.summary,
-        &e.summary,
-        &tr.summary,
-    )];
-    let body = !tr.goal.is_empty() || !tr.steps.is_empty() || !tr.examples.is_empty();
-    if body || !tr.details.is_empty() {
-        fields.push(("the goal".into(), lines.goal, &e.goal, &tr.goal));
-        let steps = e.steps.iter().zip(&tr.steps).zip(&lines.steps).enumerate();
-        for (n, ((en, zh), line)) in steps {
-            fields.push((format!("step {}", n + 1), *line, en, zh));
-        }
-        if tr.steps.len() != e.steps.len() {
-            let line = lines.steps.first().copied().unwrap_or(lines.goal);
-            let (n, m) = (tr.steps.len(), e.steps.len());
-            problem(format!("{}: {n} steps; its English has {m}", at(line)));
-        }
-        fields.push(("the details".into(), lines.details, &e.details, &tr.details));
-        let examples = e.examples.iter().zip(&tr.examples).zip(&lines.examples);
-        for (n, ((en, zh), line)) in examples.enumerate() {
-            fields.push((
-                format!("example {}'s title", n + 1),
-                *line,
-                &en.title,
-                &zh.title,
-            ));
-            if en.code != zh.code {
-                problem(format!(
-                    "{}: example {}'s code is not its English's",
-                    at(*line),
-                    n + 1
-                ));
-            }
-        }
-        if tr.examples.len() != e.examples.len() {
-            let line = lines
-                .examples
-                .get(e.examples.len())
-                .or(lines.examples.last());
-            let (n, m) = (tr.examples.len(), e.examples.len());
-            problem(format!(
-                "{}: {n} examples; its English has {m}",
-                at(line.copied().unwrap_or(0))
-            ));
-        }
-    }
-    for (field, line, en, zh) in fields.into_iter().filter(|f| !f.3.is_empty()) {
-        let (en, zh) = (
-            crate::docs::markdown::spans(en),
-            crate::docs::markdown::spans(zh),
-        );
-        for (what, en, zh) in [("the code span", &en.0, &zh.0), ("a link to", &en.1, &zh.1)] {
-            let count = |list: &Vec<String>, x: &String| list.iter().filter(|y| *y == x).count();
-            let mut seen = BTreeSet::new();
-            for x in en.iter().filter(|x| seen.insert(*x)) {
-                if count(zh, x) < count(en, x) {
-                    let what = what.replace("a link to", "the link to");
-                    problem(format!("{}: {field} lacks {what} {x}", at(line)));
-                }
-            }
-            for x in zh.iter().filter(|x| seen.insert(*x)) {
-                problem(format!(
-                    "{}: {field} has {what} {x}, which its English has not",
-                    at(line)
-                ));
-            }
-        }
-    }
-}
-
 /// Runs an `invoke` example: a JSON list of `{id, args}` calls on a fresh App.
 fn run_invoke(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
     let calls: Vec<Value> = serde_json::from_str(code).map_err(|e| format!("not JSON: {e}"))?;
@@ -425,7 +321,8 @@ fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
 }
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root
-/// finds them, and every `*.md` file of the docs directory `dir` must be embedded.
+/// finds them, and every `*.md` file and translation table of the docs directory `dir` must be
+/// embedded.
 #[cfg(not(target_arch = "wasm32"))]
 fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -442,7 +339,7 @@ fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(
         .flatten();
     let mut names: Vec<String> = listed
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".md"))
+        .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
         .collect();
     names.sort();
     for path in names.into_iter().map(|n| format!("{dir}/{n}")) {

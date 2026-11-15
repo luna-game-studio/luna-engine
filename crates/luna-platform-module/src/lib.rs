@@ -585,9 +585,8 @@ impl Module for PlatformModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-platform-module/docs/simulate_input.md",
-            "crates/luna-platform-module/docs/simulate_input.zh-Hans.md",
             "crates/luna-platform-module/docs/text_input.md",
-            "crates/luna-platform-module/docs/text_input.zh-Hans.md",
+            "crates/luna-platform-module/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-platform-module/docs/platform.luna",

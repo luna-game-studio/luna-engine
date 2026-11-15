@@ -194,7 +194,7 @@ impl Module for Demo {
     fn strings(&self) -> Vec<StringsFile> {
         vec![
             StringsFile::Embedded("strings/en.strings.json", table(1)),
-            StringsFile::Embedded("strings/zh-Hans.strings.json", table(2)),
+            StringsFile::Embedded("strings/zh-CN.strings.json", table(2)),
         ]
     }
 }
@@ -636,7 +636,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 /// One run: the panel built in English with the Chinese font packed for Han, or when `reorder`
-/// named for `zh-Hans` beside Traditional's face named for English, then the first switch to
+/// named for `zh-CN` beside Traditional's face named for English, then the first switch to
 /// Chinese and nine switches each way. Returns the first switch's frame and the later ones'.
 fn run(cjk: &[u8], reorder: bool) -> (f64, Vec<f64>) {
     luna_i18n::testing::set_system_languages(&["en-US"]);
@@ -660,8 +660,8 @@ fn run(cjk: &[u8], reorder: bool) -> (f64, Vec<f64>) {
         // Traditional's face named for English: every switch reorders the language fonts.
         let other = text::spawn_font(ui.registry(), cjk.to_vec());
         ui.get_mut::<UiFont>(other).face = 3;
-        luna_i18n::set_languages(ui.registry(), &["en", "zh-Hans"]);
-        luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
+        luna_i18n::set_languages(ui.registry(), &["en", "zh-CN"]);
+        luna_i18n::set_fonts(ui.registry(), "zh-CN", &[font]).unwrap();
         luna_i18n::set_fonts(ui.registry(), "en", &[other]).unwrap();
     } else {
         text::set_scripts(ui.registry(), font, &[*b"Hani"]);
@@ -678,10 +678,10 @@ fn run(cjk: &[u8], reorder: bool) -> (f64, Vec<f64>) {
         shaped.push(layout_stats(&ui.app.registry).unwrap().shaped_paragraphs);
         t
     };
-    let first = switch(&mut ui, "zh-Hans");
+    let first = switch(&mut ui, "zh-CN");
     assert_eq!(text::shown(ui.registry(), press), "按我");
     let later = (0..9)
-        .flat_map(|_| [switch(&mut ui, "en"), switch(&mut ui, "zh-Hans")])
+        .flat_map(|_| [switch(&mut ui, "en"), switch(&mut ui, "zh-CN")])
         .collect();
     // Reordered fonts shape every shown paragraph again on every switch, not only the changed
     // texts' as the first switch does.

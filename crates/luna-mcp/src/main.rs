@@ -13,7 +13,7 @@ capabilities and docs.
                           (always allowed: http(s)://localhost:* and http(s)://127.0.0.1:*)
 
 Environment:
-  LUNA_DOCS_LANG=<tag>    the language of docs when a call sets no `lang`, e.g. zh-Hans
+  LUNA_DOCS_LANG=<tag>    the language of docs when a call sets no `lang`, e.g. zh-CN
                           (default: English)";
 
 #[tokio::main]

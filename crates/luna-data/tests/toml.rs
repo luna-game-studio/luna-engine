@@ -226,6 +226,25 @@ Looks = {}
 }
 
 #[test]
+fn a_header_holding_a_double_colon_names_the_quoted_header() {
+    let text = "\
+[\"op.combat.damage_zone\"]
+summary = \"放置一个伤害区域。\"
+
+[luna-example-gameplay::Inside]
+summary = \"区域内的可受伤实体。\"
+";
+    assert_eq!(
+        errors(text),
+        ["4:1: a name holding :: is quoted: [\"luna-example-gameplay::Inside\"]"]
+    );
+    assert_eq!(
+        errors("[[game::Wave]]\nn = 1\n"),
+        ["1:1: a name holding :: is quoted: [[\"game::Wave\"]]"]
+    );
+}
+
+#[test]
 fn a_date_is_refused_with_a_message_naming_strings_and_numbers() {
     assert_eq!(
         errors("[scene]\nborn = 1979-05-27\nat = 07:32:00\n"),

@@ -50,9 +50,8 @@ impl Module for LogicModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-logic/docs/state_machine.md",
-            "crates/luna-logic/docs/state_machine.zh-Hans.md",
             "crates/luna-logic/docs/timer.md",
-            "crates/luna-logic/docs/timer.zh-Hans.md",
+            "crates/luna-logic/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-logic/docs/logic.luna",

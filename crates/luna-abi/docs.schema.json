@@ -55,7 +55,7 @@
         "goal": { "type": "string", "description": "An operation's goal." },
         "steps": { "type": "array", "items": { "type": "string" }, "description": "An operation's steps, in order." },
         "refs": { "type": "array", "items": { "type": "string" }, "description": "Ids of the entries an operation uses; docs.get returns them with it." },
-        "lang": { "type": "string", "description": "The language the entry is served in: en, or the BCP 47 tag of the translation applied (zh-Hans). Set by docs.search and docs.get; files never hold it." },
+        "lang": { "type": "string", "description": "The language the entry is served in: en, or the BCP 47 tag of the translation applied (zh-CN). Set by docs.search and docs.get; files never hold it." },
         "stale": { "type": "boolean", "description": "Served from a translation made from English that has changed since. Set by docs.get; files never hold it." }
       }
     },

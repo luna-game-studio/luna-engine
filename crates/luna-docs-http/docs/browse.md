@@ -12,7 +12,7 @@ unload.
    serve on a port the OS picks, release builds only with `LUNA_DOCS_PORT=<port>`).
 2. Read the URL from the log line `luna.docs_http: the docs are at http://127.0.0.1:<port>/` or from
    `docs_http.get`, and open it.
-3. Pages sit under their language, `en/` or `zh-Hans/`: `index.html` (every entry by module),
+3. Pages sit under their language, `en/` or `zh-CN/`: `index.html` (every entry by module),
    `kind/<kind>.html`, `entry/<id>.html`, `search.html?q=`, `status.html`. A path without one
    (`/`, `entry/<id>.html`) is sent on to the language the browser's `Accept-Language` picks,
    English when it names none of the two. A Chinese page links its English page, marks entries
@@ -21,7 +21,7 @@ unload.
    included.
 4. For a browser build, which cannot listen, write the same pages as a static site with
    `cargo run -p luna-demo --example docs_export -- <dir>` and host the directory: a tree per
-   language, `en/` and `zh-Hans/`, and an `index.html` linking them.
+   language, `en/` and `zh-CN/`, and an `index.html` linking them.
 
 ## Example
 

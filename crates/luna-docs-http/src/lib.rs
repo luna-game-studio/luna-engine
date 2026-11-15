@@ -5,7 +5,7 @@
 //! `First` system queues each page's `docs.search` or `docs.get` call at the invoke boundary and
 //! hands the result back to the request's thread, which renders the page. So pages always show
 //! the doc store as it is, and an idle server costs the frame one empty queue check. Pages sit
-//! under their language (`/en/`, `/zh-Hans/`); a path without one is sent on to the language
+//! under their language (`/en/`, `/zh-CN/`); a path without one is sent on to the language
 //! `Accept-Language` picks. A browser cannot listen on a socket: the web build reaches the same
 //! docs through the agent link, and [`export`] writes the pages as a static site.
 
@@ -74,7 +74,7 @@ impl Module for DocsHttp {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-docs-http/docs/browse.md",
-            "crates/luna-docs-http/docs/browse.zh-Hans.md",
+            "crates/luna-docs-http/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-docs-http/docs/docs_http.luna",
@@ -156,7 +156,7 @@ fn serve(q: &mut Queue, registry: &mut Registry) {
 }
 
 /// Writes every page of the docs of `app`'s loaded modules under `dir` as a static site, a tree
-/// per language (`en/`, `zh-Hans/`) with its `search.json` (every entry) for the search page,
+/// per language (`en/`, `zh-CN/`) with its `search.json` (every entry) for the search page,
 /// and a root `index.html` linking them, since a static host cannot pick a language; returns
 /// the number of files written. Any static file server can host it, the web build's dev server
 /// included.

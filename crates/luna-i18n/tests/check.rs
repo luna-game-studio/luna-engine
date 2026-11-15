@@ -24,19 +24,16 @@ text = "[b]luna[/b] draws [color=#7fd4ff]rich text[/color]"
 const ROW: &str = "25648794f4217125";
 const DROP: &str = "90c472418f4eb77c";
 
-/// A directory holding the English table and `zh-Hans`'s `zh`.
+/// A directory holding the English table and `zh-CN`'s `zh`.
 fn tables(test: &str, zh: &str) -> PathBuf {
     let root = project(&format!("check-{test}"), &[]);
     let dir = root.join("strings");
-    write(
-        &dir,
-        &[("en.strings.toml", EN), ("zh-Hans.strings.toml", zh)],
-    );
+    write(&dir, &[("en.strings.toml", EN), ("zh-CN.strings.toml", zh)]);
     dir
 }
 
 fn zh_file(dir: &std::path::Path) -> String {
-    dir.join("zh-Hans.strings.toml").display().to_string()
+    dir.join("zh-CN.strings.toml").display().to_string()
 }
 
 #[test]
@@ -87,7 +84,7 @@ fn check_strings_fails_on_a_category_the_language_never_selects() {
     assert_eq!(
         check_strings(&dir, "demo.").unwrap_err(),
         [format!(
-            "{file}:1:1: demo.dialog.drop_spheres: zh-Hans selects only other; remove one"
+            "{file}:1:1: demo.dialog.drop_spheres: zh-CN selects only other; remove one"
         )]
     );
 }
@@ -166,9 +163,9 @@ fn check_strings_fails_on_what_english_lacks_and_on_a_translation_of_another_sha
             format!("{file}:1:1: English has no demo.layout.rows; nearest: demo.layout.row"),
             format!(
                 "{file}:5:1: demo.dialog.drop_spheres: English has the plural forms one, \
-                 other; write the forms zh-Hans selects: other"
+                 other; write the forms zh-CN selects: other"
             ),
-            format!("{posix}: write the language as a BCP 47 tag: zh-TW"),
+            format!("{posix}: write the language as zh-TW"),
         ]
     );
 }
@@ -189,7 +186,7 @@ fn check_strings_reports_missing_and_stale_without_failing() {
         StringsReport {
             languages: vec![LanguageReport {
                 module: "demo".into(),
-                language: "zh-Hans".into(),
+                language: "zh-CN".into(),
                 missing: vec![Behind {
                     id: "demo.label.rich".into(),
                     source: format!("{rich:016x}"),

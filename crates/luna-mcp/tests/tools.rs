@@ -318,7 +318,7 @@ async fn unknown_tools_are_protocol_errors() {
 #[tokio::test]
 async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
     let (b, _engine) = bridge_with_engine().await;
-    let ask = json!({"query": "hot reload module", "lang": "zh-Hans"});
+    let ask = json!({"query": "hot reload module", "lang": "zh-CN"});
     let s = call(&b, "luna_search", ask)
         .await
         .structured_content
@@ -326,7 +326,7 @@ async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
     let hits = s["hits"].as_array().unwrap();
     let hit = |id: &str| hits.iter().find(|h| h["id"] == id).unwrap().clone();
     let reload = hit("doc:op.module.hot_reload");
-    assert_eq!(reload["lang"], "zh-Hans", "{reload}");
+    assert_eq!(reload["lang"], "zh-CN", "{reload}");
     assert!(
         reload["summary"].as_str().unwrap().contains("热模块"),
         "{reload}"
@@ -346,7 +346,7 @@ async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
     assert_eq!(march["id"], "doc:op.unit.march");
     assert_eq!(
         (&march["lang"], &march["stale"]),
-        (&json!("zh-Hans"), &json!(true))
+        (&json!("zh-CN"), &json!(true))
     );
     let line = text(&r).lines().next().unwrap().to_string();
     assert!(line.ends_with(" [stale]"), "{line}");
@@ -354,13 +354,13 @@ async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
     let r = call(
         &b,
         "luna_read_doc",
-        json!({"id": "doc:op.module.hot_reload", "lang": "zh-Hans"}),
+        json!({"id": "doc:op.module.hot_reload", "lang": "zh-CN"}),
     )
     .await;
     let t = text(&r);
     assert!(
         t.starts_with(
-            "# op.module.hot_reload (operation, module luna.core, zh-Hans)\n\n从原生共享库"
+            "# op.module.hot_reload (operation, module luna.core, zh-CN)\n\n从原生共享库"
         ),
         "{t}"
     );
@@ -380,7 +380,7 @@ async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
 #[tokio::test]
 async fn luna_docs_lang_is_the_default_lang_of_the_bridge() {
     let link = bind_link(Duration::from_millis(300)).await;
-    let b = Bridge::new(link).with_lang(Some("zh-Hans".into()));
+    let b = Bridge::new(link).with_lang(Some("zh-CN".into()));
     let _engine = FakeEngine::connect(b.link().local_addr(), catalog_json()).await;
     wait_for_catalog(b.link(), |_| true).await;
     let search = |lang: Option<&str>| {
@@ -400,14 +400,14 @@ async fn luna_docs_lang_is_the_default_lang_of_the_bridge() {
     };
     assert_eq!(
         lang_of(call(&b, "luna_search", search(None)).await),
-        "zh-Hans"
+        "zh-CN"
     );
     assert_eq!(
         lang_of(call(&b, "luna_search", search(Some("en"))).await),
         "en"
     );
     let r = call(&b, "luna_read_doc", json!({"id": "op.module.hot_reload"})).await;
-    assert!(text(&r).starts_with("# op.module.hot_reload (operation, module luna.core, zh-Hans)"));
+    assert!(text(&r).starts_with("# op.module.hot_reload (operation, module luna.core, zh-CN)"));
 
     let link = bind_link(Duration::from_millis(300)).await;
     let b = Bridge::new(link).with_lang(Some("zh_CN".into()));
@@ -427,13 +427,13 @@ async fn luna_read_doc_marks_a_stale_translation() {
     let r = call(
         &b,
         "luna_read_doc",
-        json!({"id": "doc:op.unit.march", "lang": "zh-Hans"}),
+        json!({"id": "doc:op.unit.march", "lang": "zh-CN"}),
     )
     .await;
     let t = text(&r);
     assert!(
         t.starts_with(
-            "# op.unit.march (operation, module game.unit, zh-Hans)\n\n> Translated from an older \
+            "# op.unit.march (operation, module game.unit, zh-CN)\n\n> Translated from an older \
              English text; read it with lang \"en\" for the current one.\n\n让单位行军到某一点。"
         ),
         "{t}"
@@ -441,7 +441,7 @@ async fn luna_read_doc_marks_a_stale_translation() {
     let fresh = call(
         &b,
         "luna_read_doc",
-        json!({"id": "doc:op.module.hot_reload", "lang": "zh-Hans"}),
+        json!({"id": "doc:op.module.hot_reload", "lang": "zh-CN"}),
     )
     .await;
     assert!(!text(&fresh).contains("older English"), "{}", text(&fresh));

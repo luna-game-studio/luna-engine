@@ -153,12 +153,16 @@ The point after the last stage of a frame where the host runs queued capability 
 ## Scripting
 
 **Script Module**:
-A Module written in TypeScript (or JavaScript): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
+A Module written in JavaScript (TypeScript, or another language a tool compiles to JavaScript): an entry file exporting `load`, a sidecar Manifest and the files beside them, loaded at runtime by the Script Host and reloaded live; the cross-platform way to extend luna, and on the web the only way to add code at runtime.
 _Avoid_: Script (for a whole module), behaviour, mod
 
 **Script Host**:
-The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript engine (QuickJS-NG, or the browser's on the web; V8 until it is removed), and links each Module Library a Script Module brings.
+The Module `luna.script`, which adds Script Modules as Modules that require it and runs them and `script.eval` on a JavaScript Engine, and links each Module Library a Script Module brings.
 _Avoid_: Script engine (for the Module), VM (for the Module)
+
+**JavaScript Engine**:
+What runs a Script Module's JavaScript inside the Script Host: luna-js, luna's own, modeled on official QuickJS, for every script natively and for Sandboxed Modules and `script.eval` on the web; the browser's own for trusted Script Modules on the web. QuickJS-NG and V8 serve until luna-js replaces them.
+_Avoid_: VM, Backend (an RHI term), luna's engine (that is luna)
 
 **Linked Module**:
 A Module written for the shared-library path whose code is compiled into the engine's binary and registered at startup with the same Manifest and checks; how such Modules run on the web.
@@ -224,13 +228,9 @@ _Avoid_: Callback, bridge
 A captured binding that compiled code reads and other code writes after it is initialised: a typed slot in a block the Script Host owns per load, reset by reload.
 _Avoid_: Global, static (for these)
 
-**Compile on Save**:
-Development of a Module in the Compiled Form: a saved file runs at once with its edited functions interpreted, and the Module Library rebuilt in the background is linked when it lands.
-_Avoid_: JIT (luna has none), hot compile
-
-**Hot Update**:
-A signed set of changed source files for one build of a Module in the Compiled Form; its changed functions run interpreted against the shipped Module Library, and it may not change layouts, API Tables or the Manifest.
-_Avoid_: Patch (for this), OTA update
+**Typed Tier**:
+The Script Host's JIT: at load it compiles the functions the compiler can type into machine code natively or WebAssembly on the web, linked by Fingerprint as a Module Library is. It never speculates; untyped code stays interpreted, and Sandboxed Modules never use it.
+_Avoid_: Baseline JIT, compile on save
 
 ## Scenes and gameplay
 
@@ -730,7 +730,7 @@ Making a game's player-visible text, numbers, fonts and pictures with baked text
 _Avoid_: i18n (the module's name only), internationalization, translation (a Doc Entry's text in another language)
 
 **Language**:
-One of the languages a game ships, named by a BCP 47 tag (`en`, `zh-Hans`); English is always one and comes first.
+One of the languages a game ships, named by a BCP 47 tag (`en`, `zh-CN`); English is always one and comes first.
 _Avoid_: Locale, culture, POSIX names (`zh_CN`)
 
 **Active Language**:

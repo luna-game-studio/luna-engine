@@ -1,0 +1,9 @@
+["op.assets.edit_files"]
+summary = "读取、修改并写入项目的资产文件，同时让指向它们的引用保持有效。"
+keywords = ["资源", "文件"]
+source = "f6a67a89b4d6ccb7"
+
+["op.assets.residency"]
+summary = "限制已加载的导入在内存中占用的空间，并在空闲一段时间后释放无人使用的导入。"
+keywords = ["资源", "内存", "卸载"]
+source = "b26fde862fa0e4e0"

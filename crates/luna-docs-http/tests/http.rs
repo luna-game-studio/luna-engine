@@ -33,12 +33,11 @@ The wheel turns twice as fast.
 2. Double it.
 "#;
 
-/// Made from an older English text: its `source` is no hash of `SPEED_UP`.
-const SPEED_UP_ZH: &str = r#"+++
-id = "game.spin.speed_up"
+/// The spin module's Chinese table, made from an older English text: its `source` is no hash
+/// of `SPEED_UP`.
+const SPEED_UP_ZH: &str = r#"["game.spin.speed_up"]
 summary = "让轮子转得更快。"
 source = "0000000000000000"
-+++
 "#;
 
 struct Spin;
@@ -51,7 +50,7 @@ impl Module for Spin {
         vec![
             ("crates/game-spin/docs/spin.luna", SPIN_DOCS),
             ("crates/game-spin/docs/speed_up.md", SPEED_UP),
-            ("crates/game-spin/docs/speed_up.zh-Hans.md", SPEED_UP_ZH),
+            ("crates/game-spin/docs/zh-CN.docs.toml", SPEED_UP_ZH),
         ]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -328,11 +327,11 @@ fn a_locale_less_page_redirects_to_the_language_accept_language_picks() {
     assert_eq!(code, 302, "{head}");
     assert_eq!(
         header(&head, "location"),
-        Some("/zh-Hans/entry/spin.get.html")
+        Some("/zh-CN/entry/spin.get.html")
     );
     assert_eq!(header(&head, "vary"), Some("Accept-Language"));
     assert!(
-        body.contains("href=\"/zh-Hans/entry/spin.get.html\""),
+        body.contains("href=\"/zh-CN/entry/spin.get.html\""),
         "{body}"
     );
 
@@ -343,8 +342,8 @@ fn a_locale_less_page_redirects_to_the_language_accept_language_picks() {
     let (_, head, _) = response(&mut app, port, ask);
     assert_eq!(
         header(&head, "location"),
-        Some("/zh-Hans/"),
-        "zh-TW reaches no language served, zh-Hans does"
+        Some("/zh-CN/"),
+        "zh-TW reaches no language served, zh-Hans reaches zh-CN"
     );
 }
 
@@ -377,14 +376,14 @@ fn a_locale_less_page_without_accept_language_redirects_to_english() {
 #[test]
 fn a_chinese_page_sets_html_lang_and_content_language_and_links_its_english_page() {
     let (mut app, port) = serving();
-    let ask = accepting(port, "/zh-Hans/entry/op.docs.find.html", "en");
+    let ask = accepting(port, "/zh-CN/entry/op.docs.find.html", "en");
     let (code, head, zh) = response(&mut app, port, ask);
     assert_eq!(
         code, 200,
         "a language in the path is not negotiated: {head}"
     );
-    assert!(zh.contains("<html lang=\"zh-Hans\">"), "{zh}");
-    assert_eq!(header(&head, "content-language"), Some("zh-Hans"));
+    assert!(zh.contains("<html lang=\"zh-CN\">"), "{zh}");
+    assert_eq!(header(&head, "content-language"), Some("zh-CN"));
     assert!(
         zh.contains("href=\"../../en/entry/op.docs.find.html\""),
         "{zh}"
@@ -398,12 +397,12 @@ fn a_chinese_page_sets_html_lang_and_content_language_and_links_its_english_page
     assert!(en.contains("<html lang=\"en\">"), "{en}");
     assert_eq!(header(&head, "content-language"), Some("en"));
     assert!(
-        en.contains("href=\"../../zh-Hans/entry/op.docs.find.html\"") && en.contains(">中文</a>"),
+        en.contains("href=\"../../zh-CN/entry/op.docs.find.html\"") && en.contains(">中文</a>"),
         "{en}"
     );
     assert!(en.contains("<h2>Steps</h2>"), "{en}");
 
-    let index = page(&mut app, port, "/zh-Hans/");
+    let index = page(&mut app, port, "/zh-CN/");
     assert!(
         index.contains("href=\"entry/op.docs.find.html\""),
         "a page's links stay in its language: {index}"
@@ -419,12 +418,12 @@ fn a_chinese_page_sets_html_lang_and_content_language_and_links_its_english_page
 fn an_english_entry_on_a_chinese_page_is_marked_lang_en() {
     let (mut app, port) = serving();
     app.add_module(Spin).unwrap();
-    let spin = page(&mut app, port, "/zh-Hans/entry/spin.get.html");
+    let spin = page(&mut app, port, "/zh-CN/entry/spin.get.html");
     assert!(
         spin.contains("<p lang=\"en\">Reads how fast the wheel spins.</p>"),
         "{spin}"
     );
-    let find = page(&mut app, port, "/zh-Hans/entry/op.docs.find.html");
+    let find = page(&mut app, port, "/zh-CN/entry/op.docs.find.html");
     assert!(
         !find.contains("<p lang=\"en\">"),
         "a translated entry: {find}"
@@ -435,7 +434,7 @@ fn an_english_entry_on_a_chinese_page_is_marked_lang_en() {
         "{english}"
     );
 
-    let index = page(&mut app, port, "/zh-Hans/");
+    let index = page(&mut app, port, "/zh-CN/");
     let row = |id: &str| -> String {
         let link = format!("href=\"entry/{id}.html\"");
         let rows = index.split("<tr>");
@@ -460,7 +459,7 @@ fn an_english_entry_on_a_chinese_page_is_marked_lang_en() {
 fn a_stale_entry_shows_a_note_linking_its_english_page() {
     let (mut app, port) = serving();
     app.add_module(Spin).unwrap();
-    let stale = page(&mut app, port, "/zh-Hans/entry/game.spin.speed_up.html");
+    let stale = page(&mut app, port, "/zh-CN/entry/game.spin.speed_up.html");
     assert!(stale.contains("让轮子转得更快。"), "{stale}");
     let note = stale
         .split("此译文早于当前的英文原文。")
@@ -471,7 +470,7 @@ fn a_stale_entry_shows_a_note_linking_its_english_page() {
         note.contains("href=\"../../en/entry/game.spin.speed_up.html\""),
         "{note}"
     );
-    let fresh = page(&mut app, port, "/zh-Hans/entry/op.docs.find.html");
+    let fresh = page(&mut app, port, "/zh-CN/entry/op.docs.find.html");
     assert!(!fresh.contains("此译文早于"), "{fresh}");
 }
 
@@ -479,15 +478,12 @@ fn a_stale_entry_shows_a_note_linking_its_english_page() {
 fn the_api_endpoints_take_lang_like_the_capabilities() {
     let (mut app, port) = serving();
     app.add_module(Spin).unwrap();
-    let body = page(&mut app, port, "/api/search?query=wheel&lang=zh-Hans");
+    let body = page(&mut app, port, "/api/search?query=wheel&lang=zh-CN");
     let served: Value = serde_json::from_str(&body).unwrap();
-    let direct = app.invoke(
-        "docs.search",
-        json!({ "query": "wheel", "lang": "zh-Hans" }),
-    );
+    let direct = app.invoke("docs.search", json!({ "query": "wheel", "lang": "zh-CN" }));
     assert_eq!(served, direct.unwrap());
     let hits = served["hits"].as_array().unwrap();
-    assert!(hits.iter().any(|h| h["lang"] == "zh-Hans"), "{served}");
+    assert!(hits.iter().any(|h| h["lang"] == "zh-CN"), "{served}");
 
     let body = page(&mut app, port, "/api/get?id=game.spin.speed_up&lang=zh");
     let served: Value = serde_json::from_str(&body).unwrap();
@@ -496,7 +492,7 @@ fn the_api_endpoints_take_lang_like_the_capabilities() {
         json!({ "id": "game.spin.speed_up", "lang": "zh" }),
     );
     assert_eq!(served, direct.unwrap());
-    assert_eq!(served["entry"]["lang"], "zh-Hans");
+    assert_eq!(served["entry"]["lang"], "zh-CN");
 
     let (code, body) = get(&mut app, port, "/api/get?id=spin.get&lang=zh_CN");
     assert_eq!(code, 400, "{body}");
@@ -520,7 +516,7 @@ fn the_export_writes_one_tree_per_language() {
     let dir = std::env::temp_dir().join(format!("luna-docs-export-langs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     luna_docs_http::export(&mut app, &dir).unwrap();
-    for lang in ["en", "zh-Hans"] {
+    for lang in ["en", "zh-CN"] {
         for path in ["index.html", "entry/game.spin.speed_up.html", "status.html"] {
             let file = std::fs::read_to_string(dir.join(lang).join(path)).unwrap();
             let served = page(&mut app, port, &format!("/{lang}/{path}"));
@@ -537,7 +533,7 @@ fn the_export_writes_one_tree_per_language() {
     }
     let root = std::fs::read_to_string(dir.join("index.html")).unwrap();
     assert!(
-        root.contains("href=\"en/index.html\"") && root.contains("href=\"zh-Hans/index.html\""),
+        root.contains("href=\"en/index.html\"") && root.contains("href=\"zh-CN/index.html\""),
         "{root}"
     );
     std::fs::remove_dir_all(&dir).unwrap();

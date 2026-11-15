@@ -8,6 +8,8 @@ Files are shown in today's Luna File syntax (the project's `[module]` sections, 
 
 *Superseded by ADR 0045 and ADR 0046* ([`luna-files.md`](luna-files.md)): the project's `[module <name>]` sections are `[module."<name>"]` tables of `luna.toml` whose `path` names the module's directory (§6 there); a manifest is `module.toml`, with `script = "<entry>.ts"` for a script or mixed module, read by `luna_tsc::build("module.toml")` (§7); provided tables are declared with `api()` in TypeScript and `luna_abi::api!` in Rust instead of `api/<table>.luna` (§9); the build report is `report.json`, the hot update and contract files JSON (§10); module docs are Markdown operations and declaration docs (§8). The fields are those shown here.
 
+*Revised by ADR 0050–0053* ([`js-engine.md`](js-engine.md), #461): the compiler reads JavaScript as tools emit it, of which TypeScript stripped by luna's transform is one source, so "TypeScript" below means the JavaScript the runtime loads; the interpreter is `luna-js`, luna's own engine, natively and for sandboxed code on the web, where this document says QuickJS-NG, from the switch on; V8 is removed by that design's first slice; compile on save (§8) gives way to the typed tier, and the signed hot update (§10) is not built. §18 holds the revision and what happens to T4–T9.
+
 ## 0. The design in ten points
 
 1. **One module, two forms.** A script module (`build = "script"`, hosted by `luna.script`) runs **interpreted** (its source on QuickJS-NG or the browser's engine, as today) or **compiled** (the same source plus a **module library**: one Rust crate built from it). Manifest, contract, tests, faults and reload are the same; the project says which form each build uses (§7).
@@ -558,6 +560,8 @@ Contract files (`.luna-cache/contracts/<module>.luna`, written by `luna.assets` 
 
 ## 8. The edit loop: compile on save
 
+*Not built* (ADR 0051): the typed tier compiles an edited module's typed functions at load, without rustc (`js-engine.md` §16.4, slice J2), and T7 is closed. What follows is the plan it replaces.
+
 Native development of a compiled module:
 
 | Step | When | Cost (i5-14490F) |
@@ -575,9 +579,13 @@ Native development of a compiled module:
 
 ## 9. V8 removed
 
+*Done by slice E0 of [`js-engine.md`](js-engine.md)* (§19.1 there), with these contents, before `luna-js` exists; T8 is closed. Natively, interpreted scripts then run on QuickJS-NG until the switch to `luna-js` (Q1).
+
 V8's role, fast trusted scripts natively, is the compiled form's. T8 removes the feature `v8` and the `v8` dependency, `crates/luna-script/src/v8.rs`, `Backend::V8` and its arm in `choose`, its tests and gates (`tests/backends.rs`, `tests/gate.rs`), the V8 runs of `check_script_module` and of `examples/orbit`, and every mention in the docs (scripting §6.3, §6.5, §11.2, §9; ADR 0023; paradigm; the guides; the README; the glossary). Natively every interpreted script runs on QuickJS-NG. `LUNA_SCRIPT_BACKEND` keeps `quickjs` for tests. The research harnesses (`research/`) stay as evidence.
 
 ## 10. Hot update of a compiled module
+
+*Not built* (map #396, 2026-11-14): a hot update ships source that runs interpreted, as before; T9 is closed. What follows is the plan that was dropped.
 
 A shipped compiled module takes new source without a new library: the changed functions run interpreted against the shipped build.
 
@@ -718,7 +726,7 @@ Equality is a count, so it holds on every machine: snapshot hashes, events and f
 
 - **No compiled registration code.** Top level and `load` run interpreted in every form; they run once per load and their declarations are literals.
 - **No compiled strings, classes, generators, `async`, `Set`, `JSON` or comparator sorts yet**, and no checks emitted in both forms for `as`, `!` and indexing: each is a later ticket that grows the subset; until then they fall back, reported.
-- **No run-time JIT** (no V8, no Cranelift) and **no custom interpreter**: a typed register interpreter measured 14× faster than QuickJS-NG (backends §6) stays the answer if a game needs faster fallbacks.
+- **No run-time JIT** (no V8, no Cranelift) and **no custom interpreter**: a typed register interpreter measured 14× faster than QuickJS-NG (backends §6) stays the answer if a game needs faster fallbacks. *Superseded by ADR 0050 and ADR 0051*: luna's own interpreter is `luna-js`, and the typed tier is a Cranelift and WebAssembly JIT of the typed IR (§18).
 - **No sandboxed compiled code.** `TRUST_NONE` runs every module interpreted; `script.eval` is unchanged.
 - **No suspended stacks** across frames or reloads in any form.
 - **No module library for a dropped-in mod** found by scanning `module_dirs` alone: compiling needs the project to list it.
@@ -743,7 +751,7 @@ Precisions (the decision stands; what it means against the code):
 
 ## 17. Slices
 
-Drafts in [`compiled-scripts-slices/`](compiled-scripts-slices/), in decision 9's order (1: T1–T3; 2: T4; 3: T5; 4: T6; 5: T7, T8; 6: T9).
+Drafts in [`compiled-scripts-slices/`](compiled-scripts-slices/), in decision 9's order (1: T1–T3; 2: T4; 3: T5; 4: T6; 5: T7, T8; 6: T9). *Revised* (§18.7): T4–T6 go on; T7, T8 and T9 are closed, replaced by J2 and E0 of [`js-engine.md`](js-engine.md) or dropped; K1, K2 and J1–J5 there continue the list.
 
 | Slice | Contents | Depends on |
 |---|---|---|
@@ -756,3 +764,60 @@ Drafts in [`compiled-scripts-slices/`](compiled-scripts-slices/), in decision 9'
 | T7 | Compile on save: `watch_ms`, background builds, linking when they land, build errors; the edit-loop gates | T6 |
 | T8 | V8 removed, code and docs | T4, T7 |
 | T9 | Signed differential hot update | T6 |
+
+## 18. Revision: JavaScript input, `luna-js` and the typed tier
+
+The decisions of 2026-11-14 on map #396 and ADRs 0050–0053 change four things here: the input, the interpreter the compiled form is compared with, how a compiled module develops, and the slices after T3. The engine and the typed tier are designed in [`js-engine.md`](js-engine.md); this section says what they mean for the compiled form.
+
+### 18.1 The input is JavaScript
+
+- **What luna compiles** is the JavaScript the runtime loads: each file of `Program::build` after luna's transform, a `.ts` file stripped by oxc as today, a `.js` file as written. The `.js` may come from the author's tool: `tsc`, esbuild, swc, a bundler, another language's compiler to JavaScript. `luna.script` loads ES modules with static imports inside the module's directory (scripting §4.3), so the tool emits ES modules (`"module": "es2020"` or later, esbuild's `--format=esm`). Fingerprints are taken over that JavaScript, as today (§4.1).
+- **Types do not change** (§2.2): luna's declarations and proofs. A `.js` file has no annotations, so the warning for a disagreeing annotation exists only for `.ts` files luna transforms.
+- **What tools emit** (K1): the subset admits each construct it has in the forms `tsc` (targets ES2020 and ES2022) and esbuild (target es2020, ESM) write for it.
+
+| Emitted | From | Admitted as |
+|---|---|---|
+| `var x = …` in a function | `let` or `const` in the source, or written so | a local, where no use precedes the declaration and no closure reads it before; else interpreted (`construct`, "reads `x` before its `var`") |
+| `void 0` | `undefined` | `undefined` |
+| `(_a = e) === null \|\| _a === void 0 ? void 0 : _a.f` | `e?.f` below ES2020 | optional chaining |
+| `(_a = e) !== null && _a !== void 0 ? _a : d` | `e ?? d` below ES2020 | nullish coalescing |
+| `var E; (function (E) { E[E["A"] = 0] = "A"; … })(E \|\| (E = {}));` | a TypeScript `enum`, as `tsc` writes it | a record of numeric constants, where every member is a literal and nothing else writes `E` |
+| `var E = /* @__PURE__ */ ((E) => { … })(E \|\| {});` | the same `enum`, as esbuild writes it | the same |
+| `Object.assign({}, a, { f })` | object spread below ES2018 | spread of a known shape (with T4) |
+| renamed bindings (`count2`), `"use strict"`, `/* @__PURE__ */`, export lists at the end of a file | bundlers | nothing to type; positions through the map (§18.2) |
+
+- **A corpus**: luna's example modules (`counter`, `orbit`, `spin`, `turret`, `game.combat`) built once by `tsc` and by esbuild at recorded versions and commands, checked in under `crates/luna-tsc/tests/emitted/`. Each compiles to the same report (the same functions compiled, the same reasons) as its TypeScript through luna's transform, and runs with equal hashes. Builds and tests run no Node toolchain.
+
+### 18.2 Positions through the tool's source map
+
+A `.js` file with a `//# sourceMappingURL=` comment (a file beside it, or an inline `data:` URL) has its map read at load and composed with luna's own (the transform's, and the inlined accessors' of scripting §6.9), so faults, `script.list`'s errors and compiled code's sites name the author's `file:line:column`. A map that does not parse is ignored, and `script.list` says so once.
+
+### 18.3 The reference is `luna-js`
+
+From the switch (Q1) the interpreted form natively runs on `luna-js`: `check_script_module`'s interpreted runs, the differential fuzzer's and the test262 subset's. The browser smoke keeps running trusted modules on the browser's engine and sandboxed modules, evals and the script tests' driver on `luna-js` in the wasm module (ADR 0052). Until then the reference is QuickJS-NG, and T4 is measured against it.
+
+### 18.4 The boundary still copies
+
+Arguments and results still cross by type (§4.3) and compiled code holds no reference into an interpreter's heap (§4.4): on the web a trusted module's interpreted part runs on the browser's engine, so no other boundary could serve both. This is why T4 does not wait for `luna-js`. On `luna-js`, a checked entry becomes a native function that encodes `luna-js`'s values by the compiled signature itself, instead of the per-signature JavaScript of §5.4 (K2; gate 0.2 µs against 0.59 µs).
+
+### 18.5 One implementation of the numbers
+
+From K2, `luna-script-rt`'s conversions are `luna-js-num`'s, the functions `luna-js`'s operators and built-ins call (`js-engine.md` §7). `num_to_string` then prints ECMA-262's fewest digits, which `luna-js` and the browser's engine print too: T3's change for QuickJS-NG's extra digit on 54 powers of two (§11.4, item 8) is undone with QuickJS-NG.
+
+### 18.6 Recursion compiles
+
+T2 kept recursion interpreted because compiled code's native stack has no limit that matches QuickJS-NG's bytes of C stack (§3.6). `luna-js` counts its stack in slots (`js-engine.md` §12.3), so from K2 a compiled call charges the slots `luna-js` charges for the same function's frame, read from the engine at link time, and a recursion fails at the same depth in both forms natively. K2 bounds the native stack a compiled frame takes and checks that the script threads' stacks hold the limit.
+
+### 18.7 The typed tier and what happens to the slices
+
+- **The typed tier** is a third form of the same IR (ADR 0051, `js-engine.md` §16): module tests, the fuzzer and the test262 subset run interpreted, compiled and through it; `script.describe` gives a function's form as `jit`, and `script.list` counts them. It replaces compile on save.
+- **T4** goes on now, on QuickJS-NG; each construct it admits is admitted in its tool-emitted forms too (§18.1). Its gate compares with the interpreted reference of the day.
+- **T5** is unchanged; a mixed module's script part may be `.js`.
+- **T6** gains the `jit` setting per build in the project's module sections (`js-engine.md` §16.1); `form` is unchanged.
+- **T7** (compile on save) is closed, replaced by J2; **T8** (V8 removed) is closed, replaced by E0; **T9** (signed hot update) is closed, dropped.
+
+| Slice | Contents | Depends on |
+|---|---|---|
+| [K1](js-engine-slices/K1.md) | JavaScript input: the emitted forms of §18.1, the corpus, composed source maps | T3 |
+| [K2](js-engine-slices/K2.md) | The compiled form on `luna-js`: `luna-js-num` shared, native checked entries, recursion compiled, the digits of §18.5 | Q2, T4 |
+| [J1](js-engine-slices/J1.md)–[J5](js-engine-slices/J5.md) | The typed tier natively and on the web (`js-engine.md` §19.4) | T3, T4 |

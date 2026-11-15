@@ -1,0 +1,19 @@
+["op.docs.find"]
+summary = "查找做某件事的方法：搜索已加载模块的文档，再读取其中一条。"
+keywords = ["文档", "帮助"]
+source = "82a3769eedca8812"
+
+["op.ecs.save_restore"]
+summary = "把整个 Registry 保存为快照，之后再恢复它，或把其中的实体作为新实体载入。"
+keywords = ["存档"]
+source = "ccbc2002729f5363"
+
+["op.module.hot_reload"]
+summary = "从原生共享库加载热模块，重新构建后再重载它。"
+keywords = ["热重载", "热插拔"]
+source = "9edd75ab5829bb20"
+
+["op.module.write"]
+summary = "编写一个模块：清单、在 load 中完成的注册，以及文档、能力与契约检查。"
+keywords = ["模块"]
+source = "a2334cf96242d3b1"
