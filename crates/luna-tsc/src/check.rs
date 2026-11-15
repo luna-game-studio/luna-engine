@@ -502,7 +502,7 @@ pub(crate) struct Ctx<'a> {
 
 /// A module's enums as tools write them, by the file and symbol of the variable each fills:
 /// its members' values by name, or why its readers run interpreted.
-pub(crate) type Enums = HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>;
+pub(crate) type Enums = HashMap<(usize, SymbolId), R<crate::decl::Members>>;
 
 /// The typed module.
 pub(crate) struct Typed {
@@ -986,6 +986,12 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
         if kind == Kind::System && result != Ty::Void {
             return construct("returns a value from a system");
+        }
+        // A callback is registered in `load`, after every file's top level has run and filled
+        // its enums: only a helper, which the module may call before that, has to find its
+        // enums filled.
+        if self.fun().kind != FunKind::Helper {
+            self.caps.retain(|c| c.ty != Capture::Enum);
         }
         let mut seen = std::collections::HashSet::new();
         let fun = self.fun();
@@ -3890,9 +3896,13 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                 }
             }
+            // The callee's captures are this function's too; an enum's object is only checked
+            // where they are taken, and is in no capture record.
             let mut names = Vec::new();
             for c in caps.clone() {
-                names.push(self.capture(c));
+                let crosses = c.ty != Capture::Enum;
+                let name = self.capture(c);
+                names.extend(crosses.then_some(name));
             }
             return Ok(Expr::new(
                 result.clone(),

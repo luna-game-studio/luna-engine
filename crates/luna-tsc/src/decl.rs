@@ -70,10 +70,13 @@ pub(crate) fn enum_variable<'b, 'a>(
 pub(crate) const NOT_AN_ENUM: &str =
     "a namespace or another object that a function fills, not an enum";
 
+/// An enum's members by name, in the order they are written.
+pub(crate) type Members = Vec<(String, f64)>;
+
 /// The members of the enum the call `c` makes, each `E[E["Name"] = value] = "Name";`, by name,
 /// and whether the function returns the object it filled, as esbuild's does; or what the call
 /// makes instead of an enum whose members are number literals.
-pub(crate) fn enum_members(c: &CallExpression) -> Result<(Vec<(String, f64)>, bool), &'static str> {
+pub(crate) fn enum_members(c: &CallExpression) -> Result<(Members, bool), &'static str> {
     let not_a_number = "an enum with a member that is not a number literal";
     let (param, statements) = called(c).ok_or(NOT_AN_ENUM)?;
     let object = |e: &Expression| matches!(e, Expression::Identifier(id) if id.name == param);

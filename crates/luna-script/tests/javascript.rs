@@ -610,12 +610,12 @@ fn an_object_that_is_not_filled_as_an_enum_is_read_as_the_interpreter_reads_it()
     let programs = [
         // The object the function fills is not the variable's.
         (
-            format!("var Mode;\n(function (M) {{ M[M[\"Run\"] = 4] = \"Run\"; }})(Mode || {{}});"),
+            "var Mode;\n(function (M) { M[M[\"Run\"] = 4] = \"Run\"; })(Mode || {});".to_string(),
             "Mode.Run",
             json!(1.0),
         ),
         (
-            format!("var Mode = ((M) => {{ M[M[\"Run\"] = 4] = \"Run\"; }})(Mode || {{}});"),
+            "var Mode = ((M) => { M[M[\"Run\"] = 4] = \"Run\"; })(Mode || {});".to_string(),
             "Mode.Run",
             json!(1.0),
         ),
@@ -781,4 +781,20 @@ fn a_captured_var_is_read_as_the_interpreter_reads_it() {
     assert_eq!(built.output.form("main.js#early"), Some(Form::Compiled));
     let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
     assert_eq!(x, json!(103.0));
+}
+
+#[test]
+fn a_compiled_function_calls_a_compiled_reader_of_an_enum() {
+    let name = "t.js.calls";
+    let step = "main.js#load/system[t.js.calls.step].run";
+    let top = format!("{TSC_ENUM}\nfunction run(x) {{ return x + Mode.Run; }}");
+    let main = adder(name, &top, "", "run(1)");
+    let built = library(name, &[("main.js", &main)]);
+    for key in [step, "main.js#run"] {
+        assert_eq!(built.output.form(key), Some(Form::Compiled), "{key}");
+    }
+    let before = compiled_calls();
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(6.0), (2, 0)));
+    assert!(compiled_calls() > before, "nothing ran compiled");
 }
