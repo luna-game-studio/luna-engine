@@ -304,6 +304,39 @@ fn the_generator_reaches_every_admitted_operator_with_every_edge_value() {
 }
 
 #[test]
+fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
+    // What each construct's statements start with, and how many the twenty seeds must write.
+    let wanted = [
+        ("_a = [", 400),
+        (".splice(", 100),
+        (".slice(", 100),
+        (".fill(", 100),
+        (".indexOf(", 100),
+        (".includes(", 100),
+        (".pop()", 100),
+        (".push(", 100),
+        ("_m = new Map<number, number>();", 400),
+        ("] of ", 400),
+        (" = { ...", 400),
+        ("try {", 400),
+        ("} catch {", 100),
+        ("} finally {", 100),
+        ("_e;", 20),
+        ("\nlet c", 300),
+    ];
+    let mut counts = [0; 16];
+    for seed in 0..20 {
+        let source = fuzz::batch("t.fz.same", seed, PER_BATCH).source;
+        for (k, (text, _)) in wanted.iter().enumerate() {
+            counts[k] += source.matches(text).count();
+        }
+    }
+    for ((text, least), n) in wanted.iter().zip(counts) {
+        assert!(n >= *least, "{text:?}: {n} of {least}");
+    }
+}
+
+#[test]
 fn no_compiled_run_panics() {
     // Every run of the test above checks this too.
     checks("t.fz.panic", 1000..1005, false, None);

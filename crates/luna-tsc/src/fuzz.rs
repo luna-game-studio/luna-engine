@@ -445,6 +445,9 @@ struct Body<'g> {
     /// Names of records narrowed so far, which no later local takes.
     records: Vec<String>,
     used_helpers: BTreeSet<String>,
+    /// The variable that gathers what the statements of `heap` leave, which the function
+    /// stores or returns.
+    acc: Option<String>,
 }
 
 impl Body<'_> {
@@ -902,7 +905,8 @@ impl Body<'_> {
 
     fn stmt(&mut self) {
         let in_loop = !self.loops.is_empty();
-        match self.rng.below(24) {
+        match self.rng.below(27) {
+            24..=26 => self.heap(),
             0..=3 => {
                 let ty = if self.rng.chance(25) {
                     Ty::Bool
@@ -1038,6 +1042,214 @@ impl Body<'_> {
                 self.declare(name, Ty::Num, false);
             }
         }
+    }
+
+    /// Statements over an array, a map, records that share an object or a `try`, which leave
+    /// a number in a new variable the statements after them read and assign.
+    fn heap(&mut self) {
+        let n = self.fresh();
+        let init = self.num(1);
+        self.line(&format!("let {n} = {init};"));
+        match self.rng.below(4) {
+            0 => self.array(&n),
+            1 => self.map(&n),
+            2 => self.objects(&n),
+            _ => self.attempt(&n),
+        }
+        // Gathered into a number below 2^20, whatever was left: a NaN or an infinity too.
+        if let Some(acc) = self.acc.clone() {
+            self.line(&format!(
+                "{acc} = ({acc} * 31 + ({n} > -1e9 && {n} < 1e9 ? {n} : {n} === {n} ? 3 : 7)) % 1048573;"
+            ));
+        }
+        self.declare(n, Ty::Num, true);
+    }
+
+    /// Stores what `heap`'s statements gathered in the row's widest written number.
+    fn observe(&mut self) {
+        let (Some(row), Some(acc)) = (self.row.clone(), self.acc.clone()) else {
+            return;
+        };
+        let mut options = Vec::new();
+        for view in self.views.iter().filter(|v| v.write) {
+            for f in &self.layouts[view.layout].fields {
+                if f.kind != Kind::Bool {
+                    options.push((f.kind.size(), view.var.clone(), f.name.clone(), f.count));
+                }
+            }
+        }
+        if let Some((_, var, name, count)) = options.into_iter().max() {
+            let at = if count == 1 { "" } else { ", 0" };
+            self.line(&format!("{var}.{}({row}{at}, {acc});", setter(&name)));
+        }
+    }
+
+    /// An index or a bound: small, often negative or past the end, sometimes an edge value.
+    fn index(&mut self) -> String {
+        if self.rng.chance(15) {
+            return self.edge_or_small();
+        }
+        match self.rng.below(9) {
+            k @ 0..=2 => format!("(-{})", k + 1),
+            k => (k - 3).to_string(),
+        }
+    }
+
+    fn array(&mut self, n: &str) {
+        // Half the elements are literals, which the searches below look for.
+        let mut literals = Vec::new();
+        let mut items = Vec::new();
+        for _ in 0..1 + self.rng.below(4) {
+            if self.rng.chance(50) {
+                literals.push(self.edge_or_small());
+                items.extend(literals.last().cloned());
+            } else {
+                items.push(self.num(1));
+            }
+        }
+        self.line(&format!("const {n}_a = [{}];", items.join(", ")));
+        for j in 0..1 + self.rng.below(5) {
+            let value = |b: &mut Self| match literals.is_empty() || b.rng.chance(40) {
+                true => b.edge_or_small(),
+                false => b.rng.pick(&literals).clone(),
+            };
+            let (x, y) = (value(self), value(self));
+            let (from, to) = (self.index(), self.index());
+            let text = match self.rng.below(10) {
+                0 => {
+                    let v = self.num(1);
+                    format!("{n} += {n}_a.push({v});")
+                }
+                1 => format!("{n} += {n}_a.pop() ?? {x};"),
+                2 => format!("if ({n} < {n}_a.length) {n}_a[{n}] = {x};"),
+                3 => {
+                    let to = if self.rng.chance(70) {
+                        format!(", {to}")
+                    } else {
+                        String::new()
+                    };
+                    self.line(&format!("const {n}_s{j} = {n}_a.slice({from}{to});"));
+                    format!("{n} += {n}_s{j}.length + ({n}_s{j}[0] ?? {x});")
+                }
+                4 => {
+                    let more = match self.rng.below(3) {
+                        0 => String::new(),
+                        1 => format!(", {to}"),
+                        _ => format!(", {to}, {x}, {y}"),
+                    };
+                    self.line(&format!("const {n}_r{j} = {n}_a.splice({from}{more});"));
+                    format!("{n} += {n}_r{j}.length * 3 + ({n}_r{j}[0] ?? 0.25);")
+                }
+                5 => format!("{n}_a.fill({x}, {from}, {to});"),
+                6 => format!(
+                    "{n} += {n}_a.indexOf({x}, {from}) + ({n}_a.includes({y}) ? 1 : 0) + {n}_a.indexOf({y});"
+                ),
+                7 => format!("{n} += {n}_a[{from}] ?? {x};"),
+                8 => format!("{n} += {n}_a.includes({x}, {from}) ? 2 : 0;"),
+                _ => format!("for (const {n}_v of {n}_a) {n} = {n} * 0.5 + {n}_v;"),
+            };
+            self.line(&text);
+        }
+        self.line(&format!(
+            "for (const {n}_v of {n}_a) {n} = {n} * 0.5 + {n}_v;"
+        ));
+        self.line(&format!("{n} += {n}_a.length;"));
+    }
+
+    fn map(&mut self, n: &str) {
+        let keys: Vec<String> = (0..2 + self.rng.below(3))
+            .map(|_| self.edge_or_small())
+            .collect();
+        self.line(&format!("const {n}_m = new Map<number, number>();"));
+        let v = self.num(1);
+        self.line(&format!("{n}_m.set({}, {v});", keys[0]));
+        for _ in 0..2 + self.rng.below(5) {
+            let k = self.rng.pick(&keys).clone();
+            let text = match self.rng.below(7) {
+                0..=2 => {
+                    let v = self.num(1);
+                    format!("{n}_m.set({k}, {v});")
+                }
+                3 => format!("if ({n}_m.delete({k})) {n} += 1;"),
+                4 => {
+                    let x = self.edge_or_small();
+                    format!("{n} += {n}_m.get({k}) ?? {x};")
+                }
+                5 => format!("{n} += {n}_m.size;"),
+                _ => format!("if ({n}_m.has({k})) {n} += {n}_m.size;"),
+            };
+            self.line(&text);
+        }
+        // Walked in the order the keys were first set; a key deleted on the way is skipped.
+        self.line(&format!("for (const [{n}_k, {n}_v] of {n}_m) {{"));
+        self.line(&format!(
+            "  {n} = {n} * 0.5 + ({n}_k === {n}_k ? {n}_k : 7) + {n}_v;"
+        ));
+        if self.rng.chance(60) {
+            let gone = self.rng.pick(&keys).clone();
+            self.line(&format!("  {n}_m.delete({gone});"));
+        }
+        self.line("}");
+        self.line(&format!("{n} += {n}_m.size;"));
+    }
+
+    fn objects(&mut self, n: &str) {
+        let v: Vec<String> = (0..6).map(|_| self.num(1)).collect();
+        let op = *self.rng.pick(&["+=", "-=", "*=", "="]);
+        self.line(&format!("const {n}_o = {{ a: {}, b: {} }};", v[0], v[1]));
+        // Another name for the one object, and a copy of it.
+        self.line(&format!("const {n}_p = {n}_o;"));
+        self.line(&format!("{n}_p.a {op} {};", v[2]));
+        self.line(&format!("const {n}_q = {{ ...{n}_o, b: {} }};", v[3]));
+        self.line(&format!("{n}_o.b++;"));
+        self.line(&format!("{n}_q.a -= {};", v[4]));
+        self.line(&format!(
+            "const {n}_m = new Map<number, {{ a: number; b: number }}>();"
+        ));
+        self.line(&format!("{n}_m.set(1, {n}_o);"));
+        self.line(&format!("{n}_m.set(2, {n}_q);"));
+        let key = self.rng.below(4);
+        self.line(&format!("const {n}_g = {n}_m.get({key}) ?? {n}_p;"));
+        self.line(&format!("{n}_g.a += {};", v[5]));
+        self.line(&format!("const {n}_l = [{n}_q, {n}_o, {n}_q];"));
+        self.line(&format!("for (const {n}_e of {n}_l) {n}_e.b *= 2;"));
+        self.line(&format!(
+            "{n} += {n}_o.a + {n}_o.b * 3 + {n}_q.a * 5 + {n}_q.b * 7 + {n}_p.a;"
+        ));
+    }
+
+    fn attempt(&mut self, n: &str) {
+        let x = self.num(1);
+        let c = self.boolean(1);
+        let throws = self.throw_text();
+        self.line("try {");
+        self.line(&format!("  {n} += {x};"));
+        self.line(&format!("  if ({c}) {throws}"));
+        self.line(&format!("  {n} *= 2;"));
+        if self.kind == Role::System && self.rng.chance(15) {
+            let c = self.boolean(1);
+            self.line(&format!("  if ({c}) return;"));
+        }
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        let caught = self.kind == Role::Helper || self.rng.chance(85);
+        if caught {
+            if self.kind != Role::Helper && self.rng.chance(40) {
+                self.line(&format!("}} catch ({n}_e) {{"));
+                self.line(&format!("  {n} -= 3;"));
+                if self.rng.chance(40) {
+                    let c = self.boolean(1);
+                    self.line(&format!("  if ({c}) throw {n}_e;"));
+                }
+            } else {
+                self.line("} catch {");
+                self.line(&format!("  {n} -= 3;"));
+            }
+        }
+        if !caught || self.rng.chance(60) {
+            self.line("} finally {");
+            self.line(&format!("  {n} += 0.5;"));
+        }
+        self.line("}");
     }
 
     fn nest(&mut self, n: usize) {
@@ -1337,6 +1549,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
     // The module functions and the functions `load` registers, with their text.
     let mut module_functions: Vec<(String, Generated)> = Vec::new();
     let mut registered: Vec<(String, Generated)> = Vec::new();
+    // The declarations of the module's cells.
+    let mut cells: Vec<String> = Vec::new();
     for k in 0..functions {
         let tag = format!("f{k}");
         // Layouts: query terms, the one `get` reads and the channel.
@@ -1400,12 +1614,16 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 names: 0,
                 records: Vec::new(),
                 used_helpers: BTreeSet::new(),
+                acc: Some("acc".into()),
             };
+            body.line("let acc = 0;");
             let n = 1 + body.rng.below(4);
             body.stmts(n);
             let result = if h.boolean {
+                body.line("if (acc % 2 > 1) return acc % 4 > 3;");
                 body.boolean(3)
             } else {
+                body.line("if (acc % 2 > 1) return acc;");
                 body.num(3)
             };
             body.line(&format!("return {result};"));
@@ -1455,6 +1673,17 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 write,
             });
         }
+        // A variable of the module that only this function reads and writes: a module cell.
+        let cell = rng.chance(30).then(|| format!("c{k}"));
+        if let Some(c) = &cell {
+            let value = *rng.pick(&["0", "-1", "2.5", "1e21", "-0"]);
+            cells.push(format!("let {c} = {value};"));
+        }
+        let cell = cell.map(|name| Local {
+            name,
+            ty: Ty::Num,
+            mutable: true,
+        });
         let mut body = Body {
             rng: &mut rng,
             reached: &mut reached,
@@ -1472,8 +1701,9 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                         ty: Ty::Num,
                         mutable: false,
                     })
+                    .chain(cell)
                     .collect(),
-                _ => Vec::new(),
+                _ => cell.into_iter().collect(),
             }],
             loops: Vec::new(),
             row: None,
@@ -1486,7 +1716,9 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             names: 0,
             records: Vec::new(),
             used_helpers: BTreeSet::new(),
+            acc: Some(format!("acc{k}")),
         };
+        body.line(&format!("let acc{k} = 0;"));
         let mut generated = Generated::new(String::new(), true);
         generated.components = (terms.iter().chain(&get))
             .map(|&t| layouts[t].name.clone())
@@ -1518,6 +1750,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 if body.rng.chance(70) {
                     body.store();
                 }
+                body.observe();
                 body.loops.pop();
                 body.depth -= 1;
                 body.line("}");
@@ -1609,13 +1842,13 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                             body.line("return found;");
                         } else {
                             let r = body.num(2);
-                            body.line(&format!("return {{ r: {r} }};"));
+                            body.line(&format!("return {{ r: {r}, t: acc{k} }};"));
                         }
                     }
                     None => {
                         let r = body.num(3);
                         let s = body.boolean(2);
-                        body.line(&format!("return {{ r: {r}, s: {s} }};"));
+                        body.line(&format!("return {{ r: {r}, s: {s}, t: acc{k} }};"));
                     }
                 }
                 let text = registration(module, &tag, &body.out);
@@ -1706,6 +1939,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         names: 0,
         records: Vec::new(),
         used_helpers: BTreeSet::new(),
+        acc: None,
     };
     for op in OPERATORS {
         body.sweep(op);
@@ -1751,6 +1985,9 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             l.name,
             fields.join(", ")
         );
+    }
+    for c in &cells {
+        let _ = writeln!(source, "{c}");
     }
     source.push('\n');
     let mut functions = Vec::new();
