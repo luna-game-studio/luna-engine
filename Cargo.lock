@@ -2670,6 +2670,9 @@ dependencies = [
 [[package]]
 name = "luna-js"
 version = "0.1.0"
+dependencies = [
+ "icu_properties",
+]
 
 [[package]]
 name = "luna-js-num"

@@ -4,3 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "luna's JavaScript engine, modeled on the official QuickJS: values, a reference-counted heap with a cycle pass, atoms and strings"
+
+[dev-dependencies]
+# The Unicode data the rest of the engine links, which the tables of `unicode` are compared with.
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
