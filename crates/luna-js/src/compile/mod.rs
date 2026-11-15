@@ -161,7 +161,7 @@ pub(crate) fn compile(
         let program = front::parse(&allocator, text, goal)?;
         let semantic = front::analyze(&program)?;
         if goal == Goal::Module {
-            return Err(SyntaxError::new("modules are not supported yet", 0));
+            return Err(SyntaxError::unsupported("modules are", 0));
         }
         let symbols = semantic.scoping().symbols_len();
         let mut compiler = Compiler {
@@ -223,10 +223,7 @@ impl<'a> Compiler<'a, '_> {
     }
 
     fn unsupported<T>(&self, what: &str, span: Span) -> Compiled<T> {
-        Err(SyntaxError::new(
-            format!("{what} is not supported yet"),
-            span.start,
-        ))
+        Err(SyntaxError::unsupported(&format!("{what} is"), span.start))
     }
 
     /// One level deeper into the tree, for as long as the returned guard is not given back

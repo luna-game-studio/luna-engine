@@ -31,12 +31,27 @@ pub struct SyntaxError {
     pub message: String,
     /// The offset in the source where it is.
     pub offset: u32,
+    /// Whether the source may well be a program, in syntax the engine does not compile
+    /// yet: not an error of the source.
+    pub unsupported: bool,
 }
 
 impl SyntaxError {
     pub(crate) fn new(message: impl Into<String>, offset: u32) -> SyntaxError {
-        let message = message.into();
-        SyntaxError { message, offset }
+        let (message, unsupported) = (message.into(), false);
+        SyntaxError {
+            message,
+            offset,
+            unsupported,
+        }
+    }
+
+    /// What is refused because the engine does not compile `what` yet.
+    pub(crate) fn unsupported(what: &str, offset: u32) -> SyntaxError {
+        SyntaxError {
+            unsupported: true,
+            ..SyntaxError::new(format!("{what} not supported yet"), offset)
+        }
     }
 
     fn from_oxc(diagnostic: &OxcDiagnostic) -> SyntaxError {

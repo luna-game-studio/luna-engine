@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::thread::available_parallelism;
 use std::time::Instant;
 
-use luna_js::testing::test262::{Counts, Run, metadata, sample, sources_in};
+use luna_js::testing::test262::{Counts, Run, at_pin, metadata, sample, sources_in};
 
 /// A checkout of test262 with an empty harness and the tests given.
 fn checkout(name: &str, tests: &[(&str, &str)]) -> PathBuf {
@@ -113,6 +113,60 @@ fn a_tag_features_toml_does_not_classify_fails_the_run_naming_it() {
 }
 
 #[test]
+fn a_negative_test_does_not_pass_on_an_error_for_what_is_not_supported_yet() {
+    let negative = |source: &str| {
+        format!("/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n{source}\n")
+    };
+    let tests = [
+        // No syntax error, but syntax the compiler does not take yet.
+        ("test/language/a/unsupported.js", negative("class A {}")),
+        (
+            "test/language/a/unsupported-module.js",
+            negative("export var a;").replace("---*/", "flags: [module]\n---*/"),
+        ),
+        // A syntax error in such syntax is one all the same.
+        (
+            "test/language/a/real.js",
+            negative("class A { constructor() {} constructor() {} }"),
+        ),
+        ("test/language/a/plain.js", negative("var = 1;")),
+    ];
+    let tests: Vec<(&str, &str)> = tests
+        .iter()
+        .map(|(path, source)| (*path, source.as_str()))
+        .collect();
+    let report = run(checkout("unsupported", &tests), FEATURES, "")
+        .run(2)
+        .unwrap();
+    let counts = Counts {
+        passed: 2,
+        failed: 2,
+        known: 0,
+        skipped: 0,
+    };
+    assert_eq!(report.directories["language/a"], counts);
+    let failures: Vec<&str> = report
+        .failures
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            "test/language/a/unsupported-module.js",
+            "test/language/a/unsupported.js"
+        ]
+    );
+    assert!(
+        report.failures[1]
+            .1
+            .contains("a class is not supported yet"),
+        "{:?}",
+        report.failures[1]
+    );
+}
+
+#[test]
 fn a_listed_known_failure_that_passes_fails_the_run() {
     let tests = [
         ("test/language/a/passes.js", PASSES),
@@ -151,6 +205,44 @@ fn missing_sources_fail_naming_the_fetch_script() {
         failed.contains(&nowhere.join("test262").display().to_string()),
         "{failed}"
     );
+}
+
+#[test]
+fn a_checkout_at_another_commit_fails_naming_the_pinned_one() {
+    let (pinned, other) = ("1".repeat(40), "2".repeat(40));
+    let pins = format!(
+        "# The pins.\n[test262]\nrepository = \"https://example.invalid/t.git\"\ncommit = \"{pinned}\"\n\n[quickjs]\ncommit = \"{other}\"\n"
+    );
+    let root = checkout("another-commit", &[]);
+    let git = root.join(".git");
+    fs::create_dir_all(git.join("refs/heads")).unwrap();
+
+    fs::write(git.join("HEAD"), format!("{other}\n")).unwrap();
+    let failed = at_pin(&root, &pins).unwrap_err();
+    assert!(
+        failed.contains(&pinned) && failed.contains(&other),
+        "{failed}"
+    );
+    assert!(failed.contains("tools/fetch-js-sources.sh"), "{failed}");
+
+    // At the pin: the commit itself checked out, or a branch that is there.
+    fs::write(git.join("HEAD"), format!("{pinned}\n")).unwrap();
+    assert_eq!(at_pin(&root, &pins), Ok(()));
+    fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(git.join("refs/heads/main"), format!("{pinned}\n")).unwrap();
+    assert_eq!(at_pin(&root, &pins), Ok(()));
+    fs::remove_file(git.join("refs/heads/main")).unwrap();
+    fs::write(
+        git.join("packed-refs"),
+        format!("# pack-refs with: peeled\n{other} refs/heads/other\n{pinned} refs/heads/main\n"),
+    )
+    .unwrap();
+    assert_eq!(at_pin(&root, &pins), Ok(()));
+
+    // What is not a checkout of git, or has no pin, fails too.
+    fs::remove_dir_all(&git).unwrap();
+    assert!(at_pin(&root, &pins).unwrap_err().contains(&pinned));
+    assert!(at_pin(&root, "[quickjs]\ncommit = \"1\"\n").is_err());
 }
 
 #[test]

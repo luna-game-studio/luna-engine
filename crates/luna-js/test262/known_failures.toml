@@ -474,6 +474,7 @@
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"
 "test/language/expressions/dynamic-import/syntax/valid/nested-arrow-import-attributes-trailing-comma-first.js" = "M1"
 "test/language/expressions/dynamic-import/usage/nested-else-import-then-eval-script-code-host-resolves-module-code.js" = "M1"
+"test/language/module-code/import-attributes/import-attribute-key-string-double.js" = "M1"
 "test/language/module-code/top-level-await/dynamic-import-rejection.js" = "M1"
 "test/language/module-code/top-level-await/syntax/export-lex-decl-await-expr-template-literal.js" = "M1"
 "test/language/module-code/top-level-await/syntax/if-expr-await-expr-this.js" = "M1"

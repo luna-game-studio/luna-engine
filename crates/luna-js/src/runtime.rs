@@ -34,16 +34,20 @@ pub struct Exception {
     pub at: Option<Box<Position>>,
     /// Whether a `catch` may take it. What ends a run that passed its step limit is not.
     pub(crate) catchable: bool,
+    /// Whether it is the `SyntaxError` for syntax the engine does not compile yet, which
+    /// says nothing about the source.
+    pub(crate) unsupported: bool,
 }
 
 impl Exception {
     /// `value`, thrown.
     pub fn new(value: Value) -> Exception {
-        let (at, catchable) = (None, true);
+        let (at, catchable, unsupported) = (None, true, false);
         Exception {
             value,
             at,
             catchable,
+            unsupported,
         }
     }
 }
@@ -146,6 +150,7 @@ impl Runtime {
         compile(self, name, text, goal).map_err(|(error, source)| {
             let (line, column) = source.position(error.offset);
             let mut exception = self.syntax_error(&error.message);
+            exception.unsupported = error.unsupported;
             let source = name.to_string();
             exception.at = Some(Box::new(Position {
                 source,
