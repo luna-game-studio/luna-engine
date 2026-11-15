@@ -205,7 +205,7 @@ impl Em<'_, '_> {
                     Head::Step => "step",
                     Head::Resimulating => "resimulating",
                 };
-                format!("{n}.{get}({} as usize)", self.expr(row))
+                format!("{n}.{get}({} as usize)?", self.expr(row))
             }
             E::EvField {
                 name,
@@ -225,7 +225,7 @@ impl Em<'_, '_> {
                 };
                 let row = self.expr(row);
                 read(
-                    format!("{name}.record({row} as usize).{}{at}", ident(&f.name)),
+                    format!("{name}.record({row} as usize)?.{}{at}", ident(&f.name)),
                     f.kind,
                 )
             }

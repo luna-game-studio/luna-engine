@@ -1332,6 +1332,34 @@ fn a_system_reads_a_channel_s_events_from_a_cursor_the_same_in_both_forms() {
 }
 
 #[test]
+fn events_read_again_under_the_same_name_inside_their_loop_are_not_read_by_its_number() {
+    // The inner `ev` holds the events from cursor 1 on: fewer than the loop counts.
+    let code = EVENTS.replace(
+        "          total += ev.amount(i) * ev.parts(i, 0) + ev.parts(i, 1) + i;",
+        "          const ev = chunk.events(Hit, 1);\n          total += ev.amount(i);",
+    );
+    assert_ne!(code, EVENTS);
+    let code = code.replace("t.ev", "t.shadow");
+    let built = build_ts("t.shadow", &code);
+    let run = |app: &mut App| {
+        let mut tally = 0f64.to_ne_bytes().to_vec();
+        tally.resize(48, 0);
+        let e = spawn(app, &[("t.shadow::Tally", &tally)]);
+        app.run_fixed(1);
+        let b = read(app, e, "t.shadow::Tally").unwrap();
+        // The total is a NaN: `undefined` added to a number.
+        json!(b[8..16])
+    };
+    let interpreted = outcome("t.shadow", &code, None, &run);
+    assert_eq!(interpreted.1, Some(ModuleState::Enabled));
+    assert_eq!(interpreted.0, json!(f64::NAN.to_ne_bytes()));
+    assert_eq!(
+        outcome("t.shadow", &code, Some(&built.library), &run),
+        interpreted
+    );
+}
+
+#[test]
 fn a_captured_let_written_by_a_compiled_system_is_a_module_cell_reset_by_reload() {
     // `total` is the file's, `runs` is `load`'s; the system and `bump` write them compiled, and
     // `peek`, which builds a string, reads them interpreted.

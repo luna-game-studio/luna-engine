@@ -176,6 +176,7 @@ impl Call {
             return Err(Fault::status(site, status::INVALID, why));
         }
         let mut out = Events {
+            site,
             records: Vec::with_capacity(events.len()),
             heads: Vec::with_capacity(events.len()),
             next: next as f64,
@@ -442,6 +443,8 @@ thread_local! {
 
 /// The events one `chunk.events` read, in order.
 pub struct Events<T> {
+    /// Where they were read.
+    site: u32,
     records: Vec<T>,
     /// Per event its `seq`, `step` and `resimulating`.
     heads: Vec<(f64, f64, bool)>,
@@ -462,20 +465,56 @@ impl<T> Events<T> {
         self.next
     }
 
-    pub fn seq(&self, i: usize) -> f64 {
-        self.heads[i].0
+    /// The fault of reading event `i`, which is none of those read. The compiler proves each
+    /// number it passes; one it got wrong fails the module where the events were read.
+    fn none(&self, i: usize) -> Fault {
+        let n = self.records.len();
+        let why = format!("event {i} is none of the {n} read");
+        Fault::throw(self.site, Throw::RangeError, &why)
     }
 
-    pub fn step(&self, i: usize) -> f64 {
-        self.heads[i].1
+    fn head(&self, i: usize) -> Result<&(f64, f64, bool), Fault> {
+        self.heads.get(i).ok_or_else(|| self.none(i))
     }
 
-    pub fn resimulating(&self, i: usize) -> bool {
-        self.heads[i].2
+    pub fn seq(&self, i: usize) -> Result<f64, Fault> {
+        self.head(i).map(|h| h.0)
     }
 
-    pub fn record(&self, i: usize) -> &T {
-        &self.records[i]
+    pub fn step(&self, i: usize) -> Result<f64, Fault> {
+        self.head(i).map(|h| h.1)
+    }
+
+    pub fn resimulating(&self, i: usize) -> Result<bool, Fault> {
+        self.head(i).map(|h| h.2)
+    }
+
+    pub fn record(&self, i: usize) -> Result<&T, Fault> {
+        self.records.get(i).ok_or_else(|| self.none(i))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_that_was_not_read_is_a_fault_at_the_read_and_no_panic() {
+        let events = Events {
+            site: 7,
+            records: vec![1.5f64],
+            heads: vec![(4.0, 2.0, true)],
+            next: 5.0,
+        };
+        assert_eq!(events.record(0), Ok(&1.5));
+        assert_eq!(events.seq(0), Ok(4.0));
+        assert_eq!(events.step(0), Ok(2.0));
+        assert_eq!(events.resimulating(0), Ok(true));
+        let fault = Fault::throw(7, Throw::RangeError, "event 1 is none of the 1 read");
+        assert_eq!(events.record(1), Err(fault.clone()));
+        assert_eq!(events.seq(1), Err(fault.clone()));
+        assert_eq!(events.step(1), Err(fault.clone()));
+        assert_eq!(events.resimulating(1), Err(fault));
     }
 }
 

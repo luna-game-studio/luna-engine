@@ -506,9 +506,18 @@ export function load(): void {{
     let out = compile(&code("sum += hits.amount(i) + hits.seq(i);"));
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("l_hits.record(l_i as usize).amount"),
+        rust.contains("l_hits.record(l_i as usize)?.amount"),
         "{rust}"
     );
+    // Events of the same name read inside the loop are another read's.
+    let again = "const hits = chunk.events(Hit, 1); sum += hits.amount(i);";
+    let (reason, detail) = interpreted(&compile(&code(again)), STEP);
+    assert_eq!(reason, Reason::Unsound, "{detail}");
+    // And the events have the one name that read them.
+    let named = "{ const hits = more; sum += hits.amount(i); }";
+    let (reason, detail) = interpreted(&compile(&code(named)), STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
+    assert!(detail.contains("another name"), "{detail}");
     // A field named as one of the events' own properties is hidden by it.
     let hidden = code("sum += hits.amount(i);").replace("amount", "len");
     let (reason, detail) = interpreted(&compile(&hidden), STEP);

@@ -9,6 +9,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// and what the name is from there on.
     pub(super) fn events_decl(
         &mut self,
+        sym: SymbolId,
         name: &str,
         init: &'a Expression<'a>,
     ) -> R<Option<(S, Obj)>> {
@@ -48,7 +49,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             shape,
             cursor,
         };
-        Ok(Some((read, Obj::Events { rust, shape })))
+        Ok(Some((read, Obj::Events { sym, rust, shape })))
     }
 
     /// `events.len` and `events.next`.
@@ -67,6 +68,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// accessors, `events.field(i[, k])`, where `i` counts the events in a loop.
     pub(super) fn events_call(
         &mut self,
+        events: SymbolId,
         rust: &str,
         shape: usize,
         p: &str,
@@ -79,8 +81,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct(format!("reads `{p}` of an event without saying which"));
         };
         let counted = match strip(first) {
-            Expression::Identifier(id) => (self.symbol(id))
-                .is_some_and(|s| self.event_rows.get(&s).is_some_and(|e| e == rust)),
+            Expression::Identifier(id) => {
+                (self.symbol(id)).is_some_and(|s| self.event_rows.get(&s) == Some(&events))
+            }
             _ => false,
         };
         if !counted {

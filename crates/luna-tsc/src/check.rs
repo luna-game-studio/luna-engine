@@ -343,8 +343,10 @@ enum Obj {
     Luna(String),
     /// A global: `Math`, `Number`, `RangeError`, …
     Global(String),
-    /// The events a `chunk.events` read: the local that holds them and their record's shape.
+    /// The events a `chunk.events` read: the binding and the local that hold them, and their
+    /// record's shape.
     Events {
+        sym: SymbolId,
         rust: String,
         shape: usize,
     },
@@ -770,8 +772,8 @@ struct Fx<'c, 'a> {
     temps: usize,
     /// The `if (i < a.length)` tests around the statement being typed.
     guards: Vec<heap::Guard>,
-    /// The variables of loops that count a channel's events, with the events' local.
-    event_rows: HashMap<SymbolId, String>,
+    /// The variables of loops that count a channel's events, with the events' binding.
+    event_rows: HashMap<SymbolId, SymbolId>,
     /// The site of taking the module's cells and the cells used, once one is.
     cells: Option<(u32, Vec<usize>)>,
     /// The `try` blocks and `catch` clauses around the statement being typed.
@@ -1579,7 +1581,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             };
             let mutable = self.mutated(sym);
             let rust = local(&id.name);
-            if !mutable && let Some((read, events)) = self.events_decl(&id.name, init)? {
+            if !mutable && let Some((read, events)) = self.events_decl(sym, &id.name, init)? {
                 out.push(read);
                 self.env.insert(sym, Bind::Obj(events));
                 continue;
@@ -1587,6 +1589,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             match self.value(init)? {
                 V::Obj(Obj::Caught) => {
                     return construct("keeps what a `catch` caught in a variable");
+                }
+                // The events are read through the one name that read them.
+                V::Obj(Obj::Events { .. }) => {
+                    return construct("gives a channel's events another name");
                 }
                 V::Obj(o) => {
                     if mutable {
@@ -2036,7 +2042,9 @@ impl<'c, 'a> Fx<'c, 'a> {
             Expression::StaticMemberExpression(m) if m.property.name == "len" => match &m.object {
                 Expression::Identifier(c) => match self.local(c) {
                     Some(Bind::Obj(Obj::Chunk)) => Some(None),
-                    Some(Bind::Obj(Obj::Events { rust, .. })) => Some(Some(rust.clone())),
+                    Some(Bind::Obj(Obj::Events { sym, rust, .. })) => {
+                        Some(Some((*sym, rust.clone())))
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -2077,8 +2085,8 @@ impl<'c, 'a> Fx<'c, 'a> {
         // A row of the chunk is an index of its columns; an event's number is a number that
         // only its own events take.
         let ty = match &events {
-            Some(e) => {
-                self.event_rows.insert(sym, e.clone());
+            Some((events, _)) => {
+                self.event_rows.insert(sym, *events);
                 Ty::Num(N::Int53(4294967296.0))
             }
             None => Ty::Num(N::Index),
@@ -2092,7 +2100,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 mutable: false,
             },
         );
-        Some((rust, events))
+        Some((rust, events.map(|(_, rust)| rust)))
     }
 
     fn while_stmt(
@@ -3618,7 +3626,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     V::Obj(Obj::View(term)) => self.accessor(term, p, &args),
                     V::Obj(Obj::Chunk) => self.chunk_call(p, &args, c.span),
-                    V::Obj(Obj::Events { rust, shape }) => self.events_call(&rust, shape, p, &args),
+                    V::Obj(Obj::Events { sym, rust, shape }) => {
+                        self.events_call(sym, &rust, shape, p, &args)
+                    }
                     V::Obj(Obj::Registry) if p == "get" => self.get(&args, c.span),
                     V::Obj(Obj::Commands) if p == "spawn" => self.spawn(&args, c.span),
                     V::Obj(Obj::Api { cap, table }) => self.api_call(cap, table, p, &args, c.span),
