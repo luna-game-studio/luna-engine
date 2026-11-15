@@ -81,6 +81,8 @@ fn the_demo_runs_from_its_web_pack_alone() {
         ("modules/counter/counter.luna", "module"),
         ("modules/counter/counter.ts", "raw"),
         ("docs/example.counter_js.json", "docs"),
+        ("docs/example.counter_js.zh-CN.json", "docs"),
+        ("docs/luna.ui.zh-CN.json", "docs"),
     ] {
         assert!(
             paths.contains(&(path, kind)),
