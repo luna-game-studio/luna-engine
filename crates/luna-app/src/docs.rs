@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use luna_ecs::{ChannelId, ComponentDesc, FieldHint, Registry};
+use luna_ecs::{ChannelId, ComponentDesc, Registry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -451,7 +451,7 @@ fn join(
             (kind, n) => format!("{kind}[{n}]"),
         },
         unit: match f.hint {
-            FieldHint::Unit(u) => u.name().to_string(),
+            luna_ecs::FieldHint::Unit(u) => u.name().to_string(),
             _ => String::new(),
         },
         summary: String::new(),
