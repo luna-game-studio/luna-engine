@@ -177,13 +177,14 @@ impl Runtime {
             frame.pc = waiting;
         }
         self.reentries += 1;
+        let native = std::mem::replace(&mut self.in_native, false);
         let args = Args::Slice(args);
         if let Err(thrown) = self.enter_closure(function, this, new_target, args, 0, construct) {
-            self.reentries -= 1;
+            (self.reentries, self.in_native) = (self.reentries - 1, native);
             return Err(thrown);
         }
         let completion = self.run();
-        self.reentries -= 1;
+        (self.reentries, self.in_native) = (self.reentries - 1, native);
         self.pc = waiting;
         self.settle(completion)
     }

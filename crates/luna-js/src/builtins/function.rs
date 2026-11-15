@@ -35,13 +35,11 @@ pub(super) fn install(rt: &mut Runtime) {
             ("toString", 0, function_to_string),
         ],
     );
-    rt.symbol_method(
-        &prototype,
-        Atom::SYMBOL_HAS_INSTANCE,
-        "[Symbol.hasInstance]",
-        has_instance,
-        Flags::NONE,
-    );
+    let has_instance =
+        rt.native_function("[Symbol.hasInstance]", 1, has_instance, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::FunctionHasInstance, has_instance.clone().into());
+    let key = Name::fixed(Atom::SYMBOL_HAS_INSTANCE);
+    rt.define(&prototype, &key, has_instance.into(), Flags::NONE);
     rt.link(&function, &prototype);
 }
 

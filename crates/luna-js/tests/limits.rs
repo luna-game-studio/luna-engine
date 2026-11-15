@@ -278,6 +278,66 @@ fn two_hundred_fifty_six_re_entries_fit_the_published_native_stack() {
     assert_eq!(output, "true Maximum call stack size exceeded 256\n");
 }
 
+/// Scripts in which native code calls native code without end, and what each prints.
+const NATIVE_RECURSIONS: [(&str, &str); 7] = [
+    (
+        "var o = {}; o.toString = Object.prototype.toLocaleString; o.toLocaleString();",
+        "RangeError",
+    ),
+    (
+        "var a = []; a.join = Array.prototype.toString; a.toString();",
+        "RangeError",
+    ),
+    ("var a = [1]; a[0] = a; String(a);", "RangeError"),
+    (
+        "var e = new Error('m'); e.name = e; String(e);",
+        "RangeError",
+    ),
+    (
+        "var a = []; for (var i = 0; i < 1e5; i++) a = [a]; String(a);",
+        "RangeError",
+    ),
+    (
+        "var f = function () {};
+         for (var i = 0; i < 1e5; i++) f = Function.prototype.call.bind(f);
+         f();",
+        "RangeError",
+    ),
+    // A chain of bound functions is walked in a loop: no stack is needed. (Each `bind`
+    // makes a name longer than its target's, so the chain is kept shorter.)
+    (
+        "var B = function () {}; for (var i = 0; i < 1e4; i++) B = B.bind();
+         print(({}) instanceof B);",
+        "false",
+    ),
+];
+
+#[test]
+fn native_code_calling_native_code_ends_in_a_range_error_on_a_small_rust_stack() {
+    for stack in [NATIVE_STACK, 2 << 20] {
+        for (script, printed) in NATIVE_RECURSIONS {
+            let thread = std::thread::Builder::new().stack_size(stack);
+            let output = thread
+                .spawn(move || {
+                    let mut host = Host::new();
+                    let source = format!(
+                        "try {{ {script} }} catch (e) {{ print(e.constructor.name, e.message); }}"
+                    );
+                    host.run("test.js", &source).unwrap();
+                    host.take_output()
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+            let expected = match printed {
+                "RangeError" => "RangeError Maximum call stack size exceeded\n".to_string(),
+                _ => format!("{printed}\n"),
+            };
+            assert_eq!(output, expected, "{script}");
+        }
+    }
+}
+
 /// The address of a local of this native function: where the Rust stack is.
 fn stack_pointer(_: &mut luna_js::object::Call<'_>, _: Value, _: &[Value]) -> Completion {
     let here = 0u8;

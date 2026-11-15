@@ -4,7 +4,7 @@ use super::{Class, Descriptor, Flags, JsObject, Object};
 use crate::atom::{Atom, Name};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
-use crate::limits::BYTES_PER_UNIT;
+use crate::limits::{BYTES_PER_UNIT, MAX_REENTRIES};
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
@@ -311,6 +311,14 @@ impl Runtime {
         this: Value,
         args: &[Value],
     ) -> Completion {
+        // Native code calling native code nests on the Rust stack: a re-entry.
+        let nested = self.in_native;
+        if nested && self.reentries == MAX_REENTRIES {
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        self.charge(1)?;
+        self.reentries += u32::from(nested);
+        self.in_native = true;
         let caller = self.realm.replace(realm.clone());
         let mut call = Call {
             rt: self,
@@ -320,6 +328,8 @@ impl Runtime {
         };
         let completion = function(&mut call, this, args);
         self.realm = caller;
+        self.in_native = nested;
+        self.reentries -= u32::from(nested);
         completion
     }
 

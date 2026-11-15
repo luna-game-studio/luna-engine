@@ -85,6 +85,8 @@ pub struct Runtime {
     pub(crate) frames: Vec<Frame>,
     /// How many calls from native code into JavaScript are open.
     pub(crate) reentries: u32,
+    /// Whether native code is running: a call it makes takes the Rust stack a re-entry does.
+    pub(crate) in_native: bool,
     /// The value and the position of the exception a handler took last: a `finally` block
     /// that throws the value on keeps the position.
     pub(crate) caught: Option<(u64, Box<Position>)>,
@@ -125,6 +127,7 @@ impl Runtime {
             stack: Vec::new(),
             frames: Vec::new(),
             reentries: 0,
+            in_native: false,
             caught: None,
             fuel: 0,
             pool: None,

@@ -29,6 +29,8 @@ pub enum Intrinsic {
     UriErrorPrototype,
     /// The function that throws a `TypeError` whatever it is called with.
     ThrowTypeError,
+    /// `Function.prototype[Symbol.hasInstance]`.
+    FunctionHasInstance,
     Object,
     Function,
     Boolean,

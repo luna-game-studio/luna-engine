@@ -465,18 +465,34 @@ impl Runtime {
 
     /// `value instanceof target`.
     pub fn instance_of(&mut self, value: &Value, target: &Value) -> Result<bool, Exception> {
-        let Some(constructor) = target.to_ref::<JsObject>() else {
-            return Err(self.type_error("the right-hand side of 'instanceof' is not an object"));
-        };
-        let method = self.get(&constructor, Atom::SYMBOL_HAS_INSTANCE, target)?;
-        if !method.is_undefined() && !method.is_null() {
-            let result = self.call(&method, target, std::slice::from_ref(value))?;
-            return Ok(self.to_boolean(&result));
+        // A bound function's test is its target's: a chain of them is walked here, a step
+        // at a time, while each uses `Function.prototype[Symbol.hasInstance]`.
+        let ordinary = self.intrinsic(Intrinsic::FunctionHasInstance);
+        let mut target = target.clone();
+        loop {
+            let Some(constructor) = target.to_ref::<JsObject>() else {
+                return Err(self.type_error("the right-hand side of 'instanceof' is not an object"));
+            };
+            let method = self.get(&constructor, Atom::SYMBOL_HAS_INSTANCE, &target)?;
+            let is_ordinary = method.bits() == ordinary.bits();
+            if !is_ordinary && !method.is_undefined() && !method.is_null() {
+                let result = self.call(&method, &target, std::slice::from_ref(value))?;
+                return Ok(self.to_boolean(&result));
+            }
+            if !self.is_callable(&target) {
+                return match is_ordinary {
+                    true => Ok(false),
+                    false => {
+                        Err(self.type_error("the right-hand side of 'instanceof' is not callable"))
+                    }
+                };
+            }
+            match self.bound(&target) {
+                Some(bound) => target = bound.target.clone(),
+                None => return self.ordinary_has_instance(&target, value),
+            }
+            self.charge(1)?;
         }
-        if !self.is_callable(target) {
-            return Err(self.type_error("the right-hand side of 'instanceof' is not callable"));
-        }
-        self.ordinary_has_instance(target, value)
     }
 
     /// ECMA-262's OrdinaryHasInstance: whether the `prototype` of the function `target` is
