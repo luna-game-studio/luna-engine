@@ -7,19 +7,25 @@ use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::time::Instant;
 
-/// Twice what the Intel Core i5-14490F measured on its P-cores (`taskset -c 0-11`): a cut takes
-/// 0.286 ms, the median of seven runs' medians, each run 250 cuts and about 72 ms, and the cut
-/// font is 63,596 bytes. Both are under the ceilings of 400 ms and 220 KB.
-const GATE_MS: f64 = 0.57;
-const GATE_BYTES: usize = 127_192;
+/// Twice what the Intel Core i5-14490F measured on its P-cores (`taskset -c 0-11`) for the demo's
+/// font: a cut takes 30.6 ms, the median of five runs' medians (27.6 to 43.3 ms; each run seven
+/// times 20 cuts, at a load average of 14 to 25 from other builds), nearly all of it decoding the
+/// WOFF2, and the cut font is 105,460 bytes. Both are under the ceilings of 400 ms and 220 KB.
+const GATE_MS: f64 = 61.2;
+const GATE_BYTES: usize = 210_920;
 
-/// A whole Chinese face with TrueType outlines: the system's Droid Sans Fallback, 4 MB.
-const FONT: &str = "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf";
-/// The Chinese text a game built as the demo ships: luna-ui's own table, and the demo panel's
-/// wording, which luna-ui's switch gate holds. Everything else in the two files is ASCII.
-const TEXT: [&str; 2] = [
+/// The demo's Chinese face: Noto Sans CJK SC cut to GB 2312, TrueType outlines, as WOFF2, which
+/// a cut decodes first.
+const FONT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/demo/assets/fonts/NotoSansCJKsc-Regular-subset.woff2"
+);
+/// The text a package of the demo carries: its own tables and luna-ui's, in both languages.
+const TEXT: [&str; 4] = [
+    include_str!("../../../examples/demo/assets/strings/en.strings.toml"),
+    include_str!("../../../examples/demo/assets/strings/zh-CN.strings.toml"),
+    include_str!("../../luna-ui/strings/en.strings.toml"),
     include_str!("../../luna-ui/strings/zh-CN.strings.toml"),
-    include_str!("../../luna-ui/tests/i18n_speed.rs"),
 ];
 
 #[test]
@@ -36,8 +42,8 @@ fn cutting_a_chinese_font_to_a_game_s_characters_stays_within_its_gate() {
         .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(*c));
     let (hanzi, keep) = (hanzi.count(), keep.iter().collect::<String>());
 
-    // The median over 7 runs of the milliseconds one cut takes, each run 250 cuts.
-    const CUTS: u32 = 250;
+    // The median over 7 runs of the milliseconds one cut takes, each run 20 cuts.
+    const CUTS: u32 = 20;
     let made = luna_text::cut(&font, 0, &keep).unwrap();
     let mut runs: Vec<f64> = (0..7)
         .map(|_| {
