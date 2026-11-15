@@ -194,7 +194,7 @@ Memory caps and collection triggers count an **accounted size**, not the allocat
 ## 7. Numbers: `luna-js-num`, shared with compiled code
 
 - **The conversions** `luna-script-rt` has today (`to_int32`, `to_uint32`, the 8- and 16-bit ones, `js_round`, `min`, `max`, `sign`, `pow`, `is_integer`, `truthy`) move into `luna-js-num`; `luna-js`'s operators and built-ins call them, and `luna-script-rt` re-exports them (K2).
-- **Number-to-string and string-to-number** port QuickJS's `dtoa.c` (2025): shortest round-trip digits in ECMA-262's layout for radix 10, `toString(radix)` for 2–36, `toFixed`, `toExponential`, `toPrecision`, and parsing for `Number()`, `parseFloat` and numeric literals. ECMA-262 asks for the fewest digits; T3 made `rt::num_to_string` give QuickJS-NG's extra digit for 54 powers of two (compiled-scripts §11.4, item 8). From K2 both forms print ECMA-262's digits, which the browser's engine prints too.
+- **Number-to-string and string-to-number** port QuickJS's `dtoa.c` (2025): shortest round-trip digits in ECMA-262's layout for radix 10, `toString(radix)` for 2–36, `toFixed`, `toExponential`, `toPrecision`, and parsing for `Number()`, `parseFloat` and numeric literals. Until C1 ports it, A3 and A5 use an interim conversion over Rust's correctly rounded `f64` parsing and formatting, which C1 replaces. ECMA-262 asks for the fewest digits; T3 made `rt::num_to_string` give QuickJS-NG's extra digit for 54 powers of two (compiled-scripts §11.4, item 8). From K2 both forms print ECMA-262's digits, which the browser's engine prints too.
 - **`Math`** calls `libm` 0.2.16 for every transcendental, with ECMA-262's results where C's differ (`pow` of NaN and of ±1 to ±∞, `hypot` of any count), the corrections `luna.math` already makes (scripting §6.10). `rt::hypot`'s fix of T3 (compiled-scripts §11.4, item 5) moves with it. `Math.sumPrecise` and `Math.f16round` are QuickJS's algorithms.
 - Because `luna-js`'s `Math.sin` is the function compiled code calls, `luna.math` is not needed where `luna-js` runs; it stays for the browser's engine (§15).
 
@@ -208,18 +208,18 @@ Memory caps and collection triggers count an **accounted size**, not the allocat
 
 | ECMA-262 clause | Contents | ES2026 additions | Slice |
 |---|---|---|---|
-| 19 The global object | `globalThis`, value properties, `eval` (M2), `isFinite`, `isNaN`, `parseFloat`, `parseInt`, URI functions | | A5, C3, M2 |
+| 19 The global object | `globalThis`, value properties, `eval` (M2), `isFinite`, `isNaN`, `parseFloat` and `parseInt` (A5 with the interim conversion of §7; their test262 directories are counted at C1), URI functions (C3) | | A5, C1, C3, M2 |
 | 20 Fundamental objects | `Object`, `Function` (the dynamic constructor in M2), `Boolean`, `Symbol`, `Error` and the native errors with `cause` | `Error.isError` | A5 |
 | 21 Numbers and dates | `Number`, `BigInt`, `Math`, `Date` | `Math.sumPrecise` | C1, C2, C11 |
 | 22 Text processing | `String`, `RegExp` | | C3, R1–R4 |
 | 23 Indexed collections | `Array`, `%TypedArray%` and its 12 kinds with `Float16Array` | `Array.fromAsync`, `Uint8Array` base64 and hex | C4, C6 |
-| 24 Keyed collections | `Map`, `Set` with its set methods, `WeakMap`, `WeakSet` | upsert | C7 |
+| 24 Keyed collections | `Map`, `Set` with its set methods, `WeakMap`, `WeakSet`; `Map.groupBy` and clause 20's `Object.groupBy` with them | upsert | C7 |
 | 25 Structured data | `ArrayBuffer` (resizable, transfer, detach), `SharedArrayBuffer` (growable), `DataView`, `Atomics`, `JSON` | `JSON.parse` source text access | C5, C8, M3 |
 | 26 Managing memory | `WeakRef`, `FinalizationRegistry` | | C12 |
 | 27 Control abstraction | the iterator prototypes and `Iterator` with its helpers, `Promise`, generator and async function objects | `Iterator.concat` | B3, B4, C9 |
 | 28 Reflection | `Reflect`, `Proxy`, module namespace objects | | C10, M1 |
 | 29 Memory model | shared memory between agents | | M3 |
-| Annex B | `escape`, `unescape`, `String.prototype.substr` and the HTML methods, `Date.prototype.getYear` and kin, `RegExp.prototype.compile`, the legacy syntax and sloppy-mode block functions | | B5, C3, C11, R4 |
+| Annex B | `escape` and `unescape` (C3), `String.prototype.substr` and the HTML methods, `Date.prototype.getYear` and kin, `RegExp.prototype.compile`, the legacy syntax and sloppy-mode block functions | | B5, C3, C11, R4 |
 
 Every built-in function is a native function with its `length` and `name` as ECMA-262 gives them, its property attributes, and its realm (for `GetFunctionRealm`). Long built-ins charge fuel (§12.1).
 
@@ -274,8 +274,8 @@ The accounted size (§6.5) of a runtime's cells may not pass its cap (`memory_mb
 
 ### 12.3 Stack
 
-- **Slots**: frames live on the runtime's value stack; its size is the stack limit, 256 Ki slots by default (2 MiB accounted).
-- **Re-entries**: each native call back into JavaScript counts one re-entry and charges a fixed number of slots; at most 256 are open at once. H1 measures the Rust stack a re-entry needs on each target and sets the stack of every thread `luna.script` runs scripts on (the pool's threads, the main thread's reserve, the wasm32 module's stack size), with a test that reaches the limit natively and in wasm32.
+- **Slots**: frames live on the runtime's value stack; its size is the stack limit, 256 Ki slots by default (2 MiB accounted). Until H1, A4 sets a fixed slot count.
+- **Re-entries**: each native call back into JavaScript counts one re-entry and charges a fixed number of slots; at most 256 are open at once. H1 measures the Rust stack a re-entry needs on each target, publishes it (`luna_js::limits::NATIVE_STACK`) and picks defaults that fit the 2 MiB threads of Rust and rayon, with a test that reaches the limit natively and in wasm32; H3 checks the threads `luna.script` runs scripts on, and H4 sets the wasm32 module's stack size from it.
 - **Over the limit** throws a `RangeError` ("Maximum call stack size exceeded"), catchable as in every engine; uncaught at the boundary of a sandboxed module it is `LIMIT`, as today (`quickjs.rs`'s mapping).
 - Because depth is counted in slots, a recursion fails at the same depth on every target, which QuickJS-NG's byte limit on the C stack did not give (engine §2.5).
 
@@ -301,15 +301,17 @@ impl Runtime {
 pub trait Host: Send {
     fn load_module(&mut self, cx: &mut Context, referrer: &str, specifier: &str,
                    attributes: &[(Atom, Value)]) -> Result<Source, Exception>;
-    fn now_ms(&mut self) -> Option<f64>;                  // None: Date.now throws as the embedder says
+    fn now_ms(&mut self) -> Option<f64>;                  // None: Date.now throws a TypeError, no clock
     fn time_zone(&mut self) -> TimeZone;
     fn default_locale(&mut self) -> String;
     fn unhandled_rejection(&mut self, cx: &mut Context, promise: Value, reason: Value);
+    fn init_import_meta(&mut self, cx: &mut Context, module: &str, meta: Value);   // M1
+    fn timer(&mut self, after_ms: f64, job: Job);         // Atomics.waitAsync's timeouts, M3
 }
 ```
 
 - **Native functions**: `Context::function(name, length, f)` where `f: fn(&mut Call, this: Value, args: &[Value]) -> Result<Value, Exception>` with host data; `luna.script`'s raw functions (`raw::RAW`) bind this way, without a JavaScript wrapper or argument conversion layer (§13.2).
-- **External buffers**: `Context::external_buffer(ptr, len, read_only)` makes an `ArrayBuffer` over memory the host owns; `detach` ends it. A store into a read-only one (through a typed array or `DataView`) throws a `TypeError`, as ES2027's immutable buffers will; only the host can make one, so test262 never sees it.
+- **External buffers** (built with `ArrayBuffer` in C5 and typed arrays in C6; H2 makes them part of this API): `Context::external_buffer(ptr, len, read_only)` makes an `ArrayBuffer` over memory the host owns; `detach` ends it. A store into a read-only one (through a typed array or `DataView`) throws a `TypeError`, as ES2027's immutable buffers will; only the host can make one, so test262 never sees it.
 - **Errors** come back as `Exception { value, name, message, stack, position }`, or `Terminated { fuel | memory | stopped }`.
 
 ### 13.2 `Backend::Luna`
@@ -321,6 +323,7 @@ pub trait Host: Send {
 - **Raw functions** as native functions over the call's `Scope`: the arguments are `Value`s read directly (numbers, strings, typed-array bytes), with no rquickjs conversion.
 - **Faults**: an exception becomes a `Fail` through `backend::thrown`; termination becomes `LIMIT`; positions through the source map as today.
 - **Promises**: jobs drained after every entry call; one still pending is a fault, as today.
+- **The host's answers**: no clock (`now_ms` is `None`, so `Date.now()` and a `DateTimeFormat.format()` without a date throw a `TypeError` saying the host gives no clock; the `Date` global itself stays pruned), UTC as the time zone, the default locale of §10, no timers, and an empty `import.meta`.
 - **`luna.math`**: on `luna-js`, `math`'s functions are `Math`'s own (the same bits), so the runtime skips compiling `math.js` there; `platform` modules keep refusing `**`, since the same module runs on the browser's engine on the web.
 - **The compiled form**: `__luna_enter`, captures, cells and trampolines work as on QuickJS-NG from H3; from K2 a checked entry is a native function that encodes `Value`s by the compiled signature itself (§17).
 
@@ -353,7 +356,7 @@ None in this design, as QuickJS-NG has none: trusted modules on the web use the 
 
 ### 14.2 The oracle
 
-- `luna-js-oracle` builds official QuickJS from the cache with `cc` (natively, `-O2`) and runs a program, returning what it printed and how it ended.
+- `luna-js-oracle` builds official QuickJS from the cache with `cc` (natively on x86-64 Linux, `-O2`, with its Intl; its Temporal is left out where its build allows, else built and unused; both need `__int128`, which the test machine's compiler has) and runs a program, returning what it printed and how it ended.
 - **What is compared**: the printed values and the kind of each exception (constructor, never message) of a corpus (`crates/luna-js/tests/oracle/`, one file per implementation-defined behaviour luna follows: intrinsics' property order, `sort` with an inconsistent comparator, `Date.parse` of non-standard strings, `Number.prototype.toString` in radixes other than 10, `Function.prototype.toString` of built-ins, Intl's option processing) and of generated programs (§14.3).
 - **What is not**: transcendentals (luna's are `libm`'s; checked against `libm`), messages and `stack` (luna's own), limits, proper tail calls, Intl's formatted text (§10).
 
@@ -371,7 +374,7 @@ None in this design, as QuickJS-NG has none: trusted modules on the web use the 
 | sandboxed modules, `script.eval`, script tests' driver | `luna-js` | `luna-js` in the wasm module |
 
 - **`luna-js` in the engine's wasm module** replaces QuickJS-NG there (+1.11 MB, 406 KB gzipped today, scripting §11.1): plain Rust on `wasm32-unknown-unknown`, no libc shim. Its growth is gated (§18).
-- **Intl's data on the web**: the plural and decimal data `luna-i18n` already compiles in stays; the rest of Intl's data (date, collation, list, display names, units) comes for the build's languages, the project's `languages` list (localization §3.1) plus `en`, as an ICU4X data blob the cooker writes into the pack (`icu_provider_blob`); a locale outside them falls back as ECMA-402's negotiation does. Natively, compiled data for every locale. I6 builds it and records the sizes; this is open question 2 (§20).
+- **Intl's data on the web**: the plural and decimal data `luna-i18n` already compiles in stays; the rest of Intl's data (date, collation, list, display names, units) comes for the build's languages, the package's `languages` (localization §12; the project's list, §3.1, when the package names none) plus `en`, as an ICU4X data blob the cooker writes into the pack (`icu_provider_blob`); a locale outside them falls back as ECMA-402's negotiation does. Natively, compiled data for every locale. I6 builds it and records the sizes; this is open question 2 (§20).
 - **Trusted modules use the browser's `Intl`**, whose data is the browser's.
 - **What differs between the two engines on the web**: transcendentals (hence `luna.math` for `platform` modules and modules that ship compiled, scripting §6.6, compiled-scripts §3.3), and choices ECMA-262 leaves open. Module tests and the browser smoke run each script module on both (scripting §6.10's runs, with `luna-js` in place of QuickJS-NG).
 
@@ -382,15 +385,15 @@ None in this design, as QuickJS-NG has none: trusted modules on the web use the 
 - **What**: the functions `luna-tsc` types completely, the same set the compiled form compiles to Rust (compiled-scripts §2.1), from the same typed IR (`crates/luna-tsc/src/ir.rs`).
 - **When**: at each load of a trusted script module in a build that carries the JIT, on a background thread; until a function's code lands it runs interpreted, and the switch happens at a frame boundary, as a reload does (jit §4.1).
 - **With the compiled form**: a module loaded with a module library runs its linked functions from the library; functions the library does not link (stale after an edit, or never compiled) go to the typed tier when the build carries it. A module without a library has its typed functions compiled by the typed tier alone.
-- **Builds**: on by default in development and editor builds; for shipping builds, a project setting per build (T6's `[module]` sections gain `jit`, with `[when]` overrides; until T6, `ScriptSettings.jit`). Natively on Linux, Windows, macOS and Android (x86-64 and aarch64); on the web as WebAssembly; never on iOS or consoles (jit §5).
+- **Builds**: `luna-script`'s feature `jit` is on natively by default (through the `luna` facade), and a setting decides per build: until T6, `ScriptSettings.jit` (on in builds with debug assertions and in the editor, off otherwise); from T6, the project's module sections (`jit`, with `[when]` overrides). A shipping build that never wants it leaves the feature out. Natively on Linux, Windows, macOS and Android (x86-64 and aarch64); on the web as WebAssembly; never on iOS or consoles (jit §5).
 - **Never** for sandboxed modules or `script.eval`: they run interpreted only, as compiled code never runs for them (ADR 0042).
 
 ### 16.2 Native: Cranelift
 
 - `luna-jit` lowers each IR function through `cranelift-frontend` (0.137.1, in the local cache): numbers to `f64`, `f32`, `i32` and `i64` per refinement; host operations as calls to the host-table functions a module library calls through ABI 2.6; the runtime's helpers (`luna-js-num`'s conversions and `libm`, `luna-script-rt`'s arena, `JsMap`, faults) as calls to the same Rust functions the emitted Rust calls; a fault as a returned status and site. Only arithmetic, comparisons, control flow and column addressing are generated per lowering (jit §4.1).
 - **The output is a module library in memory**: the description (keys, fingerprints, signatures, captures, sites, cells, layouts, compiled-scripts §5.3) and an entry table of `luna_module_call`, `run_chunk` and `api_call` over the generated functions, given to `luna.script` as `Library::Jit`, which links by fingerprint exactly as `Library::File` and `Library::Linked` do (compiled-scripts §5.4). Checked entries, trampolines, captures, module cells, fault sites and `script.describe`'s forms are unchanged; `script.describe` reports such a function's form as `jit`.
-- **Typing at load**: the checker and typer of `luna-tsc` run in the engine (feature `jit` of `luna-script`), typing from the running App's declarations (components, channels, API descriptions), as `luna_script::testing::build_library` already gathers them.
-- **Code memory**: one `JITModule` per load of a script module, with a `JITMemoryProvider` of luna's (read-write, then read-execute when finalised), freed when the module unloads at a frame boundary; on macOS one reserved `MAP_JIT` region written through `pthread_jit_write_with_callback_np` (jit §5).
+- **Typing at load**: the checker and typer of `luna-tsc` run in the engine (feature `jit` of `luna-script`), typing from the running App's declarations (components, channels, API descriptions), as `luna_script::testing::build_library` already gathers them; J1 gives `luna-tsc` a public entry to the typed IR (`luna_tsc::typed`), which is crate-private today.
+- **Code memory**: one `JITModule` per load of a script module, with a `JITMemoryProvider` of luna's (read-write, then read-execute when finalised), freed at a frame boundary once no load links functions from it (a reload keeps the previous load's code while the new load still links its unchanged functions); on macOS one reserved `MAP_JIT` region written through `pthread_jit_write_with_callback_np` (jit §5).
 - **No speculation**: types are proven before compiling; a checked entry tests the arguments and runs the interpreted body on a mismatch.
 
 ### 16.3 Web: WebAssembly
@@ -435,16 +438,16 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | `script.eval` of `return 1`, end to end | QuickJS-NG 0.73–0.86 ms (scripting §8.4, §6.10) | ≤ 0.79 ms — H3; recorded with the template — H2 |
 | an API call from a chunk | QuickJS-NG 0.74 µs (scripting §6.9) | ≤ 0.74 µs — H3 |
 | a context from the template | QuickJS-NG's context about 0.7 ms (Ryzen 9 9950X, RES §8.3) | ≤ 0.3 ms — H2 |
-| jit §3's kernel, combat and agents shapes, interpreted | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
+| jit §3's kernel, combat and agents shapes, interpreted (checked in by Q1 under `crates/luna-js/tests/shapes/`) | official QuickJS 8.04, 9.82, 3.32 ms per frame (jit §3.2) | each ≤ 1.25× official QuickJS in the same run — Q1; kernel ≤ 1.0×, combat ≤ 0.75×, agents ≤ 1.0× — P1 |
 | V8-v7 score | official QuickJS 1,696 in a public run (engine §2.4) | ≥ official QuickJS's in the same run — P3 |
 | `luna-js` without Intl, stripped native binary growth | QuickJS-NG +1.19 MB | ≤ 2.0 MB — H3 |
 | `luna-js` without Intl, web module growth | QuickJS-NG +1.11 MB, 406 KB gzipped | ≤ 1.6 MB, ≤ 600 KB gzipped — H4 |
 | Intl's code and data, web module, per build language | not measured | recorded per language; the build's growth with `en` and `zh-CN` ≤ 1.5 MB gzipped — I6 |
 | the full test262 run in scope, 16 threads | not measured | recorded — A3 onwards |
-| the typed tier: kernel, `gate.rs`'s system | Cranelift 0.257 ms against emitted Rust 0.209 ms (jit §4.1) | within 1.5× the compiled form — J1 |
+| the typed tier: `gate.rs`'s 100k-row system and the counter's `scale` | the kernel through Cranelift 0.257 ms against emitted Rust 0.209 ms (jit §4.1) | within 1.5× the compiled form — J1 |
 | the typed tier: compile per function | 50–110 µs (jit §4.1) | median ≤ 150 µs — J1 |
 | the typed tier: save to running, `game.combat` | not measured | ≤ 50 ms — J2 |
-| the typed tier on the web: kernel in Chrome | 0.264–0.275 ms in V8 (jit §4.2) | within 1.5× the compiled form linked into the module — J4 |
+| the typed tier on the web: `gate.rs`'s system in Chrome | the kernel 0.264–0.275 ms in V8 (jit §4.2) | within 1.5× the compiled form linked into the module — J4 |
 | a checked entry, scalar arguments, on `luna-js` | QuickJS-NG 0.59 µs (compiled-scripts §14) | ≤ 0.2 µs — K2 |
 
 Equality is a count and holds on every machine: snapshot hashes, events and faults equal in every form, fuel and stack counts equal natively and in wasm32.
@@ -476,6 +479,8 @@ Equality is a count and holds on every machine: snapshot hashes, events and faul
 | J. The typed tier | J1–J5 | 13k | T3's test262 subset in every form |
 | K. The compiler | K1–K2 (and T4–T6 revised) | 5.5k | T3's subset in every form; grows with T4 |
 | **Total** | **55 new slices** | **about 145k** | |
+
+A phase's target is checked by the slice that ends what the phase moves in test262: A5, B5, whichever of C's slices lands last, R4, M4, Q1, I7; A6 and the H slices move no test262 directory.
 
 ### 19.3 Order and tracks
 
@@ -533,7 +538,7 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 | [I3](js-engine-slices/I3.md) | `Collator`, `Segmenter` and locale case mapping | I1, R1 | 2.5k |
 | [I4](js-engine-slices/I4.md) | `DateTimeFormat` | I2, C11 | 3.5k |
 | [I5](js-engine-slices/I5.md) | `ListFormat`, `DisplayNames`, `RelativeTimeFormat`, `DurationFormat` | I2 | 3k |
-| [I6](js-engine-slices/I6.md) | Intl's data in builds, and Intl in `luna.script` | I3, I4, I5, H4 | 2k |
+| [I6](js-engine-slices/I6.md) | Intl's data in builds, and Intl in `luna.script` | I3, I4, I5, H4, L5 | 2k |
 | [I7](js-engine-slices/I7.md) | Intl conformance sweep | I6 | 2k |
 | [P1](js-engine-slices/P1.md) | Inline caches and feedback | Q1 | 3k |
 | [P2](js-engine-slices/P2.md) | Fast paths and dispatch | P1 | 2.5k |
