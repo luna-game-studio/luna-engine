@@ -250,13 +250,20 @@ fn a_switch_reloads_remapped_assets_in_use_within_reload_mb_a_frame() {
     switch(&mut app, "zh-CN");
     assert_eq!(
         chinese(&app),
-        [true, false, false],
+        [true; 3],
+        "the Chinese pictures are a byte each: all three fit in one frame"
+    );
+
+    switch(&mut app, "en");
+    assert_eq!(
+        chinese(&app),
+        [false, true, true],
         "one of six MiB fits in 8 MiB, lowest entity first"
     );
     app.update();
-    assert_eq!(chinese(&app), [true, true, false]);
+    assert_eq!(chinese(&app), [false, false, true]);
     app.update();
-    assert_eq!(chinese(&app), [true; 3]);
+    assert_eq!(chinese(&app), [false; 3]);
     let s = stats(&mut app);
     assert_eq!(
         (
@@ -264,17 +271,9 @@ fn a_switch_reloads_remapped_assets_in_use_within_reload_mb_a_frame() {
             s["remap_reloads"].as_u64(),
             s["reloads_deferred"].as_u64()
         ),
-        (Some(3), Some(3), Some(2)),
+        (Some(6), Some(6), Some(2)),
         "each waiting reload counted once"
     );
-
-    switch(&mut app, "en");
-    assert_eq!(
-        chinese(&app),
-        [false; 3],
-        "a byte each: all three fit in one frame"
-    );
-    assert_eq!(stats(&mut app)["remap_reloads"], 6);
 }
 
 #[test]
@@ -282,10 +281,15 @@ fn the_old_payload_stays_until_the_new_one_is_written() {
     let (mut app, assets) = three("old-payload");
     settings(&mut app).reload_mb = 1;
     switch(&mut app, "zh-CN");
+    switch(&mut app, "en");
     let [_, b, c] = assets;
-    for later in [b, c] {
+    for (later, name) in [(b, "b"), (c, "c")] {
         assert_eq!(state(&app, later), Asset::READY, "never a stub");
-        assert_eq!(pixels(&app, later).map(|p| p.len()), Some(6 << 20));
+        assert_eq!(
+            pixels(&app, later).as_deref(),
+            Some(name),
+            "the Chinese picture"
+        );
     }
     let list = app
         .invoke("asset.list", json!({ "under": "textures" }))
@@ -294,10 +298,10 @@ fn the_old_payload_stays_until_the_new_one_is_written() {
     assert_eq!(row("textures/c.png").unwrap()["state"], "ready");
 
     app.update();
-    assert_eq!(pixels(&app, b).as_deref(), Some("b"));
-    assert_eq!(pixels(&app, c).map(|p| p.len()), Some(6 << 20));
-    app.update();
+    assert_eq!(pixels(&app, b).map(|p| p.len()), Some(6 << 20));
     assert_eq!(pixels(&app, c).as_deref(), Some("c"));
+    app.update();
+    assert_eq!(pixels(&app, c).map(|p| p.len()), Some(6 << 20));
 }
 
 #[test]

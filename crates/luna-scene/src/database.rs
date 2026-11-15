@@ -782,6 +782,19 @@ fn load_remapped(
     Ok(target)
 }
 
+/// The bytes the payload asset `id` loads with now, its remap's while the active language
+/// remaps it: the newest pack entry holding it, else its import cache entry, else its source
+/// file; none when no file is at hand.
+pub(crate) fn payload_size(registry: &Registry, db: &Shared, id: u64) -> Option<u64> {
+    let from = remap_of(registry, id);
+    let d = lock(db);
+    if let Some(e) = d.mounts.iter().rev().find_map(|p| p.get(from)) {
+        return Some(e.data.len() as u64);
+    }
+    let source = || stat_of(&d.root, d.path_of(from)?).map(|s| s.0);
+    crate::cache::size(&d.root, from).or_else(source)
+}
+
 /// Writes the payload of asset `id`'s remap into its entity `e` again, after the remap's files
 /// changed; nothing when the active language no longer remaps it, which the reload list does.
 pub(crate) fn reload_remap(

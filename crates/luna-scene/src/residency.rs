@@ -517,7 +517,16 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
             lock(db).residency.remapping.remove(&root);
             continue;
         }
-        let bytes = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        let held = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        // What it held tells its size, unless it loads another language's payload now.
+        let id = registry.get::<AssetId>(root).map(|a| a.id);
+        let shows = id.map(|id| lock(db).remapped.get(&id).copied().unwrap_or(id));
+        let bytes = match id.zip(shows) {
+            Some((id, shows)) if database::remap_of(registry, id) != shows => {
+                database::payload_size(registry, db, id).unwrap_or(held)
+            }
+            _ => held,
+        };
         if !left.is_empty() || !first && spent + bytes > bound {
             deferred += u64::from(!counted);
             left.insert(root, true);
