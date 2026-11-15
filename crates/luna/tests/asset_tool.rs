@@ -111,3 +111,68 @@ fn luna_asset_pack_reuses_the_import_cache_and_id_prints_a_new_id() {
     let id = text(&id.stdout);
     assert!(luna_data::AssetId::parse(id.trim()).is_ok(), "{id}");
 }
+
+#[test]
+fn luna_asset_pack_prints_what_it_packed_per_language_and_the_pack_runs_with_its_fonts() {
+    // `世你好界` and nothing else.
+    let cjk = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
+    let root = project(
+        "pack-languages",
+        &[
+            (
+                "project.luna",
+                "[project]\nname = \"Tool\"\nmodules = [luna.scene, luna.assets, luna.ui, \
+                 luna.ui_import]\nlanguages = [en, zh-CN, fr]\n\n[fonts]\n\
+                 zh-CN = [@fonts/cjk.ttf]\n"
+                    .as_bytes(),
+            ),
+            ("fonts/cjk.ttf", cjk),
+            (
+                "strings/en.strings.toml",
+                b"[menu.start]\ntext = \"Start\"\n\n[menu.render]\ntext = \"Rendering\"\n",
+            ),
+            (
+                "strings/zh-CN.strings.toml",
+                "[menu.start]\ntext = \"你好\"\n\n[menu.render]\ntext = \"渲染\"\n".as_bytes(),
+            ),
+            (
+                "strings/fr.strings.toml",
+                "[menu.start]\ntext = \"Départ\"\n".as_bytes(),
+            ),
+            (
+                "packages/web.luna",
+                b"[package web]\nplatform = web\nprofile = release\nlanguages = [en, zh-CN]\n\
+                  output = \"out/web.lpk\"\n",
+            ),
+        ],
+    );
+    let packed = tool(&root, &["pack", "web"]);
+    assert!(packed.status.success(), "{}", text(&packed.stderr));
+    let out = text(&packed.stdout);
+    let lines: Vec<&str> = out.lines().collect();
+    for line in [
+        "en: 2 messages",
+        "zh-CN: 2 messages",
+        "zh-CN: 渲染 (menu.render) is in no font",
+    ] {
+        assert!(lines.contains(&line), "no line `{line}` in:\n{out}");
+    }
+    let cut = lines
+        .iter()
+        .find(|l| l.starts_with("zh-CN fonts/cjk.ttf: "));
+    let cut = cut.unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        cut.starts_with("zh-CN fonts/cjk.ttf: 2 characters kept, ") && cut.ends_with(" lacking"),
+        "{cut}"
+    );
+    assert!(!out.contains("fr:"), "{out}");
+
+    // The game on the pack: the package's languages, and the font held, cut.
+    let project = luna::Project::open(root.join("out/web.lpk")).unwrap();
+    assert_eq!(project.languages, ["en", "zh-CN"]);
+    let mut app = project.app(&[]).unwrap();
+    let font = luna::luna_scene::load_path(&mut app.registry, "fonts/cjk.ttf").unwrap();
+    let data = app.registry.blob_id("luna-ui::font_data").unwrap();
+    let data = app.registry.blob(font, data).unwrap();
+    assert!(data.len() < cjk.len(), "{} bytes", data.len());
+}
