@@ -50,11 +50,20 @@ pub enum Intrinsic {
     String,
     StringPrototype,
     Math,
+    Number,
+    NumberPrototype,
+    ParseInt,
+    ParseFloat,
+    BigInt,
+    BigIntPrototype,
+    Json,
+    Date,
+    DatePrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::Math as usize + 1;
+    const COUNT: usize = Intrinsic::DatePrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.
@@ -243,6 +252,11 @@ impl Runtime {
     /// A `RangeError` to throw.
     pub fn range_error(&mut self, message: &str) -> Exception {
         Exception::new(self.error(Intrinsic::RangeErrorPrototype, message))
+    }
+
+    /// A `URIError` to throw.
+    pub fn uri_error(&mut self, message: &str) -> Exception {
+        Exception::new(self.error(Intrinsic::UriErrorPrototype, message))
     }
 }
 

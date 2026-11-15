@@ -100,7 +100,11 @@ fn a_difference_is_reported_with_its_seed_and_a_reduced_program() {
 
     let report = found.to_string();
     let mut lines = report.lines();
-    assert_eq!(lines.next(), Some("seed 7: printed line 1 differs"));
+    let first = lines.next().unwrap_or_default();
+    assert!(
+        first.starts_with("seed 7: printed line ") && first.ends_with(" differs"),
+        "{report}"
+    );
     let kept = found.reduced.len();
     let reduced = format!("seed 7, reduced to {kept} of {} statements:", whole.len());
     assert!(report.contains(&reduced), "{report}");

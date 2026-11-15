@@ -302,6 +302,7 @@ fn luna_script_rt_reexports_the_same_functions() {
     same_function(rt::min, min);
     same_function(rt::max, max);
     same_function(rt::pow, pow);
+    same_function(rt::hypot, luna_js_num::hypot);
     // And what compiled code calls gives what the engine's own call gives.
     for x in edges() {
         assert_eq!(rt::to_int32(x), to_int32(x), "{x:e}");

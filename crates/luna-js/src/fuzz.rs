@@ -8,7 +8,12 @@
 //! A generated program stays inside what the two engines are compared on. It never reads
 //! a message or `stack`, never recurses or grows a value without bound, never lists the
 //! keys of an intrinsic or of the global object, and uses `**` only where ECMA-262 gives
-//! the result exactly: the other powers are the math library's.
+//! the result exactly: the other powers are the math library's, as are `Math`'s
+//! transcendental functions, which it never calls. An HTML method of `String.prototype`
+//! is given a string: official QuickJS throws for `null` and `undefined`, where ECMA-262
+//! writes them. A `Date` is made from a value, never from the clock, which the generated
+//! program's host does not have. A count `repeat` and a length `padStart` take is kept
+//! small, so that no string made is long: making one costs luna-js fuel per byte.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -67,6 +72,14 @@ pub const EDGES: &[&str] = &[
     "({ [Symbol.toPrimitive]: function (hint) { return hint; } })",
     "Symbol.for(\"s\")",
     "(function f(a) { return a; })",
+    "0n",
+    "1n",
+    "-1n",
+    "(2n ** 64n)",
+    "(-(2n ** 63n) - 1n)",
+    "\"\\u00e9a\\u00ff\"",
+    "\"\\u20ac\\uD83D\\uDE00b\"",
+    "\"\\t a%41\\u3000\"",
 ];
 
 /// How an operator is written around its operands.
@@ -187,13 +200,111 @@ const CALLS: &[&str] = &[
     "isFinite(@)",
     "Object.is(@, @)",
     "Array.isArray(@)",
-    "Object.keys(keyed(@))",
-    "Object.values(keyed(@))",
-    "Object.entries(keyed(@))",
-    "Object.getOwnPropertyNames(keyed(@))",
-    "Object.assign({}, keyed(@), keyed(@))",
+    "Object.keys(@)",
+    "Object.values(@)",
+    "Object.entries(@)",
+    "Object.getOwnPropertyNames(@)",
+    "Object.assign({}, @, @)",
     "Object.isFrozen(@)",
     "Object.isExtensible(@)",
+    "Number(@)",
+    "new Number(@)",
+    "Number.isInteger(@)",
+    "Number.isSafeInteger(@)",
+    "Number.isNaN(@)",
+    "Number.isFinite(@)",
+    "Number(@).toString(@)",
+    "Number(@).toString(7)",
+    "Number(@).toString(16)",
+    "Number(@).toString(36)",
+    "Number(@).toFixed(@)",
+    "Number(@).toFixed(3)",
+    "Number(@).toExponential(@)",
+    "Number(@).toExponential(4)",
+    "Number(@).toPrecision(@)",
+    "Number(@).toPrecision(5)",
+    "Number.prototype.valueOf.call(@)",
+    "Math.max(@, @)",
+    "Math.min(@, @, @)",
+    "Math.abs(@)",
+    "Math.floor(@)",
+    "Math.ceil(@)",
+    "Math.round(@)",
+    "Math.trunc(@)",
+    "Math.sign(@)",
+    "Math.sqrt(@)",
+    "Math.fround(@)",
+    "Math.f16round(@)",
+    "Math.clz32(@)",
+    "Math.imul(@, @)",
+    "BigInt(@)",
+    "BigInt.asIntN(64, @)",
+    "BigInt.asUintN(@, @)",
+    "BigInt(@).toString(@)",
+    "BigInt(@).toString(36)",
+    "Object(@) + 1n",
+    "-(@) * (@ - 3n)",
+    "(@) ** 3n",
+    "String(@).at(@)",
+    "String(@).charAt(@)",
+    "String(@).charCodeAt(@)",
+    "String(@).codePointAt(@)",
+    "String(@).concat(@, @)",
+    "String(@).indexOf(@, @)",
+    "String(@).lastIndexOf(@, @)",
+    "String(@).includes(@, @)",
+    "String(@).startsWith(@, @)",
+    "String(@).endsWith(@, @)",
+    "String(@).slice(@, @)",
+    "String(@).substring(@, @)",
+    "String(@).substr(@, @)",
+    "String(@).repeat((@) % 8)",
+    "String(@).repeat(3)",
+    "String(@).padStart((@) % 64, @)",
+    "String(@).padEnd(9, @)",
+    "String(@).trim()",
+    "String(@).trimStart()",
+    "String(@).trimEnd()",
+    "String(@).isWellFormed()",
+    "String(@).toWellFormed()",
+    "String(@).anchor(String(@))",
+    "String.prototype.at.call(@, @)",
+    "String.prototype.concat.call(@, @)",
+    "String.fromCharCode(@, @)",
+    "String.fromCodePoint(@)",
+    "String.raw({ raw: [@, @] }, @)",
+    "new String(@).length",
+    "Object.getOwnPropertyNames(new String(@))",
+    "encodeURIComponent(@)",
+    "encodeURI(@)",
+    "decodeURIComponent(@)",
+    "decodeURI(@)",
+    "escape(@)",
+    "unescape(@)",
+    "JSON.stringify(@)",
+    "JSON.stringify([@, @], null, @)",
+    "JSON.stringify({ a: @, b: [@, { c: @ }] }, null, \"\\t\")",
+    "JSON.stringify({ a: @, b: @, c: @ }, [\"c\", \"a\"])",
+    "JSON.stringify([@, @], function (k, v) { return typeof v === \"number\" ? v + 1 : v; })",
+    "JSON.parse(String(@))",
+    "JSON.parse(JSON.stringify([@, { k: @ }]))",
+    "JSON.parse(JSON.stringify({ a: @, b: [@] }), function (k, v) { return typeof v === \"string\" ? k + v : v; })",
+    "new Date(@).getTime()",
+    "new Date(@, @).toISOString()",
+    "new Date(@, @, @, @).toString()",
+    "new Date(@).toUTCString()",
+    "new Date(String(@)).valueOf()",
+    "Date.UTC(@, @, @)",
+    "Date.parse(String(@))",
+    "Date.parse(new Date(@, 5).toString())",
+    "new Date(@).setMonth(@, @)",
+    "new Date(2020, 0, 31).setHours(@, @)",
+    "new Date(@).setUTCFullYear(@)",
+    "new Date(@).getDay()",
+    "new Date(@).getYear()",
+    "new Date(1e12).setYear(@)",
+    "JSON.stringify([new Date(@)])",
+    "new Date(@) + 1",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
@@ -201,16 +312,15 @@ const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
 /// What every program starts with: `t`, the variable assignments of the table of edge
 /// values go through, and what keeps a program inside what is compared. `cap` keeps a
 /// stored string short. `flat` keeps an array out of an array, so that no array holds
-/// itself, and `near` keeps a key of an array a small index or no index, so that no array
+/// itself, and a long string out too, so that no array's text doubles with each element
+/// made from it; `near` keeps a key of an array a small index or no index, so that no array
 /// is long: converting an array to a string visits every index below its length, and
-/// itself again when it holds itself. `keyed` keeps a string from what lists an object's
-/// keys, until a String object has its indices and `length` as keys.
+/// itself again when it holds itself.
 const START: &[&str] = &[
     "var t;",
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
-    "function flat(x) { return Array.isArray(x) ? x.length : x; }",
+    "function flat(x) { return Array.isArray(x) ? x.length : cap(x); }",
     "function near(x) { if (typeof x === \"symbol\") return x; x = \"\" + x; return x === \"length\" || +x > 16 ? \"far\" : x; }",
-    "function keyed(x) { return typeof x === \"string\" ? x.length : x; }",
 ];
 
 fn form(operator: usize) -> Form {
@@ -454,10 +564,7 @@ impl Generator {
             ),
             9 => format!("for (var k in {object}) out(k);"),
             10 => format!("out(Object.getOwnPropertyDescriptor({object}, \"{property}\"));"),
-            11 => format!(
-                "out(Object.assign({{}}, {object}, keyed({})));",
-                self.expr(2)
-            ),
+            11 => format!("out(Object.assign({{}}, {object}, {}));", self.expr(2)),
             _ => format!(
                 "out({object}, Object.keys({object}), Object.getOwnPropertyNames({object}));"
             ),

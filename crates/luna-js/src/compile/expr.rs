@@ -8,7 +8,10 @@ use oxc_syntax::operator::{
 
 use super::{Compiled, Compiler, Var, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
-use crate::interp::number_to_string;
+use crate::front::SyntaxError;
+use crate::limits::LIMB_OPS_PER_UNIT;
+use crate::runtime::Runtime;
+use luna_js_num::Form;
 
 fn binary_op(operator: BinaryOperator) -> Op {
     match operator {
@@ -162,7 +165,16 @@ impl<'a> Compiler<'a, '_> {
                 );
             }
             Expression::NullLiteral(_) => self.emit(Op::LoadNull, &[dst]),
-            Expression::NumericLiteral(literal) => self.load_number(literal.value, dst),
+            Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
+            Expression::BigIntLiteral(literal) => {
+                let limbs = bigint_of(self.rt, literal)?;
+                let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
+                let constant = self
+                    .f()
+                    .b
+                    .constant(crate::bytecode::Constant::Value(value.into()));
+                self.emit(Op::LoadConst, &[dst, constant]);
+            }
             Expression::StringLiteral(literal) => {
                 let units: Vec<u16> = literal.value.encode_utf16().collect();
                 self.load_string(&units, dst);
@@ -477,7 +489,16 @@ impl<'a> Compiler<'a, '_> {
                 PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name.as_str())),
                 PropertyKey::StringLiteral(literal) => Some(literal.value.encode_utf16().collect()),
                 PropertyKey::NumericLiteral(literal) => {
-                    Some(utf16(&number_to_string(literal.value)))
+                    let (text, work) = luna_js_num::number_text(number_of(literal), Form::Shortest);
+                    charge(self.rt, work, literal.span.start)?;
+                    Some(utf16(&text))
+                }
+                PropertyKey::BigIntLiteral(literal) => {
+                    let limbs = bigint_of(self.rt, literal)?;
+                    // Its text is charged before it is written.
+                    let cost = crate::bigint::to_string_cost(limbs.len());
+                    charge(self.rt, cost, literal.span.start)?;
+                    Some(utf16(&crate::bigint::to_string(&limbs, 10)))
                 }
                 key => return self.unsupported("this property key", key.span()),
             };
@@ -727,10 +748,53 @@ impl<'a> Compiler<'a, '_> {
     }
 }
 
+/// The Number a numeric literal spells, read from its source text by `luna-js-num`.
+fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
+    match &literal.raw {
+        Some(raw) => luna_js_num::parse_literal(raw),
+        None => literal.value,
+    }
+}
+
+/// Charges the fuel `ops` limb operations of the compile's own cost; the compile stops at
+/// `offset` when the fuel left does not pay for them.
+fn charge(rt: &mut Runtime, ops: u64, offset: u32) -> Result<(), SyntaxError> {
+    rt.charge(ops / LIMB_OPS_PER_UNIT).map_err(|stopped| {
+        let why = stopped.terminated.expect("a charge fails only at a limit");
+        SyntaxError::stopped(why, offset)
+    })
+}
+
+/// The limbs a BigInt literal spells, read from its source text by `luna-js-num`; reading
+/// them is charged before it is done.
+fn bigint_of(
+    rt: &mut Runtime,
+    literal: &oxc_ast::ast::BigIntLiteral,
+) -> Result<crate::bigint::Limbs, SyntaxError> {
+    let raw = literal.raw.as_deref().unwrap_or(literal.value.as_str());
+    let units = raw.trim_end_matches('n').as_bytes();
+    let too_large = || {
+        SyntaxError::new(
+            "the BigInt literal is larger than 2^20 bits",
+            literal.span.start,
+        )
+    };
+    let text = luna_js_num::integer_text(units, true)
+        .filter(|text| text.whole)
+        .ok_or_else(too_large)?;
+    let (radix, significant) = (text.radix, text.significant());
+    if crate::bigint::too_many_digits(radix, significant) {
+        return Err(too_large());
+    }
+    let cost = crate::bigint::from_digits_cost(radix, significant);
+    charge(rt, cost, literal.span.start)?;
+    let digits = text.digits();
+    crate::bigint::from_digits(radix, &digits).map_err(|_| too_large())
+}
+
 /// What an expression the compiler does not take yet is called.
 fn expression_name(e: &Expression) -> &'static str {
     match e {
-        Expression::BigIntLiteral(_) => "a BigInt",
         Expression::RegExpLiteral(_) => "a regular expression",
         Expression::ClassExpression(_) => "a class",
         Expression::TaggedTemplateExpression(_) => "a tagged template",

@@ -1,12 +1,14 @@
 //! The global object: its value properties, its functions, `globalThis`, and the names of
 //! the built-in objects.
 
-use super::{HIDDEN, arg};
+use super::{HIDDEN, arg, number};
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Completion, Flags};
 use crate::realm::Intrinsic;
 use crate::runtime::Runtime;
+use crate::string::{CodeUnits, JsString};
 
 /// Names the intrinsics the realm has. The keys of the global object are in the order
 /// official QuickJS has them, which is the order of this function.
@@ -35,15 +37,15 @@ pub(super) fn install(rt: &mut Runtime) {
             ("Function", Intrinsic::Function),
         ],
     );
-    rt.methods(
-        &global,
+    name(
+        rt,
         &[
-            ("parseInt", 2, parse_int),
-            ("parseFloat", 1, parse_float),
-            ("isNaN", 1, is_nan),
-            ("isFinite", 1, is_finite),
+            ("parseInt", Intrinsic::ParseInt),
+            ("parseFloat", Intrinsic::ParseFloat),
         ],
     );
+    rt.methods(&global, &[("isNaN", 1, is_nan), ("isFinite", 1, is_finite)]);
+    super::uri::install(rt, &global);
     let values = [
         (Atom::INFINITY, Value::number(f64::INFINITY)),
         (Atom::NAN, Value::number(f64::NAN)),
@@ -55,6 +57,7 @@ pub(super) fn install(rt: &mut Runtime) {
     name(
         rt,
         &[
+            ("Number", Intrinsic::Number),
             ("Boolean", Intrinsic::Boolean),
             ("String", Intrinsic::String),
             ("Math", Intrinsic::Math),
@@ -63,33 +66,38 @@ pub(super) fn install(rt: &mut Runtime) {
     );
     let key = rt.name("globalThis");
     rt.define(&global, &key, global.clone().into(), HIDDEN);
+    name(
+        rt,
+        &[
+            ("BigInt", Intrinsic::BigInt),
+            ("Date", Intrinsic::Date),
+            ("JSON", Intrinsic::Json),
+        ],
+    );
 }
 
-/// The code units of the argument at `index`, as a string.
-fn units(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<Vec<u16>, crate::Exception> {
+/// The argument at `index` as a string, charged a unit per 64 code units to read.
+fn text(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<JsString, crate::Exception> {
     let string = call.rt.to_string(&arg(args, index))?;
-    call.rt.charge(string.len() as u64)?;
-    Ok(string.units().collect())
+    call.rt.charge(string.len() as u64 / BYTES_PER_UNIT)?;
+    Ok(string)
 }
 
-fn parse_int(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    let text = units(call, args, 0)?;
+pub(super) fn parse_int(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let text = text(call, args, 0)?;
     let radix = luna_js_num::to_int32(call.rt.to_number(&arg(args, 1))?);
-    Ok(number(luna_js_num::parse_int(&text, radix)))
+    Ok(number(match text.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::parse_int(units, radix),
+        CodeUnits::Utf16(units) => luna_js_num::parse_int(units, radix),
+    }))
 }
 
-fn parse_float(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    let text = units(call, args, 0)?;
-    Ok(number(luna_js_num::parse_float(&text)))
-}
-
-/// `value` as a number value: an int32 when it is one, as an operator's result is.
-fn number(value: f64) -> Value {
-    let int = value as i32;
-    match f64::from(int) == value && (int != 0 || value.is_sign_positive()) {
-        true => Value::int32(int),
-        false => Value::number(value),
-    }
+pub(super) fn parse_float(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let text = text(call, args, 0)?;
+    Ok(number(match text.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::parse_float(units),
+        CodeUnits::Utf16(units) => luna_js_num::parse_float(units),
+    }))
 }
 
 fn is_nan(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

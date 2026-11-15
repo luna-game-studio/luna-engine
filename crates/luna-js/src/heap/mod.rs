@@ -37,6 +37,8 @@ pub enum Kind {
     Symbol,
     /// An object.
     Object,
+    /// A BigInt.
+    BigInt,
     /// A cell no script sees.
     Internal,
 }

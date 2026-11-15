@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use crate::atom::{AtomTable, Name, Symbol};
 use crate::bytecode::Code;
 use crate::compile::compile;
+use crate::embed::{Host, NoHost};
 use crate::front::Goal;
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::interp::Frame;
@@ -109,6 +110,8 @@ pub struct Runtime {
     pub(crate) pc: usize,
     /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
+    /// What the embedder answers: the clock and the time zone.
+    pub(crate) host: Box<dyn Host>,
 }
 
 /// Room under the memory cap for a list native code builds outside the heap from what a
@@ -177,6 +180,7 @@ impl Runtime {
             stack_slots: limits.stack_slots as usize,
             pc: 0,
             symbol_registry: Default::default(),
+            host: Box::new(NoHost),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,
@@ -184,6 +188,11 @@ impl Runtime {
             Fuel::Pool(pool) => rt.pool = Some(pool),
         }
         rt
+    }
+
+    /// Gives the runtime its embedder's answers: the clock and the time zone.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.host = host;
     }
 
     /// Drops the atoms nothing names any more, once a cycle pass has run since the last
@@ -344,6 +353,9 @@ impl Runtime {
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
         compile(self, name, text, goal).map_err(|(error, source)| {
+            if let Some(why) = error.stopped {
+                return Exception::terminated(why);
+            }
             let (line, column) = source.position(error.offset);
             let mut exception = self.syntax_error(&error.message);
             exception.unsupported = error.unsupported;
