@@ -1626,6 +1626,63 @@ export function load(): void {
     assert_eq!(r[2], json!({ "told": "9.5 left" }));
 }
 
+#[test]
+fn a_handler_s_arguments_written_through_another_name_are_written_in_both_forms() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+function clamp(a: { x: number; amount: number }): void {
+  a.amount = Math.max(0, a.amount);
+}
+
+export function load(): void {
+  capability({ id: "t.args.named", effects: "read_only", summary: "Writes `x` by a second name.",
+    args: { x: "number", amount: "number" } },
+    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    const b = args;
+    b.x = 99;
+    return { ax: args.x };
+  });
+  capability({ id: "t.args.listed", effects: "read_only", summary: "Writes `x` in an array.",
+    args: { x: "number", amount: "number" } },
+    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    const list = [args];
+    for (const each of list) each.x = 5;
+    return { ax: args.x };
+  });
+  capability({ id: "t.args.clamped", effects: "read_only", summary: "Clamps `amount` in a helper.",
+    args: { x: "number", amount: "number" } },
+    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    clamp(args);
+    return { amount: args.amount };
+  });
+  capability({ id: "t.args.direct", effects: "read_only", summary: "Writes `x` by its own name.",
+    args: { x: "number", amount: "number" } },
+    (cx: CapabilityContext, args: { x: number; amount: number }) => {
+    args.x += 1;
+    return { ax: args.x };
+  });
+}
+"#;
+    let keys = [
+        "main.ts#clamp",
+        "main.ts#load/capability[t.args.named]",
+        "main.ts#load/capability[t.args.listed]",
+        "main.ts#load/capability[t.args.clamped]",
+        "main.ts#load/capability[t.args.direct]",
+    ];
+    let (r, ..) = same_in_both_forms("t.args", code, &keys, |app| {
+        let args = json!({ "x": 1, "amount": -3 });
+        let ids = ["named", "listed", "clamped", "direct"];
+        let call = |id: &str| app.invoke(&format!("t.args.{id}"), args.clone()).unwrap();
+        json!(ids.map(call))
+    });
+    assert_eq!(
+        r,
+        json!([{ "ax": 99 }, { "ax": 5 }, { "amount": 0 }, { "ax": 2 }])
+    );
+}
+
 /// A module with a function of every form once `EDITED` is loaded with the library of `FORMS`:
 /// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
 /// new, and the parallel `tally` writes a cell.

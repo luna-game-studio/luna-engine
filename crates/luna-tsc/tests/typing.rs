@@ -416,6 +416,38 @@ fn a_record_that_is_only_read_stays_a_value() {
 }
 
 #[test]
+fn an_input_record_written_through_another_name_is_one_object_of_the_heap() {
+    let out = compile(
+        r#"import { api } from "luna";
+import type { ApiContext, Entity } from "luna";
+export function load(): void {
+  api.provide("t.typing.v1", {
+    peek(cx: ApiContext, input: { e: Entity }) {
+      return { v: input.e };
+    },
+    poke(cx: ApiContext, input: { e: Entity }) {
+      const other = input;
+      other.e = input.e;
+      return { v: input.e };
+    },
+  });
+}
+"#,
+    );
+    // Only read: the record the host handed over, by value.
+    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].peek");
+    assert!(!rust.contains("hp.alloc("), "{rust}");
+    let rust = compiled(&out, "main.ts#load/api[t.typing.v1].poke");
+    assert!(
+        rust.contains("let l_input: &'h Object")
+            && rust.contains("= ({ let __t1 = input; hp.alloc("),
+        "{rust}"
+    );
+    assert!(rust.contains("let l_other: &'h Object"), "{rust}");
+    assert!(rust.contains(" = l_input;"), "{rust}");
+}
+
+#[test]
 fn an_array_element_is_written_only_where_luna_proves_the_index() {
     let body = |write: &str| {
         system(

@@ -1249,17 +1249,26 @@ impl<'c, 'a> Fx<'c, 'a> {
             BindingPattern::BindingIdentifier(id) => {
                 let sym = id.symbol_id.get().expect("a bound identifier");
                 let rust = local(&id.name);
+                // A record the function writes or shares is an object of the heap from here
+                // on: no other name holds what the host handed over.
+                let init = if self.needs_heap(self.fun().file, sym, shape, 0) {
+                    self.on_heap(record)?
+                } else {
+                    record
+                };
+                let ty = init.ty.clone();
                 prologue.push(S::Let {
                     name: rust.clone(),
-                    ty: Ty::Rec(shape),
-                    init: record,
+                    ty: ty.clone(),
+                    init,
                     mutable: false,
                 });
+                self.local_types.insert(id.name.to_string(), ty.clone());
                 self.env.insert(
                     sym,
                     Bind::Val {
                         rust,
-                        ty: Ty::Rec(shape),
+                        ty,
                         mutable: false,
                     },
                 );
