@@ -448,6 +448,8 @@ struct Body<'g> {
     /// The variable that gathers what the statements of `heap` leave, which the function
     /// stores or returns.
     acc: Option<String>,
+    /// A `return` that ends the function from anywhere in it, if it has one.
+    early: Option<String>,
     /// How many constructs were written in one of several forms: the next takes the next form.
     forms: usize,
     /// It uses the temporaries `_a` and `_b`, which its first line declares.
@@ -1323,12 +1325,39 @@ impl Body<'_> {
         self.line(&format!(
             "  {n} = {n} * 0.5 + ({n}_k === {n}_k ? {n}_k : 7) + {n}_v;"
         ));
+        if self.rng.chance(35) {
+            self.walk_attempt(n);
+        }
         if self.rng.chance(60) {
             let gone = self.rng.pick(&keys).clone();
             self.line(&format!("  {n}_m.delete({gone});"));
         }
         self.line("}");
         self.line(&format!("{n} += {n}_m.size;"));
+    }
+
+    /// In a map's walk: a `try` left by a `return` or a caught throw, whose `finally` at times
+    /// goes on with the walk or leaves it instead.
+    fn walk_attempt(&mut self, n: &str) {
+        let c = self.boolean(1);
+        let early = self.early.clone().filter(|_| self.rng.chance(70));
+        let exit = early.clone().unwrap_or_else(|| self.throw_text());
+        self.line("  try {");
+        self.line(&format!("    if ({c}) {exit}"));
+        self.line(&format!("    {n} += 1;"));
+        // A helper's fault faults its callers, so what a helper's `try` throws it catches.
+        if early.is_none() || self.rng.chance(50) {
+            self.line("  } catch {");
+            self.line(&format!("    {n} -= 3;"));
+            if let Some(r) = self.early.clone().filter(|_| self.rng.chance(40)) {
+                let c = self.boolean(1);
+                self.line(&format!("    if ({c}) {r}"));
+            }
+        }
+        self.line("  } finally {");
+        let then = *self.rng.pick(&["continue;", "break;", "", ""]);
+        self.line(&format!("    {n} += 0.25; {then}"));
+        self.line("  }");
     }
 
     fn objects(&mut self, n: &str) {
@@ -1790,6 +1819,14 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 records: Vec::new(),
                 used_helpers: BTreeSet::new(),
                 acc: Some("acc".into()),
+                early: Some(
+                    if h.boolean {
+                        "return acc % 4 > 3;"
+                    } else {
+                        "return acc;"
+                    }
+                    .into(),
+                ),
             };
             body.line("let acc = 0;");
             let n = 1 + body.rng.below(4);
@@ -1897,6 +1934,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             records: Vec::new(),
             used_helpers: BTreeSet::new(),
             acc: Some(format!("acc{k}")),
+            early: (kind == Role::System).then(|| "return;".into()),
         };
         body.line(&format!("let acc{k} = 0;"));
         let mut generated = Generated::new(String::new(), true);
@@ -2129,6 +2167,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         records: Vec::new(),
         used_helpers: BTreeSet::new(),
         acc: None,
+        early: None,
     };
     for op in OPERATORS {
         body.sweep(op);

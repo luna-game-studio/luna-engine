@@ -91,7 +91,9 @@ impl Web {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("module.wasm"), &module).unwrap();
         let entry = |e: &luna_jit::flat::Entry| {
-            json!([e.func, e.system, e.args, e.out, e.frame, e.captures, e.site])
+            json!([
+                e.func, e.system, e.args, e.out, e.frame, e.captures, e.site, e.dynamic
+            ])
         };
         let rt: serde_json::Map<String, Value> = (luna_jit::rt::RT.iter().enumerate())
             .map(|(k, f)| (f.name.to_string(), json!(k)))
@@ -144,9 +146,13 @@ impl Web {
             Some((rows, columns)) => (*rows, columns.to_vec()),
             None => (0, Vec::new()),
         };
+        let events: Vec<Value> = (world.events.iter())
+            .map(|(seq, step, resim, record)| json!([seq, step, resim, record]))
+            .collect();
         let answer = self.ask(json!({
             "id": id, "system": chunk.is_some(), "rows": rows, "columns": columns, "args": args,
-            "captures": world.captures, "components": components,
+            "captures": world.captures, "components": components, "cells": world.cells,
+            "events": events,
         }));
         let bytes = |v: &Value| -> Vec<u8> { serde_json::from_value(v.clone()).unwrap() };
         if let Some((_, columns)) = chunk {
@@ -159,6 +165,10 @@ impl Web {
         }
         world.log = serde_json::from_value(answer["log"].clone()).unwrap();
         world.failed = serde_json::from_value(answer["failed"].clone()).unwrap();
+        let cells = answer["cells"].as_array().into_iter().flatten();
+        world.cells = cells
+            .map(|c| f64::from_bits(c.as_str().unwrap().parse().unwrap()))
+            .collect();
         (
             answer["status"].as_i64().unwrap() as i32,
             bytes(&answer["out"]),

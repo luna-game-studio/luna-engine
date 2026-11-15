@@ -20,6 +20,11 @@ pub struct World {
     /// Each host call that changes something, in order.
     pub log: Vec<String>,
     pub read: Vec<u8>,
+    /// The module's cell block; none when empty.
+    pub cells: Vec<f64>,
+    /// The events of every channel the call reads: `seq`, `step`, whether resimulating, and
+    /// the record.
+    pub events: Vec<(u64, u64, bool, Vec<u8>)>,
 }
 
 impl HostScope for World {
@@ -95,6 +100,20 @@ impl HostScope for World {
 
     fn chunk_time(&mut self) -> Result<(f64, u64), i32> {
         Ok((0.25, 7))
+    }
+
+    fn cells(&mut self) -> Result<*mut u8, i32> {
+        match self.cells.is_empty() {
+            true => Err(status::NOT_FOUND),
+            false => Ok(self.cells.as_mut_ptr().cast()),
+        }
+    }
+
+    fn read_events(&mut self, _: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+        let from: Vec<_> = self.events.iter().filter(|e| e.0 >= since).collect();
+        let next = from.last().map_or(since, |e| e.0 + 1);
+        let packed = (from.iter()).map(|e| (e.0, e.1, e.2, &e.3[..], &[][..]));
+        Ok((luna_abi::pack_read_events(packed), next))
     }
 
     fn call_script(&mut self, function: u32, args: &[u8], _: &mut [u8]) -> i32 {

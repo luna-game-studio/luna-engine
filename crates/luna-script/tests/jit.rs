@@ -512,7 +512,7 @@ export function load() {
     }
 
     #[test]
-    fn objects_arrays_maps_cells_events_and_try_keep_their_functions_interpreted_with_why() {
+    fn objects_arrays_maps_cells_and_try_run_through_the_typed_tier() {
         let _serial = serial();
         let source = r#"import { capability } from "luna";
 let n = 0;
@@ -583,37 +583,18 @@ export function load() {
             let f = f.unwrap_or_else(|| panic!("{key}: {d}"));
             (f["form"].clone(), f["reason"].clone())
         };
-        let jit = (json!("jit"), Value::Null);
-        let not = |why: &str| {
-            (
-                json!("interpreted"),
-                json!(format!("the typed tier: {why}")),
-            )
-        };
-        let heap = "does not lower objects, arrays and maps yet";
         // What the typer left interpreted says why, as a library's description does.
         let load = d["functions"].as_array().unwrap().iter();
         let load = load.clone().find(|f| f["key"] == "main.js#load").unwrap();
         assert_eq!(load["reason"], "construct", "{load}");
-        assert_eq!(form("twice"), jit);
-        assert_eq!(form("load/capability[t_heap.twice]"), jit);
-        assert_eq!(form("longest"), not(heap));
-        assert_eq!(form("load/capability[t_heap.object]"), not(heap));
-        assert_eq!(form("load/capability[t_heap.map]"), not(heap));
-        assert_eq!(
-            form("load/capability[t_heap.calls]"),
-            not("calls a function it does not lower")
-        );
-        assert_eq!(
-            form("load/capability[t_heap.cell]"),
-            not("does not lower module cells yet")
-        );
-        assert_eq!(
-            form("load/capability[t_heap.try]"),
-            not("does not lower `try` yet")
-        );
-        // `twice` and its handler ran their code; the rest ran as the interpreter runs them.
-        assert_eq!(calls, 1);
+        assert_eq!(form("twice"), (json!("jit"), Value::Null));
+        assert_eq!(form("longest"), (json!("jit"), Value::Null));
+        for id in ids {
+            let key = format!("load/capability[t_heap.{id}]");
+            assert_eq!(form(&key), (json!("jit"), Value::Null), "{key}");
+        }
+        // Every handler ran its code.
+        assert_eq!(calls, ids.len() as u64);
         let (off, ..) = run(Jit::Off);
         assert_eq!(results, off);
     }
@@ -659,5 +640,204 @@ console.log(JSON.stringify(states));
             page_states(&[EMPTY, BROKEN, EMPTY, EMPTY], 3),
             [1, -2, 1, -3]
         );
+    }
+
+    /// Module `name` of `code` run by `run` interpreted and through the typed tier, where the
+    /// functions `keys` run their code: the two outcomes (what `run` gives and the module's
+    /// state after), which must be equal.
+    fn tier_and_interpreted(
+        name: &str,
+        code: &str,
+        keys: &[&str],
+        run: impl Fn(&mut App) -> Value,
+    ) -> Value {
+        let outcome = |jit: Jit| {
+            with_jit(jit, || {
+                let mut app = app();
+                ts(&mut app, name, "", code).unwrap();
+                if jit == Jit::Wait {
+                    let d = app.invoke("script.describe", json!({ "module": name }));
+                    let d = d.unwrap();
+                    for key in keys {
+                        let all = d["functions"].as_array().unwrap().iter();
+                        let f = all.clone().find(|f| f["key"] == *key);
+                        let f = f.unwrap_or_else(|| panic!("{key}: {d}"));
+                        assert_eq!(f["form"], "jit", "{f}");
+                    }
+                }
+                let r = run(&mut app);
+                (r, state(&app, name))
+            })
+        };
+        let before = compiled_calls();
+        let tier = outcome(Jit::Wait);
+        assert!(
+            compiled_calls() > before,
+            "nothing ran the typed tier's code"
+        );
+        let interpreted = outcome(Jit::Off);
+        assert_eq!(tier, interpreted);
+        tier.0
+    }
+
+    fn f32s(app: &App, e: luna_ecs::Entity, name: &str) -> Vec<u32> {
+        let bytes = read(app, e, name).unwrap_or_default();
+        let (fours, _) = bytes.as_chunks::<4>();
+        fours.iter().map(|b| u32::from_ne_bytes(*b)).collect()
+    }
+
+    #[test]
+    fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map_through_the_typed_tier() {
+        let _serial = serial();
+        let code = r#"import { capability, component, f32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Health = component("t.alias::Health", { current: f32, max: f32 });
+
+export function load(): void {
+  capability({ id: "t.alias.hit", effects: "mutating", summary: "Hits `a`, `b` and `a` again.",
+    args: { a: "entity", b: "entity", amount: "number" } },
+    (cx: CapabilityContext, { a, b, amount }: { a: Entity; b: Entity; amount: number }) => {
+    const hurt = new Map<Entity, { current: number; max: number }>();
+    let hits = 0;
+    for (const target of [a, b, a]) {
+      const h = hurt.get(target) ?? cx.registry.get(target, Health);
+      if (!h) continue;
+      hurt.set(target, h);
+      h.current = Math.max(0, Math.fround(h.current - amount));
+      hits++;
+    }
+    for (const [target, h] of hurt) cx.commands.insert(target, Health, h);
+    return { hits, hurt: hurt.size };
+  });
+}
+"#;
+        let keys = ["main.ts#load/capability[t.alias.hit]"];
+        let r = tier_and_interpreted("t.alias", code, &keys, |app| {
+            let health = |c: f32, m: f32| [c.to_ne_bytes(), m.to_ne_bytes()].concat();
+            let a = spawn(app, &[("t.alias::Health", &health(10.0, 10.0))]);
+            let b = spawn(app, &[("t.alias::Health", &health(2.5, 10.0))]);
+            let none = spawn(app, &[]);
+            let hit = |app: &mut App, a: luna_ecs::Entity, b: luna_ecs::Entity| {
+                let args = json!({ "a": a.to_bits(), "b": b.to_bits(), "amount": 3.1 });
+                app.invoke("t.alias.hit", args).unwrap()
+            };
+            let results = [hit(app, a, b), hit(app, none, b)];
+            app.update();
+            json!([
+                results,
+                f32s(app, a, "t.alias::Health"),
+                f32s(app, b, "t.alias::Health")
+            ])
+        });
+        // `a` is hit twice through the one record the map and the local both hold.
+        let bits = |x: f32| x.to_bits();
+        let twice = 10.0f32 - 3.1 - 3.1;
+        assert_eq!(
+            r,
+            json!([
+                [{ "hits": 3, "hurt": 2 }, { "hits": 1, "hurt": 1 }],
+                [bits(twice), bits(10.0)],
+                [bits(0.0), bits(10.0)],
+            ])
+        );
+    }
+
+    #[test]
+    fn module_cells_written_by_typed_tier_code_are_seen_by_the_interpreted_body_and_reset_by_reload()
+     {
+        let _serial = serial();
+        // `total` is the file's, `runs` is `load`'s; the system and `bump` write them through
+        // the tier, and `peek`, which builds a string, reads them interpreted.
+        let code = r#"import { capability, component, f64, system } from "luna";
+import type { CapabilityContext, Chunk } from "luna";
+
+export const Seen = component("t.cell::Seen", { runs: f64, total: f64 });
+let total = -0.5;
+
+export function load(): void {
+  let runs = 10, spare = 1;
+  system({ name: "t.cell.count", stage: "fixed", query: { write: [Seen] },
+    run(chunk: Chunk) {
+      const s = chunk.write(Seen);
+      runs++;
+      total += runs;
+      for (let i = 0; i < chunk.len; i++) {
+        s.setRuns(i, runs);
+        s.setTotal(i, total);
+      }
+    },
+  });
+  capability({ id: "t.cell.bump", effects: "mutating", summary: "Adds to the runs.",
+    args: { by: "number" } },
+    (cx: CapabilityContext, { by }: { by: number }) => {
+    runs += by;
+    spare = runs / 0 - runs / 0;
+    return { runs };
+  });
+  capability({ id: "t.cell.peek", effects: "read_only", summary: "The cells, as a script sees them." },
+    (cx: CapabilityContext) => ({ runs, total, spare: `${spare}` }));
+}
+"#;
+        let keys = [
+            "main.ts#load/system[t.cell.count].run",
+            "main.ts#load/capability[t.cell.bump]",
+        ];
+        let r = tier_and_interpreted("t.cell", code, &keys, |app| {
+            let e = spawn(app, &[("t.cell::Seen", &[0; 16])]);
+            let peek = |app: &mut App| app.invoke("t.cell.peek", json!({})).unwrap();
+            let seen = |app: &App| {
+                let b = read(app, e, "t.cell::Seen").unwrap();
+                let f = |k: usize| f64::from_ne_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
+                json!([f(0), f(1)])
+            };
+            let mut out = vec![peek(app)];
+            app.run_fixed(2);
+            out.extend([seen(app), peek(app)]);
+            out.push(app.invoke("t.cell.bump", json!({ "by": 2.5 })).unwrap());
+            app.run_fixed(1);
+            out.extend([seen(app), peek(app)]);
+            // A reload declares the bindings again, and compiles the code again.
+            app.reload_module("t.cell").unwrap();
+            out.push(peek(app));
+            app.run_fixed(1);
+            out.extend([seen(app), peek(app)]);
+            json!(out)
+        });
+        assert_eq!(r[0], json!({ "runs": 10, "total": -0.5, "spare": "1" }));
+        assert_eq!(r[1], json!([12.0, 22.5]));
+        assert_eq!(r[2], json!({ "runs": 12, "total": 22.5, "spare": "1" }));
+        assert_eq!(r[3], json!({ "runs": 14.5 }));
+        assert_eq!(r[4], json!([15.5, 38.0]));
+        assert_eq!(r[5], json!({ "runs": 15.5, "total": 38, "spare": "NaN" }));
+        assert_eq!(r[6], json!({ "runs": 10, "total": -0.5, "spare": "1" }));
+        assert_eq!(r[7], json!([11.0, 10.5]));
+    }
+
+    #[test]
+    fn every_callback_and_helper_of_the_example_modules_runs_through_the_typed_tier() {
+        let _serial = serial();
+        // Registration (`load`) runs interpreted by rule; nothing else does.
+        let counts = [5, 2, 1, 4];
+        with_jit(Jit::Wait, || {
+            for ((make, dir), jit) in example_modules().into_iter().zip(counts) {
+                let mut app = make();
+                app.update();
+                let list = app.invoke("script.list", json!({})).unwrap();
+                let entry = &list["scripts"][0];
+                let name = entry["name"].as_str().unwrap();
+                let d = app.invoke("script.describe", json!({ "module": name }));
+                let d = d.unwrap();
+                let not: Vec<&Value> = (d["functions"].as_array().unwrap().iter())
+                    .filter(|f| {
+                        f["form"] != "jit" && !f["key"].as_str().unwrap().ends_with("#load")
+                    })
+                    .collect();
+                assert!(not.is_empty(), "{dir}: {not:#?}");
+                assert_eq!(entry["jit"], jit, "{dir}: {entry:#}");
+                assert_eq!(entry["interpreted"], 1, "{dir}: {entry:#}");
+                assert_eq!(entry["jit_error"], Value::Null, "{dir}: {entry:#}");
+            }
+        });
     }
 }
