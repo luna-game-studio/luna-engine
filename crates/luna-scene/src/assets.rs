@@ -1373,6 +1373,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             let fix = args["fix"].as_bool() == Some(true);
             let path = string(&args, "path")?.map(normalize).transpose()?;
             let empty = json!({ "errors": [], "fixed": [], "repairs": [], "hashed": 0 });
+            // A string or translation table is no entity file: `check_strings` and `check_docs`
+            // check it.
+            if path.as_deref().is_some_and(index::is_table) {
+                return Ok(empty);
+            }
             if args["data"].is_object() {
                 let mut out = empty;
                 let at = path.as_deref().unwrap_or("data");
