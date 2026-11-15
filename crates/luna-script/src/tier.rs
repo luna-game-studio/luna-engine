@@ -201,6 +201,13 @@ pub(crate) fn link(
     if jit == 0 {
         return;
     }
+    // The cells the tier's functions use are the cell block's, wherever the source uses them.
+    let used = tiered.iter().flat_map(|f| f.cells.iter().copied());
+    let used: std::collections::BTreeSet<usize> = used.collect();
+    let cells = crate::library::cell_rewrites(&description, used, program, &source, &mut ours);
+    let Ok(cells) = cells.inspect_err(|why| report["jit_error"] = json!(why)) else {
+        return;
+    };
     report["form"] = json!("jit");
     for (file, rewrites) in ours {
         plans.entry(file).or_default().extend(rewrites);
@@ -219,6 +226,7 @@ pub(crate) fn link(
     };
     let linked = linked.insert(Linked::new(&typed.name));
     linked.enums = crate::library::enums(&description, plans);
+    linked.cells = cells;
     report["link"] = json!(linked.link);
     for f in tiered {
         linked.keys.insert(f.key.clone(), f.id);
