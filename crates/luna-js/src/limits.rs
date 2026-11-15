@@ -164,7 +164,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 18] = [
+pub const CHARGES: [Charge; 19] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -236,5 +236,9 @@ pub const CHARGES: [Charge; 18] = [
     Charge {
         work: "JSON.parse and JSON.stringify",
         per: "64 code units of the text read, 64 bytes of the text written, and member written",
+    },
+    Charge {
+        work: "case conversion and normalization",
+        per: "code unit (toLowerCase, toUpperCase and their locale forms, normalize)",
     },
 ];

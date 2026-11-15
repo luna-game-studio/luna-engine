@@ -80,6 +80,7 @@ pub const EDGES: &[&str] = &[
     "\"\\u00e9a\\u00ff\"",
     "\"\\u20ac\\uD83D\\uDE00b\"",
     "\"\\t a%41\\u3000\"",
+    "\"A\\u03a3\\u0345 stra\\u00dfe\\ufb03 \\u0130\\u1e9b\\u0323\\uac01\\u1100\\u1161\"",
 ];
 
 /// How an operator is written around its operands.
@@ -267,6 +268,14 @@ const CALLS: &[&str] = &[
     "String(@).trimEnd()",
     "String(@).isWellFormed()",
     "String(@).toWellFormed()",
+    "String(@).toUpperCase()",
+    "String(@).toLowerCase()",
+    "String(@).toLocaleUpperCase()",
+    "String(@).normalize()",
+    "String(@).normalize(@)",
+    "String(@).normalize(\"NFD\")",
+    "String(@).normalize(\"NFKC\")",
+    "String(@).normalize(\"NFKD\")",
     "String(@).anchor(String(@))",
     "String.prototype.at.call(@, @)",
     "String.prototype.concat.call(@, @)",

@@ -1,5 +1,5 @@
 //! `String`: the function, `fromCharCode`, `fromCodePoint` and `raw`, and the prototype's
-//! methods but those of regular expressions, case mapping, normalization and locales. A
+//! methods but those of regular expressions and `localeCompare`. A
 //! method reads the code units where they are stored, a byte or two each, and makes a string
 //! a byte per unit while every unit fits one.
 
@@ -64,10 +64,20 @@ pub(super) fn install(rt: &mut Runtime) {
     }
     rt.methods(
         &prototype,
-        &[("toString", 0, this_string), ("valueOf", 0, this_string)],
+        &[
+            ("toString", 0, this_string),
+            ("valueOf", 0, this_string),
+            ("toLowerCase", 0, to_lower_case),
+            ("toUpperCase", 0, to_upper_case),
+            // Locale-independent until Intl gives them a locale.
+            ("toLocaleLowerCase", 0, to_lower_case),
+            ("toLocaleUpperCase", 0, to_upper_case),
+        ],
     );
     annex_b::install_html_methods(rt, &prototype);
     rt.link(&string, &prototype);
+    // Official QuickJS adds it after the rest, with its Unicode tables.
+    rt.method(&prototype, "normalize", 0, normalize);
 }
 
 /// `String(value)`: the value as a string, a symbol as its description.
@@ -494,6 +504,60 @@ fn pad(rt: &mut Runtime, this: &Value, args: &[Value], method: &str) -> Completi
         fill(&mut builder);
     }
     Ok(builder.finish(&mut rt.heap).into())
+}
+
+/// The code units of `text`, two bytes each, after a unit of fuel for each: what case
+/// conversion and normalization read, a table lookup a code unit.
+fn wide_units(rt: &mut Runtime, text: &JsString) -> Result<Vec<u16>, Exception> {
+    rt.charge(text.len() as u64)?;
+    Ok(text.units().collect())
+}
+
+/// `units` as a new string, after checking that it may be made.
+fn from_units(rt: &mut Runtime, units: Vec<u16>) -> Completion {
+    room(rt, units.len(), units.iter().all(|unit| *unit < 0x100))?;
+    Ok(JsString::from_utf16(&mut rt.heap, &units).into())
+}
+
+fn to_lower_case(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let text = this_text(rt, &this, "toLowerCase")?;
+    let units = wide_units(rt, &text)?;
+    from_units(rt, unicode::to_lower_case(&units))
+}
+
+fn to_upper_case(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let text = this_text(rt, &this, "toUpperCase")?;
+    let units = wide_units(rt, &text)?;
+    from_units(rt, unicode::to_upper_case(&units))
+}
+
+fn normalize(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
+    let rt = &mut *call.rt;
+    let text = this_text(rt, &this, "normalize")?;
+    let form = match arg(args, 0) {
+        form if form.is_undefined() => unicode::Form::Nfc,
+        form => {
+            let name = rt.to_string(&form)?;
+            let found = match name.as_latin1() {
+                Some(bytes) => std::str::from_utf8(bytes)
+                    .ok()
+                    .and_then(unicode::Form::from_name),
+                None => None,
+            };
+            match found {
+                Some(form) => form,
+                None => {
+                    return Err(
+                        rt.range_error("the normalization form must be NFC, NFD, NFKC or NFKD")
+                    );
+                }
+            }
+        }
+    };
+    let units = wide_units(rt, &text)?;
+    from_units(rt, unicode::normalize(&units, form))
 }
 
 fn trim(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {

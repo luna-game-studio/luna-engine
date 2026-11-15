@@ -823,3 +823,55 @@ fn property_escapes_stand_for_the_code_points_test262_lists_for_them() {
     }
     assert_eq!(files, 441);
 }
+
+/// What `source` prints; fails on an exception.
+fn printed(source: &str) -> String {
+    let mut host = luna_js::testing::Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn normalize_with_an_unknown_form_throws_a_range_error() {
+    // Node 24.
+    let source = r#"
+        var s = 'ẛ̣';
+        print(s.normalize() === s.normalize('NFC'), s.normalize(undefined) === s.normalize('NFC'));
+        print(escape(s.normalize('NFD')), escape(s.normalize('NFKC')), escape(s.normalize('NFKD')));
+        var forms = ['nfc', 'NFC ', '', null];
+        for (var i = 0; i < forms.length; i++) {
+            try { s.normalize(forms[i]); print('no error'); } catch (e) { print(e.constructor === RangeError); }
+        }
+        try { String.prototype.normalize.call(null); } catch (e) { print(e.constructor === TypeError); }
+        print(String.prototype.normalize.length, String.prototype.normalize.name);
+    "#;
+    let expected = "true true
+%u017F%u0323%u0307 %u1E69 s%u0323%u0307
+true
+true
+true
+true
+true
+0 normalize
+";
+    assert_eq!(printed(source), expected);
+}
+
+#[test]
+fn string_case_methods_map_by_unicode_s_full_mappings() {
+    // Node 24.
+    let source = r#"
+        print(escape('straße ﬃ İ'.toUpperCase()), escape('İ ΣΣ AΣ.'.toLowerCase()));
+        print('Abc'.toLocaleUpperCase(), 'Abc'.toLocaleLowerCase(), escape('𐐀\uD800'.toLowerCase()));
+        print(String.prototype.toUpperCase.call(12), String.prototype.toLowerCase.length, String.prototype.toLocaleUpperCase.length);
+        try { String.prototype.toLowerCase.call(undefined); } catch (e) { print(e.constructor === TypeError); }
+    "#;
+    let expected = "STRASSE%20FFI%20%u0130 i%u0307%20%u03C3%u03C2%20a%u03C2.
+ABC abc %uD801%uDC28%uD800
+12 0 0
+true
+";
+    assert_eq!(printed(source), expected);
+}

@@ -89,8 +89,7 @@ list("Date", Date, [], []);
 list("Date.prototype", Date.prototype, [], []);
 list("String", String, [], []);
 list("String.prototype", String.prototype, [], [
-    "match", "matchAll", "search", "split", "replace", "replaceAll", "toLowerCase",
-    "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "normalize", "localeCompare",
+    "match", "matchAll", "search", "split", "replace", "replaceAll", "localeCompare",
     "[Symbol.iterator]",
 ]);
 

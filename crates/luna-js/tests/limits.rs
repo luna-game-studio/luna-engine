@@ -659,6 +659,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var text = '[' + '1,'.repeat(1 << 20) + '1]';",
             "JSON.parse(text);",
         ),
+        (
+            "case conversion and normalization",
+            "var text = '\\u1E9B\\u0323'.repeat(1 << 18);",
+            "text.normalize('NFKD');",
+        ),
     ];
     cases
         .into_iter()
@@ -1038,6 +1043,29 @@ fn a_unit_of_fuel_spent_writing_a_number_takes_about_as_long_as_a_loop_s() {
         println!("{work}: {:.2} times a loop's", unit / plain);
         // Measured in a debug build on an Intel Core i5-14490F (load 10 to 12): 0.24 to 1.2
         // times as long; 22 times for the text of 5e-324 before the work was charged.
+        assert!(
+            unit < 4.0 * plain,
+            "{work}: {unit:e} s a unit, {plain:e} s for a loop's"
+        );
+    }
+}
+
+#[test]
+fn a_unit_of_fuel_spent_on_case_or_normalization_takes_about_as_long_as_a_loop_s() {
+    let plain = time_per_unit_of("i + 1");
+    // Sigmas between case-ignorable letters look up two properties for each character.
+    let setup = "var greek = ('A\\u03A3\\u0345\\u00AD.\\u03A3').repeat(400), wide = '\\uFDFA\\u1E9B\\u0323\\uAC01'.repeat(400);";
+    for work in [
+        "greek.toLowerCase()",
+        "greek.toUpperCase()",
+        "wide.toLowerCase()",
+        "wide.normalize('NFC')",
+        "wide.normalize('NFD')",
+        "wide.normalize('NFKC')",
+        "wide.normalize('NFKD')",
+    ] {
+        let unit = time_per_unit_after(setup, work);
+        println!("{work}: {:.2} times a loop's", unit / plain);
         assert!(
             unit < 4.0 * plain,
             "{work}: {unit:e} s a unit, {plain:e} s for a loop's"

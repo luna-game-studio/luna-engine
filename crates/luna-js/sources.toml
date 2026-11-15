@@ -1,4 +1,4 @@
-# What luna-js is checked against. Neither is vendored: tools/fetch-js-sources.sh fetches
+# What luna-js is checked against and generates its Unicode tables from. None is vendored: tools/fetch-js-sources.sh fetches
 # each once, at its commit, into the directory LUNA_JS_SOURCES names or ~/.cache/luna,
 # under the name of its table. A pin moves by a change that says so.
 
@@ -11,3 +11,11 @@ commit = "2e58f87d8350ad51224617a041c6e041d52f8444"
 [quickjs]
 repository = "https://github.com/bellard/quickjs.git"
 commit = "e585640ffa2cf88ce7c2d587583c6fe15928ec2f"
+
+# The Unicode Character Database the tables of `unicode` are generated from: the version
+# test262's property-escape tests at its pin name. Each file is fetched from `ucd` or, for
+# the emoji sequences, from `emoji`, into one directory named by the version.
+[unicode]
+version = "17.0.0"
+ucd = "https://www.unicode.org/Public/17.0.0/ucd"
+emoji = "https://www.unicode.org/Public/emoji/17.0"
