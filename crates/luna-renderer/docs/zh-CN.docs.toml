@@ -3,9 +3,9 @@
 summary = "屏幕空间环境光遮蔽，一个后处理设置组。"
 keywords = ["环境光遮蔽", "屏幕空间遮蔽", "缝隙变暗"]
 details = '''
-`ambient_occlusion`（0 关闭，1 时缝隙里完全变暗）是像素周围的几何体为表面周围的半球（表面这部分光来自 `luna-renderer::Sky`）留出了多少开口：每个视图由一个单独的通道根据深度缓冲和 `ao_radius` 米内的法线测量一次（这个半径限制在帧高度的十分之一以内，跨度不到帧高度 2% 的地方逐渐淡出），并在光照读取之前沿每个表面过滤。它只会去掉间接光，透明表面不受它影响。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
+`ambient_occlusion`（0 关闭，1 完整效果）是效果的强度：表面的间接光（来自 `luna-renderer::Sky`）乘以 1 减去 `ambient_occlusion` 与像素周围几何体挡住的表面周围半球比例之积，所以为 1 时，四面都被围住的表面得不到间接光。这个比例由每个视图的一个单独通道根据深度缓冲和 `ao_radius` 米内的法线测量一次（这个半径限制在帧高度的十分之一以内，跨度不到帧高度 2% 的地方逐渐淡出），并在光照读取之前沿每个表面过滤。它只会去掉间接光，透明表面不受它影响。读取和混合方式与 `luna-renderer::BloomSettings` 相同。
 '''
-source = "47c5bdd455f7540e"
+source = "abe61f27900b825a"
 
 ["luna-renderer::AntialiasingSettings"]
 summary = "抗锯齿与锐化，一个后处理设置组。"
@@ -131,9 +131,9 @@ source = "12835527412c3a52"
 summary = "在光照后的帧上方每帧绘制的调试几何，直到它改变或实体被销毁：实体的线条、三角形、文字和批次 blob。"
 keywords = ["调试线条", "调试绘制", "线框"]
 details = '''
-在光照后的帧上方每帧绘制的调试几何，直到它改变或实体被销毁：实体的 blob `luna-renderer::lines`、`luna-renderer::triangles`、`luna-renderer::text` 和 `luna-renderer::batch_draws`。颜色为 sRGB RGBA8，按 alpha 混合。`depth_test` 隐藏场景后方的部分；`cast_shadow` 让它的三角形和批量绘制像场景自身的几何一样，从每个投射阴影的光源向场景投下阴影（它的线条不投射阴影，也不画进阴影）。
+在光照后的帧上方每帧绘制的调试几何，直到它改变或实体被销毁：实体的 blob `luna-renderer::lines`、`luna-renderer::triangles`、`luna-renderer::text` 和 `luna-renderer::batch_draws`。颜色为 sRGB RGBA8，按 alpha 混合。`depth_test` 隐藏场景后方的部分；`cast_shadow` 让它的三角形和批量绘制像场景自身的几何一样，从每个投射阴影的光源向场景投下阴影（它的线条不投射阴影，也不会画在帧上方：投射阴影的线条集不绘制线条）。
 '''
-source = "e0de487c166b9ca9"
+source = "ad5612c752c9b489"
 
 ["luna-renderer::Material"]
 summary = "以本材质实体绘制的簇所用的表面参数和纹理（Texture 实体）。"
@@ -212,24 +212,24 @@ details = '''
 source = "e8dba83a7f000a2a"
 
 ["luna-renderer::RenderPass"]
-summary = "每帧在槽 `slot`（某个 `Slot` 名称的符号）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。"
+summary = "每帧在槽 `slot`（槽名称的符号，例如 `overlay`）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。"
 keywords = ["渲染通道", "自定义通道", "计算着色器", "渲染槽"]
 details = '''
-每帧在槽 `slot`（某个 `Slot` 名称的符号）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。`shader` 指向一个实体，它的 blob `luna-renderer::wgsl` 存放 WGSL；通道的 blob `luna-renderer::bindings` 说明其组 0 的各绑定绑定什么。`kind` 为 0，计算（入口 `main`，派发 `groups` 个工作组；设置了 `GpuBuffer` `args` 时，改用其 `args_offset` 处的参数），1，全屏（入口 `fs_main`，覆盖目标的每个像素绘制），或 2，间接绘制（入口 `vs_main` 和 `fs_main`，用 `args` 的 `args_offset` 处的参数做一次间接绘制）。绘制输出到 `GpuTexture` `target`，没有时输出到该槽的帧图像。采样自己正在绘制的帧图像的通道，看到的是通道之前的图像。帧图像的大小是帧的绘制尺寸，即目标尺寸乘以 `render_scale`。`overlay` 槽的 `output` 也是如此，但在时间解析放大的帧中（`antialiasing` 为 2，受光照的视图）除外：那里的 `output` 是目标尺寸，其他帧图像仍是帧的尺寸，按像素下标读取它们的通道要在那里缩放坐标。`ui` 槽的 `output` 始终是目标尺寸。
+每帧在槽 `slot`（槽名称的符号，例如 `overlay`）录制的 GPU 工作，在该槽的通道中按 `order` 排序（再按实体）。各槽按帧中运行的顺序为：`simulate`（剔除之前的计算：毛发、粒子），`after_gbuffer`（G-buffer 写入之后：贴花、额外的 G-buffer 写入），`after_lighting`（紧接光照之后，写入 HDR 图像），`post_process`（就在色调映射之前，写入 HDR 图像），`overlay`（色调映射和调试线条之后，写入输出图像）和 `ui`（UI 之后，写入输出图像）。`shader` 指向一个实体，它的 blob `luna-renderer::wgsl` 存放 WGSL；通道的 blob `luna-renderer::bindings` 说明其组 0 的各绑定绑定什么。`kind` 为 0，计算（入口 `main`，派发 `groups` 个工作组；设置了 `GpuBuffer` `args` 时，改用其 `args_offset` 处的参数），1，全屏（入口 `fs_main`，覆盖目标的每个像素绘制），或 2，间接绘制（入口 `vs_main` 和 `fs_main`，用 `args` 的 `args_offset` 处的参数做一次间接绘制）。绘制输出到 `GpuTexture` `target`，没有时输出到该槽的帧图像。采样自己正在绘制的帧图像的通道，看到的是通道之前的图像。帧图像的大小是帧的绘制尺寸，即目标尺寸乘以 `render_scale`。`overlay` 槽的 `output` 也是如此，但在时间解析放大的帧中（`antialiasing` 为 2，受光照的视图）除外：那里的 `output` 是目标尺寸，其他帧图像仍是帧的尺寸，按像素下标读取它们的通道要在那里缩放坐标。`ui` 槽的 `output` 始终是目标尺寸。
 '''
-source = "fe4ca3d0c40d5b5c"
+source = "f017ba6ceb55baff"
 
 ["luna-renderer::RenderSettings"]
 summary = "`luna.renderer` 单例上的渲染器设置，每帧读取。"
 keywords = ["渲染设置", "调试视图", "渲染缩放", "阴影贴图"]
 details = '''
-`luna.renderer` 单例上的渲染器设置，每帧读取。由游戏写入；agent 在 `script.eval` 中用 `luna.registry.set` 设置它们。`debug_view` 是以编号表示的 `DebugView`；`lod_threshold_px` 是绘制的簇允许的最大屏幕空间误差，以像素计；`occlusion` 打开基于深度金字塔（HZB）的两遍遮挡剔除，它从不改变图像；`backface_culling` 剔除法线锥背向眼睛的簇以及背面三角形，这不改变封闭不透明网格的图像；封闭的透明网格打开它时只有一层，关闭时有两层；`render_scale` 是帧的绘制尺寸占目标尺寸的比例。在受光照的视图中 `antialiasing` 为 2 时，由时间解析放大：它的历史是目标尺寸，并跨帧积累比帧像素更细的细节，此时泛光、色调映射、调试叠加层和 `overlay` 槽都以目标尺寸工作。用其他抗锯齿方式时，以及在调试视图中，色调映射、抗锯齿和调试叠加层之后的放大通道把它恢复到目标尺寸（1.0 按完整尺寸绘制，只为 `luna-renderer::AntialiasingSettings.sharpen` 运行这个通道）；`shadow_map_size`（默认 2048，16 到 8192）是太阳阴影每张级联贴图的边长，以纹素计，`shadow_cascades`（默认 4，1 到 4）是阴影范围分成的级联数，每一级的终点是下一级终点的一半；画进纹理的视图使用的贴图边长取 `shadow_map_size` 和纹理长边两倍向上取整到 2 的幂两者中的较小值，所以小视图使用小贴图。这些是渲染器自己的开关，对每个视图都相同，体积不会改变它们；视图的画面风格在后处理设置组中（`luna-renderer::BloomSettings` 等），由体积混合。
+`luna.renderer` 单例上的渲染器设置，每帧读取。由游戏写入；agent 在 `script.eval` 中用 `luna.registry.set` 设置它们。`debug_view` 是输出所显示视图的编号，0 是受光照的帧，1 到 11 是第一个示例标题列出的调试视图；`lod_threshold_px` 是绘制的簇允许的最大屏幕空间误差，以像素计；`occlusion` 打开基于深度金字塔（HZB）的两遍遮挡剔除，它从不改变图像；`backface_culling` 剔除法线锥背向眼睛的簇以及背面三角形，这不改变封闭不透明网格的图像；封闭的透明网格打开它时只有一层，关闭时有两层；`render_scale` 是帧的绘制尺寸占目标尺寸的比例。在受光照的视图中 `antialiasing` 为 2 时，由时间解析放大：它的历史是目标尺寸，并跨帧积累比帧像素更细的细节，此时泛光、色调映射、调试叠加层和 `overlay` 槽都以目标尺寸工作。用其他抗锯齿方式时，以及在调试视图中，色调映射、抗锯齿和调试叠加层之后的放大通道把它恢复到目标尺寸（1.0 按完整尺寸绘制，只为 `luna-renderer::AntialiasingSettings.sharpen` 运行这个通道）；`shadow_map_size`（默认 2048，16 到 8192）是太阳阴影每张级联贴图的边长，以纹素计，`shadow_cascades`（默认 4，1 到 4）是阴影范围分成的级联数，每一级的终点是下一级终点的一半；画进纹理的视图使用的贴图边长取 `shadow_map_size` 和纹理长边两倍向上取整到 2 的幂两者中的较小值，所以小视图使用小贴图。这些是渲染器自己的开关，对每个视图都相同，体积不会改变它们；视图的画面风格在后处理设置组中（`luna-renderer::BloomSettings` 等），由体积混合。
 
 `luna.renderer` 单例持有它和项目的后处理设置组，每种一个。
 '''
 examples.1.title = "按簇给像素着色（0 光照，1 反照率，2 法线，3 簇，4 LOD，5 速度，6 反射，7 级联，8 深度，9 天空，10 雾，11 光照复杂度）"
 examples.2.title = "调整剔除：更粗的 LOD，不做遮挡剔除和背面剔除"
-source = "0460f3a2847b23b6"
+source = "81542f9ea61226b1"
 
 ["luna-renderer::Sky"]
 summary = "天空：没有表面处绘制的内容，以及它以绘制时的辐亮度送给每个表面的光。"
@@ -328,14 +328,14 @@ steps = [
     "生成 `Camera`、`DirectionalLight` / `PointLight` / `SpotLight` 和 `MeshInstance` 实体（带 `luna-scene::Transform`）；网格是 `Mesh` 实体，材质是 `Material` 组件。",
     "用 `render.stats` 读取帧的计数：可见的簇和三角形、被剔除的簇、上传量。",
     "用 `luna.renderer` 单例上的后处理设置组（`luna-renderer::BloomSettings`、`luna-renderer::ExposureSettings`、`luna-renderer::ToneMappingSettings`、`luna-renderer::ColorGradingSettings`、`luna-renderer::CameraArtifactsSettings`、`luna-renderer::DepthOfFieldSettings`、`luna-renderer::MotionBlurSettings`、`luna-renderer::AntialiasingSettings`、`luna-renderer::AmbientOcclusionSettings`、`luna-renderer::ReflectionSettings`）给帧定下画面风格，并放置持有各自要改的组的 `luna-renderer::PostFxVolume` 盒子，它们在相机所在的位置混合进来。",
-    "切换输出显示的内容（`debug_view`：0 光照，1 反照率，2 法线，3 簇，4 LOD，5 运动，灰色表示静止，6 反射，即每个表面自己反射的内容：环境，加上屏幕空间反射代替它的部分，天空处为黑色，7 级联，红色随像素所在的平行光阴影级联升高，8 深度，离眼睛最近处最亮，什么都没画的地方为黑色，9 天空，左半边是它最精细的 mip，右半边是最粗糙的，10 雾，显示雾自己混入之前的辐亮度，有透明表面或发丝覆盖像素时显示最近那一个的，11 光照复杂度，红色是像素循环遍历的光源数，绿色是其中照到它的光源数，各以 32 为满：即光照通道的循环，或者在透明表面或发丝覆盖像素处，最近那一个自己的循环），并用 `script.eval` 设置 `luna.renderer` 单例上的 `luna-renderer::RenderSettings` 来调整剔除（`lod_threshold_px`、`occlusion`、`backface_culling`）。",
+    "切换输出显示的内容（`debug_view`：0 光照，1 反照率，2 法线，3 簇，4 LOD，5 速度，灰色表示静止，6 反射，即每个表面自己反射的内容：环境，加上屏幕空间反射代替它的部分，天空处为黑色，7 级联，红色随像素所在的平行光阴影级联升高，8 深度，离眼睛最近处最亮，什么都没画的地方为黑色，9 天空，左半边是它最精细的 mip，右半边是最粗糙的，10 雾，显示雾自己混入之前的辐亮度，有透明表面或发丝覆盖像素时显示最近那一个的，11 光照复杂度，红色是像素循环遍历的光源数，绿色是其中照到它的光源数，各以 32 为满：即光照通道的循环，或者在透明表面或发丝覆盖像素处，最近那一个自己的循环），并用 `script.eval` 设置 `luna.renderer` 单例上的 `luna-renderer::RenderSettings` 来调整剔除（`lod_threshold_px`、`occlusion`、`backface_culling`）。",
     "用 `render.screenshot` 保存最后一帧，或用 `render.frame.describe` 读取编译后的渲染图。",
 ]
 details = '''
 每个不透明网格都作为 `luna-vgeo` 网格的簇来绘制。剔除在 GPU 上进行（先是实例，然后沿 BVH 向下到簇，包括 LOD 切分、视锥、背面和两遍 HZB 遮挡测试）。光栅化只写可见性缓冲（簇 id 和三角形 id）和深度；一个计算着色器的材质解析把每个像素的表面重建到 G-buffer 中（`albedo_metal`、`normal_rough`、`emissive`），一个计算着色器的光照通道把它着色为 HDR，最后由色调映射写出输出。模块以 `RenderPass` 实体的形式在渲染槽中添加 GPU 工作。
 '''
 examples.1.title = "显示法线，然后读取帧的计数"
-source = "e49a48cd55b667eb"
+source = "894c2512602d3498"
 
 ["op.render.scene"]
 summary = "用数据为渲染器搭一个小的受光场景：一个网格、一个材质、一个实例、一个相机和一个光源。"
