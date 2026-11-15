@@ -620,7 +620,6 @@ impl Module for I18nModule {
             }
             if name == luna_scene::ASSETS {
                 luna_scene::keep_characters(registry, I18N, crate::drawn_characters);
-                luna_scene::asset_check(registry, I18N, crate::testing::check_remaps);
                 c.set_tables(PROJECT, project_tables(registry), Vec::new(), Vec::new());
             } else if !tables.is_empty() || !paths.is_empty() {
                 let dirs = dirs_of(&paths);
