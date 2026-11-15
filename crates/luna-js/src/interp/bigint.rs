@@ -68,7 +68,10 @@ impl Runtime {
     }
 
     /// ECMA-262's StringToBigInt: `None` when the string is not an integer.
-    pub(crate) fn string_to_bigint(&mut self, string: &JsString) -> Result<Option<Limbs>, Exception> {
+    pub(crate) fn string_to_bigint(
+        &mut self,
+        string: &JsString,
+    ) -> Result<Option<Limbs>, Exception> {
         self.charge(string.len() as u64)?;
         let units: Vec<u16> = string.units().collect();
         let Some((negative, radix, digits)) = luna_js_num::integer_text(&units, false) else {
@@ -77,7 +80,9 @@ impl Runtime {
         self.charge(bigint::conversion_cost(digits.len() / 16))?;
         let limbs = match bigint::from_digits(radix, &digits) {
             Ok(limbs) => limbs,
-            Err(TooLarge) => return Err(self.range_error("the BigInt would be larger than 2^20 bits")),
+            Err(TooLarge) => {
+                return Err(self.range_error("the BigInt would be larger than 2^20 bits"));
+            }
         };
         match negative {
             true => self.bigint_result(bigint::neg(&limbs)).map(Some),
@@ -99,7 +104,11 @@ impl Runtime {
     }
 
     /// The text of a BigInt in `radix`, charged per limb operation.
-    pub(crate) fn bigint_to_string(&mut self, big: &BigInt, radix: u32) -> Result<JsString, Exception> {
+    pub(crate) fn bigint_to_string(
+        &mut self,
+        big: &BigInt,
+        radix: u32,
+    ) -> Result<JsString, Exception> {
         self.charge(bigint::conversion_cost(big.len()))?;
         let text = bigint::to_string(&big.limbs(), radix);
         self.string_room(text.len(), true)?;
@@ -107,7 +116,12 @@ impl Runtime {
     }
 
     /// The operator `op` on two BigInts.
-    pub(crate) fn bigint_binary(&mut self, op: Op, a: &BigInt, b: &BigInt) -> Result<Value, Exception> {
+    pub(crate) fn bigint_binary(
+        &mut self,
+        op: Op,
+        a: &BigInt,
+        b: &BigInt,
+    ) -> Result<Value, Exception> {
         let (x, y) = (a.limbs(), b.limbs());
         let (la, lb) = (x.len() as u64, y.len() as u64);
         let cost = match op {
@@ -140,8 +154,14 @@ impl Runtime {
             }
             Op::Shl | Op::Shr => {
                 // A shift past what any BigInt holds is clamped: it is 0, −1 or too large.
-                let amount = b.as_i64().unwrap_or(if b.is_negative() { i64::MIN } else { i64::MAX });
-                let amount = if op == Op::Shr { amount.saturating_neg() } else { amount };
+                let amount =
+                    b.as_i64()
+                        .unwrap_or(if b.is_negative() { i64::MIN } else { i64::MAX });
+                let amount = if op == Op::Shr {
+                    amount.saturating_neg()
+                } else {
+                    amount
+                };
                 let shifted = bigint::shift_left(&x, amount);
                 // Charged once done: a shift's work is at most the bound's limbs.
                 if let Ok(limbs) = &shifted {
@@ -175,7 +195,11 @@ impl Runtime {
 
     /// How a BigInt compares with a Number, a string or another BigInt that is not a
     /// Number; `None` when they do not compare (NaN, a string that is no integer).
-    pub(crate) fn bigint_compare(&mut self, big: &BigInt, other: &Value) -> Result<Option<Ordering>, Exception> {
+    pub(crate) fn bigint_compare(
+        &mut self,
+        big: &BigInt,
+        other: &Value,
+    ) -> Result<Option<Ordering>, Exception> {
         let limbs = big.limbs();
         if let Some(x) = other.as_number() {
             return Ok(bigint::cmp_f64(&limbs, x));

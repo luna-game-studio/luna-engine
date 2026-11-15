@@ -167,7 +167,10 @@ impl<'a> Compiler<'a, '_> {
             Expression::BigIntLiteral(literal) => {
                 let limbs = bigint_of(literal)?;
                 let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
-                let constant = self.f().b.constant(crate::bytecode::Constant::Value(value.into()));
+                let constant = self
+                    .f()
+                    .b
+                    .constant(crate::bytecode::Constant::Value(value.into()));
                 self.emit(Op::LoadConst, &[dst, constant]);
             }
             Expression::StringLiteral(literal) => {
@@ -749,7 +752,12 @@ fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
 fn bigint_of(literal: &oxc_ast::ast::BigIntLiteral) -> Result<crate::bigint::Limbs, SyntaxError> {
     let raw = literal.raw.as_deref().unwrap_or(literal.value.as_str());
     let units: Vec<u16> = raw.trim_end_matches('n').encode_utf16().collect();
-    let too_large = || SyntaxError::new("the BigInt literal is larger than 2^20 bits", literal.span.start);
+    let too_large = || {
+        SyntaxError::new(
+            "the BigInt literal is larger than 2^20 bits",
+            literal.span.start,
+        )
+    };
     let (_, radix, digits) = luna_js_num::integer_text(&units, true).ok_or_else(too_large)?;
     crate::bigint::from_digits(radix, &digits).map_err(|_| too_large())
 }

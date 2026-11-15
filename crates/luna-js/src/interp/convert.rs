@@ -235,10 +235,13 @@ impl Runtime {
         if let Some(object) = value.to_ref::<JsObject>() {
             return Ok(object);
         }
+        if let Some(string) = JsString::from_value(value) {
+            let proto = self.intrinsic(Intrinsic::StringPrototype);
+            return Ok(self.string_object(&proto, string));
+        }
         let class = match type_of(value) {
             Type::Boolean => Class::Boolean(value.clone()),
             Type::Number => Class::Number(value.clone()),
-            Type::String => Class::String(value.clone()),
             Type::Symbol => Class::Symbol(value.clone()),
             Type::BigInt => Class::BigInt(value.clone()),
             _ => {
@@ -353,9 +356,7 @@ impl Runtime {
         }
         let order = match (self.to_numeric(&a)?, self.to_numeric(&b)?) {
             (Numeric::Number(x), Numeric::Number(y)) => x.partial_cmp(&y),
-            (Numeric::BigInt(x), Numeric::BigInt(y)) => {
-                self.bigint_compare(&x, &y.into())?
-            }
+            (Numeric::BigInt(x), Numeric::BigInt(y)) => self.bigint_compare(&x, &y.into())?,
             (Numeric::BigInt(x), Numeric::Number(y)) => crate::bigint::cmp_f64(&x.limbs(), y),
             (Numeric::Number(x), Numeric::BigInt(y)) => {
                 crate::bigint::cmp_f64(&y.limbs(), x).map(Ordering::reverse)

@@ -265,7 +265,9 @@ pub fn mul(a: &[u64], b: &[u64]) -> Result<Limbs, TooLarge> {
 }
 
 fn cmp_magnitudes(a: &[u64], b: &[u64]) -> Ordering {
-    a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev()))
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
 }
 
 /// The quotient and remainder of magnitudes, `v` not 0 (Knuth's algorithm D).
@@ -284,7 +286,11 @@ fn divrem_magnitudes(u: &[u64], v: &[u64]) -> (Vec<u64>, Vec<u64>) {
         while quotient.last() == Some(&0) {
             quotient.pop();
         }
-        let remainder = if rest == 0 { Vec::new() } else { vec![rest as u64] };
+        let remainder = if rest == 0 {
+            Vec::new()
+        } else {
+            vec![rest as u64]
+        };
         return (quotient, remainder);
     }
     let n = v.len();
@@ -312,7 +318,9 @@ fn divrem_magnitudes(u: &[u64], v: &[u64]) -> (Vec<u64>, Vec<u64>) {
         let num = u128::from(un[j + n]) << 64 | u128::from(un[j + n - 1]);
         let mut qhat = num / u128::from(vn[n - 1]);
         let mut rhat = num % u128::from(vn[n - 1]);
-        while qhat >= base || qhat * u128::from(vn[n - 2]) > (rhat << 64 | u128::from(un[j + n - 2])) {
+        while qhat >= base
+            || qhat * u128::from(vn[n - 2]) > (rhat << 64 | u128::from(un[j + n - 2]))
+        {
             qhat -= 1;
             rhat += u128::from(vn[n - 1]);
             if rhat >= base {
@@ -503,7 +511,11 @@ pub fn not(a: &[u64]) -> Limbs {
 pub fn cmp(a: &[u64], b: &[u64]) -> Ordering {
     let (na, nb) = (negative(a), negative(b));
     if na != nb {
-        return if na { Ordering::Less } else { Ordering::Greater };
+        return if na {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
     }
     // Normalized: of one sign, more limbs is further from 0.
     let by_length = a.len().cmp(&b.len());
@@ -630,7 +642,10 @@ pub fn conversion_cost(limbs: usize) -> u64 {
 
 /// The non-negative integer `digits` (ASCII, each below `radix`) spell.
 pub fn from_digits(radix: u32, digits: &[u8]) -> Result<Limbs, TooLarge> {
-    let first = digits.iter().position(|d| *d != b'0').unwrap_or(digits.len());
+    let first = digits
+        .iter()
+        .position(|d| *d != b'0')
+        .unwrap_or(digits.len());
     let digits = &digits[first..];
     // Each digit but the first adds at least one bit.
     if digits.len() as u64 > MAX_BITS {

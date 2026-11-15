@@ -10,8 +10,8 @@ use crate::string::JsString;
 
 pub(super) fn install(rt: &mut Runtime) {
     let object_prototype = rt.intrinsic(Intrinsic::ObjectPrototype);
-    let class = Class::String(rt.string("").into());
-    let prototype = rt.alloc_object(&object_prototype, Vec::new(), Vec::new(), class);
+    let empty = rt.string("");
+    let prototype = rt.string_object(&object_prototype, empty);
     rt.set_intrinsic(Intrinsic::StringPrototype, prototype.clone().into());
     let string = rt.native_constructor("String", 1, call, construct, Value::UNDEFINED);
     rt.set_intrinsic(Intrinsic::String, string.clone().into());
@@ -41,10 +41,7 @@ fn construct(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         None => rt.string(""),
     };
     let proto = rt.prototype_from_constructor(&call.new_target, Intrinsic::StringPrototype)?;
-    let class = Class::String(value.into());
-    Ok(rt
-        .alloc_object(&proto, Vec::new(), Vec::new(), class)
-        .into())
+    Ok(rt.string_object(&proto.into(), value).into())
 }
 
 /// `toString` and `valueOf`: the string `this` is, or wraps.

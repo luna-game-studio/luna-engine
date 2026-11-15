@@ -317,3 +317,44 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
     let bare = atoms.symbol(&mut heap, None).name();
     assert!(matches!(atoms.key(bare.atom()), Key::Symbol(None)));
 }
+
+/// Runs `source` and returns what it printed; fails on an exception.
+fn printed(source: &str) -> String {
+    let mut host = luna_js::testing::Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn a_string_object_has_its_code_units_and_length_as_read_only_own_properties() {
+    // Expected output as Node 24 prints it.
+    let source = r#"
+        print(Object.keys('ab').join(), Object.getOwnPropertyNames('ab').join());
+        var a = Object.assign({}, 'ab'); print(Object.keys(a).join(), a[0], a[1]);
+        print(Object.values('xy').join());
+        var ks = []; for (var k in 'ab') ks.push(k); print(ks.join());
+        try { Object.create({}, 'hello'); print('no throw'); } catch (e) { print(e instanceof TypeError); }
+        var s = new String('ab'); s[5] = 1; s.x = 2; s[2] = 3;
+        print(Object.getOwnPropertyNames(s).join());
+        var d = Object.getOwnPropertyDescriptor(s, '0'); print(d.value, d.writable, d.enumerable, d.configurable);
+        var l = Object.getOwnPropertyDescriptor(s, 'length'); print(l.value, l.writable, l.enumerable, l.configurable);
+        print(delete s[0], delete s[2], s[0], s[2], s.length, 1 in s, '1' in s, 2 in s);
+        s[0] = 'z'; print(s[0]);
+        function define(o, k, d) { try { Object.defineProperty(o, k, d); return true; } catch (e) { return e.constructor.name; } }
+        print(define(s, '0', {value: 'a'}), define(s, '0', {value: 'q'}), define(s, '1', {enumerable: false}));
+        print(Object.isFrozen(Object.freeze(new String('xy'))), Object.isSealed(new String('')));
+        print(String.prototype.length, String.prototype.hasOwnProperty('length'));
+        (function () { 'use strict'; try { s[1] = 'q'; } catch (e) { print(e.constructor.name); } try { 'ab'[0] = 'q'; } catch (e) { print(e.constructor.name); } })();
+        print(s.hasOwnProperty('1'), s.hasOwnProperty('2'), s.propertyIsEnumerable('0'), s.propertyIsEnumerable('length'));
+        var e = Object('😀'); print(Object.keys(e).length, e[0] === '\ud83d', e[-1], e['01'], e[1.5]);
+    "#;
+    assert_eq!(
+        printed(source),
+        "0,1 0,1,length\n0,1 a b\nx,y\n0,1\ntrue\n0,1,2,5,length,x\na false true false\n\
+         2 false false false\nfalse true a undefined 2 true true false\na\n\
+         true TypeError TypeError\ntrue false\n0 true\nTypeError\nTypeError\n\
+         true false true false\n2 true undefined undefined undefined\n"
+    );
+}

@@ -154,12 +154,16 @@ fn all_numbers(call: &mut Call<'_>, args: &[Value]) -> Result<Vec<f64>, crate::E
 
 fn min(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let values = all_numbers(call, args)?;
-    Ok(number(values.into_iter().fold(f64::INFINITY, luna_js_num::min)))
+    Ok(number(
+        values.into_iter().fold(f64::INFINITY, luna_js_num::min),
+    ))
 }
 
 fn max(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let values = all_numbers(call, args)?;
-    Ok(number(values.into_iter().fold(f64::NEG_INFINITY, luna_js_num::max)))
+    Ok(number(
+        values.into_iter().fold(f64::NEG_INFINITY, luna_js_num::max),
+    ))
 }
 
 fn atan2(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

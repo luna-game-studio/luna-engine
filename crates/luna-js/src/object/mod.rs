@@ -8,8 +8,8 @@
 mod array;
 mod function;
 
-use crate::bigint::BigInt;
 use crate::atom::{Atom, Key, Name, array_index};
+use crate::bigint::BigInt;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::runtime::{Exception, Runtime};
@@ -251,6 +251,8 @@ enum Own {
     Slot(u32, Flags),
     /// Among a fast array's elements.
     Element(u32),
+    /// A String object's code unit: read-only, enumerable and not configurable.
+    Char(u32),
 }
 
 /// The unsigned integer `number` as a value: an int32 when it is one.
@@ -282,6 +284,17 @@ impl Runtime {
     /// A new ordinary object whose prototype is `proto`: an object or `null`.
     pub fn object_with_proto(&mut self, proto: &Value) -> Object {
         self.alloc_object(proto, Vec::new(), Vec::new(), Class::Ordinary)
+    }
+
+    /// A String object of `string` whose prototype is `proto`: its code units and its
+    /// `length` are read-only properties.
+    pub(crate) fn string_object(&mut self, proto: &Value, string: JsString) -> Object {
+        let length = Prop {
+            key: Name::fixed(Atom::LENGTH),
+            flags: Flags::NONE,
+        };
+        let slots = vec![length_value(string.len() as u32)];
+        self.alloc_object(proto, vec![length], slots, Class::String(string.into()))
     }
 
     /// A new ordinary object whose prototype is the current realm's `%Object.prototype%`.
@@ -326,6 +339,11 @@ impl Runtime {
         {
             return Some(Own::Element(index));
         }
+        if let (Class::String(string), Some(index)) = (&payload.class, atom.index())
+            && JsString::from_value(string).is_some_and(|string| (index as usize) < string.len())
+        {
+            return Some(Own::Char(index));
+        }
         let (slot, flags) = self.heap.get(&payload.shape).find(atom)?;
         Some(Own::Slot(slot, flags))
     }
@@ -367,8 +385,19 @@ impl Runtime {
     }
 
     /// The descriptor of what `own` found.
-    fn describe_own(&self, object: &Object, own: Own) -> Descriptor {
+    fn describe_own(&mut self, object: &Object, own: Own) -> Descriptor {
         match own {
+            Own::Char(index) => {
+                let Class::String(string) = &self.heap.get(object).class else {
+                    unreachable!("a code unit of a String object")
+                };
+                let string = JsString::from_value(string).expect("a String object's string");
+                let unit = string
+                    .unit(index as usize)
+                    .expect("an index inside the string");
+                let value = JsString::from_utf16(&mut self.heap, &[unit]).into();
+                Descriptor::data(value, Flags::ENUMERABLE)
+            }
             Own::Element(index) => {
                 let elements = self.heap.get(object).fast_elements();
                 let value = elements.expect("a fast array")[index as usize].clone();
@@ -593,6 +622,16 @@ impl Runtime {
             self.add_property(object, key, descriptor.new_flags(), slot);
             return true;
         };
+        if let Own::Char(_) = own {
+            // A code unit never changes: only a descriptor it already matches is accepted.
+            let current = self.describe_own(object, own).value;
+            let same = |value: &Value| current.as_ref().is_some_and(|unit| same_value(value, unit));
+            return descriptor.configurable != Some(true)
+                && descriptor.enumerable != Some(false)
+                && descriptor.writable != Some(true)
+                && !descriptor.is_accessor()
+                && descriptor.value.as_ref().is_none_or(same);
+        }
         let Own::Slot(slot, flags) = own else {
             // An element of a fast array: the array's own method changes it, or converts
             // the array first.
@@ -718,7 +757,7 @@ impl Runtime {
                     };
                 }
                 Some(Own::Slot(slot, flags)) => return Ok(self.data(&current, slot, flags)),
-                Some(own @ Own::Element(_)) => {
+                Some(own @ (Own::Element(_) | Own::Char(_))) => {
                     let found = self.describe_own(&current, own);
                     return Ok(found.value.expect("an element is a data property"));
                 }
@@ -772,6 +811,7 @@ impl Runtime {
                     return Ok(true);
                 }
                 Some(Own::Element(_)) => break,
+                Some(Own::Char(_)) => return Ok(false),
                 None => {}
             }
             let Some(proto) = self.proto(&current).to_ref() else {
@@ -804,6 +844,7 @@ impl Runtime {
         }
         match self.own(object, atom) {
             Some(Own::Slot(_, flags)) if !flags.has(Flags::CONFIGURABLE) => Ok(false),
+            Some(Own::Char(_)) => Ok(false),
             Some(Own::Slot(slot, _)) => {
                 self.remove_property(object, slot);
                 Ok(true)
@@ -816,7 +857,10 @@ impl Runtime {
     /// and then the symbols, each in the order the properties were created.
     pub fn own_property_keys(&mut self, object: &Object) -> Result<Vec<Name>, Exception> {
         let payload = self.heap.get(object);
-        let elements = payload.fast_elements().map_or(0, <[Value]>::len) as u32;
+        let elements = match &payload.class {
+            Class::String(string) => JsString::from_value(string).map_or(0, |string| string.len()),
+            _ => payload.fast_elements().map_or(0, <[Value]>::len),
+        } as u32;
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
         for prop in self.heap.get(&payload.shape).props() {
             match self.atoms.key(prop.key.atom()) {
