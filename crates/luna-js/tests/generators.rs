@@ -150,3 +150,20 @@ fn suspending_and_resuming_a_frame_take_fuel_for_its_size() {
     let (small, large) = (fuel_of_resumes(0, 100), fuel_of_resumes(60_000, 100));
     assert!(large - small > 100 * 1_500, "{small} and {large}");
 }
+
+#[test]
+fn yield_star_delegates_two_hundred_deep_and_deeper_ends_in_a_range_error() {
+    for stack in [luna_js::limits::NATIVE_STACK, 2 << 20] {
+        let run = || {
+            printed(
+                "function* walk(n) { if (n > 0) yield* walk(n - 1); yield n; }
+                 var count = 0; for (var v of walk(200)) count++; print(count);
+                 try { for (var v of walk(100000)) ; } catch (error) { print(error.constructor.name); }
+                 count = 0; for (var v of walk(200)) count++; print(count);",
+            )
+        };
+        let thread = thread::Builder::new().stack_size(stack).spawn(run);
+        let output = thread.expect("a thread").join().expect("no overflow");
+        assert_eq!(output, "201\nRangeError\n201\n", "a stack of {stack} bytes");
+    }
+}

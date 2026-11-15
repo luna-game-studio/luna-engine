@@ -6,8 +6,9 @@ use super::iterator::to_string_tag;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
 use crate::interp::generator::{Brand, GeneratorState, Resume, Resumed};
-use crate::object::{Call, Completion, Flags};
+use crate::object::{Call, Callee, Completion, Flags, NativeFn};
 use crate::realm::Intrinsic;
+use crate::runtime::Runtime;
 
 pub(super) fn install(rt: &mut crate::runtime::Runtime) {
     let function_prototype = rt.intrinsic(Intrinsic::FunctionPrototype);
@@ -54,35 +55,65 @@ fn generator_throw(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completi
     resume(call, this, Resume::Throw, args)
 }
 
-/// ECMA-262's GeneratorResume and GeneratorResumeAbrupt: `this` validated, then resumed
-/// with the first argument, or settled at once when it never started or has completed.
 fn resume(call: &mut Call<'_>, this: Value, how: Resume, args: &[Value]) -> Completion {
-    let rt = &mut *call.rt;
     let sent = args.first().cloned().unwrap_or(Value::UNDEFINED);
-    let state = match rt.generator_state(&this, Brand::Generator) {
-        Some(GeneratorState::Executing) => {
-            return Err(rt.type_error("the generator is running already"));
-        }
-        Some(state) => state,
-        None => return Err(rt.type_error("the value is not a generator object")),
-    };
-    let settled = match state {
-        GeneratorState::SuspendedStart if how != Resume::Next => {
-            rt.complete_generator(&this);
-            true
-        }
-        GeneratorState::Completed => true,
-        _ => false,
-    };
-    if settled {
-        return match how {
-            Resume::Next => Ok(rt.iterator_result(Value::UNDEFINED, true)),
-            Resume::Return => Ok(rt.iterator_result(sent, true)),
-            Resume::Throw => Err(crate::runtime::Exception::new(sent)),
+    call.rt.generator_resume(this, how, sent)
+}
+
+impl Runtime {
+    /// What calling `method` of `iterator` with `sent` gives, when `method` is
+    /// `%GeneratorPrototype%`'s `next`, `return` or `throw` and `iterator` a generator: the
+    /// generator resumed without the call, so `yield*` takes one re-entry a level.
+    pub(crate) fn delegated(
+        &mut self,
+        method: &Value,
+        iterator: &Value,
+        sent: Value,
+    ) -> Option<Completion> {
+        let (Callee::Native(call, _), _) = self.callee(method)? else {
+            return None;
         };
+        let how = [
+            (generator_next as NativeFn, Resume::Next),
+            (generator_return, Resume::Return),
+            (generator_throw, Resume::Throw),
+        ];
+        let (_, how) = how
+            .into_iter()
+            .find(|(native, _)| std::ptr::fn_addr_eq(*native, call))?;
+        self.generator_state(iterator, Brand::Generator)?;
+        Some(self.generator_resume(iterator.clone(), how, sent))
     }
-    match rt.resume(&this, how, sent)? {
-        Resumed::Yielded(result) => Ok(result),
-        Resumed::Returned(value) => Ok(rt.iterator_result(value, true)),
+
+    /// ECMA-262's GeneratorResume and GeneratorResumeAbrupt: `this` validated, then resumed
+    /// with `sent`, or settled at once when it never started or has completed.
+    pub(crate) fn generator_resume(&mut self, this: Value, how: Resume, sent: Value) -> Completion {
+        let rt = self;
+        let state = match rt.generator_state(&this, Brand::Generator) {
+            Some(GeneratorState::Executing) => {
+                return Err(rt.type_error("the generator is running already"));
+            }
+            Some(state) => state,
+            None => return Err(rt.type_error("the value is not a generator object")),
+        };
+        let settled = match state {
+            GeneratorState::SuspendedStart if how != Resume::Next => {
+                rt.complete_generator(&this);
+                true
+            }
+            GeneratorState::Completed => true,
+            _ => false,
+        };
+        if settled {
+            return match how {
+                Resume::Next => Ok(rt.iterator_result(Value::UNDEFINED, true)),
+                Resume::Return => Ok(rt.iterator_result(sent, true)),
+                Resume::Throw => Err(crate::runtime::Exception::new(sent)),
+            };
+        }
+        match rt.resume(&this, how, sent)? {
+            Resumed::Yielded(result) => Ok(result),
+            Resumed::Returned(value) => Ok(rt.iterator_result(value, true)),
+        }
     }
 }

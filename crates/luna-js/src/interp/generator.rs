@@ -11,7 +11,7 @@ use crate::builtins::promise::{Capability, Handler};
 use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
 use crate::limits::{MAX_REENTRIES, SLOTS_PER_UNIT};
-use crate::object::{Class, JsObject};
+use crate::object::{Class, Completion, JsObject};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 
@@ -473,14 +473,14 @@ impl Runtime {
                     let message = "the iterator yield* delegates to has no throw method";
                     return Err(self.type_error(message));
                 };
-                self.call(&throw, &iterator, &[sent])?
+                self.delegate(&throw, &iterator, sent)?
             }
             Some(2) => {
                 let name = self.word("return");
                 let Some(method) = self.get_method(&iterator, name.atom())? else {
                     return Ok((sent, Some(1)));
                 };
-                let result = self.call(&method, &iterator, &[sent])?;
+                let result = self.delegate(&method, &iterator, sent)?;
                 if !result.is::<JsObject>() {
                     return Err(self.type_error("the iterator's result is not an object"));
                 }
@@ -489,7 +489,7 @@ impl Runtime {
                 }
                 return Ok((result, None));
             }
-            _ => self.call(&next, &iterator, &[sent])?,
+            _ => self.delegate(&next, &iterator, sent)?,
         };
         if !result.is::<JsObject>() {
             return Err(self.type_error("the iterator's result is not an object"));
@@ -498,5 +498,14 @@ impl Runtime {
             return Ok((self.get_v(&result, Atom::VALUE)?, Some(0)));
         }
         Ok((result, None))
+    }
+
+    /// Calls `method` of the iterator `yield*` delegates to, or resumes it directly when it
+    /// is a generator and `method` its prototype's.
+    fn delegate(&mut self, method: &Value, iterator: &Value, sent: Value) -> Completion {
+        match self.delegated(method, iterator, sent.clone()) {
+            Some(completion) => completion,
+            None => self.call(method, iterator, &[sent]),
+        }
     }
 }
