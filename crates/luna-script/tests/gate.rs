@@ -774,8 +774,8 @@ mod tier {
         let path = manifest.with_extension("ts");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("const v = value * gain;"));
-        // Each save edits `scaled`: it, the `scale` system and the `scaled_sum` handler
-        // compile again, from the file's write to their code linked.
+        // Each save edits `scaled`, and every typed function of the module compiles again:
+        // from the file's write to their code linked.
         let mut times = Vec::new();
         for n in 1..=21u32 {
             // A modification time the watch has not seen, whatever the file system's clock.
