@@ -1,6 +1,6 @@
 //! How long cutting a Chinese font to a package's characters takes and how large the cut font
 //! is, a gate run in release with `--ignored`:
-//! `taskset -c 0-11 cargo test --release -p luna-text --test speed -- --ignored --nocapture`.
+//! `taskset -c 0-11 cargo test --release -p luna-scene --test speed -- --ignored --nocapture`.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::collections::BTreeSet;
@@ -8,8 +8,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 /// Twice what the Intel Core i5-14490F measured on its P-cores (`taskset -c 0-11`): a cut takes
-/// 0.284 ms, the median of seven runs' medians, and the cut font is 63,596 bytes. Both are
-/// under the ceilings of 400 ms and 220 KB.
+/// 0.286 ms, the median of seven runs' medians, each run 250 cuts and about 72 ms, and the cut
+/// font is 63,596 bytes. Both are under the ceilings of 400 ms and 220 KB.
 const GATE_MS: f64 = 0.57;
 const GATE_BYTES: usize = 127_192;
 
@@ -24,21 +24,20 @@ const TEXT: [&str; 2] = [
 
 #[test]
 #[ignore = "a timing gate: run in release with --ignored"]
+#[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn cutting_a_chinese_font_to_a_game_s_characters_stays_within_its_gate() {
-    let font = std::fs::read(FONT).expect("the machine's Droid Sans Fallback");
+    let font = std::fs::read(FONT)
+        .unwrap_or_else(|e| panic!("the gate cuts {FONT}, which could not be read: {e}"));
     // The characters a cook keeps: the tables' and its base set.
-    let base = ('\u{20}'..='\u{7e}')
-        .chain('\u{3000}'..='\u{303f}')
-        .chain('\u{ff01}'..='\u{ff5e}')
-        .chain("‘’“”…·—".chars());
-    let keep: BTreeSet<char> = TEXT.iter().flat_map(|t| t.chars()).chain(base).collect();
+    let text = TEXT.iter().flat_map(|t| t.chars());
+    let keep: BTreeSet<char> = text.chain(luna_scene::base_set()).collect();
     let hanzi = keep
         .iter()
         .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(*c));
     let (hanzi, keep) = (hanzi.count(), keep.iter().collect::<String>());
 
-    // The median over 7 runs of the milliseconds one cut takes, each run 20 cuts.
-    const CUTS: u32 = 20;
+    // The median over 7 runs of the milliseconds one cut takes, each run 250 cuts.
+    const CUTS: u32 = 250;
     let made = luna_text::cut(&font, 0, &keep).unwrap();
     let mut runs: Vec<f64> = (0..7)
         .map(|_| {
