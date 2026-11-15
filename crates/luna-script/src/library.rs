@@ -1090,8 +1090,14 @@ impl Linked {
                 return Ok(n);
             }
             out.resize(n, 0);
+            // The code that kept it, which the id of the call names.
             let pending = luna_script_rt::Writer::PENDING;
-            self.call(host, scope, pending, captures, &[], &mut out)
+            let mut call = Call::new(scope, host, captures);
+            let s = self.enter(&mut call, f.id, |c, h| c.call(pending, h, &[], &mut out));
+            if s < 0 {
+                return Err(call.failure(self, f.id, s));
+            }
+            Ok(s as usize)
         });
         Some(r.map(|n| {
             let mut text = String::new();
