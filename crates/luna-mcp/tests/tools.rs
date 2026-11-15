@@ -335,9 +335,20 @@ async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
         reload.get("stale").is_none(),
         "a fresh translation: {reload}"
     );
-    let english = hits.iter().find(|h| h["lang"] == "en");
-    assert!(
-        english.is_some(),
+    // Every engine entry has its Chinese; the game's own capability has none and stays English.
+    let s = call(
+        &b,
+        "luna_search",
+        json!({"query": "spawn unit", "lang": "zh-CN"}),
+    )
+    .await
+    .structured_content
+    .unwrap();
+    let hits = s["hits"].as_array().unwrap();
+    let spawn = hits.iter().find(|h| h["id"] == "unit.spawn");
+    assert_eq!(
+        spawn.map(|h| &h["lang"]),
+        Some(&json!("en")),
         "an entry without a translation: {hits:?}"
     );
 
