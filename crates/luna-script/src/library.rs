@@ -323,7 +323,9 @@ pub(crate) struct Linked {
     enums: Vec<(String, String)>,
     /// Once the module's top level has run and the runtime has looked at each enum's object:
     /// why an enum is not the constants the library holds for it, by its place in `enums`.
-    unlike: OnceLock<BTreeMap<u64, String>>,
+    /// Every context of the module looks at its own objects, and an enum one of them finds
+    /// unlike is unlike for all.
+    unlike: Mutex<Option<BTreeMap<u64, String>>>,
 }
 
 /// The libraries modules run with now, by number: what changes while a module runs is read
@@ -581,7 +583,7 @@ pub(crate) fn link(
         mismatches: Mutex::default(),
         link,
         enums,
-        unlike: OnceLock::new(),
+        unlike: Mutex::default(),
     };
     (Some(linked), plans, report)
 }
@@ -602,8 +604,11 @@ impl Linked {
         let f = (self.layout_error(registry).is_none()).then(|| self.functions.get(&id))??;
         // Its enums' values are written into its Rust: every one must have been found to be
         // those values.
-        let unlike = self.unlike.get();
-        let constant = |e| unlike.is_some_and(|u| !u.contains_key(e));
+        if f.enums.is_empty() {
+            return Some(f);
+        }
+        let unlike = self.unlike.lock().unwrap();
+        let constant = |e| unlike.as_ref().is_some_and(|u| !u.contains_key(e));
         f.enums.iter().all(constant).then_some(f)
     }
 
@@ -620,7 +625,8 @@ impl Linked {
                 None => Some((e, "its file does not declare it".to_string())),
             }
         });
-        let _ = self.unlike.set(unlike.collect());
+        let mut all = self.unlike.lock().unwrap();
+        all.get_or_insert_default().extend(unlike);
     }
 
     /// The enums that are not the constants the library holds for them, each with why, and
@@ -631,11 +637,8 @@ impl Linked {
             return None;
         }
         let unchecked = || (0..self.enums.len() as u64).map(|e| (e, "it was not checked".into()));
-        let unlike = self
-            .unlike
-            .get()
-            .cloned()
-            .unwrap_or_else(|| unchecked().collect());
+        let unlike = self.unlike.lock().unwrap().clone();
+        let unlike = unlike.unwrap_or_else(|| unchecked().collect());
         let errors = unlike.iter().map(|(e, why)| {
             let (file, name) = &self.enums[*e as usize];
             format!("the enum `{name}` of `{file}` is not the constants the library was compiled against: {why}")
