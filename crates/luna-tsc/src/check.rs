@@ -27,6 +27,7 @@ use crate::{Contract, Reason};
 
 mod events;
 mod heap;
+mod tries;
 
 /// 2^53: integers below it are exact doubles.
 const P53: f64 = 9007199254740992.0;
@@ -347,6 +348,8 @@ enum Obj {
         rust: String,
         shape: usize,
     },
+    /// What a `catch` caught.
+    Caught,
 }
 
 /// A typed expression or a compile-time object.
@@ -600,6 +603,7 @@ impl<'a> Ctx<'a> {
             guards: Vec::new(),
             event_rows: HashMap::new(),
             cells: None,
+            tries: Vec::new(),
         };
         let r = fx.run();
         let new_shapes = std::mem::take(&mut fx.new_shapes);
@@ -770,6 +774,8 @@ struct Fx<'c, 'a> {
     event_rows: HashMap<SymbolId, String>,
     /// The site of taking the module's cells and the cells used, once one is.
     cells: Option<(u32, Vec<usize>)>,
+    /// The `try` blocks and `catch` clauses around the statement being typed.
+    tries: Vec<tries::Try>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1523,7 +1529,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             Statement::TSTypeAliasDeclaration(_) | Statement::TSInterfaceDeclaration(_) => {
                 Ok(Vec::new())
             }
-            Statement::TryStatement(_) => construct("uses `try` (it compiles later)"),
+            Statement::TryStatement(t) => self.try_stmt(t),
             Statement::SwitchStatement(_) => construct("uses `switch`"),
             Statement::ForOfStatement(f) => self.for_of(f, None),
             Statement::ForInStatement(_) => construct("uses `for … in`"),
@@ -1535,17 +1541,18 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// The loop a `break` or `continue` with `label` leaves.
     fn target(&self, label: Option<&str>) -> R<&Loop> {
         let found = match label {
-            None => self.loops.last(),
-            Some(l) => self
-                .loops
-                .iter()
-                .rev()
-                .find(|x| x.label.as_deref() == Some(l)),
+            None => self.loops.len().checked_sub(1),
+            Some(l) => (self.loops.iter()).rposition(|x| x.label.as_deref() == Some(l)),
         };
-        found.ok_or_else(|| Why {
-            reason: Reason::Construct,
-            detail: "breaks out of a block that is not a loop".into(),
-        })
+        let Some(found) = found else {
+            return construct("breaks out of a block that is not a loop");
+        };
+        if !self.stays(found) {
+            return construct(
+                "leaves a `try` block or a `catch` clause with `break` or `continue`",
+            );
+        }
+        Ok(&self.loops[found])
     }
 
     fn declaration(&mut self, d: &'a VariableDeclaration<'a>) -> R<Vec<S>> {
@@ -1569,6 +1576,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                 continue;
             }
             match self.value(init)? {
+                V::Obj(Obj::Caught) => {
+                    return construct("keeps what a `catch` caught in a variable");
+                }
                 V::Obj(o) => {
                     if mutable {
                         return construct(format!(
@@ -2208,6 +2218,9 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn throw(&mut self, arg: &'a Expression<'a>) -> R<Vec<S>> {
+        if let Some(again) = self.rethrow(arg)? {
+            return Ok(again);
+        }
         let Expression::NewExpression(n) = strip(arg) else {
             return construct("throws something other than a new error");
         };
@@ -4119,6 +4132,7 @@ fn obj_name(o: &Obj) -> String {
         Obj::Luna(n) => format!("`{n}`"),
         Obj::Global(n) => format!("`{n}`"),
         Obj::Events { .. } => "a channel's events".into(),
+        Obj::Caught => "what a `catch` caught".into(),
     }
 }
 
@@ -4165,8 +4179,17 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierRefere
 /// Whether control never reaches past `stmts`.
 pub(crate) fn always_exits(stmts: &[S]) -> bool {
     stmts.iter().any(|s| match s {
-        S::Return(_) | S::Throw { .. } | S::Break(_) | S::Continue(_) => true,
+        S::Return(_) | S::Throw { .. } | S::Rethrow | S::Break(_) | S::Continue(_) => true,
         S::Block(b) => always_exits(b),
+        // A `catch` takes what its block throws; a `finally` that leaves, leaves for all.
+        S::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            always_exits(finally)
+                || (always_exits(body) && catch.as_ref().is_none_or(|c| always_exits(c)))
+        }
         S::If { then, els, .. } => always_exits(then) && always_exits(els),
         _ => false,
     })

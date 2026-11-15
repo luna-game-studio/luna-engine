@@ -579,3 +579,49 @@ fn a_parallel_system_that_writes_a_cell_is_interpreted_with_parallel_cell() {
     ));
     compiled(&out, STEP);
 }
+
+#[test]
+fn a_catch_that_reads_its_binding_is_interpreted() {
+    let body = |inside: &str| {
+        system(
+            "{ write: [P] }",
+            &format!(
+                "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {{
+        try {{
+          if (p.x(i) < 0) throw new RangeError(\"below\");
+          p.setX(i, 1);
+        }} catch (e) {{
+{inside}
+        }} finally {{
+          p.setY(i, 2);
+        }}
+      }}"
+            ),
+        )
+    };
+    // Unused, or thrown again: the fault passes through compiled code as it is.
+    for inside in ["", "          p.setX(i, 3);\n          throw e;"] {
+        let out = compile(&body(inside));
+        let rust = compiled(&out, STEP);
+        assert!(rust.contains("Err(__e) =>"), "{rust}");
+    }
+    // What was caught is a value of the interpreter's.
+    let out = compile(&body(
+        "          if (e instanceof RangeError) p.setX(i, 3);",
+    ));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
+    let out = compile(&body("          const again = e;\n          throw again;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
+    assert!(detail.contains("what a `catch` caught"), "{detail}");
+    // A closure cannot leave a loop outside it, and a `try` block is one.
+    let out = compile(&body("          continue;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
+    assert!(
+        detail.contains("leaves a `try` block or a `catch` clause"),
+        "{detail}"
+    );
+}

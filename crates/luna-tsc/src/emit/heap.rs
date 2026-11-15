@@ -425,9 +425,15 @@ impl Em<'_, '_> {
                 }
                 out.push_str(&self.block(finally, d));
                 let some = if self.tries > 0 { "Some(__v)" } else { "__v" };
+                // Past a `try` that always leaves there is nothing to run.
+                let on = if always_exits(std::slice::from_ref(s)) {
+                    "unreachable!()"
+                } else {
+                    "{}"
+                };
                 let _ = writeln!(
                     out,
-                    "{i}match {r} {{ Ok(None) => {{}} Ok(Some(__v)) => return Ok({some}), Err(__e) => return Err(__e) }}"
+                    "{i}match {r} {{ Ok(None) => {on} Ok(Some(__v)) => return Ok({some}), Err(__e) => return Err(__e) }}"
                 );
                 out
             }

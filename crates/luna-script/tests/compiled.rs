@@ -1401,3 +1401,100 @@ export function load(): void {
     assert_eq!(r[6], json!({ "runs": 10, "total": -0.5, "spare": "1" }));
     assert_eq!(r[7], json!([11.0, 10.5]));
 }
+
+#[test]
+fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
+    let code = r#"import { capability, Status } from "luna";
+import type { CapabilityContext } from "luna";
+
+let finals = 0;
+
+function risky(mode: number): number {
+  if (mode === 1) throw new RangeError(`mode ${mode}`);
+  if (mode === 2) throw new Status("NOT_FOUND", "nothing there");
+  if (mode === 4) throw new Error("boom");
+  return mode * 2;
+}
+
+export function load(): void {
+  capability({ id: "t.try.run", effects: "read_only", summary: "Runs a mode.",
+    args: { mode: "integer" } },
+    (cx: CapabilityContext, { mode }: { mode: number }) => {
+    let log = 0, value = -1;
+    try {
+      value = risky(mode);
+      log = log * 10 + 1;
+      if (mode === 3) return { log, value: 100, inner: 0 };
+    } catch (e) {
+      log = log * 10 + 2;
+      if (mode !== 1) throw e;
+    } finally {
+      log = log * 10 + 3;
+      finals++;
+    }
+    let inner = 0;
+    for (let k = 0; k < 3; k++) {
+      try {
+        try {
+          inner += risky(k);
+        } finally {
+          inner += 100;
+        }
+      } catch {
+        inner += 1000;
+      }
+    }
+    try {
+      risky(1);
+    } catch (e) {
+      try {
+        inner += 0.5;
+        throw e;
+      } catch {
+        inner += 0.25;
+      } finally {
+        finals++;
+      }
+    }
+    return { log, value, inner };
+  });
+  capability({ id: "t.try.finals", effects: "read_only", summary: "How many finally blocks ran." },
+    (cx: CapabilityContext) => ({ finals }));
+}
+"#;
+    let keys = ["main.ts#risky", "main.ts#load/capability[t.try.run]"];
+    let (r, state, error) = same_in_both_forms("t.try", code, &keys, |app| {
+        let mut out = Vec::new();
+        for mode in [0, 1, 3, 2, 4] {
+            // A failure with the first frame of its stack, which is all a compiled one has.
+            let first = |e: luna_app::CapError| {
+                let text = format!("{e:?}");
+                let lines = text.split("\\n").take(2);
+                json!(lines.map(|l| l.trim_end_matches("\")")).collect::<Vec<_>>())
+            };
+            let r = app.invoke("t.try.run", json!({ "mode": mode }));
+            out.push(r.unwrap_or_else(first));
+            let finals = app.invoke("t.try.finals", json!({}));
+            out.push(finals.unwrap_or_else(first));
+        }
+        json!(out)
+    });
+    // `inner`: 0 + 100, then two throws that run `finally` and are caught (100 + 1000 each),
+    // and the error thrown again and caught inside the `catch`.
+    assert_eq!(r[0], json!({ "log": 13, "value": 0, "inner": 2300.75 }));
+    assert_eq!(r[1], json!({ "finals": 2 }));
+    assert_eq!(r[2], json!({ "log": 23, "value": -1, "inner": 2300.75 }));
+    assert_eq!(r[3], json!({ "finals": 4 }));
+    // A `return` in the block leaves through `finally`.
+    assert_eq!(r[4], json!({ "log": 1, "value": 100, "inner": 0 }));
+    assert_eq!(r[5], json!({ "finals": 5 }));
+    // The status thrown again is the caller's, and `finally` ran.
+    assert_eq!(r[6], json!(["NotFound(\"nothing there"]));
+    assert_eq!(r[7], json!({ "finals": 6 }));
+    // An error thrown again faults the module where it was first thrown.
+    assert_eq!(state, Some(ModuleState::Faulted));
+    assert!(
+        error.contains("Error: boom") && error.contains("main.ts:9:25"),
+        "{error}"
+    );
+}
