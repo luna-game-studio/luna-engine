@@ -475,3 +475,101 @@ fn a_heap_dropped_by_a_cell_that_is_being_freed_drops_each_payload_once() {
     drop(owner);
     assert_eq!(freed(&log), [1]);
 }
+
+/// A cell that holds nothing the cycle pass follows, but refers to another such cell.
+struct Labelled(Option<Ref<Labelled>>);
+
+impl Accounted for Labelled {
+    const SIZE: u64 = 40;
+}
+
+impl Trace for Labelled {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
+}
+
+#[test]
+fn a_cell_that_holds_nothing_frees_the_one_it_refers_to_also_after_its_heap() {
+    let mut heap = Heap::new();
+    let inner = heap.alloc(Labelled(None));
+    let middle = heap.alloc(Labelled(Some(inner)));
+    let outer = heap.alloc(Labelled(Some(middle)));
+    assert_eq!(heap.accounted(), 3 * 40);
+    let other = heap.alloc(Labelled(None));
+    drop(other);
+    assert_eq!(heap.accounted(), 3 * 40);
+
+    // The last cells of a dropped heap free each other, and the heap's state once.
+    drop(heap);
+    assert!(outer.0.as_ref().is_some_and(|middle| middle.0.is_some()));
+    drop(outer);
+
+    // And while the heap is there, the cells are given back to it.
+    let mut heap = Heap::new();
+    let inner = heap.alloc(Labelled(None));
+    let outer = heap.alloc(Labelled(Some(inner)));
+    drop(outer);
+    assert_eq!(heap.accounted(), 0);
+}
+
+/// A cell that reports its references as weak.
+struct Watcher(Vec<Ref<Node>>);
+
+impl Accounted for Watcher {
+    const SIZE: u64 = 56;
+}
+
+impl Trace for Watcher {
+    type Holds = References;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, tracer: &mut Tracer<'_>) {
+        self.0.iter().for_each(|cell| tracer.weak(cell));
+    }
+}
+
+#[test]
+fn a_reference_reported_as_weak_does_not_keep_a_cell_through_a_pass() {
+    let log = Log::default();
+    let mut heap = Heap::new();
+    let held = node(&mut heap, &log, 1, vec![]);
+    let alone = node(&mut heap, &log, 2, vec![]);
+    // A cycle that reaches a watched cell, and is reached by nothing else.
+    let watched = node(&mut heap, &log, 3, vec![]);
+    let cycle = node(&mut heap, &log, 4, vec![watched.clone().into()]);
+    link(&mut heap, &watched, &cycle);
+    // What a held cell refers to stays, watched or not.
+    let child = node(&mut heap, &log, 5, vec![]);
+    link(&mut heap, &held, &child);
+    let watcher = heap.alloc(Watcher(vec![held.clone(), alone, watched, child]));
+    drop(cycle);
+
+    // Until a pass, a weak reference keeps a cell like any other.
+    assert_eq!(freed(&log), []);
+    assert!(heap.get(&watcher).0.iter().all(Ref::has_payload));
+
+    heap.collect();
+    assert_eq!(freed(&log), [2, 3, 4]);
+    let alive = |heap: &Heap| -> Vec<bool> {
+        let watched = heap.get(&watcher).0.iter();
+        watched.map(Ref::has_payload).collect()
+    };
+    assert_eq!(alive(&heap), [true, false, false, true]);
+    assert_eq!(heap.get(&heap.get(&watcher).0[3]).id, 5);
+
+    // The holder gives back what it finds freed; the rest goes with its last reference.
+    heap.get_mut(&watcher).0.retain(Ref::has_payload);
+    drop(held);
+    assert_eq!(
+        freed(&log),
+        [2, 3, 4],
+        "the watcher's reference still counts"
+    );
+    heap.collect();
+    assert_eq!(freed(&log), [2, 3, 4, 1, 5]);
+    assert_eq!(alive(&heap), [false, false]);
+    drop(watcher);
+    assert_eq!(heap.accounted(), 0);
+}

@@ -1,0 +1,361 @@
+//! Shapes: what objects built the same way have in common. A shape is a prototype and a list
+//! of property keys with their attributes; a property's position in the list is its slot in
+//! the object.
+//!
+//! A shared shape never changes, and a runtime has one for each prototype and list
+//! ([`Shapes`]): adding a property to an object looks for the shape with one more key and
+//! makes it when there is none. A runtime's list of them does not keep a shape: the next
+//! cycle pass frees one no object has. An object that was reshaped often, or has very many
+//! properties, gets a shape of its own that changes in place, as QuickJS gives an object
+//! whose shape it has to modify.
+
+#![forbid(unsafe_code)]
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+use crate::atom::{Atom, Name};
+use crate::heap::{Accounted, Heap, Kind, Ref, References, Trace, Tracer, Value};
+
+/// A property's attributes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Flags(u8);
+
+impl Flags {
+    /// No attribute: a read-only, hidden, fixed data property.
+    pub const NONE: Flags = Flags(0);
+    /// The value can be assigned.
+    pub const WRITABLE: Flags = Flags(1);
+    /// `for…in` and `Object.keys` list the key.
+    pub const ENUMERABLE: Flags = Flags(2);
+    /// The property can be deleted and its attributes changed.
+    pub const CONFIGURABLE: Flags = Flags(4);
+    /// The slot holds a getter and a setter, not a value.
+    pub const ACCESSOR: Flags = Flags(8);
+    /// Writable, enumerable and configurable: what an assignment creates.
+    pub const ALL: Flags = Flags(7);
+
+    /// Whether every attribute of `other` is set.
+    pub const fn has(self, other: Flags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// These attributes and `other`'s.
+    pub const fn with(self, other: Flags) -> Flags {
+        Flags(self.0 | other.0)
+    }
+
+    /// These attributes without `other`'s.
+    pub const fn without(self, other: Flags) -> Flags {
+        Flags(self.0 & !other.0)
+    }
+
+    /// These attributes with `other` set or cleared.
+    pub const fn set(self, other: Flags, on: bool) -> Flags {
+        if on {
+            self.with(other)
+        } else {
+            self.without(other)
+        }
+    }
+}
+
+/// A property of a shape: its key and attributes. Its slot is its position.
+#[derive(Clone)]
+pub struct Prop {
+    /// The key, held so that its atom lives as long as the shape.
+    pub key: Name,
+    /// The attributes.
+    pub flags: Flags,
+}
+
+/// A map from atoms, which hash as their own 32 bits.
+pub type AtomMap<V> = HashMap<Atom, V, BuildHasherDefault<IdHasher>>;
+
+/// The hasher of [`AtomMap`]: an atom's id, spread over the word.
+#[derive(Default)]
+pub struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u32(u32::from(*byte));
+        }
+    }
+
+    fn write_u32(&mut self, id: u32) {
+        self.0 = (self.0 ^ u64::from(id)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// Above this many properties a shape finds a key through a map.
+const LINEAR: usize = 8;
+
+/// A prototype and a list of property keys with their attributes.
+pub struct Shape {
+    proto: Value,
+    props: Vec<Prop>,
+    /// The slot of each key, once there are more than a scan finds quickly.
+    index: Option<AtomMap<u32>>,
+    /// A hash of the prototype and the list, by which a shared shape is found.
+    hash: u32,
+    shared: bool,
+}
+
+impl Accounted for Shape {
+    const SIZE: u64 = 104;
+
+    fn extra(&self) -> u64 {
+        let per_prop = if self.index.is_some() { 40 } else { 24 };
+        per_prop * self.props.len() as u64
+    }
+}
+
+impl Trace for Shape {
+    type Holds = References;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, tracer: &mut Tracer<'_>) {
+        // The keys refer to strings and symbols, which hold no reference a cycle needs.
+        tracer.value(&self.proto);
+    }
+}
+
+fn mix(hash: u32, word: u32) -> u32 {
+    (hash ^ word).wrapping_mul(0x9E37_79B1).rotate_left(15)
+}
+
+fn mix_prop(hash: u32, atom: Atom, flags: Flags) -> u32 {
+    mix(mix(hash, atom.id()), u32::from(flags.0))
+}
+
+impl Shape {
+    fn new(proto: Value, props: Vec<Prop>, shared: bool) -> Shape {
+        // The address tells prototypes apart; it only picks where a shape is looked for.
+        let bits = proto.bits();
+        let start = mix(mix(0, bits as u32), (bits >> 32) as u32);
+        let hash = props.iter().fold(start, |hash, prop| {
+            mix_prop(hash, prop.key.atom(), prop.flags)
+        });
+        let mut shape = Shape {
+            proto,
+            props,
+            index: None,
+            hash,
+            shared,
+        };
+        shape.reindex();
+        shape
+    }
+
+    /// Builds or drops the map after the list changed otherwise than at its end.
+    fn reindex(&mut self) {
+        let slots = self.props.iter().zip(0..);
+        self.index = (self.props.len() > LINEAR)
+            .then(|| slots.map(|(prop, slot)| (prop.key.atom(), slot)).collect());
+    }
+
+    /// The prototype: an object or `null`.
+    pub fn proto(&self) -> &Value {
+        &self.proto
+    }
+
+    /// The properties, in the order of their slots.
+    pub fn props(&self) -> &[Prop] {
+        &self.props
+    }
+
+    /// How many properties the shape has.
+    pub fn len(&self) -> usize {
+        self.props.len()
+    }
+
+    /// Whether the shape has no property.
+    pub fn is_empty(&self) -> bool {
+        self.props.is_empty()
+    }
+
+    /// Whether any number of objects may have this shape, which then never changes. If not,
+    /// it is one object's own.
+    pub fn is_shared(&self) -> bool {
+        self.shared
+    }
+
+    /// The slot and the attributes of the property `atom`.
+    pub fn find(&self, atom: Atom) -> Option<(u32, Flags)> {
+        let slot = match &self.index {
+            Some(index) => *index.get(&atom)?,
+            None => self.props.iter().position(|prop| prop.key.atom() == atom)? as u32,
+        };
+        Some((slot, self.props[slot as usize].flags))
+    }
+
+    /// Whether this shape is `proto` and `props` followed by `last`.
+    fn is(&self, proto: &Value, props: &[Prop], last: Option<(Atom, Flags)>) -> bool {
+        let same = |prop: &Prop, atom, flags| prop.key.atom() == atom && prop.flags == flags;
+        let rest = match (last, self.props.split_last()) {
+            (None, _) => &self.props[..],
+            (Some((atom, flags)), Some((end, rest))) if same(end, atom, flags) => rest,
+            _ => return false,
+        };
+        self.proto.bits() == proto.bits()
+            && rest.len() == props.len()
+            && (rest.iter().zip(props)).all(|(a, b)| same(a, b.key.atom(), b.flags))
+    }
+
+    // What a shape of an object's own does in place.
+
+    fn own(&mut self) {
+        assert!(!self.shared, "a shared shape never changes");
+    }
+
+    pub(crate) fn push(&mut self, key: Name, flags: Flags) {
+        self.own();
+        let slot = self.props.len() as u32;
+        if let Some(index) = &mut self.index {
+            index.insert(key.atom(), slot);
+        }
+        self.props.push(Prop { key, flags });
+        if self.index.is_none() {
+            self.reindex();
+        }
+    }
+
+    pub(crate) fn remove(&mut self, slot: u32) {
+        self.own();
+        // shortcut: every later key moves down, as its slot does in the object; mark the
+        // key deleted and compact now and then, as QuickJS does, when objects used as maps
+        // delete from the middle of very many keys.
+        self.props.remove(slot as usize);
+        self.reindex();
+    }
+
+    pub(crate) fn reflag(&mut self, slot: u32, flags: Flags) {
+        self.own();
+        self.props[slot as usize].flags = flags;
+    }
+
+    pub(crate) fn set_proto(&mut self, proto: Value) {
+        self.own();
+        self.proto = proto;
+    }
+}
+
+/// Every shared shape of a runtime, in the order they were made. The references are weak:
+/// a shape lives while an object has it, and a cycle pass frees the others.
+pub struct ShapeList(Vec<Ref<Shape>>);
+
+impl Accounted for ShapeList {
+    const SIZE: u64 = 56;
+}
+
+impl Trace for ShapeList {
+    type Holds = References;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, tracer: &mut Tracer<'_>) {
+        self.0.iter().for_each(|shape| tracer.weak(shape));
+    }
+}
+
+/// The shared shapes of a runtime, one for each prototype and list of properties in use.
+pub struct Shapes {
+    list: Ref<ShapeList>,
+    /// Where in the list the shapes of each hash are.
+    by_hash: HashMap<u32, Vec<u32>, BuildHasherDefault<IdHasher>>,
+    /// How many cycle passes the heap had run when the freed shapes were last taken out.
+    swept: u64,
+}
+
+impl Shapes {
+    pub(crate) fn new(heap: &mut Heap) -> Shapes {
+        Shapes {
+            list: heap.alloc(ShapeList(Vec::new())),
+            by_hash: HashMap::default(),
+            swept: heap.passes(),
+        }
+    }
+
+    /// Takes out the shapes a cycle pass freed since the last time.
+    pub(crate) fn sweep(&mut self, heap: &mut Heap) {
+        if self.swept == heap.passes() {
+            return;
+        }
+        self.swept = heap.passes();
+        heap.get_mut(&self.list).0.retain(Ref::has_payload);
+        self.by_hash.clear();
+        for (shape, position) in heap.get(&self.list).0.iter().zip(0..) {
+            let hash = heap.get(shape).hash;
+            self.by_hash.entry(hash).or_default().push(position);
+        }
+    }
+
+    fn find(&self, heap: &Heap, hash: u32, is: impl Fn(&Shape) -> bool) -> Option<Ref<Shape>> {
+        let list = &heap.get(&self.list).0;
+        let candidates = self.by_hash.get(&hash)?.iter();
+        let mut shapes = candidates.map(|position| &list[*position as usize]);
+        shapes.find(|shape| is(heap.get(shape))).cloned()
+    }
+
+    fn insert(&mut self, heap: &mut Heap, shape: Shape) -> Ref<Shape> {
+        let hash = shape.hash;
+        let shape = heap.alloc(shape);
+        // The allocation may have run a pass: the positions are those after it.
+        self.sweep(heap);
+        let list = &mut heap.get_mut(&self.list).0;
+        self.by_hash
+            .entry(hash)
+            .or_default()
+            .push(list.len() as u32);
+        list.push(shape.clone());
+        shape
+    }
+
+    /// The shared shape of `proto` and `props`.
+    pub(crate) fn of(&mut self, heap: &mut Heap, proto: &Value, props: Vec<Prop>) -> Ref<Shape> {
+        self.sweep(heap);
+        let shape = Shape::new(proto.clone(), props, true);
+        let found = self.find(heap, shape.hash, |other| {
+            other.is(&shape.proto, &shape.props, None)
+        });
+        found.unwrap_or_else(|| self.insert(heap, shape))
+    }
+
+    /// The shared shape of `shape`'s properties followed by `key`: the one that exists, or
+    /// a new one.
+    pub(crate) fn add(
+        &mut self,
+        heap: &mut Heap,
+        shape: &Ref<Shape>,
+        key: &Name,
+        flags: Flags,
+    ) -> Ref<Shape> {
+        self.sweep(heap);
+        let from = heap.get(shape);
+        let hash = mix_prop(from.hash, key.atom(), flags);
+        let last = Some((key.atom(), flags));
+        if let Some(found) = self.find(heap, hash, |other| other.is(&from.proto, &from.props, last))
+        {
+            return found;
+        }
+        let mut props = from.props.clone();
+        props.push(Prop {
+            key: key.clone(),
+            flags,
+        });
+        let shape = Shape::new(from.proto.clone(), props, true);
+        debug_assert_eq!(shape.hash, hash);
+        self.insert(heap, shape)
+    }
+
+    /// A copy of `shape` that one object owns and changes in place.
+    pub(crate) fn own(heap: &mut Heap, shape: &Ref<Shape>) -> Ref<Shape> {
+        let from = heap.get(shape);
+        let own = Shape::new(from.proto.clone(), from.props.clone(), false);
+        heap.alloc(own)
+    }
+}

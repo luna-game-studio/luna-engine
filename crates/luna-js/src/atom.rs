@@ -1,11 +1,16 @@
 //! Atoms: 32-bit names for property keys. An integer below 2^31 is its own atom; a string or
 //! a symbol has an entry in its runtime's table, and equal strings share one.
+//!
+//! An entry lives while something besides the table refers to its string or its symbol:
+//! [`AtomTable::sweep`] drops the others and gives their ids to later entries. So an id is
+//! kept past the call that made it only inside a [`Name`], which holds that reference.
 
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::fmt;
 
-use crate::heap::Heap;
+use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::string::JsString;
 
 /// The bit that marks an atom as an integer.
@@ -69,6 +74,111 @@ impl Atom {
     pub const fn id(self) -> u32 {
         self.0
     }
+
+    /// Whether the atom needs no entry kept for it: an integer, or one of the names and
+    /// symbols every table starts with.
+    pub const fn is_fixed(self) -> bool {
+        self.0 & INDEX != 0 || (self.0 as usize) < NAMES.len() + SYMBOLS.len()
+    }
+}
+
+/// An atom together with the reference that keeps its entry in the table: what a shape, a
+/// function's constants or any other holder stores for a property key.
+#[derive(Clone)]
+pub struct Name {
+    atom: Atom,
+    /// The entry's string or symbol; `undefined` for an atom that needs none.
+    hold: Value,
+}
+
+impl Name {
+    /// The name of an atom that needs no entry kept: an integer, or a predefined one.
+    pub fn fixed(atom: Atom) -> Name {
+        assert!(atom.is_fixed(), "only a table gives the name of its entry");
+        let hold = Value::UNDEFINED;
+        Name { atom, hold }
+    }
+
+    /// The name of the integer `index`, when it is below 2^31.
+    pub fn index(index: u32) -> Option<Name> {
+        Atom::from_index(index).map(Name::fixed)
+    }
+
+    /// The atom, good for as long as this name or a clone of it lives.
+    pub fn atom(&self) -> Atom {
+        self.atom
+    }
+
+    /// The symbol, when the name is one that a table made.
+    pub fn symbol(&self) -> Option<Symbol> {
+        Symbol::from_value(&self.hold)
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Name) -> bool {
+        self.atom == other.atom
+    }
+}
+
+impl PartialEq<Atom> for Name {
+    fn eq(&self, other: &Atom) -> bool {
+        self.atom == *other
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.atom.fmt(f)
+    }
+}
+
+/// The payload of a symbol's cell.
+struct SymbolData {
+    atom: Atom,
+    description: Option<JsString>,
+}
+
+impl Accounted for SymbolData {
+    const SIZE: u64 = 48;
+}
+
+impl Trace for SymbolData {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::Symbol;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
+}
+
+/// A symbol: a property key equal to no other. Cloning it takes another reference to the
+/// same cell.
+#[derive(Clone)]
+pub struct Symbol(Ref<SymbolData>);
+
+impl Symbol {
+    /// The symbol `value` refers to, when it refers to one.
+    pub fn from_value(value: &Value) -> Option<Symbol> {
+        value.to_ref().map(Symbol)
+    }
+
+    /// The description the symbol was made with.
+    pub fn description(&self) -> Option<&JsString> {
+        self.0.description.as_ref()
+    }
+
+    /// The symbol as a property key.
+    pub fn name(&self) -> Name {
+        Name {
+            atom: self.0.atom,
+            hold: self.clone().into(),
+        }
+    }
+}
+
+impl From<Symbol> for Value {
+    fn from(symbol: Symbol) -> Value {
+        symbol.0.into()
+    }
 }
 
 /// The strings of the predefined names, in the order of their ids.
@@ -118,17 +228,19 @@ pub enum Key<'a> {
 
 enum Entry {
     String(JsString),
-    Symbol(Option<JsString>),
+    Symbol(Symbol),
 }
 
 /// The atoms of one runtime.
 pub struct AtomTable {
-    /// What each atom that is not an integer stands for, by its id.
-    // shortcut: an entry stays for the life of the table, so a program that keeps making
-    // new property names grows it; give entries a count of their users, or sweep the
-    // strings only the table holds, when objects can drop the names they use.
-    entries: Vec<Entry>,
+    /// The atom of each string that has one. Declared before `entries`, so that a table
+    /// gives its strings back in the order of their ids.
     strings: HashMap<JsString, Atom>,
+    /// What each atom that is not an integer stands for, by its id; `None` where an entry
+    /// was dropped and its id waits for the next one.
+    entries: Vec<Option<Entry>>,
+    /// The ids of the dropped entries.
+    free: Vec<u32>,
 }
 
 impl AtomTable {
@@ -136,59 +248,125 @@ impl AtomTable {
     /// allocated in `heap`.
     pub fn new(heap: &mut Heap) -> AtomTable {
         let mut table = AtomTable {
-            entries: Vec::new(),
             strings: HashMap::new(),
+            entries: Vec::new(),
+            free: Vec::new(),
         };
         for name in NAMES {
             table.intern(&JsString::from_str(heap, name));
         }
         for description in SYMBOLS {
-            table.symbol(Some(JsString::from_str(heap, description)));
+            let description = JsString::from_str(heap, description);
+            table.symbol(heap, Some(description));
         }
         table
     }
 
-    /// The atom of the property key `string`: an integer when `string` is the canonical text
+    /// The name of the property key `string`: an integer when `string` is the canonical text
     /// of one below 2^31, else the string's entry, made on its first use.
-    pub fn intern(&mut self, string: &JsString) -> Atom {
-        if let Some(atom) = index(string).and_then(Atom::from_index) {
-            return atom;
+    pub fn intern(&mut self, string: &JsString) -> Name {
+        if let Some(atom) = array_index(string).and_then(Atom::from_index) {
+            return Name::fixed(atom);
         }
-        if let Some(atom) = self.strings.get(string) {
-            return *atom;
+        if let Some((held, atom)) = self.strings.get_key_value(string) {
+            let hold = held.clone().into();
+            return Name { atom: *atom, hold };
         }
-        let atom = self.push(Entry::String(string.clone()));
+        let atom = self.push(|_| Entry::String(string.clone()));
         self.strings.insert(string.clone(), atom);
-        atom
+        let hold = string.clone().into();
+        Name { atom, hold }
     }
 
-    /// A new symbol: an atom equal to no other, whatever its description.
-    pub fn symbol(&mut self, description: Option<JsString>) -> Atom {
-        self.push(Entry::Symbol(description))
+    /// A new symbol: a key equal to no other, whatever its description.
+    pub fn symbol(&mut self, heap: &mut Heap, description: Option<JsString>) -> Symbol {
+        let mut symbol = None;
+        self.push(|atom| {
+            let made = Symbol(heap.alloc(SymbolData { atom, description }));
+            symbol = Some(made.clone());
+            Entry::Symbol(made)
+        });
+        symbol.expect("the entry was made")
     }
 
-    fn push(&mut self, entry: Entry) -> Atom {
+    fn push(&mut self, entry: impl FnOnce(Atom) -> Entry) -> Atom {
+        if let Some(id) = self.free.pop() {
+            self.entries[id as usize] = Some(entry(Atom(id)));
+            return Atom(id);
+        }
         let id = u32::try_from(self.entries.len()).ok();
         let id = id.filter(|id| *id < INDEX).expect("fewer than 2^31 atoms");
-        self.entries.push(entry);
+        self.entries.push(Some(entry(Atom(id))));
         Atom(id)
     }
 
-    /// What `atom`, an atom of this table, stands for.
+    /// What `atom` stands for. `atom` is an atom of this table that a [`Name`] holds, or one
+    /// that needs none.
     pub fn key(&self, atom: Atom) -> Key<'_> {
         match atom.index() {
             Some(index) => Key::Index(index),
-            None => match &self.entries[atom.0 as usize] {
-                Entry::String(string) => Key::String(string),
-                Entry::Symbol(description) => Key::Symbol(description.as_ref()),
+            None => match self.entries[atom.0 as usize].as_ref() {
+                Some(Entry::String(string)) => Key::String(string),
+                Some(Entry::Symbol(symbol)) => Key::Symbol(symbol.description()),
+                None => panic!("the atom outlived its name"),
             },
         }
+    }
+
+    /// The name of `atom`, which a [`Name`] holds already or which needs none.
+    pub fn name(&self, atom: Atom) -> Name {
+        if atom.is_fixed() {
+            return Name::fixed(atom);
+        }
+        let hold = match self.entries[atom.0 as usize].as_ref() {
+            Some(Entry::String(string)) => string.clone().into(),
+            Some(Entry::Symbol(symbol)) => symbol.clone().into(),
+            None => panic!("the atom outlived its name"),
+        };
+        Name { atom, hold }
+    }
+
+    /// The symbol `atom` stands for, when it stands for one.
+    pub fn as_symbol(&self, atom: Atom) -> Option<Symbol> {
+        match self.entries.get(atom.0 as usize)?.as_ref()? {
+            Entry::Symbol(symbol) => Some(symbol.clone()),
+            Entry::String(_) => None,
+        }
+    }
+
+    /// Drops every entry that nothing but this table refers to, in the order of the ids,
+    /// and keeps the ids for the entries made next. The predefined ones stay.
+    pub fn sweep(&mut self) {
+        for id in NAMES.len() + SYMBOLS.len()..self.entries.len() {
+            let unused = match &self.entries[id] {
+                // The table itself refers to a string twice: here and in `strings`.
+                Some(Entry::String(string)) => string.references() == 2,
+                Some(Entry::Symbol(symbol)) => symbol.0.count() == 1,
+                None => false,
+            };
+            if unused {
+                if let Some(Entry::String(string)) = self.entries[id].take() {
+                    self.strings.remove(&string);
+                }
+                self.free.push(id as u32);
+            }
+        }
+    }
+
+    /// How many entries the table has.
+    pub fn len(&self) -> usize {
+        self.entries.len() - self.free.len()
+    }
+
+    /// Whether the table has no entry, which it never is: the predefined ones stay.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
 /// The integer below 2^32 whose canonical text `string` is: decimal digits without a sign,
 /// and no leading zero but in "0".
-fn index(string: &JsString) -> Option<u32> {
+pub fn array_index(string: &JsString) -> Option<u32> {
     if string.is_empty() || string.len() > 10 || (string.unit(0) == Some(0x30) && string.len() > 1)
     {
         return None;

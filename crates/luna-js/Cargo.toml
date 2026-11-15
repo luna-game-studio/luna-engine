@@ -4,3 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "luna's JavaScript engine, modeled on the official QuickJS: values, a reference-counted heap with a cycle pass, atoms and strings"
+
+[dependencies]
+luna-js-num = { path = "../luna-js-num" }

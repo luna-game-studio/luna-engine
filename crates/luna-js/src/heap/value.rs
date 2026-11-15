@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
-use super::{Header, Kind, Ref, Trace, release};
+use super::{CellBox, Header, Kind, Ref, Trace, release};
 
 /// How a value's 64 bits are read. The same on every target, so that code generated for one
 /// reads values as the interpreter does.
@@ -227,18 +227,28 @@ impl Value {
             .map(|header| unsafe { header.as_ref() }.vtable.kind)
     }
 
-    /// Another reference to the value's cell, when the value refers to a cell of payload `T`.
-    pub fn to_ref<T: Trace>(&self) -> Option<Ref<T>> {
+    /// The value's cell, when the value refers to a cell of payload `T`.
+    pub(super) fn cell_of<T: Trace>(&self) -> Option<NonNull<CellBox<T>>> {
         let header = self.header()?;
         // SAFETY: the value owns a count, so its cell is allocated.
         let shared = unsafe { header.as_ref() };
-        (shared.vtable.type_id == TypeId::of::<T>()).then(|| {
-            shared.retain();
-            Ref {
-                // The vtable is the one made for `T`, so the cell is a `CellBox<T>`.
-                cell: header.cast(),
-                _owns: PhantomData,
-            }
+        // The vtable is the one made for `T`, so the cell is a `CellBox<T>`.
+        (shared.vtable.type_id == TypeId::of::<T>()).then(|| header.cast())
+    }
+
+    /// Whether the value refers to a cell of payload `T`.
+    pub fn is<T: Trace>(&self) -> bool {
+        self.cell_of::<T>().is_some()
+    }
+
+    /// Another reference to the value's cell, when the value refers to a cell of payload `T`.
+    pub fn to_ref<T: Trace>(&self) -> Option<Ref<T>> {
+        let cell = self.cell_of::<T>()?;
+        // SAFETY: the value owns a count, so its cell is allocated.
+        unsafe { &(*cell.as_ptr()).header }.retain();
+        Some(Ref {
+            cell,
+            _owns: PhantomData,
         })
     }
 }
