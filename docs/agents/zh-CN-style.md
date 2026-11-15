@@ -215,3 +215,48 @@ Their repeated sentences:
 | A surface whose texture is away is drawn with its material's own factors. | 纹理不在的表面用其材质自身的系数绘制。 |
 
 A singleton's summary is generated as "Singleton of `<module>`." in every App; its translation is "`<module>` 的单例。", and what the singleton holds is listed by name under its fields, with no text to translate.
+
+## UI entries
+
+`luna.ui`'s components, channels and capabilities keep Godot's class and property names in English (Godot 的 Button, and Godot 的 `RichTextLabel` where the English writes a code span), as they keep BBCode, RTL, Ctrl, Shift and Escape. Where `luna.ui`'s own string tables (`crates/luna-ui/strings/zh-CN.strings.toml`) already name a thing for players, the docs use the same word: 取色器, 色板, 节点图编辑器, 小地图, 吸附, 端口, 插槽, 文件对话框, 收藏夹, 最近访问. The rest:
+
+| English | 中文 | English | 中文 |
+|---|---|---|---|
+| node, root, screen root | 节点，根节点，屏幕根节点 | widget kind, part (of a widget) | 控件类型，部件 |
+| lay out, layout, arranger | 排布，布局，排布器 | slot (an arranger's) | 排布槽 |
+| anchor, offset, size flags | 锚点，偏移，尺寸标志 | minimum, desired, maximum size | 最小、期望、最大尺寸 |
+| container, separation | 容器，间隔 | logical units, physical pixels | 逻辑单位，物理像素 |
+| theme, theme type, variation | 主题，主题类型，变体 | theme constant, style box | 主题常量，样式框 |
+| icon, font, face (of a font) | 图标，字体，字体面 | resource entity (Godot's resource) | 资源实体 |
+| button, toggle, check box, radio button | 按钮，切换，复选框，单选按钮 | button group | 按钮组 |
+| line edit, text edit, code edit | 单行文本框，多行文本框，代码编辑框 | spin box | 数字输入框 |
+| slider, grabber, scroll bar | 滑动条，滑块，滚动条 | scroll container, progress bar | 滚动容器，进度条 |
+| popup, popup menu, menu item, submenu | 弹出窗口，弹出菜单，菜单项，子菜单 | menu bar, menu button, option button | 菜单栏，菜单按钮，选项按钮 |
+| tab, tab bar, tab container | 选项卡，选项卡栏，选项卡容器 | item list, item | 条目列表，条目 |
+| tree, tree item, cell, column | 树，树项，单元格，列 | gutter, fold | 边栏，折叠 |
+| graph edit, graph element, graph node, graph frame | 节点图编辑器，图元素，图节点，图框 | port, slot (of a graph node), connection | 端口，插槽，连接 |
+| colour picker, swatch, swatches, eyedropper | 取色器，色块，色板，吸管 | accept dialog, confirmation dialog | 提示对话框，确认对话框 |
+| embedded window, OS window | 嵌入式窗口，系统窗口 | window focus, focus owner | 窗口焦点，焦点所有者 |
+| hover, press, release | 悬停，按下，松开 | drag, drop, drag and drop | 拖动，放下，拖放 |
+| modulate, pivot, hit testing | 调制，轴心，命中测试 | mouse filter | 鼠标过滤 |
+| shortcut, tooltip, placeholder | 快捷键，工具提示，占位文本 | type-ahead | 键入查找 |
+| rich text label, tag (BBCode) | 富文本标签，标记 | effect (rich text), glyph | 特效，字形 |
+| wrap, overrun, tab stop | 换行，溢出，制表位 | paragraph, indent | 段落，缩进 |
+| nine-patch | 九宫格 | virtual joystick, dead zone | 虚拟摇杆，死区 |
+| view panner, world panel, quad | 视图平移器，世界面板，四边形 | video player, image sequence | 视频播放器，图像序列 |
+| message (`luna.i18n`), active language | 消息，当前语言 | key (of a message) | 键 |
+
+Their repeated sentences:
+
+| English | 中文 |
+|---|---|
+| Written by `luna.ui`: … / `luna.ui` writes the rest: … | 由 `luna.ui` 写入：… / 其余由 `luna.ui` 写入：… |
+| (Godot's X) | （Godot 的 X） |
+| Tag: … (a marker component) | 标记组件：… |
+| -1 none / -1 for none / 0 none | -1 表示没有 / 0 表示没有 |
+| A … over the node's `UiRange` | 基于节点 `UiRange` 的 … |
+| What X remembers between inputs | X 在两次输入之间记住的内容 |
+| a press whose single selection waits for its release (`deferred`) | 一次单选要等到松开才生效的按下（`deferred`） |
+| when the type-ahead text was last typed (`search_time`) | 上一次键入查找文字的时间（`search_time`） |
+| the whole-pixel scroll position | 以整像素计的滚动位置 |
+| An item of the X it is a child of | 它作为子节点所在的 X 中的一个条目 |
