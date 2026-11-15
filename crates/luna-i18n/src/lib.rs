@@ -9,8 +9,8 @@
 //!   the `luna.i18n` singleton, the channel [`LanguageChanged`], the blobs [`LANGUAGES_BLOB`]
 //!   (the listed languages) and [`FONTS_BLOB`].
 //! - **Rust**: [`text`], [`args!`], [`msg`], [`Text`] and [`resolve`], [`language`],
-//!   [`languages`], [`set_language`], [`set_languages`], [`set_fonts`], [`is_rtl`]; [`strings!`]
-//!   embeds a static module's tables.
+//!   [`languages`], [`set_language`], [`set_languages`], [`set_fonts`] and [`font_key`],
+//!   [`is_rtl`]; [`strings!`] embeds a static module's tables.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
