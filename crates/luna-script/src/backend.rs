@@ -159,6 +159,9 @@ pub(crate) struct ChunkCall<'a> {
     pub(crate) columns: &'a [Column],
     /// One byte per row for `writeMarked` terms.
     pub(crate) marks: Option<*mut u8>,
+    /// The script stores a NaN in a column as the NaN literal itself: a column the call writes
+    /// holds another NaN before it.
+    pub(crate) nans: bool,
 }
 
 impl ChunkCall<'_> {

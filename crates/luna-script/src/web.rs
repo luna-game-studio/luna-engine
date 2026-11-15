@@ -51,6 +51,7 @@ extern "C" {
         marks: u32,
         dt: f64,
         step: f64,
+        nans: bool,
     ) -> i32;
     fn luna_realm_serve(
         realm: u32,
@@ -217,6 +218,7 @@ impl Engine for Browser {
                 marks,
                 dt,
                 step,
+                c.nans,
             );
             if r == 0 { Ok(()) } else { Err(self.error()) }
         })

@@ -257,3 +257,104 @@ fn commands_spawn_insert_remove_despawn() {
     assert_eq!(u32_of(&app, made, "t.cmd::C"), Some(5));
     assert_eq!(u32_of(&app, made, "t.cmd::D"), Some(9));
 }
+
+/// `copy` stores `Src`'s fields in `Dst` (never `kept`) and in a record it sends; `mark` stores
+/// them negated in `Marked`, through the accessors a marked term keeps.
+const NANS: &str = r#"
+import { channel, component, f32, f64, system } from "luna";
+const Src = component("t.nans::Src", { x: f64, y: f32 });
+const Dst = component("t.nans::Dst", { x: f64, y: f32, kept: f32 });
+const Marked = component("t.nans::Marked", { x: f64, y: f32 });
+const Seen = channel("t.nans::Seen", { x: f64, y: f32 }, { capacity: 10000 });
+export function load() {
+  system({ name: "t.nans.copy", query: { read: [Src], write: [Dst] }, sends: [Seen], run(chunk) {
+    const s = chunk.read(Src), d = chunk.write(Dst);
+    for (let i = 0; i < chunk.len; i++) {
+      d.setX(i, s.x(i));
+      d.setY(i, s.y(i));
+      chunk.send(Seen, { x: s.x(i), y: s.y(i) });
+    }
+  }});
+  system({ name: "t.nans.mark", query: { read: [Src], writeMarked: [Marked] }, run(chunk) {
+    const s = chunk.read(Src), m = chunk.write(Marked);
+    for (let i = 0; i < chunk.len; i++) {
+      m.setX(i, -s.x(i));
+      m.setY(i, -s.y(i));
+    }
+  }});
+}
+"#;
+
+/// The distinct `Dst`s, `Marked`s and sent records, in hex, after a frame of `NANS` over `rows`
+/// entities whose `Src` holds a negative NaN with a payload in each field and whose `Dst` is
+/// `dst`.
+fn stored_nans(rows: usize, dst: &[u8; 16]) -> [Vec<String>; 3] {
+    let mut app = app();
+    script(&mut app, "t.nans", "", NANS).unwrap();
+    let mut src = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
+    src.extend(0xffc0_1234_u32.to_ne_bytes());
+    src.extend([0; 4]);
+    let parts: [(&str, &[u8]); 3] = [
+        ("t.nans::Src", &src),
+        ("t.nans::Dst", dst),
+        ("t.nans::Marked", &[0; 16]),
+    ];
+    let entities: Vec<_> = (0..rows).map(|_| spawn(&mut app, &parts)).collect();
+    let mut cursor = EventCursor {
+        channel: app.registry.channel_id("t.nans::Seen").unwrap(),
+        next: 0,
+    };
+
+    app.update();
+
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let of = |c: &str| {
+        let all = entities.iter().map(|&e| hex(&read(&app, e, c).unwrap()));
+        let mut all: Vec<_> = all.collect();
+        all.dedup();
+        all
+    };
+    let sent = app.registry.read_events(&mut cursor).unwrap();
+    let mut sent: Vec<_> = sent.map(|e| hex(e.record)).collect();
+    assert_eq!(sent.len(), rows);
+    sent.dedup();
+    [of("t.nans::Dst"), of("t.nans::Marked"), sent]
+}
+
+// The NaN literal, little-endian: an `f64`, then an `f32` and four bytes of zeros.
+const NAN_NAN: &str = "000000000000f87f0000c07f00000000";
+
+#[test]
+fn a_stored_nan_is_the_nan_literal_whatever_sign_and_payload_it_had() {
+    for backend in backends() {
+        with_backend(backend, || {
+            // One row runs in a call of rows copied together, 300 in a call over their chunk.
+            for rows in [1, 300] {
+                let [dst, marked, sent] = stored_nans(rows, &[0; 16]);
+                let on = format!("{rows} rows on {}", backend.name());
+                assert_eq!(dst, [NAN_NAN], "{on}");
+                assert_eq!(marked, [NAN_NAN], "{on}");
+                assert_eq!(sent, [NAN_NAN], "{on}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_nan_a_system_does_not_store_keeps_its_sign_and_payload() {
+    // Every field holds a NaN that is not the literal before the run; `kept` is never stored.
+    let mut held = 0x7ff8_0000_0000_0001_u64.to_ne_bytes().to_vec();
+    held.extend(0xffc0_0001_u32.to_ne_bytes());
+    held.extend(0x7fc0_1234_u32.to_ne_bytes());
+    for backend in backends() {
+        with_backend(backend, || {
+            for rows in [1, 300] {
+                let [dst, marked, sent] = stored_nans(rows, held[..].try_into().unwrap());
+                let on = format!("{rows} rows on {}", backend.name());
+                assert_eq!(dst, ["000000000000f87f0000c07f3412c07f"], "{on}");
+                assert_eq!(marked, [NAN_NAN], "{on}");
+                assert_eq!(sent, [NAN_NAN], "{on}");
+            }
+        });
+    }
+}

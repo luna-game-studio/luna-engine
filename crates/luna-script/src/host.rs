@@ -9,8 +9,8 @@ use std::thread::ThreadId;
 use luna_abi::status;
 use luna_app::{Api, ApiCall, ApiRegistry, App, Boundary, CapError, Limits, SystemAccess};
 use luna_ecs::{
-    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Registry, Stage,
-    SystemDesc, Time,
+    Access, CORE, ComponentId, Entity, FixedTime, QueryState, RawChunk, Registry, ScalarKind,
+    Stage, SystemDesc, Time,
 };
 use serde_json::Value as Json;
 
@@ -360,6 +360,8 @@ pub(crate) struct ScriptSystem {
     index: u32,
     /// Per query term: bytes per row, and whether the chunk only reads it.
     terms: Vec<(usize, bool)>,
+    /// Per query term the script writes: where in a row its `f32`s are, and its `f64`s.
+    floats: Vec<[Vec<usize>; 2]>,
     access: SystemAccess,
     fixed: bool,
     /// Its chunks run on the pool, on the module's replicas, when there are enough rows.
@@ -401,6 +403,7 @@ fn cut(
             entities: chunk.entities[start..end].as_ptr() as *const u8,
             columns,
             marks: (!chunk.marks.is_null()).then(|| chunk.marks.wrapping_add(start)),
+            nans: false,
         })?;
         start = end;
     }
@@ -420,6 +423,81 @@ fn checked(shared: &Shared, r: Result<(), Fail>) -> Result<(), Fail> {
         Ok(()) if shared.violated() => Err((status::DENIED, STOPPED.into())),
         r => r,
     }
+}
+
+/// Whether the `N`-byte floats at `offsets` of each `size`-byte row of `column` hold a NaN other
+/// than `nan`, the literal; with `FIX`, each becomes the literal.
+fn other_nans<const N: usize, const FIX: bool>(
+    column: &mut [u8],
+    size: usize,
+    offsets: &[usize],
+    nan: [u8; N],
+    is_nan: impl Fn([u8; N]) -> bool,
+) -> bool {
+    let mut found = false;
+    // Looking alone takes no branch, so a run of floats is checked several at a time.
+    let mut check = |float: &mut [u8; N]| {
+        let other = is_nan(*float) & (*float != nan);
+        found |= other;
+        if FIX && other {
+            *float = nan;
+        }
+    };
+    if offsets.len() * N == size && offsets.iter().enumerate().all(|(k, &at)| at == k * N) {
+        // Rows of nothing but these floats: the column is one run of them.
+        column.as_chunks_mut().0.iter_mut().for_each(check);
+    } else {
+        for row in column.chunks_exact_mut(size) {
+            for &at in offsets {
+                check((&mut row[at..at + N]).try_into().expect("a float's bytes"));
+            }
+        }
+    }
+    found
+}
+
+/// Whether a column `call` writes holds a NaN other than the literal; with `FIX`, each becomes
+/// the literal.
+fn holds_other_nans<const FIX: bool>(
+    floats: &[[Vec<usize>; 2]],
+    terms: &[(usize, bool)],
+    call: &ChunkCall,
+) -> bool {
+    let mut found = false;
+    for (([f32s, f64s], &(size, _)), &(p, len, _)) in floats.iter().zip(terms).zip(call.columns) {
+        if f32s.is_empty() && f64s.is_empty() {
+            continue;
+        }
+        // SAFETY: the call's rows of a term it writes, `len` bytes that nothing else reads or
+        // writes while no script runs.
+        let column = unsafe { std::slice::from_raw_parts_mut(p, len) };
+        let is_f32 = |b| f32::from_ne_bytes(b).is_nan();
+        let is_f64 = |b| f64::from_ne_bytes(b).is_nan();
+        found |= other_nans::<4, FIX>(column, size, f32s, f32::NAN.to_ne_bytes(), is_f32);
+        found |= other_nans::<8, FIX>(column, size, f64s, f64::NAN.to_ne_bytes(), is_f64);
+    }
+    found
+}
+
+/// Runs the interpreted `run` over `call` and leaves every NaN it stored in a column as the
+/// NaN literal, which is what compiled code stores: a NaN's sign and payload are whatever the
+/// last operation left, and differ between engines and compilers. Nothing reads the columns
+/// before the call returns, so the script stores floats as they are and the host makes the
+/// NaNs the literal after; when a column holds another NaN before the call, the script
+/// stores the literal itself (`nans`), so that a NaN it does not store keeps its bits.
+fn storing_nan_literals(
+    floats: &[[Vec<usize>; 2]],
+    terms: &[(usize, bool)],
+    call: &ChunkCall,
+    run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let nans = holds_other_nans::<false>(floats, terms, call);
+    let r = run(&ChunkCall { nans, ..*call });
+    // Most calls store no such NaN: looking for one costs less than writing every float back.
+    if !nans && holds_other_nans::<false>(floats, terms, call) {
+        holds_other_nans::<true>(floats, terms, call);
+    }
+    r
 }
 
 /// Hands the query's chunks to `run` in calls of at most [`ROWS`] rows, small chunk calls
@@ -471,12 +549,29 @@ impl ScriptSystem {
             Access::Write(id) | Access::WriteMarked(id) => (size(id), false),
         });
         let terms: Vec<_> = terms.collect();
+        let floats = desc.query.terms.iter().map(|t| {
+            let mut at = [Vec::new(), Vec::new()];
+            let (Access::Write(id) | Access::WriteMarked(id)) = *t else {
+                return at;
+            };
+            for f in registry.component_desc(id).map_or(&[][..], |d| &d.fields) {
+                let (k, size) = match f.kind {
+                    ScalarKind::F32 => (0, 4),
+                    ScalarKind::F64 => (1, 8),
+                    _ => continue,
+                };
+                at[k].extend((0..f.count as usize).map(|j| f.offset as usize + j * size));
+            }
+            at
+        });
+        let floats = floats.collect();
         let sizes = std::iter::once(size_of::<Entity>()).chain(terms.iter().map(|t| t.0));
         ScriptSystem {
             host,
             index,
             batched: sizes.map(|size| vec![0; ROWS * size / 8]).collect(),
             terms,
+            floats,
             access: SystemAccess::new(registry, desc),
             fixed: desc.stage == Stage::Fixed,
             parallel: desc.parallel,
@@ -527,9 +622,11 @@ impl ScriptSystem {
             violation: None,
         };
         let (index, terms, shared) = (self.index, &self.terms, &*host.shared);
-        let batched = &mut self.batched;
+        let (batched, floats) = (&mut self.batched, &self.floats);
         let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
-            calls(batched, terms, shared, registry, query, run)
+            calls(batched, terms, shared, registry, query, &mut |call| {
+                storing_nan_literals(floats, terms, call, run)
+            })
         };
         let r = host.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
         let Scope::Chunk { violation, .. } = scope else {
@@ -632,6 +729,7 @@ impl ScriptSystem {
         let (dt, step) = self.clock(registry);
         let reader = Reader(registry);
         let (index, terms, access) = (self.index, &self.terms[..], &self.access);
+        let floats = &self.floats[..];
         let failure = Mutex::new(None);
         let stop = AtomicBool::new(false);
         let buffers = query.par_chunk_commands(registry, |cmds, chunk| {
@@ -654,7 +752,7 @@ impl ScriptSystem {
             let shared = &*replica.shared;
             let feed: &mut Feed = &mut |run: &mut dyn FnMut(&ChunkCall) -> Result<(), Fail>| {
                 cut(&chunk, terms, &mut columns, |call| {
-                    checked(shared, run(call))
+                    checked(shared, storing_nan_literals(floats, terms, call, run))
                 })
             };
             let r = replica.enter(Some(&mut scope), |e| e.run_chunks(index, dt, step, feed));
@@ -743,6 +841,7 @@ impl Batch<'_> {
             entities: ents.as_ptr().cast::<u8>(),
             columns: &columns,
             marks: None,
+            nans: false,
         });
         let to = self.columns.chunks(terms.len().max(1));
         for (&(at, rows), to) in self.spans.iter().zip(to) {

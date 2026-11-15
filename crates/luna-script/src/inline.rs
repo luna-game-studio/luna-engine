@@ -26,7 +26,6 @@
 //! numeric fields only (`entity`, `bool`, `u64` and `i64` convert values in their accessors).
 //! Setters only of views the system's literal query writes (a read term's setters deny, a
 //! marked term's mark), and where the call is a statement, since an assignment has a value.
-//! A float setter stores a NaN as the literal `NaN`, as the accessor does.
 
 use std::collections::{HashMap, HashSet};
 
@@ -89,8 +88,6 @@ struct View<'a> {
     writes: bool,
     /// The column array per slot.
     columns: HashMap<u32, &'a str>,
-    /// The variable its `f32` and `f64` setters hold their value in, to store a NaN as `NaN`.
-    nan: Option<&'a str>,
 }
 
 /// A `for` loop whose counter is an integer throughout its body.
@@ -689,15 +686,14 @@ impl<'a> Inline<'a, '_> {
         self.views.contains_key(&symbol) || (term && self.chunks.contains_key(&symbol))
     }
 
-    /// Registers the views `declaration` declares and returns the `let`s of their columns and
-    /// of the variables their float setters use, which follow it.
-    fn views_declared(&mut self, declaration: &VariableDeclaration<'a>) -> Vec<Statement<'a>> {
+    /// Registers the views `declaration` declares and returns the `let` of their columns, which
+    /// follows it.
+    fn views_declared(&mut self, declaration: &VariableDeclaration<'a>) -> Option<Statement<'a>> {
         let (frame, rewritable) = self.frame();
         if declaration.kind != VariableDeclarationKind::Const || !rewritable {
-            return Vec::new();
+            return None;
         }
         let mut decls = oxc_allocator::Vec::new_in(&self.ast);
-        let mut nans = oxc_allocator::Vec::new_in(&self.ast);
         for d in &declaration.declarations {
             let Some((symbol, layout, writes)) = self.declares(d) else {
                 continue;
@@ -710,42 +706,17 @@ impl<'a> Inline<'a, '_> {
                 columns.insert(slot, name);
                 self.columns.insert(name, frame);
             }
-            let floats = self.layouts[&layout].slots.iter().any(|s| *s >= 6);
-            let nan = (writes && floats).then(|| self.name("nan"));
-            if let Some(name) = nan {
-                let id = BindingPattern::new_binding_identifier(SPAN, name, &self.ast);
-                nans.push(VariableDeclarator::new(
-                    SPAN, id, None, None, false, &self.ast,
-                ));
-            }
             let view = View {
                 layout,
                 frame,
                 writes,
                 columns,
-                nan,
             };
             self.views.insert(symbol, view);
         }
         let kind = VariableDeclarationKind::Let;
-        [decls, nans]
-            .into_iter()
-            .filter(|d| !d.is_empty())
-            .map(|d| Statement::new_variable_declaration(SPAN, kind, d, false, &self.ast))
-            .collect()
-    }
-
-    /// `(nan = value) === nan ? nan : NaN`: a float setter's value, a NaN stored as `NaN`.
-    fn nan_as_literal(&self, nan: &'a str, value: Expression<'a>) -> Expression<'a> {
-        let ast = &self.ast;
-        let target = AssignmentTarget::new_assignment_target_identifier(SPAN, nan, ast);
-        let assign = AssignmentOperator::Assign;
-        let set = Expression::new_assignment_expression(SPAN, assign, target, value, ast);
-        let set = Expression::new_parenthesized_expression(SPAN, set, ast);
-        let op = BinaryOperator::StrictEquality;
-        let test = Expression::new_binary_expression(SPAN, set, op, self.identifier(nan), ast);
-        let literal = self.identifier("NaN");
-        Expression::new_conditional_expression(SPAN, test, self.identifier(nan), literal, ast)
+        (!decls.is_empty())
+            .then(|| Statement::new_variable_declaration(SPAN, kind, decls, false, &self.ast))
     }
 
     /// `const <name> = counter * stride + offset, …` for the indices a loop's body uses.
@@ -846,13 +817,13 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
         let mut k = 0;
         while k < it.len() {
             self.visit_statement(&mut it[k]);
-            let declared = match &it[k] {
+            let columns = match &it[k] {
                 Statement::VariableDeclaration(d) => self.views_declared(d),
-                _ => Vec::new(),
+                _ => None,
             };
             k += 1;
-            for d in declared {
-                it.insert(k, d);
+            if let Some(columns) = columns {
+                it.insert(k, columns);
                 k += 1;
             }
         }
@@ -900,7 +871,6 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
             return;
         };
         let column = self.views[&symbol].columns[&f.slot];
-        let nan = self.views[&symbol].nan.filter(|_| f.slot >= 6);
         let Expression::CallExpression(call) = it.expression.take_in(&self.ast) else {
             unreachable!()
         };
@@ -913,10 +883,6 @@ impl<'a> VisitMut<'a> for Inline<'a, '_> {
         let row = args.next().expect("the row");
         let k = if f.array { args.next() } else { None };
         let value = args.next().expect("the value");
-        let value = match nan {
-            Some(nan) => self.nan_as_literal(nan, value),
-            None => value,
-        };
         let index = self.index(&f, row, k);
         let ast = &self.ast;
         let object = self.identifier(column);

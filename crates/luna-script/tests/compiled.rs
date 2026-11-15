@@ -882,3 +882,66 @@ export function load(): void {
     assert_eq!(r[2], true);
     assert_eq!(r[3], "000000000000f87f0000c07f00000000");
 }
+
+#[test]
+fn a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms() {
+    // `set` and `s32` are stored from NaNs with a sign and a payload; `kept` and `k32` never.
+    let code = r#"import { component, f32, f64, system, u32 } from "luna";
+import type { Chunk } from "luna";
+
+export const R = component("t.kept::R", { x: f64, y: f32 });
+export const A = component("t.kept::A", { set: f64, kept: f64, s32: f32, k32: f32 });
+export const Tag = component("t.kept::Tag", { n: u32 });
+
+export function load(): void {
+  system({ name: "t.kept.store", stage: "fixed", query: { read: [R], write: [A] },
+    run(chunk: Chunk) {
+      const r = chunk.read(R), a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) {
+        a.setSet(i, r.x(i));
+        a.setS32(i, r.y(i));
+      }
+    },
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.kept",
+        code,
+        &["main.ts#load/system[t.kept.store].run"],
+        |app| {
+            let mut from = 0xfff8_0000_dead_beef_u64.to_ne_bytes().to_vec();
+            from.extend(0xffc0_1234_u32.to_ne_bytes());
+            from.extend([0; 4]);
+            // One row whose unstored fields hold NaNs with payloads, copied into a call with
+            // other small chunks' rows; 300 rows of numbers in a chunk of their own.
+            let mut nans = 1.0f64.to_ne_bytes().to_vec();
+            nans.extend(0x7ff8_0000_0000_0001_u64.to_ne_bytes());
+            nans.extend(2.0f32.to_ne_bytes());
+            nans.extend(0xffc0_0001_u32.to_ne_bytes());
+            let one = spawn(app, &[("t.kept::R", &from), ("t.kept::A", &nans)]);
+            let mut numbers = 1.0f64.to_ne_bytes().to_vec();
+            numbers.extend(3.0f64.to_ne_bytes());
+            numbers.extend(2.0f32.to_ne_bytes());
+            numbers.extend(4.0f32.to_ne_bytes());
+            let parts: [(&str, &[u8]); 3] = [
+                ("t.kept::R", &from),
+                ("t.kept::A", &numbers),
+                ("t.kept::Tag", &[0; 4]),
+            ];
+            let many: Vec<_> = (0..300).map(|_| spawn(app, &parts)).collect();
+            app.run_fixed(1);
+            let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+            let a = |e| hex(read(app, e, "t.kept::A").unwrap());
+            let mut many: Vec<_> = many.into_iter().map(a).collect();
+            many.dedup();
+            json!([a(one), many])
+        },
+    );
+    // set: 7ff8…, kept as it was, s32: 7fc0…, k32 as it was, little-endian.
+    assert_eq!(r[0], "000000000000f87f010000000000f87f0000c07f0100c0ff");
+    assert_eq!(
+        r[1],
+        json!(["000000000000f87f00000000000008400000c07f00008040"])
+    );
+}
