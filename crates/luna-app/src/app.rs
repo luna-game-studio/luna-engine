@@ -429,7 +429,6 @@ impl App {
             .ok_or_else(|| ModuleError::Unknown(name.to_string()))
     }
 
-    /// The components and channels of other modules that module `i`'s grants do not open.
     /// What module `i`'s reference docs are joined with besides its components and channels,
     /// and its capabilities' and singletons' entries.
     fn declared(&self, i: usize) -> crate::docs::Declared {
@@ -448,16 +447,23 @@ impl App {
             .collect();
         let mut singletons = rec.singletons.clone();
         if name == CORE {
-            // What every Registry makes before any module loads belongs to the core.
+            // What every Registry makes before any module loads belongs to the core, and so
+            // does its own singleton, made when the schedule or an invoke first needs it.
             singletons.extend(Registry::new().singletons().map(|(n, _)| n.to_string()));
+            singletons.push(CORE.to_string());
+            singletons.dedup();
         }
         for s in singletons {
-            let Some(e) = w.find_singleton(&s) else {
-                continue;
-            };
-            let held = w.components().filter(|(c, _)| w.has(e, *c));
+            let e = w.find_singleton(&s);
+            let held = e
+                .into_iter()
+                .flat_map(|e| w.components().filter(move |(c, _)| w.has(e, *c)));
             let held = held.map(|(_, d)| d.name.clone()).collect();
-            generated.push(crate::docs::singleton_entry(&s, name, held));
+            let blobs = e.into_iter().flat_map(|e| w.blobs_of(e));
+            let blobs: Vec<String> = blobs
+                .filter_map(|(id, _)| w.blob_name(id).map(str::to_string))
+                .collect();
+            generated.push(crate::docs::singleton_entry(&s, name, held, &blobs));
         }
         let home = rec.manifest.docs.as_deref();
         crate::docs::Declared {
@@ -469,6 +475,7 @@ impl App {
         }
     }
 
+    /// The components and channels of other modules that module `i`'s grants do not open.
     fn foreign(&self, i: usize) -> Foreign {
         self.foreign_to(&self.modules[i].manifest.grants, Some(i))
     }

@@ -1661,19 +1661,40 @@ pub(crate) fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-/// A singleton's entry, generated: `module` made it, and it holds `components`.
-pub(crate) fn singleton_entry(name: &str, module: &str, components: Vec<String>) -> DocEntry {
-    let held: Vec<String> = components
-        .iter()
-        .map(|c| format!("`{}`", c.rsplit("::").next().unwrap_or(c)))
-        .collect();
+/// A singleton's entry, generated: `module` made it, and it holds `components` and `blobs`.
+pub(crate) fn singleton_entry(
+    name: &str,
+    module: &str,
+    components: Vec<String>,
+    blobs: &[String],
+) -> DocEntry {
+    let short = |names: &[String]| -> Vec<String> {
+        let short = names.iter().map(|n| n.rsplit("::").next().unwrap_or(n));
+        short.map(|n| format!("`{n}`")).collect()
+    };
+    let mut held = short(&components).join(", ");
+    let named = short(blobs).join(", ");
+    let blobs_said = match blobs.len() {
+        0 => String::new(),
+        1 => format!("the blob {named}"),
+        _ => format!("the blobs {named}"),
+    };
+    match (held.is_empty(), blobs_said.is_empty()) {
+        (_, true) => {}
+        (true, false) => held = blobs_said,
+        (false, false) => held = format!("{held} and {blobs_said}"),
+    }
     let summary = match held.is_empty() {
         true => format!("Singleton of `{module}`."),
-        false => format!("Singleton of `{module}` holding {}.", held.join(", ")),
+        false => format!("Singleton of `{module}` holding {held}."),
     };
-    // Too many components to name in a summary: its see-also names them.
+    // Too many to name in a summary: its see-also names the components.
     let summary = match summary.chars().count() > 160 {
-        true => format!("Singleton of `{module}` holding {} components.", held.len()),
+        true => format!(
+            "Singleton of `{module}` holding {} components and {} blobs.",
+            components.len(),
+            blobs.len()
+        ),
         false => summary,
     };
     DocEntry {

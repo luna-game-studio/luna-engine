@@ -290,6 +290,8 @@ impl Module for Spin {
         let registry = ctx.registry();
         let wheel = registry.register_dynamic(wheel_desc("game-spin::Wheel"))?;
         registry.insert_raw(settings, &[(wheel, &[0; 24])])?;
+        let marks = registry.register_blob("game-spin::marks");
+        registry.set_blob(settings, marks, &b"1"[..]);
         registry.register_channel(ChannelDesc {
             record: wheel_desc("game-spin::Turned"),
             capacity: 8,
@@ -1745,7 +1747,10 @@ fn a_singleton_s_entry_names_the_components_it_holds() {
     let mut app = spinning();
     let e = &get(&mut app, "game.spin").unwrap()["entry"];
     assert_eq!(e["kind"], "singleton");
-    assert_eq!(e["summary"], "Singleton of `game.spin` holding `Wheel`.");
+    assert_eq!(
+        e["summary"],
+        "Singleton of `game.spin` holding `Wheel` and the blob `marks`."
+    );
     assert_eq!(e["see_also"], json!(["game-spin::Wheel"]));
 }
 
