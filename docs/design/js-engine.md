@@ -457,6 +457,7 @@ With the typed tier in the build, `luna.script` watches script modules' files na
 - **Tests.** `tests/watch.rs` (five, and seven under the feature: three programs whose save changes a helper's parameter type, its result record or whether it is typed, each equal to a fresh load's results and the interpreter's), three more in `tests/jit.rs` for the setting, and the gate `a_save_reaches_the_new_code_within_24_ms` on `tests/library/counter` (T4 has not landed; the gate moves to `game.combat` with it).
 - **Not done.** The operation `op.script.develop` has no Chinese text in `docs/zh-CN.docs.toml`. The C program of the gameplay example (`luna-capi/tests/c/gameplay.c`) does not set `watch_ms`.
 - **Measured** on the Intel Core i5-14490F, release, pinned to threads 0–11, load average 14 from other worktrees' builds: from the write of `counter.ts` with `scaled` edited to the code of `scaled`, the `scale` system and the `scaled_sum` handler linked, a median 12.0 ms over 21 saves (11.5, 12.0 and 12.2 ms in three runs), with `watch_ms` 1 and frames run back to back. The time is the reload itself (the module's context, its files transformed and typed, `load()` run); the three functions compile in under a millisecond.
+- **Measured again with every function compiled at a save** (the gate waits for all of the counter's typed functions; the watch now also waits one look for the file to settle, which `watch_ms` 1 makes about a millisecond), same machine and pinning, load average 8 to 11.5: medians of 21 saves 8.35, 8.70 and 12.45 ms in three runs (median 8.70 ms). With load average 13 to 14.5 they were 14.25, 17.73 and 23.78 ms. The compile gate in the same runs: a median 238, 269 and 282 µs per function (269 µs); at load 13 to 14.5, 431 to 491 µs, which failed its 460 µs gate twice.
 
 ### 16.9 As built (J4)
 
@@ -510,8 +511,8 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | Intl's code and data, web module, per build language | not measured | recorded per language; the build's growth with `en` and `zh-CN` ≤ 1.5 MB gzipped — I6 |
 | the full test262 run in scope, 16 threads | not measured | recorded — A3 onwards |
 | the typed tier: `gate.rs`'s 100k-row system and the counter's `scale` | the kernel through Cranelift 0.257 ms against emitted Rust 0.209 ms (jit §4.1); as built 1.17× and 1.11× the compiled form (§16.7) | within 1.5× the compiled form — J1 |
-| the typed tier: compile per function | 50–110 µs for the kernel (jit §4.1); as built a median 230 µs per function of the example modules (§16.7) | median ≤ 460 µs — J1 |
-| the typed tier: save to running | as built 12.0 ms on the test counter (§16.8); `game.combat` not measured until T4 | ≤ 24 ms on the test counter — J2; moves to `game.combat` with T4 |
+| the typed tier: compile per function | 50–110 µs for the kernel (jit §4.1); as built a median 230 µs per function of the example modules (§16.7); 269 µs (238–282) after the review's fixes, load average 8 to 11.5 (§16.8) | median ≤ 460 µs — J1 |
+| the typed tier: save to running | as built 12.0 ms on the test counter (§16.8); with every function compiled at a save 8.70 ms (8.35–12.45, load average 8 to 11.5); `game.combat` not measured until T4 | ≤ 24 ms on the test counter — J2; moves to `game.combat` with T4 |
 | the typed tier on the web: `gate.rs`'s system in Chrome | the kernel 0.264–0.275 ms in V8 (jit §4.2); as built 0.38 ms against 0.33 ms, 1.13× to 1.19× the compiled form (§16.9, headless) | within 1.5× the compiled form linked into the module — J4 |
 | a checked entry, scalar arguments, on `luna-js` | QuickJS-NG 0.59 µs (compiled-scripts §14) | ≤ 0.2 µs — K2 |
 
