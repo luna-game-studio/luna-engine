@@ -5,7 +5,7 @@ platform = web
 profile = release
 // Fonts and the video are named by path from code, so no scene references them.
 include_paths = ["fonts/**", "video/**"]
-docs = true
+docs = [en]
 output = "../web/pkg/demo.lpk"
 
 // The web build's image defaults, in place of the project's.

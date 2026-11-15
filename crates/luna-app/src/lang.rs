@@ -37,6 +37,18 @@ fn not_a_tag(tag: &str) -> LangError {
     ))
 }
 
+/// How a file name or a package's `docs` list spells a language: the canonical BCP 47 tag,
+/// Chinese with its script (`zh-Hans`, `zh-Hant`), so `zh-hans`, `zh-CN` and `zh_CN` are
+/// written `zh-Hans`. A tag that does not parse, with `-` for `_`, is refused.
+pub fn spelling(tag: &str) -> Result<String, LangError> {
+    let tag = parse(&tag.replace('_', "-"))?;
+    if tag == "zh" || tag.starts_with("zh-") {
+        let scripts = chain(&tag, &["zh-Hans", "zh-Hant"])?;
+        return Ok(scripts.into_iter().next().unwrap_or(tag));
+    }
+    Ok(tag)
+}
+
 /// The languages of `languages` that `tag`'s CLDR fallback chain reaches, in chain order:
 /// `zh-CN`, `zh-SG` and `zh` reach `zh-Hans`; `zh-TW` reaches `zh-Hant`, never `zh-Hans`.
 /// Languages are compared in the form the fallbacker normalizes to, which drops a default
