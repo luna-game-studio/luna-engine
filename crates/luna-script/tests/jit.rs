@@ -191,6 +191,46 @@ mod tier {
         );
     }
 
+    /// A system that stores `Src`'s number in an `f64` and an `f32` of each row.
+    const NANS: &str = r#"
+import { component, f32, f64, system } from "luna";
+const Src = component("t.tnan::Src", { x: f64 });
+const Dst = component("t.tnan::Dst", { d: f64, f: f32 });
+export function load() {
+  system({ name: "t.tnan.store", query: { read: [Src], write: [Dst] }, run(chunk) {
+    const s = chunk.read(Src), d = chunk.write(Dst);
+    for (let i = 0; i < chunk.len; i++) { d.setD(i, s.x(i)); d.setF(i, s.x(i)); }
+  }});
+}
+"#;
+
+    #[test]
+    fn a_nan_a_tiered_module_stores_is_the_nan_literal_before_and_after_its_code_lands() {
+        let _serial = serial();
+        // A module that is neither `platform` nor shipped compiled: `Dst` after a frame over
+        // a negative NaN with a payload, and the compiled calls the frame made.
+        let stored = |mode: Jit| {
+            with_jit(mode, || {
+                let mut app = app();
+                script(&mut app, "t.tnan", "", NANS).unwrap();
+                let src = 0xfff8_0000_dead_beef_u64.to_ne_bytes();
+                let parts: [(&str, &[u8]); 2] = [("t.tnan::Src", &src), ("t.tnan::Dst", &[0; 16])];
+                let e = spawn(&mut app, &parts);
+                let before = compiled_calls();
+                app.update();
+                let dst = read(&app, e, "t.tnan::Dst").unwrap();
+                (dst, compiled_calls() - before)
+            })
+        };
+        let mut literal = f64::NAN.to_ne_bytes().to_vec();
+        literal.extend(f32::NAN.to_ne_bytes());
+        literal.extend([0; 4]);
+        assert_eq!(stored(Jit::Hold), (literal.clone(), 0), "interpreted");
+        assert_eq!(stored(Jit::Wait), (literal, 1), "through its code");
+        // Without the tier the same module keeps the bits its engine stores.
+        assert_ne!(stored(Jit::Off).0[..8], f64::NAN.to_ne_bytes());
+    }
+
     #[test]
     fn a_sandboxed_module_and_script_eval_never_get_the_typed_tier() {
         let _serial = serial();
