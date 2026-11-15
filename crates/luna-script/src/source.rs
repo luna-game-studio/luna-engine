@@ -132,7 +132,11 @@ impl Program {
                 return Err(why.clone());
             }
             if path.ends_with(".js") {
-                let beside = |url: &str| source.read(&source.relative(&path, url)?);
+                let beside = |url: &str| {
+                    let file = source.relative(&path, url);
+                    let outside = format!("`{url}` is not a file in the module's directory");
+                    source.read(&file.map_err(|_| outside)?)
+                };
                 match tool_map(&text, beside) {
                     Ok(map) => program.tools.extend(map.map(|m| (path.clone(), m))),
                     Err(why) => {

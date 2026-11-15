@@ -238,7 +238,7 @@ fn a_source_map_that_does_not_parse_is_ignored_and_script_list_says_so_once() {
         ),
         (
             vec![("main.js", TSC)],
-            "main.js: its source map: the module has no file `main.js.map`",
+            "main.js: its source map: `main.js.map` is not a file in the module's directory",
         ),
     ];
     for (files, says) in broken {
