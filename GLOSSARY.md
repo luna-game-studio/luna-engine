@@ -350,7 +350,7 @@ The native process that speaks MCP to the agent and forwards Capability invocati
 The WebSocket connection a running engine opens to the MCP Bridge; the Bridge fetches the Capability Catalog and invokes Capabilities over it.
 
 **Doc Entry**:
-One structured description of a code id (a Capability, Component, Event Channel, Singleton, API Table entry, host or C function), or an Operation. A Component's, an Event Channel's or an API Table entry's is a Markdown file in its Module's docs directory, joined with the structure its declaration says. The others are generated from the text their declaration already carries. Served by the engine for its Module, and while the Module is not loaded, from the docs directory its Contract File names.
+One structured description of a code id (a Capability, Component, Event Channel, Singleton, API Table entry, host or C function), or an Operation. A Capability's and a Singleton's are generated from their declarations. Every other one is a Markdown file in its Module's docs directory, joined with the structure its declaration says. Served by the engine for its Module, and while the Module is not loaded, from the docs directory its Contract File names.
 _Avoid_: Doc section (the markdown design docs are for people)
 
 **Operation**:

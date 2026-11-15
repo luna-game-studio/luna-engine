@@ -2,9 +2,9 @@
 
 Resolves the design ticket #410 of map #406. The decisions it turns into a design are the thirteen of #409 and the human's amendment to decision 10 (operation docs take TOML front matter between `+++` lines, so luna has no YAML); the evidence is the research of #407 ([inventory](../research/luna-files-inventory.md), "INVENTORY §n", requirements R1–R20 and patterns P1–P9) and #408 ([formats](../research/luna-files-formats.md), "FORMATS §n"). It replaces the syntax of [`assets.md`](assets.md) §2 ("design §n" below) and of every kind the `.luna` format holds today, and takes the files [`compiled-scripts.md`](compiled-scripts.md) (map #396) adds. Decision records: ADR 0045 (the formats and the data model), ADR 0046 (what code declares is not written again in files) and ADR 0048 (reference docs are written in doc files, which supersedes 0046's reference docs from declarations). Slices: [`luna-files-slices/`](luna-files-slices/) (F1–F15, §20).
 
-§8.7 adds the Chinese translations of the engine docs, designed by #439 from its six decisions (recorded on that ticket) and the research #438 ([docs translations](../research/docs-translations.md), "TRANSLATIONS §n"); slices F6–F9 and F7b build the mechanism and F14 translates.
+§8.7 adds the Chinese translations of the engine docs, designed by #439 from its six decisions (recorded on that ticket) and the research #438 ([docs translations](../research/docs-translations.md), "TRANSLATIONS §n"); slices F6–F9 build the mechanism and F14 translates.
 
-*Design revision of 2026-11-14.* The human decided on #406 that reference docs live in separate doc files, not in code. Components', channels' and API entries' prose is Markdown with `+++` TOML front matter, one entry per file in the module's docs directory, and their structure still comes from the declarations. Every translation is a file beside its English, and text the program ships to another reader stays in code with its entry generated from it (ADR 0048). The revision rewrites §8.2 and changes §0, §1, §3.1, §8.3–§8.7, §9, §10.1, §10.4, §12.1, §16–§20 and the slices F7–F9, F12, F14 and F15. It adds F7b. Each changed passage says so where it replaces an earlier plan.
+*Design revision of 2026-11-14.* The human decided on #406 that reference docs live in separate doc files, not in code. The prose of components, channels, API entries, and host and C functions is Markdown with `+++` TOML front matter, one entry per file in the module's docs directory, and their structure still comes from the declarations and `abi.json`. Descriptions of fields and params are written where they help. Every translation is a file beside its English, and only capabilities and singletons are generated from code (ADR 0048). The revision rewrites §8.2 and changes §0, §1, §3.1, §8.3–§8.7, §9, §10.1, §10.4, §12.1, §16–§20 and the slices F7–F9, F12, F14 and F15. The lead's answers of the same day (descriptions optional, host and C functions as files, a std-only build helper) are part of it. Each changed passage says so where it replaces an earlier plan.
 
 The engine is in development: nothing reads the old form after the last slice, and every file of the repository is rewritten once, by throwaway converters that are not committed.
 
@@ -20,7 +20,7 @@ The engine is in development: nothing reads the old form after the last slice, a
 8. **Every tool write of an existing file is an edit** through `toml_edit`: untouched keys, comments and layout stay byte for byte; a Registry save diffs by entry name and key. New text has one canonical layout; files need not be in it, and hashes and packs use the data model (§3.4, §3.5).
 9. **Module manifests keep only what is read before code runs and is not said by code**: name, version, ABI, entry file or library, requirements, provided and used API tables, grants, limits, determinism, docs directory, and the components opened to the `gpu` grant. Contract lists, labels and `build` leave the file (§7).
 10. **API tables are declared in code**: Rust `api!` over `component!` or `layout!` records, TypeScript `api()` over `record()`s; sizes and offsets are computed, the description is generated JSON without doc text, and `api/<table>.lock.json` is a snapshot a test writes on request (§9).
-11. **Reference docs are Markdown files, their structure from declarations** (revised 2026-11-14, ADR 0048). A component, channel or API entry has a file of its own in its module's docs directory (`docs/component/UiTextEdit.md`, `docs/api/<table>/<entry>.md`): front matter like an operation's, then its details, a description of each field or param, and its examples. Types, units, params and statuses come from the declaration and are never written there. Capabilities, singletons, host and C functions are generated from text the program already ships (`CapabilityDesc`, `abi.json`, a C function's `///`). The docs store serves enabled modules from their files and declarations, modules that are not loaded from the docs directory their contract file names, and the browser from the pack (§8). Chinese sits beside the English as files, never in code (`docs/<name>.zh-Hans.md`, `docs/component/UiTextEdit.zh-Hans.md`), marked with a hash of the English it was made from. `lang` asks for it, English is the default, and every entry says its `lang` and whether it is `stale` (§8.7).
+11. **Reference docs are Markdown files, their structure from declarations** (revised 2026-11-14, ADR 0048). A component, channel, API entry, host or C function has a file of its own in its module's docs directory (`docs/component/UiTextEdit.md`, `docs/api/<table>/<entry>.md`, `docs/c_function/luna_docs_get.md`). It holds front matter like an operation's, then its details, its examples, and descriptions of its fields or params where they help. Types, units, params and statuses come from the declaration (`abi.json` for host and C functions) and are never written there. Only capabilities, whose `CapabilityDesc` MCP reads at run time, and singletons are generated from code. The docs store serves enabled modules from their files and declarations, modules that are not loaded from the docs directory their contract file names, and the browser from the pack (§8). Chinese sits beside the English as files, never in code (`docs/<name>.zh-Hans.md`, `docs/component/UiTextEdit.zh-Hans.md`), marked with a hash of the English it was made from. `lang` asks for it, English is the default, and every entry says its `lang` and whether it is `stale` (§8.7).
 12. **Schemas and diagnostics**: one generated JSON Schema per kind for editors (Taplo's `.taplo.toml` associates them), the structural schema as the MCP input schema of `scene.load`, `asset.save` and `asset.check`, and `path:line:col: message` (or a JSON Pointer on the wire) for every error, with messages that say what to write for TOML's traps (§12, §13).
 
 ## 1. Concepts
@@ -35,9 +35,9 @@ The engine is in development: nothing reads the old form after the last slice, a
 | Feature override | A `when.<tags>` sub-table of the table it changes | §2.6 |
 | Edit | A tool's write of an existing file: the parsed document changed in place, comments and layout kept | §3.4 |
 | Canonical layout | How new text is laid out; files need not be in it | §3.5 |
-| Declaration | Code that registers or provides something (`component!`, `api!`, `component()`, `api()`, `CapabilityDesc`, an `abi.json` function) and says its structure: names, fields and their types and hints, records, statuses. A `CapabilityDesc`, an `abi.json` function and a C function's `///` also carry the text their entries are generated from | §8, §9 |
+| Declaration | Code that registers or provides something (`component!`, `api!`, `component()`, `api()`, `CapabilityDesc`, an `abi.json` function) and says its structure: names, fields and their types and hints, records, statuses. A `CapabilityDesc` also carries the text its entry is generated from | §8, §9 |
 | Operation | A Markdown doc of one task: front matter, goal, steps, examples | §8.1 |
-| Reference doc | A Markdown doc of one component, channel or API entry, in its kind's directory of the module's docs directory: front matter, details, a description of each field or param, examples | §8.2 |
+| Reference doc | A Markdown doc of one component, channel, API entry, host or C function, in its kind's directory of the module's docs directory: front matter, details, examples, and descriptions of fields or params where they help | §8.2 |
 | API lock | `api/<table>.lock.json`: the last released description of a table, a generated snapshot | §9.4 |
 | Translation | A doc entry's text in another language, a file `<name>.<lang>.md` beside its English file, or named for the entry's id in its kind's directory for an entry generated from code; it carries `source`, the hash of the English it was made from | §8.7 |
 | Stale translation | A translation whose `source` is not the hash of its English as it is now: served marked `stale`, reported by `check_docs` | §8.7.2 |
@@ -168,7 +168,7 @@ ImageImport = { max_size = 512 }
 | import description | `<source file name>.import.toml` beside the source (`ship.gltf.import.toml`) | `[import]` | yes |
 | preset | `<name>.preset.toml` | `[preset]` | yes |
 | operation | `docs/<name>.md` in a module's docs directory | `+++` front matter | no |
-| reference doc | `docs/<kind>/<name>.md` in a module's docs directory: `component/UiTextEdit.md`, `channel/HitEvent.md`, `api/<table>/<entry>.md` | `+++` front matter | no |
+| reference doc | `docs/<kind>/<name>.md` in a module's docs directory: `component/UiTextEdit.md`, `channel/HitEvent.md`, `api/<table>/<entry>.md`, `host_function/log.md`, `c_function/luna_docs_get.md` | `+++` front matter | no |
 | translation | `<name>.<lang>.md` beside its English file (`damage_zone.zh-Hans.md`, `component/Inside.zh-Hans.md`), or `docs/<kind>/<id>.<lang>.md` for an entry generated from code (`capability/physics.step.zh-Hans.md`) | `+++` front matter | no |
 | string table | `strings/<lang>.strings.toml` in the project root or a module's directory (`zh-Hans.strings.toml`); JSON in packs | none: its top-level tables are message ids, and `assets` remaps ([`localization.md`](localization.md) §2) | no |
 | API lock | `api/<table>.lock.json` in the providing crate or module | — | no |
@@ -790,7 +790,7 @@ A linked module (a hot module crate compiled into the binary) carries its manife
 
 Decision 10 split the doc files into **operations**, written in Markdown, and **reference entries**, generated from the declarations that already say what they document.
 
-*Revised 2026-11-14.* The human decided on #406 that reference docs live in separate doc files, not in code ("我希望他在单独的文档里面"; ADR 0048, which supersedes ADR 0046's reference docs from `///` and JSDoc). So components, channels and API entries are written too, one Markdown file per entry like an operation, and only their structure is read from their declarations (§8.2). Capabilities, singletons, host and C functions are still generated from text the program already ships. Every translation is a file (§8.7.1), so the translation table `<lang>.docs.toml` this section used to have is not built.
+*Revised 2026-11-14.* The human decided on #406 that reference docs live in separate doc files, not in code ("我希望他在单独的文档里面"; ADR 0048, which supersedes ADR 0046's reference docs from `///` and JSDoc). So components, channels, API entries, and host and C functions are written too, one Markdown file per entry like an operation, and only their structure is read from their declarations (§8.2). Only capabilities and singletons are still generated from code. Every translation is a file (§8.7.1), so the translation table `<lang>.docs.toml` this section used to have is not built.
 
 Today's doc files hold 723 entries: 273 components, 143 C functions, 132 API entries, 81 capabilities, 38 host functions, 28 operations (Markdown since F6), 16 channels and 12 singletons. `DocEntry` (`luna-app/src/docs.rs:46-100`) stays the shape `docs.search`, `docs.get` and `luna_docs_get` return. Only where entries come from changes, and the store adds `lang` and `stale` when it serves one (§8.7.3). English is the source, and Chinese translations sit beside it (§8.7).
 
@@ -858,20 +858,19 @@ area, and each hit is recorded.
 
 ### 8.2 Reference entries: prose in doc files, structure from declarations
 
-*Revised 2026-11-14* (#406, ADR 0048). Before, this section generated the entries of components, channels and API entries from the `///` on `component!` and `api!` and from JSDoc, with `ComponentDesc.doc` and `FieldDesc.doc` carrying the text.
+*Revised 2026-11-14* (#406, ADR 0048). Before, this section generated the entries of components, channels and API entries from the `///` on `component!` and `api!` and from JSDoc, with `ComponentDesc.doc` and `FieldDesc.doc` carrying the text, and generated host and C functions from `abi.json` and `luna-capi`'s `///`.
 
 | Kind (entries today) | English prose | Structure, from the declaration | |
 |---|---|---|---|
 | `component` (273), `channel` (16) | `docs/component/<Name>.md`, `docs/channel/<Name>.md` | the registered descriptor (a channel's record, `luna-ecs/src/component.rs:199`): each field's name, kind, count and hint (unit, values, flags) | written |
 | `api` (132) | `docs/api/<table>/<entry>.md` | the table's description (§9.4): the input and output records' fields, statuses, `since`, thread, deprecation | written |
-| `capability` (81) | its `CapabilityDesc` (`luna-app/src/capability.rs:43-68`): `title`, `summary`, `description`, example notes | the same descriptor: input schema, examples' arguments, `docs` as `see_also`, `since`, `deprecated` | generated: MCP lists the descriptor at run time |
-| `host_function` (38) | `abi.json`'s `doc` (all 38 have one) | `abi.json`: `params`, `result`, `since` | generated: `host.rs` is generated from `abi.json` |
-| `c_function` (143) | the function's `///` in `luna-capi`, which the header test writes into `abi.json`'s `doc` on request | `abi.json` | generated: cbindgen copies the `///` into `luna.h` |
+| `host_function` (38), `c_function` (143) | `crates/luna-abi/docs/host_function/<name>.md`, `c_function/<name>.md`, the core's docs directory for them | `abi.json`: `params` with their C types, `result`, `since`, `thread` | written |
+| `capability` (81) | its `CapabilityDesc` (`luna-app/src/capability.rs:43-68`): `title`, `summary`, `description`, example notes, the input schema's property descriptions | the same descriptor: input schema, examples' arguments, `docs` as `see_also`, `since`, `deprecated` | generated: MCP reads the descriptor at run time |
 | `singleton` (12) | generated: "Singleton of `<module>` holding …" | its components, as `see_also` | generated |
 | `operation` (28) | `docs/<name>.md` (§8.1) | — | written |
 
-- **Which kinds are written.** A kind is written in a doc file when nothing but its doc needs its prose. The text of a capability, a host function and a C function is already shipped to another reader by the program itself (MCP, `host.rs`, `luna.h`), so their entries are generated from that text, and a doc file would be its second copy. A singleton has no declaration of its own and says nothing that a sentence over its components would not.
-- **One entry per file, in a directory named for its kind.** The directories are `component/`, `channel/` and `api/<table>/` below the module's docs directory, beside its operations. `crates/luna-ui/docs/component/UiTextEdit.md` documents `luna-ui::UiTextEdit`, `examples/gameplay/docs/channel/HitEvent.md` documents `luna-example-gameplay::HitEvent`, and `crates/luna-physics-module/docs/api/luna.physics.query.v1/raycast.md` documents `luna.physics.query.v1.raycast`. A component's or channel's file is named for the part of its id after `::`, and an API entry's for the entry inside its table's directory. Reasons:
+- **Which kinds are generated.** An entry is generated from code only when its text has to be in code anyway. A capability's `CapabilityDesc` is what MCP lists at run time, so its entry is generated from it, and a doc file would be a second copy. A singleton has no declaration of its own and says nothing that a sentence over its components would not. A C function's `///`, which cbindgen copies into `luna.h`, and a host function's `doc` in `abi.json` stay for those readers, but the docs store reads neither: host and C functions have files like API entries. Their 664 param descriptions exist only in doc files today, and moving them into `abi.json` or `///` would move doc text into code, which the human rejected (decided by the lead on 2026-11-14, §19 item 15).
+- **One entry per file, in a directory named for its kind.** The directories are `component/`, `channel/`, `api/<table>/`, `host_function/` and `c_function/` below the module's docs directory, beside its operations. `crates/luna-ui/docs/component/UiTextEdit.md` documents `luna-ui::UiTextEdit`, `examples/gameplay/docs/channel/HitEvent.md` documents `luna-example-gameplay::HitEvent`, `crates/luna-physics-module/docs/api/luna.physics.query.v1/raycast.md` documents `luna.physics.query.v1.raycast`, and `crates/luna-abi/docs/c_function/luna_docs_get.md` documents `luna_docs_get`. A component's or channel's file is named for the part of its id after `::`, an API entry's for the entry inside its table's directory, and a host or C function's for its name. Reasons:
   - An agent goes from an id to its file without a search.
   - The kind directory keeps reference files apart from operations, whose names F6 left free, and keeps luna-ui's 129 components from burying its four operations.
   - A dot in a file name is F6's language tag (§8.1), so a table's name, which holds dots, is a directory.
@@ -884,38 +883,40 @@ area, and each hit is recorded.
 |---|---|---|
 | component, channel | `id`, `summary`, `keywords`, `see_also`, `since`, `deprecated` | fields and their types, counts, units and hints |
 | api | `id`, `summary`, `keywords`, `see_also` | params, returns, statuses, thread, `since` and deprecation (`#[since]`, `#[deprecated(note = "…")]` in `api!`, `since` and `deprecated` in `api()`; the compiler shows a Rust caller the note) |
+| host_function, c_function | `id`, `summary`, `keywords`, `see_also`, `deprecated` | params and their C types, the result's type, `since`, thread (`abi.json`) |
 
-  `summary` is required, at most 160 characters. Any other key is an error naming the kind's keys, and `refs` belongs to operations only. A component's `since` and `deprecated` are written because its descriptor has neither.
+  `summary` is required, at most 160 characters. Any other key is an error naming the kind's keys, and `refs` belongs to operations only. `deprecated` is written where the declaration has no deprecation of its own: a component's descriptor and `abi.json` have none.
 - **The body**, read with §8.1's reader:
 
 | Part of the file | `DocEntry` field |
 |---|---|
-| `## Fields` (component, channel): one list item per field, `` - `name`: description `` | `fields[].summary`, with `name`, `type` and `unit` from the descriptor |
-| `## Params` (api): one item per field of the input record | `params[].summary`, the rest from the record |
-| `## Returns` (api): one item per field of the output record. Absent when the record has no fields (`luna-scene::Empty`, `luna-ui::GraphDone`), or when it is a component with its own file, which `returns` names | `returns` (the record's name) and `fields` (its fields, the record's as `DocEntry` already calls them), with their descriptions |
-| `## Errors` (api, optional): one item per status the entry declares other than `OK`, `` - `NOT_FOUND`: when it happens `` | `errors[]` |
+| `## Fields` (component, channel): list items `` - `name`: description `` | `fields[].summary`, with `name`, `type` and `unit` from the descriptor |
+| `## Params`: items for fields of an API entry's input record, or for a host or C function's params in `abi.json` | `params[].summary`; `name` and `type` from the declaration |
+| `## Returns` (api): items for fields of the output record; none for a record without fields (`luna-scene::Empty`, `luna-ui::GraphDone`) or a component with its own file, which `returns` names | `returns` (the record's name) and `fields` (its fields, the record's as `DocEntry` already calls them) |
+| `## Returns` (host and C functions): one paragraph on the result | `returns`, prose; its type is `abi.json`'s `result` |
+| `## Errors`: items `` - `NOT_FOUND`: when it happens ``, each a status the API entry declares other than `OK`, or for a host or C function a status of the status table | `errors[]` |
 | `## Example: <title>` sections, as in §8.1 | `examples` |
 | everything else: paragraphs, other `##` sections | `details`, Markdown as written |
 
 - **Items.** An item is one paragraph that starts with its name as a code span and a colon. A list, a code block or a second paragraph inside it is an error at its line, as in a step (§8.1). A section holds its list and nothing else. The headings are syntax and stay English in translations, like `## Example:`.
-- **Every declared field and param is described** (the human's decision on #406). `check_docs` fails a field of a registered component or channel, or of an API entry's input record, that has no item. An output field without an item also fails, unless its record has its own file. Errors are optional: the statuses an entry may return are declared, and when each happens is written where it helps.
+- **Descriptions are written where they help.** A field, param or result without an item is served with its name and type and no summary, and `check_docs` does not fail it. It fails an item that names no declared field, param or status (with the nearest names), a name described twice, and a section the kind does not take. So a file can be silent, but it cannot drift from the code. *Decided by the lead on 2026-11-14:* the first revision required every field to be described, which would have meant writing about 2,250 descriptions where today none exists (§17 item 25).
 - **Served in the declaration's order.** The store joins each item to its field by name, so `fields` and `params` come in the declaration's order whatever order the file lists them in. The converters write them in that order.
-- **One rule for the generated kinds' text.** In a C function's `///` and a host function's `doc`, the first paragraph is the summary (at most 160 characters) and the rest is `details`. A heading `Example: <title>` followed by a fenced block is an example, with its info string as its language, as in §8.1. Rustdoc links (``[`Inside`]``) become code spans. Decision 10 says "the first line", but a `///` summary often runs over two lines, so the rule is rustdoc's first paragraph (§17). A capability's summary and details are its descriptor's `summary` and `description`.
+- **Summaries are written as summaries**: a doc file's in its front matter, a capability's in its descriptor's `summary`, at most 160 characters each. No entry is read from `///` or JSDoc any more, so decision 10's summary rule for doc comments (the first paragraph, §17 item 15) applies to no kind.
 - **No docs in descriptors.** `component!` and `api!` read no doc comments, and `ComponentDesc`, `FieldDesc` and the API description (§9.4) carry no doc text. Nor do TypeScript's `component()`, `channel()` and `api()`. `///` and JSDoc stay comments for readers of the code. The TypeScript declarations luna writes (`script.describe`, `luna_script::declarations`) take each component's, channel's and API entry's summary from the docs store, as `script.describe` already does for components through `docs.get` (`luna-script/src/dts.rs:93-99`).
-- **Nothing is written twice.** The check that compared a doc entry's units with the descriptor's (`luna-app/src/testing/docs.rs:186-204`) goes, since a file holds no unit.
+- **Nothing is written twice.** The check that compared a doc entry's units with the descriptor's (`luna-app/src/testing/docs.rs:186-204`) goes, since a file holds no unit, and so do the C types a host or C function's entry repeated from `abi.json`.
 - **Every module kind alike.** Static and hot modules in Rust, C modules and script modules document their components, channels and tables with the same files, in the docs directory their manifest names. C and hot modules register components with descriptor JSON (`register_component`), which needs no doc text.
 - **Singletons** have no declaration of their own. The prose of the 12 written entries moves by hand to the components and capabilities it describes (F8). `blob` and `symbols` entries have no declaration that carries text either. A `blob/<name>.md` file could document a blob by the same rule (§19).
 
-**What moves.** Today no component, channel or API field has a description of its own. 1,776 component fields and 73 channel fields are listed with their types only, and so are the API entries' params. The 132 API entries' records hold 307 params and 98 results. What each field means is in the entry's details: `RigidBody`'s run to 2,100 characters, and luna-ui's 129 components hold 57 KB of them. Moving the entries splits each field's sentences out of the details into its item, and writes the descriptions the details lack (F7, F7b, F8).
+**What moves.** The conversion moves today's content as it is and writes no new prose. That content is the summaries, details, examples, keywords, `see_also`, `since` and deprecations, and the descriptions entries already have. Those are the host and C functions' 664 param descriptions and their few error texts. Today no component, channel or API field has a description of its own: their 1,776, 73 and 405 fields are listed with their types only, and what each means is in the entry's details. So their files start without `## Fields`, `## Params` or `## Returns`, and the details keep saying what the fields mean until someone moves a sentence into an item.
 
 ### 8.3 The docs store
 
-| Module | Components, channels, API entries | Capabilities, singletons, host and C functions | Operations |
+| Module | Components, channels, API entries, host and C functions | Capabilities and singletons | Operations |
 |---|---|---|---|
-| enabled | its doc files, joined at enable with what its load registered (`owned` components and channels, the tables it provides) | generated from its live declarations | its `docs/*.md` |
+| enabled | its doc files, joined at enable with what its load registered (`owned` components and channels, the tables it provides) and, for the core, with `abi.json` | generated from its live declarations | its `docs/*.md` |
 | loaded, not enabled | the entries it had, kept with `enabled: false` | kept | kept |
-| not loaded | the files of the docs directory its contract file names, joined with the contract's descriptors (§10.1) | its capabilities from the contract's descriptors. Singletons, host and C functions belong to modules that are loaded | the same directory |
-| a packed project, and the browser | the pack: `docs/<module>.json`, written by the cook when the package's `docs` lists languages | capabilities and singletons from the live declarations; host and C functions from the pack | the pack |
+| not loaded | the files of the docs directory its contract file names, joined with the contract's descriptors (§10.1); host and C functions belong to the core, which is always loaded | its capabilities from the contract's descriptors | the same directory |
+| a packed project, and the browser | the pack: `docs/<module>.json`, written by the cook when the package's `docs` lists languages | generated from the live declarations | the pack |
 
 A static module's files are embedded (§8.4), and a hot or script module's are read from its docs directory at load (`app.rs:546-555`). The store parses them on first use, on every target but the browser. Translations load with the English, from the `*.<lang>.md` files of the same directories, and in a packed project from `docs/<module>.<lang>.json` (§8.7.8).
 
@@ -925,23 +926,25 @@ Search hits and `docs.get` carry `enabled`, so an agent sees a component of a mo
 
 ### 8.4 Docs in the web module
 
-The web module holds no reference prose. Descriptors carry none (§8.2), and a static module embeds its doc files natively only. With one file per entry, a list written by hand would make every new entry or translation an edit of the module's source: luna-ui alone has about 230 English files and as many translations. So a module crate's `build.rs` lists them. `luna_data::build::doc_files(&["docs"])`, std only, in the module where F5 puts `build::json`, writes `OUT_DIR/doc_files.rs` with the `(path under the docs root, include_str!(…))` pairs of every `*.md` file of each docs directory and of its kind directories, translations included. It prints `cargo:rerun-if-changed` for each directory, which cargo scans as a whole. A crate with two modules lists both directories (`&["docs", "docs/assets"]`), and a directory's list never takes in a nested module's directory. `luna_app::doc_files!("crates/luna-ui/docs")` includes that directory's pairs natively and expands to nothing on `wasm32`.
+The web module holds no reference prose. Descriptors carry none (§8.2), and a static module embeds its doc files natively only. With one file per entry, a list written by hand would make every new entry or translation an edit of the module's source: luna-ui alone has about 230 English files and as many translations. So a module crate's `build.rs` lists them with `luna_abi::docs::embed_files(&["docs"])`. That function writes `OUT_DIR/doc_files.rs` with the `(path under the docs root, include_str!(…))` pairs of every `*.md` file of each docs directory and of its kind directories, translations included. It prints `cargo:rerun-if-changed` for each directory, which cargo scans as a whole. A crate with two modules lists both directories (`&["docs", "docs/assets"]`), and a directory's list never takes in a nested module's directory. `luna_app::doc_files!("crates/luna-ui/docs")` includes that directory's pairs natively and expands to nothing on `wasm32`. `luna_abi::luna_module!` takes the same list for a linked module, natively only.
 
-The browser takes every entry read from a file, its translations, and the host and C functions from the pack as JSON (§8.3, §10.4). It generates only capabilities and singletons from the live declarations, so the web module holds no Markdown, no TOML and no parser for either (decision 2). Its only doc text is the capability descriptors that MCP needs.
+The helper lives in `luna-abi` because that crate depends on nothing, every module crate (hot ones included) already depends on it, and its `docs::KINDS` names the kind directories the helper walks. A module crate's build-dependency on it compiles about 1,400 lines of std-only Rust for the host. It pulls in no TOML, JSON or Markdown crate, so `luna-data` stays out of module crates' build-dependencies.
+
+The browser takes every entry read from a file and its translations from the pack as JSON (§8.3, §10.4). It generates only capabilities and singletons from the live declarations, so the web module holds no Markdown, no TOML and no parser for either (decision 2). Its only doc text is the capability descriptors that MCP needs.
 
 ### 8.5 `check_docs`
 
 `testing::check_docs(make_app, module)` (`luna-app/src/testing/docs.rs:93`) checks that every doc file of the module parses (§8.1, §8.2). Against the declarations, it checks:
 
-- **Every declaration has its file.** Every component and channel the module registers, and every entry of every table it provides, has its file in its kind's directory under its name. A missing one fails, naming the path to write and the fields to describe (`component luna-example-gameplay::Inside has no doc: write examples/gameplay/docs/component/Inside.md with a summary and ## Fields for count, missed, entities`). That message replaces `LUNA_DOCS_DRAFT`'s drafts.
+- **Every declaration has its file.** Every component and channel the module registers, and every entry of every table it provides, has its file in its kind's directory under its name. For the core, so does every host and C function of `abi.json`. A missing one fails, naming the path to write and the fields it may describe (`component luna-example-gameplay::Inside has no doc: write examples/gameplay/docs/component/Inside.md; its fields: count, missed, entities`). That message replaces `LUNA_DOCS_DRAFT`'s drafts.
 - **Every file names a declaration** of its directory's kind, at the path its id gives (`component/Hp.md: game.combat registers no component luna-example-gameplay::Hp; nearest: luna-example-gameplay::Health`).
-- **Every declared field and param has one item, and every item names a declared field, param or status**, with the nearest names when it does not (`component/Inside.md:9:3: Inside has no field "cout"; its fields: count, missed, entities`). A field described twice fails with both lines. A section that another kind takes (`## Params` in a component's file) fails, naming the sections its kind takes.
-- **Every capability and C function the module declares has a summary**: its descriptor's, or the first paragraph of its `///`.
-- Summaries are at most 160 characters; `see_also` and `refs` name loaded entries; `errors` name statuses the entry declares; operations have a goal and steps; examples run.
+- **Every item names a declared field, param or status**, with the nearest names when it does not (`component/Inside.md:9:3: Inside has no field "cout"; its fields: count, missed, entities`). A name described twice fails with both lines. A section that another kind takes (`## Params` in a component's file) fails, naming the sections its kind takes. A field without an item does not fail (§8.2).
+- **Every capability the module declares has a summary** in its descriptor.
+- Summaries are at most 160 characters; `see_also` and `refs` name loaded entries; `errors` name statuses the entry declares (any of the status table for a host or C function); operations have a goal and steps; examples run.
 
 A static module's embedded files are the files of its docs directory. With the build script listing them, this fails only on a stale build. `LUNA_DOCS_DRAFT` and `tools/docs_draft.py` go, since the failure for a missing file says what to write. Translations add the checks and the report of §8.7.5, and `check_docs` returns that report.
 
-### 8.6 Example: a component's and an API entry's docs
+### 8.6 Example: a component's, an API entry's and a C function's docs
 
 `examples/gameplay/src/lib.rs:42-48` declares `Inside`. Its `///` stays a comment for readers of the code:
 
@@ -954,7 +957,16 @@ component! {
 }
 ```
 
-`examples/gameplay/docs/component/Inside.md` is what today's entry in `examples/gameplay/docs/combat.luna` becomes. The sentence about `missed` moves from the summary to its field, and `entities`, which the entry only listed, gets its description:
+`examples/gameplay/docs/component/Inside.md` is what today's entry in `examples/gameplay/docs/combat.luna` becomes. The converter moves the entry as it is: front matter with today's summary, and no `## Fields`, since the entry describes no field on its own.
+
+```markdown
++++
+id = "luna-example-gameplay::Inside"
+summary = "The damageable entities inside a zone, the first `count` of `entities`; `missed` counts those that entered while it was full and are not tracked."
++++
+```
+
+Describing the fields later, by hand, moves the sentence about `missed` from the summary to its field and gives `entities` a description:
 
 ```markdown
 +++
@@ -969,7 +981,7 @@ summary = "The damageable entities inside a zone, the first `count` of `entities
 - `entities`: The tracked entities; the first `count` are in use.
 ```
 
-`docs.get { id: "luna-example-gameplay::Inside" }` returns the summary and each field's description from the file, with the fields' types from the descriptor:
+`docs.get { id: "luna-example-gameplay::Inside" }` then returns the summary and each field's description from the file, with the fields' types from the descriptor. A field without an item comes with its name and type only:
 
 ```json
 { "entry": { "id": "luna-example-gameplay::Inside", "kind": "component", "lang": "en",
@@ -980,7 +992,7 @@ summary = "The damageable entities inside a zone, the first `count` of `entities
   "module": "game.combat" }
 ```
 
-The turret script module's table (§9.3) documents its entry `state` in `crates/luna-script/examples/turret/docs/api/game.turret.v1/state.md`. Its record names, field types, statuses and thread come from `api()`:
+The turret script module's table (§9.3) documents its entry `state` in `crates/luna-script/examples/turret/docs/api/game.turret.v1/state.md`, shown here with its params, results and error described by hand. Its record names, field types, statuses and thread come from `api()`:
 
 ```markdown
 +++
@@ -1003,6 +1015,29 @@ A `chunk` entry: it reads `game.turret::Turret`, which the calling system lists 
 ## Errors
 
 - `NOT_FOUND`: `turret` is not a turret.
+```
+
+`crates/luna-abi/docs/c_function/luna_docs_get.md` is today's entry in `crates/luna-abi/docs/capi.luna`, moved as it is. The param types (`LunaApp*`, `size_t`), the result `LunaStatus`, `since` (2.5) and the thread come from the function's declaration in `abi.json`. The `///` on `luna_docs_get` in `luna-capi` stays the comment cbindgen copies into `luna.h`.
+
+```markdown
++++
+id = "luna_docs_get"
+summary = "Writes the doc entry `id` of a loaded module to `out` as JSON, as the `docs.get` capability returns it."
+see_also = ["docs.get", "docs.search"]
++++
+
+The JSON is `{entry, module, capability?, refs?}`. Search with `luna_capability_invoke` of `docs.search`.
+
+## Params
+
+- `app`: The App.
+- `id`: The id.
+- `id_len`: Length of `id` in bytes.
+- `out`: Receives the JSON; release it with `luna_buf_free`.
+
+## Errors
+
+- `NOT_FOUND`: no loaded module documents `id`.
 ```
 
 ### 8.7 Translations
@@ -1049,8 +1084,8 @@ source = "8c3f5e0a17d2b964"
 
 **Reference entries** are translated as files too, so every translation has one form. *Revised 2026-11-14:* decision 1 put reference translations in a table per docs directory, `docs/<lang>.docs.toml`, because their English was in code and had no file to sit beside (TRANSLATIONS §3). With their English in files (§8.2), a file beside it is the operation's mechanism over again, and the human asked to unify as far as possible.
 
-- **A written entry's translation** sits beside its English file: `component/Inside.zh-Hans.md` beside `component/Inside.md`, and `api/game.turret.v1/state.zh-Hans.md` beside `state.md`.
-- **A generated entry's translation** sits in its kind's directory and is named for its id: `crates/luna-physics-module/docs/capability/physics.step.zh-Hans.md`, `crates/luna-abi/docs/c_function/luna_docs_get.zh-Hans.md`, `crates/luna-abi/docs/host_function/log.zh-Hans.md`, `crates/luna-physics-module/docs/singleton/luna.physics.zh-Hans.md`. These directories hold translations only. The stem is the id, so the last dot before `.md` starts the tag (`physics.step` and `zh-Hans`).
+- **A written entry's translation** sits beside its English file: `component/Inside.zh-Hans.md` beside `component/Inside.md`, `api/game.turret.v1/state.zh-Hans.md` beside `state.md`, and `crates/luna-abi/docs/c_function/luna_docs_get.zh-Hans.md` beside `luna_docs_get.md`.
+- **A generated entry's translation**, a capability's or a singleton's, sits in its kind's directory and is named for its id: `crates/luna-physics-module/docs/capability/physics.step.zh-Hans.md`, `crates/luna-physics-module/docs/singleton/luna.physics.zh-Hans.md`. These directories hold translations only. The stem is the id, so the last dot before `.md` starts the tag (`physics.step` and `zh-Hans`).
 - **A module whose docs come from several crates** translates each entry in the crate whose docs directory holds its kind: the core's components in `crates/luna-ecs/docs/component/`, its capabilities in `crates/luna-app/docs/capability/`, and host and C functions in `crates/luna-abi/docs/`.
 
 `examples/gameplay/docs/component/Inside.zh-Hans.md`, the translation of §8.6's file:
@@ -1099,8 +1134,8 @@ source = "47f2a90c1e6d3b85"
 | `deprecated` | the text saying why it is deprecated | entries their English deprecates |
 | the body outside the sections | the details; an operation's goal, steps and details (above) | all |
 | `## Fields` items, and an API entry's `## Returns` items | that field's description | components, channels, API entries |
-| `## Params` items | that param's description | API entries, and generated entries whose English describes params |
-| `## Returns` as a paragraph | the returns text, when the English's is prose rather than a type's name | generated entries |
+| `## Params` items | that param's description | API entries, host and C functions, and capabilities whose English describes params |
+| `## Returns` as a paragraph | the returns text, when the English's is prose rather than a type's name | host and C functions, capabilities |
 | `## Errors` items | when that status happens | entries with `errors` |
 | `## Example: <title>` and the English fence | that example's title | entries with examples |
 
@@ -1151,7 +1186,7 @@ The `source` values in this section's examples are illustrative.
 - **Lengths per language, rarity over both.** The average document length that BM25 normalizes by is counted per language, so Chinese documents, longer in index terms because of their bigrams, never lengthen the English average (in one document holding both languages, a translated entry was about 2.4 times as long as before, TRANSLATIONS §5). Document frequency is counted over every document, so an identifier in a Chinese document's code spans is as rare as it is in English, and a handful of translations cannot make it look rarer. TRANSLATIONS §5 simulated the shapes on luna's entries: one document per entry and language kept English rankings at a known-item MRR of 0.909–0.914 at any coverage (0.908 untranslated), where one document holding both languages pushed translated entries down to 0.80–0.82 while coverage was partial.
 - **Merged by entry.** A query is scored against every document; an entry scores its best document's score and is one hit, served in the language asked for. The exact-id rule and the deprecation order hold per entry as today; `total` counts entries; an empty query lists every entry once, in id order.
 - **So a Chinese query finds Chinese text whatever `lang` asks**: `延迟渲染` reaches `op.render.deferred` through its translation with `lang` left at `en`, and comes back as an English hit. An English query is scored on English documents as before, and a translated entry only gains a second chance to match.
-- **Today's Chinese keywords move into translations** (decision 5): 41 keywords on 27 entries, and three capability descriptors that hold Chinese keywords in code. F6 moves those of the 22 operation entries (20 operations; the combat operation is in three directories) into front-matter translations, F7b those of the four UI components (`UiTextEdit`, `UiLineEdit`, `UiSpinBox`, `UiTextArea`) into `crates/luna-ui/docs/component/<Name>.zh-Hans.md`, and F8 `script.eval`'s and those of `docs_http.get`, `resource.stats` and `asset.stats` into `capability/<id>.zh-Hans.md` in their modules' docs directories. Each moved entry gets its summary translated with it, since a translation holds at least the summary. The golden query `延迟渲染` keeps passing through every slice.
+- **Today's Chinese keywords move into translations** (decision 5): 41 keywords on 27 entries, and three capability descriptors that hold Chinese keywords in code. F6 moves those of the 22 operation entries (20 operations; the combat operation is in three directories) into front-matter translations, F7 those of the four UI components (`UiTextEdit`, `UiLineEdit`, `UiSpinBox`, `UiTextArea`) into `crates/luna-ui/docs/component/<Name>.zh-Hans.md`, and F8 `script.eval`'s and those of `docs_http.get`, `resource.stats` and `asset.stats` into `capability/<id>.zh-Hans.md` in their modules' docs directories. Each moved entry gets its summary translated with it, since a translation holds at least the summary. The golden query `延迟渲染` keeps passing through every slice.
 
 #### 8.7.5 `check_docs`
 
@@ -1209,8 +1244,8 @@ Code-facing text stays English (decision 4): `script.describe`'s declarations an
 
 #### 8.7.10 Who translates, and when
 
-- **The mechanism** comes with the slices that shape the files (decision 6): F6 builds it with operations (files, `lang`, `stale`, the hash, the index, the checks and the report, `luna.docs_http`, MCP, packs), F7 the translation files of components and channels (F7b converts luna-ui's), F8 those of API entries and of the generated kinds, with `title` and `deprecated`, and F9 serves translations of modules that are not loaded. Each slice's tests cover a translated example, and each moves the Chinese keywords of what it converts (§8.7.4).
-- **The content** is F14, after F7b and F8: every entry translated into Chinese module by module by agents, checked by `check_docs` and read in samples by the lead before each merge (TRANSLATIONS §1.3: about 150,000 Chinese characters; §7: Vue and MDN translate docs with AI under review).
+- **The mechanism** comes with the slices that shape the files (decision 6): F6 builds it with operations (files, `lang`, `stale`, the hash, the index, the checks and the report, `luna.docs_http`, MCP, packs), F7 the translation files of components and channels, F8 those of API entries, host and C functions and the generated kinds, with `title` and `deprecated`, and F9 serves translations of modules that are not loaded. Each slice's tests cover a translated example, and each moves the Chinese keywords of what it converts (§8.7.4).
+- **The content** is F14, after F8: every entry translated into Chinese module by module by agents, checked by `check_docs` and read in samples by the lead before each merge (TRANSLATIONS §1.3: about 150,000 Chinese characters; §7: Vue and MDN translate docs with AI under review).
 - **Afterwards**, a change to English docs updates the Chinese in the same change or leaves it reported stale, and the checklist keeps a row for docs whose translation is stale.
 
 #### 8.7.11 Shared with game localization
@@ -1369,7 +1404,7 @@ A pack's text entries (today canonical `.luna`, `luna-scene/src/cook.rs:170-173`
 |---|---|---|
 | `luna.json` | `luna.toml`'s `[project]` and `[singleton."…"]` tables, `when` kept, and the package's `[singleton."…"]` tables (today `project.luna`, `cook.rs:274-292`) | `Project::from_pack` (`luna/src/project.rs:184-193`) |
 | `<dir>/module.json` | each `module.toml` below `module_dirs` | the browser's module loader |
-| `docs/<module>.json` | the English entries of every module the project enables that the store reads from files or `abi.json` (operations, components, channels, API entries, host and C functions), as `DocEntry` JSON as served, when the package's `docs` lists languages | the docs store (§8.3) |
+| `docs/<module>.json` | the English entries of every module the project enables that the store reads from files (operations, components, channels, API entries, host and C functions), as `DocEntry` JSON as served, when the package's `docs` lists languages | the docs store (§8.3) |
 | `docs/<module>.<lang>.json` | that module's translations into each language `docs` lists besides English, of every kind, keyed by entry id (§8.7.8) | the docs store |
 | `.ts`, `.js` sources | as written | `luna.script` |
 
@@ -1497,18 +1532,18 @@ No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves
 
 | Crate | Changes | Slices |
 |---|---|---|
-| `luna-data` (new) | the model, TOML reader and writer, edits, JSON, `when`, hash, references, `AssetId`, diagnostics, `build::json`; `Item::hash64` (§2.5); `build::doc_files` (§8.4) | F1, F5, F6, F7 |
+| `luna-data` (new) | the model, TOML reader and writer, edits, JSON, `when`, hash, references, `AssetId`, diagnostics, `build::json`; `Item::hash64` (§2.5) | F1, F5, F6 |
 | `luna-format` | deleted | F13 |
 | `luna-scene` | `text.rs` over the model (§4.6); `database.rs` saves as edits; `index.rs` scans by names, `index.json`; `assets.rs` kinds, checks, capabilities (§11), `asset.pack` handing the cook every entry read from files; `contract.rs` JSON, with `capabilities` and `docs`; `import.rs` descriptions, presets, settings, `Asset.key`; `cook.rs` packages, JSON pack entries, `docs` as a list of languages and `docs/<module>.<lang>.json`; `scene.rs` codec v3; `api.rs` `scene.load`; schemas | F2, F3, F4, F6, F7, F9, F12 |
 | `luna-physics-module` | codec v3 over JSON; `query` and codec tables through `api!`; manifest builder without contract lists and labels | F2, F5, F10 |
-| `luna-app` | `ModuleManifest` fields (§7.1), `module.toml` sidecars, `add_linked_module` reads JSON; `docs.rs` operations and reference docs from Markdown joined with their declarations, entries generated from capability descriptors and `abi.json`, store of §8.3, translations as files, `lang` and `stale`, the index by entry and language (§8.7); `doc_files!` over the build script's list; `lang.rs` (`luna_app::lang`); `testing/docs.rs` with the translation checks and `DocsReport`; `api!`, `provide(ApiDesc)`, `check_api_locks`; `testing::check_module` without contract and label checks | F5, F6, F7, F8, F9, F10 |
+| `luna-app` | `ModuleManifest` fields (§7.1), `module.toml` sidecars, `add_linked_module` reads JSON; `docs.rs` operations and reference docs from Markdown joined with their declarations, entries generated for capabilities and singletons, store of §8.3, translations as files, `lang` and `stale`, the index by entry and language (§8.7); `doc_files!` over the build script's list; `lang.rs` (`luna_app::lang`); `testing/docs.rs` with the translation checks and `DocsReport`; `api!`, `provide(ApiDesc)`, `check_api_locks`; `testing::check_module` without contract and label checks | F5, F6, F7, F8, F9, F10 |
 | `luna-ecs` | its components' entries become files in `docs/component/` (the descriptor types do not change) | F7 |
-| `luna-abi` | `luna_module!` includes the JSON manifest and `doc_files!`-style docs; `luna_abi::api!` over `layout!`; `docs/host.luna` and `docs/capi.luna` replaced by entries from `abi.json`; `docs.schema.json` describes the JSON entries only | F5, F8, F10 |
-| `luna-capi` | the manifest JSON's new shape (`requires` and `provides.apis` as maps); the header test writes C functions' `///` into `abi.json` on request | F5, F8 |
+| `luna-abi` | `luna_module!` includes the JSON manifest and `doc_files!`-style docs; `luna_abi::api!` over `layout!`; `docs/host.luna` and `docs/capi.luna` become `docs/host_function/` and `docs/c_function/` files joined with `abi.json`; `docs::embed_files`, the build scripts' doc file list (§8.4); `docs.schema.json` describes the JSON entries only | F5, F7, F8, F10 |
+| `luna-capi` | the manifest JSON's new shape (`requires` and `provides.apis` as maps); its `///` stays the comment cbindgen copies into `luna.h`, and the docs store does not read it | F5 |
 | `luna` | `Project` over `luna.toml` and `luna.json`; `module_dirs` finds `module.toml`; `luna-asset schemas` | F4, F5, F12 |
 | `luna-script` | manifests with `script`; `api()`, `record()`, `api.provide(table, impl)` in `luna.js` and the transform; `dts.rs` takes entry summaries from `docs.get`; declarations from JSON contracts; the script examples' docs as files | F5, F7, F8, F9, F11 |
 | `luna-tsc` (#396) | reads `module.toml` and `api()` declarations; writes `report.json` and the JSON description | F5, F11 |
-| `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and reference docs in kind directories, which a `build.rs` lists; Chinese keywords move into translations; API tables through `api!` | F5, F6–F8, F7b, F10 |
+| `luna-renderer`, `luna-ui`, `luna-logic`, `luna-platform-module`, `luna-video`, `luna-text`, `luna-resource`, and the other module crates | manifest builders (`open_to_gpu`, no contract lists or labels); doc files become operations and reference docs in kind directories, which a `build.rs` lists; Chinese keywords move into translations; API tables through `api!` | F5, F6–F8, F10 |
 | `luna-mcp` | `lang` on `luna_search` and `luna_read_doc`, `lang` and `stale` in their output, `LUNA_DOCS_LANG` (§8.7.7) | F6 |
 | `luna-docs-http` | pages under `/<lang>/`, locale-less paths sent by `Accept-Language`, `Content-Language`, links between languages, the chrome in two languages, `lang` on the JSON endpoints, the export per language (§8.7.6) | F6 |
 | every crate and example with docs | `*.zh-Hans.md` beside every English doc file, and in the kind directories of generated entries: every entry in Chinese | F14 |
@@ -1519,7 +1554,7 @@ No YAML crate, no JSON5 or JSONC crate, no Markdown writer. `luna-format` leaves
 
 The decisions stand; these say where the code needed more than a decision said, or where a decision could not hold as written.
 
-1. **Decision 13's order meets #396 in two places it did not name.** (a) Contract files read and write field defaults with the scene text's field functions (`luna-scene/src/contract.rs:14`, `:183-240`), so slice 1 cannot change entity values without changing contract files, which T6 also changes: F2 moves contract files to JSON (decision 13 put "contracts JSON" in slice 4), and of F2 and T6 the later carries the other's change. (b) Docs of modules that are not loaded go through contract files (T6), so that part is F9, after T6; F6–F8 and F7b run beside #396 as decision 13 says. Until the 2026-11-14 revision, script modules' JSDoc, carried through the transform that T1 changes (`luna-script/src/transform.rs`), was F9's too.
+1. **Decision 13's order meets #396 in two places it did not name.** (a) Contract files read and write field defaults with the scene text's field functions (`luna-scene/src/contract.rs:14`, `:183-240`), so slice 1 cannot change entity values without changing contract files, which T6 also changes: F2 moves contract files to JSON (decision 13 put "contracts JSON" in slice 4), and of F2 and T6 the later carries the other's change. (b) Docs of modules that are not loaded go through contract files (T6), so that part is F9, after T6; F6–F8 run beside #396 as decision 13 says. Until the 2026-11-14 revision, script modules' JSDoc, carried through the transform that T1 changes (`luna-script/src/transform.rs`), was F9's too.
 2. **Decision 9's fixed `module.toml` loses the stem that paired a manifest with its code** (`luna/src/project.rs:350-380`, `luna-app/src/app.rs:236-238`), so the manifest gains `script = "<entry>.ts"` and `library = "<stem>"`, and a directory holds one module (§7.1, §7.3). The repository's 13 manifests are already one per directory.
 3. **Decision 2 (no TOML parser in the browser) and linked hot modules**, whose manifests are parsed at run time in the web build (`luna-app/src/app.rs:266-271`, `examples/demo/src/web.rs:11-12`): each such crate turns its `module.toml` into JSON in `build.rs` (§7.4). Static modules' docs, operations and reference entries alike, reach the browser through the pack, not the binary (§8.4).
 4. **Decision 11's "(as `abi.lock.json`)"**: no test writes `abi.lock.json`; it is a copy made by hand at release (`luna-abi/tests/abi_append_only.rs:104`). API locks are written by `check_api_locks` with `LUNA_UPDATE_LOCKS=1` (§9.4); `abi.lock.json` stays as it is.
@@ -1533,7 +1568,7 @@ The decisions stand; these say where the code needed more than a decision said, 
 12. **Decision 9**: a package's name is its file name's stem; `[package]` holds no `name`.
 13. **The codec tables** become `luna.scene.codec.v3` and `luna.physics.codec.v3`: they exchange JSON instead of value text (§4.4).
 14. **Decision 8**: `asset.save { text }` writes the text as given, after checking it; only `data` goes through the canonical writer or an edit.
-15. **Decision 10**: an entry generated from a C function's `///` or a host function's `doc` takes the text's first paragraph as its summary (rustdoc's rule), not its first line; the goal of an operation is the paragraphs before the steps, not only the first. A reference doc's summary is its front matter's `summary`, as an operation's is (revised 2026-11-14, §8.2).
+15. **Decision 10**: the goal of an operation is the paragraphs before the steps, not only the first. Its rule that a summary is a doc comment's first line, which became rustdoc's first paragraph, has no subject since the 2026-11-14 revision: every summary is written as one, in a doc file's front matter or a capability's `summary` (§8.2).
 
 The six decisions of #439 (translations, §8.7) hold as decided; where the code needed more:
 
@@ -1548,14 +1583,15 @@ The six decisions of #439 (translations, §8.7) hold as decided; where the code 
 
 The design revision of 2026-11-14 applies the human's decision on #406, that reference docs live in separate doc files and not in code (ADR 0048). Where it needed more than the decision said:
 
-24. **What it reverses.** #409's "docs' reference entries from declarations in code" and ADR 0046's "Reference docs come from the declarations" no longer hold for components, channels and API entries. Their prose is a Markdown file per entry, and only their structure comes from the declaration (§8.2). Capabilities, host and C functions keep their text in code because the program ships it to another reader, and singletons are generated from their components.
-25. **"A field without a description fails"** meets entries that describe no field on its own: 1,776 component and 73 channel fields today, and the 307 params and 98 results of the API entries' records, each with its meaning in the entry's details. The conversion writes about 2,250 descriptions, most moved out of the details. That is too much for the slice that also builds the mechanism. F7 builds it and converts every module but luna-ui (about 820 fields). F7b converts luna-ui's 129 components and 3 channels (1,030 fields). F8 converts the API entries' 307 params and 98 output fields.
-26. **An API entry's output fields** are described under `## Returns` and served as the entry's `fields`, which `DocEntry` already defines as a record's fields, with `returns` naming the record. So `DocEntry` gains no field. An output that is a component with its own file is not described a second time (§8.2).
-27. **Errors stay optional.** The decision asks for a description of every field and param. A status is declared, and when it happens is often one clause of the details, so `## Errors` describes the statuses worth it and names only declared ones (§8.2).
+24. **What it reverses.** #409's "docs' reference entries from declarations in code" and ADR 0046's "Reference docs come from the declarations" no longer hold for any kind but capabilities and singletons. A component's, channel's, API entry's, host function's and C function's prose is a Markdown file per entry, and only its structure comes from the declaration or `abi.json` (§8.2). A capability's `CapabilityDesc` keeps its text because MCP reads it at run time, and singletons are generated from their components.
+25. **Descriptions are optional** (decided by the lead, 2026-11-14). The first revision made `check_docs` fail a field without a description, which was the lead's addition to the human's decision. It met entries that describe no field on its own: 1,776 component and 73 channel fields, and the 307 params and 98 results of the API entries' records, each with its meaning in the entry's details. Writing about 2,250 descriptions is no part of moving the docs, so the requirement and the split it forced (a slice F7b for luna-ui) were dropped. The converters move today's content as it is and write no new prose. `check_docs` fails names that drift from the code, not descriptions that were never written. F7 converts every module's components and channels, luna-ui's included.
+26. **An API entry's output fields**, when described, are items under `## Returns`, served as the entry's `fields`, which `DocEntry` already defines as a record's fields, with `returns` naming the record. So `DocEntry` gains no field. An output that is a component with its own file takes no `## Returns`, since its own file describes it (§8.2).
+27. **Errors, like fields and params, are optional.** `## Errors` names only statuses the API entry declares, or, for a host or C function, which declare none, statuses of the status table (§8.2).
 28. **The translation table goes.** #439 decision 1 put reference translations in a table because their English was in code. With their English in files every translation is a file, and a generated entry's translation is named for its id in its kind's directory (§8.7.1). Example code joins every entry's English view, since every translation file copies its fences (§8.7.2, item 16).
 29. **Modules that are not loaded** are served from the docs directory their contract file names, so in every language that directory has (item 21, §19 item 11). Contract files carry the module's capability descriptors, because nothing else gives a module that is not loaded its capabilities (§10.1). A static module that is not loaded is documented only where its docs directory is on disk, which is an engine checkout. Enabling it serves its embedded files anywhere.
-30. **Static modules list their doc files in `build.rs`.** One file per entry would make hand-kept `doc_files!` lists of hundreds of lines (luna-ui's would hold about 460), and every translation would edit them (§8.4).
+30. **Static modules list their doc files in `build.rs`.** One file per entry would make hand-kept `doc_files!` lists of hundreds of lines (luna-ui's would hold about 460), and every translation would edit them. The helper is `luna_abi::docs::embed_files`, because `luna-abi` depends on nothing and every module crate already depends on it. So listing docs adds no `luna-data`, with its TOML crates, to a module crate's build-dependencies (decided by the lead, §8.4). Only the six hot module crates that link into a binary take it, for their manifest (§7).
 31. **Script modules' entries convert with F7 and F8**, like any module's, since files need nothing from the transform. F9 keeps only the docs of modules that are not enabled or not loaded, and F14g no longer waits for #396 T6 (§20).
+32. **Host and C functions are doc files** (decided by the lead, §19 item 15). The human's decision listed a C function's `///` and a host function's `doc` among the text that stays in code with its entry generated from it. But their 664 param descriptions exist only in doc files, and moving them into `abi.json` or `///` would move doc text into code. So these entries are files in `crates/luna-abi/docs/host_function/` and `c_function/`, matched by name against `abi.json`. The `///` stays for `luna.h`, `abi.json`'s `doc` stays for its own readers, and the store reads neither (§8.2).
 
 ## 18. What this design does not do
 
@@ -1578,17 +1614,17 @@ The design revision of 2026-11-14 applies the human's decision on #406, that ref
 6. **JSON number text on the wire** (§17 item 7c): serde_json's `arbitrary_precision` would keep it, but it changes `serde_json::Number` for every crate in the graph (`rmcp` included); left out.
 7. **`luna-tsc` reads the manifest** (`luna_tsc::build("<stem>.luna")` in T2 and T5): if those land before F5, F5 converts their reading; if F5's names reach them first, they read `module.toml` from the start.
 8. **The front matter amendment's cost**: GitHub shows a `+++` block as text above a rendered operation, where it renders YAML front matter as a table. Accepted by the human; noted for readers of the docs on GitHub.
-9. **The first search's cost with every translation** is unmeasured (TRANSLATIONS §8.5): with every entry translated the index holds about 2.5 times today's terms (§5's simulation: twice the documents, at a mean of 143 terms against 114). F14 measures it against the 10 ms gate after each module group; if it goes over, building the Chinese documents only on the first query that asks for or matches Chinese is the first remedy to weigh. One file per entry also adds about 420 English files, and as many translations, for the first search to parse. F7, F7b and F8 measure it.
+9. **The first search's cost with every translation** is unmeasured (TRANSLATIONS §8.5): with every entry translated the index holds about 2.5 times today's terms (§5's simulation: twice the documents, at a mean of 143 terms against 114). F14 measures it against the 10 ms gate after each module group; if it goes over, building the Chinese documents only on the first query that asks for or matches Chinese is the first remedy to weigh. One file per entry also adds about 600 English files, and as many translations, for the first search to parse. F7 and F8 measure it.
 10. **MCP's `_meta` language (SEP-2792)**, if it lands and clients send it, would be a default between `lang` and `LUNA_DOCS_LANG`; not built while it is a proposal.
 11. **Modules that are not loaded were English only**, because contract files stayed English (#439 decision 4). Resolved by the 2026-11-14 revision: a contract file names the module's docs directory, and the store reads its translations with the English (§8.3, §17 item 29).
 12. **A capability's `title` and an entry's `deprecated` text** — decided by the lead: both are translated, added by F8, so a Chinese hit shows a Chinese title. Since the 2026-11-14 revision they are front matter keys of a translation file (§8.7.1).
 13. **The demo's web package** — decided by the lead: the last F14 group measures the `docs/*.zh-Hans.json` entries of a demo pack and lists `zh-Hans` in the web package when they are under 500 KB (the human asked for Chinese to be provided).
 14. **F14's order** — decided by the lead (decisions are delegated on this map): the script modules are their own group, F14g. Since the 2026-11-14 revision, F7 and F8 convert script modules' entries, so F14g needs only F8, and #396 T6 delays no F14 group (§17 item 31).
-15. **Descriptions of host and C function params.** Today's `host.luna` and `capi.luna` describe all 664 params (160 host, 504 C). `abi.json`'s params hold a name and a type, and no C function's `///` describes its params one by one. Generating these entries "as before" (F8) leaves the descriptions without a source. Two ways keep them where the decision keeps the rest of these entries' text. One is a `doc` on each param in `abi.json`: by hand for host functions, as their `doc` is, and for C functions written by the header test from a list in the function's `///`, which cbindgen would copy into `luna.h`. The other is to drop them, since most are generic ("The App.", "Receives the result."). F8 needs the lead's choice before it starts.
+15. **Descriptions of host and C function params** — decided by the lead: today's `host.luna` and `capi.luna` describe all 664 params (160 host, 504 C), and `abi.json` holds only each param's name and C type. Host and C functions are doc files like API entries, their `## Params` items matched against `abi.json`. The `///` on `luna-capi`'s functions stays the comment cbindgen copies into `luna.h`, and a host function's `doc` in `abi.json` stays for its own readers; the docs store reads neither (§8.2, §17 item 32).
 
 ## 20. Slices
 
-In decision 13's order. Each converts the repository's files of its kinds once, with a throwaway converter over `luna-format` that keeps comments and is not committed; each says which files it converts. F6–F8 and F7b do not wait for #396; F4, F5, F9, F10 and F11 start after #396 T6. F6–F8 and F7b also build the translations of what they convert, and F9 serves those of modules that are not loaded (§8.7.10); F14 converts nothing and translates every entry, in module groups, each one agent's ticket. F7, F7b, F8, F9, F12, F14 and F15 changed with the design revision of 2026-11-14 (§8.2, §17 items 24–31).
+In decision 13's order. Each converts the repository's files of its kinds once, with a throwaway converter over `luna-format` that keeps comments and is not committed; each says which files it converts. F6–F8 do not wait for #396; F4, F5, F9, F10 and F11 start after #396 T6. F6–F8 also build the translations of what they convert, and F9 serves those of modules that are not loaded (§8.7.10); F14 converts nothing and translates every entry, in module groups, each one agent's ticket. F7, F8, F9, F12, F14 and F15 changed with the design revision of 2026-11-14 (§8.2, §17 items 24–32).
 
 | Slice | What | Converts | Depends on |
 |---|---|---|---|
@@ -1598,13 +1634,12 @@ In decision 13's order. Each converts the repository's files of its kinds once, 
 | [F4](luna-files-slices/F4.md) | The project and packages: `luna.toml`, `*.package.toml`, `[module."…"]`, JSON pack entries | 2 projects, 2 packages | F3, #396 T6 |
 | [F5](luna-files-slices/F5.md) | Module manifests: `module.toml`, the fields of §7.1, `build.rs` JSON for linked modules, the C manifest JSON | 13 manifests and manifest texts in tests | F4 |
 | [F6](luna-files-slices/F6.md) | Operations in Markdown with TOML front matter; translations: operation files, `lang`, `stale`, the source hash, the index by entry and language, checks and report | 28 operations; Chinese keywords of 22 operation entries into front-matter translations | F1 |
-| [F7](luna-files-slices/F7.md) | Component and channel docs as Markdown files with their structure from the descriptors; their translations as files; the checks; `doc_files!` from `build.rs`; the pack carries them | 144 component and 13 channel entries of every module but luna-ui (about 820 fields described) into `component/` and `channel/` files | F6 |
-| [F7b](luna-files-slices/F7b.md) | luna-ui's component and channel docs as Markdown files | 129 components and 3 channels (1,030 fields described); four UI components' Chinese keywords into translation files | F7 |
-| [F8](luna-files-slices/F8.md) | API entries' docs as Markdown files like F7's; capability, singleton, host and C function entries generated from their declarations; their translations as files | 132 API entries (405 params and results described) into `api/<table>/` files; 274 entries left for generation; every remaining `docs/*.luna` deleted (with F7b, the later of the two); four capabilities' Chinese keywords into translation files | F7 |
+| [F7](luna-files-slices/F7.md) | Component and channel docs as Markdown files with their structure from the descriptors; their translations as files; the checks; `doc_files!` from `build.rs` through `luna-abi`'s helper; the pack carries them | 273 component and 16 channel entries, moved as they are, into `component/` and `channel/` files; four UI components' Chinese keywords into translation files | F6 |
+| [F8](luna-files-slices/F8.md) | API entries', host functions' and C functions' docs as Markdown files like F7's; capability and singleton entries generated from their declarations; their translations as files | 132 API entries, 38 host and 143 C functions, moved as they are, into `api/<table>/`, `host_function/` and `c_function/` files; 93 entries left for generation; every remaining `docs/*.luna` deleted; four capabilities' Chinese keywords into translation files | F7 |
 | [F9](luna-files-slices/F9.md) | Docs of modules not enabled or not loaded: `enabled` on hits, contract files naming the docs directory and carrying capability descriptors | nothing | F8, F2, #396 T6 |
 | [F10](luna-files-slices/F10.md) | API tables declared in Rust; JSON locks; `check_api_locks` | Rust and hot module tables (`api/*.luna` of crates and hot examples) | F8, F5, #396 T5, T6 |
 | [F11](luna-files-slices/F11.md) | API tables declared in TypeScript; `report.json` and the update file | script modules' `api/*.luna`; #396's reports and updates | F10, #396 T6 |
 | [F12](luna-files-slices/F12.md) | Schemas per kind, `.taplo.toml`, MCP input schemas, `luna-asset schemas` | — | F5, F7 |
-| [F13](luna-files-slices/F13.md) | `luna-format` deleted; every `.luna` mention gone; glossary and guides swept | 216 mentions in 34 Markdown files, 329 header lines in 46 sources | F1–F12, F7b |
-| [F14](luna-files-slices/F14.md) | Every entry in Chinese, module by module, in seven groups (F14a–F14g) | nothing; about 300,000 characters of English prose translated | F8, F7b |
+| [F13](luna-files-slices/F13.md) | `luna-format` deleted; every `.luna` mention gone; glossary and guides swept | 216 mentions in 34 Markdown files, 329 header lines in 46 sources | F1–F12 |
+| [F14](luna-files-slices/F14.md) | Every entry in Chinese, module by module, in seven groups (F14a–F14g) | nothing; about 300,000 characters of English prose translated | F8 |
 | [F15](luna-files-slices/F15.md) | Docs in two languages over `luna.docs_http` (pages under `/<lang>/`), MCP (`lang`, `LUNA_DOCS_LANG`) and packs (doc languages per package) | the demo's web package lists `[en]` | F6 |
