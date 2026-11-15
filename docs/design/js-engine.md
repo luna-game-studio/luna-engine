@@ -343,6 +343,52 @@ Every built-in function is a native function with its `length` and `name` as ECM
 
 **Hosts' choices** `luna-js` makes as its embedder asks: `Date.now` and the local time zone come from host hooks (§13.1). `luna.script` sets UTC and no clock (its scripts have no `Date`, scripting §6.6); the test262 host sets UTC and the system clock.
 
+### 9.1 As built (A5, and `for…in`)
+
+`luna-js` gains `builtins`: `mod.rs` (how a built-in defines its methods, and ECMA-262's small operations they share) and one module per constructor, all safe code. `Runtime::new_realm` calls `builtins::install` once the realm has its global object and the prototypes the engine itself needs.
+
+- **`for…in` came with this package** (decided on #467; B1 keeps destructuring heads, Annex B's initializer in the head, exotic objects and the directory's gate). `ForInStart` makes the walk, an internal cell (`interp/for_in.rs`), and `ForInNext` gives the next key or jumps out. The walk is ECMA-262's EnumerateObjectProperties as official QuickJS does it: the string keys of an object are read when the walk reaches it, the object's own first and then each prototype's; a key is visited when the object still has it, once, and a name an earlier object had hides it, enumerable or not. A key added to an object the walk has reached is not visited. A `let` or `const` head is a new binding each iteration and is not initialised while the object is evaluated.
+- **Built**: `globalThis`, `isFinite`, `isNaN`, `parseFloat`, `parseInt`; `Object` with every function and prototype method of clause 20 but `groupBy` (C7) and Annex B's `__proto__` and four legacy methods (B5); `Function.prototype`'s `call`, `apply`, `bind`, `toString`, `[Symbol.hasInstance]` and its throwing `caller` and `arguments`; `Boolean`; `Symbol` with `for`, `keyFor`, the 13 well-known symbols and its prototype; `Error`, the six native errors and `AggregateError` with `cause`, `Error.prototype.toString` and an own `stack`. `%Object.prototype%`'s prototype cannot be changed.
+- **The `Function` constructor exists and throws** a `TypeError` ("a function made from text is not supported yet") called or constructed, until M2.
+- **Brought forward, because test262's `propertyHelper.js` does not load without them** (it reads `Array.isArray`, `Array.prototype.join` and `push`, `Math.pow` and calls `String`, and about 1,000 of the tests of clauses 19–20 include it): `builtins/array.rs` (the `Array` constructor, `isArray`, `join`, `push`), `builtins/math.rs` (`pow`) and `builtins/string.rs` (`String` called and constructed, `toString` and `valueOf` of its prototype), each as ECMA-262 has it. C4, C1 and C3 own the rest of those objects, their order of properties included. A string's prototype is `%String.prototype%`, a boolean's and a symbol's their own; a number's stays `%Object.prototype%` until C1. A `String` wrapper has no `length` and no index properties of its own yet (C3).
+- **Until `for…of`** (B1): `Object.fromEntries` and `AggregateError` read their argument as an array-like's elements, not through the iteration protocol.
+- **Bound functions**: `Class::BoundFunction(Box<Bound>)` (the target, the receiver, the first arguments). A call or `new` follows a chain of bound functions in a loop, not on the Rust stack. `instanceof` on one asks its target.
+- **`stack`**: every error object, constructed or thrown by the engine, gets an own writable, hidden, configurable `stack` when it is made: a line `    at name (file:line:column)` for each frame, the innermost first, where `name` is `<script>` for a script's code and `<anonymous>` for a function without a name. `Runtime::pc` is where the running frame goes on, stored at each instruction, so that a frame in the middle of an instruction has its place. A native function is not a frame and has no line. **No bound on the lines**: an error made at the stack limit has one for each of its frames.
+- **`Function.prototype.toString`** of a function without source (a built-in, a bound function) is official QuickJS's text, `function name() {\n    [native code]\n}`, around the function's current `name`.
+- **A call of what is not a function names what the source calls**: `'push' is not a function`, `'Thing' is not a constructor`. `Code::callees` holds, for the calls whose callee is a name or a member with a name, the call's feedback slot and the name (code is now 240 bytes accounted).
+- **`CheckCoercible`**: the object of `object[key] op= value` and of `object[key]++` is checked for `null` and `undefined` before the key is converted, as ECMA-262 orders it since 2023. 98 opcodes.
+- **Corrected from A2 and A4**: each native error's prototype has its own `message`; a value given to `Object.defineProperty` for an element of a mapped `arguments` reaches the parameter also when the same call ends the sharing; the function that throws for `callee` says what it throws for.
+- **`luna-js-num`** gains `string_to_number`, `parse_float`, `parse_int` and `is_white_space`, on UTF-16 code units (the interim conversion of §7, moved out of `interp`). An integer in a radix that is a power of two is rounded once, to nearest even; in radix 10 Rust's parse rounds it; in any other radix the digits are summed in doubles, which ECMA-262 allows and official QuickJS does not do. `tests/conversions.rs` compares all three with QuickJS-NG on a table of strings.
+- **Atoms 43–45 are predefined**: `stack`, `cause`, `errors`. The first id a table gives out is 46.
+- **The test262 runner** (`testing::test262`):
+  - `Later::waits_for` tells a failure that waits for a later slice from one that is the engine's: the failure names syntax the compiler refuses as not supported yet, a global of ECMA-262 the realm lacks (`ReferenceError: X is not defined`), or a built-in function the realm lacks (`'x' is not a function`, where `x` is a directory of `test/built-ins` and no object of a new realm has a property of that name). Everything else counts as the engine's, also where the cause is a later slice's that the message does not show (a missing `Math.PI`, an `eval` inside `assert.throws`).
+  - `phase_a_reaches_its_target` (`#[ignore]`) checks §19.2's target with it and writes the failures that count to `target/test262/phase_a_failures.txt`.
+  - `LUNA_JS_PRUNE_KNOWN=1 cargo test -p luna-js --test test262 the_sample_runs` rewrites `known_failures.toml` without the tests that pass now, each of the others under what it waits for; it never adds a test.
+- **test262 at the end of A5** (pin `2e58f87d83`; Intel Core i5-14490F, 16 threads; the full run takes 5.0 s):
+  - **11,412 of the 42,344 tests in scope pass (26.95%)**: `language` 7,189 of 23,110 (31.11%), `built-ins` 4,137 of 18,209 (22.72%), `annexB` 86 of 1,025 (8.39%).
+  - **Phase A's target is met**: in `language` and the twelve directories of clauses 19–20, 10,598 pass, 418 fail and 16,490 wait for a later slice, so 96.21% of the tests whose features are A's pass (target 90%), and 26.95% of the scope (target 25%).
+
+    | Directory | Pass | Fail | Wait |
+    |---|---:|---:|---:|
+    | `language` | 7,189 | 190 | 15,731 |
+    | `built-ins/Object` | 2,776 | 164 | 471 |
+    | `built-ins/Function` | 242 | 44 | 223 |
+    | `built-ins/Boolean` | 41 | 4 | 6 |
+    | `built-ins/Symbol` | 72 | 3 | 17 |
+    | `built-ins/Error` | 41 | 1 | 4 |
+    | `built-ins/NativeErrors` | 80 | 6 | 8 |
+    | `built-ins/AggregateError` | 18 | 4 | 3 |
+    | `built-ins/global` | 15 | 0 | 14 |
+    | `built-ins/isFinite` | 14 | 1 | 0 |
+    | `built-ins/isNaN` | 13 | 1 | 1 |
+    | `built-ins/parseFloat` | 49 | 0 | 5 |
+    | `built-ins/parseInt` | 48 | 0 | 7 |
+
+  - **Of the 418 that count as failing, nearly all wait for a later slice without saying so**: an `eval` or a `Function(...)` inside `assert.throws` (about 130), `Array.prototype` and `String.prototype` methods and `Math`'s values read as properties (about 80), `Reflect.construct` in `isConstructor.js` (12), `String` wrappers' indices (C3), `Number` wrappers (C1), a function's name from a computed key (B1), `__proto__` (B5).
+  - **18 tests of the tag `caller` cannot pass**: they read `caller` of a sloppy function, which ECMA-262 lets an implementation add and `%Function.prototype%` otherwise answers by throwing. Official QuickJS skips the tag; here it is in scope, and whether it should be is the lead's to decide.
+  - Sample: 146 of 500 pass; `known_failures.toml` lists the other 354, none waiting for A1 to A5.
+
+
 ## 10. Intl over ICU4X
 
 `luna-js` implements ECMA-402 12th edition in `intl` (feature `intl`, on by default) over ICU4X 2.4, the versions `luna-i18n` locks (localization §15), so a script's `Intl.NumberFormat("zh-CN")` and `i18n.text`'s numbers come from one `icu_decimal`.
