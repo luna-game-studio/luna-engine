@@ -146,17 +146,29 @@ impl Runtime {
     }
 
     /// ECMA-262's CreateListFromArrayLike: the elements of `value`, which is to be an
-    /// object.
-    pub(crate) fn list_from_array_like(&mut self, value: &Value) -> Result<Vec<Value>, Exception> {
+    /// object, at most `max` of them: a longer list is a `RangeError`, thrown before any
+    /// element is read.
+    pub(crate) fn list_from_array_like(
+        &mut self,
+        value: &Value,
+        max: usize,
+    ) -> Result<Vec<Value>, Exception> {
         let Some(object) = value.to_ref::<JsObject>() else {
             return Err(self.type_error("the list of values is not an object"));
         };
+        let too_long = |rt: &mut Runtime| rt.range_error("too many arguments in a function call");
         if let Some(elements) = self.heap.get(&object).fast_elements() {
+            if elements.len() > max {
+                return Err(too_long(self));
+            }
             let elements = elements.to_vec();
             self.charge(elements.len() as u64)?;
             return Ok(elements);
         }
         let length = self.length_of(&object)?;
+        if length > max as u64 {
+            return Err(too_long(self));
+        }
         let mut list = Vec::new();
         for index in 0..length {
             self.charge(1)?;

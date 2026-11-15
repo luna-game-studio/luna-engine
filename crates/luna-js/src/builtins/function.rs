@@ -70,25 +70,8 @@ fn apply(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if list.is_undefined() || list.is_null() {
         return rt.call(&this, &arg(args, 0), &[]);
     }
-    let list = rt.arguments_from(&list)?;
+    let list = rt.list_from_array_like(&list, MAX_ARGUMENTS)?;
     rt.call(&this, &arg(args, 0), &list)
-}
-
-impl Runtime {
-    /// The arguments of a call that an array-like object lists.
-    pub(crate) fn arguments_from(&mut self, list: &Value) -> Result<Vec<Value>, Exception> {
-        if let Some(object) = list.to_ref::<JsObject>()
-            && self.heap.get(&object).fast_elements().is_none()
-            && self.length_of(&object)? > MAX_ARGUMENTS as u64
-        {
-            return Err(self.range_error("too many arguments in a function call"));
-        }
-        let list = self.list_from_array_like(list)?;
-        match list.len() > MAX_ARGUMENTS {
-            true => Err(self.range_error("too many arguments in a function call")),
-            false => Ok(list),
-        }
-    }
 }
 
 fn bind(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {

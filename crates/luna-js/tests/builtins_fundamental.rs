@@ -542,3 +542,24 @@ fn a_power_of_two_takes_the_fewest_digits_that_read_back_as_it() {
         "5.960464477539063e-8 -5.960464477539063e-8 2.9802322387695312e-8 8.470329472543003e-22\n"
     );
 }
+
+#[test]
+fn apply_reads_the_length_of_an_array_like_once() {
+    let source = "
+        var reads = 0;
+        var list = { get length() { reads++; return 2; }, 0: 'a', 1: 'b' };
+        var count = function () { return arguments.length; }.apply(null, list);
+        print(count, reads);";
+    assert_eq!(printed(source), "2 1\n");
+}
+
+#[test]
+fn the_function_that_throws_a_type_error_is_frozen_in_its_length_and_name() {
+    let source = "
+        var thrower = Object.getOwnPropertyDescriptor(Function.prototype, 'caller').get;
+        var length = Object.getOwnPropertyDescriptor(thrower, 'length');
+        var name = Object.getOwnPropertyDescriptor(thrower, 'name');
+        print(Object.isExtensible(thrower), length.value, length.configurable,
+            name.value === '', name.configurable);";
+    assert_eq!(printed(source), "false 0 false true false\n");
+}

@@ -415,7 +415,7 @@ fn from_entries(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let object = rt.new_object();
     // shortcut: the entries are read as an array-like's elements; the iteration protocol
     // replaces this when `for…of` exists.
-    for entry in rt.list_from_array_like(&entries)? {
+    for entry in rt.list_from_array_like(&entries, usize::MAX)? {
         let Some(pair) = entry.to_ref::<JsObject>() else {
             return Err(rt.type_error("an entry is an object with a key and a value"));
         };

@@ -155,7 +155,17 @@ impl Runtime {
         let array_prototype = self.array_with_proto(&object_prototype, Vec::new());
         self.set_intrinsic(Intrinsic::ArrayPrototype, array_prototype.into());
 
+        // %ThrowTypeError%: its `length` and `name` are fixed, and it takes no property.
         let thrower = self.native_function("", 0, throw_type_error, Value::UNDEFINED);
+        for key in [Atom::LENGTH, Atom::NAME] {
+            let fixed = Descriptor {
+                configurable: Some(false),
+                ..Descriptor::default()
+            };
+            self.ordinary_define_own_property(&thrower, &Name::fixed(key), &fixed);
+        }
+        self.prevent_extensions(&thrower)
+            .expect("an ordinary object stops taking properties");
         self.set_intrinsic(Intrinsic::ThrowTypeError, thrower.into());
 
         let mut error_prototype = object_prototype;
