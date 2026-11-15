@@ -290,19 +290,52 @@ luna_abi::layout! {
     pub struct Armor = "game.armor::Armor" { reduction: f32 }
 }
 
+luna_abi::layout! {
+    /// The health an entity regains per second.
+    pub struct Regen = "game.armor::Regen" { per_second: f32 }
+}
+
 pub mod script;
 
-/// The Rust part's load and unload.
+/// The Rust part's system: regains health.
+const REGEN: u32 = 0;
+
+/// The Rust part's load and its system.
 pub struct ArmorRust;
 
 impl luna_abi::HotModule for ArmorRust {
     fn load(host: luna_abi::Host) -> Result<(), i32> {
         host.register_component(&Armor::descriptor())?;
+        host.register_component(&Regen::descriptor())?;
+        // The TypeScript part's `Health`, which the system writes, registered as it registers it.
+        host.register_component(&ts::Health::descriptor())?;
+        let regen = luna_abi::System {
+            name: "game.armor.regen",
+            stage: "fixed",
+            query: luna_abi::Query {
+                terms: &[
+                    luna_abi::Term::Read(Regen::NAME),
+                    luna_abi::Term::Write(ts::Health::NAME),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        host.register_system(&regen.to_json(), REGEN)?;
         Ok(())
     }
 
-    fn run_chunk(_: u32, _: luna_abi::Chunk<'_>) -> Result<(), i32> {
-        Err(luna_abi::status::NOT_FOUND)
+    fn run_chunk(system: u32, chunk: luna_abi::Chunk<'_>) -> Result<(), i32> {
+        if system != REGEN {
+            return Err(luna_abi::status::NOT_FOUND);
+        }
+        let (dt, _) = chunk.host.chunk_time()?;
+        // SAFETY: the query is (`Regen`, `Health`), read and written.
+        let (regen, health) = unsafe { (chunk.column::<Regen>(0), chunk.column_mut::<ts::Health>(1)) };
+        for (h, r) in health.iter_mut().zip(regen) {
+            h.current += r.per_second * dt as f32;
+        }
+        Ok(())
     }
 
     fn invoke(_: u32, _: luna_abi::Host, _: &str) -> Result<(), i32> {
@@ -361,11 +394,12 @@ Its system reads the Rust component through the handle and calls the Rust functi
       }
 ```
 
+- **The Rust part's load** registers what any hot module registers: components, channels, systems, capabilities and API tables, all the module's. Its systems are where Rust earns its place, hot loops like `game.armor.regen` above; they run from the library in both forms. A Rust system that writes a TypeScript component registers it first by `ts::<Name>::descriptor()`, the layout the library was built with; an edit of that component's layout in the TypeScript then conflicts at load until the crate is built again.
 - **`layout!`** declares a component in Rust: a `#[repr(C)]` struct of scalars (no padding) with its `NAME` and the `descriptor()` its `load` registers it by. TypeScript imports it from `"<module>/rust"` as a handle (`chunk.read(Armor)`, `registry.get(e, Armor)`) and passes it to Rust as a record (`{ reduction: … }`).
 - **Rust functions TypeScript calls** are the `pub fn`s of `src/script.rs`. Their parameters and results are `f64`, `f32`, `i32`, `u32`, `bool` and `layout!` structs; an optional first `luna_abi::Host` is the current call; `Result<T, i32>` returns a status, which throws on the TypeScript side and, uncaught, faults the module with `mitigate` named. Compiled TypeScript calls them directly; interpreted TypeScript through a binding luna-script generates from the library.
-- **TypeScript functions Rust calls** are the functions the entry file exports, as `crate::ts::<name>(host, …)`, with numbers as `f64` and a `Result` of the call's status. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The TypeScript annotations are the contract: an interpreted body that returns another type faults at its `return`. TypeScript components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME`).
+- **TypeScript functions Rust calls** are the functions the entry file exports, as `crate::ts::<name>(host, …)`, with numbers as `f64`, entities as `u64` and a `Result` of the call's status. Compiled, the call goes straight to the compiled body; interpreted, through a trampoline into the script. The TypeScript annotations are the contract: an interpreted body that returns another type faults at its `return`, and one that ends without returning at its closing brace. TypeScript components are Rust structs in `crate::ts` too (`ts::Health`, with its `NAME` and `descriptor()`).
 - **One contract.** A component declared by both parts with different layouts is `CONFLICT`, at build time and at load; with the same layout it is one component. The Rust part's `load` runs first, so TypeScript can use what it registered; `module.list` shows both parts' registrations under the one module.
-- **One fault scope, one reload.** A fault in either part faults the module and suspends its dependents; `module.reload` reloads both, the library's newest build and the script read again, and layouts migrate by field name. Calls inside the module may nest (TypeScript to Rust to TypeScript); a call back from another module is `WRONG_PHASE`, as everywhere.
+- **One fault scope, one reload.** A fault in either part faults the module and suspends its dependents; `module.reload` reloads both, the library's newest build and the script read again, and layouts migrate by field name. A watched module whose library is a file reloads when the file is rebuilt, as when a script file is saved. Calls inside the module may nest (TypeScript to Rust to TypeScript), at most 64 deep on a thread; deeper faults the module with `LIMIT`. A call back from another module is `WRONG_PHASE`, as everywhere.
 - **Running it.** The App names the crate's library for the module before it loads, and the manifest loads as for any script module:
 
 ```rust
@@ -373,7 +407,7 @@ luna_script::add_library(&mut app, "game.armor", Library::Linked(luna_example_ar
 luna_script::load(&mut app, "examples/mixed/armor/armor.luna")?;
 ```
 
-  `luna_script::set_form(&mut app, "game.armor", Form::Interpreted)` runs the TypeScript interpreted and the Rust part still from the library. Loading a mixed module without its library fails: the Rust part has nowhere else to run. `luna_script::declarations` writes `game.armor/rust.d.ts` for editors.
+  `luna_script::set_form(&mut app, "game.armor", Form::Interpreted)`, after `add_library`, runs the TypeScript interpreted and the Rust part still from the library. Loading a mixed module without a library that runs fails, and says why: the Rust part has nowhere else to run. `luna_script::declarations` writes `game.armor/rust.d.ts` for editors.
 - **Testing.** `luna_script::testing::check_mixed_module(make_app, dir, luna_example_armor::linked())` runs the module's checks and its `*.test.ts` in both forms on every backend and compares their hashes.
 
 ## 6. API tables

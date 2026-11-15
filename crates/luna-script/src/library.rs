@@ -1873,6 +1873,8 @@ impl HostScope for Call<'_> {
             }
             Err((s, why)) => {
                 self.trampoline = Some((s, innermost(&why, &self.host.name)));
+                // Compiled code that called it reports the reason with its own fault.
+                self.error = why;
                 s
             }
         }
