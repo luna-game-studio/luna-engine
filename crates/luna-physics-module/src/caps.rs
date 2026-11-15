@@ -201,9 +201,6 @@ fn desc(
         summary: summary.into(),
         description: description.into(),
         keywords: vec!["physics".into(), "rigid body".into()],
-        docs: vec![
-            "doc:design/physics.md#implementation-notes-ecs-module-capabilities-c-api".into(),
-        ],
         ..CapabilityDesc::new(id, effects)
     }
 }

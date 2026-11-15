@@ -44,13 +44,6 @@ impl Module for CameraModule {
             .requires("luna.renderer", "*")
     }
 
-    fn docs(&self) -> Vec<luna::luna_app::DocFile> {
-        vec![(
-            "examples/demo/docs/camera.luna",
-            include_str!("../docs/camera.luna"),
-        )]
-    }
-
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let registry = ctx.registry();
         let names = ACTIONS.map(|a| registry.intern(a).0);

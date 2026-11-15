@@ -132,12 +132,7 @@ impl Module for ScriptHost {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-script/docs");
-        files.push((
-            "crates/luna-script/docs/script.luna",
-            include_str!("../docs/script.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-script/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -180,12 +175,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "Load script module".into(),
                 summary: "Adds the script module whose manifest is `path` and enables it.".into(),
-                description: "`path` is the module's `.luna` manifest; the entry file is its stem \
-                              with `.ts` (or `.js`) beside it. The module requires `luna.script`, \
-                              runs on QuickJS-NG, or trusted in the web build on the browser's \
-                              JS engine, and is sandboxed when `ScriptSettings.trust` is 1. A \
-                              module that fails to load stays registered and disabled; \
-                              `script.list` shows why."
+                description: r#"`path` is the module's `.luna` manifest (kind `module`); the entry file is its stem with `.ts` (or `.js`) beside it. TypeScript is transformed to JavaScript when the module loads and never type-checked; errors name positions in the TypeScript. A `.js` file runs as written, and when a tool built it and left its source map (a `//# sourceMappingURL=` comment naming a file beside it, or an inline `data:` URL), errors name positions in the file the tool built it from. Imports are `luna`, relative paths inside the module's directory (`.ts` and `.js` files import each other), and the contract modules of the modules it requires (a `[requires]` section, or a provider of an API table in `uses.apis`), named after them: `import { Transform } from "luna.scene"` gives the handles of that module's components and channels and its API tables. The module requires `luna.script`, so disabling the host suspends it. A module that fails to load stays registered and disabled, and `script.list` shows the error with its file, line and column. It runs on QuickJS-NG, or trusted in the web build on the browser's JS engine, and is sandboxed when `ScriptSettings.trust` is 1. Errors: `NOT_FOUND`: `luna.script` is not enabled; `FAILED`: the files do not read or the module fails to load."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -202,6 +192,7 @@ impl Module for ScriptHost {
                     json!({ "path": "examples/orbit/orbit.luna" }),
                     "load the example orbit script",
                 )],
+                docs: vec!["script.list".into(), "module.reload".into()],
                 ..CapabilityDesc::new("script.load", Effects::Mutating)
             },
             |app, args| {
@@ -219,9 +210,16 @@ impl Module for ScriptHost {
                 summary: "Lists the script modules with their state, backend, trust, entry \
                           file, last error and form (compiled, jit or interpreted)."
                     .into(),
+                description: r#"Each item: `name`, `state` (enabled, disabled, faulted, suspended), `entry`, `backend` (`quickjs`; `browser` for a trusted module in the web build), `trust` (`own` or `none`), `error`: why the last load failed or why the module faulted, with the script's file, line, column and stack, or null, `form` (`compiled` when its library linked a function, else `jit` when the typed tier compiles one, else `interpreted`) and `library` (the library's path, or the module's name for a library linked into the binary; null without one). With a library it also gives `shadow` (the copy opened), `build`, how many functions are `compiled`, `interpreted` and `stale` (compiled by a library that was built from other files than the module's: any edit of any file makes every function of the library stale until it is built again), and `library_error`: why the library links nothing (a sandboxing App, another module's library, a layout that changed, a stale library). `capture_mismatches` is there when calls of a compiled helper ran its interpreted body because its captures could not be read or were not of the types it was compiled for: per helper its `key`, the `calls` and the last `reason`. `enum_errors` is there when an enum's object was not the constants the library holds for it once the module's files had run: its readers run interpreted. `source_map_error` is there when the source map a `.js` file names (a `//# sourceMappingURL=` comment: a file beside it, or an inline `data:` URL) could not be read or does not parse: the map is ignored, and positions in that file are the JavaScript's. A module that uses the typed tier gives how many functions are `jit` (compiled in memory at load; they run interpreted until their code lands at a frame boundary) and `interpreted`, and `jit_error`: why the typed tier compiles nothing, or why its code did not arrive (the functions it counted are then counted as interpreted)."#
+                    .into(),
                 keywords: vec!["script".into(), "error".into(), "fault".into()],
                 idempotent: true,
                 examples: vec![Example::new(json!({}), "list script modules")],
+                docs: vec![
+                    "script.load".into(),
+                    "module.list".into(),
+                    "op.script.compile".into(),
+                ],
                 ..CapabilityDesc::new("script.list", Effects::ReadOnly)
             },
             |app, _| Ok(json!({ "scripts": list(app) })),
@@ -232,41 +230,42 @@ impl Module for ScriptHost {
                 summary: "Runs TypeScript against the engine now, sandboxed, and returns its \
                           value and console lines."
                     .into(),
-                description: "Off until `eval` of `luna-script::ScriptSettings` is 1. `code` \
-                              is the body of an async function (`return` gives the value, \
-                              `await` works) run on QuickJS-NG in a fresh context. It imports \
-                              `luna` and the contract module of any enabled module \
-                              (`import { Transform } from \"luna.scene\"`) and gets `luna`: \
-                              `luna.registry` reads and writes the Registry at once (get, query, \
-                              events, blob, singleton, symbol, spawn, insert, set, remove, \
-                              despawn, attach, detach, setBlob, send), `luna.api(table)` \
-                              calls any API table, exclusive entries too, and \
-                              `luna.invoke(id, args)` runs a capability: read-only ones of \
-                              any area its grants open, a mutating or destructive one only \
-                              when `grants.invoke` names its area. Its grants are \
-                              `grants` (a manifest's `grants`; `*` names everything) \
-                              within the policy's, the blob `luna-script::eval_grants`. The \
-                              value is JSON (BigInts as strings); `logs` holds up to 1,000 \
-                              console lines. Out of `fuel` checkpoints (default 50,000,000) or \
-                              `memory_mb` (64) it ends with LIMIT; writes made before stay. \
-                              `script.describe` gives the TypeScript declarations."
+                description: r#"Refused (`DENIED`) until `eval` of `luna-script::ScriptSettings` on the `luna.script` singleton is 1. `code` is the body of an async function: `return` gives the value and `await` works within the call. It runs between frames on QuickJS-NG in a fresh context, natively and in the browser alike, with the globals of script modules (no `Date`, `Math.random` or `eval`).
+
+It may import `luna` and the contract module of any of the App's modules (enabled, disabled or faulted, so an agent can repair a module's data before enabling it again), named after the module (`import { Transform } from "luna.scene"`), and gets `luna`:
+
+- `luna.registry`: `get(e, C)` (the fields, or undefined), `query(C, ...)` (entities with all of them; none given, every entity), `events(ch, since)`, `blob(e, b)`, `singleton(name)`, `symbol(name)`, `symbolName(id)`, and writes applied at once: `spawn([[C, values], ...])`, `insert(e, C, values)`, `set(e, C, values)` (the given fields of a component the entity has), `remove`, `despawn`, `attach`, `detach`, `setBlob`, `send(ch, record)`.
+- `luna.api(table)`: a wrapper over any API table an enabled module provides (its name or a contract module's constant), exclusive entries included: `luna.api("luna.physics.query.v1").raycast({ ... })`.
+- `luna.invoke(id, args)`: runs a capability and returns its result. Read-only capabilities of any area the grants open; a mutating or destructive one only when the grants name its area in `invoke` (`"grants": {"invoke": ["physics"]}`; `*` does not count); never `script.eval` itself. `ecs.snapshot.restore` is refused, since it replaces Registry data the grants cannot check.
+- `luna.Status`: the error type of a failed host call.
+
+Grants: `grants` (a manifest's `grants`: `registry_write` and `send` by owner module and channel, `invoke` by capability area, `*` for all) intersected with the policy's eval grants, the blob `luna-script::eval_grants`; without `grants`, the policy's. Writes to outputs and managed components are refused as for every module.
+
+Limits: `fuel` interpreter checkpoints (default 50,000,000) and `memory_mb` (default 64); out of either it ends with `LIMIT`, and writes made before stay. The result is `{ value, logs }`: `value` is `JSON.stringify` of what the code returned (entities are numbers, BigInts strings, `undefined` null); `logs` holds the first 1,000 `console` lines (`warn: ` and `error: ` lines prefixed). An exception fails the call with its message and the code's line; a thrown `luna.Status` fails it with that status.
+
+Errors: `DENIED`: eval is off, or the code writes, sends or invokes outside its grants; `INVALID`: a syntax error, an import of a module that is not enabled, or bad arguments of a host call; `LIMIT`: it ran out of fuel or memory; `PANIC`: the code threw an exception."#
                     .into(),
                 keywords: vec![
                     "script".into(),
                     "eval".into(),
                     "typescript".into(),
+                    "javascript".into(),
                     "run".into(),
+                    "run code".into(),
                     "code".into(),
                     "agent".into(),
                 ],
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "code": { "type": "string", "description": "The body of an async function" },
-                        "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts" },
-                        "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000 },
-                        "memory_mb": { "type": "integer", "minimum": 1, "default": 64 },
-                        "grants": { "type": "object", "description": "registry_write, send and invoke lists, as in a manifest" },
+                        "code": { "type": "string", "description": "The body of an async function." },
+                        "lang": { "type": "string", "enum": ["ts", "js"], "default": "ts",
+                                  "description": "`ts` (default) or `js`." },
+                        "fuel": { "type": "integer", "minimum": 1, "default": 50_000_000,
+                                  "description": "Interpreter checkpoints it may spend." },
+                        "memory_mb": { "type": "integer", "minimum": 1, "default": 64,
+                                       "description": "Its heap limit." },
+                        "grants": { "type": "object", "description": "The grants it asks for, within the policy's." },
                     },
                     "required": ["code"],
                 }),
@@ -283,7 +282,12 @@ impl Module for ScriptHost {
                         json!({ "code": "import { ScriptSettings } from \"luna.script\";\nreturn luna.registry.get(luna.registry.singleton(\"luna.script\"), ScriptSettings);" }),
                         "read a component through a contract module",
                     ),
+                    Example::new(
+                        json!({ "code": "import { ScriptSettings } from \"luna.script\";\nconst e = luna.registry.spawn([[ScriptSettings, { trust: 1 }]]);\nconsole.log(\"spawned\", e);\nreturn luna.registry.get(e, ScriptSettings);" }),
+                        "spawn an entity and read it back",
+                    ),
                 ],
+                docs: vec!["script.describe".into(), "op.script.agent".into()],
                 ..CapabilityDesc::new(eval::ID, Effects::Destructive)
             },
             eval::run,
@@ -294,11 +298,7 @@ impl Module for ScriptHost {
                 summary: "Returns the TypeScript declarations of a module, API table, component \
                           or channel for script.eval, or of `luna` itself."
                     .into(),
-                description: "Give one of `module` (its contract module), `api` (a table's \
-                              name), `component` or `channel` (full names); with none, the \
-                              declarations of the `luna` runtime, `luna.d.ts`, whose `EvalLuna` \
-                              is what `script.eval` code gets as `luna`. `docs` lists each \
-                              declared item's doc summary and its `eval` examples."
+                description: r#"Give one of `module` (the contract module of an enabled module: its components, channels and API tables), `api` (one table by name), `component` or `channel` (by full name). The result's `declarations` is TypeScript, headed by how `script.eval` code imports the item; `docs` lists each declared item's doc entry id, summary and `eval` examples. With no argument it returns `luna.d.ts`, the declarations of the `luna` module, whose `EvalLuna` is what `script.eval` code gets as `luna`. For a script module loaded with a library or through the typed tier, `functions` lists each of its functions with `key`, `at` (file:line:column), `form` (`compiled`, `jit`, `interpreted` or `stale`), `reason` and `detail`. An interpreted function's `reason` is why the build left it so (`construct`, `unsound`, `polymorphic`, `untyped_result`, `capture` or `parallel_cell`) and its `detail` says what in it (`captures 'names', an array`); a function added since the library was built, and a stale one, have a null `reason` and a `detail` that says so. Errors: `NOT_FOUND`: no enabled module has the named module, table, component or channel; `INVALID`: more than one of `module`, `api`, `component` and `channel` is given."#
                     .into(),
                 keywords: vec![
                     "script".into(),
@@ -306,6 +306,9 @@ impl Module for ScriptHost {
                     "declarations".into(),
                     "types".into(),
                     "api".into(),
+                    "d.ts".into(),
+                    "signature".into(),
+                    "script api".into(),
                 ],
                 input_schema: json!({
                     "type": "object",
@@ -328,6 +331,7 @@ impl Module for ScriptHost {
                         "one component",
                     ),
                 ],
+                docs: vec!["script.eval".into(), "op.script.agent".into()],
                 ..CapabilityDesc::new("script.describe", Effects::ReadOnly)
             },
             describe::describe,

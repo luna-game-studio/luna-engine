@@ -105,6 +105,25 @@ fn describe_returns_the_declarations_of_luna_physics_query() {
 }
 
 #[test]
+fn script_describe_takes_api_entry_summaries_from_docs_get() {
+    let mut app = common::app();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_physics_module::PhysicsModule::default())
+        .unwrap();
+    let got = app.invoke("docs.get", json!({ "id": "luna.physics.query.v1.raycast" }));
+    let summary = got.unwrap()["entry"]["summary"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = app
+        .invoke("script.describe", json!({ "api": "luna.physics.query.v1" }))
+        .unwrap();
+    let text = d["declarations"].as_str().unwrap();
+    let line = format!("  /** {summary} (chunk) */\n  raycast(input: {{");
+    assert!(text.contains(&line), "{line}\nin\n{text}");
+}
+
+#[test]
 fn cx_api_and_api_use_of_a_table_name_are_typed_by_the_table() {
     let d = luna_script::LUNA_D_TS;
     assert!(d.contains("export interface ApiTables {}"), "{d}");

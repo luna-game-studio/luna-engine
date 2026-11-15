@@ -26,7 +26,7 @@ fn copy(test: &str) -> PathBuf {
     let dir = crate_dir().join("../../../target/mixed-tests").join(test);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
-    let files = ["armor.luna", "armor.ts", "armor.test.ts", "docs/armor.luna"];
+    let files = ["armor.luna", "armor.ts", "armor.test.ts", "docs/zh-CN.docs.toml"];
     let components = ["Armor", "Health", "Hit", "Regen"].map(|c| format!("docs/component/{c}.md"));
     for f in files
         .iter()

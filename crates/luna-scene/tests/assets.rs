@@ -1252,7 +1252,10 @@ fn include_paths_add_raw_files_and_exclude_paths_win() {
         pack.get(id("8r9s0t1v2w")).unwrap().path,
         "lines/two.line.toml"
     );
-    assert_eq!(pack.get_path("modules/m/docs/m.luna").unwrap().kind, "docs");
+    assert!(
+        pack.get_path("modules/m/docs/m.luna").is_none(),
+        "a module's doc files never ship: its entries are docs/<module>.json"
+    );
     for gone in ["docs/hidden.md", "lines/hidden.line.toml", "a.txt"] {
         assert!(pack.get_path(gone).is_none(), "{gone} is excluded");
     }

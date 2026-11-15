@@ -1,7 +1,6 @@
 [api t.edges.v1 minor=0]
 
 [function twice since=0 thread=chunk]
-doc = "Twice `x`, served by the Rust part through the TypeScript part's `twice`."
 status = [OK]
 input.name = t.edges.v1::X
 input.size = 8

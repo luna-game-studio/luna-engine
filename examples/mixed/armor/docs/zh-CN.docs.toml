@@ -1,0 +1,21 @@
+# game.armor 文档的简体中文译文。
+["game.armor::Armor"]
+summary = "实体的护甲：每次受击时减去伤害的 `reduction`，最多 0.9。"
+source = "f43b8267f1aee156"
+
+["game.armor::Health"]
+summary = "有护甲的实体的生命值，不会低于零。"
+source = "b9da103b230601b4"
+
+["game.armor::Hit"]
+summary = "实体在下一次更新时受到的伤害，按护甲减免之前计；受击后为 0。"
+source = "23fd49c365387b18"
+
+["game.armor::Regen"]
+summary = "实体每秒恢复的生命值，由 Rust 部分的系统 `game.armor.regen` 加上。"
+source = "dd1e827c571297ae"
+
+["armor.damage.get"]
+summary = "一次 `amount` 的伤害穿过 `reduction` 的护甲后造成的伤害。"
+examples.1.title = "减去一半伤害的护甲"
+source = "77e38f0e16627a85"

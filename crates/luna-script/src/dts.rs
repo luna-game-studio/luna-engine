@@ -119,7 +119,7 @@ pub fn contract_declarations(app: &mut App, module: &str) -> Option<String> {
     }
     for (name, d) in &c.apis {
         s += "\n";
-        s += &api_declaration(name, d);
+        s += &api_declaration(app, name, d);
     }
     Some(s)
 }
@@ -135,8 +135,8 @@ pub(crate) fn data_declaration(app: &mut App, name: &str, desc: &Value, handle: 
 }
 
 /// The declaration of the API table described by `d`, exported as `name`: its entries'
-/// interface, the constant, and `ApiTables` extended by its name.
-pub(crate) fn api_declaration(name: &str, d: &Value) -> String {
+/// interface, each with its doc summary, the constant, and `ApiTables` extended by its name.
+pub(crate) fn api_declaration(app: &mut App, name: &str, d: &Value) -> String {
     let table = d["api"]["name"].as_str().unwrap_or_default();
     let minor = &d["api"]["minor"];
     let mut first = name.chars();
@@ -153,9 +153,9 @@ pub(crate) fn api_declaration(name: &str, d: &Value) -> String {
     s += &format!("export interface {entries} {{\n");
     for f in d["functions"].as_array().into_iter().flatten() {
         let thread = f["thread"].as_str().unwrap_or_default();
-        let text = f["doc"].as_str().unwrap_or_default();
-        s += &doc(&format!("{text} ({thread})"), "  ");
         let entry = f["name"].as_str().unwrap_or_default();
+        let text = summary(app, &format!("{table}.{entry}"));
+        s += &doc(&format!("{text} ({thread})"), "  ");
         let (i, o) = (record(&f["input"]), record(&f["output"]));
         s += &format!("  {entry}(input: {i}): {o};\n");
     }

@@ -819,12 +819,7 @@ impl Module for PhysicsHairModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-physics-module/docs/hair");
-        files.push((
-            "crates/luna-physics-module/docs/hair/hair.luna",
-            include_str!("../docs/hair/hair.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-physics-module/docs/hair")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

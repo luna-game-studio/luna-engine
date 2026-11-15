@@ -1,5 +1,0 @@
-// Structured docs of the example armor module.
-[docs]
-
-[entry armor.damage.get kind=capability]
-summary = "The damage a hit of `amount` does through armor of `reduction`."
