@@ -22,5 +22,8 @@ luna-tsc = { path = "../../../crates/luna-tsc" }
 
 [dev-dependencies]
 luna-app = { path = "../../../crates/luna-app" }
+luna-ecs = { path = "../../../crates/luna-ecs" }
 luna-script = { path = "../../../crates/luna-script" }
+# Its build-time check of the layouts both parts declare.
+luna-tsc = { path = "../../../crates/luna-tsc" }
 serde_json = "1"

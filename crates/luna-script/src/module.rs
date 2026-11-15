@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::backend::Backend;
 use crate::contract::ContractModule;
 use crate::host::Host;
+use crate::library::Linked;
 use crate::raw::Scope;
 use crate::source::{Program, Source};
 
@@ -73,7 +74,13 @@ impl ScriptModule {
         // The contract modules the files import, as a library of the module and the typed
         // tier type it against them.
         let mut typed: Vec<luna_tsc::Contract> = Vec::new();
+        // The Rust part of a module crate of Rust and TypeScript, whose binding module is
+        // made from its library once that is linked.
+        let rust = luna_tsc::rust::specifier(name);
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
+            if import == rust {
+                return Ok(String::new());
+            }
             let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
             let contract = ContractModule::new(ctx.registry(), &exports);
             typed.push(contract.typed(import));
@@ -97,6 +104,19 @@ impl ScriptModule {
             tier,
         );
         self.report = report;
+        if program.code(&rust).is_some() {
+            let binding = library.as_ref().and_then(Linked::binding).ok_or_else(|| {
+                failed(format!(
+                    "it imports `{rust}`, the Rust part of a module crate of Rust and \
+                     TypeScript, and the App names no library of the crate for it \
+                     (luna_script::add_library)"
+                ))
+            })?;
+            program.set_code(&rust, binding);
+        }
+        if let Some(rust) = library.as_ref().and_then(|l| l.rust.as_ref()) {
+            self.report["rust"] = rust.clone();
+        }
         if let Some(why) = &program.map_error {
             self.report["source_map_error"] = json!(why);
         }
@@ -118,6 +138,12 @@ impl ScriptModule {
             source: &self.source,
             apis: Vec::new(),
         };
+        // The Rust part first, so the TypeScript can use what it registers.
+        let rust_loaded = match host.library.get() {
+            Some(l) => l.load_rust(&mut scope),
+            None => Ok(()),
+        };
+        rust_loaded.map_err(failed)?;
         let r = host.load(&mut scope, &self.entry);
         let Scope::Load {
             ctx, owned, apis, ..

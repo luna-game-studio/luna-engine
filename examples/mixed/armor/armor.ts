@@ -2,8 +2,8 @@
 // `Armor` component and the function `mitigate`, imported from "game.armor/rust"; it calls
 // `absorbed` back.
 
-import { capability, component, f32, system, Status } from "luna";
-import type { CapabilityContext, Chunk, Entity } from "luna";
+import { capability, component, f32, system } from "luna";
+import type { CapabilityContext, Chunk } from "luna";
 import { Armor, mitigate } from "game.armor/rust";
 
 /** An entity's health; never below zero. */
@@ -34,12 +34,11 @@ export function load(): void {
   });
 
   capability({
-    id: "armor.mitigate", effects: "read_only",
-    summary: "The damage a hit of `amount` does through `entity`'s armor.",
-    args: { entity: "entity", amount: "number" },
-  }, (cx: CapabilityContext, { entity, amount }: { entity: Entity; amount: number }) => {
-    const armor = cx.registry.get(entity, Armor);
-    if (!armor) throw new Status("NOT_FOUND", `entity ${entity} has no armor`);
-    return { taken: mitigate(armor, amount) };
-  });
+    id: "armor.damage.get", effects: "read_only",
+    summary: "The damage a hit of `amount` does through armor of `reduction`.",
+    args: { reduction: "number", amount: "number" },
+    examples: [{ args: { reduction: 0.5, amount: 10 }, note: "armor that takes half of a hit off" }],
+  }, (cx: CapabilityContext, { reduction, amount }: { reduction: number; amount: number }) => (
+    { taken: mitigate({ reduction }, amount) }
+  ));
 }

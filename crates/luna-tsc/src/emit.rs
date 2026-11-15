@@ -1044,7 +1044,7 @@ impl Em<'_, '_> {
                 call.push_str(")?");
                 block(lets, call)
             }
-            E::Rust { f, args, site } => {
+            E::Rust { f, args } => {
                 let rf = self.m.rust_fns[*f].clone();
                 let mut values: Vec<(bool, String)> =
                     args.iter().map(|a| (uses_cx(a), self.expr(a))).collect();
@@ -1061,7 +1061,7 @@ impl Em<'_, '_> {
                 }
                 let mut call = format!("crate::script::{}({})", rf.name, call.join(", "));
                 if rf.fallible {
-                    let _ = write!(call, ".map_err(|s| rt::Fault::rust({site}, {:?}, s))?", rf.name);
+                    let _ = write!(call, ".map_err(|s| rt::Fault::rust({:?}, s))?", rf.name);
                 }
                 block(lets, call)
             }
@@ -1710,21 +1710,12 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
             })
         });
         let first = first + m.exports.len() as u32;
-        let ty = |t: &RustTy| match t {
-            RustTy::Layout { rust: path, .. } => {
-                let all = rust.components.iter().map(|(_, d)| d);
-                json!({ "layout": all.clone().find(|d| d["rust"] == path.as_str()) })
-            }
-            RustTy::Num(n) => json!(n),
-            RustTy::Bool => json!("bool"),
-            RustTy::Unit => json!("void"),
-        };
         let functions = m.rust_fns.iter().enumerate().map(|(r, f)| {
             let doc = rust.functions.iter().find(|(n, _)| *n == f.name);
-            let params: Vec<Value> = f.params.iter().map(|(n, t)| json!([n, ty(t)])).collect();
+            let params: Vec<Value> = f.params.iter().map(|(n, t)| json!([n, t.json()])).collect();
             json!({
-                "name": f.name, "id": first + r as u32, "params": params,
-                "result": ty(&f.result), "fallible": f.fallible,
+                "name": f.name, "id": first + r as u32, "host": f.host, "params": params,
+                "result": f.result.json(), "fallible": f.fallible,
                 "doc": doc.map_or(&Value::Null, |(_, v)| &v["doc"]),
             })
         });

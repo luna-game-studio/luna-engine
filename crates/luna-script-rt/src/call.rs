@@ -78,9 +78,9 @@ impl Fault {
     }
 
     /// Rust function `name` of the module's Rust part returned status `code`: the status the
-    /// TypeScript side throws.
-    pub fn rust(site: u32, name: &str, code: i32) -> Fault {
-        Fault::status(site, code, rust_message(name, code))
+    /// TypeScript side throws, with the reason of the host call that failed, if one did.
+    pub fn rust(name: &str, code: i32) -> Fault {
+        Fault::status(luna_abi::RUST_SITE, code, rust_message(name, code))
     }
 
     /// A host call that returned `code`.
@@ -101,7 +101,7 @@ fn rust_message(name: &str, code: i32) -> String {
 /// Rust function `name` of the module's Rust part, called by interpreted code, returned status
 /// `code`: tells the host why, as [`Fault::rust`] does for compiled code, and gives the status.
 pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
-    host.fail(code, 0, &rust_message(name, code));
+    host.fail(code, luna_abi::RUST_SITE, &rust_message(name, code));
     code
 }
 

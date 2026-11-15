@@ -849,6 +849,30 @@ const cells = new Proxy({}, {
   },
 });
 
+/** Calls function `id` of the module's Rust part with the first `len` bytes of the argument
+ *  buffer: its result's length in the result buffer. A status it returns throws. */
+function rust(id, len) {
+  const r = raw.call_compiled(id, len, ARGS, OUT);
+  if (r === undefined) throw new Status("NOT_FOUND", `the module's Rust part has no function ${id}`);
+  if (r < 0) throw failure(r, raw.error());
+  return r;
+}
+
+const TYPES = { n: "number", e: "number", b: "boolean", v: "nothing" };
+
+/** `v`, which function `name` returns, when it is of type `code`: the module's Rust part calls
+ *  the function as its annotations say. */
+function returns(v, code, name) {
+  const ok = code === "b" ? typeof v === "boolean" : code === "v" ? v === undefined : typeof v === "number";
+  if (!ok) throw new TypeError(`\`${name}\` returns a ${TYPES[code]} to the module's Rust part, and returned ${shown(v)}`);
+  return v;
+}
+
+/** The handle of a component of the module's Rust part, registered if the Rust part did not. */
+function registered(desc) {
+  return handle(desc, check(raw.register_component(JSON.stringify(desc))));
+}
+
 /** Registers `fn`, which the library calls as `id` through the trampoline. */
 function script(id, sig, fn) {
   scripts.set(id, { sig, fn });
@@ -940,7 +964,7 @@ const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
   compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
-  cells,
+  cells, returns, rust, registered,
 });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));

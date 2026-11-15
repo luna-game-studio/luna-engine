@@ -241,6 +241,12 @@ pub(crate) enum Rewrite {
         init: u32,
         uses: Vec<u32>,
     },
+    /// Each `return` of the function starting at `start` (not of a function inside it) gives
+    /// its value through `__luna_returns(value, code, name)`, which throws at the `return` when
+    /// the value is not of type `code` (`n` a number, `e` an entity, `b` a boolean, `v`
+    /// undefined): the function is exported to a module crate's Rust part, which calls it as
+    /// its annotations say.
+    Returns { start: u32, code: char, name: String },
     /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
     /// object of the file's variable `name` against `members`, the JSON of the values the
     /// library holds for enum `id`, `[name, value]` each.
@@ -255,7 +261,8 @@ pub(crate) enum Rewrite {
 const GLUE: &str = "import { compiled as __luna_compiled, methods as __luna_methods, enter as \
                     __luna_enter, script as __luna_script, enumOf as __luna_enum, cx as \
                     __luna_cx, f64 as __luna_f64, view as __luna_view, out as __luna_out, \
-                    outView as __luna_outv, cells as __luna_cells } from \"luna:contract\";";
+                    outView as __luna_outv, cells as __luna_cells, returns as __luna_returns } \
+                    from \"luna:contract\";";
 
 /// Gives every node of parsed glue an empty span: it maps to nothing in the source.
 struct NoSpans;
@@ -294,7 +301,10 @@ impl<'a> Link<'a, '_> {
     fn at(&self, start: u32) -> Option<&Rewrite> {
         self.plan.iter().find(|r| match r {
             Rewrite::Tag { start: s, .. } | Rewrite::Entry { start: s, .. } => *s == start,
-            Rewrite::Script { .. } | Rewrite::Cell { .. } | Rewrite::Enum { .. } => false,
+            Rewrite::Script { .. }
+            | Rewrite::Cell { .. }
+            | Rewrite::Enum { .. }
+            | Rewrite::Returns { .. } => false,
         })
     }
 
@@ -462,6 +472,20 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
 
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, it, flags);
+        let checked = self.plan.iter().find_map(|r| match r {
+            Rewrite::Returns { start, code, name } if *start == it.span.start => {
+                Some((*code, name.clone()))
+            }
+            _ => None,
+        });
+        if let (Some((code, name)), Some(body)) = (checked, &mut it.body) {
+            let mut returns = Returns {
+                link: self,
+                code,
+                name,
+            };
+            returns.visit_function_body(body);
+        }
         let Some(Rewrite::Entry {
             id,
             sig,
@@ -487,6 +511,38 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
         };
         let entry = statements(self.allocator, &text);
         body.statements.splice(0..0, entry);
+    }
+}
+
+/// Wraps the value of each `return` of one function's body in `__luna_returns`, not those of
+/// the functions inside it.
+struct Returns<'l, 'a, 'p> {
+    link: &'l Link<'a, 'p>,
+    code: char,
+    name: String,
+}
+
+impl<'a> VisitMut<'a> for Returns<'_, 'a, '_> {
+    fn visit_function(&mut self, _: &mut Function<'a>, _: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _: &mut oxc_ast::ast::ArrowFunctionExpression<'a>) {}
+
+    fn visit_class(&mut self, _: &mut oxc_ast::ast::Class<'a>) {}
+
+    fn visit_return_statement(&mut self, it: &mut oxc_ast::ast::ReturnStatement<'a>) {
+        let name = serde_json::to_string(&self.name).expect("a string");
+        let mut call = self.link.parsed(&format!(
+            "__luna_returns(undefined, \"{}\", {name})",
+            self.code
+        ));
+        if let Expression::CallExpression(c) = &mut call {
+            // The check throws where the `return` is.
+            c.span = it.span;
+            if let Some(value) = it.argument.take() {
+                c.arguments[0] = Argument::from(value);
+            }
+        }
+        it.argument = Some(call);
     }
 }
 

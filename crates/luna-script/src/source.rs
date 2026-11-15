@@ -198,6 +198,11 @@ impl Program {
         Ok(())
     }
 
+    /// Gives module `name`, which a file imports, the JavaScript `code`.
+    pub(crate) fn set_code(&mut self, name: &str, code: String) {
+        self.code.insert(name.to_string(), code);
+    }
+
     /// The JavaScript of module `name`.
     pub(crate) fn code(&self, name: &str) -> Option<&str> {
         self.code.get(name).map(String::as_str)

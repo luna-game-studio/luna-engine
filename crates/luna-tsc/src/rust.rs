@@ -31,7 +31,7 @@ pub(crate) enum RustTy {
 }
 
 impl RustTy {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         match self {
             RustTy::Num(t) => json!(t),
             RustTy::Bool => json!("bool"),
@@ -434,4 +434,24 @@ pub(crate) fn functions(contracts: &[Contract]) -> Vec<(String, RustFn)> {
         of.filter_map(|(n, v)| Some((c.module.clone(), RustFn::from_json(n, v)?)))
     });
     all.collect()
+}
+
+/// The contract module of `module`'s Rust part as a library's description holds it (its
+/// `rust`): what the typed tier types the script part against.
+pub fn from_description(module: &str, rust: &Value) -> Contract {
+    let list = |k: &str| rust[k].as_array().cloned().unwrap_or_default();
+    let components = list("components").into_iter().map(|d| {
+        let path = d["rust"].as_str().unwrap_or_default();
+        (path.rsplit("::").next().unwrap_or(path).to_string(), d)
+    });
+    let functions = list("functions").into_iter().map(|f| {
+        let name = f["name"].as_str().unwrap_or_default().to_string();
+        (name, f)
+    });
+    Contract {
+        module: specifier(module),
+        components: components.collect(),
+        functions: functions.collect(),
+        ..Contract::default()
+    }
 }

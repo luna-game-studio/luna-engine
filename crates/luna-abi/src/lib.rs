@@ -39,6 +39,11 @@ pub mod export {
 /// the [`HotModule`], which gets every id in a crate without one.
 pub const COMPILED_IDS: u32 = 0x8000_0000;
 
+/// The site `fail` takes for a status that a function of a module crate's Rust part returned:
+/// the reason is the host's when a host call of the same call failed (a trampoline into the
+/// module's TypeScript, say), else the message.
+pub const RUST_SITE: u32 = u32::MAX;
+
 /// The function `call_script` takes to answer whether the call's App runs the module's
 /// TypeScript compiled: 1 when it does ([`Host::script_compiled`]).
 pub const SCRIPT_COMPILED: u32 = u32::MAX;

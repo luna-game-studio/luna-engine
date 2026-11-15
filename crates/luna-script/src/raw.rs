@@ -162,6 +162,8 @@ pub(crate) struct Shared {
     /// The module's cells, as the bits of their numbers: the captured variables its library's
     /// callbacks write, which this load (or this replica) has for itself.
     cells: OnceLock<Box<[AtomicU64]>>,
+    /// The components the module's Rust part registered in this load, by id.
+    pub(crate) rust: Mutex<Vec<u32>>,
 }
 
 impl Shared {
@@ -350,13 +352,30 @@ impl Scope<'_, '_> {
         fail
     }
 
-    fn register_component(&mut self, json: &str) -> Result<f64, Fail> {
-        let Scope::Load { ctx, owned, .. } = self else {
+    pub(crate) fn register_component(&mut self, json: &str) -> Result<f64, Fail> {
+        let Scope::Load {
+            ctx, owned, host, ..
+        } = self
+        else {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
+        // A component the Rust part registered is the TypeScript's too when its layout is.
+        if let Some(id) = existing.filter(|id| host.shared.rust.lock().unwrap().contains(&id.0)) {
+            let have = registry.component_desc(id).map(luna_app::reflect::describe);
+            let want = luna_app::reflect::describe(&d);
+            if have.as_ref().map(crate::library::layout) != Some(crate::library::layout(&want)) {
+                let why = format!(
+                    "component `{}` is declared by the module's Rust part and by its TypeScript \
+                     part with different layouts",
+                    d.name
+                );
+                return Err((status::CONFLICT, why));
+            }
+            return Ok(f64::from(id.0));
+        }
         let id = match existing {
             // The module's own component migrates its rows by field name to a new layout.
             Some(id) if owned.contains(&id) => registry.migrate_component(d),
@@ -369,7 +388,7 @@ impl Scope<'_, '_> {
         Ok(f64::from(id.0))
     }
 
-    fn register_channel(&mut self, json: &str) -> Result<f64, Fail> {
+    pub(crate) fn register_channel(&mut self, json: &str) -> Result<f64, Fail> {
         let Scope::Load { ctx, .. } = self else {
             return Err(phase("channel()"));
         };
@@ -378,7 +397,7 @@ impl Scope<'_, '_> {
         Ok(f64::from(id.0))
     }
 
-    fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
         if let Scope::Chunk { .. } | Scope::Read { .. } = self {
             let id = self.reader().blob_id(name);
             let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
@@ -387,7 +406,7 @@ impl Scope<'_, '_> {
         Ok(f64::from(self.registry("blob()")?.register_blob(name).0))
     }
 
-    fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
         let e = match self {
             Scope::Chunk { .. } | Scope::Read { .. } => self
                 .reader()
@@ -398,7 +417,7 @@ impl Scope<'_, '_> {
         Ok(e.to_bits() as f64)
     }
 
-    fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 

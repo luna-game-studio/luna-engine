@@ -2783,6 +2783,7 @@ version = "0.1.0"
 dependencies = [
  "luna-abi",
  "luna-app",
+ "luna-ecs",
  "luna-script",
  "luna-script-rt",
  "luna-tsc",

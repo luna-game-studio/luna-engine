@@ -4047,7 +4047,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         match &c.callee {
             Expression::Identifier(id) => match self.identifier(id)? {
                 V::Obj(Obj::Fn(g)) => self.call_function(g, &args, used, c.span),
-                V::Obj(Obj::Rust(k)) => self.call_rust(k, &args, c.span),
+                V::Obj(Obj::Rust(k)) => self.call_rust(k, &args),
                 V::Obj(Obj::Luna(name)) => construct(format!("calls `{name}`")),
                 V::Obj(Obj::Global(name)) => construct(format!("calls `{name}`")),
                 _ => construct(format!(
@@ -4370,7 +4370,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     /// A call of public function `k` of the module's Rust part: numbers convert as the Rust
     /// parameter's type takes them (`f32` rounds as `Math.fround`, `i32` and `u32` wrap), a
     /// `layout!` struct is built from a record of its component.
-    fn call_rust(&mut self, k: usize, args: &[&'a Expression<'a>], span: Span) -> R<Expr> {
+    fn call_rust(&mut self, k: usize, args: &[&'a Expression<'a>]) -> R<Expr> {
         use crate::rust::RustTy;
         let f = self.cx.rust[k].1.clone();
         if args.len() != f.params.len() {
@@ -4422,15 +4422,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             RustTy::Bool => Ty::Bool,
             _ => Ty::Void,
         };
-        let site = self.site(span.start);
-        Ok(Expr::new(
-            ty,
-            E::Rust {
-                f: k,
-                args: values,
-                site,
-            },
-        ))
+        Ok(Expr::new(ty, E::Rust { f: k, args: values }))
     }
 
     fn call_function(

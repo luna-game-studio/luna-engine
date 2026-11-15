@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use luna_app::testing::{check_capabilities, check_docs, check_module};
@@ -117,16 +117,16 @@ thread_local! {
     pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };
     pub(crate) static TRAMPOLINES: Cell<u64> = const { Cell::new(0) };
     pub(crate) static OPENED: Cell<u64> = const { Cell::new(0) };
-    /// The module a check runs as shipping compiled, with the library its loads link (none for
-    /// its interpreted form).
-    static FORM: RefCell<Option<(String, Option<PathBuf>)>> = const { RefCell::new(None) };
+    /// The module a check runs as shipping compiled, with what the `LIBRARIES` blob would name
+    /// as its library (none for the interpreted form of a script module).
+    static FORM: RefCell<Option<(String, Option<Value>)>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with the loads of script module `module` on this thread shipping compiled: with
-/// `library` linked, or interpreted with `luna.math` when it is `None`; and with the typed
-/// tier as `jit` says.
-fn with_form<R>(module: &str, library: Option<PathBuf>, jit: Jit, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<(String, Option<PathBuf>)>);
+/// `library` (an entry of the `LIBRARIES` blob), or interpreted with `luna.math` when it is
+/// `None`; and with the typed tier as `jit` says.
+fn with_form<R>(module: &str, library: Option<Value>, jit: Jit, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(String, Option<Value>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             FORM.set(self.0.take());
@@ -145,7 +145,7 @@ pub(crate) fn ships(module: &str) -> bool {
 /// names one.
 pub(crate) fn library(module: &str) -> Option<Value> {
     FORM.with_borrow(|f| match f {
-        Some((m, Some(path))) if m == module => Some(json!({ "file": path.display().to_string() })),
+        Some((m, Some(entry))) if m == module => Some(entry.clone()),
         _ => None,
     })
 }
@@ -187,28 +187,53 @@ pub fn check_script_module(
     make_app: impl Fn() -> App,
     dir: impl AsRef<Path>,
 ) -> Result<(), Vec<String>> {
-    let dir = dir.as_ref();
+    check(&make_app, dir.as_ref(), None)
+}
+
+/// [`check_script_module`] of a module crate of Rust and TypeScript, whose script module is in
+/// directory `dir` (the crate's) and whose library is `library` (`linked()` of its
+/// `luna_module!`): its interpreted form runs the library's Rust part and no compiled
+/// TypeScript, its compiled form both.
+pub fn check_mixed_module(
+    make_app: impl Fn() -> App,
+    dir: impl AsRef<Path>,
+    library: luna_abi::LinkedModule,
+) -> Result<(), Vec<String>> {
+    check(&make_app, dir.as_ref(), Some(library))
+}
+
+fn check(
+    make_app: &impl Fn() -> App,
+    dir: &Path,
+    mixed: Option<luna_abi::LinkedModule>,
+) -> Result<(), Vec<String>> {
     let found = find(dir).map_err(|why| vec![format!("{}: {why}", dir.display())])?;
     let module = found.module.clone();
     let mut problems = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
+    let linked = mixed.map(|m| crate::Library::Linked(m).entry());
+    // A module crate's interpreted form still has its library, for its Rust part.
+    let reference = linked.clone().map(|mut e| {
+        e["form"] = json!("interpreted");
+        e
+    });
     // Every interpreted run of a module that ships compiled uses luna.math.
-    with_form(&module, None, Jit::Off, || {
+    with_form(&module, reference.clone(), Jit::Off, || {
         for backend in backends() {
             let on = |r: Result<(), Vec<String>>| {
                 let found = r.err().unwrap_or_default().into_iter();
                 found.map(move |p| format!("on {}: {p}", backend.name()))
             };
             with_backend(backend, || {
-                problems.extend(on(check_module(&make_app, &module)));
-                problems.extend(on(check_docs(&make_app, &module).map(drop)));
+                problems.extend(on(check_module(make_app, &module)));
+                problems.extend(on(check_docs(make_app, &module).map(drop)));
                 let app = make_app();
                 if app.capabilities().of_module(&module).next().is_some() {
-                    problems.extend(on(check_capabilities(&make_app, &module)));
+                    problems.extend(on(check_capabilities(make_app, &module)));
                 }
             });
         }
-        if let Err(failed) = tests_on(&make_app, &module, &source, &found.tests) {
+        if let Err(failed) = tests_on(make_app, &module, &source, &found.tests) {
             problems.extend(failed);
         }
     });
@@ -216,12 +241,18 @@ pub fn check_script_module(
     // carries it, through the typed tier, and each test in every form with the same result,
     // Registry, events and faults.
     let mut forms = Vec::new();
-    match build(&make_app, dir, &found) {
-        Ok(built) => forms.push(("compiled", Some(built.library), Jit::Off)),
-        Err(why) => problems.push(format!("building the library of `{module}`: {why}")),
+    match linked {
+        Some(entry) => forms.push(("compiled", Some(entry), Jit::Off)),
+        None => match build(make_app, dir, &found) {
+            Ok(built) => {
+                let entry = json!({ "file": built.library.display().to_string() });
+                forms.push(("compiled", Some(entry), Jit::Off));
+            }
+            Err(why) => problems.push(format!("building the library of `{module}`: {why}")),
+        },
     }
     if cfg!(all(feature = "jit", not(target_arch = "wasm32"))) {
-        forms.push(("typed tier", None, Jit::Wait));
+        forms.push(("typed tier", reference.clone(), Jit::Wait));
     }
     for (form, library, jit) in &forms {
         let named = |r: Result<(), Vec<String>>| {
@@ -230,21 +261,21 @@ pub fn check_script_module(
         };
         with_form(&module, library.clone(), *jit, || {
             with_backend(Backend::QuickJs, || {
-                problems.extend(named(check_module(&make_app, &module)));
-                problems.extend(named(check_docs(&make_app, &module).map(drop)));
+                problems.extend(named(check_module(make_app, &module)));
+                problems.extend(named(check_docs(make_app, &module).map(drop)));
                 let app = make_app();
                 if app.capabilities().of_module(&module).next().is_some() {
-                    problems.extend(named(check_capabilities(&make_app, &module)));
+                    problems.extend(named(check_capabilities(make_app, &module)));
                 }
             })
         });
     }
     problems.extend(compare_forms(
-        &make_app,
+        make_app,
         &module,
         &source,
         &found.tests,
-        &forms,
+        (reference, &forms),
     ));
     problems.extend(jit_failures());
     if problems.is_empty() {
@@ -360,20 +391,21 @@ fn gather(
 type Outcome = (Result<String, String>, u64, String);
 
 /// A form a module's tests run in beside interpreted: its name, the library its loads link
-/// and how they use the typed tier.
-type CompiledForm = (&'static str, Option<PathBuf>, Jit);
+/// (an entry of the `LIBRARIES` blob) and how they use the typed tier.
+type CompiledForm = (&'static str, Option<Value>, Jit);
 
-/// Runs each test of `files` on QuickJS-NG interpreted and in each of `forms`, all with
-/// luna.math; each difference is a problem.
+/// Runs each test of `files` on QuickJS-NG interpreted (with the library `reference` names,
+/// for a module crate's Rust part) and in each of `forms`, all with luna.math; each
+/// difference is a problem.
 fn compare_forms(
     make_app: &impl Fn() -> App,
     module: &str,
     source: &Source,
     files: &[String],
-    forms: &[CompiledForm],
+    (reference, forms): (Option<Value>, &[CompiledForm]),
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    let run = |library: Option<PathBuf>, jit: Jit, file: &str, name: &str| -> Outcome {
+    let run = |library: Option<Value>, jit: Jit, file: &str, name: &str| -> Outcome {
         with_form(module, library, jit, || {
             with_backend(Backend::QuickJs, || {
                 let mut app = make_app();
@@ -387,7 +419,7 @@ fn compare_forms(
         })
     };
     for file in files {
-        let names = run(None, Jit::Off, file, "")
+        let names = run(reference.clone(), Jit::Off, file, "")
             .0
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).map_err(|e| e.to_string()));
         let names = match names {
@@ -398,7 +430,7 @@ fn compare_forms(
             }
         };
         for name in names {
-            let interpreted = run(None, Jit::Off, file, &name);
+            let interpreted = run(reference.clone(), Jit::Off, file, &name);
             for (form, library, jit) in forms {
                 let other = run(library.clone(), *jit, file, &name);
                 if interpreted != other {
