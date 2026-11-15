@@ -2,3 +2,8 @@
 summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行代码。"
 keywords = ["脚本"]
 source = "27f97e895388e92d"
+
+["op.script.compile"]
+summary = "编译脚本模块（用 TypeScript 编写，或由其他工具构建为 JavaScript），并查看它的哪些函数以编译形式运行。"
+keywords = ["编译", "源映射"]
+source = "24ba1ac88fc49e28"

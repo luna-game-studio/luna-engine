@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::atom::Name;
@@ -571,6 +572,16 @@ struct Inst {
     operands: [u32; 6],
 }
 
+/// What makes two constants one entry of the pool.
+#[derive(PartialEq, Eq, Hash)]
+enum ConstantKey {
+    /// A name, by its atom's id.
+    Name(u32),
+    String(JsString),
+    /// A value that is not a string, by its bits.
+    Bits(u64),
+}
+
 /// A function's instructions while they are compiled.
 #[derive(Default)]
 pub(crate) struct Builder {
@@ -579,7 +590,9 @@ pub(crate) struct Builder {
     prologue: Vec<Inst>,
     /// The instruction each label stands before, once bound.
     labels: Vec<Option<u32>>,
-    pub(crate) constants: Vec<Constant>,
+    constants: Vec<Constant>,
+    /// Where in `constants` each name, string and other value is.
+    found: HashMap<ConstantKey, u32>,
     feedback: Vec<SlotKind>,
     /// The feedback slot of each call whose source names what it calls, with the name.
     callees: Vec<(u32, u32)>,
@@ -680,14 +693,26 @@ impl Builder {
         }
     }
 
-    /// The index of a constant, added to the pool unless `same` finds it there.
-    pub(crate) fn constant(&mut self, constant: Constant, same: impl Fn(&Constant) -> bool) -> u32 {
-        let found = self.constants.iter().position(same);
-        let index = found.unwrap_or_else(|| {
+    /// The index of a constant, added to the pool unless an equal one is there: the same
+    /// name, the same string, or the same bits of another value.
+    pub(crate) fn constant(&mut self, constant: Constant) -> u32 {
+        let key = match &constant {
+            Constant::Name(name) => ConstantKey::Name(name.atom().id()),
+            Constant::Value(value) => match JsString::from_value(value) {
+                Some(string) => ConstantKey::String(string),
+                None => ConstantKey::Bits(value.bits()),
+            },
+            Constant::Code(_) => {
+                self.constants.push(constant);
+                return self.constants.len() as u32 - 1;
+            }
+        };
+        let next = self.constants.len() as u32;
+        let index = *self.found.entry(key).or_insert(next);
+        if index == next {
             self.constants.push(constant);
-            self.constants.len() - 1
-        });
-        index as u32
+        }
+        index
     }
 
     /// The bytes, the tables and the frame's size of the finished function, whose source

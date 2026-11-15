@@ -1,0 +1,8 @@
+/a{2,}/
+flags "", captures 1, registers 1
+   0: save_start 0
+   1: set_count r0 unbounded
+   2: char 'a'
+   3: loop_split_goto_first r0 limit 2147483645 2
+   4: save_end 0
+   5: match

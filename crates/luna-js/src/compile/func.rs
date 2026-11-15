@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::{ScopeFlags, ScopeId, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, Span};
 
-use super::{Compiled, Compiler, Control, Func, Loc, Outer, Var};
+use super::{Compiled, Compiler, Control, Func, Loc, Outer, Var, utf16};
 use crate::bytecode::{Builder, Code, CodeKind, Constant, Globals, Op, Reg};
 use crate::string::JsString;
 
@@ -23,7 +23,8 @@ pub(super) struct Definition<'a, 'b> {
     pub(super) body: Body<'a, 'b>,
     /// The source `toString` gives.
     pub(super) span: Span,
-    pub(super) name: &'b str,
+    /// The function's name, in UTF-16 code units: a string key gives it as it is.
+    pub(super) name: &'b [u16],
     /// The name a function expression binds inside itself.
     pub(super) id: Option<&'b BindingIdentifier<'a>>,
 }
@@ -111,8 +112,7 @@ impl<'a> Compiler<'a, '_> {
         self.labels = labels;
         self.leave();
         let (code, captures) = compiled?;
-        let constant = self.f().b.constants.len() as u32;
-        self.f().b.constants.push(Constant::Code(code));
+        let constant = self.f().b.constant(Constant::Code(code));
         self.emit(Op::Closure, &[dst, constant]);
         for outer in captures {
             let cell = self.cell_of(outer);
@@ -223,8 +223,8 @@ impl<'a> Compiler<'a, '_> {
                 if let Some(initializer) = &item.initializer {
                     let given = self.label();
                     self.jump(Op::JumpIfNotUndefined, Some(register), given);
-                    let name = self.scoping().symbol_name(*symbol);
-                    self.named(initializer, name, register)?;
+                    let name = utf16(self.scoping().symbol_name(*symbol));
+                    self.named(initializer, &name, register)?;
                     self.bind(given);
                 }
                 let binding = self.symbol(*symbol);
@@ -254,7 +254,7 @@ impl<'a> Compiler<'a, '_> {
 
         let Func { b, captures, .. } = self.funcs.pop().expect("the function");
         let assembled = b.assemble(span.start);
-        let name = JsString::from_str(&mut self.rt.heap, definition.name);
+        let name = JsString::from_utf16(&mut self.rt.heap, definition.name);
         let is_plain = |item: &FormalParameter| item.initializer.is_none();
         let code = self.rt.heap.alloc(Code {
             bytes: assembled.bytes,
@@ -331,7 +331,7 @@ impl<'a> Compiler<'a, '_> {
         &mut self,
         function: &Function<'a>,
         kind: CodeKind,
-        name: &str,
+        name: &[u16],
         span: Span,
         dst: Reg,
     ) -> Compiled {
@@ -345,6 +345,7 @@ impl<'a> Compiler<'a, '_> {
             return self.unsupported("TypeScript", function.span);
         };
         let id = function.id.as_ref();
+        let own = id.map(|id| utf16(id.name.as_str()));
         let definition = Definition {
             kind,
             scope: function
@@ -354,7 +355,7 @@ impl<'a> Compiler<'a, '_> {
             params: &function.params,
             body: Body::Statements(body),
             span,
-            name: id.map_or(name, |id| id.name.as_str()),
+            name: own.as_deref().unwrap_or(name),
             id: id.filter(|_| function.is_expression()),
         };
         self.closure(definition, dst)
@@ -363,7 +364,7 @@ impl<'a> Compiler<'a, '_> {
     pub(super) fn arrow(
         &mut self,
         arrow: &ArrowFunctionExpression<'a>,
-        name: &str,
+        name: &[u16],
         dst: Reg,
     ) -> Compiled {
         if arrow.r#async {
@@ -390,7 +391,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// Compiles `e` into `dst`; a function or an arrow without a name of its own is called
     /// `name`.
-    pub(super) fn named(&mut self, e: &Expression<'a>, name: &str, dst: Reg) -> Compiled {
+    pub(super) fn named(&mut self, e: &Expression<'a>, name: &[u16], dst: Reg) -> Compiled {
         match e {
             Expression::FunctionExpression(function) if function.id.is_none() => {
                 self.function_object(function, CodeKind::Function, name, function.span, dst)
@@ -413,7 +414,7 @@ impl<'a> Compiler<'a, '_> {
                 Var::Reg(register) => register,
                 _ => self.temp(),
             };
-            self.function_object(function, CodeKind::Function, "", function.span, object)?;
+            self.function_object(function, CodeKind::Function, &[], function.span, object)?;
             match (global, binding.var) {
                 (true, Var::Global(name)) => self.emit(Op::DefineGlobalFunction, &[name, object]),
                 _ => self.initialize(symbol, binding, object),
@@ -501,7 +502,11 @@ impl<'a> Compiler<'a, '_> {
         // The blocks run with the function's registers: the value waits where they do not
         // reach.
         let f = self.f();
-        let kept = *f.returned.get_or_insert_with(|| f.b.late_register());
+        while f.returned.len() <= f.finalizers {
+            let register = f.b.late_register();
+            f.returned.push(register);
+        }
+        let kept = f.returned[f.finalizers];
         self.emit(Op::Move, &[kept, value]);
         for (ret, block) in finally {
             self.jump(Op::Gosub, Some(ret), block);
@@ -570,15 +575,39 @@ impl<'a> Compiler<'a, '_> {
                 .get()
                 .expect("the analysis numbers each scope");
             let mark = self.enter_scope(scope);
+            let mut outside = None;
             match handler.param.as_ref().map(|param| &param.pattern) {
                 Some(BindingPattern::BindingIdentifier(name)) => {
+                    let symbol = name
+                        .symbol_id
+                        .get()
+                        .expect("the analysis numbers each binding");
+                    if self.scoping().symbol_scope_id(symbol) != scope {
+                        // A `var` of the parameter's name in the block: the analysis has
+                        // one symbol for the two bindings, in the function's scope. Inside
+                        // the block the name is the parameter, a binding made here; outside
+                        // it is the `var`, which the block never assigns.
+                        outside = Some((symbol, self.locs[symbol.index()]));
+                        let register = self.temp();
+                        self.locs[symbol.index()] = Some(match self.captured[symbol.index()] {
+                            true => {
+                                self.emit(Op::NewRef, &[register]);
+                                Loc::Cell(register)
+                            }
+                            false => Loc::Reg(register),
+                        });
+                    }
                     let (symbol, binding) = self.binding(name);
                     self.initialize(symbol, binding, exception);
                 }
                 Some(pattern) => return self.unsupported("destructuring", pattern.span()),
                 None => {}
             }
-            self.statements(&handler.body.body)?;
+            let body = self.statements(&handler.body.body);
+            if let Some((symbol, loc)) = outside {
+                self.locs[symbol.index()] = loc;
+            }
+            body?;
             self.exit_scope(scope, mark);
             covered = self.label();
             self.bind(covered);
@@ -593,7 +622,9 @@ impl<'a> Compiler<'a, '_> {
             self.jump(Op::Gosub, Some(ret), block);
             self.emit(Op::Rethrow, &[exception]);
             self.bind(block);
+            self.f().finalizers += 1;
             self.block(finalizer)?;
+            self.f().finalizers -= 1;
             self.emit(Op::Ret, &[ret]);
         }
         self.bind(done);
@@ -612,7 +643,8 @@ impl Func<'_> {
             chains: Vec::new(),
             captures: Vec::new(),
             arguments: None,
-            returned: None,
+            returned: Vec::new(),
+            finalizers: 0,
         }
     }
 }

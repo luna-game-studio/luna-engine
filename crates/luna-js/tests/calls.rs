@@ -302,7 +302,8 @@ fn an_element_of_arguments_is_its_parameter_until_it_is_redefined() {
         (Some(true), Some(true), Some(true))
     );
 
-    // Made read-only, the element keeps its value and the parameter goes its own way.
+    // Made read-only with a value: the parameter gets the value, and from then on goes
+    // its own way.
     let frozen = Descriptor {
         writable: Some(false),
         ..value(6)
@@ -312,6 +313,7 @@ fn an_element_of_arguments_is_its_parameter_until_it_is_redefined() {
             .define_own_property(&args_object, &zero, &frozen)
             .unwrap()
     );
+    assert_eq!(state(&mut host), (Some(6), Some(2), Some(6), Some(2)));
     // Made an accessor, the other one too.
     let getter = Descriptor {
         get: Some(read_a.clone()),

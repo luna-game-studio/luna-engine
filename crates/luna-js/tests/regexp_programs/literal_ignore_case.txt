@@ -1,0 +1,9 @@
+/aBc\u017F/i
+flags "i", captures 1, registers 0
+   0: save_start 0
+   1: char_i 'A'
+   2: char_i 'B'
+   3: char_i 'C'
+   4: char_i U+017F
+   5: save_end 0
+   6: match

@@ -57,6 +57,47 @@ pub fn sources_in(named: Option<PathBuf>) -> Result<PathBuf, String> {
     }
 }
 
+/// The commit a checkout of git is at, when `checkout` is one.
+fn head(checkout: &Path) -> Option<String> {
+    let git = checkout.join(".git");
+    let head = fs::read_to_string(git.join("HEAD")).ok()?;
+    let Some(reference) = head.trim().strip_prefix("ref: ") else {
+        return Some(head.trim().to_string());
+    };
+    // A branch: a file of its own, or a line of the packed references.
+    if let Ok(commit) = fs::read_to_string(git.join(reference)) {
+        return Some(commit.trim().to_string());
+    }
+    let packed = fs::read_to_string(git.join("packed-refs")).ok()?;
+    let commit = |line: &str| {
+        Some(
+            line.strip_suffix(reference)?
+                .split_whitespace()
+                .next()?
+                .to_string(),
+        )
+    };
+    packed.lines().find_map(commit)
+}
+
+/// Fails unless the checkout `test262` is at the commit `[test262]` of `pins`, the text
+/// of `sources.toml`, names: counts taken at another commit are not this pin's.
+pub fn at_pin(test262: &Path, pins: &str) -> Result<(), String> {
+    let pins = tables(pins)?;
+    let pinned = pins.get("test262").and_then(|pin| pin.get("commit"));
+    let pinned = pinned.ok_or("sources.toml pins no commit of test262")?;
+    let at = test262.display();
+    match head(test262) {
+        Some(found) if found == *pinned => Ok(()),
+        Some(found) => Err(format!(
+            "test262 at {at} is at the commit {found}, not at the pinned {pinned}: run {FETCH}"
+        )),
+        None => Err(format!(
+            "test262 at {at} is not a checkout at the pinned commit {pinned}: run {FETCH}"
+        )),
+    }
+}
+
 /// How a test ended: `None` when it is out of scope, else whether it passed or why not.
 type Ended = Option<Result<(), String>>;
 
@@ -84,9 +125,14 @@ fn tables(toml: &str) -> Result<HashMap<String, BTreeMap<String, String>>, Strin
                 .strip_suffix('"')
                 .map(str::to_string)
         };
-        let pair = line
-            .split_once(" = ")
-            .and_then(|(key, value)| Some((quoted(key)?, quoted(value)?)));
+        // A key is quoted, or a bare word.
+        let bare = |key: &str| {
+            let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+            (!key.is_empty() && key.chars().all(word)).then(|| key.to_string())
+        };
+        let pair = line.split_once(" = ").and_then(|(key, value)| {
+            Some((quoted(key).or_else(|| bare(key.trim()))?, quoted(value)?))
+        });
         let (key, value) =
             pair.ok_or_else(|| format!("line {}: expected \"key\" = \"value\"", number + 1))?;
         tables
@@ -261,14 +307,18 @@ pub struct Run {
 }
 
 impl Run {
-    /// A run over the checkout [`sources`] finds, with the two files of this crate.
+    /// A run over the checkout [`sources`] finds, which has to be at the commit this crate
+    /// pins, with the two files of this crate.
     pub fn at_the_pin() -> Result<Run, String> {
-        let crate_files = Path::new(env!("CARGO_MANIFEST_DIR")).join("test262");
+        let crate_files = Path::new(env!("CARGO_MANIFEST_DIR"));
         let read = |name: &str| {
             fs::read_to_string(crate_files.join(name)).map_err(|error| format!("{name}: {error}"))
         };
+        let test262 = sources()?;
+        at_pin(&test262, &read("sources.toml")?)?;
+        let read = |name: &str| read(&format!("test262/{name}"));
         Ok(Run {
-            test262: sources()?,
+            test262,
             features: read("features.toml")?,
             known_failures: read("known_failures.toml")?,
             only: None,
@@ -471,6 +521,10 @@ impl Run {
         let negative = metadata.negative.as_ref();
         let expected = |host: &mut Host, thrown: &Exception| {
             let (_, kind) = negative.expect("a negative test");
+            if thrown.unsupported {
+                // Not the error the test is about: the engine did not get that far.
+                return Err(host.describe(thrown));
+            }
             let name = host.constructor_name(thrown);
             match name == *kind {
                 true => Ok(()),

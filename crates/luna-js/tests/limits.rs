@@ -4,8 +4,7 @@
 use luna_js::Completion;
 use luna_js::heap::Value;
 use luna_js::limits::{
-    BATCH, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS,
-    Terminated,
+    Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS, Terminated,
 };
 use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
@@ -62,7 +61,7 @@ fn a_loop_without_calls_runs_out_of_fuel_at_its_back_edges() {
         let mut host = with_fuel(budget);
         let thrown = host.run("test.js", source).unwrap_err();
         assert_eq!(thrown.terminated, Some(Terminated::Fuel));
-        assert_eq!(host.rt.fuel_used(), budget + 1);
+        assert_eq!(host.rt.fuel_used(), budget);
         counts.push(global_number(&mut host, "i"));
     }
     // A unit per time round the loop.
@@ -100,15 +99,15 @@ fn runtimes_sharing_a_fuel_pool_stop_within_one_batch_each_of_its_budget() {
                 });
                 let thrown = host.run("test.js", "for (;;) {}").unwrap_err();
                 assert_eq!(thrown.terminated, Some(Terminated::Fuel));
-                // The unit that ran out was charged without being drawn.
-                host.rt.fuel_used() - 1
+                host.rt.fuel_used()
             })
         })
         .collect();
     let used: u64 = threads.into_iter().map(|t| t.join().unwrap()).sum();
+    // Each stops with less than a batch of what it drew unused, which its last charge
+    // then uses up: together they used the pool.
     assert_eq!(pool.remaining(), 0);
-    assert!(used <= budget, "{used}");
-    assert!(used > budget - 4 * BATCH, "{used}");
+    assert_eq!(used, budget);
 
     // One runtime alone uses the pool exactly.
     pool.refill(25_000);
@@ -117,7 +116,7 @@ fn runtimes_sharing_a_fuel_pool_stop_within_one_batch_each_of_its_budget() {
         ..Limits::default()
     });
     host.run("test.js", "for (;;) {}").unwrap_err();
-    assert_eq!(host.rt.fuel_used() - 1, 25_000);
+    assert_eq!(host.rt.fuel_used(), 25_000);
 }
 
 #[test]

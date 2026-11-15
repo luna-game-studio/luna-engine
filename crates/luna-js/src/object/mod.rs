@@ -445,6 +445,36 @@ impl Runtime {
         self.heap.reaccount(object);
     }
 
+    /// Deletes the properties `keys` of `object`, in their order, up to the first that is
+    /// not configurable, and returns how many went. The object's properties are moved
+    /// once, however many go.
+    pub(crate) fn delete_while_configurable(&mut self, object: &Object, keys: &[Name]) -> usize {
+        let mut gone = vec![false; self.heap.get(object).slots.len()];
+        let mut count = 0;
+        for key in keys {
+            match self.own(object, key.atom()) {
+                Some(Own::Slot(slot, flags)) if flags.has(Flags::CONFIGURABLE) => {
+                    gone[slot as usize] = true;
+                }
+                Some(_) => break,
+                None => {}
+            }
+            count += 1;
+        }
+        if gone.contains(&true) {
+            let shape = self.own_shape(object);
+            self.heap.get_mut(&shape).remove_all(&gone);
+            self.heap.reaccount(&shape);
+            let mut slots = gone.iter();
+            let payload = self.heap.get_mut(object);
+            payload
+                .slots
+                .retain(|_| !slots.next().expect("a mark for each slot"));
+            self.heap.reaccount(object);
+        }
+        count
+    }
+
     fn reflag_property(&mut self, object: &Object, slot: u32, flags: Flags) {
         match self.shape_to_change(object) {
             Some(own) => self.heap.get_mut(&own).reflag(slot, flags),
@@ -566,12 +596,18 @@ impl Runtime {
         };
         if flags.has(Flags::VARREF) {
             // An element of `arguments` that is a parameter: defined as the plain property
-            // it reads as, and the parameter's again after, unless it became an accessor
-            // or read-only.
+            // it reads as. A value it is given is the parameter's too; then it is the
+            // parameter's again, unless it became an accessor or read-only.
             let (cell, value) = (self.slot(object, slot), self.data(object, slot, flags));
             self.set_slot(object, slot, value);
             self.reflag_property(object, slot, flags.without(Flags::VARREF));
             let defined = self.ordinary_define_own_property(object, key, descriptor);
+            if let (true, false, Some(value)) =
+                (defined, descriptor.is_accessor(), &descriptor.value)
+            {
+                let parameter = self.heap.payload_mut::<VarRef>(&cell);
+                parameter.expect("a variable reference").0 = value.clone();
+            }
             let parted =
                 defined && (descriptor.is_accessor() || descriptor.writable == Some(false));
             if let (true, false, Some(value)) =
@@ -582,11 +618,8 @@ impl Runtime {
                 parameter.expect("a variable reference").0 = value.clone();
             }
             if let (false, Some(Own::Slot(slot, flags))) = (parted, self.own(object, key.atom())) {
-                let value = self.slot(object, slot);
                 self.set_slot(object, slot, cell);
-                let flags = flags.with(Flags::VARREF);
-                self.reflag_property(object, slot, flags);
-                self.set_data(object, slot, flags, value);
+                self.reflag_property(object, slot, flags.with(Flags::VARREF));
             }
             return defined;
         }

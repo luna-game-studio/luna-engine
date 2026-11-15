@@ -1,5 +1,7 @@
 //! Arrays keep dense elements out of their shape, and their `length` follows their indices.
 
+use std::time::{Duration, Instant};
+
 use luna_js::Runtime;
 use luna_js::atom::{Atom, Name};
 use luna_js::heap::Value;
@@ -273,4 +275,53 @@ fn array_indices_are_integer_atoms_below_2_32_minus_1() {
         keys(&mut rt, &array),
         ["length", "4294967295", "01", "-0", "1.5"]
     );
+}
+
+#[test]
+fn setting_length_shorter_takes_time_in_proportion_to_the_elements_that_go() {
+    // How long an array of `count` elements kept as ordinary properties takes to empty.
+    let empty = |count: i32| {
+        let mut rt = runtime();
+        let array = ints(&mut rt, &(0..count).collect::<Vec<_>>());
+        let hidden = Descriptor {
+            enumerable: Some(false),
+            ..Descriptor::default()
+        };
+        let first = index(&mut rt, 0.0);
+        assert!(rt.define_own_property(&array, &first, &hidden).unwrap());
+        assert!(!is_fast(&rt, &array));
+        let started = Instant::now();
+        assert!(set_length(&mut rt, &array, 0.0));
+        let taken = started.elapsed();
+        assert_eq!(keys(&mut rt, &array), ["length"]);
+        taken
+    };
+    // Four times the elements take about four times as long when they go in one pass, and
+    // sixteen times when each one moves all that are left.
+    let elements = if cfg!(miri) { 250 } else { 12_500 };
+    let (few, many) = (empty(elements), empty(4 * elements));
+    let bound = 10 * few.max(Duration::from_millis(5));
+    assert!(
+        many < bound,
+        "{elements} in {few:?}, four times as many in {many:?}"
+    );
+
+    // Above an element that cannot be deleted, the others still go, in one pass or not.
+    let mut rt = runtime();
+    let array = ints(&mut rt, &(0..1000).collect::<Vec<_>>());
+    let fixed = Descriptor {
+        configurable: Some(false),
+        ..Descriptor::default()
+    };
+    let (kept, lower) = (index(&mut rt, 500.0), index(&mut rt, 20.0));
+    assert!(rt.define_own_property(&array, &kept, &fixed).unwrap());
+    assert!(rt.define_own_property(&array, &lower, &fixed).unwrap());
+    assert!(!set_length(&mut rt, &array, 10.0));
+    assert_eq!(rt.array_length(&array), 501);
+    assert_eq!(keys(&mut rt, &array).len(), 502);
+    assert_eq!(
+        (get(&mut rt, &array, 500.0), get(&mut rt, &array, 499.0)),
+        (Some(500), Some(499))
+    );
+    assert_eq!(get(&mut rt, &array, 501.0), None);
 }

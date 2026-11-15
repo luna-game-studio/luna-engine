@@ -1,0 +1,8 @@
+/abc/
+flags "", captures 1, registers 0
+   0: save_start 0
+   1: char 'a'
+   2: char 'b'
+   3: char 'c'
+   4: save_end 0
+   5: match

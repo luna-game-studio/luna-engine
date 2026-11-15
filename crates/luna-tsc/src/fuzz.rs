@@ -445,11 +445,53 @@ struct Body<'g> {
     /// Names of records narrowed so far, which no later local takes.
     records: Vec<String>,
     used_helpers: BTreeSet<String>,
+    /// How many constructs were written in one of several forms: the next takes the next form.
+    forms: usize,
+    /// It uses the temporaries `_a` and `_b`, which its first line declares.
+    temps: bool,
 }
 
 impl Body<'_> {
     fn line(&mut self, text: &str) {
         let _ = writeln!(self.out, "{}{text}", "  ".repeat(self.depth));
+    }
+
+    /// The body's text, after the declaration of the temporaries it uses.
+    fn text(&self) -> String {
+        match self.temps {
+            true => format!("      var _a, _b;\n{}", self.out),
+            false => self.out.clone(),
+        }
+    }
+
+    /// `undefined` as the author writes it or as esbuild does, in turn.
+    fn undefined(&mut self) -> &'static str {
+        self.forms += 1;
+        ["undefined", "void 0"][self.forms % 2]
+    }
+
+    /// `value?.field`, defaulted with `?? or` when there is one: as the author writes it, as
+    /// `tsc` writes it out for a target without the operators, or as esbuild does, in turn.
+    fn chain(&mut self, value: &str, field: &str, or: Option<&str>) -> String {
+        self.forms += 1;
+        let form = self.forms % 3;
+        self.temps |= form > 0;
+        let (read, defaulted) = match form {
+            0 => (format!("{value}?.{field}"), ""),
+            1 => (
+                format!("(_a = {value}) === null || _a === void 0 ? void 0 : _a.{field}"),
+                "!== null && _b !== void 0 ? _b :",
+            ),
+            _ => (
+                format!("(_a = {value}) == null ? void 0 : _a.{field}"),
+                "!= null ? _b :",
+            ),
+        };
+        match (or, form) {
+            (None, _) => read,
+            (Some(or), 0) => format!("({read} ?? {or})"),
+            (Some(or), _) => format!("((_b = {read}) {defaulted} {or})"),
+        }
     }
 
     fn fresh(&mut self) -> String {
@@ -644,7 +686,7 @@ impl Body<'_> {
                     };
                     let name = self.layouts[g].fields[k].name.clone();
                     let or = self.operand("??", d);
-                    format!("({get}?.{name} ?? {or})")
+                    self.chain(&get, &name, Some(&or))
                 }
                 None => self.num_leaf(),
             },
@@ -801,8 +843,8 @@ impl Body<'_> {
                 format!("({c} ? {a} : {b})")
             }
             _ => match self.get_call() {
-                Some(g) if self.rng.chance(50) => format!("({g} === undefined)"),
-                Some(g) => format!("({g} !== undefined)"),
+                Some(g) if self.rng.chance(50) => format!("({g} === {})", self.undefined()),
+                Some(g) => format!("({g} !== {})", self.undefined()),
                 None => self
                     .helper_call(true, d)
                     .unwrap_or_else(|| self.bool_leaf()),
@@ -918,7 +960,13 @@ impl Body<'_> {
                     Ty::F32 => self.f32_operand(),
                     Ty::Num => self.num(3),
                 };
-                let kw = if mutable { "let" } else { "const" };
+                // A name no other declaration of the function takes is a `var` in turn.
+                let var = name == format!("n{}", self.names) && self.names.is_multiple_of(3);
+                let kw = match (var, mutable) {
+                    (true, _) => "var",
+                    (false, true) => "let",
+                    (false, false) => "const",
+                };
                 self.line(&format!("{kw} {name} = {v};"));
                 self.declare(name, ty, mutable);
             }
@@ -1187,12 +1235,13 @@ impl Body<'_> {
         };
         let test = match self.rng.below(3) {
             0 => format!("!{name}"),
-            1 => format!("{name} === undefined"),
+            1 => format!("{name} === {}", self.undefined()),
             _ => format!("{name} == null"),
         };
         match field {
             Some((f, kind)) => {
-                self.line(&format!("const {name} = {get}?.{f};"));
+                let read = self.chain(&get, &f, None);
+                self.line(&format!("const {name} = {read};"));
                 self.line(&format!("if ({test}) {exit}"));
                 let ty = if kind == Kind::Bool {
                     Ty::Bool
@@ -1398,6 +1447,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 script: None,
                 budget: 6,
                 names: 0,
+                forms: 0,
+                temps: false,
                 records: Vec::new(),
                 used_helpers: BTreeSet::new(),
             };
@@ -1415,7 +1466,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 "function {}({}): {ret} {{\n{}}}\n",
                 h.name,
                 params.join(", "),
-                body.out
+                body.text()
             );
             module_functions.push((text, Generated::new(format!("main.ts#{}", h.name), true)));
             mine.push(h.clone());
@@ -1484,6 +1535,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
             script: script.clone(),
             budget: 14,
             names: 0,
+            forms: 0,
+            temps: false,
             records: Vec::new(),
             used_helpers: BTreeSet::new(),
         };
@@ -1558,7 +1611,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                 }
                 let text = format!(
                     "  system({{ {desc},\n    run(chunk: Chunk) {{\n{}    }},\n  }});\n",
-                    body.out
+                    body.text()
                 );
                 // Rows: every entity has every term, and some have the layout `get` reads.
                 let n = rng.below(4);
@@ -1618,7 +1671,7 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                         body.line(&format!("return {{ r: {r}, s: {s} }};"));
                     }
                 }
-                let text = registration(module, &tag, &body.out);
+                let text = registration(module, &tag, &body.text());
                 // Rows to point `e` at, and calls.
                 for _ in 0..1 + rng.below(2) {
                     let mut parts = Vec::new();
@@ -1704,6 +1757,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
         script: None,
         budget: 0,
         names: 0,
+        forms: 0,
+        temps: false,
         records: Vec::new(),
         used_helpers: BTreeSet::new(),
     };

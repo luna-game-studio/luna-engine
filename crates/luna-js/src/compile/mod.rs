@@ -26,6 +26,11 @@ use crate::string::JsString;
 
 type Compiled<T = ()> = Result<T, SyntaxError>;
 
+/// The UTF-16 code units of `text`.
+fn utf16(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
 /// How deep the compiler follows nested expressions and statements.
 const MAX_DEPTH: u32 = 4 * front::MAX_NESTING;
 
@@ -106,8 +111,12 @@ struct Func<'a> {
     /// The register of the variable reference `arguments` lives in, when the function has
     /// its own.
     arguments: Option<Reg>,
-    /// Where a `return` keeps its value while `finally` blocks run.
-    returned: Option<Reg>,
+    /// Where a `return` keeps its value while `finally` blocks run: a register for each
+    /// depth of `finally` blocks the `return` is written in, so that a `return` in such a
+    /// block, which the block may yet abandon, leaves the value of the one it interrupts.
+    returned: Vec<Reg>,
+    /// How many `finally` blocks the code being compiled is inside of.
+    finalizers: usize,
 }
 
 struct Compiler<'a, 'r> {
@@ -152,7 +161,7 @@ pub(crate) fn compile(
         let program = front::parse(&allocator, text, goal)?;
         let semantic = front::analyze(&program)?;
         if goal == Goal::Module {
-            return Err(SyntaxError::new("modules are not supported yet", 0));
+            return Err(SyntaxError::unsupported("modules are", 0));
         }
         let symbols = semantic.scoping().symbols_len();
         let mut compiler = Compiler {
@@ -214,10 +223,7 @@ impl<'a> Compiler<'a, '_> {
     }
 
     fn unsupported<T>(&self, what: &str, span: Span) -> Compiled<T> {
-        Err(SyntaxError::new(
-            format!("{what} is not supported yet"),
-            span.start,
-        ))
+        Err(SyntaxError::unsupported(&format!("{what} is"), span.start))
     }
 
     /// One level deeper into the tree, for as long as the returned guard is not given back
@@ -240,31 +246,23 @@ impl<'a> Compiler<'a, '_> {
     // Constants.
 
     fn name_const(&mut self, text: &str) -> u32 {
-        let name = self.rt.name(text);
-        let atom = name.atom();
-        let same =
-            |constant: &Constant| matches!(constant, Constant::Name(other) if other.atom() == atom);
-        self.f().b.constant(Constant::Name(name), same)
+        self.name_const_utf16(&utf16(text))
+    }
+
+    /// The constant of the property key that is the string of these code units.
+    fn name_const_utf16(&mut self, units: &[u16]) -> u32 {
+        let string = JsString::from_utf16(&mut self.rt.heap, units);
+        let name = self.rt.intern(&string);
+        self.f().b.constant(Constant::Name(name))
     }
 
     fn string_const(&mut self, units: &[u16]) -> u32 {
         let string = JsString::from_utf16(&mut self.rt.heap, units);
-        let same = |constant: &Constant| match constant {
-            Constant::Value(value) => {
-                JsString::from_value(value).is_some_and(|other| other == string)
-            }
-            _ => false,
-        };
-        self.f()
-            .b
-            .constant(Constant::Value(string.clone().into()), same)
+        self.f().b.constant(Constant::Value(string.into()))
     }
 
     fn number_const(&mut self, number: f64) -> u32 {
-        let value = Value::number(number);
-        let bits = value.bits();
-        let same = |constant: &Constant| matches!(constant, Constant::Value(other) if other.bits() == bits);
-        self.f().b.constant(Constant::Value(value), same)
+        self.f().b.constant(Constant::Value(Value::number(number)))
     }
 
     /// Loads `number` into `dst`.

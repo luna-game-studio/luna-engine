@@ -91,6 +91,22 @@ impl JsString {
         matches!(self.0.units, Units::Latin1(_))
     }
 
+    /// The code units, when the string is stored a byte per code unit.
+    pub fn as_latin1(&self) -> Option<&[u8]> {
+        match &self.0.units {
+            Units::Latin1(units) => Some(units),
+            Units::Utf16(_) => None,
+        }
+    }
+
+    /// The code units, when the string is stored two bytes per code unit.
+    pub fn as_utf16(&self) -> Option<&[u16]> {
+        match &self.0.units {
+            Units::Latin1(_) => None,
+            Units::Utf16(units) => Some(units),
+        }
+    }
+
     /// The code unit at `index`.
     pub fn unit(&self, index: usize) -> Option<u16> {
         match &self.0.units {

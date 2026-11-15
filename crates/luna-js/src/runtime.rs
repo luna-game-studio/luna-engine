@@ -40,26 +40,31 @@ pub struct Exception {
     /// Why the call ended without an exception a script may catch, when it did: no `catch`
     /// or `finally` block ran, and `value` is `undefined`.
     pub terminated: Option<Terminated>,
+    /// Whether it is the `SyntaxError` for syntax the engine does not compile yet, which
+    /// says nothing about the source.
+    pub(crate) unsupported: bool,
 }
 
 impl Exception {
     /// `value`, thrown.
     pub fn new(value: Value) -> Exception {
-        let (at, terminated) = (None, None);
+        let (at, terminated, unsupported) = (None, None, false);
         Exception {
             value,
             at,
             terminated,
+            unsupported,
         }
     }
 
     /// The end of a call that ran out of what `why` names.
     pub(crate) fn terminated(why: Terminated) -> Exception {
-        let (value, at, terminated) = (Value::UNDEFINED, None, Some(why));
+        let (value, at, terminated, unsupported) = (Value::UNDEFINED, None, Some(why), false);
         Exception {
             value,
             at,
             terminated,
+            unsupported,
         }
     }
 }
@@ -166,7 +171,7 @@ impl Runtime {
         self.fuel = units;
     }
 
-    /// How many units of fuel the runtime was charged, the one it ran out on included.
+    /// How many units of fuel the runtime used: all it was given, once it ran out.
     pub fn fuel_used(&self) -> u64 {
         self.used
     }
@@ -179,31 +184,34 @@ impl Runtime {
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop.
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
-        self.used += units;
         if self.stop.0.load(Ordering::Relaxed) {
             return Err(Exception::terminated(Terminated::Stopped));
         }
         if self.heap.over_cap() {
             return Err(Exception::terminated(Terminated::Memory));
         }
-        if let Some(left) = self.fuel.checked_sub(units) {
-            self.fuel = left;
-            return Ok(());
-        }
-        if let Some(pool) = &self.pool {
+        if self.fuel < units
+            && let Some(pool) = &self.pool
+        {
             while self.fuel < units {
                 match pool.draw(BATCH.max(units - self.fuel)) {
                     0 => break,
                     drawn => self.fuel += drawn,
                 }
             }
-            if self.fuel >= units {
-                self.fuel -= units;
-                return Ok(());
+        }
+        match self.fuel.checked_sub(units) {
+            Some(left) => {
+                self.fuel = left;
+                self.used += units;
+                Ok(())
+            }
+            None => {
+                // What is left is too little for the work, and is used up by it.
+                self.used += std::mem::take(&mut self.fuel);
+                Err(Exception::terminated(Terminated::Fuel))
             }
         }
-        self.fuel = 0;
-        Err(Exception::terminated(Terminated::Fuel))
     }
 
     /// What the outermost call into the runtime ends with: a stop is over once it ended a
@@ -234,6 +242,7 @@ impl Runtime {
         compile(self, name, text, goal).map_err(|(error, source)| {
             let (line, column) = source.position(error.offset);
             let mut exception = self.syntax_error(&error.message);
+            exception.unsupported = error.unsupported;
             let source = name.to_string();
             exception.at = Some(Box::new(Position {
                 source,

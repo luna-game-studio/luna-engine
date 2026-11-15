@@ -27,10 +27,12 @@ pub mod interp;
 pub mod limits;
 pub mod object;
 pub mod realm;
+pub mod regexp;
 mod runtime;
 pub mod shape;
 pub mod string;
 pub mod testing;
+pub mod unicode;
 
 pub use object::Completion;
 pub use runtime::{Exception, Position, Runtime};

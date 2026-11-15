@@ -1,0 +1,26 @@
+/(?<=a|bc)(?<!d*)e/
+flags "", captures 1, registers 0
+   0: save_start 0
+   1: lookahead 14
+   2: split_next_first 7
+   3: prev
+   4: char 'a'
+   5: prev
+   6: goto 13
+   7: prev
+   8: char 'c'
+   9: prev
+  10: prev
+  11: char 'b'
+  12: prev
+  13: lookahead_match
+  14: negative_lookahead 21
+  15: split_next_first 20
+  16: prev
+  17: char 'd'
+  18: prev
+  19: goto 15
+  20: negative_lookahead_match
+  21: char 'e'
+  22: save_end 0
+  23: match

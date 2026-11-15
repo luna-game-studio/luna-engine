@@ -43,3 +43,9 @@ there.inner.absent ??= 6;
 there.zero ||= 7;
 there["zero"] &&= 8;
 print(there.inner.value, there.inner.absent, there.zero, null ?? undefined ?? 0 ?? 1, (0 || null) ?? "last");
+
+// A string key keeps a surrogate that has no other half, as a key and as a function's name.
+var lone = { "\uD83D": 1, "\uDE00x": 2, "�": 3, get "\uDBFF"() { return 4; }, "\uD800": function () {} };
+print(lone["\uD83D"], lone["\uDE00" + "x"], lone["�"], lone["\uDBFF"], lone["\uD800"].name === "\uD800");
+print("\uD83D" in lone, "😀" in lone, lone["\uD800"].name.length);
+print("\uD83D".length, "\uD83D" + "\uDE00" === "😀", `\uD83D${1}\uDE00`.length, "\uD83D" === "�");
