@@ -207,19 +207,33 @@ fn names_and_symbols_that_nothing_keeps_never_run_out_of_memory() {
 }
 
 #[test]
-fn a_call_that_passes_the_cap_and_ends_below_it_leaves_the_next_call_to_run() {
+fn a_cap_passed_and_left_again_between_calls_leaves_the_next_call_to_run() {
+    let mut host = Host::new();
+    host.rt.collect();
+    let cap = host.rt.heap.accounted() + 2048;
+    host.rt.heap.set_cap(Some(cap));
+    // The embedder makes objects past the cap, and lets go of them.
+    let made: Vec<_> = (0..100).map(|_| host.rt.new_object()).collect();
+    assert!(host.rt.heap.over_cap());
+    drop(made);
+    host.run("next.js", "1;").unwrap();
+}
+
+#[test]
+fn a_call_ends_out_of_memory_at_the_instruction_that_passes_the_cap() {
     let mut host = Host::new();
     host.run("setup.js", "var a;").unwrap();
     host.rt.collect();
-    // Room for fewer elements than the literal has; the call lets go of them before it
-    // ends, and charges nothing after making them.
     let cap = host.rt.heap.accounted() + 2048;
     host.rt.heap.set_cap(Some(cap));
-    let elements = vec!["0"; 1000].join(", ");
-    host.run("work.js", &format!("a = [{elements}]; a = 0;"))
-        .unwrap();
+    // One literal, which charges nothing while it is made.
+    let nested = vec!["[[[[]]]]"; 5000].join(",");
+    let thrown = host
+        .run("work.js", &format!("a = [{nested}]; print('kept');"))
+        .unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert_eq!(host.take_output(), "");
     assert!(host.rt.heap.accounted() <= cap);
-    host.run("next.js", "1;").unwrap();
 }
 
 /// How long a unit of fuel takes for a loop making cyclic garbage beside 200,000 kept objects,
@@ -294,6 +308,24 @@ fn an_error_keeps_the_innermost_frames_of_its_stack_with_their_names_cut_short()
         &lines[0][..lines[0].len().min(300)]
     );
     assert!(lines.iter().all(|line| line.len() < STACK_NAME_LENGTH + 40));
+}
+
+#[test]
+fn an_error_whose_stack_finds_no_room_ends_the_call_out_of_memory() {
+    let name = "f".repeat(300);
+    let setup =
+        format!("function {name}(depth) {{ return depth ? {name}(depth - 1) : new Error('m'); }}");
+    let mut host = Host::new();
+    host.run("setup.js", &setup).unwrap();
+    host.rt.collect();
+    // Room for the frames, not for a stack of 64 lines of 300 characters.
+    let cap = host.rt.heap.accounted() + 8 * 1024;
+    host.rt.heap.set_cap(Some(cap));
+    let thrown = host
+        .run("work.js", &format!("{name}(100); print('after');"))
+        .unwrap_err();
+    assert_eq!(thrown.terminated, Some(Terminated::Memory));
+    assert_eq!(host.take_output(), "");
 }
 
 #[test]
@@ -615,6 +647,47 @@ fn a_walk_along_a_chain_of_prototypes_or_of_bound_functions_takes_a_unit_a_step(
     for (setup, work) in cases {
         let (short, long) = (fuel_of(setup, work, 1000), fuel_of(setup, work, 2000));
         assert!(long - short >= 1000, "{work}: {short} then {long}");
+    }
+}
+
+/// Works on a chain of 200,000 prototypes, each in one call that charges nothing else
+/// along the way: a function of 2,000 statements, or one call of a built-in.
+fn works_on_a_long_chain() -> Vec<String> {
+    let repeated = |statement: &dyn Fn(usize) -> String| {
+        let body: String = (0..2000).map(statement).collect();
+        format!("(function () {{ {body} }})();")
+    };
+    vec![
+        repeated(&|_| "o.m;".to_string()),
+        repeated(&|_| "'m' in o;".to_string()),
+        repeated(&|n| format!("o.a{n} = 1;")),
+        repeated(&|_| "typeof zz;".to_string()),
+        "Object.defineProperties({}, props);".to_string(),
+        "Object.assign(Object.create(o), src);".to_string(),
+        "var a = []; Object.setPrototypeOf(a, o); Array.prototype.push.apply(a, big);".to_string(),
+    ]
+}
+
+#[test]
+fn a_run_with_little_fuel_left_ends_in_about_the_time_that_fuel_buys() {
+    let setup = "
+        var o = {}; for (var i = 0; i < 200000; i++) o = Object.create(o);
+        var big = []; for (var i = 0; i < 2000; i++) big.push(i);
+        var src = {}; for (var i = 0; i < 2000; i++) src['k' + i] = i;
+        var props = {}; for (var i = 0; i < 300; i++) props['p' + i] = o;
+        Object.setPrototypeOf(globalThis, o);";
+    let mut host = Host::new();
+    host.run("setup.js", setup).unwrap();
+    for work in works_on_a_long_chain() {
+        host.rt.refuel(30_000 + work.len() as u64);
+        let started = std::time::Instant::now();
+        let thrown = host.run("work.js", &work).unwrap_err();
+        let took = started.elapsed();
+        let shown = &work[..work.len().min(60)];
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{shown}");
+        // 30,000 units take about 3 ms here (Intel Core i5-14490F), and took 4 to 66 s
+        // before each step of a walk was charged when it was taken.
+        assert!(took.as_secs_f64() < 0.5, "{shown}: {took:?}");
     }
 }
 

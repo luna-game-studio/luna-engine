@@ -381,6 +381,10 @@ impl AtomTable {
     }
 
     /// The probes past the fourth of each lookup since the last time this was asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess != 0
+    }
+
     pub(crate) fn take_excess(&mut self) -> u64 {
         std::mem::take(&mut self.excess)
     }

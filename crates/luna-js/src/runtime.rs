@@ -97,6 +97,11 @@ pub struct Runtime {
     used: u64,
     /// Units of work done where it could not fail, charged with the next charge.
     pub(crate) owed: u64,
+    /// Whether something the running call needed found no room under the cap where it
+    /// could not fail: the next charge ends the call.
+    pub(crate) out_of_room: bool,
+    /// Whether charges count: not while a realm's intrinsics are made.
+    pub(crate) charging: bool,
     stop: Terminator,
     /// How many slots the value stack may have.
     pub(crate) stack_slots: usize,
@@ -133,6 +138,8 @@ impl Runtime {
             pool: None,
             used: 0,
             owed: 0,
+            charging: true,
+            out_of_room: false,
             stop: Terminator::default(),
             stack_slots: limits.stack_slots as usize,
             pc: 0,
@@ -190,10 +197,16 @@ impl Runtime {
     /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
     /// the accounted size passed the cap, or when the runtime was asked to stop.
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+        if !self.charging {
+            return Ok(());
+        }
         let owed = std::mem::take(&mut self.owed) + self.atoms.take_excess();
         let units = units + owed + self.shapes.take_excess() + self.heap.take_walked();
         if self.stop.0.load(Ordering::Relaxed) {
             return Err(Exception::terminated(Terminated::Stopped));
+        }
+        if self.out_of_room {
+            return Err(Exception::terminated(Terminated::Memory));
         }
         if self.heap.over_cap() {
             self.heap.clear_over_cap();
@@ -232,8 +245,16 @@ impl Runtime {
         if !self.frames.is_empty() {
             return completion;
         }
-        // Whether the next call has room is decided at its first charge, by the size then.
+        // A call that ends past the cap ran out of memory; whether the next call has room is
+        // decided at its first charge, by the size then.
+        let completion = match completion {
+            Ok(_) if self.heap.over_cap() && !self.fits(0) => {
+                Err(Exception::terminated(Terminated::Memory))
+            }
+            completion => completion,
+        };
         self.heap.clear_over_cap();
+        self.out_of_room = false;
         if let Err(Exception {
             terminated: Some(why),
             ..
@@ -246,6 +267,24 @@ impl Runtime {
             }
         }
         completion
+    }
+
+    /// Whether work is owed, or the heap passed its cap, since the last charge: the
+    /// interpreter charges after any instruction that leaves it so.
+    pub(crate) fn owes(&self) -> bool {
+        self.owed != 0
+            || self.out_of_room
+            || self.atoms.owes()
+            || self.shapes.owes()
+            || self.heap.owes()
+    }
+
+    /// Forgets the work owed: what making a realm's intrinsics did.
+    pub(crate) fn forgive(&mut self) {
+        self.owed = 0;
+        self.atoms.take_excess();
+        self.shapes.take_excess();
+        self.heap.take_walked();
     }
 
     /// Whether `size` more bytes fit under the memory cap, after freeing what only cycles

@@ -515,7 +515,7 @@ impl Runtime {
             if Ref::ptr_eq(&ancestor, object) {
                 return Ok(false);
             }
-            self.owed += 1;
+            self.charge(1)?;
             above = self.proto(&ancestor).to_ref();
         }
         match self.shape_to_change(object) {
@@ -698,8 +698,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(false);
             };
-            // A unit a step, charged with the next charge.
-            self.owed += 1;
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -727,8 +726,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 return Ok(Value::UNDEFINED);
             };
-            // A unit a step, charged with the next charge.
-            self.owed += 1;
+            self.charge(1)?;
             current = proto;
         }
     }
@@ -779,8 +777,7 @@ impl Runtime {
             let Some(proto) = self.proto(&current).to_ref() else {
                 break;
             };
-            // A unit a step, charged with the next charge.
-            self.owed += 1;
+            self.charge(1)?;
             current = proto;
         }
         // A writable data property was found, or none: the receiver gets the value.

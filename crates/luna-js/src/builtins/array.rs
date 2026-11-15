@@ -114,6 +114,7 @@ fn push(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         return Err(rt.type_error("the array would be longer than 2^53 - 1"));
     }
     for value in args {
+        rt.charge(1)?;
         let key = rt.index_key(length);
         rt.set_v(&receiver, &key, value.clone(), true)?;
         length += 1;

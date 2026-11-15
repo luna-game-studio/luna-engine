@@ -329,6 +329,10 @@ impl Shapes {
 
     /// The shapes compared past the fourth of each lookup since the last time this was
     /// asked.
+    pub(crate) fn owes(&self) -> bool {
+        self.excess.get() != 0
+    }
+
     pub(crate) fn take_excess(&mut self) -> u64 {
         self.excess.take()
     }

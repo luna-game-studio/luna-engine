@@ -316,6 +316,7 @@ impl Runtime {
         self.owed += frames + lines.len() as u64 / BYTES_PER_UNIT;
         // Out of room, the error has no stack, and the next charge ends the call.
         if !self.fits(STRING_SIZE + 2 * lines.len() as u64) {
+            self.out_of_room = true;
             return None;
         }
         Some(self.string(&lines))
@@ -340,6 +341,9 @@ impl Runtime {
             {
                 // A loop went round.
                 step = self.charge(1).map(|()| Step::Goto(target));
+            } else if step.is_ok() && self.owes() {
+                // What the instruction owes is paid before the next one runs.
+                step = self.charge(0).and(step);
             }
             match step {
                 Ok(Step::Next) => {}

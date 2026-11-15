@@ -136,8 +136,8 @@ impl Runtime {
     /// A new realm with its intrinsic objects. The first one made is the current realm
     /// until a function of another runs.
     pub fn new_realm(&mut self) -> Ref<Realm> {
-        // Making the intrinsics costs a script no fuel.
-        let owed = self.owed;
+        // Making the intrinsics costs a script no fuel, and cannot fail for want of it.
+        self.charging = false;
         let realm = self.heap.alloc(Realm {
             intrinsics: [const { Value::UNDEFINED }; Intrinsic::COUNT],
             global: Value::UNDEFINED,
@@ -180,7 +180,8 @@ impl Runtime {
         let global = self.new_object();
         self.heap.get_mut(&realm).global = global.into();
         crate::builtins::install(self);
-        self.owed = owed;
+        self.charging = true;
+        self.forgive();
 
         if outer.is_some() {
             self.leave(outer);

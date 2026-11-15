@@ -690,6 +690,12 @@ impl Heap {
         state.accounted.get().saturating_add(size) <= state.cap.get()
     }
 
+    /// Whether the cycle passes owe a unit of fuel or more, or the heap is over its cap.
+    pub fn owes(&self) -> bool {
+        let state = self.state();
+        state.walked.get() >= CELLS_PER_UNIT || state.over.get()
+    }
+
     /// The units of fuel the cycle passes owe for the cells they walked, one for each
     /// [`CELLS_PER_UNIT`](crate::limits::CELLS_PER_UNIT); the cells short of a unit stay owed.
     pub fn take_walked(&self) -> u64 {

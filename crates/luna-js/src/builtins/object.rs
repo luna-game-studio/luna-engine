@@ -353,6 +353,7 @@ fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
     let target = rt.to_object(&arg(args, 0))?;
     let receiver: Value = target.clone().into();
     for source in args.iter().skip(1) {
+        rt.charge(1)?;
         if source.is_undefined() || source.is_null() {
             continue;
         }
