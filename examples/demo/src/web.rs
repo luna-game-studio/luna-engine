@@ -332,3 +332,72 @@ pub fn script_tests() -> String {
     })
     .to_string()
 }
+
+/// The tables of `check.i18n`, the module whose messages the i18n check resolves.
+struct I18nTables;
+
+impl luna::luna_app::Module for I18nTables {
+    fn manifest(&self) -> luna::luna_app::ModuleManifest {
+        luna::luna_app::ModuleManifest::new("check.i18n", "1.0.0")
+    }
+    fn load(&mut self, _: &mut luna::luna_app::ModuleContext) -> Result<(), luna::ModuleError> {
+        Ok(())
+    }
+    fn strings(&self) -> Vec<luna::luna_app::StringsFile> {
+        use luna::luna_app::StringsFile::Embedded;
+        vec![
+            Embedded(
+                "strings/en.strings.json",
+                r#"{"check": {"i18n": {"keys": {"one": "{count} key", "other": "{count} keys"}}}}"#,
+            ),
+            Embedded(
+                "strings/zh-CN.strings.json",
+                r#"{"check": {"i18n": {"keys": {"other": "{count} 把钥匙"}}}}"#,
+            ),
+        ]
+    }
+}
+
+/// A script module asking `luna.i18n` for a plural message with a number.
+const I18N: &str = r#"import { capability, i18n } from "luna";
+export function load() {
+  capability({ id: "check_i18n.text.get", effects: "read_only", summary: "The keys line in the active language." },
+    () => ({ text: i18n.text("check.i18n.keys", { count: 12345 }), language: i18n.language(),
+      languages: i18n.languages() }));
+}
+"#;
+
+/// Runs a script module that calls `i18n.text` on the browser backend and on QuickJS-NG in the
+/// engine module, in an App with `luna.i18n` started in English and in Chinese. Returns the JSON
+/// of each backend's two answers (`text`, `language`, `languages`), each with `rust`, what the
+/// Rust `text` gives, and the module's `backend`. The browser smoke calls it from the page.
+#[wasm_bindgen]
+pub fn script_i18n() -> String {
+    use luna::luna_script::testing::{Backend, with_backend};
+    let run = |backend: Backend, system: &str| {
+        with_backend(backend, || {
+            luna::luna_i18n::testing::set_system_languages(&[system]);
+            let mut app = luna::App::new();
+            app.add_module(luna::luna_i18n::I18nModule::default())
+                .expect("luna.i18n");
+            app.add_module(I18nTables).expect("the tables");
+            app.add_module(luna::luna_script::ScriptHost)
+                .expect("luna.script module");
+            let manifest = "[module check.i18n_script]\nversion = \"0.1.0\"\n";
+            luna::luna_script::load_files(&mut app, manifest, "i.js", [("i.js", I18N)])
+                .expect("the i18n script module");
+            let none = serde_json::json!({});
+            let mut out = app
+                .invoke("check_i18n.text.get", none.clone())
+                .expect("the script's text");
+            let count = luna::luna_i18n::args! { count: 12345 };
+            out["rust"] = luna::luna_i18n::text(&app.registry, "check.i18n.keys", count).into();
+            let list = app.invoke("script.list", none).expect("listed");
+            out["backend"] = list["scripts"][0]["backend"].clone();
+            out
+        })
+    };
+    let both = |backend: Backend| [run(backend, "en-US"), run(backend, "zh-CN")];
+    serde_json::json!({ "browser": both(Backend::Browser), "quickjs": both(Backend::QuickJs) })
+        .to_string()
+}
