@@ -435,8 +435,9 @@ struct Reader {
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: ChangeFeed,
-    /// The language the reader's copy is in.
-    language: String,
+    /// Where `LanguageChanged` was read to, once `luna.i18n` registered it: each event (a switch,
+    /// or the active language's tables read again) may change the words descriptions build.
+    switches: Option<luna_ecs::EventCursor>,
 }
 
 impl A11y {
@@ -539,7 +540,7 @@ impl Reader {
             request: None,
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
-            language: String::new(),
+            switches: None,
         }
     }
 
@@ -551,9 +552,16 @@ impl Reader {
         requests: u32,
         announced: bool,
     ) -> Option<TreeUpdate> {
-        let language = luna_i18n::language(registry);
-        let switched = self.language != language;
-        self.language = language;
+        let switched = match &mut self.switches {
+            Some(c) => registry
+                .read_events(c)
+                .map_or(true, |mut e| e.next().is_some()),
+            None => {
+                let id = registry.channel_id(luna_i18n::LanguageChanged::NAME);
+                self.switches = id.map(|id| registry.channel_cursor(id));
+                self.switches.is_some()
+            }
+        };
         if self.request != Some(requests) {
             self.request = Some(requests);
             self.watch.start(registry, watch);
@@ -577,8 +585,8 @@ impl Reader {
     }
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
-    /// `switched`: the language changed, and the words descriptions build follow it, so every
-    /// node the reader holds is described again.
+    /// `switched`: the language changed or its tables were read again, and the words
+    /// descriptions build follow it, so every node the reader holds is described again.
     fn changes(
         &mut self,
         registry: &mut Registry,
