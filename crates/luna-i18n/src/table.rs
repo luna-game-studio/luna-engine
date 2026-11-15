@@ -21,6 +21,18 @@ const RESERVED: [&str; 9] = [
     "source",
 ];
 
+impl Msg {
+    /// Its text fields as written: `text`, or the plural forms by name.
+    pub(crate) fn view(&self) -> serde_json::Map<String, serde_json::Value> {
+        let text = std::iter::once(("text", &self.text));
+        let forms = FORMS.iter().copied().zip(&self.plural);
+        let fields = text
+            .chain(forms)
+            .filter_map(|(k, t)| Some((k.to_string(), t.as_ref()?.raw.clone().into())));
+        fields.collect()
+    }
+}
+
 /// One message of a table.
 #[derive(Clone, Debug)]
 pub(crate) struct Msg {
@@ -35,8 +47,8 @@ pub(crate) struct Msg {
     pub source: Option<u64>,
     /// `source` as written, when it is.
     pub source_text: Option<String>,
-    /// Whether it has a `description`.
-    pub description: bool,
+    /// Its `description`, when it has one.
+    pub description: Option<String>,
     /// The hash of its own text fields: in English, what a translation's `source` must be.
     pub view: u64,
 }
@@ -218,7 +230,9 @@ fn message(file: &mut File, id: &str, at: Pos, t: &Table, problems: &mut Vec<Str
         plural,
         source,
         source_text,
-        description: t.get("description").is_some(),
+        description: t
+            .get("description")
+            .map(|d| d.as_str().unwrap_or_default().to_string()),
         view: Item::new(Value::Table(view)).hash64(),
     });
 }

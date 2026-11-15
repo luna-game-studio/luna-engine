@@ -311,3 +311,62 @@ fn the_project_tables_are_read_from_the_root_and_from_a_mounted_pack() {
     switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
 }
+
+/// A script module named `game.hud`, as a pack's game loads it: its files in memory, its
+/// tables in the pack.
+struct PackedScript;
+
+impl luna_app::Module for PackedScript {
+    fn manifest(&self) -> luna_app::ModuleManifest {
+        let mut m = luna_app::ModuleManifest::new("game.hud", "1.0.0");
+        m.build = luna_app::Build::Script;
+        m
+    }
+    fn load(&mut self, _: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_script_module_s_tables_are_read_from_its_directory_of_the_pack() {
+    use luna_scene::{AssetsModule, Pack, PackEntry, SceneModule, write_pack};
+    let root = project("script-pack", &[]);
+    let entry = |path: &str, json: &str| PackEntry {
+        id: 0,
+        kind: "strings".into(),
+        path: path.into(),
+        data: json.as_bytes().to_vec(),
+    };
+    let pack = write_pack(vec![
+        entry(
+            "strings/game.hud/en.strings.json",
+            r#"{"game":{"hud":{"keys":{"text":"Keys"}}}}"#,
+        ),
+        entry(
+            "strings/game.hud/zh-CN.strings.json",
+            r#"{"game":{"hud":{"keys":{"text":"钥匙"}}}}"#,
+        ),
+        entry(
+            "strings/game.other/en.strings.json",
+            r#"{"game":{"other":{"keys":{"text":"Other"}}}}"#,
+        ),
+    ]);
+    luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut app = luna_app::App::new();
+    app.add_module(SceneModule).unwrap();
+    let assets = AssetsModule::new(root.to_str().unwrap());
+    app.add_module(assets.with_packs(vec![Pack::read(pack).unwrap()]))
+        .unwrap();
+    app.add_module(luna_i18n::I18nModule::default()).unwrap();
+    assert_eq!(
+        luna_i18n::languages(&app.registry),
+        ["en"],
+        "nothing reads them yet"
+    );
+    app.add_module(PackedScript).unwrap();
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
+    assert_eq!(text(&app.registry, "game.hud.keys"), "Keys");
+    assert_eq!(text(&app.registry, "game.other.keys"), "game.other.keys");
+    switch(&mut app, "zh-CN");
+    assert_eq!(text(&app.registry, "game.hud.keys"), "钥匙");
+}

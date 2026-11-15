@@ -993,6 +993,85 @@ impl Arg<'_> {
     }
 }
 
+impl Scope<'_, '_> {
+    /// Message `key` in the active language with the arguments of JSON object `args`: numbers,
+    /// strings, `{"key": id}`, and `{"#number": "NaN"}` for a number JSON cannot hold (`NaN`,
+    /// `Infinity`, `-Infinity`, `-0`); anything else is `INVALID`, naming the argument.
+    fn i18n_text(&mut self, key: &str, args: &str) -> Result<String, Fail> {
+        use luna_i18n::Arg;
+        let args = parse(args)?;
+        let Some(fields) = args.as_object() else {
+            return Err(invalid("a message's arguments are an object"));
+        };
+        let mut out = Vec::new();
+        for (name, v) in fields {
+            let arg = match v {
+                Json::Number(n) => n.as_f64().map(|f| {
+                    match f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
+                        true => Arg::Int(f as i64),
+                        false => Arg::Number(f),
+                    }
+                }),
+                Json::String(s) => Some(Arg::Str(s.clone())),
+                Json::Object(o) if o.len() == 1 => match o.iter().next() {
+                    Some((k, Json::String(s))) if k == "key" => Some(Arg::Message(s.clone())),
+                    Some((k, Json::String(s))) if k == "#number" => match s.as_str() {
+                        "NaN" => Some(Arg::Number(f64::NAN)),
+                        "Infinity" => Some(Arg::Number(f64::INFINITY)),
+                        "-Infinity" => Some(Arg::Number(f64::NEG_INFINITY)),
+                        "-0" => Some(Arg::Number(-0.0)),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(arg) = arg else {
+                return Err(invalid(format!(
+                    "argument `{name}` is {v}; a message's arguments are numbers, strings and {{ key }}"
+                )));
+            };
+            out.push((name.clone(), arg));
+        }
+        Ok(luna_i18n::text(self.reader(), key, out.into()))
+    }
+
+    /// Asks for language `tag` (empty for the player's) and returns the language it reaches. A
+    /// write of `luna.i18n`'s settings, so the caller's grants or declaration must open it; in a
+    /// system it is deferred with the chunk's commands. `INVALID` for a tag that is not BCP 47.
+    fn i18n_set_language(&mut self, tag: &str) -> Result<String, Fail> {
+        use luna_ecs::Component;
+        let settings = self
+            .reader()
+            .component_id_by_name(luna_i18n::I18nSettings::NAME);
+        let id = settings.ok_or_else(|| (status::NOT_FOUND, "luna.i18n is not loaded".into()))?;
+        let lang = |e: luna_i18n::LangError| invalid(e.0);
+        match self {
+            Scope::Load { ctx, owned, .. } => {
+                if let Some(why) = ctx.boundary(owned).write_denied(ctx.registry(), id) {
+                    return Err((status::DENIED, format!("writes {why}")));
+                }
+                luna_i18n::set_language(ctx.registry(), tag).map_err(lang)?;
+            }
+            Scope::Invoke { .. } => {
+                self.writable(id.0)?;
+                luna_i18n::set_language(self.registry("i18n.setLanguage()")?, tag).map_err(lang)?;
+            }
+            Scope::Chunk { .. } => {
+                self.writable(id.0)?;
+                let Scope::Chunk { registry, cmds, .. } = self else {
+                    unreachable!()
+                };
+                // SAFETY: see `Scope::Chunk::registry`.
+                let registry = unsafe { &**registry };
+                return luna_i18n::request_language(registry, cmds, tag).map_err(lang);
+            }
+            Scope::Read { .. } | Scope::Replay { .. } => return Err(phase("i18n.setLanguage()")),
+        }
+        luna_i18n::reached(self.reader(), tag).map_err(lang)
+    }
+}
+
 /// A raw function's result for the runtime: a value, or a negative status as a number.
 #[derive(Clone)]
 pub(crate) enum Ret {
@@ -1040,6 +1119,10 @@ pub(crate) enum Raw {
     SendEvents,
     CallCompiled,
     Capture,
+    I18nText,
+    I18nLanguage,
+    I18nLanguages,
+    I18nSetLanguage,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1093,6 +1176,10 @@ pub(crate) const RAW: &[RawFn] = &[
         &[Num, Num, Bytes, Bytes],
     ),
     f("capture", Raw::Capture, &[Num, Text]),
+    f("i18n_text", Raw::I18nText, &[Text, Text]),
+    f("i18n_language", Raw::I18nLanguage, &[]),
+    f("i18n_languages", Raw::I18nLanguages, &[]),
+    f("i18n_set_language", Raw::I18nSetLanguage, &[Text]),
 ];
 
 impl Shared {
@@ -1270,6 +1357,13 @@ impl Shared {
                 r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
+            Raw::I18nText => self.ret(|sc| sc.i18n_text(a[0].text(), a[1].text()), Ret::Text),
+            Raw::I18nLanguage => self.ret(|sc| Ok(luna_i18n::language(sc.reader())), Ret::Text),
+            Raw::I18nLanguages => self.ret(
+                |sc| Ok(json!(luna_i18n::languages(sc.reader())).to_string()),
+                Ret::Text,
+            ),
+            Raw::I18nSetLanguage => self.ret(|sc| sc.i18n_set_language(a[0].text()), Ret::Text),
         }
     }
 

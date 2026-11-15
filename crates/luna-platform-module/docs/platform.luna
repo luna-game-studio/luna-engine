@@ -41,7 +41,7 @@ summary = "Shows a cursor shape or an RGBA picture over the window."
 summary = "Shows an RGBA picture wherever a cursor shape is asked for, or restores the system one."
 
 [entry platform.title.set kind=capability]
-summary = "Renames the main window (the page title in the browser)."
+summary = "Renames the main window (the page title in the browser): plain text, or a message key with arguments that follows the language."
 
 [entry platform.virtual_keyboard.set kind=capability]
 summary = "Shows the on-screen keyboard for a purpose (number, email, ...) or hides it."

@@ -1,0 +1,14 @@
+// luna.i18n: a game's text in every language it ships, the language and its switch.
+[docs]
+
+[entry i18n.check kind=capability]
+summary = "Checks every string table loaded and the message keys bound in the Registry; counts messages, missing and stale translations per module and language."
+
+[entry i18n.language.set kind=capability]
+summary = "Switches the game's language at once, so the next frame draws it; returns the listed language the tag reached."
+
+[entry i18n.missing.list kind=capability]
+summary = "Messages a language lacks or translated from older English, with the English, its description, the source to write and the table to write it to."
+
+[entry luna.i18n kind=singleton]
+summary = "The `luna.i18n` singleton: the language asked for and shown (`I18nSettings`, `I18nState`) and the blobs of the game's languages and fonts."

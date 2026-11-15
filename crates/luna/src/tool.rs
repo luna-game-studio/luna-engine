@@ -13,7 +13,8 @@ use crate::{AddLinked, Linked, Project};
 
 const USAGE: &str = "usage: luna-asset [--project <project.luna>] <command>
 commands:
-  check [fix]      check every file of the project; `fix` rewrites stale path hints
+  check [fix]      check every file of the project, and its string tables when it enables
+                   luna.i18n; `fix` rewrites stale path hints
   import           import every asset whose import cache entry is stale
   pack <package>   cook the package `[package <package>]` into its pack; prints the messages
                    packed per language, the fonts cut, and the characters no font has
@@ -100,7 +101,17 @@ fn run(app: &mut App, args: &[&str]) -> Result<bool, String> {
                     text("message")
                 );
             }
-            Ok(errors.is_empty())
+            if app.capabilities().get("i18n.check").is_none() {
+                return Ok(errors.is_empty());
+            }
+            let strings = app
+                .invoke("i18n.check", json!({}))
+                .map_err(|e| e.to_string())?;
+            for p in strings["problems"].as_array().into_iter().flatten() {
+                let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+                eprintln!("{}: {}", text("at"), text("message"));
+            }
+            Ok(errors.is_empty() && strings["ok"] == true)
         }
         ["import"] => {
             let list = invoke("asset.list", json!({ "kind": "import" }))?;
