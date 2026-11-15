@@ -1628,7 +1628,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
             let operations = match package.docs.is_empty() {
                 true => Vec::new(),
-                false => app.operations(),
+                false => app.markdown_entries(),
             };
             let mut translations = Vec::new();
             for lang in package.docs.iter().filter(|l| *l != "en") {
