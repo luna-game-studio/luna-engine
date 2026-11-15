@@ -2668,6 +2668,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "luna-js-num"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luna-script-rt",
+ "rquickjs",
+]
+
+[[package]]
 name = "luna-logic"
 version = "0.1.0"
 dependencies = [
@@ -2890,6 +2899,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "luna-abi",
+ "luna-js-num",
  "rquickjs",
 ]
 
