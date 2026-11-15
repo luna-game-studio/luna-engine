@@ -308,7 +308,9 @@ fn cook_ships_the_operations_it_is_handed() {
 
 /// The ids of a translation table's entries, in the order the table writes them.
 fn table_ids(file: &str) -> Vec<String> {
-    let ids = file.lines().filter_map(|l| l.strip_prefix("[\"")?.strip_suffix("\"]"));
+    let ids = file
+        .lines()
+        .filter_map(|l| l.strip_prefix("[\"")?.strip_suffix("\"]"));
     ids.map(String::from).collect()
 }
 
