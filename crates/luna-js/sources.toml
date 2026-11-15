@@ -1,0 +1,13 @@
+# What luna-js is checked against. Neither is vendored: tools/fetch-js-sources.sh fetches
+# each once, at its commit, into the directory LUNA_JS_SOURCES names or ~/.cache/luna,
+# under the name of its table. A pin moves by a change that says so.
+
+# The conformance tests of ECMA-262 and ECMA-402.
+[test262]
+repository = "https://github.com/tc39/test262.git"
+commit = "2e58f87d8350ad51224617a041c6e041d52f8444"
+
+# Official QuickJS: the model, and the oracle of differential tests.
+[quickjs]
+repository = "https://github.com/bellard/quickjs.git"
+commit = "e585640ffa2cf88ce7c2d587583c6fe15928ec2f"

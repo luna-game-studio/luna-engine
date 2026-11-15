@@ -1,0 +1,20 @@
+1
+10 10
+ro undefined
+3
+TypeError
+14 14 10
+computed one str
+set 2
+1
+2 1
+get
+set 5
+get
+set 6
+6
+from getter
+RangeError
+m f a undefined 2
+assigned 1
+true true false

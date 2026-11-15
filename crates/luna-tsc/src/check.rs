@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::decl::{Kind as FieldKind, Layout, Table};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
-    Thrown, Ty,
+    Thrown, Ty, always_exits,
 };
 use crate::{Contract, Reason};
 
@@ -41,6 +41,11 @@ pub(crate) struct Why {
     pub(crate) reason: Reason,
     pub(crate) detail: String,
 }
+
+/// How deep a function's statements and expressions may nest for it to be typed: a deeper
+/// one runs interpreted. The typer, the emitter and the typed tier's lowerings follow a
+/// function's nesting on the stack of the thread that loads the module.
+pub const NESTING: usize = 256;
 
 fn why<T>(reason: Reason, detail: impl Into<String>) -> R<T> {
     Err(Why {
@@ -759,6 +764,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             cx_kind: None,
             new_shapes: Vec::new(),
             handles: Vec::new(),
+            depth: 0,
             unset: HashSet::new(),
             vars: Vec::new(),
             temps: 0,
@@ -957,6 +963,8 @@ struct Fx<'c, 'a> {
     cells: Option<(u32, Vec<usize>)>,
     /// The `try` blocks and `catch` clauses around the statement being typed.
     tries: Vec<tries::Try>,
+    /// How many statements and expressions around the one being typed are being typed.
+    depth: usize,
     /// Variables declared without a value, as tools declare their temporaries: one holds a
     /// value only inside the `?.` or `??` a tool wrote out with it.
     unset: HashSet<SymbolId>,
@@ -1700,7 +1708,24 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
     }
 
+    /// Types what `inside` types one level deeper, unless that is past [`NESTING`].
+    fn nest<T>(&mut self, inside: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.depth == NESTING {
+            return construct(format!(
+                "is nested deeper than {NESTING} levels of statements and expressions"
+            ));
+        }
+        self.depth += 1;
+        let typed = inside(self);
+        self.depth -= 1;
+        typed
+    }
+
     fn stmt(&mut self, s: &'a Statement<'a>) -> R<Vec<S>> {
+        self.nest(|fx| fx.stmt_inside(s))
+    }
+
+    fn stmt_inside(&mut self, s: &'a Statement<'a>) -> R<Vec<S>> {
         match s {
             Statement::VariableDeclaration(d) => self.declaration(d),
             Statement::ExpressionStatement(e) => self.expr_stmt(&e.expression),
@@ -3365,7 +3390,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn value(&mut self, e: &'a Expression<'a>) -> R<V> {
-        let mut v = self.value_of(e)?;
+        let mut v = self.nest(|fx| fx.value_inside(e))?;
         // A type learned since the value's was written is the value's now.
         if let V::Val(x) = &mut v {
             x.ty = x.ty.real();
@@ -3373,7 +3398,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         Ok(v)
     }
 
-    fn value_of(&mut self, e: &'a Expression<'a>) -> R<V> {
+    fn value_inside(&mut self, e: &'a Expression<'a>) -> R<V> {
         Ok(match e {
             Expression::ParenthesizedExpression(p) => return self.value(&p.expression),
             Expression::NumericLiteral(n) => V::Val(Expr::num(n.value)),
@@ -4774,25 +4799,6 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierRefere
         }
         _ => None,
     }
-}
-
-/// Whether control never reaches past `stmts`.
-pub(crate) fn always_exits(stmts: &[S]) -> bool {
-    stmts.iter().any(|s| match s {
-        S::Return(_) | S::Throw { .. } | S::Rethrow | S::Break(_) | S::Continue(_) => true,
-        S::Block(b) => always_exits(b),
-        // A `catch` takes what its block throws; a `finally` that leaves, leaves for all.
-        S::Try {
-            body,
-            catch,
-            finally,
-        } => {
-            always_exits(finally)
-                || (always_exits(body) && catch.as_ref().is_none_or(|c| always_exits(c)))
-        }
-        S::If { then, els, .. } => always_exits(then) && always_exits(els),
-        _ => false,
-    })
 }
 
 /// A literal as JSON: numbers, booleans, arrays and objects of them.

@@ -11,11 +11,11 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use crate::check::{PTy, always_exits};
+use crate::check::PTy;
 use crate::decl::{Kind as FieldKind, Layout};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
-    Thrown, Ty,
+    Thrown, Ty, always_exits,
 };
 
 mod heap;
@@ -102,7 +102,7 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     lib.push_str(&em.captures());
     lib.push_str(&out);
     lib.push_str(&em.dispatch());
-    let description = em.description();
+    let description = description(m, IDS);
     let build = fnv(&format!("{description}{lib}"));
     let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build:016x}\""));
     let hashes = "#".repeat(longest_hash_run(&description) + 1);
@@ -129,7 +129,7 @@ pub(crate) fn emit(m: &Module) -> Emitted {
     }
 }
 
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     })
@@ -1358,100 +1358,102 @@ impl Em<'_, '_> {
             _ => "let _ = v;".into(),
         }
     }
+}
 
-    fn description(&self) -> String {
-        let shapes = self.m.shapes;
-        let mut functions = Vec::new();
-        // The enums the functions were compiled against, each once, in the order met.
-        let mut enums: Vec<&crate::ir::Enum> = Vec::new();
-        for (k, (_, f)) in self.m.functions.iter().enumerate() {
-            let read = f.enums.iter().map(|e| {
-                let known = enums.iter().position(|x| *x == e);
-                known.unwrap_or_else(|| {
-                    enums.push(e);
-                    enums.len() - 1
-                })
-            });
-            let read: Vec<usize> = read.collect();
-            let caps: Vec<Value> = f
-                .captures
-                .iter()
-                .map(|(n, c)| json!([n, capture_type(*c)]))
-                .collect();
-            let mut d = json!({
-                "key": f.key, "kind": f.kind.name(),
-                "id": self.id(k), "captures": caps, "enums": read,
-            });
-            if let Some((_, used)) = &f.cells {
-                d["cells"] = json!(used);
-            }
-            match f.kind {
-                Kind::System => {}
-                Kind::ApiEntry => {
-                    d["params"] = json!(["cx"]);
-                    d["result"] = json!("void");
-                }
-                _ => {
-                    let params: Vec<Value> = f
-                        .params
-                        .iter()
-                        .map(|p| match p {
-                            Param::Cx => json!("cx"),
-                            Param::Value(_, t) => desc_type(shapes, t),
-                        })
-                        .collect();
-                    d["params"] = json!(params);
-                    d["result"] = desc_type(shapes, &f.result);
-                }
-            }
-            functions.push(d);
-        }
-        for (j, (key, params)) in self.m.scripts.iter().enumerate() {
-            let params: Vec<Value> = params
-                .iter()
-                .map(|p| match p {
-                    PTy::Cx(_) => json!("cx"),
-                    PTy::Val(t) => desc_type(shapes, t),
-                })
-                .collect();
-            functions.push(json!({
-                "key": key, "kind": "script", "id": self.script_id(j as u32),
-                "params": params, "result": "void",
-            }));
-        }
-        let sites: Vec<Value> = self.m.sites.iter().map(|(k, o)| json!([k, o])).collect();
-        let (mut components, mut channels): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
-        for (_, f) in self.m.functions {
-            for (l, channel) in &f.handles {
-                let list = if *channel {
-                    &mut channels
-                } else {
-                    &mut components
-                };
-                let j = l.json();
-                if !list.contains(&j) {
-                    list.push(j);
-                }
-            }
-        }
-        let cells: Vec<Value> = (self.m.cells.iter())
-            .map(|(name, function, file)| json!({ "name": name, "function": function, "file": file }))
-            .collect();
-        let interpreted: Vec<Value> = (self.m.interpreted.iter())
-            .map(|(key, reason, detail)| json!([key, reason, detail]))
-            .collect();
-        let enums: Vec<Value> = (enums.iter())
-            .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
-            .collect();
-        let d = json!({
-            "luna_tsc": 0, "build": "", "module": self.m.name,
-            "fingerprint": format!("{:016x}", self.m.fingerprint), "contracts": self.m.contracts,
-            "functions": functions, "interpreted": interpreted,
-            "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
-            "enums": enums,
+/// The library's description, its functions numbered from `ids` up and the interpreted
+/// functions it calls after them.
+pub(crate) fn description(m: &Module, ids: u32) -> String {
+    let shapes = m.shapes;
+    let mut functions = Vec::new();
+    // The enums the functions were compiled against, each once, in the order met.
+    let mut enums: Vec<&crate::ir::Enum> = Vec::new();
+    for (k, (_, f)) in m.functions.iter().enumerate() {
+        let read = f.enums.iter().map(|e| {
+            let known = enums.iter().position(|x| *x == e);
+            known.unwrap_or_else(|| {
+                enums.push(e);
+                enums.len() - 1
+            })
         });
-        serde_json::to_string(&d).expect("JSON serializes")
+        let read: Vec<usize> = read.collect();
+        let caps: Vec<Value> = f
+            .captures
+            .iter()
+            .map(|(n, c)| json!([n, capture_type(*c)]))
+            .collect();
+        let mut d = json!({
+            "key": f.key, "kind": f.kind.name(),
+            "id": ids + k as u32, "captures": caps, "enums": read,
+        });
+        if let Some((_, used)) = &f.cells {
+            d["cells"] = json!(used);
+        }
+        match f.kind {
+            Kind::System => {}
+            Kind::ApiEntry => {
+                d["params"] = json!(["cx"]);
+                d["result"] = json!("void");
+            }
+            _ => {
+                let params: Vec<Value> = f
+                    .params
+                    .iter()
+                    .map(|p| match p {
+                        Param::Cx => json!("cx"),
+                        Param::Value(_, t) => desc_type(shapes, t),
+                    })
+                    .collect();
+                d["params"] = json!(params);
+                d["result"] = desc_type(shapes, &f.result);
+            }
+        }
+        functions.push(d);
     }
+    for (j, (key, params)) in m.scripts.iter().enumerate() {
+        let params: Vec<Value> = params
+            .iter()
+            .map(|p| match p {
+                PTy::Cx(_) => json!("cx"),
+                PTy::Val(t) => desc_type(shapes, t),
+            })
+            .collect();
+        functions.push(json!({
+            "key": key, "kind": "script", "id": ids + (m.functions.len() + j) as u32,
+            "params": params, "result": "void",
+        }));
+    }
+    let sites: Vec<Value> = m.sites.iter().map(|(k, o)| json!([k, o])).collect();
+    let (mut components, mut channels): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    for (_, f) in m.functions {
+        for (l, channel) in &f.handles {
+            let list = if *channel {
+                &mut channels
+            } else {
+                &mut components
+            };
+            let j = l.json();
+            if !list.contains(&j) {
+                list.push(j);
+            }
+        }
+    }
+    let cells: Vec<Value> = (m.cells.iter())
+        .map(|(name, function, file)| json!({ "name": name, "function": function, "file": file }))
+        .collect();
+    let interpreted: Vec<Value> = (m.interpreted.iter())
+        .map(|(key, reason, detail)| json!([key, reason, detail]))
+        .collect();
+    let enums: Vec<Value> = (enums.iter())
+        .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
+        .collect();
+    let d = json!({
+        "luna_tsc": 0, "build": "", "module": m.name,
+        "fingerprint": format!("{:016x}", m.fingerprint), "contracts": m.contracts,
+        "functions": functions, "interpreted": interpreted,
+        "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
+        "enums": enums,
+    });
+    serde_json::to_string(&d).expect("JSON serializes")
 }
 
 /// Constant `x` stored in a field of `kind`.

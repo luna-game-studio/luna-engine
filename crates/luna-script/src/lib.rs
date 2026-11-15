@@ -7,6 +7,10 @@
 //! scripts import other modules' data and API tables through generated contract modules, and
 //! [`declarations`] gives editors the TypeScript declarations of both. Agents run code against
 //! the engine with `script.eval` and read the declarations with `script.describe`.
+//!
+//! The typed tier is the feature `jit`. `cargo test -p luna-script` tests the build without
+//! it; `cargo test -p luna-script --features jit` runs the tier's tests, as the workspace's
+//! test runs do (`luna-tsc` turns the feature on).
 
 // The contract-only build compiles the module's code without its `Module` impl.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -28,7 +32,11 @@ mod raw;
 mod replica;
 mod source;
 pub mod testing;
+#[cfg(feature = "jit")]
+mod tier;
 mod transform;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -69,12 +77,25 @@ pub const TRUST_OWN: u32 = 0;
 /// nor the `io_write` grant.
 pub const TRUST_NONE: u32 = 1;
 
+/// The build decides whether trusted script modules use the typed tier: builds with debug
+/// assertions do.
+pub const JIT_BY_BUILD: u32 = 0;
+/// Trusted script modules use the typed tier, in a build that carries it.
+pub const JIT_ON: u32 = 1;
+/// No script module uses the typed tier.
+pub const JIT_OFF: u32 = 2;
+
 luna_ecs::component! {
     /// How `luna.script` runs script modules, on its singleton: `trust` is [`TRUST_OWN`] or
-    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1.
+    /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1; `jit` is
+    /// [`JIT_BY_BUILD`], [`JIT_ON`] or [`JIT_OFF`], read when a script module loads;
+    /// `watch_ms` is how often, natively, the files of loaded trusted script modules are
+    /// looked at for a save that reloads their module (0, the default, never).
     pub struct ScriptSettings {
         pub trust: u32,
         pub eval: u32,
+        pub jit: u32,
+        pub watch_ms: u32,
     }
 }
 
@@ -83,6 +104,8 @@ impl Default for ScriptSettings {
         ScriptSettings {
             trust: TRUST_OWN,
             eval: 0,
+            jit: JIT_BY_BUILD,
+            watch_ms: 0,
         }
     }
 }
@@ -119,6 +142,8 @@ impl Module for ScriptHost {
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         let e = ctx.singleton();
+        let later = Arc::new(Later::default());
+        LATERS.set(ctx.registry(), &later);
         let registry = ctx.registry();
         registry.register::<ScriptSettings>();
         registry.register_blob(SCRIPTS);
@@ -126,6 +151,30 @@ impl Module for ScriptHost {
         registry.register_blob(LIBRARIES);
         if registry.get::<ScriptSettings>(e).is_none() {
             registry.insert(e, (ScriptSettings::default(),));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let watch = Arc::new(std::sync::Mutex::new(watch::Watch::default()));
+            watch::serve(ctx.registry(), &watch);
+            let desc = luna_ecs::SystemDesc {
+                exclusive: true,
+                ..luna_ecs::SystemDesc::new(watch::WATCH, luna_ecs::Stage::Last)
+            };
+            ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
+                recorded(registry, &later);
+                watch::poll(registry, &watch)
+            })?;
+        }
+        // Nothing is watched there; a typed-tier compile that failed is still recorded.
+        #[cfg(all(target_arch = "wasm32", feature = "jit"))]
+        {
+            let desc = luna_ecs::SystemDesc {
+                exclusive: true,
+                ..luna_ecs::SystemDesc::new("luna.script.tier", luna_ecs::Stage::Last)
+            };
+            ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
+                recorded(registry, &later)
+            })?;
         }
         ctx.capability(
             CapabilityDesc {
@@ -168,7 +217,7 @@ impl Module for ScriptHost {
             CapabilityDesc {
                 title: "List script modules".into(),
                 summary: "Lists the script modules with their state, backend, trust, entry \
-                          file, last error and form (compiled or interpreted)."
+                          file, last error and form (compiled, jit or interpreted)."
                     .into(),
                 keywords: vec!["script".into(), "error".into(), "fault".into()],
                 idempotent: true,
@@ -375,6 +424,53 @@ pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
     registry.set_blob(host, blob, bytes);
 }
 
+/// Statuses of an App's script modules that changed at a frame's start, where no Registry is
+/// at hand: the host's system keeps them at the frame's end ([`recorded`]).
+pub(crate) type Later = std::sync::Mutex<Vec<(String, Value)>>;
+
+/// The statuses kept for the frame's end of each App's script host, found from its Registry.
+static LATERS: luna_app::ModuleCache<Later> = luna_app::ModuleCache::new();
+
+/// The queue of statuses kept for the frame's end of `registry`'s App.
+pub(crate) fn later(registry: &Registry) -> Option<Arc<Later>> {
+    LATERS.get(registry)
+}
+
+/// Keeps the statuses queued in `later`, each under the error its module shows now.
+#[cfg_attr(
+    not(any(not(target_arch = "wasm32"), feature = "jit")),
+    allow(dead_code)
+)]
+fn recorded(registry: &mut Registry, later: &Later) {
+    let queued = std::mem::take(&mut *later.lock().unwrap());
+    for (module, mut status) in queued {
+        let known = registry
+            .find_singleton(MODULE)
+            .zip(registry.blob_id(SCRIPTS));
+        let blob = known.and_then(|(e, b)| registry.blob(e, b));
+        let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
+        if let Some(old) = all.filter(|a| a[&module].is_object()) {
+            status["error"] = old[&module]["error"].clone();
+            record(registry, &module, status);
+        }
+    }
+}
+
+/// Makes `why` the error `script.list` shows of module `module`, whatever else it shows.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_error(registry: &mut Registry, module: &str, why: String) {
+    let known = registry
+        .find_singleton(MODULE)
+        .zip(registry.blob_id(SCRIPTS));
+    let blob = known.and_then(|(e, b)| registry.blob(e, b));
+    let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
+    let mut status = all.map_or(Value::Null, |a| a[module].clone());
+    if status.is_object() {
+        status["error"] = Value::String(why);
+        record(registry, module, status);
+    }
+}
+
 #[cfg(feature = "module")]
 fn list(app: &App) -> Vec<Value> {
     let w = &app.registry;
@@ -401,4 +497,39 @@ fn list(app: &App) -> Vec<Value> {
             v
         })
         .collect()
+}
+
+#[cfg(all(test, feature = "module", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// The status `registry`'s App lists of script module `module`.
+    fn status(registry: &Registry, module: &str) -> Value {
+        let known = registry
+            .find_singleton(MODULE)
+            .zip(registry.blob_id(SCRIPTS));
+        let blob = known.and_then(|(e, b)| registry.blob(e, b)).unwrap();
+        serde_json::from_slice::<Value>(blob).unwrap()[module].clone()
+    }
+
+    #[test]
+    fn a_status_a_frame_s_start_changes_is_kept_by_its_own_app_only() {
+        let app = || {
+            let mut app = App::new();
+            app.add_module(ScriptHost).unwrap();
+            record(&mut app.registry, "t.same", json!({ "error": "" }));
+            app
+        };
+        let (mut a, mut b) = (app(), app());
+        let changed = json!({ "jit_error": "refused", "error": "" });
+        later(&a.registry)
+            .unwrap()
+            .lock()
+            .unwrap()
+            .push(("t.same".into(), changed.clone()));
+        b.update();
+        assert_eq!(status(&b.registry, "t.same"), json!({ "error": "" }));
+        a.update();
+        assert_eq!(status(&a.registry, "t.same"), changed);
+    }
 }

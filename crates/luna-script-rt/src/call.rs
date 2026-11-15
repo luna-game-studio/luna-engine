@@ -147,13 +147,25 @@ impl Call {
         // SAFETY: the host writes exactly `size_of::<T>()` bytes or none.
         let dst =
             unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, size_of::<T>()) };
+        // SAFETY: the host wrote the component's bytes; `T` is its layout.
+        Ok((self.read_bytes(site, entity, component, dst)?).then(|| unsafe { v.assume_init() }))
+    }
+
+    /// [`Call::read`] into `dst`, the bytes of the component's layout: false, and nothing
+    /// written, when the entity has none.
+    pub fn read_bytes(
+        &mut self,
+        site: u32,
+        entity: f64,
+        component: u32,
+        dst: &mut [u8],
+    ) -> Result<bool, Fault> {
         match self
             .host
             .get(Entity::checked(site, entity)?, component, dst)
         {
-            // SAFETY: the host wrote the component's bytes; `T` is its layout.
-            Ok(()) => Ok(Some(unsafe { v.assume_init() })),
-            Err(status::NOT_FOUND) => Ok(None),
+            Ok(()) => Ok(true),
+            Err(status::NOT_FOUND) => Ok(false),
             Err(s) => Err(Fault::host(site, s)),
         }
     }
@@ -280,10 +292,22 @@ impl Call {
         input: &I,
     ) -> Result<O, Fault> {
         let mut out: O = zeroed();
-        let r = self
-            .host
-            .api_call(api, entry, bytes(input), bytes_mut(&mut out));
-        r.map(|()| out).map_err(|s| Fault::host(site, s))
+        self.api_call_bytes(site, api, entry, bytes(input), bytes_mut(&mut out))?;
+        Ok(out)
+    }
+
+    /// [`Call::api_call`] over the records' bytes; `output` is zeroed first.
+    pub fn api_call_bytes(
+        &mut self,
+        site: u32,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), Fault> {
+        output.fill(0);
+        let r = self.host.api_call(api, entry, input, output);
+        r.map_err(|s| Fault::host(site, s))
     }
 
     /// `chunk.send(channel, record)`.

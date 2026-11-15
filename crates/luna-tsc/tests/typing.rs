@@ -824,3 +824,40 @@ export function load(): void {{
         assert!(warned, "{:?}", out.warnings);
     }
 }
+
+/// Runs `f` on a thread with a 1 MiB stack, half of what a thread gets by default.
+fn on_a_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(f);
+    thread.unwrap().join().unwrap()
+}
+
+/// The module whose system stores a sum of `terms` terms, which nests once per term.
+fn sum(terms: usize) -> String {
+    let sum = vec!["p.x(i)"; terms].join(" + ");
+    let body =
+        format!("const p = chunk.write(P);\nfor (let i = 0; i < chunk.len; i++) p.setY(i, {sum});");
+    system("{ write: [P] }", &body)
+}
+
+#[test]
+fn a_function_nested_deeper_than_the_typer_follows_runs_interpreted_and_says_so() {
+    // Far past the bound: the typer stops there, on any stack.
+    let out = on_a_small_stack(|| compile(&sum(2000)));
+    let e = out.entry(STEP).unwrap();
+    assert_eq!(
+        (e.form, e.reason),
+        (Form::Interpreted, Some(Reason::Construct))
+    );
+    let bound = format!("nested deeper than {} levels", luna_tsc::NESTING);
+    assert!(e.detail.contains(&bound), "{}", e.detail);
+    // The deepest sum it takes is typed and emitted on that stack too, and is as deep as
+    // the bound says.
+    let compiles = |terms: usize| {
+        let out = on_a_small_stack(move || compile(&sum(terms)));
+        out.form(STEP) == Some(Form::Compiled)
+    };
+    let deepest = (1..=luna_tsc::NESTING).rev().find(|&n| compiles(n));
+    let deepest = deepest.expect("a sum that compiles");
+    assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
+    assert!(!compiles(deepest + 1));
+}

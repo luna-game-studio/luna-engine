@@ -26,6 +26,10 @@ module_dirs = ["modules"]
 // Agents drive the demo, so they may run code in it.
 ScriptSettings.eval = 1
 
+[when debug]
+// A saved script file reloads its module while the demo runs.
+ScriptSettings.watch_ms = 250
+
 // Default import settings for every image in the project.
 [importer luna.render_import.image]
 ImageImport.max_size = 4096px

@@ -105,7 +105,8 @@ pub(crate) fn describe(app: &mut App, args: Value) -> Result<Value, CapError> {
 }
 
 /// Each function of script module `module` with its key, position and form (`compiled`,
-/// `interpreted` or `stale`) when it was loaded with a library; null otherwise.
+/// `jit`, `interpreted` or `stale`) when it was loaded with a library or through the typed
+/// tier; null otherwise.
 fn functions(app: &App, module: &str) -> Value {
     let w = &app.registry;
     let blob = (w

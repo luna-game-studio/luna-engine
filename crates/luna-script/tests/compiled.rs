@@ -12,38 +12,6 @@ use luna_script::testing::{build_library, check_script_module, compiled_calls};
 use luna_tsc::{Form, Reason};
 use serde_json::{Value, json};
 
-const COUNTER: &str = "../../examples/demo/assets/modules/counter";
-
-type MakeApp = fn() -> App;
-
-fn counter_app() -> App {
-    let mut app = app();
-    luna_script::load(&mut app, format!("{COUNTER}/counter.luna")).unwrap();
-    app
-}
-
-fn orbit_app() -> App {
-    let mut app = app();
-    luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
-    app
-}
-
-fn spin_app() -> App {
-    let mut app = eval_app();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
-    app
-}
-
-fn turret_app() -> App {
-    let mut app = app();
-    app.add_module(luna_scene::SceneModule).unwrap();
-    app.add_module(luna_physics_module::PhysicsModule::default())
-        .unwrap();
-    luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
-    app
-}
-
 /// The counter's library, built once per test binary.
 fn counter_library() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -67,18 +35,33 @@ fn counter(compiled: bool) -> App {
 }
 
 #[test]
-fn counter_orbit_spin_and_turret_pass_their_tests_in_both_forms_with_equal_hashes() {
-    let modules: [(MakeApp, &str); 4] = [
-        (counter_app, COUNTER),
-        (orbit_app, "examples/orbit"),
-        (spin_app, "examples/guide"),
-        (turret_app, "examples/turret"),
-    ];
-    for (make, dir) in modules {
+fn counter_orbit_spin_and_turret_pass_their_tests_in_every_form_with_equal_hashes() {
+    for (make, dir) in example_modules() {
         let before = compiled_calls();
         check_script_module(make, dir).unwrap_or_else(|p| panic!("{dir}: {p:#?}"));
         assert!(compiled_calls() > before, "{dir}: nothing ran compiled");
     }
+}
+
+/// Debug builds check every function the typed tier generates before compiling it; a
+/// function that fails the check fails its module's compile. A release build compiles without
+/// the check, so there this test could not fail for a function the check refuses: it is
+/// built only with debug assertions.
+#[cfg(all(feature = "jit", debug_assertions))]
+#[test]
+fn the_verifier_accepts_every_function_of_the_example_modules() {
+    use luna_script::testing::{Jit, jit_compile_times, jit_failures, with_jit};
+    with_jit(Jit::Wait, || {
+        for (make, dir) in example_modules() {
+            let mut app = make();
+            app.update();
+            let functions = jit_compile_times().len();
+            let listed = app.invoke("script.list", json!({})).unwrap();
+            let jit = listed["scripts"][0]["jit"].as_u64().unwrap_or(0) as usize;
+            assert!(jit > 0 && functions >= jit, "{dir}: {listed}, {functions}");
+            assert_eq!(jit_failures(), Vec::<String>::new(), "{dir}");
+        }
+    });
 }
 
 #[test]
