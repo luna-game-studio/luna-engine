@@ -542,3 +542,15 @@ fn the_export_writes_one_tree_per_language() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_target_holding_a_control_character_is_refused() {
+    let (mut app, port) = serving();
+    // A page without a language is redirected, its target going back in `Location`, where a
+    // line feed would start a header of the client's choosing.
+    let ask =
+        format!("GET /entry/a\nX-Injected:yes\n.html HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    let (code, head, _) = response(&mut app, port, ask);
+    assert_eq!(code, 400, "{head}");
+    assert!(!head.contains("X-Injected"), "{head}");
+}
