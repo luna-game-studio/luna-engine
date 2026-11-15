@@ -27,9 +27,9 @@ fn add_or_enable<M: Module>(app: &mut App, make: impl FnOnce() -> M) -> Result<(
 }
 
 /// The engine's static modules, by name: `luna.physics` adds `luna.scene` first when it is
-/// missing; `luna.assets` has the project root `assets`, `luna.renderer` the default config
-/// (the main window), `luna.agent_link` the default port. [`run_project`] and the C API's
-/// `luna_app_add_module` add modules from this table.
+/// missing, and `luna.ui` adds `luna.i18n`; `luna.assets` has the project root `assets`,
+/// `luna.renderer` the default config (the main window), `luna.agent_link` the default port.
+/// [`run_project`] and the C API's `luna_app_add_module` add modules from this table.
 pub fn modules() -> &'static [(&'static str, AddModule)] {
     use luna_physics_module::{PhysicsModule, hair::PhysicsHairModule};
     &[
@@ -69,6 +69,10 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
             add_or_enable(app, luna_i18n::I18nModule::default)
         }),
         ("luna.ui", |app| {
+            // The language is chosen before the UI builds its text.
+            if app.module(luna_i18n::I18N).is_none() {
+                app.add_module(luna_i18n::I18nModule::default())?;
+            }
             add_or_enable(app, luna_ui::UiModule::default)
         }),
         ("luna.ui_import", |app| {

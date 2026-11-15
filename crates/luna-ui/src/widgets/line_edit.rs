@@ -338,6 +338,8 @@ impl Follow {
             blob(registry, TEXT_BLOB),
             blob(registry, PLACEHOLDER_BLOB),
             blob(registry, crate::style::RESOLVED_BLOB),
+            // Written again when its bound placeholder changed.
+            comp::<text::UiText>(registry),
         ];
         let every = vec![
             comp::<text::UiFont>(registry),
@@ -537,13 +539,19 @@ fn edit_te(registry: &mut Registry, e: Entity, f: impl FnOnce(&mut UiTextEdit)) 
     }
 }
 
+/// Field `e`'s placeholder: its `UiText` key resolved, else its `placeholder` blob.
+pub(crate) fn placeholder(registry: &Registry, e: Entity) -> String {
+    let bound = text::resolved(registry, e, |r| r.key.clone()).flatten();
+    bound.unwrap_or_else(|| text::blob_string(registry, e, PLACEHOLDER_BLOB))
+}
+
 /// What field `e` shows: the placeholder while text and composition are empty, secret
 /// characters while `secret`, else the text with the composition at the caret. Line breaks
 /// show as spaces.
 fn shown_text(registry: &mut Registry, e: Entity, b: &TextBuffer) -> String {
     let te = registry.get::<UiTextEdit>(e).copied().unwrap_or_default();
     let shown = if b.is_empty() && b.ime().0.is_empty() {
-        blob_text(registry, e, PLACEHOLDER_BLOB)
+        placeholder(registry, e)
     } else if te.secret {
         let c = char::from_u32(te.secret_char).unwrap_or('•');
         let n = b.len() as usize + b.ime().0.chars().count();

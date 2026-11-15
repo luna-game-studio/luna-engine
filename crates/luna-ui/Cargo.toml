@@ -27,6 +27,7 @@ luna-platform-module = { path = "../luna-platform-module", default-features = fa
 luna-platform = { path = "../luna-platform" }
 luna-text = { path = "../luna-text" }
 luna-scene = { path = "../luna-scene", default-features = false, features = ["contract"] }
+luna-i18n = { path = "../luna-i18n", default-features = false, features = ["contract"] }
 bytemuck = "1.25"
 glam = "0.34"
 resvg = { version = "0.49.0", default-features = false }
@@ -42,6 +43,7 @@ rayon.workspace = true
 luna-renderer = { path = "../luna-renderer" }
 luna-platform-module = { path = "../luna-platform-module" }
 luna-scene = { path = "../luna-scene" }
+luna-i18n = { path = "../luna-i18n" }
 luna-resource = { path = "../luna-resource" }
 rayon.workspace = true
 luna-rhi = { path = "../luna-rhi" }

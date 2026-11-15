@@ -69,8 +69,6 @@ type Read = (String, Vec<u8>, bool);
 struct Source {
     owner: String,
     /// What the tables were read from.
-    // The browser has no files to watch.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     read: Vec<Read>,
     /// The files a module's tables are, which the watch reads again; none when embedded.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -114,8 +112,19 @@ impl Cache {
         self.chain.first().map_or("en", String::as_str)
     }
 
-    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch.
+    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch. A table
+    /// of the active chain that arrives, changes or goes makes the next switch send
+    /// `LanguageChanged` from and to the active language.
     fn set_tables(&mut self, owner: &str, read: Vec<Read>, paths: Vec<PathBuf>) {
+        let was = self.sources.iter().find(|s| s.owner == owner);
+        let was = was.map_or(&[][..], |s| &s.read[..]);
+        let in_chain = |a: &[Read], b: &[Read]| {
+            let languages = a.iter().filter(|r| !b.contains(r));
+            let mut languages = languages.filter_map(|r| table::language_of(&r.0));
+            languages.any(|l| self.chain.iter().any(|c| c == l))
+        };
+        let reloaded = in_chain(&read, was) || in_chain(was, &read);
+        self.reloaded |= reloaded;
         let prefix = match owner {
             PROJECT => String::new(),
             name => table::prefix(name),
@@ -407,8 +416,7 @@ fn read_files(paths: &[PathBuf]) -> Vec<Read> {
 
 /// The system `luna.i18n.watch`: every `AssetSettings.watch_ms` milliseconds (0 turns it off),
 /// reads the project's tables and modules' table files again; a changed one replaces its
-/// owner's tables, and when its language is in the active chain the next switch sends
-/// `LanguageChanged` from and to the active language.
+/// owner's tables.
 // shortcut: compares the files' bytes rather than their size and time; stat them when tables
 // grow large enough for reading them every interval to show.
 #[cfg(not(target_arch = "wasm32"))]
@@ -435,19 +443,10 @@ fn watch(registry: &Registry, c: &mut Cache) {
             }
         };
         if read != s.read {
-            let differs = |a: &Vec<Read>, b: &Vec<Read>| -> Vec<String> {
-                a.iter()
-                    .filter(|r| !b.contains(r))
-                    .filter_map(|r| table::language_of(&r.0).map(str::to_string))
-                    .collect()
-            };
-            let mut languages = differs(&read, &s.read);
-            languages.extend(differs(&s.read, &read));
-            changed.push((s.owner.clone(), read, s.paths.clone(), languages));
+            changed.push((s.owner.clone(), read, s.paths.clone()));
         }
     }
-    for (owner, read, paths, languages) in changed {
-        c.reloaded |= languages.iter().any(|l| c.chain.contains(l));
+    for (owner, read, paths) in changed {
         c.set_tables(&owner, read, paths);
     }
 }

@@ -88,6 +88,15 @@ fn a_project_adds_its_modules_and_loads_its_main_scene() {
 }
 
 #[test]
+fn enabling_luna_ui_adds_luna_i18n() {
+    let text = "[project]\nname = \"Ui\"\nmodules = [luna.ui]\n";
+    let project = Project::from_text(text, &luna::luna_app::builtin_tags()).unwrap();
+    let app = project.app(&[]).unwrap();
+    assert!(app.module("luna.i18n").is_some());
+    assert!(app.module("luna.ui").is_some());
+}
+
+#[test]
 fn an_unknown_module_name_in_a_project_is_an_error_listing_the_linked_ones() {
     let text = "[project]\nname = \"Unknown\"\nmodules = [luna.scene, luna.nope]\n";
     let project = Project::from_text(text, &luna::luna_app::builtin_tags()).unwrap();

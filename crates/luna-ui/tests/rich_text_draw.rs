@@ -279,7 +279,7 @@ fn background_layout_spreads_over_frames_then_finishes() {
     let e = ui.spawn("rich_text_label", root);
     ui.get_mut::<UiRichText>(e).threaded = true;
     set_size(ui.registry(), e, [280.0, 200.0], false).unwrap();
-    text::set_text(ui.registry(), e, &text.join("\n"));
+    text::set_text(ui.registry(), e, text.join("\n"));
     ui.step();
     let first = ui.get::<UiRichTextState>(e).loaded;
     assert!(first > 0.0 && first < 1.0, "{first}");

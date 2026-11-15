@@ -291,6 +291,8 @@ pub(crate) struct Cache {
     carry: Vec<(Entity, u8)>,
     /// Where the `UiKind` log was read to turn requested kinds into nodes.
     kinds: ChangeFeed,
+    /// Whether the active language was written right to left at the last pass.
+    language_rtl: bool,
     styles: style::Styles,
     pub events: events::Pending,
     measures: Measures,
@@ -360,6 +362,8 @@ impl Cache {
             track::<UiKind>(registry, Source::Kind),
             track::<UiSettings>(registry, Source::Everything),
             track::<text::UiLabel>(registry, Source::Kind),
+            // A binding whose text changed is measured again.
+            track::<text::UiText>(registry, Source::Kind),
             track::<widgets::visuals::UiSeparator>(registry, Source::Kind),
             track::<widgets::visuals::UiNinePatch>(registry, Source::Kind),
             track::<widgets::visuals::UiTextureRect>(registry, Source::Kind),
@@ -399,6 +403,7 @@ impl Cache {
             dirty: false,
             carry: Vec::new(),
             kinds: ChangeFeed::default(),
+            language_rtl: false,
             styles: style::Styles::new(registry),
             events: events::Pending::default(),
             measures,
@@ -408,6 +413,7 @@ impl Cache {
     /// Lays out every root: turns requested kinds into nodes, resolves styles, syncs text and
     /// applies what changed since the last pass.
     pub fn frame(&mut self, registry: &mut Registry) {
+        text::resolve(registry);
         kinds::complete_requested(registry, &mut self.kinds);
         widgets::color_picker::step(registry);
         widgets::range::sync(registry);
@@ -452,6 +458,10 @@ impl Cache {
     }
 
     fn run(&mut self, registry: &mut Registry) {
+        let env = Env::new(registry);
+        // A language written the other way mirrors every node.
+        self.full |=
+            std::mem::replace(&mut self.language_rtl, env.language_rtl) != env.language_rtl;
         let rebuilt = self.collect(registry);
         let mut stats = UiLayoutStats {
             nodes: self.index.len() as u32,
@@ -459,7 +469,6 @@ impl Cache {
             rounds_overflow: LAYOUT_STATS.read(registry).map_or(0, |s| s.rounds_overflow),
             ..UiLayoutStats::default()
         };
-        let env = Env::new(registry);
         let mut touched = HashMap::new();
         for round in 1..=4 {
             if !std::mem::take(&mut self.dirty) {
@@ -1085,7 +1094,8 @@ pub(crate) struct Ctx {
 #[derive(Clone)]
 pub(crate) struct Env {
     root_rtl: bool,
-    locale_rtl: bool,
+    /// Whether the active language is written right to left.
+    language_rtl: bool,
     /// The components a node is arranged by, sorted.
     arrangers: Vec<luna_ecs::ComponentId>,
 }
@@ -1093,17 +1103,16 @@ pub(crate) struct Env {
 impl Env {
     pub fn new(registry: &mut Registry) -> Self {
         let s = all::<UiSettings>(registry).first().map(|(_, s)| *s);
-        let s = s.unwrap_or(UiSettings::new(0));
-        let locale = registry.symbol_name(Symbol(s.locale));
-        let locale_rtl = locale.is_some_and(is_locale_rtl);
+        let s = s.unwrap_or_default();
+        let language_rtl = luna_i18n::is_rtl(&luna_i18n::language(registry));
         let root_rtl = match s.root_layout_direction {
             DIR_LTR => false,
             DIR_RTL => true,
-            _ => locale_rtl,
+            _ => language_rtl,
         };
         Env {
             root_rtl,
-            locale_rtl,
+            language_rtl,
             arrangers: arrangers::components(registry),
         }
     }
@@ -1125,7 +1134,7 @@ impl Env {
 
     fn rtl(&self, dir: u8, inherited: bool) -> bool {
         match dir {
-            DIR_LOCALE => self.locale_rtl,
+            DIR_LANGUAGE => self.language_rtl,
             DIR_LTR => false,
             DIR_RTL => true,
             _ => inherited,
@@ -1144,12 +1153,6 @@ impl Env {
             propagate: false,
         }
     }
-}
-
-/// Languages written right to left.
-fn is_locale_rtl(locale: &str) -> bool {
-    let lang = locale.split(['_', '-']).next().unwrap_or("");
-    ["ar", "dv", "he", "fa", "ff", "ku", "ur"].contains(&lang)
 }
 
 fn place_of(registry: &Registry, e: Entity) -> UiPlace {

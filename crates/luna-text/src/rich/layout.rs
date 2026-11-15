@@ -275,6 +275,13 @@ fn inline(align: u8) -> InlineAlign {
     }
 }
 
+impl LaidPara {
+    /// The language its first text is shaped in.
+    pub fn language(&self) -> Option<&str> {
+        self.paragraph.language()
+    }
+}
+
 impl RichLayout {
     /// The width the paragraphs were last laid out at.
     pub fn width(&self) -> f32 {

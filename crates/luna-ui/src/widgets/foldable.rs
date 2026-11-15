@@ -486,9 +486,7 @@ fn is_rtl(registry: &Registry, e: Entity) -> bool {
 }
 
 fn has_title(registry: &Registry, e: Entity) -> bool {
-    let id = registry.blob_id(TEXT_BLOB);
-    id.and_then(|id| registry.blob(e, id))
-        .is_some_and(|t| !t.is_empty())
+    !text::shown(registry, e).is_empty()
 }
 
 /// Theme style box `name` of `e` and its margins (left, top, right, bottom).
@@ -763,7 +761,7 @@ pub(crate) fn sync(registry: &mut Registry) {
             Some(l) => l,
             None => spawn_title(registry, e),
         };
-        let title = registry.blob(e, text).unwrap_or_default().to_vec();
+        let title = text::shown(registry, e).into_bytes();
         if registry.blob(label, text) != Some(&title[..]) {
             registry.set_blob(label, text, title);
         }
