@@ -72,20 +72,19 @@ fn peak_during(setup: &str, work: &str) -> (Result<(), Option<Terminated>>, usiz
     (ended, PEAK.load(Ordering::Relaxed) - before)
 }
 
-/// Each work ends, done or out of memory, with the host holding at most twice the cap more.
+/// Each work ends, done or out of memory, with the host holding less than twice the cap
+/// more.
 fn assert_bounded(setup: &str, works: &[&str]) {
+    let mut failed = Vec::new();
     for work in works {
         let (ended, peak) = peak_during(setup, work);
-        assert!(
-            matches!(ended, Ok(()) | Err(Some(Terminated::Memory))),
-            "{work}: {ended:?}"
-        );
-        assert!(
-            peak < 2 * CAP as usize,
-            "{work}: the host held {} MiB more",
-            peak >> 20
-        );
+        if !matches!(ended, Ok(()) | Err(Some(Terminated::Memory))) {
+            failed.push(format!("{work}: {ended:?}"));
+        } else if peak >= 2 * CAP as usize {
+            failed.push(format!("{work}: the host held {} MiB more", peak >> 20));
+        }
     }
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 #[test]
@@ -116,4 +115,51 @@ fn stringify_keeps_one_property_list_however_deep_it_goes() {
         var list = []; for (var i = 0; i < 20000; i++) list.push('k' + i);
         var o = {}, p = o; for (var i = 0; i < 1000; i++) { p.k0 = {}; p = p.k0; }";
     assert_bounded(setup, &["JSON.stringify(o, list);"]);
+}
+
+#[test]
+fn a_built_in_reading_a_long_text_checks_the_room_for_its_copies_first() {
+    let setup = "var blank = ' '.repeat(1 << 24), ones = '1'.repeat(1 << 24),
+        plain = 'a'.repeat(1 << 24), number = '1' + '0'.repeat(1 << 24);";
+    assert_bounded(
+        setup,
+        &[
+            "unescape(plain);",
+            "decodeURI(plain);",
+            "decodeURIComponent(plain);",
+            "BigInt(blank);",
+            "1n == ones;",
+            "Number(ones);",
+            "Number(blank);",
+            "parseFloat(ones);",
+            "parseInt(ones);",
+            "JSON.parse(number);",
+        ],
+    );
+}
+
+#[test]
+fn json_parse_counts_the_elements_of_every_open_array() {
+    // 4,000 elements in each of 4,000 open arrays, none of them 4,096 long.
+    assert_bounded(
+        "var text = ('[' + '1,'.repeat(4000)).repeat(4000) + '1' + ']'.repeat(4000);",
+        &["JSON.parse(text);"],
+    );
+}
+
+#[test]
+fn stringify_checks_the_room_after_each_closing_indent() {
+    // The opening indents of 1,700 arrays in one another take 14 MB, under the cap, and
+    // the closing ones as much again; 32 KiB of the room taken first keeps the text that
+    // fits under 16 MiB, where its buffer would double.
+    let setup = "var deep = []; for (var i = 0; i < 1700; i++) deep = [deep];";
+    let work = "var pad = 'x'.repeat(32768); JSON.stringify(deep, null, 10);";
+    let (ended, peak) = peak_during(setup, work);
+    assert_eq!(ended, Err(Some(Terminated::Memory)));
+    // 32 MiB while the closing indents went unchecked.
+    assert!(
+        peak < 3 * CAP as usize / 2,
+        "the host held {} MiB more",
+        peak >> 20
+    );
 }

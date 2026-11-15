@@ -84,6 +84,8 @@ fn decode_uri_component(call: &mut Call<'_>, _: Value, args: &[Value]) -> Comple
 /// a character in `kept`, which stays as it is.
 fn decode(rt: &mut Runtime, value: &Value, kept: &[u8]) -> Completion {
     let text = rt.to_string(value)?;
+    // The result is no longer than the text.
+    rt.string_room(text.len(), false)?;
     let mut out: Vec<u16> = Vec::with_capacity(text.len());
     let byte_at = |index: usize| -> Option<u8> {
         if text.unit(index)? != u16::from(b'%') {

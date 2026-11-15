@@ -181,6 +181,7 @@ impl Runtime {
             Type::String => {
                 let string = JsString::from_value(value).expect("a string");
                 self.charge(string.len() as u64)?;
+                self.number_reading_room(string.len())?;
                 Ok(string_to_number(&string))
             }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
@@ -198,6 +199,15 @@ impl Runtime {
         let (text, work) = luna_js_num::number_text(x, form);
         self.charge(work / LIMB_OPS_PER_UNIT)?;
         Ok(text)
+    }
+
+    /// Room under the memory cap for the copies reading a number from `length` code units
+    /// makes: the units, their ASCII bytes and the digits, four bytes a unit.
+    pub(crate) fn number_reading_room(&mut self, length: usize) -> Result<(), Exception> {
+        match self.fits(4 * length as u64) {
+            true => Ok(()),
+            false => Err(Exception::terminated(Terminated::Memory)),
+        }
     }
 
     /// ToString.

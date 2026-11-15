@@ -142,18 +142,25 @@ pub(super) fn unescape(call: &mut Call<'_>, _: Value, args: &[Value]) -> Complet
     let rt = &mut *call.rt;
     let text = rt.to_string(&arg(args, 0))?;
     rt.charge(text.len() as u64 / 64)?;
-    let units: Vec<u16> = text.units().collect();
-    let mut out = Vec::with_capacity(units.len());
+    // The result is no longer than the text.
+    rt.string_room(text.len(), false)?;
+    let mut out = Vec::with_capacity(text.len());
+    let unit = |index: usize| text.unit(index);
+    let digits = |from: usize, count: usize| -> Option<u16> {
+        let units: Option<Vec<u16>> = (from..from + count).map(unit).collect();
+        hex(&units?)
+    };
     let mut index = 0;
-    while index < units.len() {
-        let escaped = match &units[index..] {
-            [0x25, 0x75, digits @ ..] if digits.len() >= 4 => {
-                hex(&digits[..4]).map(|unit| (unit, 6))
-            }
-            [0x25, digits @ ..] if digits.len() >= 2 => hex(&digits[..2]).map(|unit| (unit, 3)),
+    while let Some(here) = unit(index) {
+        let escaped = match (here, unit(index + 1)) {
+            (0x25, Some(0x75)) => digits(index + 2, 4).map(|unit| (unit, 6)),
             _ => None,
         };
-        let (unit, width) = escaped.unwrap_or((units[index], 1));
+        let escaped = match (here, escaped) {
+            (0x25, None) => digits(index + 1, 2).map(|unit| (unit, 3)),
+            (_, escaped) => escaped,
+        };
+        let (unit, width) = escaped.unwrap_or((here, 1));
         out.push(unit);
         index += width;
     }

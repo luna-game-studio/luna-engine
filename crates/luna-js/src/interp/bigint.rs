@@ -95,6 +95,7 @@ impl Runtime {
         string: &JsString,
     ) -> Result<Option<Result<Limbs, TooLarge>>, Exception> {
         self.charge(string.len() as u64 / BYTES_PER_UNIT)?;
+        self.number_reading_room(string.len())?;
         let units: Vec<u16> = string.units().collect();
         let Some((negative, radix, digits)) = luna_js_num::integer_text(&units, false) else {
             return Ok(None);

@@ -119,6 +119,8 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
     /// The whole text: one value, with white space around it.
     fn text(&mut self, rt: &mut Runtime) -> Completion {
         let mut open: Vec<Open> = Vec::new();
+        // The elements of every open array, together.
+        let mut held = 0;
         loop {
             self.skip_space();
             let mut value = match self.peek() {
@@ -154,7 +156,8 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
                     None => return Err(self.error(rt)),
                     Some(Open::Array(elements)) => {
                         elements.push(value);
-                        fits(rt, elements.len(), 8)?;
+                        held += 1;
+                        fits(rt, held, 8)?;
                         if self.eat(b',') {
                             break;
                         }
@@ -164,6 +167,7 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
                         let Some(Open::Array(elements)) = open.pop() else {
                             unreachable!("the array just read")
                         };
+                        held -= elements.len();
                         value = rt.new_array(elements).into();
                     }
                     Some(Open::Object(object, key)) => {
@@ -293,6 +297,7 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
         if !(integer && fraction && exponent) {
             return Err(self.error(rt));
         }
+        rt.number_reading_room(self.at - start)?;
         let units: Vec<u16> = self.units[start..self.at]
             .iter()
             .map(|unit| (*unit).into())
@@ -462,6 +467,7 @@ fn stringify(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
                 state.indent(frames.len());
             }
             state.out.push_str(if array { "]" } else { "}" });
+            state.grown(rt)?;
             state.open.remove(&Value::from(frame.object).bits());
             continue;
         };

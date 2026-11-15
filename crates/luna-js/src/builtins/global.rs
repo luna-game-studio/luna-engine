@@ -78,6 +78,7 @@ pub(super) fn install(rt: &mut Runtime) {
 fn units(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<Vec<u16>, crate::Exception> {
     let string = call.rt.to_string(&arg(args, index))?;
     call.rt.charge(string.len() as u64)?;
+    call.rt.number_reading_room(string.len())?;
     Ok(string.units().collect())
 }
 
