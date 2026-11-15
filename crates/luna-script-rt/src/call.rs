@@ -77,6 +77,12 @@ impl Fault {
         }
     }
 
+    /// Rust function `name` of the module's Rust part returned status `code`: the status the
+    /// TypeScript side throws.
+    pub fn rust(site: u32, name: &str, code: i32) -> Fault {
+        Fault::status(site, code, rust_message(name, code))
+    }
+
     /// A host call that returned `code`.
     pub fn host(site: u32, code: i32) -> Fault {
         Fault {
@@ -85,6 +91,18 @@ impl Fault {
             message: String::new(),
         }
     }
+}
+
+fn rust_message(name: &str, code: i32) -> String {
+    let status = status::name(code).unwrap_or("FAILED");
+    format!("`{name}` of the module's Rust part returned {status}")
+}
+
+/// Rust function `name` of the module's Rust part, called by interpreted code, returned status
+/// `code`: tells the host why, as [`Fault::rust`] does for compiled code, and gives the status.
+pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
+    host.fail(code, 0, &rust_message(name, code));
+    code
 }
 
 /// Turns compiled code's result into the status its entry point returns, telling the host

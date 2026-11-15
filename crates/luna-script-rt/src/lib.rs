@@ -8,7 +8,8 @@ mod heap;
 mod num;
 
 pub use call::{
-    Call, Chunk, Entity, Events, Fault, Plain, Reader, Throw, Writer, bytes, finish, zeroed,
+    Call, Chunk, Entity, Events, Fault, Plain, Reader, Throw, Writer, bytes, finish, rust_failed,
+    zeroed,
 };
 pub use heap::{Heap, Held, JsArray, JsMap, JsValue, MAX_LEN, MapKey, Ref, Walk, index};
 /// The transcendental functions compiled code calls, the ones `luna.math` ports.
