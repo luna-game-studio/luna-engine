@@ -851,6 +851,7 @@ fn plan(
         }
         if d.index.id(path) != Some(id) {
             d.imported.insert(id, path.to_string());
+            d.revision += 1;
         }
         id
     };

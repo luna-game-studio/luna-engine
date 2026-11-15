@@ -224,3 +224,25 @@ fn asset_check_reports_the_remaps_the_check_refuses_with_their_positions() {
         }])
     );
 }
+
+#[test]
+fn a_target_added_to_the_project_is_shown_once_the_index_has_it() {
+    let zh = "[assets]\n\"@textures/title.png\" = \"@textures/title.fr.png\"\n";
+    let tables = [
+        ("strings/en.strings.toml", EN),
+        ("strings/zh-CN.strings.toml", zh),
+    ];
+    let root = remap_project("added", &tables);
+    let mut app = app(&root);
+    switch(&mut app, "zh-CN");
+    assert_eq!(remaps(&app), []);
+
+    let [source, description] = source("textures/title.fr.png", "4nqfxpn5nv", "game.image");
+    write(
+        &root,
+        &[(&source.0, &source.1), (&description.0, &description.1)],
+    );
+    app.invoke("asset.check", serde_json::json!({})).unwrap();
+    app.update();
+    assert_eq!(remaps(&app), [(bits(TITLE), bits("4nqfxpn5nv"))]);
+}

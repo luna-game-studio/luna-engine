@@ -59,6 +59,8 @@ pub(crate) struct Database {
     pub residency: residency::Counters,
     /// The loaded assets that hold another asset's payload, a remap's: id to that asset's id.
     pub remapped: HashMap<u64, u64>,
+    /// Counts the changes of what ids and paths name: scans, refreshes, mounts.
+    pub revision: u64,
 }
 
 /// An importer registered with `luna.assets.importer.v2`.
@@ -210,6 +212,7 @@ impl Database {
             self.index = Index::parse(&text);
         }
         let scan = index::scan(root, &self.index);
+        self.revision += 1;
         for r in &scan.repairs {
             log::warn!("luna.assets: {r}");
         }
@@ -248,6 +251,7 @@ impl Database {
     /// Reads `path` again into the index after a tool wrote, moved or removed it.
     pub(crate) fn refresh(&mut self, path: &str) {
         index::refresh(Path::new(&self.root), path, &mut self.index);
+        self.revision += 1;
     }
 }
 
@@ -372,6 +376,12 @@ pub fn named_asset(registry: &Registry, reference: &str) -> Result<NamedAsset, S
 pub fn importer_name(registry: &Registry, path: &str) -> Option<String> {
     let db = get(registry)?;
     crate::import::importer_name(registry, &db, &normalize(path).ok()?)
+}
+
+/// A number that changes whenever the ids and paths of the project's assets may have: a scan, a
+/// file a tool wrote, a pack mounted. 0 while `luna.assets` is not loaded.
+pub fn index_revision(registry: &Registry) -> u64 {
+    get(registry).map_or(0, |db| lock(&db).revision)
 }
 
 /// The asset whose payload asset `id` loads with: the active language's remap of it
@@ -862,7 +872,9 @@ pub fn mount(
 ) -> Result<(), String> {
     let db = get(registry).ok_or("luna.assets is not loaded")?;
     let pack = Pack::read(bytes)?;
-    lock(&db).mounts.push(pack);
+    let mut d = lock(&db);
+    d.mounts.push(pack);
+    d.revision += 1;
     Ok(())
 }
 

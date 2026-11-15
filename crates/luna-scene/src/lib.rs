@@ -41,8 +41,8 @@ pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
 pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
 pub use database::{
     AssetCheck, DrawnCharacters, NamedAsset, ProjectCheck, asset_check, asset_path,
-    check_packed_project, find, find_path, importer_name, keep_characters, load_asset, load_path,
-    mount, named_asset, project_files,
+    check_packed_project, find, find_path, importer_name, index_revision, keep_characters,
+    load_asset, load_path, mount, named_asset, project_files,
 };
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{
