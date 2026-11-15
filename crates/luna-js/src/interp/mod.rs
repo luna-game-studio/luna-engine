@@ -315,7 +315,7 @@ impl Runtime {
         let frames = self.frames.len().min(STACK_FRAMES) as u64;
         self.owed += frames + lines.len() as u64 / BYTES_PER_UNIT;
         // Out of room, the error has no stack, and the next charge ends the call.
-        if !self.heap.fits(STRING_SIZE + 2 * lines.len() as u64) {
+        if !self.fits(STRING_SIZE + 2 * lines.len() as u64) {
             return None;
         }
         Some(self.string(&lines))

@@ -143,6 +143,9 @@ pub const MAX_ARGUMENTS: usize = 65_535;
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 
+/// How many cells a cycle pass walks for a unit of fuel.
+pub const CELLS_PER_UNIT: u64 = 16;
+
 /// How many bytes copied a unit of fuel pays for.
 pub const BYTES_PER_UNIT: u64 = 64;
 

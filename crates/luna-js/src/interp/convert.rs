@@ -397,7 +397,7 @@ impl Runtime {
             return Err(self.range_error("the string would be longer than 2^30 - 1 code units"));
         }
         let bytes = length as u64 * if latin1 { 1 } else { 2 };
-        if !self.heap.fits(STRING_SIZE + bytes) {
+        if !self.fits(STRING_SIZE + bytes) {
             return Err(Exception::terminated(Terminated::Memory));
         }
         Ok(bytes)

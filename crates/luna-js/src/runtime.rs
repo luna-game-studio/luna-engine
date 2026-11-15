@@ -191,12 +191,15 @@ impl Runtime {
     /// the accounted size passed the cap, or when the runtime was asked to stop.
     pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
         let owed = std::mem::take(&mut self.owed) + self.atoms.take_excess();
-        let units = units + owed + self.shapes.take_excess();
+        let units = units + owed + self.shapes.take_excess() + self.heap.take_walked();
         if self.stop.0.load(Ordering::Relaxed) {
             return Err(Exception::terminated(Terminated::Stopped));
         }
         if self.heap.over_cap() {
-            return Err(Exception::terminated(Terminated::Memory));
+            self.heap.clear_over_cap();
+            if !self.fits(0) {
+                return Err(Exception::terminated(Terminated::Memory));
+            }
         }
         if self.fuel < units
             && let Some(pool) = &self.pool
@@ -223,24 +226,36 @@ impl Runtime {
     }
 
     /// What the outermost call into the runtime ends with: a stop is over once it ended a
-    /// call, and the cells a call that ran out of memory left in cycles are freed.
+    /// call, the cells a call that ran out of memory left in cycles are freed, and a cap
+    /// passed during the call no longer counts.
     pub(crate) fn settle(&mut self, completion: Completion) -> Completion {
-        if self.frames.is_empty()
-            && let Err(Exception {
-                terminated: Some(why),
-                ..
-            }) = &completion
+        if !self.frames.is_empty() {
+            return completion;
+        }
+        // Whether the next call has room is decided at its first charge, by the size then.
+        self.heap.clear_over_cap();
+        if let Err(Exception {
+            terminated: Some(why),
+            ..
+        }) = &completion
         {
             match why {
                 Terminated::Stopped => self.stop.0.store(false, Ordering::Relaxed),
-                Terminated::Memory => {
-                    self.collect();
-                    self.heap.clear_over_cap();
-                }
+                Terminated::Memory => self.collect(),
                 Terminated::Fuel => {}
             }
         }
         completion
+    }
+
+    /// Whether `size` more bytes fit under the memory cap, after freeing what only cycles
+    /// keep alive and the shapes and names nothing uses when they do not fit before.
+    pub(crate) fn fits(&mut self, size: u64) -> bool {
+        if self.heap.within_cap(size) {
+            return true;
+        }
+        self.collect();
+        self.heap.within_cap(size)
     }
 
     /// Compiles `text`, the source called `name`, without running it. A source that is not

@@ -191,6 +191,70 @@ fn out_of_memory_returns_terminated_memory_and_frees_what_the_call_allocated() {
 }
 
 #[test]
+fn names_and_symbols_that_nothing_keeps_never_run_out_of_memory() {
+    let before = baseline();
+    let works = [
+        "var o = {}; for (var i = 0; i < 2e5; i++) o['k' + i];",
+        "var o = {}; for (var i = 0; i < 2e5; i++) ('k' + i) in o;",
+        "for (var i = 0; i < 2e5; i++) Symbol();",
+    ];
+    for work in works {
+        let mut host = with_memory(before + 1024 * 1024);
+        host.run("test.js", work).unwrap();
+        host.rt.collect();
+        assert!(host.rt.heap.accounted() < before + 16 * 1024, "{work}");
+    }
+}
+
+#[test]
+fn a_call_that_passes_the_cap_and_ends_below_it_leaves_the_next_call_to_run() {
+    let mut host = Host::new();
+    host.run("setup.js", "var a;").unwrap();
+    host.rt.collect();
+    // Room for fewer elements than the literal has; the call lets go of them before it
+    // ends, and charges nothing after making them.
+    let cap = host.rt.heap.accounted() + 2048;
+    host.rt.heap.set_cap(Some(cap));
+    let elements = vec!["0"; 1000].join(", ");
+    host.run("work.js", &format!("a = [{elements}]; a = 0;"))
+        .unwrap();
+    assert!(host.rt.heap.accounted() <= cap);
+    host.run("next.js", "1;").unwrap();
+}
+
+/// How long a unit of fuel takes for a loop making cyclic garbage beside 200,000 kept objects,
+/// with `room` bytes under the cap or no cap; the least of three runs.
+fn time_per_unit(room: Option<u64>) -> f64 {
+    let setup = "var keep = []; for (var i = 0; i < 200000; i++) keep.push({});";
+    let work = "for (var i = 0; i < 20000; i++) { var a = {}; var b = { a: a }; a.b = b; }";
+    (0..3)
+        .map(|_| {
+            let mut host = with_fuel(1 << 40);
+            host.run("setup.js", setup).unwrap();
+            host.rt.collect();
+            let cap = room.map(|room| host.rt.heap.accounted() + room);
+            host.rt.heap.set_cap(cap);
+            let (before, start) = (host.rt.fuel_used(), std::time::Instant::now());
+            host.run("work.js", work).unwrap();
+            let units = host.rt.fuel_used() - before;
+            start.elapsed().as_secs_f64() / units as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
+    // About 300 objects of room: each cycle pass frees what 100 times round the loop made.
+    let (near, far) = (time_per_unit(Some(32 * 1024)), time_per_unit(None));
+    // Measured on an Intel Core i5-14490F: 1.8 times as long (0.77 against 0.42 us), and
+    // 40 times before the cells a pass walks were charged.
+    assert!(
+        near < 4.0 * far,
+        "{near:e} s a unit near the cap, {far:e} s far from it"
+    );
+}
+
+#[test]
 fn a_string_that_would_pass_the_cap_is_refused_before_it_is_made() {
     let mut host = with_memory(baseline() + 64 * 1024 * 1024);
     let source = "var s = 'a'; for (var i = 0; i < 33; i++) s += s;";
