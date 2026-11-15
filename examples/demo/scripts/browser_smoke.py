@@ -68,7 +68,7 @@ from mcp_smoke import (
     sphere_roundness,
 )
 
-WEB = ROOT / "crates" / "luna-demo" / "web"
+WEB = ROOT / "examples" / "demo" / "web"
 # Hardware WebGPU in Chrome on Linux: Vulkan through ANGLE and Dawn, no GPU blocklist. Without
 # VulkanFromANGLE a headed window composites the WebGPU canvas as black. agent-browser splits its
 # --args at commas, so each feature has a flag of its own; it merges them into one list.
@@ -572,7 +572,7 @@ def check_linked(bridge):
     return {"counter_total": total, "jump": jumps}
 
 
-COUNTER_TS = ROOT / "crates" / "luna-demo" / "assets" / "modules" / "counter" / "counter.ts"
+COUNTER_TS = ROOT / "examples" / "demo" / "assets" / "modules" / "counter" / "counter.ts"
 
 REALM_GLOBALS = """(() => {
   const f = document.querySelector('iframe[data-luna-script="example.counter_js"]');
