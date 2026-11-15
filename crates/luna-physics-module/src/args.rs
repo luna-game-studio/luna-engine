@@ -189,7 +189,6 @@ pub(crate) fn desc(
         summary: summary.into(),
         description: description.into(),
         keywords: k,
-        docs: vec!["doc:design/physics.md#implementation-notes-advanced-feature-exposure".into()],
         ..luna_app::CapabilityDesc::new(id, effects)
     }
 }

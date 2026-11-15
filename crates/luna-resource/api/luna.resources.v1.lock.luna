@@ -1,7 +1,6 @@
 [api luna.resources.v1 minor=0]
 
 [function register since=0 thread=any]
-doc = "Accounts `bytes` of VRAM for entry `id` of the consumer named by symbol `consumer`, used now; a live entry with that key takes the new size. Every consumer's entries share the budget of `luna-resource::ResourceSettings`: an entry that crosses it evicts the least recently used entries of any consumer at once, this one last. The consumer frees what an evicted entry held when `evicted` hands it back."
 status = [OK, INVALID]
 input.name = luna-resource::ResourceEntry
 input.size = 24
@@ -17,7 +16,6 @@ output.align = 1
 output.fields = []
 
 [function touch since=0 thread=any]
-doc = "Marks entry `id` of the consumer named by symbol `consumer` used now, so idle time and the budget take it after the entries used before. A consumer touches what it uses each frame. `NOT_FOUND` once it was evicted or removed."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-resource::ResourceId
 input.size = 16
@@ -32,7 +30,6 @@ output.align = 1
 output.fields = []
 
 [function remove since=0 thread=any]
-doc = "Takes entry `id` of the consumer named by symbol `consumer` out of the cache: the consumer freed what it held. `NOT_FOUND` if it is not there."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-resource::ResourceId
 input.size = 16
@@ -47,7 +44,6 @@ output.align = 1
 output.fields = []
 
 [function evicted since=0 thread=any]
-doc = "Hands back the next entry of the consumer named by symbol `consumer` that a sweep evicted, oldest first, for the consumer to free what it held; each is handed back once. `NOT_FOUND` when there is none."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-resource::ResourceConsumer
 input.size = 4
@@ -62,7 +58,6 @@ output.fields = [
 ]
 
 [function usage since=0 thread=any]
-doc = "The VRAM budget in bytes (0 for none), the bytes every consumer's entries hold and the bytes those of the consumer named by symbol `consumer` hold."
 status = [OK, INVALID]
 input.name = luna-resource::ResourceConsumer
 input.size = 4

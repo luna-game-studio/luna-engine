@@ -1,7 +1,6 @@
 [api luna.ui.focus.v1 minor=0]
 
 [function grab since=0 thread=exclusive]
-doc = "Gives `node` the keyboard focus of its root, which the focus owner in `luna-ui::UiWindowFocus` on the root shows: the previous owner gets `focus_exited`, the root `focus_changed`, `node` `focus_entered` (cause api). `NOT_FOUND` if `node` is not in a UI root's tree, `FAILED` if its focus mode (with `behavior_recursive` applied) is none."
 status = [OK, NOT_FOUND, FAILED]
 input.name = luna-ui::FocusNode
 input.size = 8
@@ -13,7 +12,6 @@ output.align = 1
 output.fields = []
 
 [function release since=0 thread=exclusive]
-doc = "Takes the keyboard focus from `node` if it holds it; `node` gets `focus_exited`."
 status = [OK]
 input.name = luna-ui::FocusNode
 input.size = 8

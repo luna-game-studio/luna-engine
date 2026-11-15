@@ -146,12 +146,7 @@ impl Module for ResourceModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-resource/docs");
-        files.push((
-            "crates/luna-resource/docs/resources.luna",
-            include_str!("../docs/resources.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-resource/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -183,7 +178,6 @@ impl Module for ResourceModule {
                     "memory".into(),
                     "vram".into(),
                     "eviction".into(),
-                    "资源".into(),
                 ],
                 title: "Resource cache statistics".into(),
                 summary: "The resource policy and the VRAM cache's entries, bytes, pins and \
@@ -198,7 +192,12 @@ impl Module for ResourceModule {
                     bytes. The renderer's uploads, reloads and its own evictions are in \
                     `render.stats`. The policy is `luna-resource::ResourceSettings` on the \
                     `luna.resource` singleton; change it with `luna.registry.set` in \
-                    `script.eval`. A budget of 0 and an idle time of 0 each disable that limit."
+                    `script.eval`. A budget of 0 and an idle time of 0 each disable that limit. \
+                    Returns `vram_budget_bytes` and `idle_ms` from \
+                    `luna-resource::ResourceSettings`, and `vram` with the cache's `entries`, \
+                    `bytes`, `pinned`, `inserted`, `evicted`, `evicted_idle`, `evicted_budget` \
+                    and `evicted_bytes`, and `consumers`: each consumer's name with its \
+                    `entries` and `bytes`. Never waits for the GPU and never sweeps."
                     .into(),
                 ..CapabilityDesc::new("resource.stats", Effects::ReadOnly)
             },

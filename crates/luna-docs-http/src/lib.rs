@@ -72,12 +72,7 @@ impl Module for DocsHttp {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-docs-http/docs");
-        files.push((
-            "crates/luna-docs-http/docs/docs_http.luna",
-            include_str!("../docs/docs_http.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-docs-http/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -100,9 +95,11 @@ impl Module for DocsHttp {
                 summary: "Returns the URL where people browse the loaded modules' docs.".into(),
                 description: "The engine serves its docs over HTTP on 127.0.0.1 only, read-only, \
                               while `luna.docs_http` is enabled; pages follow modules as they load \
-                              and unload."
+                              and unload. The server listens on 127.0.0.1 only and serves GET \
+                              requests; a request whose `Host` or `Origin` is not a loopback name \
+                              is refused with 403."
                     .into(),
-                keywords: ["docs", "http", "browser", "url", "server", "web", "文档"]
+                keywords: ["docs", "http", "browser", "url", "server", "web"]
                     .map(String::from)
                     .to_vec(),
                 output_schema: Some(json!({ "type": "object", "properties": {

@@ -319,12 +319,7 @@ impl Module for AssetsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-scene/docs/assets");
-        files.push((
-            "crates/luna-scene/docs/assets/assets.luna",
-            include_str!("../docs/assets/assets.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-scene/docs/assets")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1003,7 +998,8 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           or `asset.check` without `path` and `text`), the assets of mounted \
                           packs (which win for the same id), and sources imported without one. \
                           `state` is `ready` (loaded; an import the last sweep found in use), \
-                          `warm` (an import loaded and unused, kept for the idle time), \
+                          `warm` (an import loaded and unused, kept for the idle time, or for \
+                          good when it cannot be read back), \
                           `unloaded` (a stub: its entities stay, its payload went; loading it \
                           brings it back), `failed` or `not_loaded` (no entity yet); an import \
                           with an entity also gets `bytes`, its payload's size. `kind` keeps \
@@ -1103,28 +1099,20 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           sweep left the resident imports above the budget, with only imports \
                           in use or that cannot be read back (from bytes with no file) left to \
                           unload; `by_blob`, the \
-                          resident bytes per payload blob name, which is what each kind of \
-                          asset holds; the counters since the module loaded: `unloads` \
+                          resident bytes per payload blob name (`luna-renderer::pixels`, \
+                          `luna-renderer::mesh`, a font's or a clip's bytes), which is what each \
+                          kind of asset holds; the counters since the module loaded: `unloads` \
                           (`unloads_idle`, `unloads_budget`), `reloads`, `reload_bytes`, \
                           `reloads_deferred` (stubs found in use that waited for a later frame \
-                          under `reload_mb`) and `warm_hits` (a warm import found in use \
-                          again); and the last mark's \
+                          under `reload_mb`, each counted once) and `warm_hits` (a warm import \
+                          found in use again, read from nothing); and the last mark's \
                           `mark_ms` and `mark_rows`. Entity files are never unloaded and are \
                           not counted. Change the policy with `luna.registry.set` in \
                           `script.eval`."
                 .into(),
-            keywords: [
-                "asset",
-                "memory",
-                "ram",
-                "budget",
-                "unload",
-                "residency",
-                "资源",
-                "内存",
-            ]
-            .map(String::from)
-            .to_vec(),
+            keywords: ["asset", "memory", "ram", "budget", "unload", "residency"]
+                .map(String::from)
+                .to_vec(),
             input_schema: json!({ "type": "object", "properties": {} }),
             idempotent: true,
             examples: vec![Example::new(json!({}), "what the loaded imports hold")],

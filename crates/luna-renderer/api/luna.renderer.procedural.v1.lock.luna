@@ -1,7 +1,6 @@
 [api luna.renderer.procedural.v1 minor=0]
 
 [function sphere since=0 thread=exclusive]
-doc = "Spawns a mesh entity holding a unit sphere with cluster LODs, `subdivisions` grid cells per cube face edge (1..=128, 0 for 16; 12 * n^2 triangles). `FAILED` in the web build, which has no mesh builder."
 status = [OK, INVALID, FAILED]
 input.name = luna-renderer::SphereMesh
 input.size = 4
@@ -18,7 +17,6 @@ output.fields = [
 ]
 
 [function checker since=0 thread=exclusive]
-doc = "Spawns a texture entity holding a `size` x `size` checkerboard (0 for 256, at most 4096) of `cells` squares per edge (0 for 8, at most `size`) in the sRGB colors `color_a` (top-left) and `color_b`, each RGBA in 0..=1; both all zero give light and dark grey."
 status = [OK, INVALID]
 input.name = luna-renderer::CheckerTexture
 input.size = 40
