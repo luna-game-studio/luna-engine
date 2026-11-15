@@ -36,6 +36,23 @@ pub struct Transformed {
     /// Code built from a string (`eval`, `Function`) at `path:line:column`, which no script
     /// module may run.
     pub(crate) from_string: Option<String>,
+    /// The URL of the file's source map comment, when it has one.
+    pub(crate) map_url: Option<String>,
+}
+
+/// The URL in the last `//# sourceMappingURL=` comment after the code of `program`, whose text
+/// is `text`: the comment a tool leaves at the end of the file it wrote. The same text in a
+/// string or between statements names no map.
+fn map_url(program: &Program, text: &str) -> Option<String> {
+    let last = |spans: &mut dyn Iterator<Item = Span>| spans.last().map_or(0, |s| s.end);
+    let code = last(&mut program.directives.iter().map(|d| d.span))
+        .max(last(&mut program.body.iter().map(GetSpan::span)));
+    let after = program.comments.iter().rev();
+    after.take_while(|c| c.span.start >= code).find_map(|c| {
+        let comment = &text[c.span.start as usize..c.span.end as usize];
+        let url = comment.strip_prefix("//# sourceMappingURL=")?;
+        Some(url.trim().to_string())
+    })
 }
 
 /// Rewrites `a ** b` to `Math.pow(a, b)` and `x **= b` to `x = Math.pow(x, b)` for a variable
@@ -508,6 +525,7 @@ pub(crate) fn transform_with(
         let (line, col) = line_col(text, at);
         format!("{why}\n    at {path}:{line}:{col}")
     });
+    let map_url = map_url(&program, text);
     let as_written = |imports| Transformed {
         code: text.to_string(),
         imports,
@@ -515,6 +533,7 @@ pub(crate) fn transform_with(
         throws: throws.clone(),
         power,
         from_string: from_string.clone(),
+        map_url: map_url.clone(),
     };
     let scoping = if ts {
         first_error(path, text, semantic.diagnostics.errors())?;
@@ -570,6 +589,7 @@ pub(crate) fn transform_with(
         throws,
         power,
         from_string,
+        map_url,
     })
 }
 
@@ -582,7 +602,7 @@ pub(crate) fn remap(
     path: &str,
     map: Option<&SourceMap>,
     throws: &[Throw],
-    tool: Option<&SourceMap>,
+    tool: Option<&ToolMap>,
 ) -> String {
     let table = map.map(SourceMap::generate_lookup_table);
     remap_to(text, path, |line, col| {
@@ -596,7 +616,7 @@ pub(crate) fn remap(
         };
         let (line, col) = snap(throws, line as usize, col as usize);
         let (line, col) = (line as u32, col as u32);
-        Some(match tool.and_then(|t| author(t, path, line, col)) {
+        Some(match tool.and_then(|t| author(t, line, col)) {
             // Marked, so no file of the module that has the author's file's name maps it again.
             Some((file, line, col)) => format!("{file}{}:{line}:{col}", crate::library::KEEP),
             None => format!("{path}:{line}:{col}"),
@@ -604,15 +624,15 @@ pub(crate) fn remap(
     })
 }
 
-/// Where the author wrote `(line, col)` (both from 1) of the `.js` file at `path`, which a tool
-/// made with the source map `tool`: the author's file, as a path from the module's directory,
-/// and the position in it. `None` where the map has nothing for that line.
-pub(crate) fn author(
-    tool: &SourceMap,
-    path: &str,
-    line: u32,
-    col: u32,
-) -> Option<(String, u32, u32)> {
+/// The source map a tool left for a `.js` file, and the file its relative sources are paths
+/// from: the map's own file, or the `.js` file for a map inside it.
+pub(crate) type ToolMap = (SourceMap<'static>, String);
+
+/// Where the author wrote `(line, col)` (both from 1) of a `.js` file that a tool made with the
+/// source map `tool`: the author's file, as a path from the module's directory, and the
+/// position in it. `None` where the map has nothing for that line.
+pub(crate) fn author(tool: &ToolMap, line: u32, col: u32) -> Option<(String, u32, u32)> {
+    let (tool, from) = tool;
     let (line, col) = (line.checked_sub(1)?, col.saturating_sub(1));
     // The last token at or before the position: tokens are in the order of the file.
     let (mut low, mut high) = (0, tool.get_tokens().len() as u32);
@@ -630,15 +650,17 @@ pub(crate) fn author(
     if t.get_dst_line() != line {
         return None;
     }
+    // The root goes before the source as it is: `webpack:///` keeps its slashes.
     let source = match tool.get_source_root() {
-        Some(root) if !root.is_empty() => format!("{}/{source}", root.trim_end_matches('/')),
-        _ => source.to_string(),
+        Some(root) if root.is_empty() || root.ends_with('/') => format!("{root}{source}"),
+        Some(root) => format!("{root}/{source}"),
+        None => source.to_string(),
     };
-    // A relative source is beside the `.js` file.
+    // A relative source is a path from the map.
     let file = if source.contains("://") || source.starts_with('/') {
         source
     } else {
-        let mut parts: Vec<&str> = path.split('/').collect();
+        let mut parts: Vec<&str> = from.split('/').collect();
         parts.pop();
         for p in source.split('/') {
             match p {
@@ -654,22 +676,15 @@ pub(crate) fn author(
     Some((file, t.get_src_line() + 1, t.get_src_col() + 1))
 }
 
-/// The source map a tool left for the `.js` file `text` in its last `//# sourceMappingURL=`
-/// comment: `Ok(None)` when it has no such comment, `Err` when the map cannot be had. `read`
-/// reads the file the comment names, a path from the `.js` file.
+/// The source map a tool left for a `.js` file whose source map comment gives `url`, with
+/// the file the map is in when it is one: `Err` when the map cannot be had. `read` reads the
+/// file a URL names, a path from the `.js` file, and gives its text and its path from the
+/// module's directory.
 pub(crate) fn tool_map(
-    text: &str,
-    read: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<Option<SourceMap<'static>>, String> {
-    let comment = "//# sourceMappingURL=";
-    let found = text
-        .lines()
-        .rev()
-        .find_map(|l| l.trim().strip_prefix(comment));
-    let Some(url) = found else {
-        return Ok(None);
-    };
-    let (json, named) = match url.strip_prefix("data:") {
+    url: &str,
+    read: impl FnOnce(&str) -> Result<(String, String), String>,
+) -> Result<(SourceMap<'static>, Option<String>), String> {
+    let (json, file, named) = match url.strip_prefix("data:") {
         Some(data) => {
             let payload = data
                 .strip_prefix("application/json;")
@@ -677,17 +692,37 @@ pub(crate) fn tool_map(
             let bytes = payload.and_then(|(_, b)| base64(b));
             let json = bytes.and_then(|b| String::from_utf8(b).ok());
             let why = "its inline source map is not base64 JSON in a `data:` URL";
-            (json.ok_or(why)?, "inline source map".to_string())
+            (json.ok_or(why)?, None, "inline source map".to_string())
         }
         None => {
-            let json = read(url).map_err(|why| format!("its source map: {why}"))?;
-            (json, format!("source map `{url}`"))
+            let path = percent_decoded(url);
+            let (json, file) = read(&path).map_err(|why| format!("its source map: {why}"))?;
+            (json, Some(file), format!("source map `{path}`"))
         }
     };
     match SourceMap::from_json_string(&json) {
-        Ok(map) => Ok(Some(map.into_owned())),
+        Ok(map) => Ok((map.into_owned(), file)),
         Err(e) => Err(format!("its {named} does not parse: {e}")),
     }
+}
+
+/// `url` with its percent escapes decoded (`%2E` is a dot); as it is where that is no UTF-8.
+fn percent_decoded(url: &str) -> String {
+    let (mut out, mut rest) = (Vec::with_capacity(url.len()), url.as_bytes());
+    while let [b, tail @ ..] = rest {
+        let hex = |k: usize| (tail.get(k).copied().map(char::from)?.to_digit(16)).map(|d| d as u8);
+        match (b, hex(0), hex(1)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(high << 4 | low);
+                rest = &tail[2..];
+            }
+            _ => {
+                out.push(*b);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| url.to_string())
 }
 
 /// The bytes of standard base64 `text`, padded or not; `None` for anything else.

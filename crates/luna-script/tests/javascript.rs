@@ -260,6 +260,58 @@ fn a_source_map_that_does_not_parse_is_ignored_and_script_list_says_so_once() {
 }
 
 #[test]
+fn a_source_map_s_sources_are_paths_from_the_map_and_its_root_is_kept() {
+    // The map in a directory of its own: its source is a path from there, not from the
+    // JavaScript.
+    let js = TSC.replace("=main.js.map", "=maps/main.js.map");
+    let map = TSC_MAP.replace("../src/main.ts", "../../src/main.ts");
+    let files = [("main.js", js.as_str()), ("maps/main.js.map", map.as_str())];
+    let mut app = faulted("main.js", &files, None);
+    let at = format!("(../src/main.ts{})", thrown(SOURCE));
+    let error = fault(&mut app);
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+    // A root that is a URL is put before the source as it is.
+    let map = TSC_MAP
+        .replace("\"sourceRoot\":\"\"", "\"sourceRoot\":\"webpack:///\"")
+        .replace("../src/main.ts", "./src/main.ts");
+    assert!(map.contains("webpack:///") && map.contains("\"./src/main.ts\""));
+    let files = [("main.js", TSC), ("main.js.map", map.as_str())];
+    let error = fault(&mut faulted("main.js", &files, None));
+    let at = format!("(webpack:///./src/main.ts{})", thrown(SOURCE));
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+}
+
+#[test]
+fn the_source_map_comment_is_the_one_after_the_file_s_code_and_its_url_is_decoded() {
+    // The comment's text inside a string of a file that has no map names no map.
+    let note = "export const note = `\n//# sourceMappingURL=nothing.map\n`;";
+    let js = TSC.replace("//# sourceMappingURL=main.js.map", note);
+    assert!(js.contains(note));
+    let mut app = faulted("main.js", &[("main.js", &js)], None);
+    let at = format!("(main.js{})", thrown(&js));
+    let error = fault(&mut app);
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+    // With the file's own comment after it, that one names the map.
+    let js = TSC.replace(
+        "//# sourceMappingURL",
+        &format!("{note}\n//# sourceMappingURL"),
+    );
+    let files = [("main.js", js.as_str()), ("main.js.map", TSC_MAP)];
+    let mut app = faulted("main.js", &files, None);
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+    // A URL's percent escapes are decoded: `%2E` is a dot.
+    let js = TSC.replace("=main.js.map", "=main%2Ejs.map");
+    let files = [("main.js", js.as_str()), ("main.js.map", TSC_MAP)];
+    let mut app = faulted("main.js", &files, None);
+    let at = format!("(../src/main.ts{})", thrown(SOURCE));
+    let error = fault(&mut app);
+    assert!(error.ends_with(&at), "{error} does not name {at}");
+    assert_eq!(listed(&mut app, NAME)["source_map_error"], Value::Null);
+}
+
+#[test]
 fn a_typescript_file_luna_transforms_keeps_its_annotation_warnings_and_a_javascript_file_has_none()
 {
     let compile = |path: &str, text: &str| {

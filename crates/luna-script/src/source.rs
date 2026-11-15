@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use oxc_sourcemap::SourceMap;
 
-use crate::transform::{Rewrite, Throw, author, remap, tool_map, transform_with};
+use crate::transform::{Rewrite, Throw, ToolMap, author, remap, tool_map, transform_with};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -81,7 +81,7 @@ pub(crate) struct Program {
     /// its `throw` statements.
     maps: Vec<(String, Option<SourceMap<'static>>, Vec<Throw>)>,
     /// The source maps the tools that made the module's `.js` files left for them, by path.
-    tools: HashMap<String, SourceMap<'static>>,
+    tools: HashMap<String, ToolMap>,
     /// Why the first such map that could not be had is ignored, with its file.
     pub(crate) map_error: Option<String>,
     /// The module's files as written, by path, in the order they were read.
@@ -131,14 +131,18 @@ impl Program {
             if let Some(why) = &t.from_string {
                 return Err(why.clone());
             }
-            if path.ends_with(".js") {
+            if let (true, Some(url)) = (path.ends_with(".js"), &t.map_url) {
                 let beside = |url: &str| {
                     let file = source.relative(&path, url);
                     let outside = format!("`{url}` is not a file in the module's directory");
-                    source.read(&file.map_err(|_| outside)?)
+                    let file = file.map_err(|_| outside)?;
+                    Ok((source.read(&file)?, file))
                 };
-                match tool_map(&text, beside) {
-                    Ok(map) => program.tools.extend(map.map(|m| (path.clone(), m))),
+                match tool_map(url, beside) {
+                    Ok((map, file)) => {
+                        let from = file.unwrap_or_else(|| path.clone());
+                        program.tools.insert(path.clone(), (map, from));
+                    }
                     Err(why) => {
                         program.map_error.get_or_insert(format!("{path}: {why}"));
                     }
@@ -222,7 +226,7 @@ impl Program {
     /// Where the author wrote `(line, col)` (both from 1) of the file at `path` as written:
     /// the file and position its tool's source map gives, else the same.
     pub(crate) fn author(&self, path: &str, line: usize, col: usize) -> (String, usize, usize) {
-        let mapped = (self.tools.get(path)).and_then(|t| author(t, path, line as u32, col as u32));
+        let mapped = (self.tools.get(path)).and_then(|t| author(t, line as u32, col as u32));
         match mapped {
             Some((file, line, col)) => (file, line as usize, col as usize),
             None => (path.to_string(), line, col),
