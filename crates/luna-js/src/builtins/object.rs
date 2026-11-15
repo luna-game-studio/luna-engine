@@ -159,11 +159,14 @@ impl Runtime {
         let object = self.to_object(object)?;
         let mut keys = self.own_property_keys(&object)?;
         keys.retain(|key| matches!(self.atoms.key(key.atom()), Key::Symbol(_)) == symbols);
-        let keys: Vec<Value> = keys
-            .iter()
-            .map(|key| self.property_key_value(key))
-            .collect();
-        Ok(self.new_array(keys).into())
+        // The keys stay counted while their strings are made, a unit each.
+        let _room = self.room(keys.len() as u64 * (Room::KEY + Room::VALUE))?;
+        let mut values = Vec::with_capacity(keys.len());
+        for key in &keys {
+            self.charge(1)?;
+            values.push(self.property_key_value(key));
+        }
+        Ok(self.new_array(values).into())
     }
 
     /// A property key as the value a script sees: a string or a symbol.
@@ -184,6 +187,7 @@ impl Runtime {
         // The keys and the list stay counted while getters run.
         let _room = self.room(keys.len() as u64 * (Room::KEY + Room::VALUE))?;
         for key in keys {
+            self.charge(1)?;
             if matches!(self.atoms.key(key.atom()), Key::Symbol(_)) {
                 continue;
             }
@@ -341,7 +345,10 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     let rt = &mut *call.rt;
     let object = rt.to_object(&arg(args, 0))?;
     let descriptors = rt.new_object();
-    for key in rt.own_property_keys(&object)? {
+    let keys = rt.own_property_keys(&object)?;
+    let _room = rt.room(keys.len() as u64 * Room::KEY)?;
+    for key in keys {
+        rt.charge(1)?;
         if let Some(descriptor) = rt.get_own_property(&object, key.atom())? {
             let descriptor = rt.from_property_descriptor(&descriptor);
             rt.create_data_property(&descriptors, &key, descriptor)?;
@@ -369,6 +376,7 @@ fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         // The keys stay counted while getters and setters run.
         let _room = rt.room(keys.len() as u64 * Room::KEY)?;
         for key in keys {
+            rt.charge(1)?;
             let own = rt.get_own_property(&from, key.atom())?;
             if own.is_some_and(|own| own.enumerable == Some(true)) {
                 let value = rt.get(&from, key.atom(), &from_value)?;

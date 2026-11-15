@@ -12,7 +12,8 @@ use crate::atom::{Atom, Key, Name, array_index};
 use crate::bigint::BigInt;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
-use crate::runtime::{Exception, Runtime};
+use crate::limits::Terminated;
+use crate::runtime::{Exception, Room, Runtime};
 use crate::shape::{Prop, Shape, Shapes};
 use crate::string::JsString;
 
@@ -867,6 +868,13 @@ impl Runtime {
             Class::String(string) => JsString::from_value(string).map_or(0, |string| string.len()),
             _ => payload.fast_elements().map_or(0, <[Value]>::len),
         } as u32;
+        // A unit and the room for each key, before the list is built.
+        let count = elements as u64 + self.heap.get(&payload.shape).props().len() as u64;
+        self.charge(count)?;
+        if !self.fits(count * Room::KEY) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        let payload = self.heap.get(object);
         let (mut indices, mut strings, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
         for prop in self.heap.get(&payload.shape).props() {
             match self.atoms.key(prop.key.atom()) {
@@ -882,7 +890,6 @@ impl Runtime {
         keys.extend(indices.into_iter().map(|(_, key)| key));
         keys.extend(strings);
         keys.extend(symbols);
-        self.charge(keys.len() as u64)?;
         Ok(keys)
     }
 
@@ -893,6 +900,7 @@ impl Runtime {
             return Ok(false);
         }
         for key in self.own_property_keys(object)? {
+            self.charge(1)?;
             let Some(current) = self.get_own_property(object, key.atom())? else {
                 continue;
             };
@@ -914,6 +922,7 @@ impl Runtime {
             return Ok(false);
         }
         for key in self.own_property_keys(object)? {
+            self.charge(1)?;
             if let Some(current) = self.get_own_property(object, key.atom())?
                 && (current.configurable == Some(true)
                     || (frozen && current.writable == Some(true)))

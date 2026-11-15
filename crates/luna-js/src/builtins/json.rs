@@ -36,6 +36,7 @@ fn fits(rt: &mut Runtime, count: usize, bytes: usize) -> Result<(), Exception> {
 fn enumerable_keys(rt: &mut Runtime, object: &Object) -> Result<Vec<Name>, Exception> {
     let mut keys = Vec::new();
     for key in rt.own_property_keys(object)? {
+        rt.charge(1)?;
         if matches!(rt.atoms.key(key.atom()), Key::Symbol(_)) {
             continue;
         }
