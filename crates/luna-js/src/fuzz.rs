@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::testing::oracle::{Outcome, difference, program, run};
+use crate::testing::oracle::{Ended, Outcome, difference, program, run};
 
 /// The edge values operands take, as JavaScript writes them.
 pub const EDGES: &[&str] = &[
@@ -807,6 +807,14 @@ impl fmt::Display for Found {
     }
 }
 
+/// Whether official QuickJS met one of its limits: its memory, its stack, the length of a
+/// string or the time it was given, each an `InternalError`.
+fn met_a_limit(oracle: &Outcome) -> bool {
+    let limit = "InternalError";
+    oracle.printed.contains(&format!("Error(\"{limit}\")"))
+        || matches!(&oracle.ended, Ended::Threw { constructor } if constructor == limit)
+}
+
 /// Runs the program of `seed` on `luna-js` and on `oracle`, which is given the program
 /// after the printer. `None` when both print the same and end the same way, else the
 /// difference, with the program reduced.
@@ -816,6 +824,9 @@ pub fn check(seed: u64, oracle: &mut dyn FnMut(&str) -> Result<Outcome, String>)
     let mut differs = |source: &str| {
         let program = program(source);
         match (run(&program), oracle(&program)) {
+            // Official QuickJS throws an InternalError for its limits alone, which are not
+            // compared.
+            (Ok(_), Ok(oracle)) if met_a_limit(&oracle) => None,
             (Ok(luna), Ok(oracle)) => difference(&name, &luna, &oracle),
             (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
         }

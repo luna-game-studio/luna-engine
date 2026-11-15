@@ -162,3 +162,15 @@ fn generated_programs_reach_every_operator_with_every_edge_value() {
     let hooks = |name: &str| EDGES.iter().any(|edge| edge.contains(name));
     assert!(hooks("valueOf: function") && hooks("toString: function"));
 }
+
+#[test]
+fn a_program_that_meets_a_limit_of_the_oracle_is_not_a_difference() {
+    // Official QuickJS throws an InternalError only for its limits (memory, stack, string
+    // length, interruption), which are never compared.
+    let mut oracle = |program: &str| {
+        let mut ran = run(program)?;
+        ran.printed = ran.printed.replacen("NaN", "Error(\"InternalError\")", 1);
+        Ok(ran)
+    };
+    assert!(check(7, &mut oracle).is_none());
+}
