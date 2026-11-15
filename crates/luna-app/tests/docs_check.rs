@@ -309,14 +309,14 @@ const STEER: &str = "+++\nid = \"game.embedding.steer\"\nsummary = \"Steer.\"\n+
                      1. Turn.\n";
 
 #[test]
-fn a_static_module_embeds_exactly_the_markdown_files_of_its_docs_directory() {
+fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_directory() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("embedding/docs");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let zh = "+++\nid = \"game.embedding.steer\"\nsummary = \"转向。\"\nsource = \"0000000000000000\"\n+++\n";
+    let zh = "[\"game.embedding.steer\"]\nsummary = \"转向。\"\nsource = \"0000000000000000\"\n";
     for (file, text) in [
         ("steer.md", STEER),
-        ("steer.zh-Hans.md", zh),
+        ("zh-Hans.docs.toml", zh),
         ("forgotten.md", STEER),
     ] {
         std::fs::write(dir.join(file), text).unwrap();
@@ -338,7 +338,7 @@ fn a_static_module_embeds_exactly_the_markdown_files_of_its_docs_directory() {
                 "`game.embedding`: `{dir}/forgotten.md` is in the docs directory and not embedded"
             ),
             format!(
-                "`game.embedding`: `{dir}/steer.zh-Hans.md` is in the docs directory and not \
+                "`game.embedding`: `{dir}/zh-Hans.docs.toml` is in the docs directory and not \
                  embedded"
             ),
         ]
@@ -361,13 +361,12 @@ fn translated(files: &[(&str, &str)]) -> impl Fn() -> App + 'static {
     }
 }
 
-/// `CHECK`'s `source`: the FNV-1a 64 hash of its English view.
+/// `CHECK`'s `source`: the FNV-1a 64 hash of its English view, which holds no example code.
 fn check_source() -> String {
     let view = json!({
         "summary": "Check the wheel.",
         "goal": "Know the wheel's angle.",
         "steps": ["Call `wheel.get`."],
-        "examples": {"0": {"code": "[{\"id\": \"wheel.get\", \"args\": {}}]\n"}},
     });
     format!(
         "{:016x}",
@@ -375,12 +374,12 @@ fn check_source() -> String {
     )
 }
 
-/// `CHECK` in Chinese: `front` (the keys after `id`), then `body`.
-fn check_zh(front: &str, body: &str) -> String {
-    format!("+++\nid = \"game.wheel.check\"\n{front}+++\n{body}")
+/// The wheel's Chinese table, `CHECK`'s entry holding `keys`.
+fn check_zh(keys: &str) -> String {
+    format!("[\"game.wheel.check\"]\n{keys}")
 }
 
-/// A fresh front matter: a summary and the English's hash.
+/// A fresh entry's first keys: a summary and the English's hash.
 fn fresh() -> String {
     format!(
         "summary = \"检查轮子。\"\nsource = \"{}\"\n",
@@ -388,52 +387,57 @@ fn fresh() -> String {
     )
 }
 
-const CHECK_BODY_ZH: &str = "\n知道轮子的角度。\n\n1. 调用 `wheel.get`。\n\n## Example\n\n\
-                             ```invoke\n[{\"id\": \"wheel.get\", \"args\": {}}]\n```\n";
+const CHECK_BODY_ZH: &str = "goal = \"知道轮子的角度。\"\nsteps = [\"调用 `wheel.get`。\"]\n";
+
+const TABLE: &str = "zh-Hans.docs.toml";
+const FILE: &str = "crates/game-wheel/docs/zh-Hans.docs.toml";
+
+/// `check_docs`'s problems for the wheel module with this Chinese table.
+fn table_problems(table: &str) -> Vec<String> {
+    check_docs(translated(&[(TABLE, table)]), "game.wheel").unwrap_err()
+}
 
 #[test]
-fn a_translated_operation_whose_id_or_file_stem_is_not_its_english_s_fails() {
-    let other = check_zh(&fresh(), "").replace("game.wheel.check", "game.wheel.other");
-    let orphan = check_zh(&fresh(), "");
-    let problems = check_docs(
-        translated(&[("check.zh-Hans.md", &other), ("chek.zh-Hans.md", &orphan)]),
-        "game.wheel",
-    )
-    .unwrap_err();
+fn a_table_id_naming_no_entry_of_its_directory_fails_naming_the_nearest() {
+    let zh = check_zh(&fresh()).replace("game.wheel.check", "game.wheel.chek");
     assert_eq!(
-        problems,
-        [
-            "`game.wheel`: doc file crates/game-wheel/docs/check.zh-Hans.md:2:1: `id` is \
-             \"game.wheel.other\"; its English file's is \"game.wheel.check\"",
-            "`game.wheel`: doc file crates/game-wheel/docs/chek.zh-Hans.md: \
-             crates/game-wheel/docs/chek.md, the English file it translates, is not beside it; a \
-             translation is named <English file's stem>.<language>.md",
-        ]
+        table_problems(&zh),
+        [format!(
+            "`game.wheel`: {FILE}:1:2: crates/game-wheel/docs documents no \
+             \"game.wheel.chek\"; nearest: game.wheel.check"
+        )]
     );
 }
 
 #[test]
-fn a_translated_front_matter_key_other_than_id_summary_keywords_source_fails() {
-    let zh = check_zh(&format!("{}refs = [\"wheel.get\"]\n", fresh()), "");
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
+fn a_key_the_entry_s_kind_does_not_take_fails_naming_its_keys() {
+    let keys = format!(
+        "{}refs = [\"wheel.get\"]\nexamples.1.code = \"[]\"\n",
+        fresh()
+    );
+    let takes = "summary, keywords, details, goal, steps, examples.<n>.title and source";
     assert_eq!(
-        problems.unwrap_err(),
+        table_problems(&check_zh(&keys)),
         [
-            "`game.wheel`: doc file crates/game-wheel/docs/check.zh-Hans.md:5:1: unknown key \
-             `refs`; known keys: `id`, `summary`, `keywords`, `source`"
+            format!(
+                "`game.wheel`: {FILE}:4:1: game.wheel.check is an operation; its translation \
+                 takes {takes}, not refs"
+            ),
+            format!(
+                "`game.wheel`: {FILE}:5:12: game.wheel.check is an operation; its translation \
+                 takes {takes}, not examples.1.code"
+            ),
         ]
     );
 }
 
 #[test]
 fn a_translation_without_source_fails_naming_the_value_to_write() {
-    let zh = check_zh("summary = \"检查轮子。\"\n", "");
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
+    let zh = check_zh("summary = \"检查轮子。\"\n");
     assert_eq!(
-        problems.unwrap_err(),
+        table_problems(&zh),
         [format!(
-            "`game.wheel`: crates/game-wheel/docs/check.zh-Hans.md:1:1: source is missing; the \
-             English hashes to \"{}\"",
+            "`game.wheel`: {FILE}:1:2: source is missing; the English hashes to \"{}\"",
             check_source()
         )]
     );
@@ -441,25 +445,22 @@ fn a_translation_without_source_fails_naming_the_value_to_write() {
 
 #[test]
 fn a_translation_without_a_summary_fails() {
-    let zh = check_zh(&format!("source = \"{}\"\n", check_source()), "");
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
+    let zh = check_zh(&format!("source = \"{}\"\n", check_source()));
     assert_eq!(
-        problems.unwrap_err(),
-        ["`game.wheel`: crates/game-wheel/docs/check.zh-Hans.md:1:1: summary is missing"]
+        table_problems(&zh),
+        [format!("`game.wheel`: {FILE}:1:2: summary is missing")]
     );
 }
 
 #[test]
-fn a_file_name_with_a_non_canonical_language_tag_fails() {
+fn a_table_name_with_a_non_canonical_language_tag_fails() {
     for tag in ["zh-hans", "zh_CN", "zh"] {
-        let zh = check_zh(&fresh(), "");
-        let file = format!("check.{tag}.md");
-        let problems = check_docs(translated(&[(&file, &zh)]), "game.wheel");
+        let file = format!("{tag}.docs.toml");
+        let problems = check_docs(translated(&[(&file, &check_zh(&fresh()))]), "game.wheel");
         assert_eq!(
             problems.unwrap_err(),
             [format!(
-                "`game.wheel`: doc file crates/game-wheel/docs/{file}: write the language as \
-                 zh-Hans"
+                "`game.wheel`: crates/game-wheel/docs/{file}: write the language as zh-Hans"
             )]
         );
     }
@@ -473,52 +474,124 @@ fn a_fresh_translation_whose_code_spans_or_links_differ_from_the_english_fails()
             "知道轮子的角度。",
             "知道轮子的角度（见 [角度](https://example.com/angle)）。",
         );
-    let zh = check_zh(&fresh(), &body);
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
-    let file = "crates/game-wheel/docs/check.zh-Hans.md";
     assert_eq!(
-        problems.unwrap_err(),
+        table_problems(&check_zh(&(fresh() + &body))),
         [
             format!(
-                "`game.wheel`: {file}:7:1: the goal has a link to https://example.com/angle, \
+                "`game.wheel`: {FILE}:4:8: the goal has a link to https://example.com/angle, \
                  which its English has not"
             ),
-            format!("`game.wheel`: {file}:9:1: step 1 lacks the code span wheel.get"),
+            format!("`game.wheel`: {FILE}:5:10: step 1 lacks the code span wheel.get"),
             format!(
-                "`game.wheel`: {file}:9:1: step 1 has the code span wheel.set, which its English \
-                 has not"
+                "`game.wheel`: {FILE}:5:10: step 1 has the code span wheel.set, which its \
+                 English has not"
             ),
         ]
     );
 }
 
 #[test]
-fn a_fresh_translation_with_other_steps_examples_or_example_code_fails() {
-    let body = CHECK_BODY_ZH
-        .replace(
-            "1. 调用 `wheel.get`。\n",
-            "1. 调用 `wheel.get`。\n2. 再调用一次。\n",
+fn a_fresh_translation_with_another_number_of_steps_fails() {
+    let body = CHECK_BODY_ZH.replace("。\"]", "。\", \"再调用一次。\"]");
+    assert_eq!(
+        table_problems(&check_zh(&(fresh() + &body))),
+        [format!(
+            "`game.wheel`: {FILE}:5:1: 2 steps; its English has 1"
+        )]
+    );
+}
+
+#[test]
+fn an_unquoted_dotted_id_fails_naming_the_quoted_header() {
+    let zh = check_zh(&fresh()).replace("[\"game.wheel.check\"]", "[game.wheel.check]");
+    assert_eq!(
+        table_problems(&zh),
+        [format!(
+            "`game.wheel`: {FILE}:1:2: a doc id is one key: quote it: [\"game.wheel.check\"]"
+        )]
+    );
+}
+
+#[test]
+fn an_example_title_key_for_an_example_the_english_lacks_fails() {
+    let keys = format!(
+        "{}examples.2.title = \"再检查\"\nexamples.1.title = \"检查\"\n",
+        fresh()
+    );
+    assert_eq!(
+        table_problems(&check_zh(&keys)),
+        [
+            format!(
+                "`game.wheel`: {FILE}:4:12: game.wheel.check's English has no example 2; it has 1"
+            ),
+            format!("`game.wheel`: {FILE}:5:12: game.wheel.check's English example 1 has no title"),
+        ]
+    );
+}
+
+#[test]
+fn an_empty_value_fails_naming_the_fallback() {
+    let keys = format!("{}goal = \"\"\nsteps = []\n", fresh());
+    assert_eq!(
+        table_problems(&check_zh(&keys)),
+        [
+            format!(
+                "`game.wheel`: {FILE}:4:1: goal is empty; leave a key out to serve its English"
+            ),
+            format!(
+                "`game.wheel`: {FILE}:5:1: steps is empty; leave a key out to serve its English"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_id_written_twice_in_a_table_fails_with_both_positions() {
+    let zh = check_zh(&fresh()) + "\n" + &check_zh(&fresh());
+    assert_eq!(
+        table_problems(&zh)[0],
+        format!(
+            "`game.wheel`: {FILE}:5:2: `\"game.wheel.check\"` is written twice: at 1:2 and 5:2"
         )
-        .replace("\"args\": {}", "\"args\": {\"fast\": true}");
-    let zh = check_zh(&fresh(), &body);
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
-    let file = "crates/game-wheel/docs/check.zh-Hans.md";
+    );
+}
+
+#[test]
+fn an_en_table_fails() {
+    let problems = check_docs(
+        translated(&[("en.docs.toml", &check_zh(&fresh()))]),
+        "game.wheel",
+    );
     assert_eq!(
         problems.unwrap_err(),
         [
-            format!("`game.wheel`: {file}:9:1: 2 steps; its English has 1"),
-            format!("`game.wheel`: {file}:12:1: example 1's code is not its English's"),
+            "`game.wheel`: crates/game-wheel/docs/en.docs.toml: English has no table; its text \
+             is the docs directory's files"
         ]
     );
-    let extra = CHECK_BODY_ZH.to_string() + "\n## Example\n\n```ts\nconst x = 1;\n```\n";
-    let zh = check_zh(&fresh(), &extra);
-    let problems = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel");
+}
+
+#[test]
+fn a_stale_entry_s_key_whose_english_has_no_text_is_neither_served_nor_failed() {
+    let keys = "summary = \"检查轮子。\"\nsource = \"0123456789abcdef\"\ndetails = \"细节。\"\n\
+                examples.1.title = \"检查\"\nexamples.3.title = \"第三个\"\n";
+    let app = translated(&[(TABLE, &check_zh(keys))]);
+    let report = check_docs(&app, "game.wheel").unwrap();
+    assert_eq!(report.translations[0].state, "stale");
+    let got = app()
+        .invoke(
+            "docs.get",
+            json!({ "id": "game.wheel.check", "lang": "zh-Hans" }),
+        )
+        .unwrap();
+    let e = &got["entry"];
     assert_eq!(
-        problems.unwrap_err(),
-        [format!(
-            "`game.wheel`: {file}:17:1: 2 examples; its English has 1"
-        )]
+        (&e["summary"], &e["stale"]),
+        (&json!("检查轮子。"), &json!(true))
     );
+    assert!(e.get("details").is_none(), "{e}");
+    assert!(e["examples"][0].get("title").is_none(), "{e}");
+    assert_eq!(e["examples"].as_array().unwrap().len(), 1, "{e}");
 }
 
 /// The report's `(lang, id, state, source)`s.
@@ -537,12 +610,14 @@ fn states(report: &DocsReport) -> Vec<(String, String, String, String)> {
 
 #[test]
 fn a_stale_translation_is_reported_and_not_compared() {
-    let body = CHECK_BODY_ZH.replace("调用 `wheel.get`。", "调用 `wheel.read`。\n2. 读两次。");
-    let zh = check_zh(
-        "summary = \"检查轮子。\"\nsource = \"0123456789abcdef\"\n",
-        &body,
+    let body = CHECK_BODY_ZH.replace(
+        "调用 `wheel.get`。\"",
+        "调用 `wheel.read`。\", \"读两次。\"",
     );
-    let report = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel").unwrap();
+    let zh = check_zh(&format!(
+        "summary = \"检查轮子。\"\nsource = \"0123456789abcdef\"\n{body}"
+    ));
+    let report = check_docs(translated(&[(TABLE, &zh)]), "game.wheel").unwrap();
     let s = |t: &str| t.to_string();
     assert_eq!(
         states(&report),
@@ -569,9 +644,8 @@ fn missing_translations_are_reported_per_language_with_their_source() {
         )]
     );
     assert_eq!(report.translations[0].module, "game.wheel");
-    let fr = "+++\nid = \"game.wheel.check\"\nsummary = \"Vérifier la roue.\"\n\
-              source = \"0123456789abcdef\"\n+++\n";
-    let report = check_docs(translated(&[("check.fr.md", fr)]), "game.wheel").unwrap();
+    let fr = check_zh("summary = \"Vérifier la roue.\"\nsource = \"0123456789abcdef\"\n");
+    let report = check_docs(translated(&[("fr.docs.toml", &fr)]), "game.wheel").unwrap();
     assert_eq!(
         states(&report),
         [
@@ -587,10 +661,10 @@ fn missing_translations_are_reported_per_language_with_their_source() {
 }
 
 #[test]
-fn a_front_matter_only_translation_is_reported_partial() {
+fn a_summary_only_translation_is_reported_partial() {
     let s = |t: &str| t.to_string();
-    let zh = check_zh(&fresh(), "");
-    let report = check_docs(translated(&[("check.zh-Hans.md", &zh)]), "game.wheel").unwrap();
+    let zh = check_zh(&fresh());
+    let report = check_docs(translated(&[(TABLE, &zh)]), "game.wheel").unwrap();
     assert_eq!(
         states(&report),
         [(
@@ -600,8 +674,8 @@ fn a_front_matter_only_translation_is_reported_partial() {
             check_source()
         )]
     );
-    let whole = check_zh(&fresh(), CHECK_BODY_ZH);
-    let report = check_docs(translated(&[("check.zh-Hans.md", &whole)]), "game.wheel").unwrap();
+    let whole = check_zh(&(fresh() + CHECK_BODY_ZH));
+    let report = check_docs(translated(&[(TABLE, &whole)]), "game.wheel").unwrap();
     assert_eq!(states(&report), [], "a whole translation is neither");
 }
 
@@ -655,7 +729,7 @@ fn chinese_keywords_on_an_english_entry_fail_check_docs() {
         problems,
         [
             "`game.wheel`: entry `game.wheel.check`: keyword `检查` is not English; move it to \
-             the translation crates/game-wheel/docs/check.zh-Hans.md"
+             crates/game-wheel/docs/zh-Hans.docs.toml"
         ]
     );
 }

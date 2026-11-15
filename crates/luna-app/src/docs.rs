@@ -187,92 +187,379 @@ pub fn parse_operation(text: &str) -> Result<DocEntry, Vec<luna_data::Diagnostic
     })
 }
 
-/// A translated operation file's front matter.
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TranslationFront {
-    id: String,
-    #[serde(default)]
-    summary: String,
-    #[serde(default)]
-    keywords: Vec<String>,
-    #[serde(default)]
-    source: String,
-}
-
 /// An entry's text in another language. Served in that language, the entry takes each field the
 /// translation holds; the rest, example code included, stays the English entry's.
-// The browser reads no translation file, so it never checks one.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Translation {
     pub(crate) lang: String,
-    /// The file it was read from.
-    pub(crate) file: String,
     /// Its text in an entry's shape: `summary`, `keywords`, `goal`, `steps`, `details` and the
-    /// examples' titles (and their code, which only the checks read).
+    /// examples' titles, one example per English example.
     pub(crate) entry: DocEntry,
     /// The hash of the English it was made from, as written.
     pub(crate) source: String,
-    /// Where its parts are in the file.
-    pub(crate) lines: Lines,
 }
 
-/// The lines a translation file's parts start on.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Lines {
-    pub(crate) front: u32,
-    pub(crate) id: u32,
-    pub(crate) summary: u32,
-    pub(crate) goal: u32,
-    pub(crate) details: u32,
-    pub(crate) steps: Vec<u32>,
-    pub(crate) examples: Vec<u32>,
-}
-
-/// Parses a translated operation file (`docs/<name>.<lang>.md`): front matter with `id`,
-/// `summary`, `keywords` and `source`, and either no body or the whole body translated.
+/// The keys of an operation's translation. A top-level table of a translation table holding
+/// one of them is an entry; one holding only tables is a dotted id written unquoted.
+// shortcut: operations' keys only; a reference kind's translation brings its own keys.
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_translation(text: &str) -> Result<Translation, Vec<luna_data::Diagnostic>> {
-    let md = markdown::read(text)?;
-    let front: TranslationFront = md.front()?;
-    let at = |key: &str| {
-        let item = md.front.as_table().and_then(|t| t.get(key));
-        item.map_or(md.at(0).line, |i| i.at.line + md.front_line)
+const KEYS: [&str; 7] = [
+    "summary", "keywords", "details", "goal", "steps", "examples", "source",
+];
+
+/// Doc file `path` split into its directory and its name, at its last `/` or `\`.
+pub(crate) fn split_dir(path: &str) -> (&str, &str) {
+    path.rsplit_once(['/', '\\']).unwrap_or(("", path))
+}
+
+/// Reads translation table `name` (`<dir>/<lang>.docs.toml`) into translations of the
+/// operations `docs` read from its directory. Each rule an entry breaks is an error at its
+/// `name:line:col`, and that entry is left out. A table that does not parse, or whose name is
+/// not a language as the docs spell it, gives its errors only.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_table(name: &str, text: &str, docs: &Parsed) -> (Vec<Translation>, Vec<String>) {
+    let (dir, file) = split_dir(name);
+    let lang = file.strip_suffix(".docs.toml").unwrap_or(file);
+    let refused = match crate::lang::spelling(lang) {
+        Err(e) => Some(format!("{name}: {e}")),
+        Ok(tag) if tag != lang => Some(format!("{name}: write the language as {tag}")),
+        Ok(_) if lang == "en" => Some(format!(
+            "{name}: English has no table; its text is the docs directory's files"
+        )),
+        Ok(_) => None,
     };
-    let lines = Lines {
-        front: md.at(0).line,
-        id: at("id"),
-        summary: at("summary"),
-        goal: md.goal_line,
-        details: md.details_line,
-        steps: md.steps.iter().map(|s| s.1).collect(),
-        examples: md.examples.iter().map(|e| e.1).collect(),
+    if let Some(e) = refused {
+        return (Vec::new(), vec![e]);
+    }
+    let model = match luna_data::toml::parse(text) {
+        Ok(model) => model,
+        Err(found) => {
+            return (
+                Vec::new(),
+                found.iter().map(|d| format!("{name}:{d}")).collect(),
+            );
+        }
     };
-    Ok(Translation {
-        entry: DocEntry {
-            id: front.id,
-            kind: "operation".into(),
-            summary: front.summary,
-            keywords: front.keywords,
-            goal: md.goal,
-            steps: md.steps.into_iter().map(|s| s.0).collect(),
-            details: md.details,
-            examples: md.examples.into_iter().map(|e| e.0).collect(),
-            ..Default::default()
-        },
-        source: front.source,
-        lines,
+    let at = |p: luna_data::Pos, m: &str| format!("{name}:{}:{}: {m}", p.line, p.col);
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    for (key, item) in model.as_table().into_iter().flat_map(|t| t.iter()) {
+        let Some(table) = item.as_table() else {
+            let m = format!(
+                "a doc id holds its translation's keys: write [\"{}\"]",
+                key.name
+            );
+            errors.push(at(key.at, &m));
+            continue;
+        };
+        // Only this reader knows a top-level key is one id: TOML read `[op.x]` as levels.
+        let ids = dotted(&key.name, table);
+        if !holds_key(table) && !ids.is_empty() {
+            let quoted = ids
+                .iter()
+                .map(|id| format!("a doc id is one key: quote it: [\"{id}\"]"));
+            errors.extend(quoted.map(|m| at(key.at, &m)));
+            continue;
+        }
+        match translation(&key.name, table, dir, docs) {
+            Ok(mut t) => {
+                t.lang = lang.to_string();
+                out.push(t);
+            }
+            Err(found) => errors.extend(found.iter().map(|(p, m)| at(p.unwrap_or(key.at), m))),
+        }
+    }
+    (out, errors)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn holds_key(table: &luna_data::Table) -> bool {
+    table.iter().any(|(k, _)| KEYS.contains(&k.name.as_str()))
+}
+
+/// The ids a top-level table read as levels of a dotted id joins into: each path of names down
+/// to a table holding a translation key.
+#[cfg(not(target_arch = "wasm32"))]
+fn dotted(name: &str, table: &luna_data::Table) -> Vec<String> {
+    if holds_key(table) {
+        return vec![name.to_string()];
+    }
+    let tables = table.iter().filter_map(|(k, v)| Some((k, v.as_table()?)));
+    tables
+        .flat_map(|(k, t)| dotted(&format!("{name}.{}", k.name), t))
+        .collect()
+}
+
+/// The text a key of a translation holds.
+#[cfg(not(target_arch = "wasm32"))]
+enum Held {
+    One(String),
+    /// Each string with its position.
+    List(Vec<(String, luna_data::Pos)>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Held {
+    fn one(&self) -> &str {
+        match self {
+            Held::One(s) => s,
+            Held::List(_) => "",
+        }
+    }
+
+    fn all(&self) -> Vec<String> {
+        match self {
+            Held::List(l) => l.iter().map(|x| x.0.clone()).collect(),
+            Held::One(_) => Vec::new(),
+        }
+    }
+}
+
+/// The key paths below `prefix` of an entry's table with what they hold, each at its last
+/// key's position (`examples.1.title = …` at `title`).
+#[cfg(not(target_arch = "wasm32"))]
+fn flatten<'a>(
+    prefix: &str,
+    table: &'a luna_data::Table,
+    out: &mut Vec<(String, luna_data::Pos, &'a luna_data::Item)>,
+) {
+    for (k, v) in table.iter() {
+        let path = match prefix {
+            "" => k.name.clone(),
+            _ => format!("{prefix}.{}", k.name),
+        };
+        match v.as_table() {
+            Some(t) => flatten(&path, t, out),
+            None => out.push((path, k.at, v)),
+        }
+    }
+}
+
+/// `n` of key path `examples.<n>.title`, counted from 1.
+#[cfg(not(target_arch = "wasm32"))]
+fn example_number(path: &str) -> Option<usize> {
+    let n = path.strip_prefix("examples.")?.strip_suffix(".title")?;
+    let digits = n.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| n.parse().ok()).flatten().filter(|n| *n > 0)
+}
+
+/// Translation `id` of table directory `dir`, read from its table `table`: of the operation
+/// of `docs` with that id whose file is in `dir`. Else every rule it breaks, each at its key's
+/// position or (`None`) at its id's.
+#[cfg(not(target_arch = "wasm32"))]
+fn translation(
+    id: &str,
+    table: &luna_data::Table,
+    dir: &str,
+    docs: &Parsed,
+) -> Result<Translation, Vec<(Option<luna_data::Pos>, String)>> {
+    use luna_data::{Pos, Value as Model};
+    let in_dir = |stem: &String| split_dir(stem).0 == dir;
+    let here = docs.files.iter().any(|(i, stem)| i == id && in_dir(stem));
+    let english = (docs.entries.iter()).find(|e| here && e.id == id && e.kind == "operation");
+    let Some(e) = english else {
+        let elsewhere = docs.files.iter().find(|(i, _)| i == id);
+        let own = docs.files.iter().filter(|(_, stem)| in_dir(stem));
+        let near = own.min_by_key(|(i, _)| crate::capability::edit_distance(id, i));
+        let why = match (elsewhere, near) {
+            (Some((_, stem)), _) => {
+                let (other, _) = split_dir(stem);
+                format!("{dir} documents no \"{id}\"; {other} does: translate it in its table")
+            }
+            (None, Some((n, _))) => format!("{dir} documents no \"{id}\"; nearest: {n}"),
+            (None, None) => format!("{dir} documents no \"{id}\""),
+        };
+        return Err(vec![(None, why)]);
+    };
+    let mut keys = Vec::new();
+    flatten("", table, &mut keys);
+    let mut problems: Vec<(Option<Pos>, String)> = Vec::new();
+    // Each key with its position, its value's and its text.
+    let mut held: Vec<(String, Pos, Pos, Held)> = Vec::new();
+    for (path, key_at, item) in keys.iter() {
+        let list = match path.as_str() {
+            "keywords" | "steps" => true,
+            "summary" | "details" | "goal" | "source" => false,
+            _ if example_number(path).is_some() => false,
+            _ => {
+                let takes =
+                    "summary, keywords, details, goal, steps, examples.<n>.title and source";
+                let m = format!("{id} is an operation; its translation takes {takes}, not {path}");
+                problems.push((Some(*key_at), m));
+                continue;
+            }
+        };
+        let text = match (&item.value, list) {
+            (Model::String(s), false) => Held::One(s.clone()),
+            (Model::Array(a), true) if a.iter().all(|i| i.as_str().is_some()) => {
+                let strings = a
+                    .iter()
+                    .map(|i| (i.as_str().unwrap_or("").to_string(), i.at));
+                Held::List(strings.collect())
+            }
+            (_, false) => {
+                problems.push((Some(*key_at), format!("{path} is a string")));
+                continue;
+            }
+            (_, true) => {
+                problems.push((Some(*key_at), format!("{path} is a list of strings")));
+                continue;
+            }
+        };
+        let empty = match &text {
+            Held::One(s) => s.is_empty(),
+            Held::List(l) => l.is_empty(),
+        };
+        if empty {
+            let m = format!("{path} is empty; leave a key out to serve its English");
+            problems.push((Some(*key_at), m));
+            continue;
+        }
+        held.push((path.clone(), *key_at, item.at, text));
+    }
+    let written = |key: &str| keys.iter().any(|k| k.0 == key);
+    let one = |key: &str| {
+        held.iter().find_map(|(k, key_at, _, t)| match t {
+            Held::One(s) if k == key => Some((s.as_str(), *key_at)),
+            _ => None,
+        })
+    };
+    let source = source_of(e);
+    if !written("summary") {
+        problems.push((None, "summary is missing".into()));
+    }
+    let hex = |s: &str| s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let written_source = one("source");
+    match written_source {
+        None if !written("source") => {
+            let m = format!("source is missing; the English hashes to \"{source}\"");
+            problems.push((None, m));
+        }
+        Some((s, at)) if !hex(s) => {
+            let m =
+                format!("source is 16 lower-case hex digits; the English hashes to \"{source}\"");
+            problems.push((Some(at), m));
+        }
+        _ => {}
+    }
+    // A stale translation's key whose English has no text any more is neither served nor
+    // failed: its translator drops it when updating the entry.
+    let fresh = written_source.is_some_and(|(s, _)| s == source);
+    let mut t = Translation {
+        source: written_source.map_or(String::new(), |(s, _)| s.to_string()),
         ..Default::default()
-    })
+    };
+    let tr = &mut t.entry;
+    (tr.id, tr.kind) = (id.to_string(), "operation".into());
+    tr.examples = vec![DocExample::default(); e.examples.len()];
+    // Each field compared with its English when fresh: what it is called, where, both texts.
+    let mut compared: Vec<(String, Pos, &str, &str)> = Vec::new();
+    for (path, key_at, at, text) in &held {
+        let number = example_number(path);
+        let lacks = match path.as_str() {
+            "goal" if e.goal.is_empty() => Some(format!("{id}'s English has no goal")),
+            "details" if e.details.is_empty() => Some(format!("{id}'s English has no details")),
+            "steps" if e.steps.is_empty() => Some(format!("{id}'s English has no steps")),
+            _ => match number {
+                Some(n) if n > e.examples.len() => Some(format!(
+                    "{id}'s English has no example {n}; it has {}",
+                    e.examples.len()
+                )),
+                Some(n) if e.examples[n - 1].title.is_empty() => {
+                    Some(format!("{id}'s English example {n} has no title"))
+                }
+                _ => None,
+            },
+        };
+        if let Some(m) = lacks {
+            if fresh {
+                problems.push((Some(*key_at), m));
+            }
+            continue;
+        }
+        // A multi-line string's line end before its closing quotes is not part of its text.
+        let block = text.one().strip_suffix('\n').unwrap_or(text.one());
+        match path.as_str() {
+            "summary" => {
+                tr.summary = text.one().to_string();
+                compared.push(("the summary".into(), *at, &e.summary, text.one()));
+            }
+            "keywords" => tr.keywords = text.all(),
+            "goal" => {
+                tr.goal = block.to_string();
+                compared.push(("the goal".into(), *at, &e.goal, block));
+            }
+            "details" => {
+                tr.details = block.to_string();
+                compared.push(("the details".into(), *at, &e.details, block));
+            }
+            "steps" => {
+                tr.steps = text.all();
+                if fresh && tr.steps.len() != e.steps.len() {
+                    let (n, m) = (tr.steps.len(), e.steps.len());
+                    problems.push((Some(*key_at), format!("{n} steps; its English has {m}")));
+                }
+                if let Held::List(l) = text {
+                    for (n, ((zh, at), en)) in l.iter().zip(&e.steps).enumerate() {
+                        compared.push((format!("step {}", n + 1), *at, en, zh));
+                    }
+                }
+            }
+            _ => {
+                if let Some(n) = number {
+                    tr.examples[n - 1].title = text.one().to_string();
+                    let en = &e.examples[n - 1].title;
+                    compared.push((format!("example {n}'s title"), *at, en, text.one()));
+                }
+            }
+        }
+    }
+    if fresh {
+        if let Some((_, at)) = one("summary").filter(|(s, _)| s.chars().count() > 160) {
+            problems.push((Some(at), "summary is longer than 160 characters".into()));
+        }
+        for (field, at, en, zh) in &compared {
+            problems.extend(
+                differences(field, en, zh)
+                    .into_iter()
+                    .map(|m| (Some(*at), m)),
+            );
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(t),
+        false => Err(problems),
+    }
+}
+
+/// How the code spans (compared as sets with counts) and the link targets of `field`'s
+/// translation `zh` differ from its English `en`.
+#[cfg(not(target_arch = "wasm32"))]
+fn differences(field: &str, en: &str, zh: &str) -> Vec<String> {
+    let (en, zh) = (markdown::spans(en), markdown::spans(zh));
+    let mut out = Vec::new();
+    let kinds = [
+        ("the code span", "the code span", &en.0, &zh.0),
+        ("the link to", "a link to", &en.1, &zh.1),
+    ];
+    for (lacks, has, en, zh) in kinds {
+        let count = |list: &Vec<String>, x: &String| list.iter().filter(|y| *y == x).count();
+        let mut seen = std::collections::BTreeSet::new();
+        for x in en.iter().filter(|x| seen.insert(*x)) {
+            if count(zh, x) < count(en, x) {
+                out.push(format!("{field} lacks {lacks} {x}"));
+            }
+        }
+        for x in zh.iter().filter(|x| seen.insert(*x)) {
+            out.push(format!("{field} has {has} {x}, which its English has not"));
+        }
+    }
+    out
 }
 
 /// The English an entry's translation is made from: its text under the keys a translation uses,
-/// empty fields left out (`summary`, `details`, `keywords`, `goal`, `steps`,
-/// `examples.<n>.title`, and an operation's `examples.<n>.code`, which its translated file
-/// copies).
+/// empty fields left out (`summary`, `details`, `keywords`, `goal`, `steps` and
+/// `examples.<n>.title`, its examples counted from 1). Example code is in no translation, so it
+/// is not in the view either.
 pub(crate) fn english_view(e: &DocEntry) -> Value {
     let mut view = serde_json::Map::new();
     let texts = [
@@ -288,19 +575,10 @@ pub(crate) fn english_view(e: &DocEntry) -> Value {
             view.insert(key.into(), json!(list));
         }
     }
-    let mut examples = serde_json::Map::new();
-    for (n, x) in e.examples.iter().enumerate() {
-        let mut example = serde_json::Map::new();
-        if !x.title.is_empty() {
-            example.insert("title".into(), json!(x.title));
-        }
-        if e.kind == "operation" {
-            example.insert("code".into(), json!(x.code));
-        }
-        if !example.is_empty() {
-            examples.insert(n.to_string(), Value::Object(example));
-        }
-    }
+    let titled = (e.examples.iter().enumerate()).filter(|(_, x)| !x.title.is_empty());
+    let examples: serde_json::Map<String, Value> = titled
+        .map(|(n, x)| ((n + 1).to_string(), json!({ "title": x.title })))
+        .collect();
     if !examples.is_empty() {
         view.insert("examples".into(), Value::Object(examples));
     }
@@ -512,7 +790,7 @@ impl DocStore {
                 else {
                     continue;
                 };
-                match packed_translations(key, lang, json, &docs.entries) {
+                match packed_translations(lang, json, &docs.entries) {
                     Ok(t) => docs.translations.extend(t),
                     Err(e) => docs
                         .errors
@@ -581,10 +859,10 @@ impl DocStore {
     }
 }
 
-/// The translations a pack holds as `docs/<key>.json`, in the table form `table` writes, of
-/// the module's `english` entries. An example index must be one of its English entry's.
+/// The translations a pack holds as `docs/<module>.<lang>.json`, in the table form `table`
+/// writes, of the module's `english` entries. An example's number must be one of its English
+/// entry's, counted from 1.
 fn packed_translations(
-    key: &str,
     lang: &str,
     json: &str,
     english: &[DocEntry],
@@ -615,15 +893,15 @@ fn packed_translations(
     let translation = |(id, t): (String, Table)| {
         let of = english.iter().find(|e| e.id == id);
         let count = of.map_or(0, |e| e.examples.len());
-        if let Some(n) = t.examples.keys().find(|n| **n >= count) {
+        if let Some(n) = t.examples.keys().find(|n| **n == 0 || **n > count) {
             return Err(format!(
-                "`{id}` titles examples.{n}, but its English has {count} examples"
+                "`{id}` titles examples.{n}, but its English has {count} examples, counted from 1"
             ));
         }
         let mut examples = vec![DocExample::default(); count];
         t.examples
             .into_iter()
-            .for_each(|(n, x)| examples[n].title = x.title);
+            .for_each(|(n, x)| examples[n - 1].title = x.title);
         let entry = DocEntry {
             id,
             summary: t.summary,
@@ -636,10 +914,8 @@ fn packed_translations(
         };
         Ok(Translation {
             lang: lang.to_string(),
-            file: format!("docs/{key}.json"),
             entry,
             source: t.source,
-            ..Default::default()
         })
     };
     tables.into_iter().map(translation).collect()
@@ -655,17 +931,22 @@ fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-/// Parses a module's doc files; its Markdown ones only with `markdown`. Files that do not load
-/// are in its `errors`.
+/// Whether doc file `name` is an operation's Markdown or a translation table.
+fn markdown_or_table(name: &str) -> bool {
+    name.ends_with(".md") || name.ends_with(".docs.toml")
+}
+
+/// Parses a module's doc files; its Markdown files and translation tables only with
+/// `markdown`. Files that do not load are in its `errors`.
 fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
     let mut docs = Parsed::default();
     #[cfg(not(target_arch = "wasm32"))]
-    let mut operations: Vec<(String, String)> = Vec::new();
-    // The browser reads no Markdown: its operations come from the pack.
+    let mut texts: Vec<(String, String)> = Vec::new();
+    // The browser reads no Markdown or TOML: its operations and translations come from the pack.
     let markdown = markdown && cfg!(not(target_arch = "wasm32"));
     for f in files
         .iter()
-        .filter(|f| markdown || !f.name().ends_with(".md"))
+        .filter(|f| markdown || !markdown_or_table(&f.name()))
     {
         let (name, text): (Cow<str>, Option<Cow<str>>) = match f {
             Text::Embedded(path, text) => {
@@ -685,8 +966,8 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
             continue;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if name.ends_with(".md") {
-            operations.push((name.into_owned(), text.into_owned()));
+        if markdown_or_table(&name) {
+            texts.push((name.into_owned(), text.into_owned()));
             continue;
         }
         match parse_doc_file(&text) {
@@ -695,64 +976,32 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    markdown_files(operations, &mut docs);
+    markdown_files(texts, &mut docs);
     docs
 }
 
-/// Reads `(name, text)` Markdown files into `docs`: operations, and translations, each of which
-/// must name its English file by its stem (`<stem>.<lang>.md`) and hold that file's id.
+/// Reads `(name, text)` Markdown files and translation tables into `docs`: every `*.md` an
+/// operation, whatever its name, and every `<lang>.docs.toml` the translations of the
+/// operations of its directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn markdown_files(files: Vec<(String, String)>, docs: &mut Parsed) {
-    let mut english: Vec<(&str, String)> = Vec::new();
-    let mut translated: Vec<(&str, &str, Translation)> = Vec::new();
-    for (name, text) in &files {
-        let stem = name.strip_suffix(".md").unwrap_or(name);
-        // An English operation's file name holds no dot before `.md`; its directories may.
-        let file = stem.rsplit(['/', '\\']).next().unwrap_or(stem);
-        let tagged = file.rsplit_once('.').map(|(_, tag)| tag);
-        let parsed = match tagged.map(|tag| (&stem[..stem.len() - tag.len() - 1], tag)) {
-            Some((of, tag)) => parse_translation(text).map(|mut t| {
-                t.lang = tag.to_string();
-                translated.push((name, of, t));
-            }),
-            None => parse_operation(text).map(|e| {
-                english.push((stem, e.id.clone()));
+    let (tables, operations): (Vec<_>, Vec<_>) = files
+        .iter()
+        .partition(|(name, _)| name.ends_with(".docs.toml"));
+    for (name, text) in operations {
+        match parse_operation(text) {
+            Ok(e) => {
+                let stem = name.strip_suffix(".md").unwrap_or(name);
+                docs.files.push((e.id.clone(), stem.to_string()));
                 docs.entries.push(e);
-            }),
-        };
-        if let Err(found) = parsed {
-            docs.errors.extend(found.iter().map(|d| located(name, d)));
+            }
+            Err(found) => docs.errors.extend(found.iter().map(|d| located(name, d))),
         }
     }
-    docs.files.extend(
-        english
-            .iter()
-            .map(|(stem, id)| (id.clone(), stem.to_string())),
-    );
-    for (name, of, mut t) in translated {
-        let id = english.iter().find(|(stem, _)| *stem == of).map(|e| &e.1);
-        let problem = match (crate::lang::spelling(&t.lang), id) {
-            (Err(e), _) => Some(format!("doc file {name}: {e}")),
-            (Ok(tag), _) if tag != t.lang => {
-                Some(format!("doc file {name}: write the language as {tag}"))
-            }
-            (_, None) => Some(format!(
-                "doc file {name}: {of}.md, the English file it translates, is not beside it; a \
-                 translation is named <English file's stem>.<language>.md"
-            )),
-            (_, Some(id)) if *id != t.entry.id => Some(format!(
-                "doc file {name}:{}:1: `id` is \"{}\"; its English file's is \"{id}\"",
-                t.lines.id, t.entry.id
-            )),
-            _ => None,
-        };
-        match problem {
-            Some(p) => docs.errors.push(p),
-            None => {
-                t.file = name.to_string();
-                docs.translations.push(t);
-            }
-        }
+    for (name, text) in tables {
+        let (translations, errors) = read_table(name, text, docs);
+        docs.translations.extend(translations);
+        docs.errors.extend(errors);
     }
 }
 
@@ -775,7 +1024,8 @@ fn read(_: &Path) -> Option<String> {
     None
 }
 
-/// The `*.luna` and `*.md` files of a hot module's doc directory, sorted by name.
+/// The `*.luna` and `*.md` files and the translation tables of a hot module's doc directory,
+/// sorted by name.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -783,7 +1033,12 @@ pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
     };
     let mut paths: Vec<PathBuf> = read
         .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "luna" || e == "md"))
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map_or(Cow::Borrowed(""), |n| n.to_string_lossy());
+            name.ends_with(".luna") || markdown_or_table(&name)
+        })
         .collect();
     paths.sort();
     paths.into_iter().map(Text::File).collect()

@@ -166,13 +166,10 @@ impl Module for CoreModule {
             "crates/luna-app/docs/disable_enable.md",
             "crates/luna-app/docs/edit_entities.md",
             "crates/luna-app/docs/find.md",
-            "crates/luna-app/docs/find.zh-Hans.md",
             "crates/luna-app/docs/hot_reload.md",
-            "crates/luna-app/docs/hot_reload.zh-Hans.md",
             "crates/luna-app/docs/save_restore.md",
-            "crates/luna-app/docs/save_restore.zh-Hans.md",
             "crates/luna-app/docs/write.md",
-            "crates/luna-app/docs/write.zh-Hans.md",
+            "crates/luna-app/docs/zh-Hans.docs.toml",
         );
         files.extend([luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat());
         files

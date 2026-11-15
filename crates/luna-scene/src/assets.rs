@@ -321,9 +321,8 @@ impl Module for AssetsModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-scene/docs/assets/edit_files.md",
-            "crates/luna-scene/docs/assets/edit_files.zh-Hans.md",
             "crates/luna-scene/docs/assets/residency.md",
-            "crates/luna-scene/docs/assets/residency.zh-Hans.md",
+            "crates/luna-scene/docs/assets/zh-Hans.docs.toml",
         );
         files.push((
             "crates/luna-scene/docs/assets/assets.luna",

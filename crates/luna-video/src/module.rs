@@ -73,7 +73,7 @@ impl Module for VideoModule {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         let mut files = luna_app::doc_files!(
             "crates/luna-video/docs/play_ogv.md",
-            "crates/luna-video/docs/play_ogv.zh-Hans.md",
+            "crates/luna-video/docs/zh-Hans.docs.toml",
         );
         files.push((
             "crates/luna-video/docs/video.luna",

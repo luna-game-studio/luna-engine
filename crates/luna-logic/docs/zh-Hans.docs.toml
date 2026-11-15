@@ -1,0 +1,9 @@
+["op.logic.state_machine"]
+summary = "用数据定义的状态机驱动实体在各个状态间切换，并读取它的变化。"
+keywords = ["状态机"]
+source = "5045c1c7d2dc19a4"
+
+["op.logic.timer"]
+summary = "按计时器执行某件事：生成一个 `Timer`，再读取它的 `TimerFired` 事件。"
+keywords = ["计时器"]
+source = "b14c107e95f2010f"

@@ -260,7 +260,12 @@ fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
         path: path.into(),
         data,
     };
-    for index in [usize::MAX.to_string(), "4000000000".into(), "1".into()] {
+    for index in [
+        usize::MAX.to_string(),
+        "4000000000".into(),
+        "2".into(),
+        "0".into(),
+    ] {
         let mut examples = serde_json::Map::new();
         examples.insert(index.clone(), serde_json::json!({ "title": "挥手" }));
         let table = serde_json::json!({ "op.packed.wave": {
@@ -283,7 +288,7 @@ fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
         let got = app.invoke("docs.get", ask).unwrap();
         assert_eq!(
             got["entry"]["lang"], "en",
-            "examples.{index} is past the entry's one example: {got}"
+            "examples.{index} is not the entry's one example, examples.1: {got}"
         );
     }
 }
@@ -312,31 +317,14 @@ wave
 ```
 "#;
 
-/// The whole body translated, the first example's title left to English; made from an older
-/// English.
-const WAVE_ZH: &str = r#"+++
-id = "op.ops.wave"
+/// The ops module's Chinese table: the goal, the steps and the second example's title
+/// translated, the first example's title left to English; made from an older English.
+const WAVE_ZH: &str = r#"["op.ops.wave"]
 summary = "向镜头挥手。"
+goal = "单位挥手。"
+steps = ["举起手。", "挥动它。"]
+examples.2.title = "挥两次"
 source = "0000000000000000"
-+++
-
-单位挥手。
-
-1. 举起手。
-2. 挥动它。
-
-## Example
-
-```text
-wave
-```
-
-## Example: 挥两次
-
-```text
-wave
-wave
-```
 "#;
 
 struct Ops;
@@ -348,7 +336,7 @@ impl luna::luna_app::Module for Ops {
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![
             ("crates/game-ops/docs/wave.md", WAVE),
-            ("crates/game-ops/docs/wave.zh-Hans.md", WAVE_ZH),
+            ("crates/game-ops/docs/zh-Hans.docs.toml", WAVE_ZH),
         ]
     }
     fn load(
