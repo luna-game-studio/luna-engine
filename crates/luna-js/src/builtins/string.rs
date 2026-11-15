@@ -13,12 +13,13 @@ pub(super) fn install(rt: &mut Runtime) {
     let class = Class::String(rt.string("").into());
     let prototype = rt.alloc_object(&object_prototype, Vec::new(), Vec::new(), class);
     rt.set_intrinsic(Intrinsic::StringPrototype, prototype.clone().into());
-    let string = rt.constructor("String", 1, call, construct, Value::UNDEFINED, &prototype);
-    rt.set_intrinsic(Intrinsic::String, string.into());
+    let string = rt.native_constructor("String", 1, call, construct, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::String, string.clone().into());
     rt.methods(
         &prototype,
         &[("toString", 0, this_string), ("valueOf", 0, this_string)],
     );
+    rt.link(&string, &prototype);
 }
 
 /// `String(value)`: the value as a string, a symbol as its description.

@@ -11,17 +11,11 @@ use crate::string::StringBuilder;
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::ArrayPrototype);
-    let array = rt.constructor(
-        "Array",
-        1,
-        construct,
-        construct,
-        Value::UNDEFINED,
-        &prototype,
-    );
+    let array = rt.native_constructor("Array", 1, construct, construct, Value::UNDEFINED);
     rt.set_intrinsic(Intrinsic::Array, array.clone().into());
     rt.method(&array, "isArray", 1, is_array);
     rt.methods(&prototype, &[("join", 1, join), ("push", 1, push)]);
+    rt.link(&array, &prototype);
 }
 
 /// `Array(...)` and `new Array(...)`: an array of the length a single number gives, or of

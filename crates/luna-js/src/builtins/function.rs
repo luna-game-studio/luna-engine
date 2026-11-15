@@ -16,15 +16,16 @@ const MAX_ARGUMENTS: usize = 65_535;
 
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::FunctionPrototype);
-    let function = rt.constructor(
-        "Function",
-        1,
-        construct,
-        construct,
-        Value::UNDEFINED,
-        &prototype,
-    );
-    rt.set_intrinsic(Intrinsic::Function, function.into());
+    let function = rt.native_constructor("Function", 1, construct, construct, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::Function, function.clone().into());
+    // `caller` and `arguments` of a function throw, read or written.
+    let thrower = rt.intrinsic(Intrinsic::ThrowTypeError);
+    let restricted = Descriptor::accessor(thrower.clone(), thrower, Flags::CONFIGURABLE);
+    for name in ["caller", "arguments"] {
+        let key = rt.name(name);
+        rt.define_own_property(&prototype, &key, &restricted)
+            .expect("an ordinary object takes a property");
+    }
     rt.methods(
         &prototype,
         &[
@@ -41,14 +42,7 @@ pub(super) fn install(rt: &mut Runtime) {
         has_instance,
         Flags::NONE,
     );
-    // `caller` and `arguments` of a function throw, read or written.
-    let thrower = rt.intrinsic(Intrinsic::ThrowTypeError);
-    let restricted = Descriptor::accessor(thrower.clone(), thrower, Flags::CONFIGURABLE);
-    for name in ["caller", "arguments"] {
-        let key = rt.name(name);
-        rt.define_own_property(&prototype, &key, &restricted)
-            .expect("an ordinary object takes a property");
-    }
+    rt.link(&function, &prototype);
 }
 
 /// `Function(...)`: compiling a function from text.

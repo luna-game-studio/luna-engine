@@ -31,16 +31,16 @@ pub(crate) fn arg(args: &[Value], index: usize) -> Value {
 /// Creates the built-in objects of the current realm, which has its global object and the
 /// prototypes the engine itself needs.
 pub(crate) fn install(rt: &mut Runtime) {
-    // In the order official QuickJS creates them: it is the order of the global object's keys.
     object::install(rt);
     function::install(rt);
     error::install(rt);
     array::install(rt);
-    global::install(rt);
     string::install(rt);
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    // Last: the global object names what the others made.
+    global::install(rt);
 }
 
 impl Runtime {
@@ -99,25 +99,14 @@ impl Runtime {
         );
     }
 
-    /// A constructor of the current realm that is the property `name` of the global object,
-    /// with `prototype` as its `prototype` and itself as that object's `constructor`.
-    pub(crate) fn constructor(
-        &mut self,
-        name: &str,
-        length: u32,
-        call: NativeFn,
-        construct: NativeFn,
-        data: Value,
-        prototype: &Object,
-    ) -> Object {
-        let function = self.native_constructor(name, length, call, construct, data);
+    /// Makes `prototype` the `prototype` of the constructor `function`, and `function` its
+    /// `constructor`. An intrinsic's keys are in the order official QuickJS has them, where
+    /// these two come after the functions of each object.
+    pub(crate) fn link(&mut self, function: &Object, prototype: &Object) {
         let (object, key) = (prototype.clone().into(), Name::fixed(Atom::PROTOTYPE));
-        self.define(&function, &key, object, Flags::NONE);
+        self.define(function, &key, object, Flags::NONE);
         let key = Name::fixed(Atom::CONSTRUCTOR);
         self.define(prototype, &key, function.clone().into(), HIDDEN);
-        let (global, key) = (self.global(), self.name(name));
-        self.define(&global, &key, function.clone().into(), HIDDEN);
-        function
     }
 
     /// The intrinsic `which` of the current realm, an object.

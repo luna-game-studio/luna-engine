@@ -14,3 +14,7 @@ oxc_parser = "0.158"
 oxc_semantic = "0.158"
 oxc_span = "0.158"
 oxc_syntax = "0.158"
+
+[dev-dependencies]
+# Official QuickJS: what the corpus and the generated programs are compared with.
+luna-js-oracle = { path = "../luna-js-oracle" }

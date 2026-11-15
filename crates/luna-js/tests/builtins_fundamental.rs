@@ -491,3 +491,14 @@ fn the_prototype_of_object_prototype_cannot_be_changed() {
         print(Object.getPrototypeOf(Object.prototype));";
     assert_eq!(printed(source), "true\ntrue true\nnull\n");
 }
+
+#[test]
+fn the_functions_of_a_script_are_keys_of_the_global_object_before_its_vars() {
+    let keys = printed(
+        "var a = 1; function f() {} var b; function g() {}
+         var names = Object.getOwnPropertyNames(globalThis), last = [];
+         for (var i = names.length - 7; i < names.length; i++) last.push(names[i]);
+         print(last.join())",
+    );
+    assert_eq!(keys, "f,g,a,b,names,last,i\n");
+}

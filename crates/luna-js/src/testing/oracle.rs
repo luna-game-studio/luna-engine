@@ -1,0 +1,161 @@
+//! Comparing `luna-js` with an oracle, another engine that ran the same program: what
+//! each printed and how each ended. Values are printed by [`PRINTER`], JavaScript both
+//! engines run, so how a host prints is not compared; messages and `stack` never are.
+
+use std::fmt::Write;
+
+use super::{Host, Printed};
+use crate::atom::Atom;
+use crate::front::Goal;
+use crate::heap::{Ref, Value};
+use crate::object::{Call, Completion};
+use crate::runtime::Runtime;
+use crate::string::JsString;
+
+/// How many back-edges and calls a program may run before it counts as one that does not
+/// end.
+const STEPS: u64 = 200_000_000;
+
+/// The printer: `show(value)` is a value as text, and `out(...values)` prints the values
+/// shown, a space between them. An error shows as its `name`, never its message.
+pub const PRINTER: &str = r#"function show(value, depth) {
+    if (value === null) return "null";
+    var type = typeof value;
+    if (type === "string") return '"' + value + '"';
+    if (type === "number") return value === 0 && 1 / value < 0 ? "-0" : "" + value;
+    if (type === "symbol") return "Symbol(" + show(value.description) + ")";
+    if (type === "function") return "function " + show(value.name);
+    if (type !== "object") return "" + value;
+    depth = depth | 0;
+    if (depth > 3) return "...";
+    var tag = Object.prototype.toString.call(value), parts = [], i;
+    if (tag === "[object Error]") return "Error(" + show(value.name) + ")";
+    if (tag === "[object Array]") {
+        for (i = 0; i < value.length; i++)
+            parts.push(i in value ? show(value[i], depth + 1) : "hole");
+        return "[" + parts.join(", ") + "]";
+    }
+    var keys = Object.keys(value);
+    for (i = 0; i < keys.length; i++)
+        parts.push(keys[i] + ": " + show(value[keys[i]], depth + 1));
+    return (tag === "[object Object]" ? "" : tag) + "{" + parts.join(", ") + "}";
+}
+function out() {
+    var line = [], i;
+    for (i = 0; i < arguments.length; i++) line.push(show(arguments[i]));
+    print(line.join(" "));
+}
+"#;
+
+/// How a program ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// It ran to its end.
+    Normal,
+    /// It threw what nothing caught.
+    Threw {
+        /// The name of the constructor of what was thrown: `constructor.name` read from
+        /// it, and empty when that is not a string.
+        constructor: String,
+    },
+    /// It is not a program: no part of it ran.
+    SyntaxError,
+}
+
+/// What a program did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// What `print` wrote: a line per call, the arguments as strings with a space between
+    /// them. Printable ASCII is written as itself; every other UTF-16 code unit, and the
+    /// backslash, as `\uXXXX`.
+    pub printed: String,
+    /// How it ended.
+    pub ended: Ended,
+}
+
+/// The program both engines run for `source`: the printer, then `source`.
+pub fn program(source: &str) -> String {
+    format!("{PRINTER}{source}")
+}
+
+/// Appends `string` to `line` as [`Outcome::printed`] writes it.
+fn escape(line: &mut String, string: &JsString) {
+    for unit in string.units() {
+        match unit {
+            0x20..=0x7e if unit != u16::from(b'\\') => line.push(char::from(unit as u8)),
+            _ => write!(line, "\\u{unit:04x}").expect("a string takes what is written"),
+        }
+    }
+}
+
+/// `print(...values)`: a line of the values as strings, a space between them.
+fn print(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let mut line = String::new();
+    for (index, value) in args.iter().enumerate() {
+        if index > 0 {
+            line.push(' ');
+        }
+        escape(&mut line, &call.rt.to_string(value)?);
+    }
+    line.push('\n');
+    let printed: Ref<Printed> = call.data.to_ref().expect("print's data is its output");
+    printed.0.borrow_mut().push_str(&line);
+    Ok(Value::UNDEFINED)
+}
+
+/// The name of the constructor of `thrown`, when it has one that is a string.
+fn constructor_of(rt: &mut Runtime, thrown: &Value) -> String {
+    let mut name = String::new();
+    let constructor = rt.get_v(thrown, Atom::CONSTRUCTOR);
+    let named = constructor.and_then(|constructor| rt.get_v(&constructor, Atom::NAME));
+    if let Some(named) = named.ok().and_then(|named| JsString::from_value(&named)) {
+        escape(&mut name, &named);
+    }
+    name
+}
+
+/// Runs `source` as a script of a new realm of `luna-js` whose global object has `print`.
+/// Fails when the program did not end.
+pub fn run(source: &str) -> Result<Outcome, String> {
+    let mut host = Host::printing(print);
+    let name = "program.js";
+    if host.rt.compile(name, source, Goal::Script).is_err() {
+        let (printed, ended) = (String::new(), Ended::SyntaxError);
+        return Ok(Outcome { printed, ended });
+    }
+    host.rt.set_step_limit(Some(STEPS));
+    let ended = match host.run(name, source) {
+        Ok(_) => Ended::Normal,
+        Err(thrown) if !thrown.catchable => Err("the program did not end on luna-js")?,
+        Err(thrown) => Ended::Threw {
+            constructor: constructor_of(&mut host.rt, &thrown.value),
+        },
+    };
+    let printed = host.take_output();
+    Ok(Outcome { printed, ended })
+}
+
+/// What differs between what the program called `name` did on `luna-js` and on the
+/// oracle: the first printed line that differs, else how the two ended. `None` when
+/// nothing differs.
+pub fn difference(name: &str, luna: &Outcome, oracle: &Outcome) -> Option<String> {
+    let (ours, theirs) = (luna.printed.lines(), oracle.printed.lines());
+    let (mut ours, mut theirs) = (ours.fuse(), theirs.fuse());
+    for line in 1.. {
+        let absent = "nothing";
+        match (ours.next(), theirs.next()) {
+            (None, None) => break,
+            (ours, theirs) if ours == theirs => {}
+            (ours, theirs) => {
+                let (ours, theirs) = (ours.unwrap_or(absent), theirs.unwrap_or(absent));
+                return Some(format!(
+                    "{name}: printed line {line} differs\n  luna-js: {ours}\n  oracle:  {theirs}"
+                ));
+            }
+        }
+    }
+    (luna.ended != oracle.ended).then(|| {
+        let (ours, theirs) = (&luna.ended, &oracle.ended);
+        format!("{name}: the program ended differently\n  luna-js: {ours:?}\n  oracle:  {theirs:?}")
+    })
+}

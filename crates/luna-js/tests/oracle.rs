@@ -1,0 +1,84 @@
+//! The corpus: programs whose behaviour ECMA-262 leaves to the implementation, where
+//! `luna-js` does what official QuickJS does.
+
+mod quickjs;
+
+use std::path::{Path, PathBuf};
+
+use luna_js::testing::oracle::{Ended, Outcome, difference, program, run};
+use quickjs::compare;
+
+/// Where the corpus is.
+fn corpus() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle")
+}
+
+#[test]
+fn every_corpus_program_gives_the_oracles_values_and_exception_kinds() {
+    let mut files: Vec<_> = std::fs::read_dir(corpus())
+        .expect("the corpus")
+        .map(|file| file.expect("a corpus file").path())
+        .collect();
+    files.sort();
+    assert!(files.len() >= 4, "the corpus has its files");
+    let mut differences = Vec::new();
+    for file in files {
+        let name = file.file_name().expect("a file name").to_string_lossy();
+        let source = std::fs::read_to_string(&file).expect("a corpus file is text");
+        assert!(source.starts_with("//"), "{name} says what it covers");
+        differences.extend(compare(&name, &source));
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn a_difference_names_the_corpus_file_and_the_first_differing_line() {
+    // An error of luna-js has an own `stack`; one of official QuickJS inherits an accessor.
+    let source = "out('same'); out(Object.getOwnPropertyNames(new Error('m'))); out('later')";
+    let found = compare("stack.js", source).expect("the keys differ");
+    let mut lines = found.lines();
+    assert_eq!(lines.next(), Some("stack.js: printed line 2 differs"));
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("  luna-js: "))
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("  oracle:  "))
+    );
+
+    assert_eq!(compare("same.js", "out(1, 'a', [null, {}])"), None);
+
+    let outcome = |printed: &str, ended| Outcome {
+        printed: printed.to_string(),
+        ended,
+    };
+    let constructor = "TypeError".to_string();
+    let (ours, theirs) = (
+        outcome("1\n", Ended::Threw { constructor }),
+        outcome("1\n", Ended::Normal),
+    );
+    let ended = difference("ends.js", &ours, &theirs).expect("the endings differ");
+    assert!(
+        ended.starts_with("ends.js: the program ended differently"),
+        "{ended}"
+    );
+    let missing =
+        difference("less.js", &outcome("", Ended::Normal), &theirs).expect("a line is missing");
+    assert!(
+        missing.contains("printed line 1 differs") && missing.contains("luna-js: nothing"),
+        "{missing}"
+    );
+}
+
+#[test]
+fn a_name_the_corpus_leaves_for_later_is_one_luna_js_does_not_have() {
+    let file = corpus().join("intrinsic_property_order.js");
+    let source = std::fs::read_to_string(file).expect("a corpus file is text");
+    let listed = format!("{source}\nprint(built.join(' '));");
+    let ran = run(&program(&listed)).expect("the program ends");
+    let built = ran.printed.lines().last();
+    assert_eq!(built, Some(""), "take these out of their `later` lists");
+}

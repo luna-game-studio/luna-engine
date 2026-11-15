@@ -11,12 +11,13 @@ pub(super) fn install(rt: &mut Runtime) {
     let class = Class::Boolean(Value::boolean(false));
     let prototype = rt.alloc_object(&object_prototype, Vec::new(), Vec::new(), class);
     rt.set_intrinsic(Intrinsic::BooleanPrototype, prototype.clone().into());
-    let boolean = rt.constructor("Boolean", 1, call, construct, Value::UNDEFINED, &prototype);
-    rt.set_intrinsic(Intrinsic::Boolean, boolean.into());
+    let boolean = rt.native_constructor("Boolean", 1, call, construct, Value::UNDEFINED);
+    rt.set_intrinsic(Intrinsic::Boolean, boolean.clone().into());
     rt.methods(
         &prototype,
         &[("toString", 0, to_string), ("valueOf", 0, value_of)],
     );
+    rt.link(&boolean, &prototype);
 }
 
 fn call(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

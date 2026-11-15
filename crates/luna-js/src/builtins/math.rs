@@ -1,6 +1,6 @@
 //! `Math`, as far as test262's harness needs it to load: `pow`.
 
-use super::{HIDDEN, arg};
+use super::arg;
 use crate::heap::Value;
 use crate::object::{Call, Completion};
 use crate::realm::Intrinsic;
@@ -10,8 +10,6 @@ pub(super) fn install(rt: &mut Runtime) {
     let math = rt.new_object();
     rt.set_intrinsic(Intrinsic::Math, math.clone().into());
     rt.method(&math, "pow", 2, pow);
-    let (global, key) = (rt.global(), rt.name("Math"));
-    rt.define(&global, &key, math.into(), HIDDEN);
 }
 
 fn pow(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

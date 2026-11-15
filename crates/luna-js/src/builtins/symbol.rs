@@ -29,7 +29,7 @@ const WELL_KNOWN: [(&str, Atom); 13] = [
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.new_object();
     rt.set_intrinsic(Intrinsic::SymbolPrototype, prototype.clone().into());
-    let symbol = rt.constructor("Symbol", 0, call, construct, Value::UNDEFINED, &prototype);
+    let symbol = rt.native_constructor("Symbol", 0, call, construct, Value::UNDEFINED);
     rt.set_intrinsic(Intrinsic::Symbol, symbol.clone().into());
     rt.methods(&symbol, &[("for", 1, symbol_for), ("keyFor", 1, key_for)]);
     for (name, atom) in WELL_KNOWN {
@@ -51,6 +51,7 @@ pub(super) fn install(rt: &mut Runtime) {
     let key = Name::fixed(Atom::SYMBOL_TO_STRING_TAG);
     rt.define(&prototype, &key, tag, Flags::CONFIGURABLE);
     rt.getter(&prototype, "description", description);
+    rt.link(&symbol, &prototype);
 }
 
 /// `Symbol(description)`: a new symbol.

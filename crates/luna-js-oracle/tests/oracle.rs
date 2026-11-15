@@ -1,0 +1,77 @@
+//! Official QuickJS as an oracle: what a program prints on it and how the program ends.
+
+use std::path::Path;
+
+use luna_js_oracle::{COMMIT, Ended, Outcome, run, sources_in};
+
+fn ran(source: &str) -> Outcome {
+    run(source).expect("official QuickJS runs the program")
+}
+
+#[test]
+fn the_oracle_prints_what_the_program_prints_and_reports_a_thrown_constructor() {
+    let printed = ran("print(1 + 1, 'two'); print(); print([1, 2] + '')");
+    assert_eq!(printed.printed, "2 two\n\n1,2\n");
+    assert_eq!(printed.ended, Ended::Normal);
+
+    // What is not printable ASCII is written as its UTF-16 code units.
+    let escaped = ran(r"print('a\\b\n', 'é', '\u{1F600}', '\uD800')");
+    assert_eq!(
+        escaped.printed,
+        "a\\u005cb\\u000a \\u00e9 \\ud83d\\ude00 \\ud800\n"
+    );
+
+    let threw = ran("print('before'); null.x; print('after')");
+    assert_eq!(threw.printed, "before\n");
+    let constructor = "TypeError".to_string();
+    assert_eq!(threw.ended, Ended::Threw { constructor });
+
+    let own = ran("function Mine() {} throw new Mine()");
+    let constructor = "Mine".to_string();
+    assert_eq!(own.ended, Ended::Threw { constructor });
+    let number = ran("throw 1");
+    let constructor = "Number".to_string();
+    assert_eq!(number.ended, Ended::Threw { constructor });
+    // What has no constructor to read has no name.
+    let constructor = String::new();
+    assert_eq!(ran("throw null").ended, Ended::Threw { constructor });
+
+    // A program that does not parse runs no part of itself; one that throws a
+    // SyntaxError of its own ran.
+    let unparsed = ran("print('never'); let let = 1");
+    assert_eq!(unparsed.printed, "");
+    assert_eq!(unparsed.ended, Ended::SyntaxError);
+    let constructor = "SyntaxError".to_string();
+    let thrown = ran("throw new SyntaxError('mine')");
+    assert_eq!(thrown.ended, Ended::Threw { constructor });
+
+    // Each run is a new realm, and a program that never ends is ended.
+    assert_eq!(ran("globalThis.kept = 1").ended, Ended::Normal);
+    assert_eq!(ran("print(typeof kept)").printed, "undefined\n");
+    let endless = run("for (;;) {}").unwrap_err();
+    assert!(endless.contains("did not end"), "{endless}");
+}
+
+#[test]
+fn missing_quickjs_sources_fail_naming_the_fetch_script() {
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-sources-here");
+    let failed = sources_in(Some(nowhere.clone())).unwrap_err();
+    assert!(failed.contains("tools/fetch-js-sources.sh"), "{failed}");
+    assert!(
+        failed.contains(&nowhere.join("quickjs").display().to_string()),
+        "{failed}"
+    );
+}
+
+#[test]
+fn the_oracle_is_the_pinned_commit() {
+    let pins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../luna-js/sources.toml");
+    let pins = std::fs::read_to_string(pins).expect("the pins are readable");
+    let quickjs = pins.split("[quickjs]").nth(1).expect("a pin of QuickJS");
+    let pinned = quickjs
+        .lines()
+        .find_map(|line| line.strip_prefix("commit = "))
+        .expect("the pinned commit")
+        .trim_matches('"');
+    assert_eq!(COMMIT, pinned);
+}

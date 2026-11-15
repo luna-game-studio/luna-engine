@@ -55,15 +55,15 @@ impl Intrinsic {
     const COUNT: usize = Intrinsic::Math as usize + 1;
 }
 
-/// The prototypes of `Error` and of the native errors, with their `name`.
-const ERRORS: [(Intrinsic, &str); 7] = [
-    (Intrinsic::ErrorPrototype, "Error"),
-    (Intrinsic::EvalErrorPrototype, "EvalError"),
-    (Intrinsic::RangeErrorPrototype, "RangeError"),
-    (Intrinsic::ReferenceErrorPrototype, "ReferenceError"),
-    (Intrinsic::SyntaxErrorPrototype, "SyntaxError"),
-    (Intrinsic::TypeErrorPrototype, "TypeError"),
-    (Intrinsic::UriErrorPrototype, "URIError"),
+/// The prototypes of `Error` and of the native errors.
+const ERRORS: [Intrinsic; 7] = [
+    Intrinsic::ErrorPrototype,
+    Intrinsic::EvalErrorPrototype,
+    Intrinsic::RangeErrorPrototype,
+    Intrinsic::ReferenceErrorPrototype,
+    Intrinsic::SyntaxErrorPrototype,
+    Intrinsic::TypeErrorPrototype,
+    Intrinsic::UriErrorPrototype,
 ];
 
 /// A `let`, `const` or class binding of the top level of a realm's scripts.
@@ -151,36 +151,19 @@ impl Runtime {
         let array_prototype = self.array_with_proto(&object_prototype, Vec::new());
         self.set_intrinsic(Intrinsic::ArrayPrototype, array_prototype.into());
 
-        let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
         let thrower = self.native_function("", 0, throw_type_error, Value::UNDEFINED);
         self.set_intrinsic(Intrinsic::ThrowTypeError, thrower.into());
 
         let mut error_prototype = object_prototype;
-        for (which, name) in ERRORS {
+        for which in ERRORS {
             let prototype = self.object_with_proto(&error_prototype);
-            let name = JsString::from_str(&mut self.heap, name);
-            let fields = [(Atom::NAME, name), (Atom::MESSAGE, empty.clone())];
-            for (key, value) in fields {
-                let field = Descriptor::data(value.into(), hidden);
-                self.define_own_property(&prototype, &Name::fixed(key), &field)
-                    .expect("an ordinary object defines a property without running code");
-            }
             if which == Intrinsic::ErrorPrototype {
                 error_prototype = prototype.clone().into();
             }
             self.set_intrinsic(which, prototype.into());
         }
 
-        // The global object, with the value properties scripts cannot do without.
         let global = self.new_object();
-        let values = [
-            (Atom::UNDEFINED, Value::UNDEFINED),
-            (Atom::NAN, Value::number(f64::NAN)),
-            (Atom::INFINITY, Value::number(f64::INFINITY)),
-        ];
-        for (key, value) in values {
-            self.add_property(&global, &Name::fixed(key), Flags::NONE, value);
-        }
         self.heap.get_mut(&realm).global = global.into();
         crate::builtins::install(self);
 
@@ -419,14 +402,21 @@ impl Runtime {
                 return Err(cannot(self, name));
             }
         }
+        let flags = Flags::WRITABLE.with(Flags::ENUMERABLE);
+        let binding = Descriptor::data(Value::UNDEFINED, flags);
+        // A function's property comes before a `var`'s: it is made here, and the script's
+        // first instructions give it its function.
+        for name in &globals.functions {
+            if self.get_own_property(&global, name.atom())?.is_none() {
+                self.define_own_property(&global, name, &binding)?;
+            }
+        }
         for name in &globals.vars {
             let has = self.get_own_property(&global, name.atom())?.is_some();
             if !has && !extensible {
                 return Err(cannot(self, name));
             }
             if !has {
-                let flags = Flags::WRITABLE.with(Flags::ENUMERABLE);
-                let binding = Descriptor::data(Value::UNDEFINED, flags);
                 self.define_own_property(&global, name, &binding)?;
             }
         }

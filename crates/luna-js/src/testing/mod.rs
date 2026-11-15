@@ -1,15 +1,16 @@
-//! What tests run scripts with: a host whose `print` collects what a script writes, and
-//! the test262 runner.
+//! What tests run scripts with: a host whose `print` collects what a script writes, the
+//! test262 runner, and the comparison with an oracle.
 
 #![forbid(unsafe_code)]
 
+pub mod oracle;
 pub mod test262;
 
 use std::cell::RefCell;
 
 use crate::atom::Atom;
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
-use crate::object::{Call, Completion, Descriptor, Flags, JsObject};
+use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;
 
@@ -55,6 +56,12 @@ pub struct Host {
 impl Host {
     /// A new runtime and realm.
     pub fn new() -> Host {
+        Host::printing(print)
+    }
+
+    /// A new runtime and realm whose `print` is `print`, which writes what it is given to
+    /// its data.
+    fn printing(print: NativeFn) -> Host {
         let mut rt = Runtime::new();
         rt.new_realm();
         let printed = rt.heap.alloc(Printed(RefCell::default()));

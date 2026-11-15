@@ -1,13 +1,40 @@
-//! The global object: its functions and `globalThis`. Its value properties `undefined`,
-//! `NaN` and `Infinity` are there from the moment its realm is made.
+//! The global object: its value properties, its functions, `globalThis`, and the names of
+//! the built-in objects.
 
 use super::{HIDDEN, arg};
+use crate::atom::{Atom, Name};
 use crate::heap::Value;
-use crate::object::{Call, Completion};
+use crate::object::{Call, Completion, Flags};
+use crate::realm::Intrinsic;
 use crate::runtime::Runtime;
 
+/// Names the intrinsics the realm has. The keys of the global object are in the order
+/// official QuickJS has them, which is the order of this function.
 pub(super) fn install(rt: &mut Runtime) {
     let global = rt.global();
+    let name = |rt: &mut Runtime, names: &[(&str, Intrinsic)]| {
+        let global = rt.global();
+        for (name, which) in names {
+            let (key, value) = (rt.name(name), rt.intrinsic(*which));
+            rt.define(&global, &key, value, HIDDEN);
+        }
+    };
+    name(
+        rt,
+        &[
+            ("Error", Intrinsic::Error),
+            ("EvalError", Intrinsic::EvalError),
+            ("RangeError", Intrinsic::RangeError),
+            ("ReferenceError", Intrinsic::ReferenceError),
+            ("SyntaxError", Intrinsic::SyntaxError),
+            ("TypeError", Intrinsic::TypeError),
+            ("URIError", Intrinsic::UriError),
+            ("AggregateError", Intrinsic::AggregateError),
+            ("Array", Intrinsic::Array),
+            ("Object", Intrinsic::Object),
+            ("Function", Intrinsic::Function),
+        ],
+    );
     rt.methods(
         &global,
         &[
@@ -15,6 +42,23 @@ pub(super) fn install(rt: &mut Runtime) {
             ("parseFloat", 1, parse_float),
             ("isNaN", 1, is_nan),
             ("isFinite", 1, is_finite),
+        ],
+    );
+    let values = [
+        (Atom::INFINITY, Value::number(f64::INFINITY)),
+        (Atom::NAN, Value::number(f64::NAN)),
+        (Atom::UNDEFINED, Value::UNDEFINED),
+    ];
+    for (key, value) in values {
+        rt.define(&global, &Name::fixed(key), value, Flags::NONE);
+    }
+    name(
+        rt,
+        &[
+            ("Boolean", Intrinsic::Boolean),
+            ("String", Intrinsic::String),
+            ("Math", Intrinsic::Math),
+            ("Symbol", Intrinsic::Symbol),
         ],
     );
     let key = rt.name("globalThis");

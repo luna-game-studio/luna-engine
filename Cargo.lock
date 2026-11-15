@@ -2672,6 +2672,7 @@ name = "luna-js"
 version = "0.1.0"
 dependencies = [
  "luna-js-num",
+ "luna-js-oracle",
  "oxc_allocator",
  "oxc_ast",
  "oxc_diagnostics",
@@ -2688,6 +2689,13 @@ dependencies = [
  "libm",
  "luna-script-rt",
  "rquickjs",
+]
+
+[[package]]
+name = "luna-js-oracle"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

@@ -53,10 +53,6 @@ pub(super) fn install(rt: &mut Runtime) {
     // `%AggregateError.prototype%` is made here; the others the realm starts with.
     let error_prototype = rt.intrinsic(Intrinsic::ErrorPrototype);
     let prototype = rt.object_with_proto(&error_prototype);
-    let (name, message) = (rt.string("AggregateError"), rt.string(""));
-    rt.define(&prototype, &Name::fixed(Atom::NAME), name.into(), HIDDEN);
-    let key = Name::fixed(Atom::MESSAGE);
-    rt.define(&prototype, &key, message.into(), HIDDEN);
     rt.set_intrinsic(Intrinsic::AggregateErrorPrototype, prototype.into());
 
     let mut error = None;
@@ -66,7 +62,7 @@ pub(super) fn install(rt: &mut Runtime) {
             if index == AGGREGATE { 2 } else { 1 },
             Value::int32(index as i32),
         );
-        let function = rt.constructor(name, length, construct, construct, kind, &prototype);
+        let function = rt.native_constructor(name, length, construct, construct, kind);
         match &error {
             // The native errors inherit from `Error`, as their prototypes do from its.
             Some(error) => {
@@ -78,6 +74,11 @@ pub(super) fn install(rt: &mut Runtime) {
                 rt.method(&prototype, "toString", 0, to_string);
             }
         }
+        let (name, message) = (rt.string(name), rt.string(""));
+        rt.define(&prototype, &Name::fixed(Atom::NAME), name.into(), HIDDEN);
+        let key = Name::fixed(Atom::MESSAGE);
+        rt.define(&prototype, &key, message.into(), HIDDEN);
+        rt.link(&function, &prototype);
         rt.set_intrinsic(constructor, function.into());
     }
 }

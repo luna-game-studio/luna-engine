@@ -10,14 +10,7 @@ use crate::runtime::{Exception, Runtime};
 pub(super) fn install(rt: &mut Runtime) {
     let prototype = rt.intrinsic_object(Intrinsic::ObjectPrototype);
     rt.fix_prototype(&prototype);
-    let object = rt.constructor(
-        "Object",
-        1,
-        construct,
-        construct,
-        Value::UNDEFINED,
-        &prototype,
-    );
+    let object = rt.native_constructor("Object", 1, construct, construct, Value::UNDEFINED);
     rt.set_intrinsic(Intrinsic::Object, object.clone().into());
     rt.methods(
         &object,
@@ -57,6 +50,7 @@ pub(super) fn install(rt: &mut Runtime) {
             ("propertyIsEnumerable", 1, property_is_enumerable),
         ],
     );
+    rt.link(&object, &prototype);
 }
 
 /// What `Object.keys`, `values` and `entries` list of each property.
