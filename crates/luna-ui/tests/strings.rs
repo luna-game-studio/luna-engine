@@ -507,3 +507,36 @@ fn en_xa_reaches_every_built_in_string() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_reader_hears_the_built_in_words_of_the_new_language_after_a_switch() {
+    let dir = folder("reader");
+    let mut ui = ui_in("en");
+    let d = spawn(ui.registry(), "file_dialog", None).unwrap();
+    set_current_dir(ui.registry(), d, &dir).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let services = luna_platform_module::services(ui.registry()).unwrap();
+    services.activate_a11y();
+    ui.input(vec![]);
+    let mut mirror = a11y::A11yTree::default();
+    for u in services.take_a11y_updates() {
+        mirror.apply(u);
+    }
+    let files = ui.get::<UiFileDialogParts>(d).files.unwrap();
+    let sub = widgets::item_list::list_items(ui.registry(), files)[0];
+    assert_eq!(mirror.node(sub).description(), Some("folder"));
+
+    switch(&mut ui, "zh-Hans");
+    for u in services.take_a11y_updates() {
+        mirror.apply(u);
+    }
+    assert_eq!(mirror.node(d).label(), Some("保存文件"));
+    assert_eq!(mirror.node(sub).description(), Some("文件夹"));
+    assert_eq!(
+        mirror,
+        ui.a11y_tree(),
+        "the reader holds what the UI says now"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -435,6 +435,8 @@ struct Reader {
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: ChangeFeed,
+    /// The language the reader's copy is in.
+    language: String,
 }
 
 impl A11y {
@@ -537,19 +539,23 @@ impl Reader {
             request: None,
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
+            language: String::new(),
         }
     }
 
-    /// The update for a reader at request `requests`: the whole tree after a new request, else
-    /// what changed (`announced`: the announcement may have).
+    /// The update for a reader at request `requests`: the whole tree after a new request or a
+    /// change of language (the words descriptions build follow it), else what changed
+    /// (`announced`: the announcement may have).
     fn step(
         &mut self,
         registry: &mut Registry,
         requests: u32,
         announced: bool,
     ) -> Option<TreeUpdate> {
-        if self.request != Some(requests) {
+        let language = luna_i18n::language(registry);
+        if self.request != Some(requests) || self.language != language {
             self.request = Some(requests);
+            self.language = language;
             self.watch.start(registry, watch);
             self.whole(registry)
         } else {
