@@ -191,6 +191,20 @@ pub(crate) fn link(
         ours.entry(f.file.clone()).or_default().extend(rewrite);
         tiered.push((*d).clone());
     }
+    // The cells the tier's functions use are the cell block's, wherever the source uses them.
+    // Without them nothing links, and every function is listed as it then runs: interpreted.
+    let used = tiered.iter().flat_map(|f| f.cells.iter().copied());
+    let used: std::collections::BTreeSet<usize> = used.collect();
+    let cells = match tiered.is_empty() {
+        true => Ok(0),
+        false => crate::library::cell_rewrites(&description, used, program, &source, &mut ours),
+    };
+    let cells = cells.inspect_err(|why| {
+        report["jit_error"] = json!(why);
+        for f in listed.iter_mut().filter(|f| f["form"] == "jit") {
+            f["form"] = json!("interpreted");
+        }
+    });
     let count = |form: &str| listed.iter().filter(|f| f["form"] == form).count();
     let jit = count("jit");
     // A stale library's count stays what it was: every function it compiled.
@@ -198,16 +212,12 @@ pub(crate) fn link(
         report[form] = json!(count(form));
     }
     report["functions"] = Value::Array(listed);
+    let Ok(cells) = cells else {
+        return;
+    };
     if jit == 0 {
         return;
     }
-    // The cells the tier's functions use are the cell block's, wherever the source uses them.
-    let used = tiered.iter().flat_map(|f| f.cells.iter().copied());
-    let used: std::collections::BTreeSet<usize> = used.collect();
-    let cells = crate::library::cell_rewrites(&description, used, program, &source, &mut ours);
-    let Ok(cells) = cells.inspect_err(|why| report["jit_error"] = json!(why)) else {
-        return;
-    };
     report["form"] = json!("jit");
     for (file, rewrites) in ours {
         plans.entry(file).or_default().extend(rewrites);

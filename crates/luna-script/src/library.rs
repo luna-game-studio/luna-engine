@@ -482,7 +482,6 @@ pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
     }
 }
 
-/// The module's functions as its source names them, in the order `luna-tsc` numbers them.
 /// Adds to `plans` the rewrite of each cell of `description` in `used`, the cells the linked
 /// functions use: the description names each, and the source, which is the code's own, says
 /// where its declaration and uses are. How many cells the description lists.
@@ -519,6 +518,7 @@ pub(crate) fn cell_rewrites(
     Ok(cell_list.len())
 }
 
+/// The module's functions as its source names them, in the order `luna-tsc` numbers them.
 pub(crate) fn source(program: &Program) -> Result<Vec<luna_tsc::front::Function>, String> {
     let files: Vec<(&str, &str)> = (program.sources.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
