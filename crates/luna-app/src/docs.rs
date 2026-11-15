@@ -1,7 +1,7 @@
 //! Structured docs: the operations each module ships as `docs/<name>.md` and the reference
-//! entries of its `docs/*.luna`, with their translations (`docs/<name>.<lang>.md`), loaded with
-//! the module, dropped on unload, searched with BM25 and served by `docs.search` and `docs.get`
-//! in the language asked for.
+//! entries of its `docs/*.luna`, with their translations (one table per docs directory and
+//! language, `docs/<lang>.docs.toml`), loaded with the module, dropped on unload, searched with
+//! BM25 and served by `docs.search` and `docs.get` in the language asked for.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -372,6 +372,7 @@ fn translation(
     };
     let mut keys = Vec::new();
     flatten("", table, &mut keys);
+    let source = source_of(e);
     let mut problems: Vec<(Option<Pos>, String)> = Vec::new();
     // Each key with its position, its value's and its text.
     let mut held: Vec<(String, Pos, Pos, Held)> = Vec::new();
@@ -405,12 +406,26 @@ fn translation(
                 continue;
             }
         };
-        let empty = match &text {
-            Held::One(s) => s.is_empty(),
-            Held::List(l) => l.is_empty(),
+        // `""` translates nothing: a key left out serves its English, but `summary` and
+        // `source` are never left out.
+        let empty = match (&text, path.as_str()) {
+            (Held::List(l), _) if l.iter().any(|x| x.0.is_empty()) => Some(format!(
+                "{path} holds an empty string, which translates nothing; write it, or leave the \
+                 key out to serve its English"
+            )),
+            (Held::List(l), _) if !l.is_empty() => None,
+            (Held::One(s), _) if !s.is_empty() => None,
+            (_, "summary") => {
+                Some("summary is empty; write it, since every translation has one".into())
+            }
+            (_, "source") => Some(format!(
+                "source is empty; the English hashes to \"{source}\""
+            )),
+            _ => Some(format!(
+                "{path} is empty; leave a key out to serve its English"
+            )),
         };
-        if empty {
-            let m = format!("{path} is empty; leave a key out to serve its English");
+        if let Some(m) = empty {
             problems.push((Some(*key_at), m));
             continue;
         }
@@ -423,7 +438,6 @@ fn translation(
             _ => None,
         })
     };
-    let source = source_of(e);
     if !written("summary") {
         problems.push((None, "summary is missing".into()));
     }
@@ -976,7 +990,7 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    markdown_files(texts, &mut docs);
+    markdown_and_tables(texts, &mut docs);
     docs
 }
 
@@ -984,7 +998,7 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
 /// operation, whatever its name, and every `<lang>.docs.toml` the translations of the
 /// operations of its directory.
 #[cfg(not(target_arch = "wasm32"))]
-fn markdown_files(files: Vec<(String, String)>, docs: &mut Parsed) {
+fn markdown_and_tables(files: Vec<(String, String)>, docs: &mut Parsed) {
     let (tables, operations): (Vec<_>, Vec<_>) = files
         .iter()
         .partition(|(name, _)| name.ends_with(".docs.toml"));

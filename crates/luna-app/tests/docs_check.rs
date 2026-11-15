@@ -546,6 +546,101 @@ fn an_empty_value_fails_naming_the_fallback() {
 }
 
 #[test]
+fn a_list_holding_an_empty_string_fails() {
+    let keys = format!(
+        "{}steps = [\"\", \"再调用一次。\"]\nkeywords = [\"\"]\n",
+        fresh()
+    );
+    let why = "holds an empty string, which translates nothing; write it, or leave the key out \
+               to serve its English";
+    assert_eq!(
+        table_problems(&check_zh(&keys)),
+        [
+            format!("`game.wheel`: {FILE}:4:1: steps {why}"),
+            format!("`game.wheel`: {FILE}:5:1: keywords {why}"),
+        ]
+    );
+}
+
+#[test]
+fn an_empty_summary_or_source_fails_saying_it_must_be_written() {
+    let zh = check_zh("summary = \"\"\nsource = \"\"\n");
+    assert_eq!(
+        table_problems(&zh),
+        [
+            format!(
+                "`game.wheel`: {FILE}:2:1: summary is empty; write it, since every translation \
+                 has one"
+            ),
+            format!(
+                "`game.wheel`: {FILE}:3:1: source is empty; the English hashes to \"{}\"",
+                check_source()
+            ),
+        ]
+    );
+}
+
+/// An operation in the wheel's docs directory, beside `CHECK`.
+const STEER_WHEEL: &str = "+++\nid = \"game.wheel.steer\"\nsummary = \"Steer the wheel.\"\n+++\n\n\
+                           Point it left.\n\n1. Turn it.\n";
+
+/// An operation in a directory below the wheel's docs directory.
+const TURN_OP: &str = "+++\nid = \"game.wheel.turn\"\nsummary = \"Turn the wheel.\"\n+++\n\n\
+                    Turn it once.\n\n1. Turn it.\n";
+
+#[test]
+fn a_table_breaking_several_rules_fails_with_each_message_and_serves_english() {
+    let steer = format!(
+        "{:016x}",
+        luna_data::json::from_value(&json!({
+            "summary": "Steer the wheel.", "goal": "Point it left.", "steps": ["Turn it."],
+        }))
+        .unwrap()
+        .hash64()
+    );
+    let long = "很".repeat(161);
+    let zh = format!(
+        "title = \"轮子\"\n\n\
+         [\"game.wheel.check\"]\nsummary = \"{long}\"\nkeywords = 3\ndetails = \"细节。\"\n\
+         source = \"{}\"\n\n\
+         [\"game.wheel.steer\"]\nsummary = \"转向。\"\nsource = \"ABC\"\n\n\
+         [\"game.wheel.turn\"]\nsummary = \"转动。\"\nsource = \"0000000000000000\"\n",
+        check_source()
+    );
+    let files = [
+        ("steer.md", STEER_WHEEL),
+        ("sub/turn.md", TURN_OP),
+        (TABLE, zh.as_str()),
+    ];
+    let app = translated(&files);
+    assert_eq!(
+        check_docs(&app, "game.wheel").unwrap_err(),
+        [
+            format!(
+                "`game.wheel`: {FILE}:1:1: a doc id holds its translation's keys: write \
+                 [\"title\"]"
+            ),
+            format!("`game.wheel`: {FILE}:5:1: keywords is a list of strings"),
+            format!("`game.wheel`: {FILE}:6:1: game.wheel.check's English has no details"),
+            format!("`game.wheel`: {FILE}:4:1: summary is longer than 160 characters"),
+            format!(
+                "`game.wheel`: {FILE}:11:1: source is 16 lower-case hex digits; the English \
+                 hashes to \"{steer}\""
+            ),
+            format!(
+                "`game.wheel`: {FILE}:13:2: crates/game-wheel/docs documents no \
+                 \"game.wheel.turn\"; crates/game-wheel/docs/sub does: translate it in its table"
+            ),
+        ]
+    );
+    let mut app = app();
+    for id in ["game.wheel.check", "game.wheel.steer", "game.wheel.turn"] {
+        let got = app.invoke("docs.get", json!({ "id": id, "lang": "zh-Hans" }));
+        assert_eq!(got.unwrap()["entry"]["lang"], "en", "{id}");
+    }
+}
+
+#[test]
 fn an_id_written_twice_in_a_table_fails_with_both_positions() {
     let zh = check_zh(&fresh()) + "\n" + &check_zh(&fresh());
     assert_eq!(
