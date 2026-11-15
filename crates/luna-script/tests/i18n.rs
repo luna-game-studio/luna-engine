@@ -285,12 +285,26 @@ fn a_one_field_argument_object_without_key_is_invalid_and_the_module_runs_on() {
         json!({ "points": { "name": "x" } }),
         json!({ "points": { "key": "game.hud.physics", "name": "x" } }),
         json!({ "points": {} }),
+        json!({ "points": { "#number": "1" } }),
+        json!({ "points": { "key": 5 } }),
+        json!({ "points": true }),
+        json!({ "points": null }),
+        json!({ "points": [1] }),
     ] {
         let args = json!({ "key": "game.hud.score", "args": bad });
         let err = app.invoke("hud.text.get", args).unwrap_err();
         assert_eq!(err.status(), status::INVALID, "{bad}: {err:?}");
         assert!(err.message().contains("points"), "{err:?}");
     }
+    for (key, args) in [(json!(5), json!({})), (json!("game.hud.score"), json!([1]))] {
+        let args = json!({ "key": key, "args": args });
+        let err = app.invoke("hud.text.get", args.clone()).unwrap_err();
+        assert_eq!(err.status(), status::INVALID, "{args}: {err:?}");
+    }
+    let err = app
+        .invoke("hud.language.set", json!({ "tag": 5 }))
+        .unwrap_err();
+    assert_eq!(err.status(), status::INVALID, "{err:?}");
     for tag in [
         "",
         "\u{0}",

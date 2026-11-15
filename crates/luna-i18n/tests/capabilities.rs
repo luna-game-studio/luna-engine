@@ -265,3 +265,32 @@ fn luna_i18n_passes_check_module() {
         "every doc entry has a fresh Chinese translation"
     );
 }
+
+#[test]
+fn each_capability_refuses_arguments_of_the_wrong_type_and_runs_on() {
+    let mut app = menu("hostile");
+    let hostile = [
+        ("i18n.check", json!({ "module": 5 })),
+        ("i18n.check", json!({ "language": ["zh-CN"] })),
+        (
+            "i18n.missing.list",
+            json!({ "language": { "tag": "zh-CN" } }),
+        ),
+        (
+            "i18n.missing.list",
+            json!({ "language": "zh-CN", "module": null, "stale": "yes" }),
+        ),
+        ("i18n.missing.list", json!({ "language": "zh_CN!" })),
+        ("i18n.language.set", json!({ "language": 7 })),
+        ("i18n.language.set", json!({ "language": "\u{0}" })),
+        ("i18n.language.set", json!(["zh-CN"])),
+    ];
+    for (id, args) in hostile {
+        let err = app.invoke(id, args.clone()).unwrap_err();
+        assert_eq!(err.status(), status::INVALID, "{id} {args}: {err:?}");
+    }
+    assert_eq!(
+        app.invoke("i18n.check", json!({})).unwrap()["language"],
+        "en"
+    );
+}

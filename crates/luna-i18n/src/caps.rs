@@ -144,7 +144,11 @@ fn missing(app: &mut App, args: Value) -> Result<Value, CapError> {
     })?;
     let language = lang::spelling(language).map_err(|e| invalid(e.0))?;
     let module = optional(&args, "module")?;
-    let only_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
+    let only_stale = match args.get("stale") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(invalid("`stale` must be true or false")),
+    };
     let c = cache(app)?;
     let mut entries = Vec::new();
     let sources = c
