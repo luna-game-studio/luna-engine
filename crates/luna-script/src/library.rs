@@ -390,10 +390,26 @@ fn frame_name(key: &str) -> &str {
     }
 }
 
+/// The targets the typed tier compiles for: WebAssembly on the web; natively x86-64 and
+/// aarch64 on Linux, Windows, macOS and Android. Never iOS or a console, which forbid code
+/// generated while the game runs.
+const TIER_TARGET: bool = cfg!(any(
+    target_arch = "wasm32",
+    all(
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "android"
+        )
+    )
+));
+
 /// Whether the loads of a script module use the typed tier: never a sandboxed one's, and
-/// otherwise as `ScriptSettings.jit` says, in a build that carries it.
+/// otherwise as `ScriptSettings.jit` says, in a build that carries it for its target.
 pub(crate) fn tiered(registry: &Registry, sandboxed: bool) -> bool {
-    if !cfg!(feature = "jit") || sandboxed {
+    if !cfg!(feature = "jit") || !TIER_TARGET || sandboxed {
         return false;
     }
     // A page that refused the tier's code once is not asked again.

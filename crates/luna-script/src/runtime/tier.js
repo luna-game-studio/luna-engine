@@ -10,7 +10,7 @@ const compiles = [null];
  *  function the module imports with its index in `table`, the engine module's function table;
  *  `memory` is the engine module's. Returns the compile's ticket. */
 export function luna_tier_compile(bytes, count, rt, table, memory) {
-  const c = { base: -1, count, error: null, dropped: false, table, ms: 0 };
+  const c = { base: -1, count, error: null, refused: 0, dropped: false, table, ms: 0 };
   const started = performance.now();
   const indices = JSON.parse(rt);
   compiles.push(c);
@@ -27,15 +27,22 @@ export function luna_tier_compile(bytes, count, rt, table, memory) {
       c.ms = performance.now() - started;
       if (c.dropped) clear(c);
     });
-  }).catch((e) => { c.error = String(e); });
+  }).catch((e) => {
+    c.error = String(e);
+    // Whether the page refuses this module or WebAssembly itself: an empty module tells.
+    return WebAssembly.compile(EMPTY).then(() => { c.refused = -2; }, () => { c.refused = -3; });
+  });
   return compiles.length - 1;
 }
 
+const EMPTY = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+
 /** Where a compile is: the table index of the module's first function once its functions are
- *  in the table, -1 while it compiles, -2 when the page refused it. */
+ *  in the table, -1 while it compiles, -2 when the page refused this module, -3 when it
+ *  refuses WebAssembly. */
 export function luna_tier_state(ticket) {
   const c = compiles[ticket];
-  return c.error !== null ? -2 : c.base;
+  return c.refused || c.base;
 }
 
 /** Why the page refused a compile. */

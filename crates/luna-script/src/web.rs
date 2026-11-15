@@ -83,7 +83,7 @@ extern "C" {
     fn luna_tier_drop(ticket: u32);
 }
 
-/// Whether the page refused a typed-tier module, as a content security policy without
+/// Whether the page refuses WebAssembly, as a content security policy without
 /// `'wasm-unsafe-eval'` does: the tier stays off for the page from then on.
 #[cfg(feature = "jit")]
 static TIER_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -107,7 +107,7 @@ impl TierCompile {
     /// Hands the page the WebAssembly of `lowered`, with where the engine module's table
     /// holds each runtime function it imports.
     pub(crate) fn start(lowered: luna_jit::flat::Lowered) -> TierCompile {
-        let bytes = luna_jit::wasm::module(&lowered);
+        let bytes = luna_jit::wasm::module(&lowered, cfg!(target_feature = "atomics"));
         let rt: serde_json::Map<String, Json> = (luna_jit::wasm::imports(&lowered).iter())
             .map(|&k| {
                 let f = &luna_jit::rt::RT[k];
@@ -150,12 +150,15 @@ impl TierCompile {
                     .push(std::time::Duration::from_secs_f64(took));
                 Some(Ok(code))
             }
+            -2 => Some(Err(format!(
+                "the page refused this module's WebAssembly: {}",
+                luna_tier_error(self.ticket)
+            ))),
             _ => {
                 TIER_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
                 Some(Err(format!(
                     "the page refused its WebAssembly, so the typed tier is off for this page \
-                     (a content security policy must allow 'wasm-unsafe-eval', and the engine \
-                     module's function table must be growable): {}",
+                     (a content security policy must allow 'wasm-unsafe-eval'): {}",
                     luna_tier_error(self.ticket)
                 )))
             }
