@@ -270,6 +270,7 @@ impl<'a> Compiler<'a, '_> {
             handlers: assembled.handlers,
             positions: assembled.positions,
             feedback: assembled.feedback,
+            callees: assembled.callees,
             strict,
             kind,
             name,
@@ -458,6 +459,7 @@ impl<'a> Compiler<'a, '_> {
                 self.position(call.span);
                 let count = call.arguments.len() as u32;
                 self.emit(Op::TailCall, &[callee, this, first, count]);
+                self.name_callee(&call.callee);
             }
             Expression::ConditionalExpression(conditional) => {
                 let otherwise = self.label();

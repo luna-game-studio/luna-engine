@@ -8,8 +8,7 @@ use crate::bytecode::Globals;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::object::{
-    Call, Class, Completion, Descriptor, Flags, Function, Object, function_to_string,
-    throw_type_error,
+    Call, Class, Completion, Descriptor, Flags, Function, Object, throw_type_error,
 };
 use crate::runtime::{Exception, Runtime};
 use crate::shape::AtomMap;
@@ -30,11 +29,30 @@ pub enum Intrinsic {
     UriErrorPrototype,
     /// The function that throws a `TypeError` whatever it is called with.
     ThrowTypeError,
+    Object,
+    Function,
+    Boolean,
+    BooleanPrototype,
+    Symbol,
+    SymbolPrototype,
+    Error,
+    EvalError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    TypeError,
+    UriError,
+    AggregateError,
+    AggregateErrorPrototype,
+    Array,
+    String,
+    StringPrototype,
+    Math,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::ThrowTypeError as usize + 1;
+    const COUNT: usize = Intrinsic::Math as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors, with their `name`.
@@ -134,15 +152,6 @@ impl Runtime {
         self.set_intrinsic(Intrinsic::ArrayPrototype, array_prototype.into());
 
         let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
-        let to_string = self.native_function("toString", 0, function_to_string, Value::UNDEFINED);
-        let function_prototype = self.intrinsic(Intrinsic::FunctionPrototype);
-        let function_prototype = function_prototype.to_ref().expect("just made");
-        let to_string = Descriptor::data(to_string.into(), hidden);
-        self.ordinary_define_own_property(
-            &function_prototype,
-            &Name::fixed(Atom::TO_STRING),
-            &to_string,
-        );
         let thrower = self.native_function("", 0, throw_type_error, Value::UNDEFINED);
         self.set_intrinsic(Intrinsic::ThrowTypeError, thrower.into());
 
@@ -151,13 +160,7 @@ impl Runtime {
             let prototype = self.object_with_proto(&error_prototype);
             let name = JsString::from_str(&mut self.heap, name);
             let fields = [(Atom::NAME, name), (Atom::MESSAGE, empty.clone())];
-            // Only `%Error.prototype%` has a `message`; the others inherit it.
-            let own = if which == Intrinsic::ErrorPrototype {
-                2
-            } else {
-                1
-            };
-            for (key, value) in fields.into_iter().take(own) {
+            for (key, value) in fields {
                 let field = Descriptor::data(value.into(), hidden);
                 self.define_own_property(&prototype, &Name::fixed(key), &field)
                     .expect("an ordinary object defines a property without running code");
@@ -179,6 +182,7 @@ impl Runtime {
             self.add_property(&global, &Name::fixed(key), Flags::NONE, value);
         }
         self.heap.get_mut(&realm).global = global.into();
+        crate::builtins::install(self);
 
         if outer.is_some() {
             self.leave(outer);
@@ -206,7 +210,7 @@ impl Runtime {
         self.heap.get(&self.realm()).intrinsic(which)
     }
 
-    fn set_intrinsic(&mut self, which: Intrinsic, value: Value) {
+    pub(crate) fn set_intrinsic(&mut self, which: Intrinsic, value: Value) {
         let realm = self.realm();
         self.heap.get_mut(&realm).set_intrinsic(which, value);
     }
@@ -218,6 +222,7 @@ impl Runtime {
         let message = JsString::from_str(&mut self.heap, message);
         let hidden = Flags::WRITABLE.with(Flags::CONFIGURABLE);
         self.add_property(&error, &Name::fixed(Atom::MESSAGE), hidden, message.into());
+        self.capture_stack(&error);
         error.into()
     }
 

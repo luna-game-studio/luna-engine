@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
+
 use crate::atom::{AtomTable, Name, Symbol};
 use crate::bytecode::Code;
 use crate::compile::compile;
@@ -10,7 +12,7 @@ use crate::heap::{Heap, Ref, Value};
 use crate::interp::Frame;
 use crate::object::Completion;
 use crate::realm::Realm;
-use crate::shape::Shapes;
+use crate::shape::{AtomMap, Shapes};
 use crate::string::JsString;
 
 /// A place in a source.
@@ -69,6 +71,10 @@ pub struct Runtime {
     pub(crate) caught: Option<(u64, Box<Position>)>,
     /// How many loop iterations and calls may still run; no bound when `None`.
     pub(crate) steps: Option<u64>,
+    /// Where the running frame goes on after the instruction it is in.
+    pub(crate) pc: usize,
+    /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
+    pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
 }
 
 impl Runtime {
@@ -88,6 +94,8 @@ impl Runtime {
             reentries: 0,
             caught: None,
             steps: None,
+            pc: 0,
+            symbol_registry: Default::default(),
         }
     }
 
@@ -191,8 +199,13 @@ impl Runtime {
 
     /// A new symbol.
     pub fn new_symbol(&mut self, description: Option<&str>) -> Symbol {
-        self.sweep_after_pass();
         let description = description.map(|text| JsString::from_str(&mut self.heap, text));
+        self.symbol(description)
+    }
+
+    /// A new symbol with the description given.
+    pub(crate) fn symbol(&mut self, description: Option<JsString>) -> Symbol {
+        self.sweep_after_pass();
         self.atoms.symbol(&mut self.heap, description)
     }
 }

@@ -235,8 +235,9 @@ fn a_realm_creates_its_object_and_function_prototypes_once_with_the_right_protot
         .to_ref()
         .unwrap();
     let message = rt.get(&bare, Atom::MESSAGE, &bare.clone().into()).unwrap();
-    assert_eq!(text(&message), "", "inherited from %Error.prototype%");
-    assert!(rt.get_own_property(&bare, Atom::MESSAGE).unwrap().is_none());
+    assert_eq!(text(&message), "");
+    // Each native error's prototype has a `message` of its own.
+    assert!(rt.get_own_property(&bare, Atom::MESSAGE).unwrap().is_some());
 
     // Another realm has its own.
     let other = rt.new_realm();

@@ -16,7 +16,7 @@ use crate::shape::{Prop, Shape, Shapes};
 use crate::string::JsString;
 
 pub use crate::shape::Flags;
-pub use function::{Call, Completion, Function, NativeFn};
+pub use function::{Bound, Call, Completion, Function, NativeFn};
 pub(crate) use function::{Callee, FunctionKind, function_to_string, throw_type_error};
 
 /// A reference to an object.
@@ -36,7 +36,7 @@ pub enum Class {
     /// array is extensible with a writable `length` equal to their count.
     Array(Option<Vec<Value>>),
     Function(Box<Function>),
-    BoundFunction,
+    BoundFunction(Box<Bound>),
     Arguments,
     Error,
     /// A wrapper of the boolean it holds; so the next four of their primitives.
@@ -75,6 +75,8 @@ pub struct JsObject {
     extensible: bool,
     /// How often a property was deleted or its attributes changed, while the shape is shared.
     reshapes: u8,
+    /// Whether the prototype can never change: `%Object.prototype%`'s.
+    fixed_proto: bool,
 }
 
 impl JsObject {
@@ -108,6 +110,7 @@ impl Accounted for JsObject {
         let class = match &self.class {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
+            Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -124,6 +127,11 @@ impl Trace for JsObject {
         match &self.class {
             Class::Array(Some(elements)) => elements.iter().for_each(|value| tracer.value(value)),
             Class::Function(function) => function.trace(tracer),
+            Class::BoundFunction(bound) => {
+                tracer.value(&bound.target);
+                tracer.value(&bound.this);
+                bound.args.iter().for_each(|value| tracer.value(value));
+            }
             Class::Boolean(value)
             | Class::Number(value)
             | Class::String(value)
@@ -263,6 +271,7 @@ impl Runtime {
             class,
             extensible: true,
             reshapes: 0,
+            fixed_proto: false,
         })
     }
 
@@ -466,7 +475,8 @@ impl Runtime {
         if self.proto(object).bits() == proto.bits() {
             return Ok(true);
         }
-        if !self.heap.get(object).extensible {
+        let payload = self.heap.get(object);
+        if !payload.extensible || payload.fixed_proto {
             return Ok(false);
         }
         let mut above = proto.to_ref::<JsObject>();
@@ -485,6 +495,11 @@ impl Runtime {
             }
         }
         Ok(true)
+    }
+
+    /// Makes the prototype of `object` one that `[[SetPrototypeOf]]` never changes.
+    pub(crate) fn fix_prototype(&mut self, object: &Object) {
+        self.heap.get_mut(object).fixed_proto = true;
     }
 
     /// `[[IsExtensible]]`.
@@ -559,6 +574,13 @@ impl Runtime {
             let defined = self.ordinary_define_own_property(object, key, descriptor);
             let parted =
                 defined && (descriptor.is_accessor() || descriptor.writable == Some(false));
+            if let (true, false, Some(value)) =
+                (defined, descriptor.is_accessor(), &descriptor.value)
+            {
+                // The parameter gets the value, also when this ends the sharing.
+                let parameter = self.heap.payload_mut::<VarRef>(&cell);
+                parameter.expect("a variable reference").0 = value.clone();
+            }
             if let (false, Some(Own::Slot(slot, flags))) = (parted, self.own(object, key.atom())) {
                 let value = self.slot(object, slot);
                 self.set_slot(object, slot, cell);

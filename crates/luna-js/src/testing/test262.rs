@@ -6,7 +6,7 @@
 //! known failure: one `known_failures.toml` lists with its reason. A listed test that
 //! passes fails the run, so the list only shrinks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,7 +19,7 @@ use super::{Host, text};
 use crate::atom::Atom;
 use crate::front::Goal;
 use crate::heap::Value;
-use crate::object::JsObject;
+use crate::object::{JsObject, Object};
 use crate::runtime::Exception;
 use crate::string::JsString;
 
@@ -204,6 +204,8 @@ pub struct Report {
     pub directories: BTreeMap<String, Counts>,
     /// Each test in scope that failed and is not a known failure, with why.
     pub failures: Vec<(String, String)>,
+    /// Each known failure, with why it fails.
+    pub known: Vec<(String, String)>,
 }
 
 impl Report {
@@ -392,7 +394,10 @@ impl Run {
                 (None, _) => counts.skipped += 1,
                 (Some(Ok(())), None) => counts.passed += 1,
                 (Some(Ok(())), Some(_)) => fixed.push(path.clone()),
-                (Some(Err(_)), Some(_)) => counts.known += 1,
+                (Some(Err(why)), Some(_)) => {
+                    counts.known += 1;
+                    report.known.push((path.clone(), why));
+                }
                 (Some(Err(why)), None) => {
                     counts.failed += 1;
                     report.failures.push((path.clone(), why));
@@ -583,4 +588,198 @@ pub fn sample(scope: &[String], count: usize) -> Vec<String> {
     let picks =
         (0..count.min(scope.len())).map(|pick| &scope[pick * scope.len() / count.min(scope.len())]);
     picks.cloned().collect()
+}
+
+/// The syntax the compiler refuses as not supported yet, as its message names it, with the
+/// slice that brings it.
+const LATER_SYNTAX: [(&str, &str); 18] = [
+    ("destructuring", "B1"),
+    ("spread", "B1"),
+    ("iteration over an object", "B1"),
+    ("a tagged template", "B1"),
+    ("this property key", "B1"),
+    ("a class", "B2"),
+    ("super", "B2"),
+    ("a private name", "B2"),
+    ("a generator", "B3"),
+    ("an async function", "B4"),
+    ("a function declared as a statement's body", "B5"),
+    ("an initializer in a for-in head", "B5"),
+    ("a BigInt", "C2"),
+    ("a regular expression", "R3"),
+    ("with", "M2"),
+    ("a module's syntax", "M1"),
+    ("modules", "M1"),
+    ("a function made from text", "M2"),
+];
+
+/// The global names of ECMA-262 that a slice after the fundamental objects brings, with
+/// that slice.
+const LATER_GLOBALS: [(&str, &str); 41] = [
+    ("Array", "C4"),
+    ("ArrayBuffer", "C5"),
+    ("Atomics", "M3"),
+    ("BigInt", "C2"),
+    ("BigInt64Array", "C6"),
+    ("BigUint64Array", "C6"),
+    ("DataView", "C5"),
+    ("Date", "C11"),
+    ("FinalizationRegistry", "C12"),
+    ("Float16Array", "C6"),
+    ("Float32Array", "C6"),
+    ("Float64Array", "C6"),
+    ("Int16Array", "C6"),
+    ("Int32Array", "C6"),
+    ("Int8Array", "C6"),
+    ("Iterator", "C9"),
+    ("JSON", "C8"),
+    ("Map", "C7"),
+    ("Math", "C1"),
+    ("Number", "C1"),
+    ("Promise", "B4"),
+    ("Proxy", "C10"),
+    ("Reflect", "C10"),
+    ("RegExp", "R3"),
+    ("Set", "C7"),
+    ("SharedArrayBuffer", "C5"),
+    ("String", "C3"),
+    ("Uint16Array", "C6"),
+    ("Uint32Array", "C6"),
+    ("Uint8Array", "C6"),
+    ("Uint8ClampedArray", "C6"),
+    ("WeakMap", "C7"),
+    ("WeakRef", "C12"),
+    ("WeakSet", "C7"),
+    ("decodeURI", "C3"),
+    ("decodeURIComponent", "C3"),
+    ("encodeURI", "C3"),
+    ("encodeURIComponent", "C3"),
+    ("escape", "C3"),
+    ("eval", "M2"),
+    ("unescape", "C3"),
+];
+
+/// The functions of test262's host object that later slices bring.
+const LATER_HOST: [(&str, &str); 3] = [
+    ("createRealm", "M2"),
+    ("evalScript", "M2"),
+    ("detachArrayBuffer", "C5"),
+];
+
+/// What tells a failure that waits for a later slice from one that is the engine's to fix:
+/// the names the engine has now, and the names ECMA-262's built-ins have.
+pub struct Later {
+    /// The name of every property of every object a new realm's global object reaches.
+    has: BTreeSet<String>,
+    /// The name of every directory of test262's `built-ins`: each built-in function has one.
+    standard: BTreeSet<String>,
+}
+
+impl Later {
+    /// Reads the names of a new realm, and of the built-ins `test262` has tests for.
+    pub fn new(test262: &Path) -> Result<Later, String> {
+        let mut host = Host::new();
+        host.install_262();
+        let rt = &mut host.rt;
+        let (mut has, mut seen) = (BTreeSet::new(), BTreeSet::new());
+        let mut pending: Vec<Object> = vec![rt.global()];
+        while let Some(object) = pending.pop() {
+            if !seen.insert(Value::from(object.clone()).bits()) {
+                continue;
+            }
+            let reached = |value: &Value| value.to_ref::<JsObject>();
+            pending.extend(reached(&rt.proto(&object)));
+            for key in rt.own_property_keys(&object).unwrap_or_default() {
+                has.insert(rt.describe(key.atom()));
+                let own = rt.get_own_property(&object, key.atom());
+                let fields = own.ok().flatten().map(|own| [own.value, own.get, own.set]);
+                let values = fields.into_iter().flatten().flatten();
+                pending.extend(values.filter_map(|value| reached(&value)));
+            }
+        }
+        let mut standard = BTreeSet::new();
+        let mut directories = vec![test262.join("test/built-ins")];
+        while let Some(directory) = directories.pop() {
+            let entries = fs::read_dir(&directory)
+                .map_err(|error| format!("{}: {error}", directory.display()))?;
+            for entry in entries {
+                let path = entry.map_err(|error| error.to_string())?.path();
+                if path.is_dir() {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    standard.insert(name.into_owned());
+                    directories.push(path);
+                }
+            }
+        }
+        Ok(Later { has, standard })
+    }
+
+    /// What a test that failed with `why` waits for, and the slice or phase that brings
+    /// it; `None` when the failure does not name something the engine still lacks.
+    pub fn waits_for(&self, why: &str) -> Option<(String, &'static str)> {
+        for (syntax, slice) in LATER_SYNTAX {
+            let refused = [" is", " are"]
+                .iter()
+                .any(|verb| why.contains(&format!("{syntax}{verb} not supported yet")));
+            if refused {
+                return Some((syntax.to_string(), slice));
+            }
+        }
+        // `ReferenceError: X is not defined`, for a global of ECMA-262 the realm lacks.
+        if let Some((_, rest)) = why.split_once("ReferenceError: ")
+            && let Some((name, _)) = rest.split_once(" is not defined")
+            && !self.has.contains(name)
+            && let Some((_, slice)) = LATER_GLOBALS.iter().find(|(global, _)| *global == name)
+        {
+            return Some((format!("the global {name}"), slice));
+        }
+        // `TypeError: 'x' is not a function`, for a built-in function the realm lacks.
+        if let Some((_, rest)) = why.split_once("TypeError: '")
+            && let Some((name, rest)) = rest.split_once("' is not a ")
+            && (rest.starts_with("function") || rest.starts_with("constructor"))
+            && !self.has.contains(name)
+        {
+            if let Some((_, slice)) = LATER_HOST.iter().find(|(host, _)| *host == name) {
+                return Some((format!("the host's {name}"), slice));
+            }
+            if self.standard.contains(name) {
+                return Some((format!("the built-in function {name}"), "C"));
+            }
+        }
+        None
+    }
+}
+
+/// The text of `known_failures.toml` with only the tests of `failing` that `known` lists,
+/// each under what it waits for now: the table [`Later::waits_for`] names, or the one it
+/// was under. `failing` is every test of the list's run that fails, with why.
+pub fn pruned(known: &str, failing: &[(String, String)], later: &Later) -> Result<String, String> {
+    let listed = tables(known)?;
+    let mut kept: BTreeMap<(String, String), BTreeSet<&String>> = BTreeMap::new();
+    for (path, why) in failing {
+        let Some((table, entries)) = listed
+            .iter()
+            .find(|(_, entries)| entries.contains_key(path))
+        else {
+            continue;
+        };
+        let (table, slice) = match later.waits_for(why) {
+            Some((what, slice)) => (what, slice.to_string()),
+            None => (table.trim_matches('"').to_string(), entries[path].clone()),
+        };
+        kept.entry((slice, table)).or_default().insert(path);
+    }
+    let header: Vec<&str> = known
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .collect();
+    let mut text = header.join("\n");
+    for ((slice, table), paths) in kept {
+        let _ = write!(text, "\n\n[\"{table}\"]");
+        for path in paths {
+            let _ = write!(text, "\n\"{path}\" = \"{slice}\"");
+        }
+    }
+    text.push('\n');
+    Ok(text)
 }

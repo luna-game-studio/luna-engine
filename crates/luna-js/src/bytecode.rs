@@ -143,6 +143,10 @@ ops! {
     ToString(Reg, Reg);
     /// A computed key, converted before the value it names is evaluated.
     ToPropertyKey(Reg, Reg);
+    /// A `TypeError` when the first register holds `null` or `undefined`: the object of a
+    /// member that is read and then written, checked before the key in the second register
+    /// is converted.
+    CheckCoercible(Reg, Reg);
 
     /// `result = object.name`.
     GetField(Reg, Reg, Const, Slot): Property;
@@ -355,6 +359,9 @@ pub struct Code {
     pub positions: Box<[u8]>,
     /// The kind of each feedback slot.
     pub feedback: Box<[SlotKind]>,
+    /// For the calls whose source names what they call: the call's feedback slot and the
+    /// constant that is the name, in the order of the slots.
+    pub callees: Box<[(u32, u32)]>,
     /// Whether the code is strict.
     pub strict: bool,
     pub kind: CodeKind,
@@ -379,11 +386,12 @@ pub struct Globals {
 }
 
 impl Accounted for Code {
-    const SIZE: u64 = 224;
+    const SIZE: u64 = 240;
 
     fn extra(&self) -> u64 {
         let tables = 16 * self.constants.len() + 16 * self.handlers.len();
-        (self.bytes.len() + tables + self.positions.len() + self.feedback.len()) as u64
+        let calls = 8 * self.callees.len();
+        (self.bytes.len() + tables + calls + self.positions.len() + self.feedback.len()) as u64
     }
 }
 
@@ -443,6 +451,12 @@ impl Code {
             offset = offset.wrapping_add_signed(moved);
         }
         offset
+    }
+
+    /// The name the source gives what the call with the feedback slot `slot` calls.
+    pub fn callee(&self, slot: u32) -> Option<&Name> {
+        let found = self.callees.binary_search_by_key(&slot, |(slot, _)| *slot);
+        found.ok().map(|index| self.name(self.callees[index].1))
     }
 
     /// The handler of an exception thrown by the instruction at `pc`.
@@ -567,6 +581,8 @@ pub(crate) struct Builder {
     labels: Vec<Option<u32>>,
     pub(crate) constants: Vec<Constant>,
     feedback: Vec<SlotKind>,
+    /// The feedback slot of each call whose source names what it calls, with the name.
+    callees: Vec<(u32, u32)>,
     handlers: Vec<(Label, Label, Label, Reg)>,
     /// The source offset of the instructions from the one numbered on.
     positions: Vec<(u32, u32)>,
@@ -614,6 +630,12 @@ impl Builder {
             assert_eq!(given.len(), count, "{}", op.name());
         }
         Inst { op, operands }
+    }
+
+    /// Records that the call just emitted calls what the source names with the constant
+    /// `name`: what an error says is not a function.
+    pub(crate) fn name_callee(&mut self, name: u32) {
+        self.callees.push((self.feedback.len() as u32 - 1, name));
     }
 
     /// How many instructions the body has so far.
@@ -803,6 +825,7 @@ impl Builder {
             handlers: handlers.collect(),
             positions: encoded.into(),
             feedback: self.feedback.into(),
+            callees: self.callees.into(),
             constants: self.constants.into(),
         }
     }
@@ -815,5 +838,6 @@ pub(crate) struct Assembled {
     pub(crate) handlers: Box<[Handler]>,
     pub(crate) positions: Box<[u8]>,
     pub(crate) feedback: Box<[SlotKind]>,
+    pub(crate) callees: Box<[(u32, u32)]>,
     pub(crate) constants: Box<[Constant]>,
 }

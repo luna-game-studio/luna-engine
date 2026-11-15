@@ -67,6 +67,9 @@ impl Atom {
     pub const INFINITY: Atom = Atom(40);
     pub const ARGUMENTS: Atom = Atom(41);
     pub const CALLEE: Atom = Atom(42);
+    pub const STACK: Atom = Atom(43);
+    pub const CAUSE: Atom = Atom(44);
+    pub const ERRORS: Atom = Atom(45);
 
     /// The atom of the integer `index`, when it is below 2^31.
     pub const fn from_index(index: u32) -> Option<Atom> {
@@ -233,7 +236,7 @@ const SYMBOLS: [&str; 13] = [
 ];
 
 /// The strings of the predefined names after the symbols, in the order of their ids.
-const MORE_NAMES: [&str; 16] = [
+const MORE_NAMES: [&str; 19] = [
     "default",
     "number",
     "string",
@@ -250,6 +253,9 @@ const MORE_NAMES: [&str; 16] = [
     "Infinity",
     "arguments",
     "callee",
+    "stack",
+    "cause",
+    "errors",
 ];
 
 /// How many atoms every table starts with and never drops.

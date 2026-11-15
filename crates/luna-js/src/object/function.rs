@@ -55,6 +55,14 @@ pub(crate) enum FunctionKind {
     },
 }
 
+/// What makes an object a bound function: the function it calls, with the receiver and the
+/// first arguments it calls it with.
+pub struct Bound {
+    pub(crate) target: Value,
+    pub(crate) this: Value,
+    pub(crate) args: Vec<Value>,
+}
+
 /// What a call runs.
 pub(crate) enum Callee {
     Native(NativeFn, Value),
@@ -71,14 +79,22 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
             Some(code.source.text[start as usize..end as usize].to_string())
         }
         Some(FunctionKind::Native { .. }) => None,
+        None if rt.is_callable(&this) => None,
         None => {
             return Err(rt.type_error("Function.prototype.toString needs a function as its this"));
         }
     };
     let Some(source) = source else {
+        // The text QuickJS gives a function that has no source, around its current name.
         let name = rt.get_v(&this, Atom::NAME)?;
-        let name = JsString::from_value(&name).unwrap_or_else(|| rt.string(""));
-        let (start, end) = (rt.string("function "), rt.string("() { [native code] }"));
+        let name = match name.is_undefined() {
+            true => rt.string(""),
+            false => rt.to_string(&name)?,
+        };
+        let (start, end) = (
+            rt.string("function "),
+            rt.string("() {\n    [native code]\n}"),
+        );
         let start = rt.concat(&start, &name);
         return Ok(rt.concat(&start, &end).into());
     };
@@ -86,11 +102,12 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
 }
 
 /// The function that throws a `TypeError` whatever it is called with: what reads and
-/// writes `callee` of the `arguments` of strict code.
+/// writes `callee` of the `arguments` of strict code, and `caller` and `arguments` of a
+/// function.
 pub(crate) fn throw_type_error(call: &mut Call<'_>, _: Value, _: &[Value]) -> Completion {
-    Err(call
-        .rt
-        .type_error("'callee' may not be read or written in strict code"))
+    Err(call.rt.type_error(
+        "'callee' of strict arguments and 'caller' and 'arguments' of a function may not be read or written",
+    ))
 }
 
 impl Function {
@@ -142,23 +159,76 @@ impl Runtime {
         }
     }
 
+    /// What makes `value` a bound function, when it is one.
+    pub(crate) fn bound<'a>(&'a self, value: &'a Value) -> Option<&'a Bound> {
+        match &self.heap.payload::<JsObject>(value)?.class {
+            Class::BoundFunction(bound) => Some(bound),
+            _ => None,
+        }
+    }
+
+    /// The function a call of `value` ends in: `value` itself unless it is a bound function,
+    /// whose target it is, or its target's.
+    fn bound_target(&self, value: &Value) -> Value {
+        let mut function = value.clone();
+        while let Some(bound) = self.bound(&function) {
+            function = bound.target.clone();
+        }
+        function
+    }
+
     /// Whether `value` is a function.
     pub fn is_callable(&self, value: &Value) -> bool {
-        self.function(value).is_some()
+        self.function(value).is_some() || self.bound(value).is_some()
     }
 
     /// Whether `value` is a function `new` can be applied to.
     pub fn is_constructor(&self, value: &Value) -> bool {
-        self.function(value)
+        let target = self.bound_target(value);
+        self.function(&target)
             .is_some_and(|function| match &function.kind {
                 FunctionKind::Native { construct, .. } => construct.is_some(),
                 FunctionKind::Closure { code, .. } => code.kind == CodeKind::Function,
             })
     }
 
-    /// The realm the function `value` belongs to.
+    /// The realm the function `value` belongs to: a bound function's is its target's.
     pub fn function_realm(&self, value: &Value) -> Option<Ref<Realm>> {
-        self.function(value).map(|function| function.realm.clone())
+        let target = self.bound_target(value);
+        self.function(&target)
+            .map(|function| function.realm.clone())
+    }
+
+    /// A function that calls `target` with `this` as its receiver and `args` before the
+    /// arguments it is called with. Its prototype is `target`'s.
+    pub(crate) fn bound_function(
+        &mut self,
+        target: &Value,
+        this: Value,
+        args: Vec<Value>,
+    ) -> Object {
+        let proto = match target.to_ref::<JsObject>() {
+            Some(object) => self.proto(&object),
+            None => Value::NULL,
+        };
+        let target = target.clone();
+        let bound = Bound { target, this, args };
+        let class = Class::BoundFunction(Box::new(bound));
+        self.alloc_object(&proto, Vec::new(), Vec::new(), class)
+    }
+
+    /// The function a call of the bound function `function` runs in the end, with the
+    /// receiver and the arguments it gets when the call passes `args`.
+    fn unbind(&self, function: &Value, args: &[Value]) -> Option<(Value, Value, Vec<Value>)> {
+        let mut bound = self.bound(function)?;
+        let mut args = args.to_vec();
+        loop {
+            args.splice(0..0, bound.args.iter().cloned());
+            match self.bound(&bound.target) {
+                Some(inner) => bound = inner,
+                None => return Some((bound.target.clone(), bound.this.clone(), args)),
+            }
+        }
     }
 
     /// A function object of `realm` whose prototype is `proto`, with its `length` and
@@ -296,6 +366,22 @@ impl Runtime {
         Some((callee, function.realm.clone()))
     }
 
+    /// ECMA-262's GetPrototypeFromConstructor: the `prototype` of `new_target`, or the
+    /// intrinsic `default` of its realm when that is not an object.
+    pub fn prototype_from_constructor(
+        &mut self,
+        new_target: &Value,
+        default: Intrinsic,
+    ) -> Result<Value, Exception> {
+        let proto = self.get_v(new_target, Atom::PROTOTYPE)?;
+        if proto.is::<JsObject>() {
+            return Ok(proto);
+        }
+        let realm = self.function_realm(new_target);
+        let realm = realm.unwrap_or_else(|| self.realm());
+        Ok(self.heap.get(&realm).intrinsic(default))
+    }
+
     /// ECMA-262's OrdinaryCreateFromConstructor: a new object whose prototype is the
     /// `prototype` of `new_target`, or the intrinsic `default` when that is not an object.
     pub fn create_from_constructor(
@@ -303,18 +389,15 @@ impl Runtime {
         new_target: &Value,
         default: Intrinsic,
     ) -> Result<Object, Exception> {
-        let mut proto = self.get_v(new_target, Atom::PROTOTYPE)?;
-        if !proto.is::<JsObject>() {
-            // The fallback is the intrinsic of the constructor's realm.
-            let realm = self.function_realm(new_target);
-            let realm = realm.unwrap_or_else(|| self.realm());
-            proto = self.heap.get(&realm).intrinsic(default);
-        }
+        let proto = self.prototype_from_constructor(new_target, default)?;
         Ok(self.object_with_proto(&proto))
     }
 
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
+        if let Some((target, this, args)) = self.unbind(function, args) {
+            return self.call(&target, &this, &args);
+        }
         match self.callee(function) {
             None => Err(self.type_error("the value called is not a function")),
             Some((Callee::Native(call, data), realm)) => {
@@ -336,6 +419,15 @@ impl Runtime {
     ) -> Completion {
         if !self.is_constructor(function) {
             return Err(self.type_error("the value constructed is not a constructor"));
+        }
+        if let Some((target, _, args)) = self.unbind(function, args) {
+            // `new` on a bound function constructs its target, which is also what
+            // `new.target` is unless a subclass was named.
+            let new_target = match new_target.bits() == function.bits() {
+                true => target.clone(),
+                false => new_target.clone(),
+            };
+            return self.construct(&target, &args, &new_target);
         }
         let callee = self.function(function).expect("a constructor");
         let realm = callee.realm.clone();

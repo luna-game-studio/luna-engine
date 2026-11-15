@@ -96,66 +96,12 @@ pub fn number_to_string(number: f64) -> String {
 
 /// Whether `unit` is white space or a line terminator to `trim` and to a number's text.
 pub fn is_white_space(unit: u16) -> bool {
-    matches!(
-        unit,
-        0x09..=0x0D | 0x20 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF
-    )
+    luna_js_num::is_white_space(unit)
 }
 
 /// The number a string converts to: ECMA-262's StringToNumber.
-// shortcut: Rust's correctly rounded parse after the grammar is checked here, and a radix
-// literal summed digit by digit, which rounds more than once above 2^53; string-to-number
-// in `luna-js-num` replaces it.
 pub fn string_to_number(string: &JsString) -> f64 {
-    let units: Vec<u16> = string.units().collect();
-    let start = units.iter().position(|unit| !is_white_space(*unit));
-    let Some(start) = start else { return 0.0 };
-    let end = units
-        .iter()
-        .rposition(|unit| !is_white_space(*unit))
-        .map_or(0, |last| last + 1);
-    let Ok(text) = String::from_utf16(&units[start..end]) else {
-        return f64::NAN;
-    };
-    let radix = match text.get(..2) {
-        Some("0x" | "0X") => 16,
-        Some("0o" | "0O") => 8,
-        Some("0b" | "0B") => 2,
-        _ => 10,
-    };
-    if radix != 10 {
-        let mut digits = text[2..].chars().map(|digit| digit.to_digit(radix));
-        let sum = digits.try_fold(0.0, |sum, digit| {
-            Some(sum * f64::from(radix) + f64::from(digit?))
-        });
-        return sum.filter(|_| text.len() > 2).unwrap_or(f64::NAN);
-    }
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(&text);
-    if unsigned == "Infinity" {
-        return if text.starts_with('-') {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
-    }
-    // Digits with at most one point, then an optional exponent: what Rust parses too, but
-    // for the names it also accepts.
-    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
-        None => (unsigned, None),
-    };
-    let all_digits =
-        |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let mantissa_ok = (whole.is_empty() || all_digits(whole))
-        && (fraction.is_empty() || all_digits(fraction))
-        && !(whole.is_empty() && fraction.is_empty());
-    let exponent_ok = exponent
-        .is_none_or(|exponent| all_digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)));
-    if !mantissa_ok || !exponent_ok {
-        return f64::NAN;
-    }
-    text.parse().unwrap_or(f64::NAN)
+    luna_js_num::string_to_number(&string.units().collect::<Vec<u16>>())
 }
 
 impl Runtime {
@@ -294,10 +240,15 @@ impl Runtime {
     }
 
     /// The object property lookups on a primitive start from.
-    fn primitive_proto(&self, _: &Value) -> Object {
-        // Every primitive's prototype is `%Object.prototype%` until its own exists.
-        let proto = self.intrinsic(Intrinsic::ObjectPrototype);
-        proto.to_ref().expect("the realm has its object prototype")
+    fn primitive_proto(&self, value: &Value) -> Object {
+        let proto = self.intrinsic(match type_of(value) {
+            Type::Boolean => Intrinsic::BooleanPrototype,
+            Type::String => Intrinsic::StringPrototype,
+            Type::Symbol => Intrinsic::SymbolPrototype,
+            // shortcut: a number's prototype is `%Object.prototype%` until `Number` exists.
+            _ => Intrinsic::ObjectPrototype,
+        });
+        proto.to_ref().expect("the realm has the prototype")
     }
 
     /// ToObject.
@@ -491,7 +442,26 @@ impl Runtime {
         if !self.is_callable(target) {
             return Err(self.type_error("the right-hand side of 'instanceof' is not callable"));
         }
-        // OrdinaryHasInstance.
+        self.ordinary_has_instance(target, value)
+    }
+
+    /// ECMA-262's OrdinaryHasInstance: whether the `prototype` of the function `target` is
+    /// in the prototype chain of `value`.
+    pub fn ordinary_has_instance(
+        &mut self,
+        target: &Value,
+        value: &Value,
+    ) -> Result<bool, Exception> {
+        if !self.is_callable(target) {
+            return Ok(false);
+        }
+        if let Some(bound) = self.bound(target) {
+            let bound_target = bound.target.clone();
+            return self.instance_of(value, &bound_target);
+        }
+        let constructor = target
+            .to_ref::<JsObject>()
+            .expect("a function is an object");
         let Some(mut object) = value.to_ref::<JsObject>() else {
             return Ok(false);
         };
