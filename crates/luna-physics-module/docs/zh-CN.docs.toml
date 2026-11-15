@@ -1,9 +1,602 @@
+["luna-physics-module::Character"]
+summary = "`luna.physics` 的角色：`kind` 是 `CHARACTER_VIRTUAL` 或 `CHARACTER_RIGID`，`shape` 是它的形状实体（角色的一个子实体）。"
+keywords = ["角色控制器", "角色", "胶囊体"]
+details = '''
+`luna.physics` 的角色：`kind` 是 `CHARACTER_VIRTUAL` 或 `CHARACTER_RIGID`，`shape` 是它的形状实体（角色的一个子实体），`layer` 是它碰撞时所在的对象层。实体的 `Transform` 跟随角色；移动 `Transform` 会把角色瞬移过去。销毁实体就移除角色。
+'''
+examples.1.title = "站在 z = 3 处的胶囊体角色：一个形状实体和 Character 组件"
+examples.2.title = "移除角色：销毁它的实体"
+source = "233c7b64cecc0fa9"
+
+["luna-physics-module::CharacterInput"]
+summary = "角色要做什么：`velocity` 是期望的水平速度（m/s，沿向上方向的分量被忽略）。"
+keywords = ["角色输入", "角色移动", "跳跃"]
+details = '''
+角色要做什么：`velocity` 是期望的水平速度（m/s，沿向上方向的分量被忽略），`jump` 是跳跃速度（m/s），在角色下一次站在地面上的那一步用掉。
+'''
+examples.1.title = "让每个角色以 2 m/s 沿 +x 行走，并以 4 m/s 起跳；输入在修改之前一直保留"
+source = "ac099c47f78bb053"
+
+["luna-physics-module::CharacterState"]
+summary = "上一个固定步之后的角色状态，由模块写入。"
+keywords = ["角色状态", "着地状态", "地面检测"]
+details = '''
+上一个固定步之后的角色状态，由模块写入。`ground_state` 为 0 表示在地面上，1 表示在过陡的地面上，2 表示碰到了无法支撑它的东西，3 表示在空中；`ground_entity` 是它所站的实体（0 表示没有）；`contacts` 是它当前的接触（虚拟角色）。
+'''
+examples.1.title = "每个角色的着地状态、速度和接触（CharacterState，每步写入）"
+source = "a8d72184bcb61074"
+
+["luna-physics-module::ConeJoint"]
+summary = "锥形关节的设置：一种点关节，它的扭转轴保持在 `half_cone_angle` 之内。"
+keywords = ["锥形关节", "锥形约束"]
+source = "911f38ee94153ebc"
+
+["luna-physics-module::ContactEvent"]
+summary = "两个刚体的子形状在固定步 `step` 中开始或结束接触。"
+keywords = ["接触事件", "碰撞事件", "碰撞回调"]
+details = '''
+两个刚体的子形状在固定步 `step` 中开始或结束接触。`entity1 < entity2`；`point`（世界空间）和 `normal`（从 entity1 指向 entity2）是接触开始时的值，`relative_speed` 是两个刚体沿法线相互接近的速度（m/s）；在 `ENDED` 记录中三者都为零。
+'''
+source = "9943b55c0f8bcc60"
+
+["luna-physics-module::DistanceJoint"]
+summary = "距离关节的设置（`point1` 与 `point2` 之间的一根杆或绳）。"
+keywords = ["距离关节", "绳索", "距离约束"]
+details = '''
+距离关节的设置（`point1` 与 `point2` 之间的一根杆或绳）。弹簧模式 0 为频率和阻尼，1 为刚度和阻尼，2 为质量归一化；`limits_spring` 存放 [频率或刚度, 阻尼]（频率为 0：硬限制）。
+'''
+source = "4d9f906985954940"
+
+["luna-physics-module::FixedJoint"]
+summary = "固定关节的设置：两个刚体的坐标系（点、X 轴和 Y 轴）保持在一起。"
+keywords = ["固定关节", "焊接", "固定约束"]
+source = "495a66c23da59a01"
+
+["luna-physics-module::GearJoint"]
+summary = "两个绕各自铰链轴转动的刚体之间的齿轮关节的设置。"
+keywords = ["齿轮关节", "齿轮"]
+details = '''
+两个绕各自铰链轴转动的刚体之间的齿轮关节的设置。`hinge1` 和 `hinge2` 指定两个齿轮的铰链关节实体（两个都给或都不给），这能防止齿轮彼此漂开。
+'''
+source = "c613dae3ba4e4ed3"
+
+["luna-physics-module::HingeJoint"]
+summary = "铰链关节的设置。"
+keywords = ["铰链关节", "铰链", "门轴", "马达"]
+details = '''
+铰链关节的设置。马达带有用于位置目标的弹簧（模式, [频率或刚度, 阻尼]），以及 [最小, 最大] 力和力矩限制。无需重新创建约束即可生效的输入：`motor_state`（0 关闭，1 速度，2 位置，3 两者），`target_angular_velocity`（rad/s）和 `target_angle`（rad）。
+'''
+examples.1.title = "以 2 rad/s 驱动铰链的马达（motor_state 0 关闭，1 速度，2 位置）"
+source = "e73bdd9444589e73"
+
+["luna-physics-module::JointState"]
+summary = "由模块写在关节实体上：它的约束是否存在（`Self::LIVE`）。"
+keywords = ["关节状态", "约束状态"]
+details = '''
+由模块写在关节实体上：它的约束是存在（`Self::LIVE`）、在等待一个刚体或一个耦合的关节（`Self::DETACHED`），还是无法由它的组件创建（`Self::INVALID`；原因写入日志）。
+'''
+examples.1.title = "关节的刚体、开关、设置和状态"
+source = "d97b90fdcfe3b6db"
+
+["luna-physics-module::PathJoint"]
+summary = "路径关节的设置：刚体 2 沿着实体的 `PATH_BLOB` 中的路径运动，路径以 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。"
+keywords = ["路径关节", "轨道", "路径约束"]
+details = '''
+路径关节的设置：刚体 2 沿着实体的 `PATH_BLOB` 中的路径运动，路径以 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。`rotation_constraint_type` 为 0 自由，1 绕切线，2 绕法线，3 绕副法线，4 对齐路径，5 完全约束。输入：`motor_state`、`target_velocity` 和 `target_path_fraction`。
+'''
+source = "1935f7c75d990fea"
+
+["luna-physics-module::PhysicsBody"]
+summary = "`RigidBody` 实体的物理刚体，由模块写入（`BodyId` 的位表示）。"
+keywords = ["刚体句柄", "物理刚体 id"]
+details = '''
+`RigidBody` 实体的物理刚体，由模块写入（`BodyId` 的位表示）。0 表示刚体无法创建（形状未知、层或运动类型有误，或世界已满）；形状实体还没有 blob 的刚体会在 blob 到达时创建。
+'''
+source = "f1abd728766805fd"
+
+["luna-physics-module::PhysicsCacheMark"]
+summary = "当模块的缓存由这个 Registry 生成时，位于 `luna.physics` 单例上。"
+keywords = ["物理缓存", "缓存标记"]
+details = '''
+当模块的缓存（物理世界及其中的对象）由这个 Registry 生成时，位于 `luna.physics` 单例上。它是 transient 的，所以恢复 Registry 会丢掉它，下一次同步入会根据恢复的组件重新生成缓存：单例持有 blob `luna-physics-module::state` 时精确还原，否则冷启动（确定性的，接触缓存和热启动为空）。
+'''
+source = "43113ab80ea66afb"
+
+["luna-physics-module::PhysicsDebugSettings"]
+summary = "物理调试绘制在场景上显示什么，位于 `luna.physics` 单例上；`enabled` 打开它。"
+keywords = ["物理调试", "调试绘制", "碰撞体显示"]
+details = '''
+物理调试绘制显示什么，位于 `luna.physics` 单例上；每帧绘制到渲染器的调试叠加层中。`enabled` 打开它。每个刚体：`shapes`、`wireframe`（默认）、`bounding_boxes`、`center_of_mass`、`world_transform`、`velocity`、`mass_and_inertia`、`sleep_stats`、`support_function`、`support_direction`、`supporting_face`、`triangle_outlines`、`face_outlines`、`mesh_triangle_groups`，以及软体的每个部分（`soft_body_*`）；`constraints` 及其 `constraint_limits` 和 `constraint_reference_frames`；上一步的 `contacts`；`broad_phase` 树的包围盒；`hair` 及其 `hair_grid`；物理步运行期间绘制的内容（`step_*`：接触点、支撑面、接触点归约、流形、线性投射扫掠、内部边移除、高度场遍历、浸没体积）；虚拟 `characters`、布娃娃 `skeletons`，以及角色移动时绘制的内容（`character_*`）。`depth_test` 隐藏位于场景几何体后面的部分。`shape_color` 按以下方式给形状着色：0 实例、1 形状类型、2 运动类型（默认）、3 休眠、4 岛或 5 材质；`soft_body_constraint_color` 按以下方式给软体约束着色：0 类型（默认）、1 分组或 2 顺序；其他值按默认值处理。
+'''
+examples.1.title = "绘制刚体及其包围盒和接触，按休眠状态着色"
+source = "4aedee7310578f5d"
+
+["luna-physics-module::PhysicsGroupFilter"]
+summary = "碰撞组过滤表：指定它的 `handle` 且组 id 相同的刚体会碰撞，除非它们的子组是它的 blob 中的一对。"
+keywords = ["碰撞过滤表", "子组", "忽略碰撞"]
+details = '''
+碰撞组过滤表：`RigidBody::group_filter` 为 `handle` 且 `group_id` 相同的刚体会碰撞，除非它们的 `sub_group_id` 是实体的 blob `luna-physics-module::group_filter_pairs`（小端 `u32` 对）中的一对；组 id 不同的刚体总会碰撞。`sub_groups`（1 到 4096）是子组的数量。任何实体都可以持有一个；模块自己的过滤表是 `luna.physics` 单例的子实体。修改在下一次同步入时生效，作用于此后创建的刚体以及指定该句柄的现有刚体。两个过滤表使用同一句柄时，使用实体编号较小的那个；指向不存在的子组或两次指向同一子组的对会被忽略（两种情况都写入日志）。
+'''
+examples.1.title = "一个有 4 个子组的过滤表，其中子组 0 和 1 互相穿过；刚体指定它的句柄"
+source = "93710e3d7db6699f"
+
+["luna-physics-module::PhysicsJoint"]
+summary = "`luna.physics` 的关节，连接 `body1`（无：世界）与 `body2` 的刚体。"
+keywords = ["关节", "约束", "连接刚体"]
+details = '''
+`luna.physics` 的关节，连接 `body1`（无：世界）与 `body2` 的刚体。它的种类由旁边的设置组件决定（`HingeJoint`、`SliderJoint` 等），恰好一个。`space` 为 0 时，在创建约束时（编辑之后或失去刚体之后会再次创建）按世界空间读取设置中的点和轴，为 1 时相对于各刚体的质心读取。`priority` 决定岛内求解的顺序；步数覆盖会提高岛的求解器迭代次数（0 使用设置中的值）。关闭 `enabled` 会保留约束，但不再求解它。销毁实体或移除这个组件就移除约束；失去一个刚体会让它脱离（见 `JointState`），直到两个刚体都存在。
+'''
+examples.1.title = "在一点连接两个动态刚体：一个带 PhysicsJoint 和一个种类组件的关节实体"
+examples.2.title = "每个关节实体及其连接的刚体"
+examples.3.title = "移除关节：销毁它的实体"
+examples.4.title = "关闭一个关节；在它重新打开之前，刚体自由移动"
+source = "3796d657f6c75887"
+
+["luna-physics-module::PhysicsLayerTable"]
+summary = "对象层以及其中哪些层相互碰撞，位于 `luna.physics` 单例上。"
+keywords = ["碰撞层表", "对象层", "碰撞矩阵"]
+details = '''
+对象层以及其中哪些层相互碰撞，位于 `luna.physics` 单例上。存在的层为 `0..count`；层 `i` 把它的刚体放进宽相层 `broad_phase[i]`（每个宽相层一棵树），`static_only` 的第 `i` 位为 1 时只接受静态刚体（运动的刚体放在那里，会穿过本该停在其上的静态刚体），`collides[i]` 的第 `j` 位或 `collides[j]` 的第 `i` 位为 1 时与层 `j` 碰撞。修改会在下一次同步入时重建世界，保留（并唤醒）每个刚体。无效的表，或会让某个刚体留在已不存在的层、或不允许其运动类型的层中的表，会写入日志，并被替换为世界正在使用的层。
+'''
+examples.1.title = "luna.physics 单例上的对象层表：哪些层相互碰撞"
+examples.2.title = "添加层 2，它与层 1 和自身碰撞"
+source = "93dec28bf1db0bcd"
+
+["luna-physics-module::PhysicsSavedState"]
+summary = "`physics.state.save` 以某个名称保存的状态：`luna.physics` 单例的一个子实体，以 blob `STATE_BLOB` 持有该状态。"
+keywords = ["已存物理状态", "存档槽"]
+details = '''
+`physics.state.save` 以某个名称保存的状态：`luna.physics` 单例的一个子实体，以 blob `luna-physics-module::state` 持有该状态（有发束时，还以 `luna-physics-module::hair_state` 持有它们的状态）。`name` 是该名称的符号。以同一名称再次保存会替换它的 blob；`physics.state.restore` 把模拟回滚到它。具名状态是 Registry 数据，所以在禁用模块后依然存在，并随 Registry 快照一起保存；模块禁用期间，以及 `physics.state.save` 之后到下一步之前，单例上也有同样的 blob，所以此时拍下的 Registry 快照恢复后会逐位一致地继续模拟。
+'''
+source = "a52d97608e66c1c1"
+
+["luna-physics-module::PhysicsSettings"]
+summary = "`luna.physics` 单例上的模拟设置：重力、暂停、碰撞步数、求解器迭代次数和休眠。"
+keywords = ["物理设置", "重力", "暂停物理", "求解器迭代"]
+details = '''
+模拟设置，位于 `luna.physics` 单例上：`gravity`（m/s²）、`paused`（固定步跳过模拟步；`physics.step` 仍然推进它）、每个固定步的 `collision_steps`、求解器的 `num_velocity_steps` 和 `num_position_steps`、`baumgarte`（每次迭代修正的位置误差比例）、`penetration_slop` 和 `speculative_contact_distance`（m）、`min_velocity_for_restitution`（m/s），以及休眠设置 `allow_sleeping`、`time_before_sleep`（s）和 `point_velocity_sleep_threshold`（m/s）。步长是 `luna-ecs::FixedTime` 的 `dt`。模块在下一次同步入（下一个固定步）时应用修改。它读取钳制到各自范围内的值，组件则保持写入时的样子：`collision_steps` 为 1 到 16，`num_velocity_steps` 为 1 到 255，`num_position_steps` 为 0 到 255，其余数值至少为 0；非有限的数值按它的默认值读取（重力分量为 0）。缺失的组件会以正在使用的设置放回。
+
+`luna.physics` 单例同时持有它、`PhysicsDebugSettings` 和 `PhysicsLayerTable`；碰撞组过滤表和已保存的状态是它的子实体。
+'''
+examples.1.title = "月球重力和八次速度迭代；下一个固定步采用它们"
+examples.2.title = "暂停模拟：固定步继续运行但不模拟，physics.step 仍然推进它"
+source = "39bed76561ec3895"
+
+["luna-physics-module::PointJoint"]
+summary = "点关节的设置：刚体 1 上的 `point1` 与刚体 2 上的 `point2` 保持在一起。"
+keywords = ["点关节", "球窝关节"]
+source = "7211540db46e3cd5"
+
+["luna-physics-module::PulleyJoint"]
+summary = "滑轮关节的设置：一根绳从 `body_point1` 经过 `fixed_point1` 和 `fixed_point2` 到 `body_point2`。"
+keywords = ["滑轮关节", "滑轮"]
+source = "e47aa47ef848c44a"
+
+["luna-physics-module::RackAndPinionJoint"]
+summary = "齿轮齿条关节的设置；`hinge` 和 `slider` 指定小齿轮和齿条的关节实体（两个都给或都不给）。"
+keywords = ["齿轮齿条", "齿条关节"]
+source = "70a6af7eaa7d6f55"
+
+["luna-physics-module::Ragdoll"]
+summary = "`luna.physics` 的布娃娃；它的部件是带 `RagdollPart` 的实体。"
+keywords = ["布娃娃", "布娃娃组件"]
+details = '''
+`luna.physics` 的布娃娃；它的部件是带 `RagdollPart` 的实体。实体的 `Transform` 跟随根部件。销毁它或任何一个部件，就移除整个布娃娃。
+'''
+examples.1.title = "每个布娃娃的状态及其部件的姿态（带 RagdollPart 的子实体）"
+examples.2.title = "移除布娃娃：销毁每个根实体，它的部件随之移除"
+source = "a19681e90a0f924b"
+
+["luna-physics-module::RagdollInput"]
+summary = "布娃娃如何跟随它的 `RAGDOLL_POSE_BLOB` 中的姿态：关闭、瞬移一次、每步运动学移动，或由关节马达驱动。"
+keywords = ["布娃娃驱动", "姿态驱动"]
+details = '''
+布娃娃如何被驱动到它的 `RAGDOLL_POSE_BLOB` 中的姿态：`drive` 是 `RagdollInput::OFF`（关闭马达）、`RagdollInput::TELEPORT`（每次写入时把刚体放到那里一次）、`RagdollInput::KINEMATIC`（每步把它们移到那里）或 `RagdollInput::MOTORS`（把关节马达驱动到该姿态）。每次写入都会再应用一次。
+'''
+source = "a6b5b0577d7749fc"
+
+["luna-physics-module::RagdollPart"]
+summary = "布娃娃的一个刚体，位于布娃娃的一个子实体上：`joint` 是它在骨架中的关节下标。"
+keywords = ["布娃娃部件", "骨骼"]
+details = '''
+布娃娃的一个刚体，位于布娃娃的一个子实体上：`joint` 是它在骨架中的关节下标。`Transform` 跟随该刚体。
+'''
+source = "34833a6f3854dc74"
+
+["luna-physics-module::RagdollState"]
+summary = "由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。"
+keywords = ["布娃娃状态"]
+source = "eeb2b5c448a63e4a"
+
+["luna-physics-module::RigidBody"]
+summary = "由 `luna.physics` 模拟的刚体。"
+keywords = ["刚体", "物理物体", "运动类型", "质量"]
+details = '''
+由 `luna.physics` 模拟的刚体。它从实体的 `Transform`（忽略缩放）出发，如果实体有 `Velocity`，就带着这个速度。`shape` 是一个持有 `SHAPE_BLOB` blob 的实体（没有指定形状的不会得到刚体）；编辑该 blob 会在下一次同步入时重塑每个指定它的刚体。指定的形状实体还没有 blob 时（形状资产未加载，或 blob 稍后才设置），刚体以 `PhysicsBody` 0 等待，并在 blob 到达后的那次同步入时创建；这个字段让形状资产保持加载，只有脚本变量或模块自身状态引用的形状实体用 `luna-scene::Preload` 保住。`motion_type` 为 0 静态、1 运动学、2 动态，`motion_quality` 为 0 离散、1 线性投射（连续碰撞检测），`layer` 是 `PhysicsLayerTable` 中的一个对象层（默认为 `LAYER_NON_MOVING` 或 `LAYER_MOVING`）。`mass` 为 0 时从形状计算质量（密度 1000 kg/m³）。`allowed_dofs` 是刚体能运动的自由度：第 0-2 位为沿 X、Y、Z 的平移，第 3-5 位为绕 X、Y、Z 的旋转（63 = 全部，0x23 = 在 XY 平面内运动的刚体）。`group_filter` 是 `PhysicsGroupFilter` 表的 `handle`，该表决定哪些 `group_id`/`sub_group_id` 对会碰撞（`NO_GROUP_FILTER`，即 `u32::MAX`，表示没有）。写入组件时省略的字段取默认值：`LAYER_MOVING` 上的动态刚体、从形状计算质量、摩擦 0.2、阻尼 0.05、重力系数 1、允许休眠、全部自由度、没有碰撞组过滤器。`num_velocity_steps_override`/`num_position_steps_override` 设置该刚体有接触的岛的求解器迭代次数（0 使用设置中的值；岛按它的接触刚体和约束中要求最多的运行）。`events` 持有 `RigidBody::CONTACTS` 时，该刚体的接触作为 `ContactEvent` 发送；传感器发送 `TriggerEvent`，除非它持有 `RigidBody::NO_TRIGGERS`。一对刚体中任一个要求报告，这一对就会报告。刚体存在之后的修改在下一次同步入时应用到它（刚体无法接受的修改写入日志并被忽略）；移除 `PhysicsBody` 会从头重建刚体。
+'''
+examples.1.title = "从 5 m 高处落下一个 1 m 的箱子：先由形状的 JSON 解码出形状实体，再添加刚体的组件"
+examples.2.title = "移除刚体：销毁它的实体（它的形状是一个子实体，随之移除）"
+source = "9b7a829950d21c68"
+
+["luna-physics-module::SixDofJoint"]
+summary = "六自由度关节的设置。"
+keywords = ["六自由度关节", "自由度约束"]
+details = '''
+六自由度关节的设置。按轴排列的数组依次为平移 X、Y、Z 和旋转 X、Y、Z；限制的最小值大于最大值时固定该轴，`-f32::MAX..f32::MAX` 使其自由。弹簧和马达按轴成对（平移限制弹簧只有 X、Y、Z）。输入：每个轴的 `motor_state`，以及约束空间中的目标。
+'''
+source = "db0dc59af54a828e"
+
+["luna-physics-module::SliderJoint"]
+summary = "滑动关节的设置；马达字段与 `HingeJoint` 的相同。"
+keywords = ["滑动关节", "滑轨", "平移关节"]
+details = '''
+滑动关节的设置；马达字段与 `HingeJoint` 的相同。输入：`motor_state`、`target_velocity`（m/s）和 `target_position`（m）。
+'''
+source = "b20de3248aca8309"
+
+["luna-physics-module::SoftBody"]
+summary = "`luna.physics` 的软体，由 `settings` 创建，`settings` 是持有其设置 blob 的实体。"
+keywords = ["软体", "布料", "软体组件"]
+details = '''
+`luna.physics` 的软体，由 `settings` 创建，`settings` 是持有其设置 blob 的实体。实体的 `Transform` 跟随软体（它的顶点的中心）；顶点相对于它。销毁实体就移除软体。
+'''
+examples.1.title = "每个软体的状态和顶点数（顶点 blob 为每个顶点存放 x、y、z 三个 f32）"
+examples.2.title = "固定每个软体的顶点 0 和 15：它的固定点 blob 列出每个被固定的顶点（u32）"
+examples.3.title = "移除软体：销毁它们的实体"
+source = "6507b324cbe1ab11"
+
+["luna-physics-module::SoftBodyState"]
+summary = "由 `luna.physics` 写入：实体的 `SoftBody` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。"
+keywords = ["软体状态"]
+source = "fe6c54ec7238da54"
+
+["luna-physics-module::SwingTwistJoint"]
+summary = "摆动扭转关节（如肩关节）的设置；`swing_type` 为 0 锥形、1 棱锥；马达字段与 `HingeJoint` 的相同。"
+keywords = ["摆动扭转关节", "肩关节"]
+details = '''
+摆动扭转关节（如肩关节）的设置；`swing_type` 为 0 锥形、1 棱锥；马达字段与 `HingeJoint` 的相同。输入：约束空间中的 `swing_motor_state`、`twist_motor_state`、`target_angular_velocity` 和 `target_orientation`（[x, y, z, w]）。
+'''
+source = "af2828a91b0d80ab"
+
+["luna-physics-module::TriggerEvent"]
+summary = "某个刚体的子形状 `sub_shape_other` 在固定步 `step` 中进入或离开一个传感器。"
+keywords = ["触发器事件", "传感器", "进入区域"]
+source = "b4efe110bec208e8"
+
+["luna-physics-module::Vehicle"]
+summary = "`luna.physics` 的载具，建立在这个实体的 `RigidBody`（它的底盘）上；`kind` 是 `VEHICLE_KINDS` 的下标。"
+keywords = ["载具", "车辆组件"]
+details = '''
+`luna.physics` 的载具，建立在这个实体的 `RigidBody`（它的底盘）上；`kind` 是 `VEHICLE_KINDS` 的下标。销毁实体就连同刚体一起移除载具。
+'''
+examples.1.title = "移除载具：销毁每个底盘，它的车轮随之移除"
+source = "1ecb6aae5e7e6571"
+
+["luna-physics-module::VehicleEngine"]
+summary = "载具的发动机：扭矩（N m）、转速范围、转动惯量（kg m²）和角阻尼。"
+keywords = ["发动机", "扭矩", "转速"]
+source = "d592c3d53c88281a"
+
+["luna-physics-module::VehicleInput"]
+summary = "驾驶输入：`forward` -1..1（负值倒车），`right` -1..1 转向，`brake` 和 `hand_brake` 0..1。"
+keywords = ["驾驶输入", "油门", "刹车"]
+details = '''
+驾驶输入：`forward` -1..1（负值倒车），`right` -1..1 转向，`brake` 和 `hand_brake` 0..1。坦克只给 `right` 时原地转向。
+'''
+examples.1.title = "让每个载具全油门并稍向右转（forward 和 right 在 -1..1，刹车在 0..1）"
+source = "0bd6686a40f4240b"
+
+["luna-physics-module::VehicleState"]
+summary = "上一帧之后的载具状态：发动机转速、挡位（负值倒挡，0 空挡）、沿前进轴的速度（m/s）以及有几个车轮着地。"
+keywords = ["载具状态", "车速", "挡位"]
+examples.1.title = "每个载具的发动机、挡位和速度，以及每个车轮的状态（它的子实体）"
+source = "3d1d0abedf554aa3"
+
+["luna-physics-module::VehicleTransmission"]
+summary = "载具的变速箱：`mode` 为 0 自动换挡、1 手动换挡；`gear_ratios` 和 `reverse_gear_ratios` 在第一个 0 处结束；时间以秒计。"
+keywords = ["变速箱", "换挡", "传动比"]
+details = '''
+载具的变速箱：`mode` 为 0 自动换挡、1 手动换挡；`gear_ratios` 和 `reverse_gear_ratios` 在第一个 0 处结束；时间以秒计；还有升挡和降挡的转速，以及离合器把发动机耦合得多紧。
+'''
+source = "126097aa212c9e9c"
+
+["luna-physics-module::VehicleWheel"]
+summary = "父实体上的载具的一个车轮。"
+keywords = ["车轮", "悬架", "履带"]
+details = '''
+父实体上的载具的一个车轮。它的安装位置（`position`，底盘空间）、悬架（方向、受力点、长度、弹簧模式和 `[frequency or stiffness, damping]`）、转向轴、车轮自己的上方和前方、它的半径和宽度（m）。汽车和摩托车的车轮：转动惯量、阻尼、转向、刹车和手刹力矩。坦克的车轮：履带的摩擦。`side` 为 0 左、1 右（坦克的履带）；`differential` 和 `anti_roll_bar` 指定车轮所属的差速器和防侧倾杆（0 表示没有）；`driven` 标记驱动坦克履带的车轮（否则为它的最后一个车轮）。
+'''
+source = "6158de68053a1c00"
+
+["luna-physics-module::Velocity"]
+summary = "刚体的线速度（m/s）和角速度（rad/s）。"
+keywords = ["速度", "线速度", "角速度"]
+details = '''
+刚体的线速度（m/s）和角速度（rad/s）。刚体醒着的每一帧由模块写入；游戏或 agent 设置的值会应用到刚体上。
+'''
+examples.1.title = "设置刚体的速度；下一个固定步采用它"
+source = "97b0193198edcf78"
+
+["luna-physics-module::WheelState"]
+summary = "车轮在其载具最近一次醒着的固定步之后的状态：它接触的实体、悬架长度（m）、转速（rad/s）。"
+keywords = ["车轮状态", "悬架长度"]
+details = '''
+车轮在其载具最近一次醒着的固定步之后的状态：它接触的实体、悬架长度（m）、转速（rad/s）、它绕车轴转过的角度，以及它的转向角（rad）。车轮的 `Transform` 存放它相对于底盘的姿态，车轴沿局部 Y 轴。
+'''
+source = "dec2b9733ede356a"
+
+["luna.physics"]
+summary = "`luna.physics` 的单例，持有 `PhysicsLayerTable`、`PhysicsSettings`、`PhysicsDebugSettings`、`PhysicsCacheMark`。"
+keywords = ["物理单例", "物理世界"]
+source = "e4a1bf998d925baf"
+
+["luna.physics.codec.v3.decode"]
+summary = "把 `entity` 的 blob `luna-scene::value` 中的 JSON 读入该实体的 blob `blob`。"
+keywords = ["解码形状", "形状 JSON", "碰撞形状"]
+details = '''
+把 `entity` 的 blob `luna-scene::value` 中的 JSON 读入该实体的 blob `blob`。`luna-physics-module::shape` 像 `physics.body.create` 一样接受一个基本形状（`{"kind": "box", "half_extents": [1, 1, 1]}`、`{"kind": "sphere", "radius": 1}`，或带 `half_height` 和 `radius` 的 `capsule` 或 `cylinder`，长度以米计）；`luna-physics-module::path` 接受 `{"looping": false, "points": [{"normal": [1, 0, 0], "position": [0, 5, 0], "tangent": [0, -1, 0]}, …]}`。该 blob 无法容纳的 JSON 返回 `INVALID`，其他 blob 返回 `NOT_FOUND`。
+'''
+source = "145bd06e1eaad836"
+
+["luna.physics.codec.v3.encode"]
+summary = "把 `entity` 的 blob `blob` 写成 JSON，放进它的 blob `luna-scene::value`，形式与 `decode` 读取的相同。"
+keywords = ["编码形状", "导出形状"]
+details = '''
+把 `entity` 的 blob `blob` 写成 JSON，放进它的 blob `luna-scene::value`，形式与 `decode` 读取的相同，数字写成其 `f32` 的最短十进制形式；对不是基本形状的形状不写任何内容，文件会保存它的字节（`{"base64": "…"}`，不经编解码器读取）。该 blob 无法容纳的字节返回 `INVALID`，其他 blob 返回 `NOT_FOUND`。
+'''
+source = "f30ee959352fff75"
+
+["luna.physics.query.v1.add_force"]
+summary = "为 `entity` 的动态刚体在它的下一步施加一个力（N）：`at_point` 为 1 时作用在世界坐标 `point` 上，否则作用在质心上。"
+keywords = ["施加力", "推动刚体"]
+details = '''
+为 `entity` 的动态刚体在它的下一步施加一个力（N）：`at_point` 为 1 时作用在世界坐标 `point` 上，否则作用在质心上；除非 `keep_asleep` 为 1，否则会唤醒休眠的刚体。返回刚体的速度。刚体不是动态的或向量不是有限值时返回 `INVALID`，没有刚体时返回 `NOT_FOUND`。
+'''
+source = "f43feb12f20583cd"
+
+["luna.physics.query.v1.add_torque"]
+summary = "为 `entity` 的动态刚体在它的下一步施加一个力矩（N·m）；忽略 `point` 和 `at_point`，`keep_asleep` 与 `add_force` 中的相同。"
+keywords = ["施加力矩", "旋转刚体"]
+details = '''
+为 `entity` 的动态刚体在它的下一步施加一个力矩（N·m）；忽略 `point` 和 `at_point`，`keep_asleep` 与 `add_force` 中的相同。返回刚体的速度。刚体不是动态的或向量不是有限值时返回 `INVALID`，没有刚体时返回 `NOT_FOUND`。
+'''
+source = "6ede931670e4e227"
+
+["luna.physics.query.v1.apply_impulse"]
+summary = "立即给 `entity` 的动态刚体施加一个冲量（N·s）：`at_point` 为 1 时作用在世界坐标 `point` 上，否则作用在质心上，并唤醒它。"
+keywords = ["施加冲量", "击飞刚体"]
+details = '''
+立即给 `entity` 的动态刚体施加一个冲量（N·s）：`at_point` 为 1 时作用在世界坐标 `point` 上，否则作用在质心上，并唤醒它，再把它的新速度写入 `Velocity`。返回该速度。刚体不是动态的或向量不是有限值时返回 `INVALID`，没有刚体时返回 `NOT_FOUND`。
+'''
+examples.1.title = "把一个动态刚体向上踢起；返回新速度"
+source = "3766422d2df85363"
+
+["luna.physics.query.v1.contacts_of"]
+summary = "`entity` 的刚体在上一步求解时的接触：另一方的实体、接触点、法线和冲量。"
+keywords = ["接触查询", "接触点", "碰撞信息"]
+details = '''
+`entity` 的刚体在上一步求解时的接触，按另一方实体的 id 排序：`total` 个中的前 `count` 个（最多 8 个），每个带有另一方实体 `other`、平均接触点 `point`、另一刚体表面的法线 `normal`（指向这个刚体），以及沿法线施加的冲量 `impulse`（N·s）。休眠的刚体没有接触。实体没有刚体时返回 `NOT_FOUND`。
+'''
+source = "ce45ada2f6a980a7"
+
+["luna.physics.query.v1.get_body"]
+summary = "`entity` 的刚体的实时状态：姿态、速度、质量、材质、层和休眠状态。"
+keywords = ["刚体状态", "读取刚体", "实时状态"]
+details = '''
+`entity` 的刚体的实时状态，以及创建它时所用的设置：`body` id、`shape` 实体、运动类型（0 静态，1 运动学，2 动态）和运动质量、层、`active`（醒着）、传感器、姿态、速度、质量（静态和运动学刚体为 0）、材质、阻尼、自由度、碰撞组、步数覆盖和世界包围盒。实体没有刚体时返回 `NOT_FOUND`。
+'''
+examples.1.title = "实体的实时刚体：姿态、速度、质量、层、包围盒"
+source = "4647c578f70c1e70"
+
+["luna.physics.query.v1.overlap_point"]
+summary = "刚体包含 `point` 的实体，按 id 排序：`total` 个中的前 `count` 个（最多 16 个）。"
+keywords = ["点重叠", "点查询", "包含检测"]
+details = '''
+刚体包含 `point` 的实体，按 id 排序：`total` 个中的前 `count` 个（最多 16 个）。`layers` 中每一位对应一个要报告的对象层（0 报告所有层）；`flags` 的第 1 位排除传感器。
+'''
+source = "6c7c7c71b60cb370"
+
+["luna.physics.query.v1.overlap_shape"]
+summary = "刚体接触到放在 `position`、带 `rotation` 的形状的实体，按 id 排序：`total` 个中的前 `count` 个（最多 16 个）。"
+keywords = ["形状重叠", "重叠检测", "范围查询"]
+details = '''
+刚体接触到放在 `position`、带 `rotation` 的形状的实体，按 id 排序：`total` 个中的前 `count` 个（最多 16 个）。形状和过滤与 `shape_cast` 中的相同；忽略 `direction`。
+'''
+examples.1.title = "原点周围一个 2 m 的箱子接触到的刚体，以及包含某一点的刚体"
+source = "16601b9358b44243"
+
+["luna.physics.query.v1.raycast"]
+summary = "射线在 `max_distance` 内命中的第一个刚体，可从任何块中调用；可以排除某些对象层和传感器。"
+keywords = ["射线检测", "射线查询", "命中点"]
+details = '''
+从 `origin` 沿 `direction`（长度无关紧要）发出的射线在 `max_distance` 内命中的第一个刚体：它的实体（没有命中时为无）、`distance`、占 `max_distance` 的比例 `fraction`、命中点 `point`、表面法线 `normal` 和子形状 id `sub_shape`。实心凸形状：从形状内部出发的射线在距离 0 处命中它。`layers` 中每一位对应一个要报告的对象层（0 报告所有层）；`flags` 的第 1 位排除传感器。方向为零或不是有限值、或 `max_distance` 为负时返回 `INVALID`；`luna.physics` 没有模拟时返回 `FAILED`。
+'''
+examples.1.title = "从 20 m 高处向正下方投射一条射线，报告命中的第一个刚体"
+source = "967954c3089e5ec7"
+
+["luna.physics.query.v1.shape_cast"]
+summary = "把一个形状从 `position`、以 `rotation`（x, y, z, w；全为零表示不旋转）沿 `direction`（米）扫掠，报告它碰到的第一个刚体。"
+keywords = ["形状投射", "扫掠检测", "球形投射"]
+details = '''
+把一个形状从 `position`、以 `rotation`（x, y, z, w；全为零表示不旋转）沿 `direction`（米）扫掠，报告它碰到的第一个刚体：命中时已完成的扫掠比例 `fraction`、`distance`、被命中刚体上的 `point` 和 `normal`，以及从内部出发时（fraction 0）的 `penetration_depth`。形状取形状实体 `shape` 的形状；没有形状实体时取基本形状 `kind`（0 为半边长 `size` 的箱体，1 为半径 `size[0]` 的球体，2 胶囊体和 3 圆柱体的半高为 `size[0]`、半径为 `size[1]`）。`layers` 中每一位对应一个要报告的对象层（0 报告所有层）；`flags` 的第 1 位排除传感器。实体没有有效的形状 blob 时返回 `NOT_FOUND`，基本形状有误或扫掠为零时返回 `INVALID`。
+'''
+examples.1.title = "把一个 0.5 m 的球从 20 m 高处向下扫掠 40 m"
+source = "b04fdf6213425951"
+
 ["op.physics.drop_body"]
 summary = "向场景中投下一个刚体，推进模拟，再读取它落到了哪里。"
-keywords = ["刚体", "物理"]
+keywords = ["投下刚体", "物理", "下落"]
+goal = '''
+一个动态刚体在重力作用下下落，它的姿态可以读回。
+'''
+steps = [
+    '制作每个形状：一个实体，它的 `luna-scene::value` blob 以 JSON 存放形状（`{"kind": "box", "half_extents": [1, 1, 1]}`、`{"kind": "sphere", "radius": 1}`，或带 `half_height` 和 `radius` 的 `capsule` 或 `cylinder`），由 `luna.physics.codec.v3` `decode` 解码进它的形状 blob。',
+    "生成一个静态地面：`Transform`，以及指定该形状、`motion_type` 为 0、位于 `layer` 0 的 `RigidBody`。",
+    "在它上方生成一个动态刚体：指定其形状的 `RigidBody`；默认值使它成为层 1 上受重力作用的动态刚体。",
+    "用 `physics.step` 推进（或让帧运行），然后从 `Transform` 读取姿态，用 `luna.physics.query.v1` `get_body` 读取实时刚体。",
+    "用 `physics.stats` 查看世界的计数。",
+]
+examples.1.title = "一个地面箱体和它上方 4 m 处的一个球；physics.step 让球落下"
 source = "ba8b144b5a21b588"
+
+["op.physics.objects"]
+summary = "搭建带关节和受控的物体：约束、角色、载具、软体和布娃娃。"
+keywords = ["物理对象", "关节", "角色控制器", "布娃娃"]
+goal = '''
+选出能做出你所需物理对象的组件或能力，以及驱动它的组件。
+'''
+steps = [
+    "两个刚体之间（或刚体与世界之间）的关节：一个带 `PhysicsJoint` 和一个种类组件（`HingeJoint`、`PointJoint` 等）的实体；马达和目标是种类组件的字段，`enabled` 开关关节。",
+    "行走的角色：指定其形状实体的 `Character`，通过 `CharacterInput` 操控，从 `CharacterState` 读取状态。",
+    "有轮载具：`physics.vehicle.create`，通过 `VehicleInput` 驾驶，从 `VehicleState` 及其车轮的 `WheelState` 读取状态。",
+    "布料和软体：`physics.soft.create`；被固定的顶点是实体的 `luna-physics-module::soft_pins` blob。",
+    "布娃娃：`physics.ragdoll.create`，用 `physics.ragdoll_pose.set` 摆姿态，用 `physics.ragdoll.enable` 放开。",
+    "销毁其中任何一个的实体即可移除它。",
+]
+source = "74052fe515c1b7fa"
 
 ["op.physics.query"]
 summary = "询问物理世界里什么东西在哪里：射线投射、形状投射与重叠检测。"
-keywords = ["射线"]
+keywords = ["射线", "物理查询", "重叠检测"]
+goal = '''
+找出一条射线、一个运动的形状或一个体积所接触的刚体。
+'''
+steps = [
+    "用 `luna.physics.query.v1` `raycast`（起点、方向、最大距离）投射一条射线；命中结果给出实体和命中点。",
+    "用 `shape_cast` 扫掠一个形状，找到它会碰到的第一个刚体。",
+    "用 `overlap_point` 列出包含某一点的刚体，或用 `overlap_shape` 列出接触某个形状的刚体。",
+    "用 `layers` 位掩码把查询限制在某些对象层，用 `flags` 的第 1 位排除传感器；层本身是 `luna.physics` 单例上的 `PhysicsLayerTable`。",
+    "同一张表为模块的系统（即使在并行的块中）和 `script.eval` 服务；它还能读取刚体的接触（`contacts_of`）和实时状态（`get_body`），并在独占代码中用 `add_force`、`add_torque` 和 `apply_impulse` 推动刚体。",
+]
 source = "89dc2e0cbb4f258d"
+
+["op.physics.save_restore"]
+summary = "保存物理状态，之后恢复它，以重放相同的模拟。"
+keywords = ["保存物理状态", "回滚", "重放", "存档"]
+goal = '''
+模拟从保存的状态精确地继续。
+'''
+steps = [
+    "用一个名称调用 `physics.state.save`，保存当前状态。",
+    "运行模拟，然后用同一个名称调用 `physics.state.restore` 回到那里。",
+    "做游戏存档时，在下一步之前先调用 `physics.state.save`，再调用 `ecs.snapshot.save`：快照包含 `luna.physics` 单例上的状态，`ecs.snapshot.restore` 会逐位一致地继续它。不含该状态的快照以冷启动方式恢复（确定性的，但热启动丢失）。",
+    "用 `luna.physics` 单例上 `PhysicsSettings` 的 `paused` 暂停，再用 `physics.step` 精确地逐步推进。",
+]
+source = "a7bccd1ce7457bbe"
+
+["physics.ragdoll.create"]
+title = "创建布娃娃"
+summary = "生成一个布娃娃（Jolt 的人形，或你自己的部件和关节），并返回它的实体和各部件实体。"
+keywords = ["创建布娃娃", "布娃娃", "人形骨架"]
+details = '''
+布娃娃实体持有 `Ragdoll`，它指定持有设置 blob 的最后一个子实体；每个部件是一个带 `RagdollPart`、`Transform`（相对于布娃娃）和 `PhysicsBody` 的子实体。布娃娃实体的 `Transform` 跟随根部件。部件经过稳定化处理，相邻部件之间不碰撞。用 physics.ragdoll_pose.set 给它摆姿态。
+'''
+params.motors = "human：关节马达（20 Hz，1000 N m）和 5 N m 摩擦，驱动到姿态时需要它们。"
+params.parts = "custom：[{name, parent（之前某个部件的名称；第一个部件没有）, shape, position, rotation, constraint: {type, settings}}]，位于静止姿态的世界空间中；约束类型为 point、distance、fixed、hinge、slider、cone、swing_twist 或 six_dof，字段为 Jolt 的 <Type>ConstraintSettings 的字段，蛇形命名。"
+params.position = "静止姿态的原点放在哪里（默认为原点）。"
+params.preset = "human：Jolt 的 12 个部件的胶囊体人形（LowerBody、MidBody、UpperBody、Head、UpperArmL/R、LowerArmL/R、UpperLegL/R、LowerLegL/R），用摆动扭转关节连接，高 1.9 m，脚位于 `position`；custom：`parts`。"
+examples.1.title = "投下一个人形布娃娃"
+examples.2.title = "一个由两个部件组成的自定义布娃娃"
+source = "ee10393c267d4443"
+
+["physics.ragdoll.enable"]
+title = "激活布娃娃"
+summary = "唤醒布娃娃的每个刚体。"
+keywords = ["激活布娃娃", "唤醒布娃娃"]
+details = '''
+休眠的布娃娃会一直休眠，直到有东西碰到它。
+'''
+params.entity = "来自 physics.ragdoll.create 的布娃娃实体。"
+examples.1.title = "唤醒布娃娃 15"
+source = "120ac38cf46008f0"
+
+["physics.ragdoll_pose.set"]
+title = "设置布娃娃姿态"
+summary = "立即给布娃娃摆姿态，用运动学或它的马达把它驱动到某个姿态，或者停止驱动。"
+keywords = ["布娃娃姿态", "摆姿态", "马达驱动"]
+details = '''
+写入 `ragdoll_pose` blob 和 `RagdollInput`。姿态放在布娃娃的根当前所在的位置。马达需要人形的 `motors`（或自定义关节中的马达设置），以及摆动扭转或铰链关节。
+'''
+params.entity = "来自 physics.ragdoll.create 的布娃娃实体。"
+params.mode = "teleport：立即把刚体放到那里；kinematic：每步把它们移到那里（抵抗重力保持姿态）；motors：把关节马达驱动到该姿态（刚体保持动态）；off：停止驱动并关闭马达。"
+params.turns = "[{joint, axis, angle}]：从静止姿态出发，把 `joint`（连同它的子部件）绕经过其关节点的 `axis`（静止姿态的世界空间）转动 `angle` 弧度。不给时为静止姿态。"
+examples.1.title = "驱动布娃娃 15 放下双臂"
+examples.2.title = "让布娃娃 15 保持静止姿态"
+source = "84864b0d5d945158"
+
+["physics.soft.create"]
+title = "创建软体"
+summary = "生成布料、绳子、充压球、软立方体或自定义三角网格软体。"
+keywords = ["创建软体", "布料", "绳子", "软体"]
+details = '''
+软体与刚体碰撞（软体之间不碰撞），并且本身也是刚体：`luna.physics.query.v1` 的射线投射会命中它们的面。实体持有 `SoftBody`，它指定一个持有设置 blob 的子实体；实体的 `Transform` 跟随软体的中心，`vertices` blob 存放相对于它的顶点。
+'''
+params.compliance = "边的柔度（刚度的倒数）。"
+params.faces = "mesh：[[a, b, c], ...] 顶点下标，从外面看为逆时针。"
+params.lra = "到被固定顶点的长程附着（防止布料被拉长）。"
+params.pinned = "要固定的顶点下标，代替预设的固定顶点。"
+params.position = "软体的原点放在哪里（默认为原点）。"
+params.preset = "cloth：XZ 平面内 size_x x size_z 个顶点，间距 `spacing`，固定 corners|edge|none（默认 corners）；rope：沿 +x 方向长 `length` 的 `segments` 段 Cosserat 杆，第一个顶点固定；sphere：半径为 `radius` 的充压球；cube：`grid`³ 个顶点，间距 `spacing`；mesh：你的 `vertices` 和 `faces`。"
+params.settings = "iterations、pressure（sphere 默认 2000）、friction、restitution、linear_damping、gravity_factor、vertex_radius、allow_sleeping、faces_double_sided。"
+params.vertices = "mesh：[[x, y, z], ...]"
+examples.1.title = "四角固定的布料"
+examples.2.title = "从一端垂下的绳子"
+examples.3.title = "有弹性的充压球"
+source = "3ac6ffcff2bc9431"
+
+["physics.state.restore"]
+title = "恢复物理状态"
+summary = "把模拟回滚到 physics.state.save 保存的状态。"
+keywords = ["恢复物理状态", "回滚", "读档"]
+details = '''
+刚体取回保存时的姿态、速度和休眠状态，实体的 `Transform` 和 `Velocity` 随之更新；从那里再次推进会逐位一致地重复模拟。名称未知，或保存的某个刚体此后已被移除时失败（此后新加的刚体保持它们的状态）。
+'''
+examples.1.title = "回滚到检查点"
+source = "b883493dabcabdcc"
+
+["physics.state.save"]
+title = "保存物理状态"
+summary = "以一个名称保存模拟状态，供 physics.state.restore 使用。"
+keywords = ["保存物理状态", "检查点", "存档"]
+details = '''
+保存每个刚体的姿态、速度和休眠状态、接触缓存（这样热启动能精确恢复）、约束、角色和重力，但不保存刚体的集合。每个槽是 `luna.physics` 单例的一个子实体，带有 `PhysicsSavedState`，并以 blob `luna-physics-module::state` 持有状态，所以 Registry 快照会保留它；`saved` 列出这些槽。下一步之前，单例上也持有该状态，所以此时拍下的 Registry 快照能精确恢复。
+'''
+params.name = "要保存到的槽；已有的槽会被替换。"
+examples.1.title = "为模拟设置检查点"
+source = "b15879c051859086"
+
+["physics.stats"]
+title = "物理统计"
+summary = "刚体数、醒着的刚体数、岛数和接触数，以及上一步的耗时。"
+keywords = ["物理统计", "物理性能", "岛数量"]
+details = '''
+`islands` 和 `contacts` 是上一个固定步的值（所有刚体都休眠时为 0）。`step_ms` 是上一次模拟步的实际耗时；`steps` 统计从开始以来的模拟步数（暂停期间的固定步不计）。
+'''
+examples.1.title = "模拟有多忙"
+source = "342e96d4f4d90267"
+
+["physics.step"]
+title = "推进物理"
+summary = "立即运行若干个完整的固定步，无论是否暂停，并把结果写到实体上。"
+keywords = ["推进物理", "单步模拟", "逐步调试"]
+details = '''
+运行 `fixed` 阶段 `steps` 次，这样每个模块的固定步系统都与物理一起运行，然后把 `PhysicsSettings.paused` 恢复为原来的值（这些步运行期间它为 false）。每一步的长度是 `luna-ecs::FixedTime` `dt`。设置了 `paused` 时，可以逐步检查场景。
+'''
+examples.1.title = "以 60 Hz 推进一秒"
+source = "6615b69f471b30d9"
+
+["physics.vehicle.create"]
+title = "创建载具"
+summary = "用 Jolt 的预设生成有轮汽车、摩托车或坦克，并返回它的底盘实体。"
+keywords = ["创建载具", "汽车", "坦克", "摩托车"]
+details = '''
+底盘是一个 `RigidBody` 实体（质心偏移的箱体），带有 `Vehicle`、`VehicleEngine`、`VehicleTransmission`、`VehicleInput` 和 `VehicleState`；每个车轮是一个带 `VehicleWheel` 和 `WheelState` 的子实体，它的 `Transform` 是车轮的姿态。通过 `VehicleInput` 驾驶它；读取 `VehicleState` 和 `WheelState`。车轮在运动层的碰撞集合中寻找地面。
+'''
+params.kind = "car：Jolt 的四轮示例汽车；motorcycle：会倾斜的两轮车；tank：两条各有 9 个车轮的履带。"
+params.position = "底盘位置（默认为原点）；把它放在地面上方。"
+params.rotation = "四元数 [x, y, z, w]；载具朝向 +z。"
+params.settings = "覆盖预设的值。所有种类：mass、max_torque、min_rpm、max_rpm、transmission（auto|manual）、gear_ratios、shift_up_rpm、shift_down_rpm、clutch_strength。car：half_extents、wheel_radius、wheel_width、suspension_min_length、suspension_max_length、max_steering_angle、four_wheel_drive、anti_roll_bars、tester（ray|sphere|cylinder）。"
+examples.1.title = "原点上方的一辆汽车"
+examples.2.title = "一辆更强劲的 4x4"
+examples.3.title = "一辆坦克"
+source = "e0815985db48bdbe"
