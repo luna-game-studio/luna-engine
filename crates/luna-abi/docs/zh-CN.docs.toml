@@ -371,7 +371,7 @@ params.out = "接收结果。"
 source = "751d0fb7b9dea7f0"
 
 [luna_clipboard_get_image]
-summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时全部为空和 0。"
+summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时，它们全部为空或 0。"
 keywords = ["剪贴板图片", "粘贴图片"]
 deprecated = "改用 luna_platform_clipboard_get_image"
 params.app = "目标 App。"
@@ -1294,7 +1294,7 @@ params.out = "接收结果。"
 source = "0e6f34f354aa5cc1"
 
 [luna_platform_clipboard_get_image]
-summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时全部为空和 0。"
+summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时，它们全部为空或 0。"
 keywords = ["剪贴板图片", "粘贴图片"]
 params.app = "目标 App。"
 params.out = "接收结果。"
