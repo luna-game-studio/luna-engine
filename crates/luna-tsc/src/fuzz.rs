@@ -961,7 +961,7 @@ impl Body<'_> {
                     Ty::Num => self.num(3),
                 };
                 // A name no other declaration of the function takes is a `var` in turn.
-                let var = name == format!("n{}", self.names) && self.names % 3 == 0;
+                let var = name == format!("n{}", self.names) && self.names.is_multiple_of(3);
                 let kw = match (var, mutable) {
                     (true, _) => "var",
                     (false, true) => "let",

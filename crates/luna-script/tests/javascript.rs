@@ -229,12 +229,17 @@ fn a_compiled_site_in_tool_emitted_javascript_names_the_author_s_position_in_bot
 #[test]
 fn a_source_map_that_does_not_parse_is_ignored_and_script_list_says_so_once() {
     let at = format!("(main.js{})", thrown(TSC));
-    // Cut short, and a file that is not there.
+    // Cut short, a map in sections, and a file that is not there.
     let cut = &TSC_MAP[..TSC_MAP.len() / 2];
+    let parse = "main.js: its source map `main.js.map` does not parse: ";
     let broken = [
+        (vec![("main.js", TSC), ("main.js.map", cut)], parse),
         (
-            vec![("main.js", TSC), ("main.js.map", cut)],
-            "main.js: its source map `main.js.map` does not parse: ",
+            vec![
+                ("main.js", TSC),
+                ("main.js.map", "{\"version\":3,\"sections\":[]}"),
+            ],
+            parse,
         ),
         (
             vec![("main.js", TSC)],

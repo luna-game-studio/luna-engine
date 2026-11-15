@@ -411,10 +411,12 @@ pub(crate) struct Ctx<'a> {
     pub(crate) shapes: Vec<Shape>,
     /// Helpers that call themselves through other functions, which run interpreted.
     recursive: HashSet<usize>,
-    /// The module's enums by the file and symbol of their variable: each one's members, or
-    /// why its readers run interpreted.
-    enums: HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>,
+    enums: Enums,
 }
+
+/// A module's enums as tools write them, by the file and symbol of the variable each fills:
+/// its members' values by name, or why its readers run interpreted.
+type Enums = HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>;
 
 /// The typed module.
 pub(crate) struct Typed {
@@ -3929,11 +3931,10 @@ fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
         .collect()
 }
 
-/// The module's enums as tools write them (a variable and the call that fills it), by the file
-/// and symbol of the variable: each one's members by name, or why its readers run interpreted.
-/// An enum is its members' values wherever it is read only when every member is a number
-/// literal and nothing but its own call writes the variable or a member, in any file.
-fn enums(files: &[File]) -> HashMap<(usize, SymbolId), R<Vec<(String, f64)>>> {
+/// The enums of `files` (each a variable and the call that fills it). An enum is its members'
+/// values wherever it is read only when every member is a number literal and nothing but its
+/// own call writes the variable or a member, in any file.
+fn enums(files: &[File]) -> Enums {
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let mut out = HashMap::new();
     for (j, file) in files.iter().enumerate() {
@@ -3952,7 +3953,12 @@ fn enums(files: &[File]) -> HashMap<(usize, SymbolId), R<Vec<(String, f64)>>> {
                 continue;
             }
             let capture = |what: &str| why(Reason::Capture, format!("captures '{name}', {what}"));
-            let Some(members) = call.and_then(|c| crate::decl::enum_members(c)) else {
+            let written = "an enum that is written or handed on after its declaration";
+            let Some(call) = call else {
+                out.insert((j, sym), capture(written));
+                continue;
+            };
+            let Some(members) = crate::decl::enum_members(call) else {
                 let what = "an enum with a member that is not a number literal";
                 out.insert((j, sym), capture(what));
                 continue;
@@ -3970,7 +3976,7 @@ fn enums(files: &[File]) -> HashMap<(usize, SymbolId), R<Vec<(String, f64)>>> {
                     }));
             let members = match untouched {
                 true => Ok(members),
-                false => capture("an enum that is written or handed on after its declaration"),
+                false => capture(written),
             };
             out.insert((j, sym), members);
         }

@@ -298,11 +298,19 @@ fn downleveled_optional_chaining_and_nullish_coalescing_type_as_the_operators() 
       const g = chunk.get(input, G);
       const v = g == null ? void 0 : g.value;
       const w = v != null ? v : 2;";
+    // Written by hand as swc names its temporaries; swc was not run.
+    let swc = "      var _chunk_get;
+      var _chunk_get_value;
+      const p = chunk.write(P);
+      const gain = (_chunk_get_value = (_chunk_get = chunk.get(input, G)) === null || _chunk_get === void 0 ? void 0 : _chunk_get.value) !== null && _chunk_get_value !== void 0 ? _chunk_get_value : 1;
+      const g = chunk.get(input, G);
+      const v = g === null || g === void 0 ? void 0 : g.value;
+      const w = v !== null && v !== void 0 ? v : 2;";
     let build = |body: &str| compile(&system("", &format!("{body}\n{rows}")));
     let expected = build(operators);
     let rust = compiled(&expected, STEP);
     assert!(rust.contains("None => 2.0_f64"), "{rust}");
-    for (tool, body) in [("tsc", tsc), ("esbuild", esbuild)] {
+    for (tool, body) in [("tsc", tsc), ("esbuild", esbuild), ("swc", swc)] {
         let out = build(body);
         assert_eq!(code(&compiled(&out, STEP)), code(&rust), "{tool}");
         for local in ["gain", "v", "w"] {
@@ -337,6 +345,14 @@ const ESBUILD_ENUM: &str = r#"var Mode = /* @__PURE__ */ ((Mode2) => {
   return Mode2;
 })(Mode || {});"#;
 
+/// The same enum in the shape swc writes it, written by hand; swc was not run.
+const SWC_ENUM: &str = r#"var Mode = /*#__PURE__*/ function(Mode) {
+    Mode[Mode["Idle"] = 0] = "Idle";
+    Mode[Mode["Run"] = 4] = "Run";
+    Mode[Mode["Back"] = -1] = "Back";
+    return Mode;
+}(Mode || {});"#;
+
 /// A system's body that reads two members of `Mode`.
 const READS_MODE: &str = "      const p = chunk.write(P);
       for (let i = 0; i < chunk.len; i++) {
@@ -353,6 +369,7 @@ fn a_tsc_enum_and_an_esbuild_enum_become_numeric_constants() {
         ("tsc", TSC_ENUM),
         ("tsc, exported", &exported),
         ("esbuild", ESBUILD_ENUM),
+        ("swc", SWC_ENUM),
     ] {
         let out = compile(&system(top, READS_MODE));
         let rust = compiled(&out, STEP);
