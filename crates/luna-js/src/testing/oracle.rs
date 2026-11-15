@@ -184,15 +184,56 @@ fn numbers_in(line: &str) -> (Vec<&str>, Vec<&str>) {
 
 /// Whether two lines differ only where `ours` writes a Number in fewer digits that read
 /// back as the same Number: a power of two such as `2 ** -24`, where `luna-js` writes the
-/// fewest digits ECMA-262 asks for and official QuickJS one more.
+/// fewest digits ECMA-262 asks for and official QuickJS more. Each such number is how
+/// `luna-js` writes it, and QuickJS's is the same Number rounded to nearest at its count of
+/// digits, in ECMA-262's layout.
 pub fn fewer_digits_only(ours: &str, theirs: &str) -> bool {
     let ((our_numbers, our_text), (their_numbers, their_text)) =
         (numbers_in(ours), numbers_in(theirs));
     our_text == their_text
         && our_numbers.len() == their_numbers.len()
-        && our_numbers.iter().zip(&their_numbers).all(|(a, b)| {
-            a == b || (a.len() < b.len() && a.parse::<f64>().is_ok_and(|x| b.parse() == Ok(x)))
-        })
+        && our_numbers
+            .iter()
+            .zip(&their_numbers)
+            .all(|(a, b)| a == b || longer_form(a, b))
+}
+
+/// Whether `theirs` is the form QuickJS writes with more digits of the Number `ours` is
+/// `luna-js`'s text of.
+fn longer_form(ours: &str, theirs: &str) -> bool {
+    let Ok(x) = ours.parse::<f64>() else {
+        return false;
+    };
+    let digits = theirs
+        .bytes()
+        .take_while(|c| *c != b'e')
+        .filter(u8::is_ascii_digit);
+    let count = digits.skip_while(|c| *c == b'0').count();
+    if luna_js_num::number_to_string(x) != ours || count <= 1 {
+        return false;
+    }
+    // `x` rounded to nearest at `count` significant digits.
+    let rounded = format!("{:.*e}", count - 1, x);
+    let (mantissa, exponent) = rounded.split_once('e').expect("an exponent");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let exponent: i32 = exponent.parse().expect("an exponent");
+    !digits.ends_with('0') && laid_out(&digits, exponent + 1) == theirs && theirs != ours
+}
+
+/// The digits `digits`, the value 0.`digits` × 10^`n`, in Number::toString's layout.
+fn laid_out(digits: &str, n: i32) -> String {
+    let k = digits.len() as i32;
+    match n {
+        _ if k <= n && n <= 21 => format!("{digits}{}", "0".repeat((n - k) as usize)),
+        1..=21 => format!("{}.{}", &digits[..n as usize], &digits[n as usize..]),
+        -5..=0 => format!("0.{}{digits}", "0".repeat(-n as usize)),
+        _ => {
+            let (first, rest) = digits.split_at(1);
+            let point = if rest.is_empty() { "" } else { "." };
+            let sign = if n - 1 < 0 { '-' } else { '+' };
+            format!("{first}{point}{rest}e{sign}{}", (n - 1).abs())
+        }
+    }
 }
 
 /// What differs between what the program called `name` did on `luna-js` and on the

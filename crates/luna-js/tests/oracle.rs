@@ -116,8 +116,16 @@ fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
             "[5.9604644775390625e-8, \"x\"]\n",
         ),
         ("1.5 2\n", "1.5\n"),
+        // Text that reads as the same Number but is not how QuickJS writes one.
+        ("1.0\n", "1.00\n"),
+        ("1e21\n", "1e+21\n"),
+        ("7\n", "007\n"),
+        ("1.5\n", "1.50\n"),
+        ("Thu, 1 Jan 1970\n", "Thu, 01 Jan 1970\n"),
+        ("1970-01-01T1:05:00\n", "1970-01-01T01:05:00\n"),
     ] {
-        assert!(difference("power.js", &outcome(ours), &outcome(theirs)).is_some());
+        let differs = difference("power.js", &outcome(ours), &outcome(theirs)).is_some();
+        assert!(differs, "{ours:?} and {theirs:?}");
     }
 }
 
