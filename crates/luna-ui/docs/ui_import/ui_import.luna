@@ -1,4 +1,4 @@
-// luna.ui_import: the font importer of luna.assets.
+// luna.ui_import: the font importer of luna.assets and the entity-file codec of text_args.
 [docs]
 
 [entry luna.ui_import.font.v2.import kind=api]
@@ -9,4 +9,16 @@ params = [
     {name = source, type = entity},
     {name = settings, type = entity},
 ]
+returns = "luna-scene::Empty"
+
+[entry luna.ui_import.codec.v3.decode kind=api]
+summary = "Reads the JSON in blob `luna-scene::value` of `entity` into blob `blob` there."
+details = "Reads the JSON in blob `luna-scene::value` of `entity` into blob `blob` there. `luna-ui::text_args` takes a message's arguments as an object (`{\"count\": 3, \"title\": {\"key\": \"demo.layout.physics\"}}`) and holds it as that JSON. `INVALID` for JSON that is no object, `NOT_FOUND` for another blob."
+params = [{name = entity, type = entity}, {name = blob, type = u32}]
+returns = "luna-scene::Empty"
+
+[entry luna.ui_import.codec.v3.encode kind=api]
+summary = "Writes blob `blob` of `entity` as JSON into its blob `luna-scene::value`, in the form `decode` reads."
+details = "Writes blob `blob` of `entity` as JSON into its blob `luna-scene::value`, in the form `decode` reads; for bytes that are no JSON object it writes nothing, and files hold them as they are (a string, or `{\"base64\": \"…\"}`, read without the codec). `NOT_FOUND` for another blob."
+params = [{name = entity, type = entity}, {name = blob, type = u32}]
 returns = "luna-scene::Empty"

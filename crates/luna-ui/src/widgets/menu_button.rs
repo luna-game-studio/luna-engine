@@ -321,9 +321,7 @@ fn show_selected(registry: &mut Registry, b: Entity) {
             .filter(|_| o.selected >= 0)
     });
     let id = registry.register_blob(TEXT_BLOB);
-    let text = item
-        .and_then(|i| registry.blob(i, id).map(<[u8]>::to_vec))
-        .unwrap_or_default();
+    let text = item.map_or_else(Vec::new, |i| text::shown(registry, i).into_bytes());
     if registry.blob(b, id).unwrap_or_default() != &text[..] {
         registry.set_blob(b, id, text);
     }
@@ -351,7 +349,7 @@ pub fn option_select(registry: &mut Registry, b: Entity, x: i32) -> Result<(), S
 pub fn option_add_item(
     registry: &mut Registry,
     b: Entity,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
     icon: Option<Entity>,
     id: i64,
 ) -> Result<Entity, String> {
@@ -457,7 +455,7 @@ pub fn option_has_selectable_items(registry: &Registry, b: Entity) -> bool {
 pub fn menu_bar_add_menu(
     registry: &mut Registry,
     bar: Entity,
-    title: &str,
+    title: impl Into<luna_i18n::Text>,
 ) -> Result<Entity, String> {
     if registry.get::<UiMenuBar>(bar).is_none() {
         return Err(format!("entity {} is no menu bar", bar.to_bits()));

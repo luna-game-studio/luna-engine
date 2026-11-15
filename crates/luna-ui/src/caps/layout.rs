@@ -1,11 +1,11 @@
-//! `ui.layout.explain` and `ui.stats`.
+//! `ui.layout.explain`, `ui.stats` and `ui.find`.
 
 use luna_app::reflect;
 use luna_app::{App, CapError, CapabilityDesc, Effects, Example, ModuleContext, ModuleError};
 use luna_ecs::{Component, Entity, Registry};
 use serde_json::{Value, json};
 
-use super::{ROOT, desc, entity_schema, node_at};
+use super::{ROOT, desc, entity_schema, invalid, node_at};
 use crate::layout::arrangers::Arranger;
 use crate::*;
 
@@ -96,6 +96,34 @@ fn explain(app: &mut App, args: Value) -> Result<Value, CapError> {
     }))
 }
 
+/// The shown nodes whose text holds `text`, in entity order.
+fn find(app: &mut App, args: Value) -> Result<Value, CapError> {
+    let Some(want) = args.get("text").and_then(Value::as_str) else {
+        return Err(invalid("`text` must be a string"));
+    };
+    let w = &mut app.registry;
+    let mut nodes = vec![];
+    let mut q = w.query::<(Entity, &UiGlobal)>();
+    q.for_each(w, |(e, g)| {
+        if g.flags & GLOBAL_VISIBLE_IN_TREE != 0 {
+            nodes.push((e, g.xform));
+        }
+    });
+    nodes.sort_unstable_by_key(|(e, _)| *e);
+    let w = &app.registry;
+    let found: Vec<Value> = nodes
+        .into_iter()
+        .filter_map(|(e, x)| {
+            let shown = text::shown(w, e);
+            let [width, height] = w.get::<UiRect>(e).map_or([0.0; 2], |r| r.size);
+            (!shown.is_empty() && shown.contains(want)).then(|| {
+                json!({"entity": e.to_bits(), "text": shown, "rect": [x[4], x[5], width, height]})
+            })
+        })
+        .collect();
+    Ok(json!({ "nodes": found }))
+}
+
 fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
     let s = crate::layout::LAYOUT_STATS
         .read(&app.registry)
@@ -115,6 +143,26 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+    ctx.capability(
+        CapabilityDesc {
+            idempotent: true,
+            input_schema: json!({"type": "object", "required": ["text"], "properties": {
+                "text": {"type": "string", "description": "Text the node shows, or a part of it."},
+            }}),
+            examples: vec![Example::new(json!({"text": "OK"}), "nodes showing OK")],
+            ..desc(
+                "ui.find",
+                Effects::ReadOnly,
+                "Find UI text",
+                "Finds the shown UI nodes whose text holds a string, in the language shown.",
+                "Matches what a node shows: a bound message resolved in the active language (a \
+                 key itself is not matched), else its `luna-ui::text` blob; a line edit's text is \
+                 what the player typed. Returns `nodes`: `entity`, `text` and `rect` (x, y in its \
+                 root's logical units, then width and height), in entity order.",
+            )
+        },
+        find,
+    )?;
     ctx.capability(
         CapabilityDesc {
             idempotent: true,

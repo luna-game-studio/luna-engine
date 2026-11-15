@@ -49,7 +49,7 @@ fn scene(ui: &mut UiTestApp) -> (Vec<Entity>, Vec<Entity>) {
     let mut batch = |kind: &str, text: &dyn Fn(usize) -> String| {
         let es = spawn_batch(w, kind, &boxes).unwrap();
         for (i, &e) in es.iter().enumerate() {
-            text::set_text(w, e, &text(i));
+            text::set_text(w, e, text(i));
         }
         es
     };
@@ -147,7 +147,7 @@ fn measure(bindless: bool) -> Measured {
             .map(|i| {
                 let l = labels[i * 37];
                 ms(|| {
-                    text::set_text(ui.registry(), l, &format!("C{i:03}.0"));
+                    text::set_text(ui.registry(), l, format!("C{i:03}.0"));
                     ui.step();
                 })
             })

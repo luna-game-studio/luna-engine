@@ -1,4 +1,4 @@
-//! Text in the UI: label measurement, the shaped-paragraph cache, font entities and the locale.
+//! Text in the UI: label measurement, the shaped-paragraph cache and font entities.
 
 use luna_ui::testing::UiTestApp;
 use luna_ui::text::*;

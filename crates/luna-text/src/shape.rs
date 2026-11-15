@@ -276,6 +276,14 @@ impl Paragraph {
         &self.text
     }
 
+    /// The language its first text is shaped in.
+    pub fn language(&self) -> Option<&str> {
+        self.spans.iter().find_map(|s| match &s.kind {
+            SpanKind::Text(style) => Some(style.language.as_deref()),
+            _ => None,
+        })?
+    }
+
     pub fn add_text(&mut self, text: &str, style: TextStyle) {
         if text.is_empty() {
             return;

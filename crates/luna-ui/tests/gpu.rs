@@ -1476,10 +1476,17 @@ fn ink(image: &Image, x0: u32, x1: u32) -> usize {
         .count()
 }
 
+/// Makes `language` the active language from the next frame.
+fn speak(app: &mut App, language: &str) {
+    app.add_module(luna_i18n::I18nModule::default()).unwrap();
+    luna_i18n::set_languages(&mut app.registry, &["en", language]);
+    luna_i18n::set_language(&mut app.registry, language).unwrap();
+}
+
 #[test]
-fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_locale() {
+fn hebrew_in_the_default_font_aligns_right_under_a_right_to_left_language() {
     for (b, image) in scene("text_hebrew", |app| {
-        luna_ui::text::set_locale(&mut app.registry, "he");
+        speak(app, "he");
         text_label(app, "שלום", None, 16.0);
     }) {
         assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");
@@ -1493,7 +1500,7 @@ fn arabic_joins_in_the_default_font_set_on_the_settings() {
         let f = luna_ui::text::spawn_font(&mut app.registry, test_font!("Vazirmatn_Regular.woff2"));
         let s = settings_entity(&mut app.registry).unwrap();
         app.registry.get_mut::<UiSettings>(s).unwrap().default_font = Some(f);
-        luna_ui::text::set_locale(&mut app.registry, "ar");
+        speak(app, "ar");
         text_label(app, "مرحبا", None, 16.0);
     }) {
         assert_eq!(ink(&image, 0, 16), 0, "{b:?}: left edge empty");

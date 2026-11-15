@@ -24,7 +24,7 @@ use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, SIDE_LEFT,
     SIDE_TOP, StyleBox, value,
 };
-use crate::text::{TEXT_BLOB, UiLabel};
+use crate::text::UiLabel;
 use crate::*;
 
 use super::tab_container::{PAGE_DRAG, UiTabContainer};
@@ -798,7 +798,11 @@ pub(crate) fn sync_bar(registry: &mut Registry, bar: Entity) {
 /// Adds a tab titled `title` at the end of tab bar `bar` (Godot's `add_tab`): the first tab
 /// becomes current (with events while the bar is in a root's tree) unless deselection is
 /// enabled. Returns the tab.
-pub fn add_tab(registry: &mut Registry, bar: Entity, title: &str) -> Result<Entity, String> {
+pub fn add_tab(
+    registry: &mut Registry,
+    bar: Entity,
+    title: impl Into<luna_i18n::Text>,
+) -> Result<Entity, String> {
     if registry.get::<UiTabBar>(bar).is_none() {
         return Err(format!("entity {} is no tab bar", bar.to_bits()));
     }
@@ -943,10 +947,10 @@ pub fn set_tab_title(
     Ok(())
 }
 
-/// The title of tab `i` of tab bar or tab container `e` (empty when out of range).
+/// The title tab `i` of tab bar or tab container `e` shows (empty when out of range).
 pub fn tab_title(registry: &mut Registry, e: Entity, i: i32) -> String {
     match tab_at(registry, e, i) {
-        Ok(t) => text::text(registry, t),
+        Ok(t) => text::shown(registry, t),
         Err(_) => String::new(),
     }
 }
@@ -1055,10 +1059,7 @@ impl Bar {
                 let tab = tab_of(registry, t);
                 let lines = widgets::label::Lines::new(registry, t, 1.0e9);
                 let text = lines.map_or([0.0; 2], |l| [l.min[0].ceil(), l.min[1].max(l.font_h)]);
-                let has_text = registry
-                    .blob_id(TEXT_BLOB)
-                    .and_then(|id| registry.blob(t, id))
-                    .is_some_and(|b| !b.is_empty());
+                let has_text = !text::shown(registry, t).is_empty();
                 let icon = tab.icon.map(|i| {
                     let [w, h] = texture_size(registry, Some(i)).map(|v| v as f32);
                     let mut max = icon_max;

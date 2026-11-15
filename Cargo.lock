@@ -2822,6 +2822,7 @@ dependencies = [
  "luna-ecs",
  "luna-scene",
  "luna-test-i18n-module",
+ "serde_json",
  "sys-locale",
 ]
 
@@ -3119,6 +3120,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-i18n",
  "luna-platform",
  "luna-platform-module",
  "luna-renderer",
