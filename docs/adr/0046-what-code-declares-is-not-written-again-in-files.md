@@ -31,3 +31,5 @@ We chose this because:
 ## Status
 
 Accepted 2026-11-14. Supersedes ADR 0025's hand-written module docs and API descriptions, ADR 0015's machine-readable files written beside the code (the tables, the append-only rule and the lock stay), and the manifest's data contract lists and labels of `docs/design/paradigm.md` §10.1. Design: `docs/design/luna-files.md` §7–§9.
+
+"Reference docs come from the declarations" is superseded by ADR 0048 (2026-11-14) for components, channels and API entries. Their prose is written in Markdown doc files, one entry per file, and only their structure comes from the declarations. With it go three consequences: that `component!` captures doc comments, that 690 entries leave the doc files, and that contract files carry doc entries. Capabilities, host and C functions, and singletons are still generated from their declarations, and the rest of this decision stands.
