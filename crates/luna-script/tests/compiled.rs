@@ -44,7 +44,9 @@ fn counter_orbit_spin_and_turret_pass_their_tests_in_every_form_with_equal_hashe
 }
 
 /// Debug builds check every function the typed tier generates before compiling it; a
-/// function that fails the check fails its module's compile.
+/// function that fails the check fails its module's compile. A release build compiles without
+/// the check, so there this test could not fail for a function the check refuses: it is
+/// built only with debug assertions.
 #[cfg(all(feature = "jit", debug_assertions))]
 #[test]
 fn the_verifier_accepts_every_function_of_the_example_modules() {

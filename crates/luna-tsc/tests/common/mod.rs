@@ -75,6 +75,9 @@ pub fn app_in(name: &str, source: &str, form: Run) -> App {
         luna_script::load_files(&mut app, &manifest(name), "main.ts", [("main.ts", source)])
             .unwrap_or_else(|e| panic!("loading `{name}`: {e}\n{source}"))
     });
+    // A tier that compiles nothing leaves the module interpreted: not the form asked for.
+    let failures = luna_script::testing::jit_failures();
+    assert!(failures.is_empty(), "{failures:?}\n{source}");
     app
 }
 

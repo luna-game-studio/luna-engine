@@ -517,16 +517,28 @@ pub fn script_jit_finish() -> String {
     });
     let after = listed(&mut example_app(&EXAMPLES[0], JIT_ON, None));
     let (mut ran, mut problems, calls) = (0, Vec::new(), compiled_calls());
-    let pool = std::cell::RefCell::new(tests);
+    let (pool, short) = (std::cell::RefCell::new(tests), std::cell::Cell::new(0));
     for e in &EXAMPLES[..2] {
+        // An App without the tier stands in for a missing one only so the tests can go on: the
+        // shortfall is a problem.
         let app = || {
             let tiered = pool.borrow_mut().pop_front();
-            tiered.unwrap_or_else(|| example_app(e, JIT_OFF, None))
+            tiered.unwrap_or_else(|| {
+                short.set(short.get() + 1);
+                example_app(e, JIT_OFF, None)
+            })
         };
         match run_script_tests(app, e.0, e.3) {
             Ok(n) => ran += n,
             Err(p) => problems.extend(p),
         }
+    }
+    let left = pool.borrow().len();
+    if short.get() > 0 || left > 0 {
+        problems.push(format!(
+            "the tests took {} Apps the typed tier did not load and left {left} it did",
+            short.get()
+        ));
     }
     let calls = compiled_calls() - calls;
     // The other forms' Apps ran the frames the tiered one ran while its code compiled.

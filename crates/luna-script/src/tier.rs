@@ -146,6 +146,8 @@ pub(crate) fn link(
     let (description, functions, lowered, source) = match lowered {
         Ok(l) => l,
         Err(why) => {
+            let name = &typed.name;
+            crate::testing::jit_failed(format!("script module `{name}`: the typed tier: {why}"));
             report["jit_error"] = json!(why);
             return;
         }
@@ -213,4 +215,37 @@ pub(crate) fn link(
         linked.functions.insert(f.id, f);
     }
     linked.parts.push(part);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::source::Source;
+
+    #[test]
+    fn a_module_the_tier_cannot_lower_is_a_failure_the_checks_of_a_module_collect() {
+        let file = |text: &str| ("main.ts".to_string(), text.to_string());
+        let files = BTreeMap::from([file("export function load() {}")]);
+        let source = Source::Files(Arc::new(files));
+        let no_import = |_: &str| Err(String::new());
+        let program = Program::build(&source, "main.ts", false, true, no_import).unwrap();
+        // The tier is handed text the typer refuses, as a lowering that fails is refused.
+        let typed = luna_tsc::Module {
+            name: "t.refused".into(),
+            files: vec![file("export function load() {")],
+            contracts: Vec::new(),
+            provides: Vec::new(),
+        };
+        crate::testing::jit_failures();
+        let (mut linked, mut plans, mut report) = (None, HashMap::new(), json!({}));
+        link(&typed, &program, &mut linked, &mut plans, &mut report);
+        assert!(linked.is_none());
+        let why = report["jit_error"].as_str().expect("why the tier compiles nothing");
+        let failures = crate::testing::jit_failures();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].contains("`t.refused`") && failures[0].contains(why), "{failures:?}");
+    }
 }

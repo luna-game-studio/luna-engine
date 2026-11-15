@@ -102,7 +102,8 @@ pub fn jit_compile_times() -> Vec<std::time::Duration> {
     JIT_TIMES.take()
 }
 
-/// Why the typed tier's compiles that landed on this thread failed, since the last call.
+/// Why the typed tier compiled nothing for a module this thread loaded, and why the compiles
+/// that landed on this thread failed, since the last call.
 pub fn jit_failures() -> Vec<String> {
     JIT_FAILURES.take()
 }
