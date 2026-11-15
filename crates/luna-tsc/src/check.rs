@@ -4087,7 +4087,7 @@ pub(crate) fn enums(files: &[File]) -> Enums {
             };
             let assigns = crate::decl::enum_variable(call).is_some_and(|(_, assigns)| assigns);
             let members = crate::decl::enum_members(call);
-            let returns = members.as_ref().is_ok_and(|(_, returns)| *returns);
+            let returns = crate::decl::enum_returned(call);
             // The variable's value is the call's: `var E = call`, whose function returns the
             // object, or `var E;` and the call as a statement of the file, which assigns it.
             let filled = match &d.init {
@@ -4103,7 +4103,7 @@ pub(crate) fn enums(files: &[File]) -> Enums {
                 continue;
             }
             let members = match members {
-                Ok((members, _)) => members,
+                Ok(members) => members,
                 Err(what) => {
                     out.insert((j, sym), capture(what));
                     continue;

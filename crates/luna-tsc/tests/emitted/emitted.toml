@@ -34,14 +34,14 @@ tool = "tsc"
 package = "typescript"
 version = "7.0.2"
 command = "tsc --noCheck --target es2019 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2019/<module> <files>"
-modules = ["counter", "ops", "enums"]
+modules = ["counter", "ops", "enums", "computed"]
 
 [tool.esbuild-es2019]
 tool = "esbuild"
 package = "esbuild"
 version = "0.28.2"
 command = "esbuild <files> --format=esm --target=es2019 --sourcemap --outdir=crates/luna-tsc/tests/emitted/esbuild-es2019/<module>"
-modules = ["counter", "ops", "enums"]
+modules = ["counter", "ops", "enums", "computed"]
 
 # One file from a module's entry and everything it imports but `luna`.
 [tool.esbuild-bundle]
@@ -80,6 +80,10 @@ files = ["main.ts"]
 
 [module.enums]
 source = "crates/luna-tsc/tests/emitted/src/enums"
+files = ["main.ts", "mode.ts"]
+
+[module.computed]
+source = "crates/luna-tsc/tests/emitted/src/computed"
 files = ["main.ts", "mode.ts"]
 
 [module.bundle]

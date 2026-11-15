@@ -73,10 +73,19 @@ pub(crate) const NOT_AN_ENUM: &str =
 /// An enum's members by name, in the order they are written.
 pub(crate) type Members = Vec<(String, f64)>;
 
-/// The members of the enum the call `c` makes, each `E[E["Name"] = value] = "Name";`, by name,
-/// and whether the function returns the object it filled, as esbuild's does; or what the call
-/// makes instead of an enum whose members are number literals.
-pub(crate) fn enum_members(c: &CallExpression) -> Result<(Members, bool), &'static str> {
+/// Whether the function of the call `c` ends by returning the object it fills, as esbuild's
+/// does, whatever it fills it with.
+pub(crate) fn enum_returned(c: &CallExpression) -> bool {
+    called(c).is_some_and(|(param, statements)| {
+        matches!(statements.last(), Some(Statement::ReturnStatement(r))
+            if matches!(&r.argument, Some(Expression::Identifier(id)) if id.name == param))
+    })
+}
+
+/// The members of the enum the call `c` makes, each `E[E["Name"] = value] = "Name";`, by name;
+/// or what the call makes instead of an enum whose members are number literals. Its function
+/// may end by returning the object it filled.
+pub(crate) fn enum_members(c: &CallExpression) -> Result<Members, &'static str> {
     let not_a_number = "an enum with a member that is not a number literal";
     let (param, statements) = called(c).ok_or(NOT_AN_ENUM)?;
     let object = |e: &Expression| matches!(e, Expression::Identifier(id) if id.name == param);
@@ -93,7 +102,6 @@ pub(crate) fn enum_members(c: &CallExpression) -> Result<(Members, bool), &'stat
         _ => None,
     };
     let mut members = Vec::new();
-    let mut returns = false;
     for (k, s) in statements.iter().enumerate() {
         match s {
             Statement::ExpressionStatement(s) => {
@@ -140,14 +148,11 @@ pub(crate) fn enum_members(c: &CallExpression) -> Result<(Members, bool), &'stat
                 members.push((name, value));
             }
             Statement::ReturnStatement(r)
-                if k + 1 == statements.len() && r.argument.as_ref().is_some_and(object) =>
-            {
-                returns = true;
-            }
+                if k + 1 == statements.len() && r.argument.as_ref().is_some_and(object) => {}
             _ => return Err(NOT_AN_ENUM),
         }
     }
-    Ok((members, returns))
+    Ok(members)
 }
 
 /// A field's scalar type.

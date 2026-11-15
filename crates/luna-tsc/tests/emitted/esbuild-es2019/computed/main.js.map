@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/computed/main.ts"],
+  "sourcesContent": ["// TypeScript enums luna has no constants for, read from another file: one with a computed\n// member and one with a string member.\n\nimport { component, f64, system } from \"luna\";\nimport type { Chunk } from \"luna\";\nimport { Computed, Text } from \"./mode\";\n\nexport const A = component(\"t.computed::A\", { x: f64 });\n\nexport function load(): void {\n  system({\n    name: \"t.computed.step\",\n    stage: \"fixed\",\n    query: { write: [A] },\n    run(chunk: Chunk) {\n      const a = chunk.write(A);\n      for (let i = 0; i < chunk.len; i++) a.setX(i, a.x(i) + Computed.B);\n    },\n  });\n  system({\n    name: \"t.computed.text\",\n    stage: \"fixed\",\n    query: { write: [A] },\n    run(chunk: Chunk) {\n      const a = chunk.write(A);\n      for (let i = 0; i < chunk.len; i++) a.setX(i, a.x(i) + Text.B);\n    },\n  });\n}\n"],
+  "mappings": "AAGA,SAAS,WAAW,KAAK,cAAc;AAEvC,SAAS,UAAU,YAAY;AAExB,MAAM,IAAI,UAAU,iBAAiB,EAAE,GAAG,IAAI,CAAC;AAE/C,SAAS,OAAa;AAC3B,SAAO;AAAA,IACL,MAAM;AAAA,IACN,OAAO;AAAA,IACP,OAAO,EAAE,OAAO,CAAC,CAAC,EAAE;AAAA,IACpB,IAAI,OAAc;AAChB,YAAM,IAAI,MAAM,MAAM,CAAC;AACvB,eAAS,IAAI,GAAG,IAAI,MAAM,KAAK,IAAK,GAAE,KAAK,GAAG,EAAE,EAAE,CAAC,IAAI,SAAS,CAAC;AAAA,IACnE;AAAA,EACF,CAAC;AACD,SAAO;AAAA,IACL,MAAM;AAAA,IACN,OAAO;AAAA,IACP,OAAO,EAAE,OAAO,CAAC,CAAC,EAAE;AAAA,IACpB,IAAI,OAAc;AAChB,YAAM,IAAI,MAAM,MAAM,CAAC;AACvB,eAAS,IAAI,GAAG,IAAI,MAAM,KAAK,IAAK,GAAE,KAAK,GAAG,EAAE,EAAE,CAAC,IAAI,KAAK,CAAC;AAAA,IAC/D;AAAA,EACF,CAAC;AACH;",
+  "names": []
+}

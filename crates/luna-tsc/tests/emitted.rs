@@ -91,7 +91,7 @@ fn the_corpus_holds_what_its_record_lists_and_nothing_else() {
     }
     // Every module is built by a tool, and is an example or one of the forms tested below.
     assert_eq!(built, record.modules.keys().cloned().collect());
-    let mut tested = set(&["ops", "enums", "bundle"]);
+    let mut tested = set(&["ops", "enums", "computed", "bundle"]);
     tested.extend(EXAMPLES.iter().map(|(name, ..)| name.to_string()));
     assert_eq!(built, tested);
 }
@@ -614,6 +614,37 @@ while (!Mode.Run) { throw Mode.Run; }";
         let out = compile(&system(&format!("{TSC_ENUM}\n{unknown}"), READS_MODE));
         let why = (Reason::Capture, written.to_string());
         assert_eq!(interpreted(&out, STEP), why, "{unknown}");
+    }
+}
+
+/// The corpus's module `computed` as `tsc` and as esbuild wrote it: `main.js`, then `mode.js`.
+const COMPUTED: [(&str, [&str; 2]); 2] = [
+    (
+        "tsc",
+        [
+            include_str!("emitted/tsc-es2019/computed/main.js"),
+            include_str!("emitted/tsc-es2019/computed/mode.js"),
+        ],
+    ),
+    (
+        "esbuild",
+        [
+            include_str!("emitted/esbuild-es2019/computed/main.js"),
+            include_str!("emitted/esbuild-es2019/computed/mode.js"),
+        ],
+    ),
+];
+
+#[test]
+fn an_enum_with_a_computed_or_a_string_member_gives_one_reason_in_tsc_s_shape_and_esbuild_s() {
+    for (tool, [main, mode]) in COMPUTED {
+        let out = compile_module(&[("main.js", main), ("mode.js", mode)]);
+        for (system, name) in [("step", "Computed"), ("text", "Text")] {
+            let key = format!("main.js#load/system[t.computed.{system}].run");
+            let detail =
+                format!("captures '{name}', an enum with a member that is not a number literal");
+            assert_eq!(interpreted(&out, &key), (Reason::Capture, detail), "{tool}");
+        }
     }
 }
 

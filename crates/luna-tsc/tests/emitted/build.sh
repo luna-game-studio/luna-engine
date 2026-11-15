@@ -28,5 +28,6 @@ for build in tsc esbuild; do
   $build es2019 counter examples/demo/assets/modules/counter/counter.ts examples/demo/assets/modules/counter/counter.test.ts
   $build es2019 ops "$OUT/src/ops/main.ts"
   $build es2019 enums "$OUT/src/enums/main.ts" "$OUT/src/enums/mode.ts"
+  $build es2019 computed "$OUT/src/computed/main.ts" "$OUT/src/computed/mode.ts"
 done
 "$T/esbuild" "$OUT/src/bundle/main.ts" --bundle --format=esm --target=es2020 --external:luna --sourcemap --outdir="$OUT/esbuild-bundle/bundle" --log-level=warning

@@ -157,6 +157,19 @@ fn the_enums_tsc_and_esbuild_wrote_are_read_the_same_in_both_forms() {
         assert_eq!((x, forms), (json!(5.0), (1, 0)), "{tool}");
         assert!(compiled_calls() > before, "{tool}: nothing ran compiled");
     }
+    // The corpus's module `computed`: two systems, each adds a member that is 2, of enums
+    // with a computed and a string member, which luna has no constants for.
+    for tool in ["tsc-es2019", "esbuild-es2019"] {
+        let read = |file: &'static str| {
+            let path = corpus().join(tool).join("computed").join(file);
+            (file, std::fs::read_to_string(path).unwrap())
+        };
+        let files = ["main.js", "mode.js"].map(read);
+        let files = files.each_ref().map(|(p, t)| (*p, t.as_str()));
+        let built = library("t.computed", &files);
+        let (x, forms) = both_forms("t.computed", &files, &built.library, 1);
+        assert_eq!((x, forms), (json!(5.0), (0, 0)), "{tool}");
+    }
 }
 
 // The fixture `tests/fixtures/emitted`: `src/main.ts`, whose system throws at a negative
