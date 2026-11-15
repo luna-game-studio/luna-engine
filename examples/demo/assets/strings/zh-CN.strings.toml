@@ -273,7 +273,7 @@ source = "667cad4fe8127668"
 # “列表”选项卡。
 
 [demo.lists.item_list]
-text = "项目列表"
+text = "条目列表"
 source = "7072b9b374f01d5f"
 
 [demo.lists.sphere]
@@ -313,7 +313,7 @@ text = "场景"
 source = "5c5b7e50e46733f2"
 
 [demo.lists.bodies]
-text = "物体"
+text = "刚体"
 source = "1df1bab34d9ded2d"
 
 [demo.lists.ground]
@@ -347,15 +347,15 @@ text = "[b]luna[/b] 自己绘制[color=#7fd4ff]富文本[/color]：[img width=32
 source = "ea2493eb87673605"
 
 [demo.rich_table]
-text = "[table=2][cell bg=#334466 border=#8888ff]物体[/cell][cell bg=#334466 border=#8888ff]质量[/cell][cell]球体[/cell][cell]1.0[/cell][cell]箱子[/cell][cell]2.5[/cell][/table]\n[wave amp=40 freq=4]波动[/wave] [rainbow]彩虹[/rainbow] [u]下划线[/u] [s]删除线[/s]"
+text = "[table=2][cell bg=#334466 border=#8888ff]刚体[/cell][cell bg=#334466 border=#8888ff]质量[/cell][cell]球体[/cell][cell]1.0[/cell][cell]箱子[/cell][cell]2.5[/cell][/table]\n[wave amp=40 freq=4]波动[/wave] [rainbow]彩虹[/rainbow] [u]下划线[/u] [s]删除线[/s]"
 source = "09c75ff9b1b61383"
 
 [demo.texts.text_edit]
-text = "文本编辑框"
+text = "多行文本框"
 source = "9fc005a86b3c509b"
 
 [demo.texts.code_edit]
-text = "代码编辑器"
+text = "代码编辑框"
 source = "199e6b089c23572d"
 
 # “节点图”选项卡。
