@@ -401,7 +401,7 @@ impl<'a> Compiler<'a, '_> {
         }
     }
 
-    fn set(&mut self, place: Place, value: Reg) {
+    pub(super) fn set(&mut self, place: Place, value: Reg) {
         match place {
             Place::Field(object, name) => self.emit(Op::SetField, &[object, name, value]),
             Place::Elem(object, key) => self.emit(Op::SetElem, &[object, key, value]),
@@ -410,7 +410,11 @@ impl<'a> Compiler<'a, '_> {
 
     /// The member an assignment or an update targets, evaluated once. When the member is
     /// read before it is written, a computed key is converted to a property key first.
-    fn target_place(&mut self, target: &MemberExpression<'a>, reads: bool) -> Compiled<Place> {
+    pub(super) fn target_place(
+        &mut self,
+        target: &MemberExpression<'a>,
+        reads: bool,
+    ) -> Compiled<Place> {
         let Some((object, key, _)) = member(target) else {
             return self.unsupported("a private name", target.span());
         };

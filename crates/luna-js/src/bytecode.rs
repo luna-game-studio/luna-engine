@@ -232,6 +232,11 @@ ops! {
     CreateMappedArguments(Reg, Reg);
     /// An array of the arguments from the one numbered on.
     CreateRest(Reg, Count);
+
+    /// What a `for…in` loop walks: the keys of the object in the second register.
+    ForInStart(Reg, Reg);
+    /// The next key of the walk in the second register, or a jump when there is none left.
+    ForInNext(Reg, Reg, Jump);
 }
 
 impl Op {

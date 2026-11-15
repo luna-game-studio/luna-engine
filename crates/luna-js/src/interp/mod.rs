@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod convert;
+mod for_in;
 
 use luna_js_num::{to_int32, to_uint32};
 
@@ -684,6 +685,11 @@ impl Runtime {
                     .to_vec();
                 set!(0, self.new_array(rest).into())
             }
+            Op::ForInStart => set!(0, self.for_in_start(&get!(1))?),
+            Op::ForInNext => match self.for_in_next(&get!(1))? {
+                Some(key) => set!(0, key.into()),
+                None => return Ok(jump(a[2])),
+            },
         }
         Ok(Step::Next)
     }

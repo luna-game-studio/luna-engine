@@ -173,7 +173,6 @@
 "test/language/statements/class/elements/same-line-gen-rs-static-privatename-identifier-alt-by-classname.js" = "B1"
 "test/language/statements/for-await-of/async-func-dstr-const-obj-ptrn-rest-val-obj.js" = "B1"
 "test/language/statements/for-await-of/async-gen-decl-dstr-obj-prop-elem-init-fn-name-fn.js" = "B1"
-"test/language/statements/for-in/head-expr-expr.js" = "B1"
 "test/language/statements/for-of/dstr/const-ary-init-iter-close.js" = "B1"
 "test/language/statements/for-of/dstr/const-obj-ptrn-prop-id-init-skipped.js" = "B1"
 "test/language/statements/for-of/dstr/let-obj-ptrn-id-init-skipped.js" = "B1"
