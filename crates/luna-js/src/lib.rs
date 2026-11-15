@@ -11,5 +11,6 @@
 pub mod atom;
 #[allow(unsafe_code)]
 pub mod heap;
+pub mod regexp;
 pub mod string;
 pub mod unicode;

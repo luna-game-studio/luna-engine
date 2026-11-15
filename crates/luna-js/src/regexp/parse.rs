@@ -1,0 +1,1148 @@
+//! The parser of ECMAScript 2025's pattern syntax: a recursive descent over the pattern's
+//! code units to a tree, with the early errors at their positions. In Unicode mode (`u` or
+//! `v`) the pattern is read as code points; outside it the legacy syntax of web browsers is
+//! accepted.
+
+use std::collections::BTreeSet;
+
+use super::program::UNBOUNDED;
+use super::{Error, Flags};
+use crate::unicode::{self, CharSet};
+
+/// How deep groups and classes may nest: what keeps the parser, the compiler and the tree's
+/// release within a thread's stack.
+pub(super) const MAX_DEPTH: u32 = 256;
+
+/// How many groups a pattern may have.
+const MAX_GROUPS: usize = 0xFFFF;
+
+/// The properties of strings a `v` pattern can name.
+const STRING_PROPERTIES: [&str; 7] = [
+    "Basic_Emoji",
+    "Emoji_Keycap_Sequence",
+    "RGI_Emoji",
+    "RGI_Emoji_Flag_Sequence",
+    "RGI_Emoji_Modifier_Sequence",
+    "RGI_Emoji_Tag_Sequence",
+    "RGI_Emoji_ZWJ_Sequence",
+];
+
+/// A pattern's tree. Characters and sets that ignore case are already canonicalized.
+pub(super) enum Node {
+    /// Matches the empty string.
+    Empty,
+    Char {
+        code: u32,
+        ignore_case: bool,
+    },
+    Set {
+        set: CharSet,
+        ignore_case: bool,
+    },
+    /// `.` with the flag `s`.
+    Any,
+    /// `.` without it.
+    Dot,
+    LineStart {
+        multiline: bool,
+    },
+    LineEnd {
+        multiline: bool,
+    },
+    WordBoundary {
+        negate: bool,
+        ignore_case: bool,
+    },
+    Capture {
+        group: u32,
+        node: Box<Node>,
+    },
+    /// A reference to the groups in the list at `list` of the parsed pattern's lists.
+    BackReference {
+        list: u32,
+        ignore_case: bool,
+    },
+    Look {
+        behind: bool,
+        negate: bool,
+        node: Box<Node>,
+    },
+    /// `max` is `UNBOUNDED` for no upper bound; `groups` are the groups inside `node`.
+    Repeat {
+        min: u32,
+        max: u32,
+        greedy: bool,
+        groups: std::ops::Range<u32>,
+        node: Box<Node>,
+    },
+    Concat(Vec<Node>),
+    Alternation(Vec<Node>),
+}
+
+/// A parsed pattern.
+pub(super) struct Parsed {
+    pub node: Node,
+    /// Each group's name, the whole match first.
+    pub names: Vec<Option<Box<str>>>,
+    /// The groups each back reference names.
+    pub lists: Vec<Box<[u32]>>,
+}
+
+/// What a class holds: characters and, with `v`, strings of none or several characters.
+#[derive(Default)]
+struct ClassSet {
+    set: CharSet,
+    strings: BTreeSet<Vec<u32>>,
+    /// Whether the class's syntax allows it to hold strings, whatever it holds.
+    may_contain_strings: bool,
+}
+
+impl ClassSet {
+    fn of(set: CharSet) -> ClassSet {
+        ClassSet {
+            set,
+            ..ClassSet::default()
+        }
+    }
+}
+
+/// One element of a class or one escape: a character, or a set.
+enum Atom {
+    Char(u32),
+    Set(ClassSet),
+}
+
+struct Parser<'a> {
+    pattern: &'a [u16],
+    at: usize,
+    /// `u` or `v`.
+    unicode: bool,
+    /// `v`.
+    unicode_sets: bool,
+    // The three flags a group's modifiers change for what it encloses.
+    ignore_case: bool,
+    multiline: bool,
+    dot_all: bool,
+    depth: u32,
+    names: Vec<Option<Box<str>>>,
+    /// The groups of the whole pattern, counted before parsing, for references forward.
+    group_count: u64,
+    /// Whether the pattern has a named group anywhere, which makes `\k` a reference outside
+    /// Unicode mode too.
+    has_named_groups: bool,
+    /// The names declared so far, in order, and those among them that a new group of the
+    /// same name would share an alternative with.
+    declared: Vec<Box<str>>,
+    taken: BTreeSet<Box<str>>,
+    lists: Vec<Box<[u32]>>,
+    /// The references by name: the list to fill, the name, and where it is written.
+    named_references: Vec<(usize, Box<str>, usize)>,
+}
+
+/// Parses `pattern`.
+pub(super) fn parse(pattern: &[u16], flags: Flags) -> Result<Parsed, Error> {
+    let (group_count, has_named_groups) = count_groups(pattern);
+    let mut parser = Parser {
+        pattern,
+        at: 0,
+        unicode: flags.contains(Flags::UNICODE) || flags.contains(Flags::UNICODE_SETS),
+        unicode_sets: flags.contains(Flags::UNICODE_SETS),
+        ignore_case: flags.contains(Flags::IGNORE_CASE),
+        multiline: flags.contains(Flags::MULTILINE),
+        dot_all: flags.contains(Flags::DOT_ALL),
+        depth: 0,
+        names: vec![None],
+        group_count,
+        has_named_groups,
+        declared: Vec::new(),
+        taken: BTreeSet::new(),
+        lists: Vec::new(),
+        named_references: Vec::new(),
+    };
+    let node = parser.disjunction()?;
+    if parser.at < pattern.len() {
+        return parser.fail("unmatched ')'");
+    }
+    for (list, name, position) in std::mem::take(&mut parser.named_references) {
+        let named = |(group, of): (usize, &Option<Box<str>>)| {
+            (of.as_deref() == Some(&*name)).then_some(group as u32)
+        };
+        let groups: Box<[u32]> = parser.names.iter().enumerate().filter_map(named).collect();
+        if groups.is_empty() {
+            return Err(Error {
+                message: "reference to a group name that is not defined",
+                position,
+            });
+        }
+        parser.lists[list] = groups;
+    }
+    Ok(Parsed {
+        node,
+        names: parser.names,
+        lists: parser.lists,
+    })
+}
+
+/// How many groups `pattern` has, and whether one of them is named: a pass over the units
+/// that skips escapes and classes, as QuickJS makes it.
+fn count_groups(pattern: &[u16]) -> (u64, bool) {
+    let is = |at: usize, unit: char| pattern.get(at) == Some(&(unit as u16));
+    let (mut count, mut named) = (0, false);
+    let mut at = 0;
+    while at < pattern.len() {
+        if is(at, '\\') {
+            at += 1;
+        } else if is(at, '[') {
+            at += 1;
+            while at < pattern.len() && !is(at, ']') {
+                at += 1 + usize::from(is(at, '\\'));
+            }
+        } else if is(at, '(') {
+            if !is(at + 1, '?') {
+                count += 1;
+            } else if is(at + 2, '<') && !is(at + 3, '=') && !is(at + 3, '!') {
+                count += 1;
+                named = true;
+            }
+        }
+        at += 1;
+    }
+    (count, named)
+}
+
+fn is_syntax_character(unit: u32) -> bool {
+    char::from_u32(unit).is_some_and(|unit| "^$\\.*+?()[]{}|/".contains(unit))
+}
+
+impl Parser<'_> {
+    fn fail<T>(&self, message: &'static str) -> Result<T, Error> {
+        Err(Error {
+            message,
+            position: self.at,
+        })
+    }
+
+    /// The code unit `offset` units ahead.
+    fn unit(&self, offset: usize) -> Option<u32> {
+        self.pattern
+            .get(self.at + offset)
+            .map(|unit| u32::from(*unit))
+    }
+
+    fn is(&self, unit: char) -> bool {
+        self.unit(0) == Some(u32::from(unit))
+    }
+
+    fn is_at(&self, offset: usize, unit: char) -> bool {
+        self.unit(offset) == Some(u32::from(unit))
+    }
+
+    fn eat(&mut self, unit: char) -> bool {
+        let found = self.is(unit);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn expect(&mut self, unit: char, message: &'static str) -> Result<(), Error> {
+        if self.eat(unit) {
+            Ok(())
+        } else {
+            self.fail(message)
+        }
+    }
+
+    /// Reads the character at the position, which is not the end: a code point when `pairs`
+    /// joins a surrogate pair, else a code unit.
+    fn character(&mut self, pairs: bool) -> u32 {
+        let unit = self.unit(0).expect("the position is before the end");
+        self.at += 1;
+        match self.unit(0) {
+            Some(low)
+                if pairs && (0xD800..0xDC00).contains(&unit) && (0xDC00..0xE000).contains(&low) =>
+            {
+                self.at += 1;
+                0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+            }
+            _ => unit,
+        }
+    }
+
+    /// Reads decimal digits, when there is one: their number, or the largest a `u64` holds
+    /// when it is larger.
+    fn digits(&mut self) -> Option<u64> {
+        let start = self.at;
+        let mut value = 0u64;
+        while let Some(digit) = self
+            .unit(0)
+            .and_then(|unit| char::from_u32(unit)?.to_digit(10))
+        {
+            value = value.saturating_mul(10).saturating_add(u64::from(digit));
+            self.at += 1;
+        }
+        (self.at > start).then_some(value)
+    }
+
+    /// Reads `count` hexadecimal digits, or none when they are not all there.
+    fn hex(&mut self, count: usize) -> Option<u32> {
+        let mut value = 0;
+        for offset in 0..count {
+            value = value << 4 | char::from_u32(self.unit(offset)?)?.to_digit(16)?;
+        }
+        self.at += count;
+        Some(value)
+    }
+
+    /// Reads what follows `\u`: four digits, or with `extended` a code point in braces or a
+    /// surrogate pair written as two escapes. Reads nothing when it is none of them.
+    fn unicode_escape(&mut self, extended: bool) -> Option<u32> {
+        let start = self.at;
+        if extended && self.eat('{') {
+            let mut value = 0u32;
+            let mut digits = 0;
+            while let Some(digit) = self
+                .unit(0)
+                .and_then(|unit| char::from_u32(unit)?.to_digit(16))
+            {
+                value = (value << 4 | digit).min(0x11_0000);
+                digits += 1;
+                self.at += 1;
+            }
+            if digits > 0 && value <= 0x10_FFFF && self.eat('}') {
+                return Some(value);
+            }
+            self.at = start;
+            return None;
+        }
+        let unit = self.hex(4)?;
+        let after = self.at;
+        if extended
+            && (0xD800..0xDC00).contains(&unit)
+            && self.eat('\\')
+            && self.eat('u')
+            && let Some(low) = self.hex(4).filter(|low| (0xDC00..0xE000).contains(low))
+        {
+            return Some(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00));
+        }
+        self.at = after;
+        Some(unit)
+    }
+
+    fn enter(&mut self) -> Result<(), Error> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            self.fail("regular expression nested too deeply")
+        } else {
+            Ok(())
+        }
+    }
+
+    fn disjunction(&mut self) -> Result<Node, Error> {
+        self.enter()?;
+        // A name may be given again in another alternative of the same disjunction: names
+        // of an alternative are free in the next, and all are taken after the last.
+        let first_declared = self.declared.len();
+        let mut alternatives = Vec::new();
+        loop {
+            let declared = self.declared.len();
+            alternatives.push(self.alternative()?);
+            for name in &self.declared[declared..] {
+                self.taken.remove(name);
+            }
+            if !self.eat('|') {
+                break;
+            }
+        }
+        self.taken
+            .extend(self.declared[first_declared..].iter().cloned());
+        self.depth -= 1;
+        Ok(match alternatives.len() {
+            1 => alternatives.remove(0),
+            _ => Node::Alternation(alternatives),
+        })
+    }
+
+    fn alternative(&mut self) -> Result<Node, Error> {
+        let mut terms = Vec::new();
+        while self.at < self.pattern.len() && !self.is('|') && !self.is(')') {
+            terms.push(self.term()?);
+        }
+        Ok(match terms.len() {
+            0 => Node::Empty,
+            1 => terms.remove(0),
+            _ => Node::Concat(terms),
+        })
+    }
+
+    fn char_node(&self, code: u32) -> Node {
+        let code = if self.ignore_case {
+            unicode::canonicalize(code, self.unicode)
+        } else {
+            code
+        };
+        Node::Char {
+            code,
+            ignore_case: self.ignore_case,
+        }
+    }
+
+    /// A class as a tree: its strings from the longest, then its characters, then the empty
+    /// string when it holds it.
+    fn class_node(&self, class: ClassSet) -> Node {
+        let ignore_case = self.ignore_case;
+        let mut strings: Vec<&Vec<u32>> = class
+            .strings
+            .iter()
+            .filter(|string| !string.is_empty())
+            .collect();
+        strings.sort_by_key(|string| std::cmp::Reverse(string.len()));
+        let string = |string: &Vec<u32>| {
+            Node::Concat(
+                string
+                    .iter()
+                    .map(|code| Node::Char {
+                        code: *code,
+                        ignore_case,
+                    })
+                    .collect(),
+            )
+        };
+        let mut alternatives: Vec<Node> = strings.into_iter().map(string).collect();
+        let has_empty = class.strings.contains(&Vec::new());
+        if alternatives.is_empty() && !has_empty {
+            return Node::Set {
+                set: class.set,
+                ignore_case,
+            };
+        }
+        if !class.set.is_empty() {
+            alternatives.push(Node::Set {
+                set: class.set,
+                ignore_case,
+            });
+        }
+        if has_empty {
+            alternatives.push(Node::Empty);
+        }
+        Node::Alternation(alternatives)
+    }
+
+    fn atom_node(&self, atom: Atom) -> Node {
+        match atom {
+            Atom::Char(code) => self.char_node(code),
+            Atom::Set(class) => self.class_node(class),
+        }
+    }
+
+    fn term(&mut self) -> Result<Node, Error> {
+        let first_group = self.names.len() as u32;
+        let unit = self.unit(0).expect("a term starts before the end");
+        let (node, quantifiable) = match char::from_u32(unit).unwrap_or('\u{FFFD}') {
+            '^' => {
+                self.at += 1;
+                (
+                    Node::LineStart {
+                        multiline: self.multiline,
+                    },
+                    false,
+                )
+            }
+            '$' => {
+                self.at += 1;
+                (
+                    Node::LineEnd {
+                        multiline: self.multiline,
+                    },
+                    false,
+                )
+            }
+            '.' => {
+                self.at += 1;
+                (if self.dot_all { Node::Any } else { Node::Dot }, true)
+            }
+            '*' | '+' | '?' => return self.fail("nothing to repeat"),
+            '{' if self.unicode => return self.fail("nothing to repeat"),
+            '{' => {
+                // Outside Unicode mode a brace that does not open a quantifier is itself.
+                let start = self.at;
+                if self.braces()?.is_some() {
+                    self.at = start;
+                    return self.fail("nothing to repeat");
+                }
+                self.at += 1;
+                (self.char_node(unit), true)
+            }
+            '}' | ']' if self.unicode => return self.fail("unmatched bracket"),
+            '(' => self.group()?,
+            '[' => {
+                let class = self.class()?;
+                (self.class_node(class), true)
+            }
+            '\\' => self.atom_escape()?,
+            _ => {
+                let code = self.character(self.unicode);
+                (self.char_node(code), true)
+            }
+        };
+        if !quantifiable {
+            return Ok(node);
+        }
+        let bounds = match self.unit(0).and_then(char::from_u32) {
+            Some('*') => Some((0, UNBOUNDED)),
+            Some('+') => Some((1, UNBOUNDED)),
+            Some('?') => Some((0, 1)),
+            Some('{') => None,
+            _ => return Ok(node),
+        };
+        let (min, max) = match bounds {
+            Some(bounds) => {
+                self.at += 1;
+                bounds
+            }
+            None => match self.braces()? {
+                Some(bounds) => bounds,
+                None => return Ok(node),
+            },
+        };
+        let greedy = !self.eat('?');
+        let groups = first_group..self.names.len() as u32;
+        Ok(Node::Repeat {
+            min,
+            max,
+            greedy,
+            groups,
+            node: Box::new(node),
+        })
+    }
+
+    /// Reads `{n}`, `{n,}` or `{n,m}` at the position: the bounds, or nothing read when the
+    /// braces are not a quantifier, which Unicode mode does not allow.
+    fn braces(&mut self) -> Result<Option<(u32, u32)>, Error> {
+        let start = self.at;
+        self.at += 1;
+        let min = self.digits();
+        let max = match self.eat(',') {
+            true if self.is('}') => Some(u64::MAX),
+            true => self.digits(),
+            false => min,
+        };
+        let (Some(min), Some(max), true) = (min, max, self.eat('}')) else {
+            self.at = start;
+            return if self.unicode {
+                self.fail("incomplete quantifier")
+            } else {
+                Ok(None)
+            };
+        };
+        if max < min {
+            return Err(Error {
+                message: "numbers out of order in a quantifier",
+                position: start,
+            });
+        }
+        let bound = |count: u64| count.min(u64::from(UNBOUNDED)) as u32;
+        Ok(Some((bound(min), bound(max))))
+    }
+
+    /// Reads a group, at its `(`: the tree and whether a quantifier may follow.
+    fn group(&mut self) -> Result<(Node, bool), Error> {
+        let start = self.at;
+        if !self.is_at(1, '?') {
+            self.at += 1;
+            return self.capture(None);
+        }
+        match self.unit(2).and_then(char::from_u32) {
+            Some(':') => {
+                self.at += 3;
+                let node = self.disjunction()?;
+                self.expect(')', "unterminated group")?;
+                Ok((node, true))
+            }
+            Some('=' | '!') => {
+                let negate = self.is_at(2, '!');
+                self.at += 3;
+                // Outside Unicode mode a lookahead takes a quantifier.
+                Ok((self.look(false, negate)?, !self.unicode))
+            }
+            Some('<') if self.is_at(3, '=') || self.is_at(3, '!') => {
+                let negate = self.is_at(3, '!');
+                self.at += 4;
+                Ok((self.look(true, negate)?, false))
+            }
+            Some('<') => {
+                self.at += 3;
+                let name = self.group_name()?;
+                if !self.taken.insert(name.clone()) {
+                    return Err(Error {
+                        message: "duplicate group name",
+                        position: start,
+                    });
+                }
+                self.declared.push(name.clone());
+                self.capture(Some(name))
+            }
+            Some('i' | 'm' | 's' | '-') => {
+                self.at += 2;
+                let add = self.modifiers()?;
+                let remove = if self.eat('-') {
+                    self.modifiers()?
+                } else {
+                    [false; 3]
+                };
+                let none = !add.contains(&true) && !remove.contains(&true);
+                if none || (0..3).any(|flag| add[flag] && remove[flag]) || !self.eat(':') {
+                    return Err(Error {
+                        message: "invalid modifiers",
+                        position: start,
+                    });
+                }
+                let outer = [self.ignore_case, self.multiline, self.dot_all];
+                let inner: Vec<bool> = (0..3)
+                    .map(|flag| (outer[flag] || add[flag]) && !remove[flag])
+                    .collect();
+                [self.ignore_case, self.multiline, self.dot_all] = [inner[0], inner[1], inner[2]];
+                let node = self.disjunction()?;
+                self.expect(')', "unterminated group")?;
+                [self.ignore_case, self.multiline, self.dot_all] = outer;
+                Ok((node, true))
+            }
+            _ => Err(Error {
+                message: "invalid group",
+                position: start,
+            }),
+        }
+    }
+
+    /// Reads a run of the modifiers `i`, `m` and `s`: which of them, in that order.
+    fn modifiers(&mut self) -> Result<[bool; 3], Error> {
+        let mut found = [false; 3];
+        while let Some(flag) = self
+            .unit(0)
+            .and_then(char::from_u32)
+            .and_then(|unit| "ims".find(unit))
+        {
+            if found[flag] {
+                return self.fail("modifier given twice");
+            }
+            found[flag] = true;
+            self.at += 1;
+        }
+        Ok(found)
+    }
+
+    fn capture(&mut self, name: Option<Box<str>>) -> Result<(Node, bool), Error> {
+        if self.names.len() > MAX_GROUPS {
+            return self.fail("too many groups");
+        }
+        let group = self.names.len() as u32;
+        self.names.push(name);
+        let node = self.disjunction()?;
+        self.expect(')', "unterminated group")?;
+        Ok((
+            Node::Capture {
+                group,
+                node: Box::new(node),
+            },
+            true,
+        ))
+    }
+
+    fn look(&mut self, behind: bool, negate: bool) -> Result<Node, Error> {
+        let node = self.disjunction()?;
+        self.expect(')', "unterminated group")?;
+        Ok(Node::Look {
+            behind,
+            negate,
+            node: Box::new(node),
+        })
+    }
+
+    /// Reads a group's name up to its `>`, after the `<`: an identifier, whose characters
+    /// may be written as `\u` escapes.
+    fn group_name(&mut self) -> Result<Box<str>, Error> {
+        let mut name = String::new();
+        while !self.eat('>') {
+            let code = match self.unit(0) {
+                None => return self.fail("unterminated group name"),
+                Some(0x5C) => {
+                    self.at += 1;
+                    let escape = if self.eat('u') {
+                        self.unicode_escape(true)
+                    } else {
+                        None
+                    };
+                    match escape {
+                        Some(code) => code,
+                        None => return self.fail("invalid group name"),
+                    }
+                }
+                Some(_) => self.character(true),
+            };
+            let dollar = code == u32::from('$');
+            let allowed = match name.is_empty() {
+                true => unicode::is_id_start(code) || dollar || code == u32::from('_'),
+                false => {
+                    unicode::is_id_continue(code) || dollar || code == 0x200C || code == 0x200D
+                }
+            };
+            match char::from_u32(code).filter(|_| allowed) {
+                Some(character) => name.push(character),
+                None => return self.fail("invalid group name"),
+            }
+        }
+        if name.is_empty() {
+            self.fail("invalid group name")
+        } else {
+            Ok(name.into())
+        }
+    }
+
+    /// Reads an escape that is a term, at its `\`: an assertion, a back reference, or what
+    /// an escape is in a class too.
+    fn atom_escape(&mut self) -> Result<(Node, bool), Error> {
+        let start = self.at;
+        let ignore_case = self.ignore_case;
+        match self.unit(1).and_then(char::from_u32) {
+            Some('b' | 'B') => {
+                let negate = self.is_at(1, 'B');
+                self.at += 2;
+                Ok((
+                    Node::WordBoundary {
+                        negate,
+                        ignore_case: ignore_case && self.unicode,
+                    },
+                    false,
+                ))
+            }
+            // Without a named group anywhere, `\k` is the letter outside Unicode mode.
+            Some('k') if self.unicode || self.has_named_groups => {
+                self.at += 2;
+                if !self.eat('<') {
+                    return self.fail("invalid named reference");
+                }
+                let name = self.group_name()?;
+                self.named_references.push((self.lists.len(), name, start));
+                self.lists.push(Box::default());
+                Ok((
+                    Node::BackReference {
+                        list: self.lists.len() as u32 - 1,
+                        ignore_case,
+                    },
+                    true,
+                ))
+            }
+            Some('1'..='9') => {
+                self.at += 1;
+                let group = self.digits().unwrap_or(0);
+                if group <= self.group_count {
+                    self.lists.push(Box::new([group as u32]));
+                    return Ok((
+                        Node::BackReference {
+                            list: self.lists.len() as u32 - 1,
+                            ignore_case,
+                        },
+                        true,
+                    ));
+                }
+                self.at = start;
+                if self.unicode {
+                    return self.fail("reference to a group that is not defined");
+                }
+                // Outside Unicode mode it is an octal escape or the digit.
+                let atom = self.escape(false)?;
+                Ok((self.atom_node(atom), true))
+            }
+            _ => {
+                let atom = self.escape(false)?;
+                Ok((self.atom_node(atom), true))
+            }
+        }
+    }
+
+    /// Reads an escape, at its `\`: a character, or a set of them.
+    fn escape(&mut self, in_class: bool) -> Result<Atom, Error> {
+        let start = self.at;
+        let Some(unit) = self.unit(1) else {
+            return self.fail("\\ at end of pattern");
+        };
+        self.at += 2;
+        let invalid = Err(Error {
+            message: "invalid escape",
+            position: start,
+        });
+        let code = match char::from_u32(unit).unwrap_or('\u{FFFD}') {
+            'd' => return Ok(Atom::Set(ClassSet::of(digits()))),
+            'D' => return Ok(Atom::Set(ClassSet::of(inverse(digits())))),
+            's' => return Ok(Atom::Set(ClassSet::of(white_space()))),
+            'S' => return Ok(Atom::Set(ClassSet::of(inverse(white_space())))),
+            'w' => return Ok(Atom::Set(ClassSet::of(word_characters()))),
+            'W' => return Ok(Atom::Set(ClassSet::of(inverse(word_characters())))),
+            'p' | 'P' if self.unicode => {
+                return Ok(Atom::Set(ClassSet::of(self.property(unit == 0x50)?)));
+            }
+            'f' => 0x0C,
+            'n' => 0x0A,
+            'r' => 0x0D,
+            't' => 0x09,
+            'v' => 0x0B,
+            'b' if in_class => 0x08,
+            '-' if in_class && self.unicode => unit,
+            'c' => {
+                let letter = self.unit(0).and_then(char::from_u32).filter(|letter| {
+                    let legacy =
+                        in_class && !self.unicode && (letter.is_ascii_digit() || *letter == '_');
+                    letter.is_ascii_alphabetic() || legacy
+                });
+                match letter {
+                    Some(letter) => {
+                        self.at += 1;
+                        u32::from(letter) & 0x1F
+                    }
+                    None if self.unicode => return invalid,
+                    // The backslash is itself, and the `c` is read after it.
+                    None => {
+                        self.at = start + 1;
+                        0x5C
+                    }
+                }
+            }
+            '0' if self.unicode => match self.unit(0).and_then(char::from_u32) {
+                Some('0'..='9') => return invalid,
+                _ => 0,
+            },
+            digit @ '0'..='7' if !self.unicode => {
+                // An octal escape of up to three digits and at most 255.
+                let mut code = digit.to_digit(8).unwrap_or(0);
+                for _ in 0..2 {
+                    match self
+                        .unit(0)
+                        .and_then(|unit| char::from_u32(unit)?.to_digit(8))
+                    {
+                        Some(digit) if code < 0o40 => {
+                            code = code << 3 | digit;
+                            self.at += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                code
+            }
+            'x' => match self.hex(2) {
+                Some(code) => code,
+                None if self.unicode => return invalid,
+                None => unit,
+            },
+            'u' => match self.unicode_escape(self.unicode) {
+                Some(code) => code,
+                None if self.unicode => return invalid,
+                None => unit,
+            },
+            _ if is_syntax_character(unit) => unit,
+            _ if self.unicode => return invalid,
+            'k' if self.has_named_groups => return invalid,
+            // Outside Unicode mode any other character stands for itself.
+            _ => unit,
+        };
+        Ok(Atom::Char(code))
+    }
+
+    /// Reads the braces of `\p` or `\P`: the code points of the property they name.
+    fn property(&mut self, negate: bool) -> Result<CharSet, Error> {
+        let start = self.at;
+        let word = |parser: &mut Self| {
+            let from = parser.at;
+            let part = |unit: u32| {
+                char::from_u32(unit).is_some_and(|unit| unit.is_ascii_alphanumeric() || unit == '_')
+            };
+            while parser.unit(0).is_some_and(part) {
+                parser.at += 1;
+            }
+            String::from_utf16_lossy(&parser.pattern[from..parser.at])
+        };
+        if !self.eat('{') {
+            return self.fail("invalid property name");
+        }
+        let name = word(self);
+        let value = self.eat('=').then(|| word(self));
+        if !self.eat('}') {
+            return self.fail("invalid property name");
+        }
+        let Some(mut set) = unicode::property(&name, value.as_deref()) else {
+            let of_strings = value.is_none() && STRING_PROPERTIES.contains(&name.as_str());
+            let message = match of_strings {
+                true if self.unicode_sets && !negate => {
+                    "properties of strings are not supported yet"
+                }
+                true => "a property of strings needs the flag v and cannot be negated",
+                false => "unknown property name or value",
+            };
+            return Err(Error {
+                message,
+                position: start,
+            });
+        };
+        // With `v` the complement is taken among the canonical characters; without it the
+        // complement is canonicalized.
+        if self.ignore_case && self.unicode_sets {
+            set.canonicalize(true);
+        }
+        if negate {
+            set.invert();
+        }
+        if self.ignore_case && !self.unicode_sets {
+            set.canonicalize(true);
+        }
+        Ok(set)
+    }
+
+    /// The set of one character, or of a range, canonicalized when case is ignored.
+    fn range(&self, first: u32, last: u32) -> CharSet {
+        let mut set = CharSet::from_ranges([(first, last)]);
+        if self.ignore_case {
+            set.canonicalize(self.unicode);
+        }
+        set
+    }
+
+    /// Reads a class, at its `[`.
+    fn class(&mut self) -> Result<ClassSet, Error> {
+        let start = self.at;
+        self.enter()?;
+        self.at += 1;
+        let negate = self.eat('^');
+        let mut class = if self.unicode_sets {
+            self.class_set()?
+        } else {
+            self.class_ranges()?
+        };
+        if !self.eat(']') {
+            return Err(Error {
+                message: "unterminated character class",
+                position: start,
+            });
+        }
+        if negate {
+            if class.may_contain_strings {
+                return Err(Error {
+                    message: "a negated character class may not contain strings",
+                    position: start,
+                });
+            }
+            class.set.invert();
+        }
+        self.depth -= 1;
+        Ok(class)
+    }
+
+    /// Reads the contents of a class without `v`: characters, ranges and escapes.
+    fn class_ranges(&mut self) -> Result<ClassSet, Error> {
+        let mut set = CharSet::new();
+        let atom = |parser: &mut Self| match parser.is('\\') {
+            true => parser.escape(true),
+            false => Ok(Atom::Char(parser.character(parser.unicode))),
+        };
+        while self.at < self.pattern.len() && !self.is(']') {
+            let first = atom(self)?;
+            if self.is('-') && self.unit(1).is_some_and(|unit| unit != u32::from(']')) {
+                let dash = self.at;
+                self.at += 1;
+                match (&first, atom(self)?) {
+                    (Atom::Char(low), Atom::Char(high)) => {
+                        if *low > high {
+                            return Err(Error {
+                                message: "range out of order in character class",
+                                position: dash,
+                            });
+                        }
+                        set.union(&self.range(*low, high));
+                        continue;
+                    }
+                    _ if self.unicode => {
+                        return Err(Error {
+                            message: "invalid character class range",
+                            position: dash,
+                        });
+                    }
+                    // Outside Unicode mode a set is no end of a range: the hyphen and
+                    // what follows it are read as themselves.
+                    _ => self.at = dash,
+                }
+            }
+            match first {
+                Atom::Char(code) => set.union(&self.range(code, code)),
+                Atom::Set(class) => set.union(&class.set),
+            }
+        }
+        Ok(ClassSet::of(set))
+    }
+
+    /// Reads the contents of a class with `v`: a union of operands and ranges, or operands
+    /// joined by `&&`, or by `--`.
+    fn class_set(&mut self) -> Result<ClassSet, Error> {
+        if self.is(']') {
+            return Ok(ClassSet::default());
+        }
+        let ahead =
+            |parser: &Self, operator: char| parser.is(operator) && parser.is_at(1, operator);
+        let (mut class, is_range) = self.class_set_item()?;
+        let operator = ['&', '-']
+            .into_iter()
+            .find(|operator| ahead(self, *operator));
+        let Some(operator) = operator else {
+            while self.at < self.pattern.len() && !self.is(']') {
+                if ahead(self, '&') || ahead(self, '-') {
+                    return self.fail("invalid set operation in character class");
+                }
+                let (item, _) = self.class_set_item()?;
+                class.set.union(&item.set);
+                class.strings.extend(item.strings);
+                class.may_contain_strings |= item.may_contain_strings;
+            }
+            return Ok(class);
+        };
+        if is_range {
+            return self.fail("invalid set operation in character class");
+        }
+        while self.at < self.pattern.len() && !self.is(']') {
+            if !ahead(self, operator) || (operator == '&' && self.is_at(2, '&')) {
+                return self.fail("invalid set operation in character class");
+            }
+            self.at += 2;
+            let operand = match self.class_set_operand()? {
+                Atom::Char(code) => ClassSet::of(self.range(code, code)),
+                Atom::Set(operand) => operand,
+            };
+            if operator == '&' {
+                class.set.intersect(&operand.set);
+                class
+                    .strings
+                    .retain(|string| operand.strings.contains(string));
+                class.may_contain_strings &= operand.may_contain_strings;
+            } else {
+                class.set.subtract(&operand.set);
+                class
+                    .strings
+                    .retain(|string| !operand.strings.contains(string));
+            }
+        }
+        Ok(class)
+    }
+
+    /// Reads an operand of a `v` class or a range of two characters: what it holds, and
+    /// whether it was a range.
+    fn class_set_item(&mut self) -> Result<(ClassSet, bool), Error> {
+        let low = match self.class_set_operand()? {
+            Atom::Set(class) => return Ok((class, false)),
+            Atom::Char(low) => low,
+        };
+        if !self.is('-') || self.is_at(1, '-') {
+            return Ok((ClassSet::of(self.range(low, low)), false));
+        }
+        let dash = self.at;
+        self.at += 1;
+        match self.class_set_operand()? {
+            Atom::Char(high) if low <= high => Ok((ClassSet::of(self.range(low, high)), true)),
+            Atom::Char(_) => Err(Error {
+                message: "range out of order in character class",
+                position: dash,
+            }),
+            Atom::Set(_) => Err(Error {
+                message: "invalid character class range",
+                position: dash,
+            }),
+        }
+    }
+
+    /// Reads one operand of a `v` class: a nested class, a set escape, strings, or a
+    /// character.
+    fn class_set_operand(&mut self) -> Result<Atom, Error> {
+        match (
+            self.unit(0).and_then(char::from_u32),
+            self.unit(1).and_then(char::from_u32),
+        ) {
+            (None, _) => self.fail("unterminated character class"),
+            (Some('['), _) => Ok(Atom::Set(self.class()?)),
+            (Some('\\'), Some('q')) => Ok(Atom::Set(self.class_strings()?)),
+            (Some('\\'), Some('d' | 'D' | 's' | 'S' | 'w' | 'W' | 'p' | 'P')) => self.escape(true),
+            _ => Ok(Atom::Char(self.class_set_character()?)),
+        }
+    }
+
+    /// Reads one character of a `v` class, where the characters of the class's syntax and
+    /// the doubled punctuators kept for operators must be escaped.
+    fn class_set_character(&mut self) -> Result<u32, Error> {
+        let Some(unit) = self.unit(0) else {
+            return self.fail("unterminated character class");
+        };
+        let character = char::from_u32(unit).unwrap_or('\u{FFFD}');
+        if character == '\\' {
+            return match self.unit(1).and_then(char::from_u32) {
+                Some(punctuator) if "&-!#%,:;<=>@`~".contains(punctuator) => {
+                    self.at += 2;
+                    Ok(u32::from(punctuator))
+                }
+                _ => match self.escape(true)? {
+                    Atom::Char(code) => Ok(code),
+                    Atom::Set(_) => Err(Error {
+                        message: "invalid escape",
+                        position: self.at,
+                    }),
+                },
+            };
+        }
+        if "()[]{}/-|".contains(character) {
+            return self.fail("invalid character in character class");
+        }
+        if "&!#$%*+,.:;<=>?@^`~".contains(character) && self.unit(1) == Some(unit) {
+            return self.fail("invalid set operation in character class");
+        }
+        Ok(self.character(true))
+    }
+
+    /// Reads `\q{…}`, at its `\`: the strings between the bars.
+    fn class_strings(&mut self) -> Result<ClassSet, Error> {
+        self.at += 2;
+        if !self.eat('{') {
+            return self.fail("invalid escape");
+        }
+        let mut class = ClassSet::default();
+        loop {
+            let mut string = Vec::new();
+            while !self.is('|') && !self.is('}') {
+                let code = self.class_set_character()?;
+                string.push(if self.ignore_case {
+                    unicode::canonicalize(code, true)
+                } else {
+                    code
+                });
+            }
+            if string.len() == 1 {
+                class.set.add(string[0], string[0]);
+            } else {
+                class.strings.insert(string);
+                class.may_contain_strings = true;
+            }
+            if self.eat('}') {
+                return Ok(class);
+            }
+            self.at += 1;
+        }
+    }
+}
+
+fn digits() -> CharSet {
+    CharSet::from_ranges([(0x30, 0x39)])
+}
+
+fn word_characters() -> CharSet {
+    CharSet::from_ranges([(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)])
+}
+
+fn white_space() -> CharSet {
+    let spaces = (0..=0xFFFF).filter(|code| unicode::is_white_space(*code));
+    CharSet::from_ranges(spaces.map(|code| (code, code)))
+}
+
+fn inverse(mut set: CharSet) -> CharSet {
+    set.invert();
+    set
+}

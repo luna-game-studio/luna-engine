@@ -1,0 +1,11 @@
+/(?:a*){2,4}/
+flags "", captures 1, registers 2
+   0: save_start 0
+   1: set_count r0 4
+   2: set_position r1
+   3: split_next_first 6
+   4: char 'a'
+   5: goto 3
+   6: loop_check_advance_split_goto_first r0 limit 2 2
+   7: save_end 0
+   8: match

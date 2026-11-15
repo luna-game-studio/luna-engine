@@ -1,0 +1,11 @@
+/a*b*?/
+flags "", captures 1, registers 0
+   0: save_start 0
+   1: split_next_first 4
+   2: char 'a'
+   3: goto 1
+   4: split_goto_first 7
+   5: char 'b'
+   6: goto 4
+   7: save_end 0
+   8: match

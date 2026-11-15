@@ -1,0 +1,17 @@
+/[\q{abc|de|f|}x-z]/v
+flags "v", captures 1, registers 0
+   0: save_start 0
+   1: split_next_first 6
+   2: char 'a'
+   3: char 'b'
+   4: char 'c'
+   5: goto 13
+   6: split_next_first 10
+   7: char 'd'
+   8: char 'e'
+   9: goto 13
+  10: split_next_first 13
+  11: set 'f' 'x'-'z'
+  12: goto 13
+  13: save_end 0
+  14: match

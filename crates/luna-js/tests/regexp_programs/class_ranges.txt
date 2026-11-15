@@ -1,0 +1,9 @@
+/[a-cx-z_][^a-c]\d\W/
+flags "", captures 1, registers 0
+   0: save_start 0
+   1: set '_' 'a'-'c' 'x'-'z'
+   2: set U+0000-'`' 'd'-U+10FFFF
+   3: set '0'-'9'
+   4: set U+0000-'/' ':'-'@' '['-'^' '`' '{'-U+10FFFF
+   5: save_end 0
+   6: match

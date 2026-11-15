@@ -1,0 +1,8 @@
+/^.$/ms
+flags "ms", captures 1, registers 0
+   0: save_start 0
+   1: line_start_m
+   2: any
+   3: line_end_m
+   4: save_end 0
+   5: match
