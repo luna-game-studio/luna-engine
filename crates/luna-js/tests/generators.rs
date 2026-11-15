@@ -167,3 +167,92 @@ fn yield_star_delegates_two_hundred_deep_and_deeper_ends_in_a_range_error() {
         assert_eq!(output, "201\nRangeError\n201\n", "a stack of {stack} bytes");
     }
 }
+
+#[test]
+fn throw_and_return_before_the_first_next_complete_the_generator_without_running_it() {
+    let source = "function* g() { print('ran'); yield 1; }
+        var a = g();
+        try { a.throw(new Error('early')); } catch (error) { print('threw', error.message); }
+        print(JSON.stringify(a.next()));
+        var b = g();
+        print(JSON.stringify(b.return(5)), JSON.stringify(b.next()));";
+    assert_eq!(
+        printed(source),
+        "threw early\n{\"done\":true}\n{\"value\":5,\"done\":true} {\"done\":true}\n"
+    );
+}
+
+#[test]
+fn throw_at_a_yield_throws_there_and_return_runs_its_finally() {
+    let source = "function* g() {
+            try { yield 1; print('went on'); } catch (error) { print('caught', error); yield 2; }
+        }
+        var a = g(); a.next();
+        print(JSON.stringify(a.throw('x')), JSON.stringify(a.next()));
+        function* h() { try { yield 1; print('went on'); } finally { print('finally'); } }
+        var b = h(); b.next();
+        print(JSON.stringify(b.return(7)), JSON.stringify(b.next()));";
+    assert_eq!(
+        printed(source),
+        "caught x\n{\"value\":2,\"done\":false} {\"done\":true}\n\
+         finally\n{\"value\":7,\"done\":true} {\"done\":true}\n"
+    );
+}
+
+#[test]
+fn throw_and_return_after_completion_settle_at_once() {
+    let source = "function* g() { yield 1; }
+        var a = g(); a.next(); a.next();
+        try { a.throw(new Error('late')); } catch (error) { print('threw', error.message); }
+        print(JSON.stringify(a.return(3)), JSON.stringify(a.next()));";
+    assert_eq!(
+        printed(source),
+        "threw late\n{\"value\":3,\"done\":true} {\"done\":true}\n"
+    );
+}
+
+/// The fuel ten `next()` calls on the generator `g` take, written out without a loop.
+fn fuel_of_ten_nexts(host: &mut Host) -> u64 {
+    let before = host.rt.fuel_used();
+    host.run("nexts.js", &"g.next();".repeat(10)).unwrap();
+    host.rt.fuel_used() - before
+}
+
+#[test]
+fn each_resume_takes_a_unit_of_fuel() {
+    let mut host = Host::new();
+    let body = "yield 0;".repeat(10);
+    host.run(
+        "setup.js",
+        &format!("var g = (function* () {{ {body} }})();"),
+    )
+    .unwrap();
+    let resumed = fuel_of_ten_nexts(&mut host);
+    host.run("finish.js", "g.next();").unwrap();
+    let completed = fuel_of_ten_nexts(&mut host);
+    assert_eq!(resumed, completed + 10);
+}
+
+/// The heap's accounted size after running `source` in `host`.
+fn accounted_after(host: &mut Host, source: &str) -> u64 {
+    host.run("step.js", source).unwrap();
+    host.rt.heap.accounted()
+}
+
+#[test]
+fn a_suspended_frame_counts_in_the_accounted_size_until_the_generator_completes() {
+    // A frame of 10,000 arguments: 80,000 bytes of slots.
+    let mut host = Host::new();
+    let before = accounted_after(
+        &mut host,
+        "var kept; var a = []; a.length = 10000;
+         function* g() { kept = arguments; yield; }",
+    );
+    let suspended = accounted_after(&mut host, "var it = g.apply(null, a); it.next();");
+    let completed = accounted_after(&mut host, "it.next();");
+    assert!(suspended - before > 160_000, "{before} then {suspended}");
+    assert!(
+        suspended - completed > 80_000,
+        "{suspended} then {completed}"
+    );
+}

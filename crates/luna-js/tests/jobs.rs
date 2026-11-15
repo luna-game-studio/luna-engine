@@ -152,3 +152,39 @@ fn an_async_generator_that_cannot_be_resumed_at_the_re_entry_limit_rejects_and_k
     assert!(printed.contains("p1 rejected RangeError"), "{printed}");
     assert!(printed.ends_with("p2 a\np3 b\n"), "{printed}");
 }
+
+#[test]
+fn a_throw_queued_while_an_async_generator_runs_rejects_once_it_has_completed() {
+    let mut host = Host::new();
+    let source = "async function* g() { await null; }
+        var it = g();
+        it.next().then(r => print('next', r.done));
+        it.throw('late').then(r => print('resolved', r.value), e => print('rejected', e));
+        it.return('back').then(r => print('returned', r.value, r.done));";
+    host.run("test.js", source).unwrap();
+    assert_eq!(
+        host.take_output(),
+        "next true\nrejected late\nreturned back true\n"
+    );
+}
+
+#[test]
+fn a_pending_promise_s_reactions_count_in_the_accounted_size() {
+    let mut host = Host::new();
+    eval(
+        &mut host,
+        "var resolve, p = new Promise(r => resolve = r), kept = [];
+         function f() {}",
+    );
+    host.rt.run_jobs().unwrap();
+    // The promises `then` makes are kept alive, so only the reactions are freed below.
+    eval(
+        &mut host,
+        "for (var i = 0; i < 1000; i++) kept.push(p.then(f));",
+    );
+    let waiting = host.rt.heap.accounted();
+    eval(&mut host, "resolve(1);");
+    host.rt.run_jobs().unwrap();
+    let settled = host.rt.heap.accounted();
+    assert!(waiting - settled > 100_000, "{waiting} then {settled}");
+}
