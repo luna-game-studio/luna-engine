@@ -217,7 +217,7 @@ luna_abi::luna_module!(
 );
 ```
 
-- `Spin`'s docs are `docs/component/Spin.md`: TOML front matter between `+++` lines (`id = "game.spin::Spin"`, `summary`), its details and `## Example:` sections; its fields and their types come from the component as registered. The crate's `build.rs` lists the docs directory's Markdown files with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), which `doc_files` embeds for a linked build; a loaded library's docs are read from the directory its manifest's `docs` names.
+- `Spin`'s docs are `docs/component/Spin.md`: TOML front matter between `+++` lines (`id = "spin::Spin"`, `summary`), its details and `## Example:` sections; its fields and their types come from the component as registered. The crate's `build.rs` lists the docs directory's Markdown files with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), which `doc_files` embeds for a linked build; a loaded library's docs are read from the directory its manifest's `docs` names.
 
 - Load with `app.load_hot_module("libspin.so")` or `module.load`, or put `spin.luna` and the library below one of the project's `module_dirs` and the runner loads it (`luna::run_project`); reload with `module.reload`. The `Spin` rows stay in the Registry across reloads; if the new build changes the `Spin` layout, rows migrate by field name.
 - Reading another entity, a declared singleton, a channel or a blob is allowed inside `run_chunk` for declared data. Writes beyond the query go through deferred commands.
