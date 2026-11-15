@@ -164,7 +164,7 @@ fn relative(x: f64, len: usize) -> usize {
 }
 
 /// The element `key` names: an integer from 0 to 2^32 - 2.
-fn index(key: f64) -> Option<usize> {
+pub fn index(key: f64) -> Option<usize> {
     (key.fract() == 0.0 && (0.0..=4294967294.0).contains(&key)).then_some(key as usize)
 }
 

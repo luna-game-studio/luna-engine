@@ -1502,6 +1502,47 @@ export function load(): void {
 }
 
 #[test]
+fn a_record_s_array_field_reads_at_every_key_as_the_interpreter_does() {
+    let code = r#"import { array, capability, component, f32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+
+export const Path = component("t.at::Path", { at: array(f32, 3) });
+
+export function load(): void {
+  capability({ id: "t.at.put", effects: "mutating", summary: "Gives `e` a path.",
+    args: { e: "entity" } }, (cx: CapabilityContext, { e }: { e: Entity }) => {
+    cx.commands.insert(e, Path, { at: [0.5, -0, 2.25] });
+    return { done: true };
+  });
+  capability({ id: "t.at.read", effects: "read_only", summary: "The path at `i`.",
+    args: { e: "entity", i: "number" } }, (cx: CapabilityContext, { e, i }: { e: Entity; i: number }) => {
+    const p = cx.registry.get(e, Path);
+    if (!p) return { at: -1, inv: 0, n: 0 };
+    const at = p.at[i];
+    return { at: at ?? -2, inv: 1 / (at ?? 1), n: p.at.length };
+  });
+}
+"#;
+    let (r, ..) = same_in_both_forms(
+        "t.at",
+        code,
+        &["main.ts#load/capability[t.at.read]"],
+        |app| {
+            let e = spawn(app, &[]).to_bits();
+            app.invoke("t.at.put", json!({ "e": e })).unwrap();
+            app.update();
+            let keys = [-1.0, 0.0, -0.0, 1.0, 1.5, 2.0, 3.0, 4294967295.0];
+            json!(keys.map(|i| app.invoke("t.at.read", json!({ "e": e, "i": i })).unwrap()))
+        },
+    );
+    assert_eq!(r[1], json!({ "at": 0.5, "inv": 2, "n": 3 }));
+    // -0 names element 0; element 1 is -0, whose inverse is -Infinity, which JSON has not.
+    assert_eq!(r[2], r[1]);
+    assert_eq!(r[3]["inv"], json!(null));
+    assert_eq!(r[0], json!({ "at": -2, "inv": 1, "n": 3 }));
+}
+
+#[test]
 fn try_finally_runs_finally_on_both_paths_and_a_rethrow_faults_at_its_throw() {
     let code = r#"import { capability, Status } from "luna";
 import type { CapabilityContext } from "luna";

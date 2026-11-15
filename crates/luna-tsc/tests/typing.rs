@@ -678,6 +678,25 @@ export function load(): void {{
 }
 
 #[test]
+fn an_element_or_the_length_of_a_record_s_array_field_is_read_without_an_array() {
+    let code = r#"import { array, capability, component, f32 } from "luna";
+import type { CapabilityContext, Entity } from "luna";
+const Path = component("t.typing::Path", { at: array(f32, 3) });
+export function load(): void {
+  capability({ id: "t.typing.at", effects: "read_only", summary: "An element.",
+    args: { e: "entity", i: "number" } },
+    (cx: CapabilityContext, { e, i }: { e: Entity; i: number }) => {
+    const p = cx.registry.get(e, Path);
+    if (!p) return { at: -1, n: 0 };
+    return { at: p.at[i] ?? -2, n: p.at.length };
+  });
+}
+"#;
+    let rust = compiled(&compile(code), "main.ts#load/capability[t.typing.at]");
+    assert!(!rust.contains("JsArray"), "{rust}");
+}
+
+#[test]
 fn a_parallel_system_that_writes_a_cell_is_interpreted_with_parallel_cell() {
     let out = compile(&counting(
         " parallel: true,",

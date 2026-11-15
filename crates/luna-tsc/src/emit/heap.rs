@@ -235,7 +235,34 @@ impl Em<'_, '_> {
         }
     }
 
+    /// Element `key` of array field `k` of record `rec` by value, or with no key its length,
+    /// read from the record: the array a script reads there is new, so no other read sees it.
+    fn field_element(&mut self, rec: &Expr, k: usize, key: Option<&Expr>, arr: &Expr) -> String {
+        let Ty::Rec(s) = rec.ty.real() else {
+            unreachable!("a record by value")
+        };
+        let Shape::Layout { layout, .. } = self.shape(s).clone() else {
+            unreachable!("a layout's array field")
+        };
+        let f = &layout.fields[k];
+        let field = format!("({}).{}", self.expr(rec), ident(&f.name));
+        let Some(key) = key else {
+            return format!("({field}.len() as f64)");
+        };
+        let el = self.elem(arr);
+        let read_as = read_type(f.kind).expect("no BigInt in an array");
+        let x = cv(read("(*__x)".into(), f.kind), &read_as, &el);
+        // The record is read before the key, as the array is made before the key is read.
+        let key = self.num(key);
+        format!(
+            "{{ let __arr = {field}; rt::index({key}).and_then(|__i| __arr.get(__i)).map(|__x| {x}) }}"
+        )
+    }
+
     fn method(&mut self, op: Method, recv: &Expr, args: &[Expr], site: u32) -> String {
+        if let (E::FieldArray(rec, k), Method::Index | Method::Len) = (&recv.e, op) {
+            return self.field_element(rec, *k, args.first(), recv);
+        }
         let r = self.expr(recv);
         let (elem, key) = match recv.ty.real() {
             Ty::Arr(t) => (*t, Ty::Void),
