@@ -204,3 +204,23 @@ fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out()
     switch(&mut app, "zh-CN");
     assert_eq!(remaps(&app), [(bits(LOGO), bits(LOGO_ZH))]);
 }
+
+#[test]
+fn asset_check_reports_the_remaps_the_check_refuses_with_their_positions() {
+    let zh = format!("[assets]\n\"@textures/gone.png\" = \"@textures/title.png#{TITLE}\"\n");
+    let tables = [
+        ("strings/en.strings.toml", EN),
+        ("strings/zh-CN.strings.toml", zh.as_str()),
+    ];
+    let mut app = app(&remap_project("asset-check", &tables));
+    let out = app.invoke("asset.check", serde_json::json!({})).unwrap();
+    assert_eq!(
+        out["errors"],
+        serde_json::json!([{
+            "path": "strings/zh-CN.strings.toml",
+            "line": 2,
+            "col": 1,
+            "message": "@textures/gone.png names no asset of the project",
+        }])
+    );
+}

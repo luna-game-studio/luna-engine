@@ -604,6 +604,21 @@ fn id_text(id: u64) -> String {
 }
 
 /// One diagnostic of a file as agents get it.
+/// A problem written `path:line:col: message` (or `path: message`) as a diagnostic.
+fn problem(text: &str) -> Value {
+    let (at, message) = text.split_once(": ").unwrap_or(("", text));
+    let mut parts = at.rsplitn(3, ':');
+    let (col, line) = (parts.next(), parts.next());
+    let (line, col) = (
+        line.and_then(|l| l.parse().ok()),
+        col.and_then(|c| c.parse().ok()),
+    );
+    match (parts.next(), line, col) {
+        (Some(path), Some(line), Some(col)) => diagnostic(path, line, col, message),
+        _ => diagnostic(at, 0, 0, message),
+    }
+}
+
 fn diagnostic(path: &str, line: u32, col: u32, message: &str) -> Value {
     json!({ "path": path, "line": line, "col": col, "message": message })
 }
@@ -1376,7 +1391,9 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             description: "Checks `data` (an entity file as a JSON object) or `text` (TOML), as \
                           file `path` when given, or the file at `path`, or, with none of them, \
                           scans the project again (repairing descriptions whose source moved \
-                          and duplicate ids, as at load) and checks every file of the project. \
+                          and duplicate ids, as at load) and checks every file of the project, \
+                          then what modules check of what they loaded from it (`luna.i18n`: the \
+                          `[assets]` of its string tables). \
                           A file is checked for syntax, an entity file (`scene` or a data kind) \
                           also against the Registry's component descriptors and its kind table \
                           against its name, and every asset reference whose path hint is not \
@@ -1443,6 +1460,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 }
                 return Ok(out);
             }
+            let whole = path.is_none();
             let (files, repairs, hashed) = match path {
                 Some(p) => (vec![p], vec![], 0),
                 None => {
@@ -1467,6 +1485,12 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             }
             if !fixed.is_empty() {
                 lock(&d).save_index();
+            }
+            if whole {
+                let checks = lock(&d).checks.clone();
+                for (_, check) in checks {
+                    errors.extend(check(&app.registry).iter().map(|p| problem(p)));
+                }
             }
             Ok(json!({ "errors": errors, "fixed": fixed, "repairs": repairs, "hashed": hashed }))
         },

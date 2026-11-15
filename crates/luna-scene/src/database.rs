@@ -51,6 +51,8 @@ pub(crate) struct Database {
     pub characters: Vec<(String, DrawnCharacters)>,
     /// What reads a project file when a game starts, asked about the one a cook writes.
     pub project_check: Option<ProjectCheck>,
+    /// By owner, what a check of the whole project asks besides the files.
+    pub checks: Vec<(String, AssetCheck)>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
     /// What the residency sweeps did, and what the next one needs.
@@ -1085,6 +1087,21 @@ pub fn keep_characters(registry: &Registry, owner: &str, of: DrawnCharacters) {
         let characters = &mut lock(&db).characters;
         characters.retain(|(o, _)| o != owner);
         characters.push((owner.to_string(), of));
+    }
+}
+
+/// Gives the problems of what a module loaded from the project (`luna.i18n`'s string tables),
+/// each as `path:line:col: message`.
+pub type AssetCheck = fn(&Registry) -> Vec<String>;
+
+/// Has every `asset.check` of the whole project report what `check` finds besides the files'
+/// own errors. Naming an owner again replaces its check. Nothing while `luna.assets` is not
+/// loaded.
+pub fn asset_check(registry: &Registry, owner: &str, check: AssetCheck) {
+    if let Some(db) = get(registry) {
+        let checks = &mut lock(&db).checks;
+        checks.retain(|(o, _)| o != owner);
+        checks.push((owner.to_string(), check));
     }
 }
 
