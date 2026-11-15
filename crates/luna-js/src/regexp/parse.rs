@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::exec::{Refill, charge_drawing};
 use super::program::UNBOUNDED;
 use super::{Budget, Error, Flags, Stop};
 use crate::unicode::{self, CharSet};
@@ -160,6 +161,8 @@ struct Parser<'a> {
     /// What is left of the fuel, and of the memory once the program's parts made so far are
     /// counted: the names, the lists and the sets.
     budget: &'a mut Budget,
+    /// Where more fuel comes from once the budget's is spent.
+    refill: Refill<'a>,
     /// `u` or `v`.
     unicode: bool,
     /// `v`.
@@ -199,7 +202,12 @@ const HEADER_SIZE: u64 = 16;
 
 /// Parses `pattern`, taking from `budget` the fuel of the work that grows faster than the
 /// pattern and the memory of the names, lists and sets the program will hold.
-pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Result<Parsed, Failure> {
+pub(super) fn parse(
+    pattern: &[u16],
+    flags: Flags,
+    budget: &mut Budget,
+    refill: Refill<'_>,
+) -> Result<Parsed, Failure> {
     let (group_count, has_named_groups) = count_groups(pattern);
     // The whole match is a group without a name.
     budget.grow(HEADER_SIZE)?;
@@ -207,6 +215,7 @@ pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Resul
         pattern,
         at: 0,
         budget,
+        refill,
         unicode: flags.contains(Flags::UNICODE) || flags.contains(Flags::UNICODE_SETS),
         unicode_sets: flags.contains(Flags::UNICODE_SETS),
         ignore_case: flags.contains(Flags::IGNORE_CASE),
@@ -804,7 +813,11 @@ impl Parser<'_> {
         };
         if set.is_none() {
             let read = unicode::binary_property(name).unwrap_or_default();
-            self.budget.charge(read.ranges().len() as u64)?;
+            charge_drawing(
+                &mut self.budget.fuel,
+                &mut self.refill,
+                read.ranges().len() as u64,
+            )?;
             *set = Some(read);
         }
         Ok(set.as_ref().is_some_and(|set| set.contains(code)))
@@ -1014,7 +1027,11 @@ impl Parser<'_> {
 
     /// Takes the fuel of `count` ranges a set gained, or of as much other work.
     fn gain(&mut self, count: usize) -> Result<(), Failure> {
-        Ok(self.budget.charge(count as u64)?)
+        Ok(charge_drawing(
+            &mut self.budget.fuel,
+            &mut self.refill,
+            count as u64,
+        )?)
     }
 
     /// The set of one character, or of a range, canonicalized when case is ignored. It costs

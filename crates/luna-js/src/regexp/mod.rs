@@ -14,7 +14,7 @@ mod program;
 
 use std::fmt;
 
-pub use exec::{Budget, Input, Match, Stop};
+pub use exec::{Budget, Input, Match, Refill, Stop};
 use parse::Failure;
 pub use program::Program;
 
@@ -150,9 +150,19 @@ impl Program {
         flags: Flags,
         budget: &mut Budget,
     ) -> Result<Result<Program, Error>, Stop> {
+        Program::compile_drawing(pattern, flags, budget, &mut |_| 0)
+    }
+
+    /// [`Program::compile`], drawing more fuel from `refill` when the budget's is spent.
+    pub fn compile_drawing(
+        pattern: &[u16],
+        flags: Flags,
+        budget: &mut Budget,
+        refill: Refill<'_>,
+    ) -> Result<Result<Program, Error>, Stop> {
         // The memory is a bound the caller keeps: the program is the caller's to count.
         let mut left = *budget;
-        let compiled = Program::compile_within(pattern, flags, &mut left);
+        let compiled = Program::compile_within(pattern, flags, &mut left, refill);
         budget.fuel = left.fuel;
         match compiled {
             Ok(program) => Ok(Ok(program)),
@@ -165,9 +175,10 @@ impl Program {
         pattern: &[u16],
         flags: Flags,
         left: &mut Budget,
+        mut refill: Refill<'_>,
     ) -> Result<Program, Failure> {
-        left.charge(pattern.len() as u64)?;
-        let parsed = parse::parse(pattern, flags, left)?;
+        exec::charge_drawing(&mut left.fuel, &mut refill, pattern.len() as u64)?;
+        let parsed = parse::parse(pattern, flags, left, refill)?;
         Ok(compile::compile(parsed, flags, left)?)
     }
 }

@@ -1204,3 +1204,44 @@ fn the_classes_of_test262_match_their_strings_and_no_others() {
         "{checked} strings, {waiting} files waiting"
     );
 }
+
+#[test]
+fn a_compile_and_a_match_draw_more_fuel_as_they_need_it_and_use_the_same() {
+    let pattern = units("(\\p{Lu}|[a-z])+\\d");
+    let flags = Flags::parse(&units("u")).unwrap();
+    let input = units(&format!("{}x", "ab".repeat(200)));
+    let mut whole = AMPLE;
+    let program = Program::compile(&pattern, flags, &mut whole)
+        .unwrap()
+        .unwrap();
+    let compiled = AMPLE.fuel - whole.fuel;
+    let found = program.exec(Input::Utf16(&input), 0, &mut whole).unwrap();
+    let matched = AMPLE.fuel - compiled - whole.fuel;
+    assert_eq!(found, None);
+    // Drawn seven units at a time, from nothing: the same work, the same fuel.
+    let (mut drawn, mut given) = (0u64, 0u64);
+    let mut refill = |wanted: u64| {
+        drawn += 1;
+        given += wanted.max(7);
+        wanted.max(7)
+    };
+    let mut empty = Budget { fuel: 0, ..AMPLE };
+    let again = Program::compile_drawing(&pattern, flags, &mut empty, &mut refill);
+    let again = again.unwrap().unwrap();
+    let left = empty.fuel;
+    let found = again.exec_drawing(Input::Utf16(&input), 0, &mut empty, &mut refill);
+    assert_eq!(found, Ok(None));
+    let _ = left;
+    assert_eq!(given - empty.fuel, compiled + matched);
+    assert!(drawn > 1000, "{drawn}");
+    // A refill that runs dry ends the match out of fuel, with nothing left.
+    let mut dry = Budget { fuel: 0, ..AMPLE };
+    let mut some = 100u64;
+    let mut limited = |wanted: u64| {
+        let given = wanted.min(some);
+        some -= given;
+        given
+    };
+    let found = program.exec_drawing(Input::Utf16(&input), 0, &mut dry, &mut limited);
+    assert_eq!((found, dry.fuel), (Err(Stop::Fuel), 0));
+}
