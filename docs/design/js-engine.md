@@ -559,12 +559,14 @@ Recommended: E0 first; J1 and T4 early on the second track, since without V8 typ
 
 ## 20. Open for the user
 
-Questions for the user, raised with this design on #461; until they are answered the design assumes the recommendation.
+Questions for the user, raised with this design on #461; until they are answered the design assumes what the user already decided, else the recommendation.
 
-1. **Unicode data**: ported `libunicode` tables (decided) beside ICU4X's data in the same binary, or ICU4X's properties, case mapping and normalization for `luna-js` too. Assumed: `libunicode` as decided, with the cross-check of §8.
+1. **Unicode data**: ported `libunicode` tables (decided) beside ICU4X's data in the same binary, or ICU4X's properties, case mapping and normalization for `luna-js` too, with `libregexp`'s matcher still ported. Recommended: ICU4X's, for one Unicode version in luna and no second set of tables in the web module (R1 would wrap ICU4X instead of porting tables). Assumed: `libunicode` as decided, with the cross-check of §8.
 2. **Intl data on the web**: the build's languages as a blob in the pack (§15), all locales compiled in, or no Intl in the web module. Assumed: the build's languages.
 3. **test262 and QuickJS sources**: fetched once into a shared cache (§14.1), a git submodule, or vendored. Assumed: the shared cache.
 4. **The oracle's reach**: kinds of exceptions and values, or also error messages. Assumed: no messages.
+5. **Intl's place**: after the switch (§19.3), or before modules as the map's comment listed the phases. Assumed: after the switch.
+6. **The second track now**: J1, T4 and K1 start beside the engine on today's boundary (§19.3), or wait for the switch. Assumed: now.
 
 ## 21. What this design does not do
 
