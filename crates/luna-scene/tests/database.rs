@@ -155,6 +155,40 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
 }
 
 #[test]
+fn string_and_translation_tables_in_a_project_are_listed_and_are_not_assets() {
+    let tables = [
+        "strings/zh-Hans.strings.toml",
+        "modules/combat/docs/zh-Hans.docs.toml",
+    ];
+    // Broken TOML: a scan that opened them would report it.
+    let root = project(
+        "tables",
+        &[
+            ("level.scene.toml", "[scene]\nid = \"q5p7tre7gk\"\n"),
+            (tables[0], "[menu.start\ntext = \"开始\"\n"),
+            (tables[1], "[op.combat.damage_zone]\nsummary = \n"),
+        ],
+    );
+    let mut app = app(&root);
+    assert_eq!(
+        list(&mut app),
+        [(
+            "level.scene.toml".into(),
+            "scene".into(),
+            "q5p7tre7gk".into()
+        )]
+    );
+    let index: Value = serde_json::from_str(&read(&root, ".luna-cache/index.json")).unwrap();
+    for table in tables {
+        let e = &index["files"][table];
+        assert!(e["hash"].is_string(), "{table} is listed: {index}");
+        assert!(e.get("kind").is_none() && e.get("id").is_none(), "{e}");
+    }
+    let out = app.invoke("asset.check", json!({})).unwrap();
+    assert_eq!(out["errors"], json!([]));
+}
+
+#[test]
 fn a_kind_table_that_disagrees_with_the_file_name_is_an_error_at_its_first_line() {
     let root = project(
         "kind",

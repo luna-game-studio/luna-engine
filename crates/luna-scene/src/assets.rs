@@ -831,7 +831,7 @@ fn references(path: &str, text: &str) -> Vec<(u64, String)> {
 /// The files of the project whose references name asset `id`.
 fn referencing(db: &Database, id: u64) -> Vec<String> {
     let needle = format!("#{}", id_text(id));
-    let files = db.index.files().keys().filter(|p| !is_source(p));
+    let files = (db.index.files().keys()).filter(|p| !is_source(p) && !index::is_table(p));
     files
         .filter(|p| {
             let text = database::read(&db.root, p).unwrap_or_default();
@@ -1405,7 +1405,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 Some(p) => (vec![p], vec![], 0),
                 None => {
                     let scan = lock(&d).scan();
-                    let files = scan.index.files().keys().filter(|p| !is_source(p)).cloned().collect();
+                    let files = scan.index.files().keys().filter(|p| !is_source(p) && !index::is_table(p)).cloned().collect();
                     (files, scan.repairs, scan.hashed)
                 }
             };
