@@ -196,10 +196,10 @@ fn a_remap_to_an_asset_that_is_itself_remapped_fails_the_check_and_is_left_out()
     let mut app = app(&remap_project("chain", &tables));
     assert_eq!(
         check_remaps(&app.registry),
-        [format!(
+        [
             "strings/zh-CN.strings.toml:2:1: textures/logo.png is remapped too, to \
              textures/logo.zh-CN.png; name that asset here"
-        )]
+        ]
     );
     switch(&mut app, "zh-CN");
     assert_eq!(remaps(&app), [(bits(LOGO), bits(LOGO_ZH))]);
