@@ -521,6 +521,9 @@ impl DocStore {
             }
             docs
         });
+        // Nothing else reads them at run time: a file that did not load says so here.
+        let errors = parsed.iter().flat_map(|p| &p.errors);
+        errors.for_each(|e| eprintln!("{e}"));
         todo.into_iter()
             .zip(parsed)
             .for_each(|(m, p)| m.parsed = Some(p));
@@ -644,7 +647,8 @@ fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-/// Parses a module's doc files; its Markdown ones only with `markdown`.
+/// Parses a module's doc files; its Markdown ones only with `markdown`. Files that do not load
+/// are in its `errors`.
 fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
     let mut docs = Parsed::default();
     #[cfg(not(target_arch = "wasm32"))]
@@ -684,7 +688,6 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
     }
     #[cfg(not(target_arch = "wasm32"))]
     markdown_files(operations, &mut docs);
-    docs.errors.iter().for_each(|e| eprintln!("{e}"));
     docs
 }
 

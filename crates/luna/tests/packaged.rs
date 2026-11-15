@@ -193,3 +193,49 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
         .unwrap();
     assert_eq!(found["hits"][0]["id"], "op.scene.save_load", "{found}");
 }
+
+/// A packed project whose operations and Chinese translations of `luna.scene` are both cut
+/// short, its docs read once.
+#[test]
+#[ignore = "run by a_broken_docs_file_in_a_pack_is_reported, which reads its stderr"]
+fn reads_broken_docs_files_from_a_pack() {
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: &[u8]| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data: data.to_vec(),
+    };
+    let pack = write_pack(vec![
+        entry("project", "project.luna", project.as_bytes()),
+        entry("docs", "docs/luna.scene.json", b"[{\"id\": \"op.cut"),
+        entry(
+            "docs",
+            "docs/luna.scene.zh-Hans.json",
+            b"{\"op.scene.save_load\": {\"su",
+        ),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    app.invoke("docs.search", serde_json::json!({ "query": "" }))
+        .unwrap();
+}
+
+#[test]
+fn a_broken_docs_file_in_a_pack_is_reported() {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "reads_broken_docs_files_from_a_pack",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{stdout}");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    for file in ["docs/luna.scene.json", "docs/luna.scene.zh-Hans.json"] {
+        let said = format!("{file} in the pack: ");
+        assert!(stderr.contains(&said), "{file} not reported: {stderr}");
+    }
+}
