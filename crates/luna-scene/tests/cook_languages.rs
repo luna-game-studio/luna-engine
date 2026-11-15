@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use luna_app::App;
+use luna_app::{App, Module, ModuleContext, ModuleError, ModuleManifest, StringsFile};
 use luna_scene::{AssetsModule, Pack, Package, SceneModule};
 use serde_json::{Value, json};
 
@@ -247,4 +247,266 @@ fn the_packed_game_offers_only_the_package_s_languages() {
     luna_i18n::set_language(&mut game.registry, "fr").unwrap();
     game.update();
     assert_eq!(start(&game), "Start", "French was not packed");
+}
+
+// `世你好界` and nothing else.
+const CJK: &[u8] = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
+const INTER: &[u8] = include_bytes!("../../luna-text/tests/fonts/Inter_Regular.woff2");
+const CFF: &[u8] = include_bytes!("../../luna-text/tests/fonts/inter_subset.otf");
+
+const HELLO: &str = "[menu.start]\ntext = \"你好\"\n";
+
+/// A project of English and Chinese with `fonts` as its `[fonts]` lines.
+fn project(fonts: &str) -> String {
+    format!("[project]\nname = \"Game\"\nlanguages = [en, zh-CN, fr]\n\n[fonts]\n{fonts}")
+}
+
+/// The files of a project with the three fonts, English, French, and `zh` as its Chinese.
+fn files(zh: &'static str) -> Vec<(&'static str, &'static [u8])> {
+    vec![
+        ("strings/en.strings.toml", EN.as_bytes()),
+        ("strings/fr.strings.toml", FR.as_bytes()),
+        ("strings/zh-CN.strings.toml", zh.as_bytes()),
+        ("fonts/cjk.ttf", CJK),
+        ("fonts/inter.woff2", INTER),
+        ("fonts/cff.otf", CFF),
+    ]
+}
+
+/// The font file the pack carries for `path`: what a game on the pack loads.
+fn packed_font(pack: &Pack, path: &str) -> Vec<u8> {
+    let mut game = App::new();
+    game.add_module(SceneModule).unwrap();
+    let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/no-such-project");
+    let assets = AssetsModule::new(nowhere).with_packs(vec![pack.clone()]);
+    game.add_module(assets).unwrap();
+    game.add_module(luna_ui::UiModule::default()).unwrap();
+    let font = luna_scene::load_path(&mut game.registry, path).unwrap();
+    let data = game.registry.blob_id("luna-ui::font_data").unwrap();
+    game.registry.blob(font, data).unwrap().to_vec()
+}
+
+/// Which of `chars` the font file has a glyph for.
+fn has(font: &[u8], chars: &str) -> String {
+    let mut db = luna_text::FontDb::new();
+    let id = db.load(font.to_vec()).unwrap()[0];
+    chars
+        .chars()
+        .filter(|&c| db.glyph_index(id, c) != 0)
+        .collect()
+}
+
+/// A static module whose Chinese table says `界`.
+struct Ui;
+
+impl Module for Ui {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.ui", "1.0.0")
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+    fn strings(&self) -> Vec<StringsFile> {
+        let table = |path, json| StringsFile::Embedded(path, json);
+        vec![
+            table(
+                "strings/zh-CN.strings.toml",
+                r#"{"game":{"ui":{"ok":{"text":"界"}}}}"#,
+            ),
+            table(
+                "strings/fr.strings.toml",
+                r#"{"game":{"ui":{"ok":{"text":"世"}}}}"#,
+            ),
+        ]
+    }
+}
+
+#[test]
+fn a_language_font_is_packed_cut_to_every_packed_table_s_characters_and_the_base_set() {
+    let package = format!("{WEB}languages = [en, zh-CN]\n");
+    let root = root("cut", &package, &files(HELLO));
+    let text = project("zh-CN = [@fonts/cjk.ttf, @fonts/inter.woff2]\n");
+    let mut app = app(&root, &text);
+    app.add_module(Ui).unwrap();
+    let (pack, out) = cook(&mut app, &root);
+
+    // The project's Chinese and a static module's; `世` is in a table of a language left out.
+    let cjk = packed_font(&pack, "fonts/cjk.ttf");
+    assert_eq!(has(&cjk, "世你好界"), "你好界");
+    assert!(cjk.len() < CJK.len(), "{} bytes", cjk.len());
+    // English's letters, the base set's `~`, quotes, ellipsis and dash, and no `é` of French
+    // or `ß` of no table.
+    let inter = packed_font(&pack, "fonts/inter.woff2");
+    assert_eq!(has(&inter, "Sky~“”…—éß"), "Sky~“”…—");
+    assert!(inter.len() < 40_000, "{} bytes", inter.len());
+
+    let fonts = out["fonts"].as_array().unwrap();
+    let report = |i: usize| (&fonts[i]["key"], &fonts[i]["font"], &fonts[i]["kept"]);
+    assert_eq!(fonts.len(), 2, "{fonts:?}");
+    assert_eq!(
+        report(0),
+        (&json!("zh-CN"), &json!("fonts/cjk.ttf"), &json!(3))
+    );
+    assert_eq!(report(1).1, "fonts/inter.woff2");
+    // Both were asked for the same characters: ASCII, CJK punctuation, full-width forms,
+    // seven marks, `你好界`, and what luna.ui's own tables say.
+    let asked =
+        |i: usize| fonts[i]["kept"].as_u64().unwrap() + fonts[i]["lacking"].as_u64().unwrap();
+    assert_eq!(asked(0), asked(1));
+    assert!(asked(0) >= 95 + 64 + 94 + 7 + 3, "{}", asked(0));
+    assert!(fonts[1]["kept"].as_u64() > Some(95), "{fonts:?}");
+
+    // The packed game names the fonts, so it loads and holds them.
+    let packed = luna_format::parse(&self::text(&pack, "project.luna")).unwrap();
+    let section = packed.sections.iter().find(|s| s.kind == "fonts").unwrap();
+    assert_eq!(
+        luna_format::write(&luna_format::Document {
+            sections: vec![section.clone()]
+        }),
+        "[fonts]\nzh-CN = [@fonts/cjk.ttf, @fonts/inter.woff2]\n"
+    );
+}
+
+#[test]
+fn woff2_sources_are_decoded_before_they_are_cut() {
+    // A script's fonts ship with every package, cut as a language's are.
+    let root = root("woff2", WEB, &files(HELLO));
+    let (pack, _) = cook(
+        &mut app(&root, &project("Latn = [@fonts/inter.woff2]\n")),
+        &root,
+    );
+    let inter = packed_font(&pack, "fonts/inter.woff2");
+    assert_eq!(&INTER[..4], b"wOF2");
+    assert_eq!(inter[..4], [0, 1, 0, 0], "an uncompressed font file");
+    assert_eq!(has(&inter, "Départß"), "Départ");
+}
+
+#[test]
+fn a_cut_is_cached_per_character_set() {
+    let root = root("cached", WEB, &files(HELLO));
+    let mut app = app(&root, &project("zh-CN = [@fonts/cjk.ttf]\n"));
+    let (pack, out) = cook(&mut app, &root);
+    assert_eq!(out["imported"], json!(["fonts/cjk.ttf"]));
+    assert_eq!(
+        has(&packed_font(&pack, "fonts/cjk.ttf"), "世你好界"),
+        "你好"
+    );
+
+    let (_, out) = cook(&mut app, &root);
+    assert_eq!(out["imported"], json!([]), "the same characters: no cut");
+
+    let more = "[menu.start]\ntext = \"你好世\"\n";
+    std::fs::write(root.join("strings/zh-CN.strings.toml"), more).unwrap();
+    let (pack, out) = cook(&mut app, &root);
+    assert_eq!(out["imported"], json!(["fonts/cjk.ttf"]), "one more");
+    assert_eq!(
+        has(&packed_font(&pack, "fonts/cjk.ttf"), "世你好界"),
+        "世你好"
+    );
+}
+
+#[test]
+fn a_font_marked_full_is_packed_whole() {
+    let root = root("full", WEB, &files(HELLO));
+    let text =
+        project("zh-CN = { fonts = [@fonts/cjk.ttf], full = true }\nLatn = [@fonts/inter.woff2]\n");
+    let (pack, out) = cook(&mut app(&root, &text), &root);
+    assert_eq!(packed_font(&pack, "fonts/cjk.ttf"), CJK);
+    let cut: Vec<&Value> = out["fonts"].as_array().unwrap().iter().collect();
+    assert_eq!(cut.len(), 1, "only the cut font is reported: {cut:?}");
+    assert_eq!(cut[0]["font"], "fonts/inter.woff2");
+
+    // Whole under one key is whole, whatever another key says.
+    let text =
+        project("zh-CN = { fonts = [@fonts/cjk.ttf], full = true }\nHani = [@fonts/cjk.ttf]\n");
+    let (pack, _) = cook(&mut app(&root, &text), &root);
+    assert_eq!(packed_font(&pack, "fonts/cjk.ttf"), CJK);
+}
+
+#[test]
+fn a_package_fonts_entry_replaces_the_project_s_for_its_key() {
+    let package = format!("{WEB}\n[fonts]\nzh-cn = {{ fonts = [@fonts/sc.ttf], full = true }}\n");
+    let mut files = files(HELLO);
+    files.push(("fonts/sc.ttf", CJK));
+    let root = root("override", &package, &files);
+    let text = project("zh-CN = [@fonts/cjk.ttf]\nLatn = [@fonts/inter.woff2]\n");
+    let (pack, _) = cook(&mut app(&root, &text), &root);
+    assert_eq!(
+        packed_font(&pack, "fonts/sc.ttf"),
+        CJK,
+        "the package's, whole"
+    );
+    assert!(pack.get_path("fonts/cjk.ttf").is_none(), "the project's");
+    let inter = packed_font(&pack, "fonts/inter.woff2");
+    assert_eq!(inter[..4], [0, 1, 0, 0], "a key the package leaves alone");
+    let packed = self::text(&pack, "project.luna");
+    let fonts = packed.split_once("[fonts]\n").unwrap().1;
+    assert_eq!(
+        fonts,
+        "Latn = [@fonts/inter.woff2]\nzh-cn = {fonts = [@fonts/sc.ttf], full = true}\n"
+    );
+
+    // A language the package leaves out takes its fonts with it.
+    let package = format!("{WEB}languages = [en, fr]\n");
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let (pack, _) = cook(&mut app(&root, &text), &root);
+    assert!(pack.get_path("fonts/cjk.ttf").is_none());
+    let packed = self::text(&pack, "project.luna");
+    let fonts = packed.split_once("[fonts]\n").unwrap().1;
+    assert_eq!(fonts, "Latn = [@fonts/inter.woff2]\n");
+
+    // A package names fonts for its own languages only.
+    let package = format!("{WEB}languages = [en, fr]\n\n[fonts]\nzh-CN = [@fonts/sc.ttf]\n");
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let refused = app(&root, &text).invoke("asset.pack", json!({ "package": "web" }));
+    assert_eq!(
+        refused.unwrap_err().message(),
+        "package `[fonts]` names `zh-CN`, which is not one of the languages it packs: en, fr"
+    );
+}
+
+#[test]
+fn characters_no_language_font_has_are_reported_per_language_and_message() {
+    let zh = "[menu.start]\ntext = \"你好 OK\"\n\n[menu.render]\none = \"渲染你\"\n\
+              other = \"渲染好 {count}\"\n";
+    let root = root("lacking", WEB, &files(zh));
+    // Chinese draws with two fonts; nothing is named for English or French.
+    let text = project("zh-CN = [@fonts/cjk.ttf, @fonts/inter.woff2]\n");
+    let (_, out) = cook(&mut app(&root, &text), &root);
+    let lacking = out["lacking"].as_array().unwrap();
+    let of = |prefix: &str| -> Vec<&Value> {
+        let starts = |l: &&Value| l["message"].as_str().unwrap().starts_with(prefix);
+        lacking.iter().filter(starts).collect()
+    };
+    assert_eq!(
+        of("menu."),
+        [&json!({ "language": "zh-CN", "message": "menu.render", "characters": "渲染" })],
+        "what neither font has; `OK` is in the second"
+    );
+    // The tables compiled into luna.ui are Chinese text of the game too.
+    let ok = json!({ "language": "zh-CN", "message": "ui.dialog.ok", "characters": "确定" });
+    assert!(of("ui.").contains(&&ok), "{lacking:?}");
+    assert_eq!(of("menu.").len() + of("ui.").len(), lacking.len());
+    let cjk = &out["fonts"][0];
+    assert_eq!(
+        (&cjk["font"], &cjk["kept"]),
+        (&json!("fonts/cjk.ttf"), &json!(2))
+    );
+}
+
+#[test]
+fn a_cff_font_in_a_cut_language_fails_the_cook() {
+    let root = root("cff", WEB, &files(HELLO));
+    let mut cut = app(&root, &project("zh-CN = [@fonts/cff.otf]\n"));
+    let refused = cut
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "fonts/cff.otf: CFF outlines cannot be cut yet; use a TrueType build of the font or \
+         keep it whole (full = true)"
+    );
+    let text = project("zh-CN = { fonts = [@fonts/cff.otf], full = true }\n");
+    let (pack, _) = cook(&mut app(&root, &text), &root);
+    assert_eq!(packed_font(&pack, "fonts/cff.otf"), CFF);
 }

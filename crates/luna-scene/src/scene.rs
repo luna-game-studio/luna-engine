@@ -250,6 +250,14 @@ pub(crate) fn refs_in(scene: &[u8]) -> Result<Vec<AssetRef>, EcsError> {
     Ok(out)
 }
 
+/// Blob `name` of the root of a binary scene, as text.
+pub(crate) fn blob_in(scene: &[u8], name: &str) -> Option<String> {
+    let mut w = Registry::new();
+    let root = *spawn_tree(&mut w, scene).ok()?.first()?;
+    let bytes = w.blob(root, w.blob_id(name)?)?;
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// Finds the asset of an id and a path hint, loading it if needed; the message says why not.
 pub(crate) type Resolve<'a> = dyn FnMut(&mut Registry, u64, &str) -> Result<Entity, String> + 'a;
 

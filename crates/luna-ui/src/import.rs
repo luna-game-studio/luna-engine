@@ -1,7 +1,8 @@
 //! The `luna.ui_import` module: the `luna.assets` importer of font files, so rich text names
 //! fonts by asset path, and the entity-file codec of `text_args`, so a file writes a binding's
 //! arguments as a table. An imported font is a font entity (`UiFont` and its `font_data`), and
-//! importing it again reloads its face.
+//! importing it again reloads its face. A cook that hands the importer characters to keep gets
+//! the font cut to them.
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
@@ -118,7 +119,7 @@ fn import_font(call: &mut ApiCall) -> i32 {
     let Ok(Import {
         asset: Some(asset),
         source: Some(source),
-        ..
+        settings,
     }) = call.input::<Import>()
     else {
         return status::INVALID;
@@ -133,6 +134,31 @@ fn import_font(call: &mut ApiCall) -> i32 {
     if luna_text::FontDb::new().load(bytes.clone()).is_err() {
         return status::INVALID;
     }
+    // The browser cooks nothing, so nothing hands it characters to keep.
+    #[cfg(target_arch = "wasm32")]
+    let _ = settings;
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = {
+        let keep = w.blob_id(luna_scene::KEEP_CHARS_BLOB);
+        let keep = (keep.zip(settings))
+            .and_then(|(blob, settings)| w.blob(settings, blob))
+            .map(|chars| String::from_utf8_lossy(chars).into_owned());
+        // shortcut: a collection is cut to its first face, the one a font entity draws with
+        // unless it names another; cut each face when a game names one in a cut font.
+        match keep.map(|chars| luna_text::cut(&bytes, 0, &chars)) {
+            None => bytes,
+            Some(Ok(cut)) => {
+                let lacking = w.register_blob(luna_scene::LACKING_CHARS_BLOB);
+                w.set_blob(asset, lacking, cut.lacking.into_bytes());
+                cut.data
+            }
+            Some(Err(e)) => {
+                let why = w.register_blob(luna_scene::IMPORT_ERROR_BLOB);
+                w.set_blob(asset, why, e.to_string().into_bytes());
+                return status::INVALID;
+            }
+        }
+    };
     if w.get::<UiFont>(asset).is_none() {
         w.insert(asset, (UiFont::default(),));
     }

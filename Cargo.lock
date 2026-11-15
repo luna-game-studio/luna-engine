@@ -3008,6 +3008,7 @@ dependencies = [
  "luna-i18n",
  "luna-platform",
  "luna-resource",
+ "luna-text",
  "luna-ui",
  "memmap2",
  "serde",

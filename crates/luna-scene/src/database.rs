@@ -44,6 +44,9 @@ pub(crate) struct Database {
     pub mounts: Vec<Pack>,
     /// The text of the package being cooked: its `[importer]` sections replace the project's.
     pub package: Option<String>,
+    /// The string tables compiled into the enabled static modules: module, path
+    /// (`strings/zh-CN.strings.toml`) and JSON.
+    pub strings: Vec<(String, &'static str, &'static str)>,
     /// The sources being imported, each an `asset` dependency of the one before it.
     importing: Vec<String>,
     /// What the residency sweeps did, and what the next one needs.
