@@ -660,7 +660,9 @@ pub(crate) fn link(
     {
         // A module crate's script part is typed against its Rust part.
         if let Some(rust) = linked.as_ref().and_then(|l| l.rust.as_ref()) {
-            typed.contracts.push(luna_tsc::rust::from_description(module, rust));
+            typed
+                .contracts
+                .push(luna_tsc::rust::from_description(module, rust));
         }
         crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
     }
@@ -1166,7 +1168,9 @@ impl Linked {
                             };
                             body += &format!(
                                 "  {{ const v = {arg}.{fname} ?? {zero}; if (typeof v !== \"{ty}\") {} view.{set}({offset}, v, true); }}\n",
-                                wrong(&format!("a record of `{component}` whose `{fname}` is a {ty}"))
+                                wrong(&format!(
+                                    "a record of `{component}` whose `{fname}` is a {ty}"
+                                ))
                             );
                         }
                         at += d["size"].as_u64().unwrap_or(0);
@@ -1181,7 +1185,10 @@ impl Linked {
                 _ => "  return outView.getFloat64(0, true);\n",
             };
             let names: Vec<&str> = params.iter().filter_map(|p| p[0].as_str()).collect();
-            js += &format!("export function {name}({}) {{\n{body}}}\n", names.join(", "));
+            js += &format!(
+                "export function {name}({}) {{\n{body}}}\n",
+                names.join(", ")
+            );
         }
         Some(js)
     }
@@ -1202,7 +1209,10 @@ impl Linked {
         let s = with_handle(&mut load, |h| part.code.load(h));
         if s < 0 {
             let name = status::name(s).unwrap_or("FAILED");
-            return Err(format!("the Rust part's load returned {name}: {}", load.error));
+            return Err(format!(
+                "the Rust part's load returned {name}: {}",
+                load.error
+            ));
         }
         Ok(())
     }
@@ -1417,7 +1427,11 @@ struct RustLoad<'s, 'a, 'c> {
 }
 
 impl RustLoad<'_, '_, '_> {
-    fn on(&mut self, f: impl FnOnce(&mut Scope, &str) -> Result<f64, Fail>, arg: &[u8]) -> Result<u32, i32> {
+    fn on(
+        &mut self,
+        f: impl FnOnce(&mut Scope, &str) -> Result<f64, Fail>,
+        arg: &[u8],
+    ) -> Result<u32, i32> {
         let arg = String::from_utf8_lossy(arg);
         f(self.scope, &arg).map(|v| v as u32).map_err(|(s, why)| {
             self.error = why;

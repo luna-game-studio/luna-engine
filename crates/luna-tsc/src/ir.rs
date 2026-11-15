@@ -282,7 +282,10 @@ pub enum E {
         caps: Vec<String>,
     },
     /// Public function `f` of the module's Rust part, a Rust call.
-    Rust { f: usize, args: Vec<Expr> },
+    Rust {
+        f: usize,
+        args: Vec<Expr>,
+    },
     /// An interpreted function through the trampoline; its result is not used.
     Script {
         id: u32,

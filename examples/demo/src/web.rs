@@ -353,7 +353,10 @@ const EXAMPLES: [Example; 3] = [
 const ARMOR_MANIFEST: &str = include_str!("../../mixed/armor/armor.luna");
 const ARMOR: [(&str, &str); 2] = [
     ("armor.ts", include_str!("../../mixed/armor/armor.ts")),
-    ("armor.test.ts", include_str!("../../mixed/armor/armor.test.ts")),
+    (
+        "armor.test.ts",
+        include_str!("../../mixed/armor/armor.test.ts"),
+    ),
 ];
 
 /// An App of its own with the mixed module `game.armor`: its Rust part from the library linked
@@ -375,13 +378,19 @@ fn armor_checks(form: luna::luna_script::Form) -> (Result<usize, Vec<String>>, s
     let mut app = armor_app(form);
     let args = serde_json::json!({ "module": "game.armor" });
     let described = app.invoke("script.describe", args).unwrap_or_default();
-    let all = described["functions"].as_array().cloned().unwrap_or_default();
+    let all = described["functions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let key = "armor.ts#load/capability[armor.damage.get]";
     let handler = all.into_iter().find(|f| f["key"] == key);
     let args = serde_json::json!({ "reduction": 0.5, "amount": 10 });
     let taken = app.invoke("armor.damage.get", args).ok();
     let handler = handler.map_or(serde_json::Value::Null, |f| f["form"].clone());
-    (ran, serde_json::json!({ "handler": handler, "taken": taken }))
+    (
+        ran,
+        serde_json::json!({ "handler": handler, "taken": taken }),
+    )
 }
 
 /// An App of its own with the script host and example `e`, whose typed functions run as `jit`
@@ -432,8 +441,8 @@ fn orbit_hash(app: &mut luna::App) -> String {
 /// the page.
 #[wasm_bindgen]
 pub fn script_tests() -> String {
-    use luna::luna_script::{Form, JIT_OFF};
     use luna::luna_script::testing::{Backend, run_script_tests, with_backend};
+    use luna::luna_script::{Form, JIT_OFF};
     let mut ran = 0;
     let mut problems = Vec::new();
     for e in &EXAMPLES {
@@ -443,7 +452,10 @@ pub fn script_tests() -> String {
         }
     }
     let mut armor = serde_json::Map::new();
-    for (form, name) in [(Form::Compiled, "compiled"), (Form::Interpreted, "interpreted")] {
+    for (form, name) in [
+        (Form::Compiled, "compiled"),
+        (Form::Interpreted, "interpreted"),
+    ] {
         let (tests, checked) = armor_checks(form);
         match tests {
             Ok(n) => ran += n,

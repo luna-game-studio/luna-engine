@@ -5,9 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oxc_ast::ast::{
-    BindingPattern, Declaration, Statement, TSType, TSTypeAnnotation, TSTypeName,
-};
+use oxc_ast::ast::{BindingPattern, Declaration, Statement, TSType, TSTypeAnnotation, TSTypeName};
 use serde_json::{Value, json};
 use syn::parse::{Parse, ParseStream};
 
@@ -27,7 +25,10 @@ pub(crate) enum RustTy {
     Bool,
     Unit,
     /// A `layout!` struct, by its export name, at its Rust path.
-    Layout { name: String, rust: String },
+    Layout {
+        name: String,
+        rust: String,
+    },
 }
 
 impl RustTy {
@@ -71,9 +72,10 @@ pub(crate) struct RustFn {
 
 impl RustFn {
     pub(crate) fn from_json(name: &str, v: &Value) -> Option<RustFn> {
-        let params = v["params"].as_array()?.iter().map(|p| {
-            Some((p[0].as_str()?.to_string(), RustTy::from_json(&p[1])?))
-        });
+        let params = v["params"]
+            .as_array()?
+            .iter()
+            .map(|p| Some((p[0].as_str()?.to_string(), RustTy::from_json(&p[1])?)));
         Some(RustFn {
             name: name.into(),
             host: v["host"].as_bool()?,
@@ -196,10 +198,18 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
         let at = path.display();
         for item in &file.items {
             let syn::Item::Macro(m) = item else { continue };
-            if m.mac.path.segments.last().is_none_or(|s| s.ident != "layout") {
+            if m.mac
+                .path
+                .segments
+                .last()
+                .is_none_or(|s| s.ident != "layout")
+            {
                 continue;
             }
-            let def: LayoutDef = m.mac.parse_body().map_err(|e| format!("{at}: layout!: {e}"))?;
+            let def: LayoutDef = m
+                .mac
+                .parse_body()
+                .map_err(|e| format!("{at}: layout!: {e}"))?;
             let name = def.name.to_string();
             let mut fields = Vec::new();
             for (field, ty) in &def.fields {
@@ -279,7 +289,9 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
                 syn::ReturnType::Default => (Some(RustTy::Unit), false),
                 syn::ReturnType::Type(_, ty) => match &**ty {
                     syn::Type::Tuple(t) if t.elems.is_empty() => (Some(RustTy::Unit), false),
-                    syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
+                    syn::Type::Path(p)
+                        if p.path.segments.last().is_some_and(|s| s.ident == "Result") =>
+                    {
                         let args = match &p.path.segments.last().map(|s| &s.arguments) {
                             Some(syn::PathArguments::AngleBracketed(a)) => a.args.iter().collect(),
                             _ => Vec::new(),
@@ -383,10 +395,7 @@ fn letter(a: Option<&TSTypeAnnotation>) -> Option<char> {
 /// The functions `program`, a module's entry file, exports by declaration other than `load`
 /// and `unload`, whose parameters and result are annotated with types that cross to Rust;
 /// the rest are warnings.
-pub(crate) fn exports(
-    program: &oxc_ast::ast::Program,
-    path: &str,
-) -> (Vec<Export>, Vec<String>) {
+pub(crate) fn exports(program: &oxc_ast::ast::Program, path: &str) -> (Vec<Export>, Vec<String>) {
     let (mut out, mut warnings) = (Vec::new(), Vec::new());
     for s in &program.body {
         let Statement::ExportDeclaration(d) = s else {

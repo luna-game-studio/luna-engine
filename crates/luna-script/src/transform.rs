@@ -246,7 +246,11 @@ pub(crate) enum Rewrite {
     /// the value is not of type `code` (`n` a number, `e` an entity, `b` a boolean, `v`
     /// undefined): the function is exported to a module crate's Rust part, which calls it as
     /// its annotations say.
-    Returns { start: u32, code: char, name: String },
+    Returns {
+        start: u32,
+        code: char,
+        name: String,
+    },
     /// `__luna_enum(id, () => name, members)` after the file's code: the runtime checks the
     /// object of the file's variable `name` against `members`, the JSON of the values the
     /// library holds for enum `id`, `[name, value]` each.
@@ -525,7 +529,11 @@ struct Returns<'l, 'a, 'p> {
 impl<'a> VisitMut<'a> for Returns<'_, 'a, '_> {
     fn visit_function(&mut self, _: &mut Function<'a>, _: ScopeFlags) {}
 
-    fn visit_arrow_function_expression(&mut self, _: &mut oxc_ast::ast::ArrowFunctionExpression<'a>) {}
+    fn visit_arrow_function_expression(
+        &mut self,
+        _: &mut oxc_ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+    }
 
     fn visit_class(&mut self, _: &mut oxc_ast::ast::Class<'a>) {}
 

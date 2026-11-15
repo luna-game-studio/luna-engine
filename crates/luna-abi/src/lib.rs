@@ -720,14 +720,7 @@ impl Host {
     /// directly. False in a host that runs no script part.
     pub fn script_compiled(self) -> bool {
         let none = std::ptr::null_mut();
-        let n = host!(call_script(
-            self.0,
-            SCRIPT_COMPILED,
-            none,
-            0,
-            none,
-            0
-        ));
+        let n = host!(call_script(self.0, SCRIPT_COMPILED, none, 0, none, 0));
         n == 1
     }
 

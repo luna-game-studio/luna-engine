@@ -12,12 +12,12 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use crate::check::PTy;
-use crate::rust::{Export, RustFn, RustTy};
 use crate::decl::{Kind as FieldKind, Layout};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
     Thrown, Ty, always_exits,
 };
+use crate::rust::{Export, RustFn, RustTy};
 
 mod heap;
 
@@ -1335,10 +1335,14 @@ impl Em<'_, '_> {
         let all = self.m.rust.iter().flat_map(|c| &c.components);
         let desc = all.map(|(_, d)| d).find(|d| d["rust"] == rust);
         let layout = desc.and_then(Layout::from_json);
-        let fields = layout.iter().flat_map(|l| &l.fields).map(|f| {
-            format!("{}: __l.{}", f.name, crate::check::ident(&f.name))
-        });
-        format!("{{ let __l = {v}; {rust} {{ {} }} }}", fields.collect::<Vec<_>>().join(", "))
+        let fields = layout
+            .iter()
+            .flat_map(|l| &l.fields)
+            .map(|f| format!("{}: __l.{}", f.name, crate::check::ident(&f.name)));
+        format!(
+            "{{ let __l = {v}; {rust} {{ {} }} }}",
+            fields.collect::<Vec<_>>().join(", ")
+        )
     }
 
     /// The dispatch's arms of the Rust part's public functions, which interpreted code calls
@@ -1367,7 +1371,11 @@ impl Em<'_, '_> {
             }
             let mut call = format!("crate::script::{}({})", f.name, args.join(", "));
             if f.fallible {
-                let _ = write!(call, ".map_err(|s| rt::rust_failed(host, {:?}, s))?", f.name);
+                let _ = write!(
+                    call,
+                    ".map_err(|s| rt::rust_failed(host, {:?}, s))?",
+                    f.name
+                );
             }
             let encode = match f.result {
                 RustTy::Num("f64") => "out.number(v)?;",
@@ -1406,14 +1414,22 @@ impl Em<'_, '_> {
              #[allow(clippy::all, unused_mut, unused_imports)]\npub mod ts {\n    use luna_script_rt as rt;\n",
         );
         for l in &self.m.ts {
-            if rust.components.iter().any(|(_, d)| d["name"] == l.name.as_str()) {
+            if rust
+                .components
+                .iter()
+                .any(|(_, d)| d["name"] == l.name.as_str())
+            {
                 continue;
             }
             let name = l.name.rsplit("::").next().unwrap_or(&l.name);
             let fields: Vec<String> = (l.fields.iter())
                 .map(|f| {
                     let t = f.kind.rust();
-                    let t = if f.count == 1 { t.to_string() } else { format!("[{t}; {}]", f.count) };
+                    let t = if f.count == 1 {
+                        t.to_string()
+                    } else {
+                        format!("[{t}; {}]", f.count)
+                    };
                     format!("        pub {}: {t},", crate::check::ident(&f.name))
                 })
                 .collect();
@@ -1436,7 +1452,11 @@ impl Em<'_, '_> {
             let params: Vec<String> = (x.params.iter())
                 .map(|(n, c)| format!("{}: {}", crate::check::ident(n), rust_ty(*c)))
                 .collect();
-            let names: Vec<String> = x.params.iter().map(|(n, _)| crate::check::ident(n)).collect();
+            let names: Vec<String> = x
+                .params
+                .iter()
+                .map(|(n, _)| crate::check::ident(n))
+                .collect();
             let result = rust_ty(x.result);
             let sig = format!(
                 "host: luna_abi::Host{}",

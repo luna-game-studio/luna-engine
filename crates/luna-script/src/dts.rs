@@ -196,7 +196,13 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
     for f in rust["functions"].as_array().into_iter().flatten() {
         let params = f["params"].as_array().into_iter().flatten();
         let params = params
-            .map(|p| format!("{}: {}", p[0].as_str().unwrap_or_default(), rust_type(&p[1])))
+            .map(|p| {
+                format!(
+                    "{}: {}",
+                    p[0].as_str().unwrap_or_default(),
+                    rust_type(&p[1])
+                )
+            })
             .collect::<Vec<_>>();
         s += "\n";
         s += &doc(f["doc"].as_str().unwrap_or_default(), "");

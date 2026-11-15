@@ -602,7 +602,14 @@ impl<'a> Ctx<'a> {
             .map(|c| PTy::Val(if *c == 'b' { Ty::Bool } else { Ty::NUM }))
             .collect();
         let at = "the Rust part".to_string();
-        self.seeds.insert(g, Sig { params, at, poly: None });
+        self.seeds.insert(
+            g,
+            Sig {
+                params,
+                at,
+                poly: None,
+            },
+        );
     }
 
     /// The layouts of the components the module's files declare at their top level with
@@ -629,7 +636,7 @@ impl<'a> Ctx<'a> {
                         continue;
                     };
                     if fx.luna_call(file, &c.callee).as_deref() == Some("component")
-                        && let Ok(layout) = fx.literal_layout(file, &**c)
+                        && let Ok(layout) = fx.literal_layout(file, c)
                     {
                         out.push(layout);
                     }
@@ -4408,7 +4415,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                     let all = self.cx.contracts.iter().flat_map(|c| &c.components);
                     let found = all.clone().find(|(n, _)| n == layout);
                     let Some(layout) = found.and_then(|(_, d)| Layout::from_json(d)) else {
-                        return construct(format!("passes `{layout}`, whose layout luna cannot read"));
+                        return construct(format!(
+                            "passes `{layout}`, whose layout luna cannot read"
+                        ));
                     };
                     let shape = self.layout_shape(&layout);
                     self.record_of(a, shape, Base::Default)?
