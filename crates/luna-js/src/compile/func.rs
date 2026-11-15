@@ -499,7 +499,11 @@ impl<'a> Compiler<'a, '_> {
         // The blocks run with the function's registers: the value waits where they do not
         // reach.
         let f = self.f();
-        let kept = *f.returned.get_or_insert_with(|| f.b.late_register());
+        while f.returned.len() <= f.finalizers {
+            let register = f.b.late_register();
+            f.returned.push(register);
+        }
+        let kept = f.returned[f.finalizers];
         self.emit(Op::Move, &[kept, value]);
         for (ret, block) in finally {
             self.jump(Op::Gosub, Some(ret), block);
@@ -568,15 +572,39 @@ impl<'a> Compiler<'a, '_> {
                 .get()
                 .expect("the analysis numbers each scope");
             let mark = self.enter_scope(scope);
+            let mut outside = None;
             match handler.param.as_ref().map(|param| &param.pattern) {
                 Some(BindingPattern::BindingIdentifier(name)) => {
+                    let symbol = name
+                        .symbol_id
+                        .get()
+                        .expect("the analysis numbers each binding");
+                    if self.scoping().symbol_scope_id(symbol) != scope {
+                        // A `var` of the parameter's name in the block: the analysis has
+                        // one symbol for the two bindings, in the function's scope. Inside
+                        // the block the name is the parameter, a binding made here; outside
+                        // it is the `var`, which the block never assigns.
+                        outside = Some((symbol, self.locs[symbol.index()]));
+                        let register = self.temp();
+                        self.locs[symbol.index()] = Some(match self.captured[symbol.index()] {
+                            true => {
+                                self.emit(Op::NewRef, &[register]);
+                                Loc::Cell(register)
+                            }
+                            false => Loc::Reg(register),
+                        });
+                    }
                     let (symbol, binding) = self.binding(name);
                     self.initialize(symbol, binding, exception);
                 }
                 Some(pattern) => return self.unsupported("destructuring", pattern.span()),
                 None => {}
             }
-            self.statements(&handler.body.body)?;
+            let body = self.statements(&handler.body.body);
+            if let Some((symbol, loc)) = outside {
+                self.locs[symbol.index()] = loc;
+            }
+            body?;
             self.exit_scope(scope, mark);
             covered = self.label();
             self.bind(covered);
@@ -591,7 +619,9 @@ impl<'a> Compiler<'a, '_> {
             self.jump(Op::Gosub, Some(ret), block);
             self.emit(Op::Rethrow, &[exception]);
             self.bind(block);
+            self.f().finalizers += 1;
             self.block(finalizer)?;
+            self.f().finalizers -= 1;
             self.emit(Op::Ret, &[ret]);
         }
         self.bind(done);
@@ -610,7 +640,8 @@ impl Func<'_> {
             chains: Vec::new(),
             captures: Vec::new(),
             arguments: None,
-            returned: None,
+            returned: Vec::new(),
+            finalizers: 0,
         }
     }
 }

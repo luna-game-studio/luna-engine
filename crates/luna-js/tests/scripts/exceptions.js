@@ -59,6 +59,33 @@ function f9() {
 print(f9());
 out: { try { break out; } finally { print("left block"); } }
 
+// A return inside a finally block that is then abandoned leaves the first return's value.
+function g1() {
+  try { return 1; } finally { label: try { return 2; } finally { break label; } }
+}
+function g2() {
+  try { return 1; } finally { try { try { return 2; } finally { throw 3; } } catch (e) {} }
+}
+function g3() {
+  for (var i = 0; i < 2; i++) {
+    try { return "first"; } finally { try { return "second"; } finally { continue; } }
+  }
+  return "after the loop";
+}
+function g4() {
+  try { return 1; } finally { try { return 2; } finally { print("inner finally"); } }
+}
+print(g1(), g2(), g3(), g4());
+
+// A `var` of the catch parameter's name is another binding, which the block does not assign.
+function redeclared() {
+  try { throw 1; } catch (e) { var e = 2; var inside = e; }
+  return inside + " " + e;
+}
+print(redeclared());
+try { throw "thrown"; } catch (again) { var again; var seen = () => again; }
+print(again, seen());
+
 // What the engine throws is caught like anything else.
 try { null.x; } catch (err) { print(err.name, typeof err.message); }
 try { undefinedVariable; } catch (err) { print(err.name); }

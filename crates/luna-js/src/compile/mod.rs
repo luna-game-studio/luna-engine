@@ -106,8 +106,12 @@ struct Func<'a> {
     /// The register of the variable reference `arguments` lives in, when the function has
     /// its own.
     arguments: Option<Reg>,
-    /// Where a `return` keeps its value while `finally` blocks run.
-    returned: Option<Reg>,
+    /// Where a `return` keeps its value while `finally` blocks run: a register for each
+    /// depth of `finally` blocks the `return` is written in, so that a `return` in such a
+    /// block, which the block may yet abandon, leaves the value of the one it interrupts.
+    returned: Vec<Reg>,
+    /// How many `finally` blocks the code being compiled is inside of.
+    finalizers: usize,
 }
 
 struct Compiler<'a, 'r> {

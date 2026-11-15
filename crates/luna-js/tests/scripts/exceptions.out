@@ -22,6 +22,10 @@ x set
 1
 left in finally
 left block
+inner finally
+1 1 after the loop 2
+2 undefined
+undefined thrown
 TypeError string
 ReferenceError
 TypeError
@@ -32,4 +36,4 @@ bottom
 2
 tftf
 RangeError
-Uncaught nothing catches this at 81:19
+Uncaught nothing catches this at 108:19
