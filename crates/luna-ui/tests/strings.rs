@@ -69,7 +69,7 @@ fn luna_ui_tables_pass_check_strings() {
     let zh: Vec<_> = report
         .languages
         .iter()
-        .filter(|l| l.language == "zh-Hans")
+        .filter(|l| l.language == "zh-CN")
         .collect();
     assert_eq!(zh.len(), 1, "a Chinese table");
     assert!(
@@ -95,7 +95,7 @@ fn luna_ui_tables_pass_check_strings() {
 
 #[test]
 fn dialog_buttons_say_ok_and_cancel_in_the_active_language() {
-    let mut ui = ui_in("zh-Hans");
+    let mut ui = ui_in("zh-CN");
     let d = spawn(ui.registry(), "confirmation_dialog", None).unwrap();
     popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
     ui.step();
@@ -185,7 +185,7 @@ fn shortcut_key_names_come_from_the_tables() {
         "«Çţŕļ~~»+«Šĥífţ~~»+«Àļţ~~»+«Méţà~~»+S",
         "every key name from the pseudo-locale's table"
     );
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(
         shown(&mut ui, label),
         "Ctrl+Shift+Alt+Meta+S",
@@ -218,7 +218,7 @@ fn the_file_dialog_titles_and_tooltips_follow_the_language() {
     };
     let both = |title: &str, tip: &str| (Some(title.to_string()), Some(tip.to_string()));
     assert_eq!(said(&mut ui), both("Save a File", "Refresh files."));
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(said(&mut ui), both("保存文件", "刷新文件。"));
     ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_FILE;
     ui.step();
@@ -229,7 +229,7 @@ fn the_file_dialog_titles_and_tooltips_follow_the_language() {
 #[test]
 fn the_native_file_dialog_is_given_the_resolved_title() {
     let dir = folder("native");
-    let mut ui = ui_in("zh-Hans");
+    let mut ui = ui_in("zh-CN");
     let d = spawn(ui.registry(), "file_dialog", None).unwrap();
     ui.get_mut::<UiFileDialog>(d).file_mode = FILE_MODE_OPEN_DIR;
     ui.get_mut::<UiFileDialog>(d).use_native = true;
@@ -433,7 +433,7 @@ fn everything_said(ui: &mut UiTestApp) -> Vec<String> {
 fn no_built_in_english_shows_or_is_announced_in_chinese() {
     let dir = folder("chinese");
     let english = table("en");
-    let chinese = table("zh-Hans");
+    let chinese = table("zh-CN");
     let differs = |(id, m): &(String, serde_json::Map<String, serde_json::Value>)| {
         let zh = chinese
             .iter()
@@ -442,7 +442,7 @@ fn no_built_in_english_shows_or_is_announced_in_chinese() {
         (zh != Some(&m["text"])).then(|| m["text"].as_str().unwrap().to_string())
     };
     let words: Vec<String> = english.iter().filter_map(differs).collect();
-    let mut ui = every_widget("zh-Hans", &dir);
+    let mut ui = every_widget("zh-CN", &dir);
     let said = everything_said(&mut ui);
     let english_said: Vec<&String> = said.iter().filter(|s| words.contains(s)).collect();
     assert!(
@@ -523,7 +523,7 @@ fn a_reader_hears_the_built_in_words_of_the_new_language_after_a_switch() {
     let sub = widgets::item_list::list_items(ui.registry(), files)[0];
     assert_eq!(mirror.node(sub).description(), Some("folder"));
 
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     for u in services.take_a11y_updates() {
         mirror.apply(u);
     }
