@@ -1,0 +1,125 @@
+["counter.attach"]
+title = "附加实体"
+summary = "让 `entity` 成为 `parent` 的子实体，位于 `before` 之前或排在最后。"
+keywords = ["层级", "父实体", "子实体", "附加"]
+details = '''
+延迟执行：在调用返回时应用。`parent` 是 `entity` 本身或位于它之下时失败。
+'''
+examples.1.title = "让实体 1 成为实体 0 的最后一个子实体"
+source = "e9ce56d2b3603595"
+
+["counter.detach"]
+title = "分离实体"
+summary = "把 `entity` 连同它的子实体从其父实体中移出。"
+keywords = ["层级", "分离", "父实体"]
+details = '''
+延迟执行：在调用返回时应用。
+'''
+examples.1.title = "让实体 1 成为根"
+source = "bb739d52e2f64212"
+
+["counter.event.read"]
+title = "计数器步进"
+summary = "列出从序号 `since` 起的 `counter::Stepped` 事件。"
+keywords = ["计数器", "步进事件", "事件历史"]
+details = '''
+递增系统每推进一个计数器就发送一个事件，按行的顺序。
+'''
+examples.1.title = "仍保留着的每次步进"
+source = "6b498543765d8a0a"
+
+["counter.gain.set"]
+title = "设置增益"
+summary = "设置 `counter.input` 单例的 `counter::Gain`，镜像系统用它做乘数。"
+keywords = ["增益", "镜像", "倍数"]
+details = '''
+没有该单例时创建它。延迟执行：在调用返回时应用。
+'''
+examples.1.title = "镜像跟随其源计数器的 3 倍"
+source = "1624417fcfb9d790"
+
+["counter.label.set"]
+title = "计数器文本标签"
+summary = "读取计数器的 `counter::label` blob，给出 `label` 时设置它。"
+keywords = ["文本标签", "计数器名称"]
+details = '''
+以文本返回文本标签，计数器没有文本标签时返回 null。不支持带引号的文本标签。
+'''
+examples.1.title = "读取实体 0 的文本标签"
+source = "7ef2adb53dd16307"
+
+["counter.singleton.get"]
+title = "单例计数器"
+summary = "读取名为 `name` 的单例实体的计数器；没有该单例时创建它。"
+keywords = ["单例", "计数器", "全局设置"]
+details = '''
+返回单例的实体及其 `counter::Counter` 值，没有计数器时值为 null。
+'''
+examples.1.title = "counter 模块自己的单例"
+source = "b47a86d65f728e33"
+
+["counter.spawn"]
+title = "生成计数器"
+summary = "生成一个带计数器的实体，计数器从 0 开始。"
+keywords = ["生成计数器", "创建实体"]
+details = '''
+之后的每次更新都会递增计数器。
+'''
+examples.1.title = "生成一个计数器"
+source = "42a4499bec8371a2"
+
+["counter.symbol.get"]
+title = "符号"
+summary = "把 `name` 驻留为符号，返回它的 id 和按 id 读回的名称。"
+keywords = ["符号", "字符串驻留", "名称"]
+details = '''
+不支持带引号的名称。
+'''
+examples.1.title = "驻留一个带点的名称"
+source = "eb9af70873e97c1d"
+
+["counter.total.get"]
+title = "计数器求和"
+summary = "返回所有计数器值的和。"
+keywords = ["计数器", "求和", "总数"]
+details = '''
+每次更新为每个 `counter::Counter` 加上一个固定的增量。
+'''
+examples.1.title = "对所有计数器求和"
+source = "43ff67714caf4997"
+
+["counter.v1.add"]
+summary = "调用返回时把 `amount` 加到实体的计数器上，并返回新值；实体没有计数器时返回 `NOT_FOUND`。"
+keywords = ["计数器", "增加计数"]
+details = '''
+调用返回时把 `amount` 加到实体的计数器上，并返回新值；实体没有计数器时返回 `NOT_FOUND`。
+'''
+source = "cff32b29bd8f4004"
+
+["counter.v1.value"]
+summary = "实体的 `counter::Counter` 值（低 32 位）；实体没有计数器时返回 `NOT_FOUND`。"
+keywords = ["计数器值", "读取计数器"]
+details = '''
+实体的 `counter::Counter` 值（低 32 位）；实体没有计数器时返回 `NOT_FOUND`。
+'''
+source = "04ac0e4d014fc028"
+
+["counter::Counter"]
+summary = "由模块的系统在每次更新时递增的计数器。"
+keywords = ["计数器", "递增"]
+source = "ce354680dd35b890"
+
+["counter::Gain"]
+summary = "镜像系统所乘的系数，位于 `counter.input` 单例上。"
+keywords = ["增益", "系数"]
+source = "a033133927a22183"
+
+["counter::Mirror"]
+summary = "跟随源实体的计数器乘以增益后的值，以及它的 `counter::Stepped` 事件。"
+keywords = ["镜像", "跟随"]
+source = "f5f44503d8d3d497"
+
+["counter::Stepped"]
+summary = "模块的系统每递增一个计数器，就为它发送一次。"
+keywords = ["步进事件", "计数器事件"]
+source = "fa7278a192f14804"
