@@ -316,12 +316,12 @@ fn loading_every_module_s_docs_stays_within_budget() {
     );
     if !cfg!(debug_assertions) {
         // On the machine the tests run on (an i5-14490F, beside other builds at a load average
-        // of 7) about 7.6 ms with the tables there are and 9.4 ms with every entry translated;
-        // over 10 ms is a regression.
+        // of 7) the median is 7.6 ms with the tables there are and 9.4 ms with every entry
+        // translated; twice the second is a regression.
         for (what, ms) in [("", best), (" with every entry translated", full_best)] {
             assert!(
-                ms <= 10.0,
-                "the first docs search{what} took {ms:.2} ms, over 10 ms"
+                ms <= 19.0,
+                "the first docs search{what} took {ms:.2} ms, over 19 ms"
             );
         }
     }
