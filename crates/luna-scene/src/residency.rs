@@ -513,7 +513,12 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
     for (root, counted) in waiting {
         let state = registry.get::<Asset>(root).map(|a| a.state);
         let remap = lock(db).residency.remapping.contains(&root);
-        if state != Some(Asset::UNLOADED) && !(remap && state == Some(Asset::READY)) {
+        // A switch rewrites resident imports only; one unloaded meanwhile waits for its next use.
+        let wanted = match remap {
+            true => state == Some(Asset::READY),
+            false => state == Some(Asset::UNLOADED),
+        };
+        if !wanted {
             lock(db).residency.remapping.remove(&root);
             continue;
         }
@@ -539,11 +544,18 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
         if remap {
             lock(db).residency.remapping.remove(&root);
         }
-        match remap && state == Some(Asset::READY) {
-            true => match database::reload(registry, db, id, root) {
-                Ok(_) => lock(db).residency.remap_reloads += 1,
-                Err(m) => log::error!("luna.assets: an asset did not load its remap: {m}"),
-            },
+        match remap {
+            true => {
+                // Written over, it is no more in use than it was.
+                let before = registry.get::<AssetResidency>(root).copied();
+                match database::reload(registry, db, id, root) {
+                    Ok(_) => lock(db).residency.remap_reloads += 1,
+                    Err(m) => log::error!("luna.assets: an asset did not load its remap: {m}"),
+                }
+                if let (Some(b), Some(r)) = (before, registry.get_mut::<AssetResidency>(root)) {
+                    (r.in_use, r.last_used_ms) = (b.in_use, b.last_used_ms);
+                }
+            }
             false => {
                 if let Err(m) = database::load_asset(registry, id, "") {
                     log::error!("luna.assets: an asset in use did not load again: {m}");
@@ -615,6 +627,8 @@ fn sweep(
         let counted = |r: &Entity| before.get(r).copied().unwrap_or(false);
         let mut waiting: BTreeMap<Entity, bool> =
             stubs.into_iter().map(|r| (r, counted(&r))).collect();
+        let ready = |r: &Entity| registry.get::<Asset>(*r).map(|a| a.state) == Some(Asset::READY);
+        d.residency.remapping.retain(ready);
         let remapping = &d.residency.remapping;
         waiting.extend(before.iter().filter(|(r, _)| remapping.contains(r)));
         d.residency.waiting = waiting;

@@ -222,20 +222,31 @@ fn six_mib() -> String {
 
 /// Three big pictures, each with a small Chinese one, loaded in English and in use.
 fn three(test: &str) -> (App, [Entity; 3]) {
+    three_of(test, 1, true)
+}
+
+/// Three six-MiB pictures loaded in English, each with a Chinese one of its name `zh` times, and
+/// whether something names them.
+fn three_of(test: &str, zh: usize, used: bool) -> (App, [Entity; 3]) {
     let names = [("a", TITLE, TITLE_ZH), ("b", TITLE_FR, "2jcsb9g1a3")];
     let names = [names[0], names[1], ("c", "e4k62kd2pa", "6x7v05xdyj")];
     let big = six_mib();
     let mut files: Vec<(String, String)> = Vec::new();
-    for (name, id, zh) in names {
+    for (name, id, zh_id) in names {
         files.extend(picture(&format!("textures/{name}.png"), id, &big));
-        files.extend(picture(&format!("textures/{name}.zh-CN.png"), zh, name));
+        let pixels = name.repeat(zh);
+        files.extend(picture(
+            &format!("textures/{name}.zh-CN.png"),
+            zh_id,
+            &pixels,
+        ));
     }
     files.push(("strings/en.strings.toml".into(), EN.into()));
     files.push(("strings/zh-CN.strings.toml".into(), chinese(&names)));
     let mut app = app(&project(test, &files));
     let mut assets = names.map(|(name, _, _)| load(&mut app, &format!("textures/{name}.png")));
-    for a in assets {
-        app.registry.spawn((Pointer { at: Some(a) },));
+    for a in assets.iter().filter(|_| used) {
+        app.registry.spawn((Pointer { at: Some(*a) },));
     }
     assets.sort();
     (app, assets)
@@ -484,7 +495,7 @@ fn asset_list_shows_remapped_from_and_asset_stats_counts_remap_reloads() {
 
     switch(&mut app, "zh-CN");
     let title = row(&mut app, "textures/title.png");
-    assert_eq!(title["state"], "ready");
+    assert_eq!(title["state"], "warm", "loaded, and nothing names it");
     assert_eq!(title["remapped_from"], "textures/title.zh-CN.png");
     let zh = row(&mut app, "textures/title.zh-CN.png");
     assert_eq!(
@@ -552,4 +563,21 @@ fn an_asset_first_loaded_remapped_unloads_after_the_idle_time() {
     assert_eq!(state(&app, title), Asset::UNLOADED);
     assert_eq!(load(&mut app, "textures/title.png"), title);
     assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
+}
+
+#[test]
+fn a_switch_leaves_unused_assets_unused_and_never_reloads_a_stub() {
+    let (mut app, assets) = three_of("unused", 6 << 20, false);
+    settings(&mut app).reload_mb = 1;
+    switch(&mut app, "zh-CN");
+    advance_clock(&app.registry, 11_000);
+    app.update();
+    app.update();
+    app.update();
+    assert_eq!(assets.map(|a| state(&app, a)), [Asset::UNLOADED; 3]);
+    let s = stats(&mut app);
+    assert_eq!(
+        (s["in_use"].as_u64(), s["unloaded"].as_u64()),
+        (Some(0), Some(3))
+    );
 }
