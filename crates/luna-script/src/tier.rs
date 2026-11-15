@@ -143,7 +143,7 @@ pub(crate) fn link(
         let source = crate::library::source(program)?;
         Ok((description, functions, lowered, source))
     });
-    let (description, functions, lowered, source) = match lowered {
+    let (description, functions, mut lowered, source) = match lowered {
         Ok(l) => l,
         Err(why) => {
             let name = &typed.name;
@@ -153,6 +153,11 @@ pub(crate) fn link(
         }
     };
     let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
+    // Refused on both targets, so a module runs the same functions compiled natively and on
+    // the web.
+    let refused: HashMap<u32, String> = (luna_jit::wasm::refuse(&mut lowered).into_iter())
+        .map(|(k, why)| (TIER_IDS + k as u32, why))
+        .collect();
     // Without a library that linked, every function is listed as interpreted so far.
     let mut listed = match report["functions"].take() {
         Value::Array(listed) => listed,
@@ -169,6 +174,10 @@ pub(crate) fn link(
         // An interpreted function the tier's code calls keeps its form.
         if d.kind != "script" {
             if entry["form"] == "compiled" {
+                continue;
+            }
+            if let Some(why) = refused.get(&d.id) {
+                entry["reason"] = json!(format!("the typed tier: {why}"));
                 continue;
             }
             entry["form"] = json!("jit");

@@ -442,4 +442,94 @@ export function load() {
             assert_eq!(jit_modules(), before);
         });
     }
+
+    /// A module with a capability `t_big.<name>` of the number `a` per handler (name and
+    /// result), whose helper `big` sums `terms` sines of `a` in statements of 100 terms.
+    fn big_and_small(terms: usize, handlers: &[(&str, &str)]) -> String {
+        let line = vec!["Math.sin(a)"; 100].join(" + ");
+        let lines = vec![format!("  s += {line};\n"); terms / 100].concat();
+        let handlers: String = (handlers.iter())
+            .map(|(name, result)| {
+                format!(
+                    "  capability({{ id: \"t_big.{name}\", effects: \"mutating\", summary: \"Test.\", \
+                     args: {{ a: \"number\" }} }}, (cx, {{ a }}) => ({{ v: {result} }}));\n"
+                )
+            })
+            .collect();
+        format!(
+            "import {{ capability }} from \"luna\";\nfunction big(a) {{\n  let s = 0;\n{lines}  return s;\n}}\n\
+             export function load() {{\n{handlers}}}\n"
+        )
+    }
+
+    #[test]
+    fn a_function_too_large_for_the_tier_and_its_callers_run_interpreted_and_the_rest_through_it() {
+        let _serial = serial();
+        let source = big_and_small(60_000, &[("big", "big(a)"), ("small", "a + 1")]);
+        let run = |mode: Jit| {
+            with_jit(mode, || {
+                let mut app = app();
+                script(&mut app, "t.big", "", &source).unwrap();
+                let calls = compiled_calls();
+                let big = app.invoke("t_big.big", json!({ "a": 1 })).unwrap();
+                let small = app.invoke("t_big.small", json!({ "a": 1 })).unwrap();
+                let d = app.invoke("script.describe", json!({ "module": "t.big" }));
+                let l = listed(&mut app, "t.big");
+                (big, small, compiled_calls() - calls, d.unwrap(), l)
+            })
+        };
+        let (big, small, calls, d, l) = run(Jit::Wait);
+        assert_eq!(l["jit_error"], Value::Null, "{l}");
+        assert_eq!(calls, 1, "only `small` ran its code");
+        let form = |key: &str| {
+            let all = d["functions"].as_array().unwrap().iter();
+            let f = all.clone().find(|f| f["key"].as_str().unwrap().ends_with(key));
+            f.unwrap_or_else(|| panic!("{key}: {d}")).clone()
+        };
+        let f = form("#big");
+        assert_eq!(f["form"], "interpreted", "{f}");
+        assert!(f["reason"].as_str().unwrap().contains("locals"), "{f}");
+        let (big_off, small_off, ..) = run(Jit::Off);
+        assert_eq!((big, small), (big_off, small_off));
+    }
+
+    /// What the page's side of the typed tier (`tier.js`) says of each compile of `modules`,
+    /// the bytes of WebAssembly modules, under node, once each has ended; with
+    /// `WebAssembly.compile` rejecting everything from module `refuse_from` on.
+    fn page_states(modules: &[&[u8]], refuse_from: usize) -> Vec<i64> {
+        let tier = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/runtime/tier.js");
+        let script = format!(
+            r#"import * as tier from "{}";
+const table = new WebAssembly.Table({{ initial: 1, element: "anyfunc" }});
+const memory = new WebAssembly.Memory({{ initial: 1 }});
+const states = [];
+for (const [k, bytes] of {}.entries()) {{
+  if (k === {refuse_from}) WebAssembly.compile = () => Promise.reject(new WebAssembly.CompileError("refused"));
+  const t = tier.luna_tier_compile(new Uint8Array(bytes), 0, "{{}}", table, memory);
+  while (tier.luna_tier_state(t) === -1) await new Promise((r) => setTimeout(r, 1));
+  states.push(tier.luna_tier_state(t));
+}}
+console.log(JSON.stringify(states));
+"#,
+            tier.display(),
+            serde_json::to_string(modules).unwrap()
+        );
+        let node = std::env::var("LUNA_NODE").unwrap_or_else(|_| "node".into());
+        let out = std::process::Command::new(&node)
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap_or_else(|e| panic!("running `{node}` (set LUNA_NODE to node's path): {e}"));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let err = String::from_utf8_lossy(&out.stderr);
+        serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}{err}"))
+    }
+
+    #[test]
+    fn a_page_that_refuses_one_module_takes_the_next_and_one_that_refuses_webassembly_takes_none() {
+        const EMPTY: &[u8] = b"\0asm\x01\0\0\0";
+        // A section that ends past the module's end.
+        const BROKEN: &[u8] = b"\0asm\x01\0\0\0\x01\x05";
+        // In the table from its first free slot; this module only; WebAssembly at all.
+        assert_eq!(page_states(&[EMPTY, BROKEN, EMPTY, EMPTY], 3), [1, -2, 1, -3]);
+    }
 }

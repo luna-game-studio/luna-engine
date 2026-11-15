@@ -297,3 +297,99 @@ fn the_deepest_function_the_typer_takes_is_typed_and_lowered_on_a_browser_engine
     assert!(deepest + 8 >= luna_tsc::NESTING, "{deepest} terms");
     assert!(!typed(2000));
 }
+
+/// Whether node's engine takes `bytes` as a WebAssembly module.
+fn node_validates(bytes: &[u8]) -> bool {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/jit-standin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("validate-{}.wasm", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let node = std::env::var("LUNA_NODE").unwrap_or_else(|_| "node".into());
+    let script = "process.exit(WebAssembly.validate(require('fs').readFileSync(process.argv[1])) ? 0 : 1)";
+    let status = std::process::Command::new(&node).args(["-e", script]).arg(&path).status();
+    let _ = std::fs::remove_file(&path);
+    status.unwrap_or_else(|e| panic!("running `{node}`: {e}")).success()
+}
+
+#[test]
+fn a_function_with_more_locals_than_a_browser_takes_and_its_callers_are_taken_out_of_the_module() {
+    // `big` has one local per sine; the handler `big` calls it, `small` does not.
+    let line = vec!["Math.sin(a)"; 100].join(" + ");
+    let lines = vec![format!("  s += {line};\n"); 510].concat();
+    let handler = |name: &str, result: &str| {
+        format!(
+            "  capability({{ id: \"t_big.{name}\", effects: \"mutating\", summary: \"Test.\", \
+             args: {{ a: \"number\" }} }}, (cx, {{ a }}) => ({{ v: {result} }}));\n"
+        )
+    };
+    let source = format!(
+        "import {{ capability }} from \"luna\";\nfunction big(a) {{\n  let s = 0;\n{lines}  return s;\n}}\n\
+         export function load() {{\n{}{}}}\n",
+        handler("big", "big(a)"),
+        handler("small", "a + 1")
+    );
+    let module = luna_tsc::Module {
+        name: "t.big".into(),
+        files: vec![("main.ts".into(), source)],
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    let typed = luna_tsc::typed(&module, IDS).unwrap();
+    let mut lowered = luna_jit::lower::lower(&typed, IDS, luna_jit::flat::T::I32).unwrap();
+    assert!(!node_validates(&luna_jit::wasm::module(&lowered, false)));
+    let description: serde_json::Value = serde_json::from_str(&typed.description).unwrap();
+    let key = |k: usize| {
+        let all = description["functions"].as_array().unwrap().iter();
+        let f = all.clone().find(|f| f["id"] == IDS + k as u32).unwrap();
+        f["key"].as_str().unwrap().to_string()
+    };
+    let refused: Vec<(String, String)> = (luna_jit::wasm::refuse(&mut lowered).into_iter())
+        .map(|(k, why)| (key(k), why))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            ("main.ts#big".into(), "51005 locals, more than a browser takes".into()),
+            (
+                "main.ts#load/capability[t_big.big]".into(),
+                "calls a function too large for a browser".into()
+            )
+        ]
+    );
+    assert!(node_validates(&luna_jit::wasm::module(&lowered, false)));
+}
+
+#[test]
+fn the_module_imports_the_engine_s_memory_shared_when_the_engine_s_is() {
+    let empty = luna_jit::flat::Lowered {
+        funcs: Vec::new(),
+        entries: Vec::new(),
+        texts: Vec::new(),
+    };
+    // Which memories node instantiates the module with: not shared, shared.
+    let takes = |shared: bool| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/jit-standin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("shared-{shared}-{}.wasm", std::process::id()));
+        std::fs::write(&path, luna_jit::wasm::module(&empty, shared)).unwrap();
+        let script = r#"
+const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
+const table = new WebAssembly.Table({ initial: 1, element: "anyfunc" });
+const base = new WebAssembly.Global({ value: "i32", mutable: false }, 0);
+const takes = (shared) => {
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 16, shared });
+  try { new WebAssembly.Instance(m, { env: { memory, table, base } }); return true; } catch { return false; }
+};
+console.log(JSON.stringify([takes(false), takes(true)]));
+"#;
+        let node = std::env::var("LUNA_NODE").unwrap_or_else(|_| "node".into());
+        let out = std::process::Command::new(&node).args(["-e", script]).arg(&path).output();
+        let _ = std::fs::remove_file(&path);
+        let out = out.unwrap_or_else(|e| panic!("running `{node}`: {e}"));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        serde_json::from_str::<[bool; 2]>(text.trim())
+            .unwrap_or_else(|e| panic!("{e}: {text}{}", String::from_utf8_lossy(&out.stderr)))
+    };
+    assert_eq!(takes(false), [true, false]);
+    assert_eq!(takes(true), [false, true]);
+}

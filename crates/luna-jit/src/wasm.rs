@@ -66,34 +66,76 @@ fn signature(sig: &str) -> (Vec<T>, Option<T>) {
     )
 }
 
+/// Gives `each` the callee of every call in `body`.
+fn callees(body: &[St], each: &mut impl FnMut(Callee)) {
+    for s in body {
+        match s {
+            St::Call { f, .. } => each(*f),
+            St::If(_, a, b) => {
+                callees(a, each);
+                callees(b, each);
+            }
+            St::Block(_, b) | St::Loop(_, b) => callees(b, each),
+            _ => {}
+        }
+    }
+}
+
 /// The runtime functions the module imports, in the order of its imports: their places in
 /// [`RT`].
 pub fn imports(l: &Lowered) -> Vec<usize> {
-    fn calls(body: &[St], out: &mut Vec<usize>) {
-        for s in body {
-            match s {
-                St::Call {
-                    f: Callee::Rt(k), ..
-                } if !out.contains(k) => out.push(*k),
-                St::If(_, a, b) => {
-                    calls(a, out);
-                    calls(b, out);
-                }
-                St::Block(_, b) | St::Loop(_, b) => calls(b, out),
-                _ => {}
-            }
-        }
-    }
     let mut out = Vec::new();
     for f in &l.funcs {
-        calls(&f.body, &mut out);
+        callees(&f.body, &mut |c| match c {
+            Callee::Rt(k) if !out.contains(&k) => out.push(k),
+            _ => {}
+        });
     }
     out.sort();
     out
 }
 
-/// The WebAssembly module of `l`'s functions.
-pub fn module(l: &Lowered) -> Vec<u8> {
+/// The most locals, parameters included, a browser's engine takes in one function (V8's).
+pub const MAX_LOCALS: usize = 50_000;
+
+/// Takes out of `l` the functions a browser would refuse, so it takes the rest: each with more
+/// than [`MAX_LOCALS`] locals, and each that calls one. A refused function's body becomes a
+/// bare return. Gives the refused typed functions, by place in `l.entries`, with why.
+pub fn refuse(l: &mut Lowered) -> Vec<(usize, String)> {
+    let mut why: Vec<Option<String>> = (l.funcs.iter())
+        .map(|f| f.locals.len())
+        .map(|n| (n > MAX_LOCALS).then(|| format!("{n} locals, more than a browser takes")))
+        .collect();
+    let mut more = why.iter().any(Option::is_some);
+    while more {
+        more = false;
+        for k in 0..l.funcs.len() {
+            if why[k].is_some() {
+                continue;
+            }
+            let mut refused = false;
+            callees(&l.funcs[k].body, &mut |c| {
+                refused |= matches!(c, Callee::Fn(f) if why[f].is_some());
+            });
+            if refused {
+                why[k] = Some("calls a function too large for a browser".into());
+                more = true;
+            }
+        }
+    }
+    for (f, why) in l.funcs.iter_mut().zip(&why) {
+        if why.is_some() {
+            f.locals.truncate(f.params);
+            f.body = vec![St::Return(None)];
+        }
+    }
+    let typed = why.into_iter().take(l.entries.len()).enumerate();
+    typed.filter_map(|(k, why)| Some((k, why?))).collect()
+}
+
+/// The WebAssembly module of `l`'s functions, importing the engine's memory as shared when
+/// `shared` (an engine built with atomics), as an import must declare it.
+pub fn module(l: &Lowered, shared: bool) -> Vec<u8> {
     let imported = imports(l);
     // The function types: the runtime functions', then the module's own.
     let mut types: Vec<(Vec<T>, Option<T>)> = Vec::new();
@@ -131,10 +173,14 @@ pub fn module(l: &Lowered) -> Vec<u8> {
         body.push(0x00);
         uleb(&mut body, *t);
     }
-    // The engine's memory and table, of any size, and the table index of function 0.
+    // The engine's memory and table, of any size, and the table index of function 0. A
+    // shared memory's import names a maximum: wasm32's 65,536 pages.
     name(&mut body, "env");
     name(&mut body, "memory");
-    body.extend([0x02, 0x00, 0x00]);
+    match shared {
+        true => body.extend([0x02, 0x03, 0x00, 0x80, 0x80, 0x04]),
+        false => body.extend([0x02, 0x00, 0x00]),
+    }
     name(&mut body, "env");
     name(&mut body, "table");
     body.extend([0x01, 0x70, 0x00, 0x00]);

@@ -44,7 +44,7 @@ pub unsafe extern "C" fn standin_lower(source: *const u8, len: u32) -> u32 {
     };
     let typed = luna_tsc::typed(&module, 0).expect("a module that reads");
     let lowered = luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I32).expect("lowered");
-    assert!(!luna_jit::wasm::module(&lowered).is_empty());
+    assert!(!luna_jit::wasm::module(&lowered, false).is_empty());
     typed.functions.len() as u32
 }
 

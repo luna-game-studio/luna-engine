@@ -81,7 +81,7 @@ impl Web {
     fn new(typed: &luna_tsc::Typed) -> Web {
         use luna_jit::lower::lower;
         let lowered = lower(typed, IDS, luna_jit::flat::T::I32).unwrap();
-        let module = luna_jit::wasm::module(&lowered);
+        let module = luna_jit::wasm::module(&lowered, false);
         static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = root().join(format!(
