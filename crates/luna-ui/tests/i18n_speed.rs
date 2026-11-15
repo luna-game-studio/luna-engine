@@ -1,6 +1,7 @@
 //! The frames that switch the language of a panel built as the demo's, every text bound to a
-//! message, drawn by the null renderer with a Chinese font for Han. Gated in release builds:
-//! `cargo test --release -p luna-ui --test i18n_speed -- --ignored --nocapture`.
+//! message, drawn by the null renderer with a Chinese font for Han, and with fonts named for
+//! Chinese and for English, which every switch reorders. Gated in release builds:
+//! `cargo test --release -p luna-ui --test i18n_speed -- --ignored --nocapture --test-threads=1`.
 
 use std::time::Instant;
 
@@ -25,6 +26,11 @@ use luna_ui::*;
 /// first switch rasterizes the new glyphs, the later ones find them.
 const FIRST_GATE_MS: f64 = 18.4;
 const LATER_GATE_MS: f64 = 10.7;
+/// With the language fonts reordered on every switch: twice the highest median on the same
+/// machine (13.8 ms, load average 2.9 to 4.0) for the first switch; the later ones' twice
+/// (2 × 7.96 ms) passes the 14.2 ms ceiling, so the ceiling.
+const REORDER_FIRST_GATE_MS: f64 = 27.6;
+const REORDER_LATER_GATE_MS: f64 = 14.2;
 /// The Chinese face: Noto Sans CJK SC, face 2 of the system's collection.
 const CJK: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 
@@ -629,9 +635,10 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// One run: the panel built in English with the Chinese font packed, then the first switch to
+/// One run: the panel built in English with the Chinese font packed for Han, or when `reorder`
+/// named for `zh-Hans` beside Traditional's face named for English, then the first switch to
 /// Chinese and nine switches each way. Returns the first switch's frame and the later ones'.
-fn run(cjk: &[u8]) -> (f64, Vec<f64>) {
+fn run(cjk: &[u8], reorder: bool) -> (f64, Vec<f64>) {
     luna_i18n::testing::set_system_languages(&["en-US"]);
     let mut ui = UiTestApp::new();
     let renderer = RendererModule::new(RendererConfig {
@@ -649,36 +656,71 @@ fn run(cjk: &[u8]) -> (f64, Vec<f64>) {
     ui.step();
     let font = text::spawn_font(ui.registry(), cjk.to_vec());
     ui.get_mut::<UiFont>(font).face = 2;
-    text::set_scripts(ui.registry(), font, &[*b"Hani"]);
+    if reorder {
+        // Traditional's face named for English: every switch reorders the language fonts.
+        let other = text::spawn_font(ui.registry(), cjk.to_vec());
+        ui.get_mut::<UiFont>(other).face = 3;
+        luna_i18n::set_languages(ui.registry(), &["en", "zh-Hans"]);
+        luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
+        luna_i18n::set_fonts(ui.registry(), "en", &[other]).unwrap();
+    } else {
+        text::set_scripts(ui.registry(), font, &[*b"Hani"]);
+    }
     for _ in 0..5 {
         ui.step();
     }
     assert_eq!(text::shown(ui.registry(), press), "Press me");
 
-    let switch = |ui: &mut UiTestApp, tag: &str| {
+    let mut shaped = vec![];
+    let mut switch = |ui: &mut UiTestApp, tag: &str| {
         luna_i18n::set_language(ui.registry(), tag).unwrap();
-        ms(|| ui.step())
+        let t = ms(|| ui.step());
+        shaped.push(layout_stats(&ui.app.registry).unwrap().shaped_paragraphs);
+        t
     };
     let first = switch(&mut ui, "zh-Hans");
     assert_eq!(text::shown(ui.registry(), press), "按我");
     let later = (0..9)
         .flat_map(|_| [switch(&mut ui, "en"), switch(&mut ui, "zh-Hans")])
         .collect();
+    // Reordered fonts shape every shown paragraph again on every switch, not only the changed
+    // texts' as the first switch does.
+    let all = shaped[1..].iter().all(|&n| n >= shaped[0]);
+    assert!(!reorder || all, "paragraphs shaped per switch: {shaped:?}");
     (first, later)
+}
+
+/// Five runs' medians of the first switch and of the later ones.
+fn medians(reorder: bool) -> (f64, f64) {
+    let cjk = std::fs::read(CJK).expect("the machine's Noto Sans CJK collection");
+    let (mut firsts, mut later) = (vec![], vec![]);
+    for _ in 0..5 {
+        let (f, l) = run(&cjk, reorder);
+        firsts.push(f);
+        later.extend(l);
+    }
+    (median(firsts), median(later))
 }
 
 #[test]
 #[ignore = "timing gate; run in release"]
 fn a_panel_built_as_the_demo_s_switches_within_its_gate() {
-    let cjk = std::fs::read(CJK).expect("the machine's Noto Sans CJK collection");
-    let (mut firsts, mut later) = (vec![], vec![]);
-    for _ in 0..5 {
-        let (f, l) = run(&cjk);
-        firsts.push(f);
-        later.extend(l);
-    }
-    let (first, later) = (median(firsts), median(later));
+    let (first, later) = medians(false);
     println!("first switch {first:.2} ms, later switches {later:.2} ms (medians)");
     assert!(first <= FIRST_GATE_MS, "first switch {first:.2} ms");
     assert!(later <= LATER_GATE_MS, "later switches {later:.2} ms");
+}
+
+/// Every switch reorders the language fonts, so every shown paragraph is shaped again whether
+/// its text changed or not.
+#[test]
+#[ignore = "timing gate; run in release"]
+fn a_switch_that_reorders_the_language_fonts_stays_within_its_gate() {
+    let (first, later) = medians(true);
+    println!("reordering: first switch {first:.2} ms, later switches {later:.2} ms (medians)");
+    assert!(first <= REORDER_FIRST_GATE_MS, "first switch {first:.2} ms");
+    assert!(
+        later <= REORDER_LATER_GATE_MS,
+        "later switches {later:.2} ms"
+    );
 }

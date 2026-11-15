@@ -144,3 +144,124 @@ fn module_dirs_load_native_and_script_module_manifests() {
     assert_eq!(app.module("test.script").unwrap().manifest.version, "0.2.0");
     assert!(app.module("counter").is_some());
 }
+
+/// 你好世界, from Droid Sans Fallback.
+const CJK: &[u8] = include_bytes!("../../luna-text/tests/fonts/cjk_subset.ttf");
+
+/// A project of luna.ui and its font importer whose file ends in `tail`, with `fonts/cjk.ttf`.
+fn chinese_project(test: &str, tail: &str) -> PathBuf {
+    let text =
+        format!("[project]\nname = \"Chinese\"\nmodules = [luna.ui, luna.ui_import]\n{tail}");
+    let path = project(test, &[("project.luna", &text)]);
+    let fonts = path.parent().unwrap().join("fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("cjk.ttf"), CJK).unwrap();
+    path
+}
+
+/// The records of `luna-i18n::fonts`: each font entity, its language (empty for a script) and
+/// its script.
+fn font_records(app: &App) -> Vec<(luna::luna_ecs::Entity, String, [u8; 4])> {
+    let w = &app.registry;
+    let blob = luna::luna_app::state_blob(w, luna::luna_i18n::I18N, luna::luna_i18n::FONTS_BLOB);
+    (blob.unwrap_or_default().as_chunks::<16>().0.iter())
+        .map(|r| {
+            let bits = u64::from_le_bytes(r[..8].try_into().unwrap());
+            let symbol = Symbol(u32::from_le_bytes(r[8..12].try_into().unwrap()));
+            let language = w.symbol_name(symbol).filter(|_| symbol.0 != 0);
+            (
+                luna::luna_ecs::Entity::from_bits(bits).unwrap(),
+                language.unwrap_or_default().to_string(),
+                r[12..].try_into().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn languages_and_fonts_are_read_from_the_project_and_given_to_luna_i18n() {
+    let path = chinese_project(
+        "languages",
+        "languages = [en, zh-hans]\n\n[fonts]\nzh-Hans = [@fonts/cjk.ttf]\nHani = [@fonts/cjk.ttf]\n",
+    );
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.languages, ["en", "zh-Hans"]);
+    let mut app = project.app(&[]).unwrap();
+    app.update();
+    assert_eq!(luna::luna_i18n::languages(&app.registry), ["en", "zh-Hans"]);
+    let mut records = font_records(&app);
+    records.sort_by_key(|r| r.1.clone());
+    let font = records[0].0;
+    assert_eq!(
+        records,
+        [
+            (font, String::new(), *b"Hani"),
+            (font, "zh-Hans".into(), [0; 4])
+        ],
+        "one file, imported once, for the language and the script"
+    );
+    let data = app.registry.blob_id(luna::luna_ui::text::FONT_DATA_BLOB);
+    assert_eq!(
+        app.registry.blob(font, data.unwrap()),
+        Some(CJK),
+        "the font is loaded"
+    );
+}
+
+#[test]
+fn a_language_list_without_english_first_fails_the_load() {
+    for (languages, why) in [
+        ("[zh-Hans, en]", "starts with en"),
+        ("[zh-Hans]", "starts with en"),
+        ("[en, zh_CN]", "write the language as a BCP 47 tag: zh-CN"),
+    ] {
+        let text = format!("[project]\nname = \"Bad\"\nlanguages = {languages}\n");
+        let err = Project::from_text(&text, &[]).err().unwrap();
+        assert!(
+            err.starts_with("3:1:") && err.contains(why),
+            "{languages}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_fonts_entry_may_be_a_table_with_fonts_and_full() {
+    let path = chinese_project(
+        "fonts-table",
+        "languages = [en, zh-Hans]\n\n[fonts]\n\
+         zh-Hans = { fonts = [@fonts/cjk.ttf], full = true }\nHani = [@fonts/cjk.ttf]\n",
+    );
+    let project = Project::open(&path).unwrap();
+    let fonts = &project.fonts;
+    assert_eq!(fonts["zh-Hans"].fonts, ["@fonts/cjk.ttf"]);
+    assert!(fonts["zh-Hans"].full, "kept whole");
+    assert!(!fonts["Hani"].full);
+    let app = project.app(&[]).unwrap();
+    assert_eq!(font_records(&app).len(), 2);
+
+    let bad = "[project]\nname = \"Bad\"\n\n[fonts]\nzh-Hans = { fonts = [@fonts/cjk.ttf], cut = true }\n";
+    let err = Project::from_text(bad, &[]).err().unwrap();
+    assert!(err.starts_with("5:1:") && err.contains("`cut`"), "{err}");
+}
+
+#[test]
+fn a_fonts_key_no_text_would_use_fails_at_its_line() {
+    for (key, why) in [
+        ("Hans", "write the script `Hani`, or the language `zh-Hans`"),
+        ("zh-CN", "write `zh-Hans`, which it falls back to"),
+        ("fr", "not a language the game lists (en, zh-Hans, zh-Hant)"),
+    ] {
+        let text = format!(
+            "[project]\nname = \"Bad\"\nlanguages = [en, zh-Hans, zh-Hant]\n\n[fonts]\n\
+             zh-Hant = [@fonts/tc.ttf]\n{key} = [@fonts/sc.ttf]\n"
+        );
+        let err = Project::from_text(&text, &[]).err().unwrap();
+        assert!(err.starts_with("7:1:") && err.contains(why), "{key}: {err}");
+    }
+    // Keys are kept as luna.i18n reads them.
+    let text = "[project]\nname = \"Ok\"\nlanguages = [en, zh-Hans]\n\n[fonts]\n\
+                zh-hans = [@fonts/sc.ttf]\nhani = [@fonts/sc.ttf]\n";
+    let project = Project::from_text(text, &[]).unwrap();
+    let keys: Vec<&str> = project.fonts.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["Hani", "zh-Hans"]);
+}

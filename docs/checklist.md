@@ -433,7 +433,7 @@
 - [x] L1 `luna.i18n` 模块与文本表：读表、回退链、复数、数字格式、方向隔离、伪语言 `en-XA`、`LanguageChanged`、`check_strings`；去掉 luna-ui 旧的翻译目录 — #448
 - [x] L2 UI 文字绑定消息：`UiText`，切换时重新解析与重排版，无障碍名、提示、占位、富文本、树 — #449
 - [ ] L3 luna-ui 的 116 处内置文字改成 `ui.*`，带英文和中文 — #450
-- [ ] L4 运行时按语言选字体：项目的 `[fonts]` 与 `languages` — #451
+- [x] L4 运行时按语言选字体：项目的 `[fonts]` 与 `languages` — #451
 - [ ] L5 打包：包的 `languages`，表进包，用 skera 裁字体，整字体可选，覆盖报告 — #452
 - [ ] L6 TypeScript 的 `luna.i18n`、三个能力、`luna-asset check`、窗口标题 — #453
 - [ ] L7 demo 中英双语与语言菜单、中文字体、网页包、截图 — #454

@@ -383,10 +383,11 @@ def bmfont_binary():
 # Sources outside the repository for the CJK and emoji subsets.
 GODOT_FONTS = os.environ.get("GODOT_FONTS", "/tmp/claude-1000/godot-src/thirdparty/fonts")
 NOTO_EMOJI = os.environ.get("NOTO_EMOJI", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
+NOTO_CJK = os.environ.get("NOTO_CJK", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
 
 
-def subset_file(src, text):
-    font = TTFont(src)
+def subset_file(src, text, number=-1):
+    font = TTFont(src, fontNumber=number)
     font.flavor = None
     opts = Options()
     opts.name_IDs = ["*"]
@@ -403,6 +404,12 @@ def cjk_emoji_subsets():
     bitmaps, for the UI text goldens."""
     subset_file(os.path.join(GODOT_FONTS, "DroidSansFallback.woff2"), "你好世界").save(path("cjk_subset.ttf"))
     subset_file(NOTO_EMOJI, "\U0001F600\u2764").save(path("emoji_subset.ttf"))
+
+
+def cjk_name_subset():
+    """A language menu's name for Simplified Chinese, from Noto Sans CJK SC (face 2 of the
+    collection): CFF outlines."""
+    subset_file(NOTO_CJK, "简体中文", 2).save(path("cjk_sc_subset.otf"))
 
 
 def main():
@@ -431,6 +438,7 @@ def main():
     vertical_font().save(path("vertical.ttf"))
 
     cjk_emoji_subsets()
+    cjk_name_subset()
 
     with open(path("bitmap.fnt"), "w") as f:
         f.write(bmfont_text())

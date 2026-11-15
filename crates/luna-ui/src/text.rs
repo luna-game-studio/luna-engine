@@ -5,7 +5,9 @@
 //!   `base` font they vary); `fallbacks` lists font entities tried after it, `scripts` makes it a
 //!   script fallback (a font pack: ISO 15924 tags such as `Hani`). [`sync`] loads them into the
 //!   module's `FontDb`; a font entity without a file and a base is Open Sans SemiBold, which is
-//!   compiled in (the default theme's font).
+//!   compiled in (the default theme's font). The fonts `luna.i18n` names per language serve
+//!   every text after its own fonts, the active language's first; those named per script are
+//!   tried for it before its packs.
 //! - **Labels** keep their text in the `text` blob, split into paragraphs at `\n`. Each
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
@@ -672,7 +674,10 @@ pub struct TextCache {
     fonts: HashMap<Entity, FontId>,
     /// Font entity → what its face was loaded from (its base).
     bases: HashMap<Entity, Option<Entity>>,
-    /// The script fallbacks set from font packs.
+    /// Per script, the faces of the font packs for it (their `scripts` blob).
+    packs: BTreeMap<[u8; 4], Vec<FontId>>,
+    /// The script fallbacks set: the fonts `luna-i18n::fonts` names for the script, then its
+    /// packs.
     scripts: BTreeMap<[u8; 4], Vec<FontId>>,
     /// The active language as of the last resolve: what paragraphs are shaped in.
     language: String,
@@ -748,6 +753,7 @@ impl TextCache {
             default_font,
             fonts: HashMap::new(),
             bases: HashMap::new(),
+            packs: BTreeMap::new(),
             scripts: BTreeMap::new(),
             language: String::new(),
             resolved: Default::default(),
@@ -832,6 +838,12 @@ pub fn font_data_bytes(registry: &Registry) -> Option<usize> {
     read(registry).map(|t| t.db.data_bytes())
 }
 
+/// Faces the font database loaded since the text cache was made, every face of a file counted;
+/// unloading a face does not lower it, so a frame that loads no font leaves it as it was.
+pub fn font_loads(registry: &Registry) -> Option<usize> {
+    read(registry).map(|t| t.db.len())
+}
+
 /// Brings the text cache up to date with the Registry's font entities. Layout calls it first.
 pub fn sync(registry: &mut Registry) {
     let mut t = match TEXT.take(registry) {
@@ -873,7 +885,90 @@ pub fn sync(registry: &mut Registry) {
     let s = crate::all::<UiSettings>(registry).first().map(|(_, s)| *s);
     t.default_entity = s.unwrap_or_default().default_font;
     resolve_bindings(registry, &mut t);
+    sync_fallbacks(registry, &mut t);
     TEXT.put(registry, t);
+}
+
+/// Sets the fallbacks of every text: the fonts `luna-i18n::fonts` names for the active
+/// language, then for the other listed languages in list order; per script, the fonts named
+/// for it, then its packs. When they change every text is measured and drawn again, though its
+/// own text and fonts stayed.
+fn sync_fallbacks(registry: &mut Registry, t: &mut TextCache) {
+    let records = luna_app::state_blob(registry, luna_i18n::I18N, luna_i18n::FONTS_BLOB);
+    let records = records.unwrap_or_default();
+    // Most UIs name no fonts per language or script: nothing to set, nothing to clear.
+    if records.is_empty()
+        && t.packs.is_empty()
+        && t.scripts.is_empty()
+        && t.db.language_fallbacks().is_empty()
+    {
+        return;
+    }
+    let mut named: Vec<(u32, FontId)> = vec![];
+    let mut scripts: BTreeMap<[u8; 4], Vec<FontId>> = BTreeMap::new();
+    for r in records.as_chunks::<16>().0 {
+        let e = Entity::from_bits(u64::from_le_bytes(r[..8].try_into().unwrap()));
+        let Some(&id) = e.and_then(|e| t.fonts.get(&e)) else {
+            continue;
+        };
+        match u32::from_le_bytes(r[8..12].try_into().unwrap()) {
+            0 => scripts
+                .entry(r[12..].try_into().unwrap())
+                .or_default()
+                .push(id),
+            language => named.push((language, id)),
+        }
+    }
+    let mut fallbacks: Vec<FontId> = vec![];
+    if !named.is_empty() {
+        let listed = luna_i18n::languages(registry);
+        let rank = |symbol: u32| {
+            let language = registry.symbol_name(Symbol(symbol))?;
+            match language == t.language {
+                true => Some(0),
+                false => Some(listed.iter().position(|l| l == language)? + 1),
+            }
+        };
+        let mut ranked: Vec<(usize, FontId)> = (named.into_iter())
+            .filter_map(|(language, id)| Some((rank(language)?, id)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _)| rank);
+        for (_, id) in ranked {
+            if !fallbacks.contains(&id) {
+                fallbacks.push(id);
+            }
+        }
+    }
+    for (script, packs) in &t.packs {
+        let fonts = scripts.entry(*script).or_default();
+        for &id in packs {
+            if !fonts.contains(&id) {
+                fonts.push(id);
+            }
+        }
+    }
+    let db = &mut t.db;
+    let mut changed = db.language_fallbacks() != fallbacks;
+    if changed {
+        db.set_language_fallbacks(&fallbacks);
+    }
+    for script in t.scripts.keys().filter(|s| !scripts.contains_key(*s)) {
+        db.set_script_fallbacks(*script, &[]);
+        changed = true;
+    }
+    for (script, fonts) in &scripts {
+        if db.script_fallbacks(*script) != fonts {
+            db.set_script_fallbacks(*script, fonts);
+            changed = true;
+        }
+    }
+    t.scripts = scripts;
+    // Writing a font again tells layout, drawing and line edits that every text's fonts
+    // changed; sync skips its own write.
+    if changed && let Some(&e) = t.fonts.keys().next() {
+        registry.get_mut::<UiFont>(e);
+        let _ = registry.read_changes(&mut t.font_logs[0]);
+    }
 }
 
 /// What an element's bindings show in the active language; `None` where nothing is bound.
@@ -1099,25 +1194,14 @@ fn sync_fonts(registry: &mut Registry, t: &mut TextCache, data: &[Entity], all: 
             log::warn!("fallbacks of font {}: {err:?}", e.to_bits());
         }
     }
-    let mut scripts: BTreeMap<[u8; 4], Vec<FontId>> = BTreeMap::new();
+    t.packs.clear();
     for &e in entities.keys() {
         if let (Some(&id), Some(tags)) = (t.fonts.get(&e), registry.blob(e, b.scripts)) {
             for tag in tags.as_chunks::<4>().0 {
-                scripts.entry(*tag).or_default().push(id);
+                t.packs.entry(*tag).or_default().push(id);
             }
         }
     }
-    for script in t.scripts.keys() {
-        if !scripts.contains_key(script) {
-            db.set_script_fallbacks(*script, &[]);
-        }
-    }
-    for (script, fonts) in &scripts {
-        if db.script_fallbacks(*script) != fonts {
-            db.set_script_fallbacks(*script, fonts);
-        }
-    }
-    t.scripts = scripts;
 }
 
 fn entities_of(bytes: Option<&[u8]>) -> impl Iterator<Item = Entity> + '_ {

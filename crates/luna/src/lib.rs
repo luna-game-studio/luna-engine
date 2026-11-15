@@ -6,7 +6,7 @@ mod project;
 mod tool;
 
 pub use luna_scene::Package;
-pub use project::{AddLinked, AddModule, Linked, Project, modules, run_project};
+pub use project::{AddLinked, AddModule, Fonts, Linked, Project, modules, run_project};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tool::asset_tool;
 

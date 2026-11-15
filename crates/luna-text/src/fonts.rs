@@ -165,7 +165,9 @@ pub struct FontDb {
     faces: Vec<Face>,
     /// Faces tried, per ISO 15924 script, for graphemes no face of a stack has.
     script_fallbacks: BTreeMap<[u8; 4], Vec<FontId>>,
-    script_revision: u64,
+    /// Faces tried for graphemes no face of a stack has, before the script fallbacks.
+    language_fallbacks: Vec<FontId>,
+    fallback_revision: u64,
     #[cfg(feature = "system-fonts")]
     system: Option<(fontique::Collection, fontique::SourceCache)>,
 }
@@ -180,7 +182,7 @@ impl FontDb {
     /// reshapes.
     pub fn set_script_fallbacks(&mut self, script: [u8; 4], fonts: &[FontId]) {
         self.script_fallbacks.insert(script, fonts.to_vec());
-        self.script_revision += 1;
+        self.fallback_revision += 1;
     }
 
     pub fn script_fallbacks(&self, script: [u8; 4]) -> &[FontId] {
@@ -189,9 +191,21 @@ impl FontDb {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Counts changes to the script fallbacks.
-    pub(crate) fn script_revision(&self) -> u64 {
-        self.script_revision
+    /// Sets the faces tried, in order, for graphemes no face of a span's stack has, before
+    /// the fallbacks of their script: the fonts of the active language, then of the others a
+    /// game lists. Every paragraph reshapes.
+    pub fn set_language_fallbacks(&mut self, fonts: &[FontId]) {
+        self.language_fallbacks = fonts.to_vec();
+        self.fallback_revision += 1;
+    }
+
+    pub fn language_fallbacks(&self) -> &[FontId] {
+        &self.language_fallbacks
+    }
+
+    /// Counts changes to the language and script fallbacks.
+    pub(crate) fn fallback_revision(&self) -> u64 {
+        self.fallback_revision
     }
 
     /// The system font collection, opened on first use.
