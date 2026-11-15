@@ -4,9 +4,11 @@
 //! table (`luna-abi`).
 
 mod call;
+mod heap;
 mod num;
 
 pub use call::{Call, Chunk, Entity, Fault, Plain, Reader, Throw, Writer, bytes, finish, zeroed};
+pub use heap::{Heap, Held, JsArray, JsMap, JsValue, MAX_LEN, MapKey, Ref};
 /// The transcendental functions compiled code calls, the ones `luna.math` ports.
 pub use libm;
 pub use num::{
