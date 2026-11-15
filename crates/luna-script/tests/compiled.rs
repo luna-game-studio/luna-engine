@@ -1243,3 +1243,89 @@ export function load(): void {
         (json!(3), json!(2))
     );
 }
+
+/// A module whose second system reads the events its first sends, from the cursor each row
+/// holds.
+const EVENTS: &str = r#"import { array, channel, component, entity, f32, f64, system, u32 } from "luna";
+import type { Chunk } from "luna";
+
+export const Hit = channel("t.ev::Hit", { target: entity, amount: f32, parts: array(u32, 2) });
+export const Tally = component("t.ev::Tally", {
+  cursor: f64, total: f64, seqs: f64, next: f64, count: u32, now: u32, resim: u32, mine: u32,
+});
+
+export function load(): void {
+  system({ name: "t.ev.send", stage: "fixed", query: { read: [Tally] }, sends: [Hit],
+    run(chunk: Chunk) {
+      for (let i = 0; i < chunk.len; i++) {
+        chunk.send(Hit, { target: chunk.entity(i), amount: 1.5, parts: [3, 4] });
+        chunk.send(Hit, { target: 0, amount: 2.25, parts: [5, 6] });
+      }
+    },
+  });
+  system({ name: "t.ev.read", stage: "fixed", after: ["t.ev.send"], query: { write: [Tally] },
+    readsEvents: [Hit],
+    run(chunk: Chunk) {
+      const t = chunk.write(Tally);
+      for (let r = 0; r < chunk.len; r++) {
+        const ev = chunk.events(Hit, t.cursor(r));
+        let total = 0, seqs = 0, now = 0, resim = 0, mine = 0;
+        for (let i = 0; i < ev.len; i++) {
+          total += ev.amount(i) * ev.parts(i, 0) + ev.parts(i, 1) + i;
+          seqs = seqs * 31 + ev.seq(i);
+          if (ev.step(i) === chunk.step) now++;
+          if (ev.resimulating(i)) resim++;
+          if (ev.target(i) === chunk.entity(r)) mine++;
+        }
+        t.setTotal(r, total);
+        t.setSeqs(r, seqs);
+        t.setNext(r, ev.next);
+        t.setCount(r, ev.len);
+        t.setNow(r, now);
+        t.setResim(r, resim);
+        t.setMine(r, mine);
+        t.setCursor(r, ev.next - 1);
+      }
+    },
+  });
+}
+"#;
+
+#[test]
+fn a_system_reads_a_channel_s_events_from_a_cursor_the_same_in_both_forms() {
+    let keys = [
+        "main.ts#load/system[t.ev.send].run",
+        "main.ts#load/system[t.ev.read].run",
+    ];
+    let tally = |cursor: f64| {
+        let mut bytes = cursor.to_ne_bytes().to_vec();
+        bytes.resize(48, 0);
+        bytes
+    };
+    let (r, ..) = same_in_both_forms("t.ev", EVENTS, &keys, |app| {
+        let e = spawn(app, &[("t.ev::Tally", &tally(0.0))]);
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            app.run_fixed(1);
+            let b = read(app, e, "t.ev::Tally").unwrap();
+            let f = |k: usize| f64::from_ne_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
+            let u = |k: usize| u32::from_ne_bytes(b[32 + 4 * k..36 + 4 * k].try_into().unwrap());
+            out.push(json!([f(0), f(1), f(2), f(3), u(0), u(1), u(2), u(3)]));
+        }
+        json!(out)
+    });
+    // The first step reads both events; the second reads from the last one read on.
+    let first = 1.5 * 3.0 + 4.0 + 2.25 * 5.0 + 6.0 + 1.0;
+    assert_eq!(r[0], json!([1.0, first, 1.0, 2.0, 2, 2, 0, 1]));
+    assert_eq!(r[1][3], json!(4.0));
+    assert_eq!(r[1][4], json!(3));
+    assert_eq!(r[1][5], json!(2));
+
+    // A cursor that is no whole number from 0 up fails the system, as interpreted.
+    let (_, state, error) = same_in_both_forms("t.ev", EVENTS, &keys, |app| {
+        spawn(app, &[("t.ev::Tally", &tally(1.5))]);
+        app.run_fixed(1);
+        json!(null)
+    });
+    assert!(error.contains("1.5 is not an event cursor"), "{state:?} {error}");
+}

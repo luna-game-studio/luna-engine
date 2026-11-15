@@ -803,6 +803,23 @@ impl HostScope for Call<'_> {
         self.done(|sc| sc.events_send(channel, record, payload))
     }
 
+    fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+        let e = self.on(|sc| sc.read_events(channel, since as f64))?;
+        let number = |b: &[u8]| f64::from_ne_bytes(b.try_into().expect("eight bytes"));
+        let offset = |k: usize| {
+            let b = &e.offsets[4 * k..4 * k + 4];
+            u32::from_ne_bytes(b.try_into().expect("four bytes")) as usize
+        };
+        let size = e.size as usize;
+        let events = e.headers.chunks_exact(24).enumerate().map(|(k, h)| {
+            let (seq, step) = (number(&h[..8]) as u64, number(&h[8..16]) as u64);
+            let record = &e.records[k * size..(k + 1) * size];
+            let payload = &e.payloads[offset(k)..offset(k + 1)];
+            (seq, step, number(&h[16..]) != 0.0, record, payload)
+        });
+        Ok((luna_abi::pack_read_events(events), e.next as u64))
+    }
+
     fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
         let mut buf = std::mem::take(&mut self.read);
         let r = self.on(|sc| {

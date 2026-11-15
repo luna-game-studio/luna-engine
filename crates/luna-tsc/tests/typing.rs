@@ -442,3 +442,49 @@ fn an_array_element_is_written_only_where_luna_proves_the_index() {
     assert_eq!(reason, Reason::Unsound, "{detail}");
     assert!(detail.contains("main.ts:16:9"), "{detail}");
 }
+
+#[test]
+fn an_event_is_read_only_by_the_number_a_loop_over_its_events_counts() {
+    let code = |read: &str| {
+        format!(
+            r#"import {{ channel, component, f64, system }} from "luna";
+import type {{ Chunk }} from "luna";
+
+const P = component("t.typing::P", {{ x: f64, y: f64 }});
+const Hit = channel("t.typing::Hit", {{ amount: f64 }});
+
+export function load(): void {{
+  system({{ name: "t.typing.step", stage: "fixed", query: {{ write: [P] }}, readsEvents: [Hit],
+    run(chunk: Chunk) {{
+      const p = chunk.write(P);
+      const hits = chunk.events(Hit, 0), more = chunk.events(Hit, hits.next);
+      for (let r = 0; r < chunk.len; r++) {{
+        let sum = more.len;
+        for (let i = 0; i < hits.len; i++) {{
+          {read}
+        }}
+        p.setX(r, sum);
+      }}
+    }},
+  }});
+}}
+"#
+        )
+    };
+    let out = compile(&code("sum += hits.amount(i) + hits.seq(i);"));
+    let rust = compiled(&out, STEP);
+    assert!(rust.contains("l_hits.record(l_i as usize).amount"), "{rust}");
+    // The number of one read's events proves nothing about another's, nor about the chunk's
+    // rows; a row of the chunk proves nothing about the events.
+    for read in [
+        "sum += more.amount(i);",
+        "sum += hits.amount(r);",
+        "sum += hits.amount(0);",
+        "sum += p.x(i);",
+    ] {
+        let out = compile(&code(read));
+        let (reason, detail) = interpreted(&out, STEP);
+        assert_eq!(reason, Reason::Unsound, "{read}: {detail}");
+        assert!(detail.contains("main.ts:15:"), "{read}: {detail}");
+    }
+}

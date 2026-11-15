@@ -663,7 +663,7 @@ impl Scope<'_, '_> {
     }
 
     /// The events of `channel` from `since` on, if the call may read them.
-    fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
+    pub(crate) fn read_events(&mut self, channel: u32, since: f64) -> Result<Events, Fail> {
         if let Scope::Chunk { access, .. } = self {
             let r = access.channel(channel, READ).map_err(|s| {
                 (

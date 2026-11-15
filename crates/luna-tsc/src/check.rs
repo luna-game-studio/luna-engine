@@ -25,6 +25,7 @@ use crate::ir::{
 };
 use crate::{Contract, Reason};
 
+mod events;
 mod heap;
 
 /// 2^53: integers below it are exact doubles.
@@ -341,6 +342,8 @@ enum Obj {
     Luna(String),
     /// A global: `Math`, `Number`, `RangeError`, …
     Global(String),
+    /// The events a `chunk.events` read: the local that holds them and their record's shape.
+    Events { rust: String, shape: usize },
 }
 
 /// A typed expression or a compile-time object.
@@ -579,6 +582,7 @@ impl<'a> Ctx<'a> {
             vars: Vec::new(),
             temps: 0,
             guards: Vec::new(),
+            event_rows: HashMap::new(),
         };
         let r = fx.run();
         let new_shapes = std::mem::take(&mut fx.new_shapes);
@@ -745,6 +749,8 @@ struct Fx<'c, 'a> {
     temps: usize,
     /// The `if (i < a.length)` tests around the statement being typed.
     guards: Vec<heap::Guard>,
+    /// The variables of loops that count a channel's events, with the events' local.
+    event_rows: HashMap<SymbolId, String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1538,6 +1544,11 @@ impl<'c, 'a> Fx<'c, 'a> {
             };
             let mutable = self.mutated(sym);
             let rust = local(&id.name);
+            if !mutable && let Some((read, events)) = self.events_decl(&id.name, init)? {
+                out.push(read);
+                self.env.insert(sym, Bind::Obj(events));
+                continue;
+            }
             match self.value(init)? {
                 V::Obj(o) => {
                     if mutable {
@@ -1829,7 +1840,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn for_stmt(&mut self, f: &'a ForStatement<'a>, label: Option<String>) -> R<Vec<S>> {
-        if let Some(var) = self.rows_loop(f) {
+        if let Some((var, events)) = self.rows_loop(f) {
             let rust_label = self.new_label();
             self.loops.push(Loop {
                 label,
@@ -1838,10 +1849,15 @@ impl<'c, 'a> Fx<'c, 'a> {
             });
             let body = self.nested(&f.body);
             self.loops.pop();
-            return Ok(vec![S::Rows {
-                var,
-                label: rust_label,
-                body: body?,
+            let (label, body) = (rust_label, body?);
+            return Ok(vec![match events {
+                Some(events) => S::Count {
+                    var,
+                    events,
+                    label,
+                    body,
+                },
+                None => S::Rows { var, label, body },
             }]);
         }
         let mut out = Vec::new();
@@ -1885,7 +1901,8 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     /// `for (let i = 0; i < chunk.len; i++)` whose body never assigns `i`: the loop's variable.
-    fn rows_loop(&mut self, f: &'a ForStatement<'a>) -> Option<String> {
+    /// The same over a channel's events (`i < events.len`): the variable and the events' local.
+    fn rows_loop(&mut self, f: &'a ForStatement<'a>) -> Option<(String, Option<String>)> {
         let Some(ForStatementInit::VariableDeclaration(d)) = &f.init else {
             return None;
         };
@@ -1904,15 +1921,21 @@ impl<'c, 'a> Fx<'c, 'a> {
             return None;
         };
         let left = matches!(&t.left, Expression::Identifier(l) if self.symbol(l) == Some(sym));
-        let len = match &t.right {
-            Expression::StaticMemberExpression(m) if m.property.name == "len" => {
-                matches!(&m.object, Expression::Identifier(c) if matches!(self.local(c), Some(Bind::Obj(Obj::Chunk))))
-            }
-            _ => false,
+        let over = match &t.right {
+            Expression::StaticMemberExpression(m) if m.property.name == "len" => match &m.object {
+                Expression::Identifier(c) => match self.local(c) {
+                    Some(Bind::Obj(Obj::Chunk)) => Some(None),
+                    Some(Bind::Obj(Obj::Events { rust, .. })) => Some(Some(rust.clone())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
         };
-        if !left || !len || t.operator != BinaryOperator::LessThan {
+        if !left || t.operator != BinaryOperator::LessThan {
             return None;
         }
+        let events = over?;
         let update = f.update.as_ref()?;
         let steps = match update {
             Expression::UpdateExpression(u) => {
@@ -1940,17 +1963,25 @@ impl<'c, 'a> Fx<'c, 'a> {
             return None;
         }
         let rust = local(&id.name);
-        self.local_types
-            .insert(id.name.to_string(), Ty::Num(N::Index));
+        // A row of the chunk is an index of its columns; an event's number is a number that
+        // only its own events take.
+        let ty = match &events {
+            Some(e) => {
+                self.event_rows.insert(sym, e.clone());
+                Ty::Num(N::Int53(4294967296.0))
+            }
+            None => Ty::Num(N::Index),
+        };
+        self.local_types.insert(id.name.to_string(), ty.clone());
         self.env.insert(
             sym,
             Bind::Val {
                 rust: rust.clone(),
-                ty: Ty::Num(N::Index),
+                ty,
                 mutable: false,
             },
         );
-        Some(rust)
+        Some((rust, events))
     }
 
     fn while_stmt(
@@ -3062,6 +3093,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 Ok(V::Val(Expr::new(Ty::NUM, E::Step)))
             }
             (Obj::Chunk, "commands") => Ok(V::Obj(Obj::Commands)),
+            (Obj::Events { rust, .. }, _) => self.events_member(rust, p).map(V::Val),
             (Obj::Cx(_), "registry") => Ok(V::Obj(Obj::Registry)),
             (Obj::Cx(CxKind::Capability), "commands") => Ok(V::Obj(Obj::Commands)),
             (Obj::Cx(CxKind::Api { exclusive: true }), "commands") => Ok(V::Obj(Obj::Commands)),
@@ -3454,6 +3486,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     V::Obj(Obj::View(term)) => self.accessor(term, p, &args),
                     V::Obj(Obj::Chunk) => self.chunk_call(p, &args, c.span),
+                    V::Obj(Obj::Events { rust, shape }) => self.events_call(&rust, shape, p, &args),
                     V::Obj(Obj::Registry) if p == "get" => self.get(&args, c.span),
                     V::Obj(Obj::Commands) if p == "spawn" => self.spawn(&args, c.span),
                     V::Obj(Obj::Api { cap, table }) => self.api_call(cap, table, p, &args, c.span),
@@ -3549,7 +3582,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 Ok(Expr::new(Ty::NUM, E::EntityAt(Box::new(row))))
             }
             ("get", _) => self.get(args, span),
-            ("events", _) => construct("reads events (they compile later)"),
+            ("events", _) => construct("reads events other than into a `const`"),
             ("blob", _) => construct("reads a blob (blobs compile later)"),
             _ => construct(format!("calls `chunk.{p}` in a way that does not compile")),
         }
@@ -3972,6 +4005,7 @@ fn obj_name(o: &Obj) -> String {
         Obj::Fn(_) => "a function".into(),
         Obj::Luna(n) => format!("`{n}`"),
         Obj::Global(n) => format!("`{n}`"),
+        Obj::Events { .. } => "a channel's events".into(),
     }
 }
 

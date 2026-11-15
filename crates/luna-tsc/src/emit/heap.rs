@@ -205,7 +205,7 @@ impl Em<'_, '_> {
                     Head::Step => "step",
                     Head::Resimulating => "resimulating",
                 };
-                format!("{n}.{get}({})", self.expr(row))
+                format!("{n}.{get}({} as usize)", self.expr(row))
             }
             E::EvField {
                 name,
@@ -225,7 +225,7 @@ impl Em<'_, '_> {
                 };
                 let row = self.expr(row);
                 read(
-                    format!("{name}.record({row}).{}{at}", ident(&f.name)),
+                    format!("{name}.record({row} as usize).{}{at}", ident(&f.name)),
                     f.kind,
                 )
             }
@@ -371,7 +371,8 @@ impl Em<'_, '_> {
                 label,
                 body,
             } => format!(
-                "{i}{label}: for {var} in 0..{events}.len() {{\n{}{i}}}\n",
+                "{i}{label}: for {var} in 0..{events}.len() {{\n{}let {var} = {var} as f64;\n{}{i}}}\n",
+                indent(d + 1),
                 self.block(body, d + 1)
             ),
             S::Events {

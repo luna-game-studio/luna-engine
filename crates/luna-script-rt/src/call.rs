@@ -156,6 +156,53 @@ impl Call {
         }
     }
 
+    /// `chunk.events(channel, cursor)`: the channel's events from `cursor` on, checked as the
+    /// interpreted call checks them: the system's declaration first, then the cursor, a whole
+    /// number from 0 up.
+    pub fn events<T: Plain>(
+        &mut self,
+        site: u32,
+        channel: u32,
+        cursor: f64,
+    ) -> Result<Events<T>, Fault> {
+        let valid = cursor >= 0.0 && cursor.fract() == 0.0;
+        let mut next = if valid { cursor as u64 } else { 0 };
+        let events = self.host.read_events(channel, &mut next);
+        let events = events.map_err(|s| Fault::host(site, s))?;
+        if !valid {
+            let why = format!("{cursor} is not an event cursor");
+            return Err(Fault::status(site, status::INVALID, why));
+        }
+        let mut out = Events {
+            records: Vec::with_capacity(events.len()),
+            heads: Vec::with_capacity(events.len()),
+            next: next as f64,
+        };
+        for e in events {
+            if e.record.len() != size_of::<T>() {
+                return Err(Fault::host(site, status::INVALID));
+            }
+            let mut r: T = zeroed();
+            bytes_mut(&mut r).copy_from_slice(&e.record);
+            out.records.push(r);
+            out.heads
+                .push((e.seq as f64, e.step as f64, e.resimulating));
+        }
+        Ok(out)
+    }
+
+    /// The module's `n` cells: the captured numbers its functions write, which live as long
+    /// as the module's load.
+    pub fn cells(&mut self, site: u32, n: usize) -> Result<Cells<'_>, Fault> {
+        let p = self.host.cells().map_err(|s| Fault::host(site, s))?;
+        // SAFETY: the host's block holds the `n` numbers the library's description lists, is
+        // valid for the call, and nothing else reads or writes it while the call runs. A
+        // `Cell<f64>` is laid out as an `f64`.
+        Ok(Cells(unsafe {
+            std::slice::from_raw_parts(p.cast::<std::cell::Cell<f64>>(), n)
+        }))
+    }
+
     /// `commands.spawn([[C, values], …])`: the entity the spawn reserved.
     pub fn spawn(&mut self, site: u32, parts: &[(u32, &[u8])]) -> Result<f64, Fault> {
         let e = self.host.spawn_entity(parts);
@@ -374,6 +421,58 @@ impl<'a> Reader<'a> {
 thread_local! {
     /// The result of the last call that did not fit its buffer, until the host takes it.
     static PENDING: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The events one `chunk.events` read, in order.
+pub struct Events<T> {
+    records: Vec<T>,
+    /// Per event its `seq`, `step` and `resimulating`.
+    heads: Vec<(f64, f64, bool)>,
+    next: f64,
+}
+
+impl<T> Events<T> {
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// The cursor to read from next.
+    pub fn next(&self) -> f64 {
+        self.next
+    }
+
+    pub fn seq(&self, i: usize) -> f64 {
+        self.heads[i].0
+    }
+
+    pub fn step(&self, i: usize) -> f64 {
+        self.heads[i].1
+    }
+
+    pub fn resimulating(&self, i: usize) -> bool {
+        self.heads[i].2
+    }
+
+    pub fn record(&self, i: usize) -> &T {
+        &self.records[i]
+    }
+}
+
+/// The module's cells, by index.
+pub struct Cells<'a>(&'a [std::cell::Cell<f64>]);
+
+impl Cells<'_> {
+    pub fn get(&self, k: usize) -> f64 {
+        self.0[k].get()
+    }
+
+    pub fn set(&self, k: usize, v: f64) {
+        self.0[k].set(v);
+    }
 }
 
 /// Writes values encoded by type into a result buffer. A result longer than the buffer is
