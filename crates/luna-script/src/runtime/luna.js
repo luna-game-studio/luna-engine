@@ -838,6 +838,17 @@ function enter(id, len, caps, fresh) {
   return r;
 }
 
+/** The module's cells: the captured numbers its compiled callbacks write, which the host
+ *  keeps for this load. A file its library links reads and writes cell `k` as `cells[k]`. */
+const cells = new Proxy({}, {
+  get(_, k) { return raw.cell_get(+k); },
+  set(_, k, v) {
+    if (typeof v !== "number") throw new TypeError("a module cell holds a number");
+    raw.cell_set(+k, v);
+    return true;
+  },
+});
+
 /** Registers `fn`, which the library calls as `id` through the trampoline. */
 function script(id, sig, fn) {
   scripts.set(id, { sig, fn });
@@ -929,6 +940,7 @@ const cx = Object.freeze({ registry, commands, send, api: usedTable, invoke });
 // What the files a module library links import through `luna:contract`.
 handle.glue = Object.freeze({
   compiled, methods, enter, script, enumOf, cx, f64: argsF64, view: argsView, out: outF64, outView,
+  cells,
 });
 raw.invoke = function (index, args) {
   return capabilities[index](cx, JSON.parse(args));

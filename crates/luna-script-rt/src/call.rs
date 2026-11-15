@@ -99,11 +99,13 @@ pub fn finish<T>(cx: &Call, r: Result<T, Fault>) -> Result<T, i32> {
 /// The call of the host compiled code runs in: a chunk, a capability or an entry.
 pub struct Call {
     host: Host,
+    /// The module's cell block, once the call took it.
+    cells: Option<*const std::cell::Cell<f64>>,
 }
 
 impl Call {
     pub fn new(host: Host) -> Call {
-        Call { host }
+        Call { host, cells: None }
     }
 
     pub fn host(&self) -> Host {
@@ -145,15 +147,90 @@ impl Call {
         // SAFETY: the host writes exactly `size_of::<T>()` bytes or none.
         let dst =
             unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, size_of::<T>()) };
+        // SAFETY: the host wrote the component's bytes; `T` is its layout.
+        Ok((self.read_bytes(site, entity, component, dst)?).then(|| unsafe { v.assume_init() }))
+    }
+
+    /// [`Call::read`] into `dst`, the bytes of the component's layout: false, and nothing
+    /// written, when the entity has none.
+    pub fn read_bytes(
+        &mut self,
+        site: u32,
+        entity: f64,
+        component: u32,
+        dst: &mut [u8],
+    ) -> Result<bool, Fault> {
         match self
             .host
             .get(Entity::checked(site, entity)?, component, dst)
         {
-            // SAFETY: the host wrote the component's bytes; `T` is its layout.
-            Ok(()) => Ok(Some(unsafe { v.assume_init() })),
-            Err(status::NOT_FOUND) => Ok(None),
+            Ok(()) => Ok(true),
+            Err(status::NOT_FOUND) => Ok(false),
             Err(s) => Err(Fault::host(site, s)),
         }
+    }
+
+    /// `chunk.events(channel, cursor)`: the channel's events from `cursor` on, checked as the
+    /// interpreted call checks them: the system's declaration first, then the cursor, a whole
+    /// number from 0 up.
+    pub fn events<T: Plain>(
+        &mut self,
+        site: u32,
+        channel: u32,
+        cursor: f64,
+    ) -> Result<Events<T>, Fault> {
+        let valid = cursor >= 0.0 && cursor.fract() == 0.0;
+        let mut next = if valid { cursor as u64 } else { 0 };
+        let events = self.host.read_events(channel, &mut next);
+        let events = events.map_err(|s| Fault::host(site, s))?;
+        if !valid {
+            let why = format!("{cursor} is not an event cursor");
+            return Err(Fault::status(site, status::INVALID, why));
+        }
+        let mut out = Events {
+            site,
+            records: Vec::with_capacity(events.len()),
+            heads: Vec::with_capacity(events.len()),
+            next: next as f64,
+        };
+        for e in events {
+            if e.record.len() != size_of::<T>() {
+                return Err(Fault::host(site, status::INVALID));
+            }
+            let mut r: T = zeroed();
+            bytes_mut(&mut r).copy_from_slice(&e.record);
+            out.records.push(r);
+            out.heads
+                .push((e.seq as f64, e.step as f64, e.resimulating));
+        }
+        Ok(out)
+    }
+
+    /// The module's `n` cells: the captured numbers its callbacks write, which live as long
+    /// as the module's load.
+    fn cells(&mut self, site: u32, n: usize) -> Result<&[std::cell::Cell<f64>], Fault> {
+        let p = match self.cells {
+            Some(p) => p,
+            None => {
+                let p = self.host.cells().map_err(|s| Fault::host(site, s))?;
+                *self.cells.insert(p.cast())
+            }
+        };
+        // SAFETY: the host's block holds the `n` numbers the library's description lists, is
+        // valid for the call, and nothing else reads or writes it while the call runs. A
+        // `Cell<f64>` is laid out as an `f64`.
+        Ok(unsafe { std::slice::from_raw_parts(p, n) })
+    }
+
+    /// Cell `k` of the module's `n`.
+    pub fn cell(&mut self, site: u32, n: usize, k: usize) -> Result<f64, Fault> {
+        Ok(self.cells(site, n)?[k].get())
+    }
+
+    /// Writes cell `k` of the module's `n`.
+    pub fn set_cell(&mut self, site: u32, n: usize, k: usize, v: f64) -> Result<(), Fault> {
+        self.cells(site, n)?[k].set(v);
+        Ok(())
     }
 
     /// `commands.spawn([[C, values], …])`: the entity the spawn reserved.
@@ -215,10 +292,22 @@ impl Call {
         input: &I,
     ) -> Result<O, Fault> {
         let mut out: O = zeroed();
-        let r = self
-            .host
-            .api_call(api, entry, bytes(input), bytes_mut(&mut out));
-        r.map(|()| out).map_err(|s| Fault::host(site, s))
+        self.api_call_bytes(site, api, entry, bytes(input), bytes_mut(&mut out))?;
+        Ok(out)
+    }
+
+    /// [`Call::api_call`] over the records' bytes; `output` is zeroed first.
+    pub fn api_call_bytes(
+        &mut self,
+        site: u32,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), Fault> {
+        output.fill(0);
+        let r = self.host.api_call(api, entry, input, output);
+        r.map_err(|s| Fault::host(site, s))
     }
 
     /// `chunk.send(channel, record)`.
@@ -371,25 +460,119 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Writes values encoded by type into a result buffer.
+thread_local! {
+    /// The result of the last call that did not fit its buffer, until the host takes it.
+    static PENDING: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The events one `chunk.events` read, in order.
+pub struct Events<T> {
+    /// Where they were read.
+    site: u32,
+    records: Vec<T>,
+    /// Per event its `seq`, `step` and `resimulating`.
+    heads: Vec<(f64, f64, bool)>,
+    next: f64,
+}
+
+impl<T> Events<T> {
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// The cursor to read from next.
+    pub fn next(&self) -> f64 {
+        self.next
+    }
+
+    /// The fault of reading event `i`, which is none of those read. The compiler proves each
+    /// number it passes; one it got wrong fails the module where the events were read.
+    fn none(&self, i: usize) -> Fault {
+        let n = self.records.len();
+        let why = format!("event {i} is none of the {n} read");
+        Fault::throw(self.site, Throw::RangeError, &why)
+    }
+
+    fn head(&self, i: usize) -> Result<&(f64, f64, bool), Fault> {
+        self.heads.get(i).ok_or_else(|| self.none(i))
+    }
+
+    pub fn seq(&self, i: usize) -> Result<f64, Fault> {
+        self.head(i).map(|h| h.0)
+    }
+
+    pub fn step(&self, i: usize) -> Result<f64, Fault> {
+        self.head(i).map(|h| h.1)
+    }
+
+    pub fn resimulating(&self, i: usize) -> Result<bool, Fault> {
+        self.head(i).map(|h| h.2)
+    }
+
+    pub fn record(&self, i: usize) -> Result<&T, Fault> {
+        self.records.get(i).ok_or_else(|| self.none(i))
+    }
+}
+
+/// Writes values encoded by type into a result buffer. A result longer than the buffer is
+/// kept whole for the host to take with a buffer of its length.
 pub struct Writer<'a> {
     out: &'a mut [u8],
     at: usize,
+    /// The whole result, once it is past the buffer.
+    past: Vec<u8>,
 }
 
 impl<'a> Writer<'a> {
     pub fn new(out: &'a mut [u8]) -> Writer<'a> {
-        Writer { out, at: 0 }
+        Writer {
+            out,
+            at: 0,
+            past: Vec::new(),
+        }
     }
 
     fn put(&mut self, b: &[u8]) -> Result<(), i32> {
-        let to = self
-            .out
-            .get_mut(self.at..self.at + b.len())
-            .ok_or(status::LIMIT)?;
-        to.copy_from_slice(b);
-        self.at += b.len();
+        if self.past.is_empty() {
+            if let Some(to) = self.out.get_mut(self.at..self.at + b.len()) {
+                to.copy_from_slice(b);
+                self.at += b.len();
+                return Ok(());
+            }
+            self.past.extend_from_slice(&self.out[..self.at]);
+        }
+        self.past.extend_from_slice(b);
         Ok(())
+    }
+
+    /// The result's length. One longer than the buffer was not written to it: the host calls
+    /// function [`Writer::PENDING`] with a buffer of that length for it.
+    pub fn finish(self) -> usize {
+        if self.past.is_empty() {
+            return self.at;
+        }
+        let n = self.past.len();
+        PENDING.with(|p| *p.borrow_mut() = self.past);
+        n
+    }
+
+    /// The function id that names no function: a call of it copies the result the last call
+    /// kept into `out`.
+    pub const PENDING: u32 = u32::MAX;
+
+    /// The result the last call kept, copied to `out`: its length.
+    pub fn pending(out: &mut [u8]) -> Result<usize, i32> {
+        PENDING.with(|p| {
+            let p = std::mem::take(&mut *p.borrow_mut());
+            out.get_mut(..p.len())
+                .ok_or(status::LIMIT)?
+                .copy_from_slice(&p);
+            Ok(p.len())
+        })
     }
 
     pub fn number(&mut self, x: f64) -> Result<(), i32> {
@@ -411,10 +594,34 @@ impl<'a> Writer<'a> {
 
     /// How many bytes were written.
     pub fn len(&self) -> usize {
-        self.at
+        self.at.max(self.past.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.at == 0
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_that_was_not_read_is_a_fault_at_the_read_and_no_panic() {
+        let events = Events {
+            site: 7,
+            records: vec![1.5f64],
+            heads: vec![(4.0, 2.0, true)],
+            next: 5.0,
+        };
+        assert_eq!(events.record(0), Ok(&1.5));
+        assert_eq!(events.seq(0), Ok(4.0));
+        assert_eq!(events.step(0), Ok(2.0));
+        assert_eq!(events.resimulating(0), Ok(true));
+        let fault = Fault::throw(7, Throw::RangeError, "event 1 is none of the 1 read");
+        assert_eq!(events.record(1), Err(fault.clone()));
+        assert_eq!(events.seq(1), Err(fault.clone()));
+        assert_eq!(events.step(1), Err(fault.clone()));
+        assert_eq!(events.resimulating(1), Err(fault));
     }
 }

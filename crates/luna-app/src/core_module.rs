@@ -164,7 +164,7 @@ impl Module for CoreModule {
     fn docs(&self) -> Vec<crate::DocFile> {
         let mut files = crate::doc_files!("crates/luna-app/docs");
         files.extend(luna_ecs::DOCS.iter().flat_map(|d| d.1.iter().copied()));
-        files.extend([luna_abi::DOCS, DOCS].concat());
+        files.extend(crate::doc_files!("crates/luna-abi/docs"));
         files
     }
 
@@ -252,8 +252,9 @@ impl Module for CoreModule {
                 title: "Reload module".into(),
                 summary: "Disables and re-enables a module; a hot module picks up the new code from its file.".into(),
                 description: "Registry data is kept, so a reloaded hot module continues from the stored component \
-                              values. If the new code changes a component's layout the reload fails and the \
-                              module stays disabled."
+                              values. A component the module owns whose layout the new code changes \
+                              migrates its rows by field name. If the new code changes the layout \
+                              of a component it does not own, the reload fails and the module stays disabled."
                     .into(),
                 keywords: strings(&["module", "reload", "hot reload", "restart", "update code"]),
                 input_schema: name_schema(),
@@ -275,7 +276,11 @@ impl Module for CoreModule {
                               Fields with `count` > 1 are arrays. `default` holds the field values missing fields take \
                               (zero when absent). `flags` lists `output` and `managed` (written by their owner only), \
                               `transient` (not saved) and `rollback` (kept in rollback history). script.eval reads \
-                              and writes them by these names and fields through `luna.registry`."
+                              and writes them by these names and fields through `luna.registry`. Each field is \
+                              `{name, offset, kind, count}` plus, when the field has one, a `hint` saying what its \
+                              values mean: `{unit: \"kg\"}`, `{values: {static: 0, dynamic: 2}}` (an enum), \
+                              `{flags: {contacts: 1}}` (one-bit masks), `{color: \"linear\"}` or \
+                              `{color: \"srgb\"}`, or `{symbol: true}` (a `u32` holding a symbol)."
                     .into(),
                 keywords: strings(&["component", "type", "schema", "layout", "reflect", "fields"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "components": { "type": "array" } } })),
@@ -314,8 +319,11 @@ impl Module for CoreModule {
                               module), ties going to the earlier loaded module, then the earlier registered system. \
                               In `fixed`, systems without constraints sit at the label `fixed.gameplay`: after the \
                               systems `before` it, before the systems `after` it. \
-                              `access` lists the query terms and what the system reads, writes, sends and reads \
-                              beyond them; debug builds fault a module whose system touches anything else. \
+                              `access` lists the query (`terms`, `with`, `without`, `changed`) and, beyond it, the \
+                              components the system reads and writes (`reads`, `writes`), the blobs it reads and \
+                              writes (`blob_reads`, `blob_writes`), the channels it sends to (`sends`) and the \
+                              channels whose events it reads (`reads_events`); debug builds fault a module whose \
+                              system touches anything else. \
                               `exclusive` systems get the whole Registry and are not checked. `parallel` is the \
                               system's switch: on, its rows run in ranges on the thread pool."
                     .into(),
@@ -331,12 +339,6 @@ impl Module for CoreModule {
         docs_capabilities(ctx)
     }
 }
-
-/// The core's doc files: modules, capabilities, the invoke boundary and docs themselves.
-pub(crate) const DOCS: &[crate::DocFile] = &[(
-    "crates/luna-app/docs/core.luna",
-    include_str!("../docs/core.luna"),
-)];
 
 fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let kinds = luna_abi::docs::KINDS;

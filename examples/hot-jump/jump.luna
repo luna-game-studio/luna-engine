@@ -3,6 +3,5 @@
 [module jump]
 version = "0.1.0"
 abi = "2.4"
-docs = "docs"
 
 [requires luna.platform version="*"]

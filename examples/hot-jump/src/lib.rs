@@ -54,7 +54,7 @@ impl HotModule for JumpModule {
             id: "jump.count",
             title: "Jump presses",
             summary: "Presses of the jump action seen by fixed steps, and how many steps saw it.",
-            description: "Counted from the action's StepInput in every fixed step.",
+            description: "The module's fixed-step system reads each action's `luna-platform-module::StepInput` and adds the presses of the `jump` action, so a press counts once whether its frame ran zero, one or several fixed steps. Returns `{presses, steps}`.",
             keywords: &["jump", "input", "action"],
             effects: "read_only",
             idempotent: true,
@@ -93,8 +93,4 @@ impl HotModule for JumpModule {
     }
 }
 
-luna_abi::luna_module!(
-    JumpModule,
-    manifest = "jump.luna",
-    docs = ["docs/jump.luna"]
-);
+luna_abi::luna_module!(JumpModule, manifest = "jump.luna");

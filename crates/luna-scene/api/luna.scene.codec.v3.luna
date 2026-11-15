@@ -1,7 +1,6 @@
 [api luna.scene.codec.v3 minor=0]
 
 [function register since=0 thread=exclusive]
-doc = "Makes the API table named by symbol `codec` the codec of the blob named by symbol `blob` in entity files. The codec table's entry 0 (`decode`) reads one value of the data model as JSON (`{\"kind\": \"box\", \"half_extents\": [2, 1, 2]}`) from blob `luna-scene::value` of the `luna-scene::BlobRef` entity and writes blob `blob` there; entry 1 (`encode`) writes blob `blob` there as such JSON into `luna-scene::value`, or writes nothing for bytes it has no value for, which files then hold as `{\"base64\": \"…\"}`; a `{\"base64\": \"…\"}` value is read as bytes without the codec; both are `exclusive` with output `luna-scene::Empty`. A later registration for the same blob replaces the codec. `NOT_FOUND` if a symbol is not interned."
 status = [OK, NOT_FOUND]
 input.name = luna-scene::CodecName
 input.size = 8

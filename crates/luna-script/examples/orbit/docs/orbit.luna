@@ -1,8 +1,0 @@
-// Structured docs of the example orbit script module.
-[docs]
-
-[entry example.orbit kind=singleton]
-summary = "The example orbit's singleton: the parent its bodies orbit."
-
-[entry orbit.spawn kind=capability]
-summary = "Spawns `count` bodies orbiting the `example.orbit` singleton; returns their entities."

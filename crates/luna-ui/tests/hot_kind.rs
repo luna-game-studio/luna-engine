@@ -37,13 +37,6 @@ fn install(test: &str) -> PathBuf {
         dir.join("badge.luna"),
     )
     .unwrap();
-    let workspace = workspace();
-    let docs = dir.join("docs");
-    std::fs::create_dir_all(&docs).unwrap();
-    for f in std::fs::read_dir(workspace.join("examples/hot-ui/docs")).unwrap() {
-        let f = f.unwrap().path();
-        std::fs::copy(&f, docs.join(f.file_name().unwrap())).unwrap();
-    }
     dst
 }
 

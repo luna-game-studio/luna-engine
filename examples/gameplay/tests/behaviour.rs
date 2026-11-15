@@ -97,7 +97,10 @@ fn engine() -> App {
     app.add_module(luna_script::ScriptHost).unwrap();
     let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
     let settings = app.registry.get_mut::<luna_script::ScriptSettings>(host);
-    settings.unwrap().eval = 1;
+    let settings = settings.unwrap();
+    settings.eval = 1;
+    // A saved script file reloads `game.combat` while a debug build runs.
+    settings.watch_ms = if cfg!(debug_assertions) { 250 } else { 0 };
     app
 }
 
@@ -162,6 +165,25 @@ fn the_script_module_passes_the_damage_zone_behaviour_on_every_backend() {
 #[test]
 fn the_script_module_keeps_the_module_contract_and_passes_its_tests() {
     luna_script::testing::check_script_module(script_app, "scripts/combat").unwrap();
+}
+
+#[test]
+fn the_gameplay_behaviour_test_passes_with_game_combat_compiled() {
+    let built = luna_script::testing::build_library(script_app, "scripts/combat").unwrap();
+    // Registration (`load`) runs interpreted by rule; both systems compile.
+    let report = built.output.report.json();
+    assert_eq!(
+        (report["compiled"].clone(), report["interpreted"].clone()),
+        (json!(2), json!(1)),
+        "{report:#}"
+    );
+    let mut app = engine();
+    let library = luna_script::Library::File(built.library);
+    luna_script::add_library(&mut app, "game.combat", library);
+    luna_script::load(&mut app, SCRIPT).unwrap();
+    let before = luna_script::testing::compiled_calls();
+    through_app(app);
+    assert!(luna_script::testing::compiled_calls() > before);
 }
 
 fn workspace() -> PathBuf {

@@ -30,8 +30,9 @@ fn root() -> PathBuf {
 }
 
 /// `harness/assert.js` and `harness/sta.js` in the compiled subset: `assert.sameValue` of
-/// numbers (`sameValue`) and of booleans (`sameBool`), `assert.notSameValue`, `assert` (`ok`)
-/// and `Test262Error` (a `FAILED` status), with test262's messages.
+/// numbers (`sameValue`) and of booleans (`sameBool`), `assert.notSameValue`, `assert` (`ok`),
+/// `assert.compareArray` of arrays of numbers and `Test262Error` (a `FAILED` status), with
+/// test262's messages.
 const HARNESS: &str = r#"import { capability, Status } from "luna";
 import type { CapabilityContext } from "luna";
 
@@ -62,6 +63,19 @@ function sameBool(actual: boolean, expected: boolean): void {
 
 function ok(value: boolean): void {
   if (!value) throw new Status("FAILED", "Expected true but got false");
+}
+
+function compareArray(actual: number[], expected: number[]): void {
+  if (actual.length !== expected.length) {
+    throw new Status("FAILED", `Actual and expected should have the same contents (${actual.length} and ${expected.length} elements)`);
+  }
+  for (let k = 0; k < actual.length; k++) {
+    const a = actual[k] ?? 0, e = expected[k] ?? 0;
+    const same = a === e ? a !== 0 || 1 / a === 1 / e : a !== a && e !== e;
+    if (!same) {
+      throw new Status("FAILED", `Actual and expected should have the same contents («${a}» and «${e}» at ${k})`);
+    }
+  }
 }
 
 "#;
@@ -138,7 +152,7 @@ fn outside(source: &str) -> Option<String> {
     let includes = front(source, "includes").unwrap_or_default();
     let more = includes
         .iter()
-        .find(|i| !["assert.js", "sta.js"].contains(&i.as_str()));
+        .find(|i| !["assert.js", "sta.js", "compareArray.js"].contains(&i.as_str()));
     more.map(|i| format!("includes `{i}`"))
 }
 
@@ -200,6 +214,7 @@ impl<'a> Visit<'a> for Harness<'_> {
                     "sameValue" if bools => Some(format!("sameBool({a}, {b})")),
                     "sameValue" => Some(format!("sameValue({a}, {b})")),
                     "notSameValue" => Some(format!("notSameValue({a}, {b})")),
+                    "compareArray" => Some(format!("compareArray({a}, {b})")),
                     _ => None,
                 }
             }
@@ -313,7 +328,7 @@ fn skipped(tests: &[Test], classes: &[Result<String, String>]) -> BTreeMap<Strin
 }
 
 #[test]
-fn the_admitted_test262_tests_pass_in_both_forms() {
+fn the_test262_subset_passes_in_every_form() {
     let tests = tests();
     let classes = classify(&tests);
     let admitted: Vec<(&Test, &str)> = tests
@@ -324,7 +339,7 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
     assert!(admitted.len() >= 100, "{} admitted", admitted.len());
     // Last, a test that calls every helper and must fail, so a harness that passes everything
     // fails this.
-    let wrong = "ok(true); sameBool(false, false); notSameValue(1, 2); sameValue(0, -0);";
+    let wrong = "ok(true); sameBool(false, false); notSameValue(1, 2); compareArray([0, 1], [0, 1]); sameValue(0, -0);";
     let names = admitted
         .iter()
         .map(|(t, _)| t.path.as_str())
@@ -338,7 +353,13 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
         assert_eq!(e.form, Form::Compiled, "{key}: {}", e.detail);
     }
     // The harness compiles too, so the comparisons are compiled code's.
-    for helper in ["sameValue", "notSameValue", "sameBool", "ok"] {
+    for helper in [
+        "sameValue",
+        "notSameValue",
+        "sameBool",
+        "ok",
+        "compareArray",
+    ] {
         let e = built.output.entry(&format!("main.ts#{helper}"));
         let form = e.map(|e| (e.form, e.detail.as_str()));
         assert_eq!(
@@ -347,8 +368,8 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
             "{helper}: {form:?}"
         );
     }
-    let run = |library: Option<&Path>| {
-        let mut app = app(MODULE, &source, library);
+    let run = |form: Run| {
+        let mut app = app_in(MODULE, &source, form);
         let mut results = Vec::new();
         for (k, name) in names.iter().enumerate() {
             let r = result(app.invoke(&format!("{MODULE}.t{k}"), json!({})));
@@ -356,13 +377,29 @@ fn the_admitted_test262_tests_pass_in_both_forms() {
             assert_eq!(state, Some(ModuleState::Enabled), "{name}: {error}");
             results.push(format!("{name}: {r}"));
         }
-        results
+        // The tests whose handler ran the typed tier's code: it keeps one with an array
+        // interpreted, and that one enters the harness's helpers it calls.
+        let d = app.invoke("script.describe", json!({ "module": MODULE }));
+        let d = d.unwrap();
+        let tiered = (d["functions"].as_array().into_iter().flatten())
+            .filter(|f| f["form"] == "jit" && keys.iter().any(|k| f["key"] == *k))
+            .count();
+        (results, tiered as u64)
     };
-    let mut interpreted = run(None);
-    let before = luna_script::testing::compiled_calls();
-    assert_eq!(run(Some(&built.library)), interpreted);
-    let calls = luna_script::testing::compiled_calls() - before;
-    assert_eq!(calls, names.len() as u64, "calls that ran compiled");
+    let (mut interpreted, _) = run(Run::Interpreted);
+    for form in [Run::Library(&built.library), Run::Tier] {
+        let before = luna_script::testing::compiled_calls();
+        let (results, tiered) = run(form);
+        assert_eq!(results, interpreted, "{}", form.name());
+        let calls = luna_script::testing::compiled_calls() - before;
+        match form {
+            Run::Tier => {
+                assert!(tiered >= 100, "{tiered} tests ran the typed tier's code");
+                assert!(calls >= tiered, "{calls} calls ran the typed tier");
+            }
+            _ => assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name()),
+        }
+    }
     let last = interpreted.pop().expect("the wrong value");
     assert!(
         last.contains("Expected SameValue(«0», «0») to be true"),
