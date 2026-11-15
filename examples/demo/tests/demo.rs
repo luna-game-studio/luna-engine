@@ -7,7 +7,7 @@ use luna::luna_platform::Instant;
 use luna::luna_renderer::{Backend, Camera, RendererConfig, Target};
 use luna::luna_scene::Transform;
 use luna::{App, InputEvent, KeyCode, MouseButton, PlatformFrame, Time};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn demo() -> App {
     luna_demo::app(RendererConfig {
@@ -503,13 +503,7 @@ fn every_declaration_of_every_module_has_a_doc() {
     let mut app = demo();
     app.add_module(luna::luna_logic::LogicModule).unwrap();
     let mut wanted: Vec<(&str, String)> = Vec::new();
-    // shortcut: luna.i18n has no docs directory yet, so its components are left out; drop
-    // this filter when it gets one.
-    let modules = app
-        .modules()
-        .into_iter()
-        .filter(|m| m.manifest.name != "luna.i18n");
-    for m in modules {
+    for m in app.modules() {
         let Some(exports) = app.exports(&m.manifest.name) else {
             continue;
         };
@@ -529,6 +523,13 @@ fn every_declaration_of_every_module_has_a_doc() {
             .into_iter()
             .map(|c| ("capability", c)),
     );
+    let singletons = app.registry.singletons().map(|(n, _)| n.to_string());
+    wanted.extend(
+        singletons
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|s| ("singleton", s)),
+    );
     let abi: serde_json::Value =
         serde_json::from_str(include_str!("../../../crates/luna-abi/abi.json")).unwrap();
     for f in abi["functions"].as_array().unwrap() {
@@ -540,9 +541,36 @@ fn every_declaration_of_every_module_has_a_doc() {
     }
     let mut missing = Vec::new();
     for (kind, id) in &wanted {
-        let got = app.invoke("docs.get", json!({ "id": id }));
-        if got.is_err() || got.as_ref().unwrap()["entry"]["kind"] != *kind {
+        let Ok(got) = app.invoke("docs.get", json!({ "id": id })) else {
             missing.push(format!("{kind} {id}"));
+            continue;
+        };
+        let e = &got["entry"];
+        if e["kind"] != *kind || e["summary"].as_str().is_none_or(str::is_empty) {
+            missing.push(format!("{kind} {id}"));
+        }
+        if *kind != "capability" {
+            continue;
+        }
+        // A capability's params are its input schema's properties, each with its description.
+        let schema = &got["capability"]["input_schema"]["properties"];
+        let described = schema.as_object().into_iter().flatten();
+        let mut want: Vec<(String, Value)> = described
+            .map(|(n, p)| (n.clone(), p["description"].clone()))
+            .collect();
+        let params = e["params"].as_array().into_iter().flatten();
+        let mut got: Vec<(String, Value)> = params
+            .map(|p| {
+                (
+                    p["name"].as_str().unwrap().to_string(),
+                    p["summary"].clone(),
+                )
+            })
+            .collect();
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        if got != want {
+            missing.push(format!("{kind} {id}: params {got:?}, its schema {want:?}"));
         }
     }
     assert!(wanted.len() > 500, "{} declarations", wanted.len());

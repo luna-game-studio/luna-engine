@@ -185,10 +185,15 @@ fn a_c_function_s_doc_comment_and_a_host_function_s_abi_json_doc_are_not_read() 
         summary.as_str().unwrap().starts_with("Puts the doc entry"),
         "{summary}"
     );
-    let capi = file("crates/luna-capi/src/lib.rs");
+    // The `///` cbindgen copies into `luna.h` still says "Writes": the file was served.
+    let capi = file("crates/luna-capi/src/module.rs");
+    let before = &capi[..capi
+        .find("pub unsafe extern \"C\" fn luna_docs_get(")
+        .unwrap()];
+    let comment = before.rsplit("\n\n").next().unwrap();
     assert!(
-        !capi.contains("/// Puts the doc entry"),
-        "the comment is not the source"
+        comment.starts_with("/// Writes the doc entry `id`"),
+        "luna_docs_get's comment: {comment}"
     );
 }
 
