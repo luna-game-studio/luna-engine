@@ -406,6 +406,30 @@ pub(crate) fn set_args(registry: &mut Registry, e: Entity, slot: &str, args: &Ar
     };
 }
 
+/// Makes `to`'s key `from`'s, with the key's arguments; writes nothing when they match.
+pub(crate) fn copy_key(registry: &mut Registry, from: Entity, to: Entity) {
+    let key = registry.get::<UiText>(from).map_or(0, |t| t.key);
+    let was = registry.get::<UiText>(to).copied();
+    if was.map_or(0, |t| t.key) != key {
+        registry.insert(
+            to,
+            (UiText {
+                key,
+                ..was.unwrap_or_default()
+            },),
+        );
+    }
+    let id = registry.register_blob(TEXT_ARGS_BLOB);
+    if registry.blob(from, id).is_none() && registry.blob(to, id).is_none() {
+        return;
+    }
+    let args = |e: Entity| slot_args(&args_object(registry.blob(e, id)), "");
+    let (own, given) = (args(to), args(from));
+    if own != given {
+        set_args(registry, to, "", &given);
+    }
+}
+
 /// The JSON object a `text_args` blob holds; empty when there is none.
 fn args_object(bytes: Option<&[u8]>) -> serde_json::Map<String, serde_json::Value> {
     match bytes.and_then(|b| serde_json::from_slice(b).ok()) {

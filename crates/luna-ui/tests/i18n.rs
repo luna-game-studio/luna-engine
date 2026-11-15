@@ -548,6 +548,29 @@ fn a_tab_container_page_key_titles_its_tab() {
 }
 
 #[test]
+fn a_page_whose_key_goes_titles_its_tab_by_its_name_again() {
+    let mut ui = ui();
+    let c = placed(&mut ui, "tab_container");
+    set_size(ui.registry(), c, [300.0, 200.0], false).unwrap();
+    let page = ui.spawn("control", c);
+    let w = ui.registry();
+    let name = w.register_blob(NAME_BLOB);
+    w.set_blob(page, name, b"Page".to_vec());
+    let physics = msg("demo.settings").with(args! { title: msg("demo.physics") });
+    text::set_text(w, page, physics);
+    ui.step();
+    assert_eq!(tab_title(ui.registry(), c, 0), "Physics settings");
+    switch(&mut ui, "zh-Hans");
+    assert_eq!(tab_title(ui.registry(), c, 0), "物理设置");
+
+    ui.registry().remove::<text::UiText>(page);
+    ui.step();
+    assert_eq!(tab_title(ui.registry(), c, 0), "Page");
+    switch(&mut ui, "en");
+    assert_eq!(tab_title(ui.registry(), c, 0), "Page");
+}
+
+#[test]
 fn a_helper_given_a_message_binds_and_given_plain_text_clears_the_binding() {
     let mut ui = ui();
     let root = ui.root;
