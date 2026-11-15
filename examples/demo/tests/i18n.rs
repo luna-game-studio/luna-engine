@@ -2,6 +2,11 @@
 //! menu, the window title, the starting language, `en-XA`, and the web pack's languages and
 //! cut Chinese font.
 
+use luna::luna_renderer::{Backend, RendererConfig, Target};
+use luna::luna_ui::text;
+use luna::luna_ui::{UiNode, set_screen_size};
+use luna::{App, Entity};
+
 /// The demo's string tables.
 const STRINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/strings");
 
@@ -54,4 +59,63 @@ fn messages(toml: &str) -> Vec<(String, serde_json::Map<String, serde_json::Valu
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// The demo on the null renderer, its player's languages `system`, after three frames.
+fn demo(system: &[&str]) -> App {
+    luna::luna_i18n::testing::set_system_languages(system);
+    let mut app = luna_demo::app(RendererConfig {
+        target: Target::Offscreen {
+            width: 1280,
+            height: 720,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    });
+    set_screen_size(&mut app.registry, [1280.0, 720.0], 1.0);
+    for _ in 0..3 {
+        app.update();
+    }
+    app
+}
+
+/// Asks for `tag` and runs the frames that switch to it and lay it out.
+fn switch(app: &mut App, tag: &str) {
+    luna::luna_i18n::set_language(&mut app.registry, tag).unwrap();
+    for _ in 0..2 {
+        app.update();
+    }
+}
+
+/// The UI nodes.
+fn nodes(app: &mut App) -> Vec<Entity> {
+    let mut out = Vec::new();
+    let w = &mut app.registry;
+    w.query::<(Entity, &UiNode)>()
+        .for_each(w, |(e, _)| out.push(e));
+    out
+}
+
+/// What every UI node shows.
+fn shown(app: &mut App) -> Vec<String> {
+    let nodes = nodes(app);
+    nodes
+        .into_iter()
+        .map(|e| text::shown(&app.registry, e))
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+#[test]
+fn the_demo_starts_in_the_first_system_language_it_has() {
+    let mut app = demo(&["fr-FR", "zh-CN"]);
+    assert_eq!(luna::luna_i18n::language(&app.registry), "zh-CN");
+    let said = shown(&mut app);
+    assert!(said.iter().any(|s| s == "luna 界面"), "{said:?}");
+    drop(app);
+
+    let mut app = demo(&["fr-FR", "de-DE"]);
+    assert_eq!(luna::luna_i18n::language(&app.registry), "en");
+    let said = shown(&mut app);
+    assert!(said.iter().any(|s| s == "luna UI"), "{said:?}");
 }
