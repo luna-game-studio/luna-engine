@@ -162,16 +162,9 @@ impl Module for CoreModule {
     }
 
     fn docs(&self) -> Vec<crate::DocFile> {
-        let mut files = crate::doc_files!(
-            "crates/luna-app/docs/disable_enable.md",
-            "crates/luna-app/docs/edit_entities.md",
-            "crates/luna-app/docs/find.md",
-            "crates/luna-app/docs/hot_reload.md",
-            "crates/luna-app/docs/save_restore.md",
-            "crates/luna-app/docs/write.md",
-            "crates/luna-app/docs/zh-CN.docs.toml",
-        );
-        files.extend([luna_abi::DOCS, luna_ecs::DOCS, DOCS].concat());
+        let mut files = crate::doc_files!("crates/luna-app/docs");
+        files.extend(luna_ecs::DOCS.iter().flat_map(|d| d.1.iter().copied()));
+        files.extend([luna_abi::DOCS, DOCS].concat());
         files
     }
 

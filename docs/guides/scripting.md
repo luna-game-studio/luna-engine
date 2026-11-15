@@ -22,12 +22,13 @@ A module is one directory:
 
 ```text
 crates/luna-script/examples/guide/
-  spin.luna          the manifest, read before any code runs
-  spin.ts            the entry module: exports load (and optionally unload)
-  spin.test.ts       its tests (§13)
-  docs/spin.luna     reference entries, as for any module
-  docs/<name>.md     operations, as for any module
-  api/<table>.luna   API tables it provides, with their .lock.luna (§7)
+  spin.luna               the manifest, read before any code runs
+  spin.ts                 the entry module: exports load (and optionally unload)
+  spin.test.ts            its tests (§13)
+  docs/component/Spin.md  the Spin component's docs; its fields come from component()
+  docs/<name>.md          operations, as for any module
+  docs/*.luna             other reference entries, as for any module
+  api/<table>.luna        API tables it provides, with their .lock.luna (§7)
 ```
 
 The manifest is the module manifest in the text format (kind `module`), the same fields as a hot module's: a `[module <name>]` header, the fields as lines, and a `[requires <module> version=…]` section per requirement. The entry file is its stem with `.ts` (or `.js`). `limits` applies only when the module runs sandboxed (§10):

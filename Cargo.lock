@@ -2544,6 +2544,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.2",
  "luna",
+ "luna-abi",
  "luna-data",
  "luna-docs-http",
  "luna-example-gameplay",
@@ -2572,6 +2573,7 @@ dependencies = [
 name = "luna-ecs"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "rayon",
 ]
 
@@ -2579,6 +2581,7 @@ dependencies = [
 name = "luna-example-gameplay"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "luna-agent-link",
  "luna-app",
  "luna-capi",
@@ -2668,6 +2671,7 @@ dependencies = [
 name = "luna-logic"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "rayon",
@@ -2760,6 +2764,7 @@ dependencies = [
 name = "luna-platform-module"
 version = "0.1.0"
 dependencies = [
+ "luna-abi",
  "luna-app",
  "luna-ecs",
  "luna-example-hot-counter",

@@ -75,15 +75,7 @@ impl Module for CombatModule {
     }
 
     fn docs(&self) -> Vec<DocFile> {
-        let mut files = luna_app::doc_files!(
-            "examples/gameplay/docs/damage_zone.md",
-            "examples/gameplay/docs/zh-CN.docs.toml",
-        );
-        files.push((
-            "examples/gameplay/docs/combat.luna",
-            include_str!("../docs/combat.luna"),
-        ));
-        files
+        luna_app::doc_files!("examples/gameplay/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -163,7 +155,7 @@ impl Module for CombatModule {
 
 A system keeps its channel cursors in its closure: they are caches, rebuilt at load.
 
-The module ships its docs in `docs/`: `docs/combat.luna` (kind `docs`: an `[entry <id> kind=…]` section per entry, each followed by its `[example]` sections) holds an entry for each component and the channel, and `docs/damage_zone.md` the operation `op.combat.damage_zone`, a Markdown file whose TOML front matter between `+++` lines holds its id, summary, keywords and `refs`, followed by its goal, its steps as an ordered list and a `## Example:` section whose fenced `invoke` block the docs check runs. `docs/zh-CN.docs.toml` is the directory's Chinese translation table: a TOML table per translated entry under its quoted id (`["op.combat.damage_zone"]`), here with the Chinese summary and search terms and `source`, the hash of the English it was made from; a key left out (the goal, the steps) is served in English. `luna_app::doc_files!` embeds the Markdown and the table natively; the web build takes the operations and their translations from the pack. The engine loads them with the module and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same files beside its manifest.
+The module ships its docs in `docs/`, Markdown files whose TOML front matter between `+++` lines holds each entry's id, summary and search terms. `docs/damage_zone.md` is the operation `op.combat.damage_zone`: its front matter also holds `refs`, followed by its goal, its steps as an ordered list and a `## Example:` section whose fenced `invoke` block the docs check runs. Each component and the channel has its own file, named for the part of its id after `::`: `docs/component/Health.md`, `docs/component/DamageZone.md`, `docs/component/Inside.md` and `docs/channel/HitEvent.md`, each with its summary, its details as Markdown and its `## Example:` sections. Their fields, with their types and units, come from the registered descriptors and are never written in the files; a `## Fields` list (`` - `count`: How many are inside. ``) describes a field where that helps, and the docs check fails an item naming no field. `docs/zh-CN.docs.toml` is the directory's Chinese translation table: a TOML table per translated entry under its quoted id (`["op.combat.damage_zone"]`), here with the Chinese summary and search terms and `source`, the hash of the English it was made from; a key left out (the goal, the steps) is served in English, and a component's described field is translated as `fields.<name>`. The crate's `build.rs` lists every Markdown file of the directory and of its `component/` and `channel/` directories, and the table, with `luna_abi::docs::embed_files(&["docs"])` (`luna-abi` as a build-dependency), and `luna_app::doc_files!("examples/gameplay/docs")` embeds them natively; the web build takes the entries and their translations from the pack. The engine loads them with the module, joins each component's and channel's file with what the module registered, and serves them through `docs.search` and `docs.get`; the hot module's `docs = "docs"` names the same files beside its manifest.
 
 ## 4. As a hot module
 

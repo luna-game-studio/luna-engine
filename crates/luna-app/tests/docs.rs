@@ -2,6 +2,7 @@ use luna_app::{
     App, CapError, CapabilityDesc, DocEntry, DocExample, DocFile, Effects, Module, ModuleContext,
     ModuleError, ModuleManifest, parse_operation,
 };
+use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, FieldHint, ScalarKind, Unit};
 use serde_json::{Value, json};
 
 const SPEED_UP: &str = r#"+++
@@ -202,6 +203,29 @@ since = "0.1.0"
 see_also = [game.spin.speed_up]
 "#;
 
+/// The layout of the spin module's wheel, and of the record of its `Turned` channel: an angle in
+/// radians, a speed and four spokes.
+fn wheel_desc(name: &str) -> ComponentDesc {
+    let field = |name: &str, offset, kind, count, hint| FieldDesc {
+        name: name.into(),
+        offset,
+        kind,
+        count,
+        hint,
+    };
+    ComponentDesc {
+        name: name.into(),
+        size: 24,
+        align: 4,
+        fields: vec![
+            field("angle", 0, ScalarKind::F32, 1, FieldHint::Unit(Unit::Rad)),
+            field("speed", 4, ScalarKind::F32, 1, FieldHint::None),
+            field("spokes", 8, ScalarKind::U32, 4, FieldHint::None),
+        ],
+        ..Default::default()
+    }
+}
+
 /// The spin module, with doc files beyond its reference entries and its operation.
 struct Spin(Vec<DocFile>);
 
@@ -226,6 +250,13 @@ impl Module for Spin {
         files
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let registry = ctx.registry();
+        registry.register_dynamic(wheel_desc("game-spin::Wheel"))?;
+        registry.register_channel(ChannelDesc {
+            record: wheel_desc("game-spin::Turned"),
+            capacity: 8,
+            payload_bytes: 0,
+        })?;
         ctx.capability(
             CapabilityDesc {
                 title: "Get spin".into(),
@@ -377,12 +408,11 @@ const DIAL_DOCS: &str = r#"
 [entry dial.turn.set kind=capability]
 summary = "Turns the dial: sets the dial's turn."
 
-[entry game-dial::Dial kind=component]
-summary = "Where a dial points; set it to turn the dial."
-
-[example lang=eval]
-code = "return 1;"
 "#;
+
+const DIAL_FILE: &str = "+++\nid = \"game-dial::Dial\"\n\
+                         summary = \"Where a dial points; set it to turn the dial.\"\n+++\n\n\
+                         ## Example\n\n```eval\nreturn 1;\n```\n";
 
 struct Dial;
 
@@ -391,9 +421,14 @@ impl Module for Dial {
         ModuleManifest::new("game.dial", "0.1.0")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-dial/docs/dial.luna", DIAL_DOCS)]
+        vec![
+            ("crates/game-dial/docs/dial.luna", DIAL_DOCS),
+            ("crates/game-dial/docs/component/Dial.md", DIAL_FILE),
+        ]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry()
+            .register_dynamic(ComponentDesc::opaque("game-dial::Dial", 4, 4))?;
         ctx.capability(
             CapabilityDesc {
                 title: "Turn dial".into(),
@@ -979,4 +1014,495 @@ fn a_translation_from_the_module_whose_entry_lost_its_id_is_not_served() {
     assert_eq!(hit.map(|h| (&h["lang"], &h["summary"])), Some(english));
     let got = get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap();
     assert_eq!((&got["entry"]["lang"], &got["entry"]["summary"]), english);
+}
+
+/// The wheel component's file: front matter, details, two of its three fields described (in
+/// another order than the descriptor's) and an example.
+const WHEEL: &str = r#"+++
+id = "game-spin::Wheel"
+summary = "A wheel that spins."
+keywords = ["wheel", "rotor"]
+see_also = ["spin.get"]
+since = "0.2.0"
++++
+
+The wheel turns about its axle,
+`speed` radians each second.
+
+## Fields
+
+- `speed`: How fast it turns,
+  in radians a second.
+- `angle`: How far it has turned.
+
+## Example: read the wheel
+
+```eval
+return 1;
+```
+"#;
+
+/// The spin module's wheel file, by its name in the docs directory.
+const WHEEL_FILE: &str = "component/Wheel.md";
+
+#[test]
+fn a_component_file_gives_its_summary_details_field_descriptions_and_examples() {
+    let mut app = spinning_with(&[(WHEEL_FILE, WHEEL)]);
+    let got = get(&mut app, "game-spin::Wheel").unwrap();
+    assert_eq!(got["module"], "game.spin");
+    let e = &got["entry"];
+    assert_eq!(
+        (&e["kind"], &e["summary"], &e["lang"]),
+        (
+            &json!("component"),
+            &json!("A wheel that spins."),
+            &json!("en")
+        )
+    );
+    assert_eq!(
+        e["details"],
+        "The wheel turns about its axle,\n`speed` radians each second."
+    );
+    assert_eq!(e["keywords"], json!(["wheel", "rotor"]));
+    assert_eq!(e["see_also"], json!(["spin.get"]));
+    assert_eq!(e["since"], "0.2.0");
+    assert_eq!(e["fields"][0]["summary"], "How far it has turned.");
+    assert_eq!(
+        e["fields"][1]["summary"],
+        "How fast it turns, in radians a second."
+    );
+    assert_eq!(
+        e["examples"],
+        json!([{ "lang": "eval", "title": "read the wheel", "code": "return 1;\n" }])
+    );
+    assert_eq!(
+        search(&mut app, json!({ "query": "rotor", "kind": "component" })),
+        ["game-spin::Wheel"]
+    );
+}
+
+#[test]
+fn field_names_types_counts_and_units_come_from_the_descriptor() {
+    let bare = "+++\nid = \"game-spin::Wheel\"\nsummary = \"A wheel that spins.\"\n+++\n";
+    let mut app = spinning_with(&[(WHEEL_FILE, bare)]);
+    let e = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    assert_eq!(
+        e["fields"],
+        json!([
+            { "name": "angle", "type": "f32", "unit": "rad" },
+            { "name": "speed", "type": "f32" },
+            { "name": "spokes", "type": "u32[4]" },
+        ])
+    );
+}
+
+#[test]
+fn a_field_without_an_item_is_served_with_its_type_and_no_summary() {
+    let mut app = spinning_with(&[(WHEEL_FILE, WHEEL)]);
+    let e = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    assert_eq!(
+        e["fields"][2],
+        json!({ "name": "spokes", "type": "u32[4]" })
+    );
+}
+
+#[test]
+fn fields_are_served_in_the_descriptor_s_order_whatever_the_file_s_order() {
+    let mut app = spinning_with(&[(WHEEL_FILE, WHEEL)]);
+    let e = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    let names: Vec<&str> = (e["fields"].as_array().unwrap().iter())
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["angle", "speed", "spokes"]);
+}
+
+#[test]
+fn a_channel_file_is_read_like_a_component_s_over_its_record() {
+    let turned = "+++\nid = \"game-spin::Turned\"\nsummary = \"Sent when the wheel turns.\"\n+++\n\n\
+                  One event a turn.\n\n## Fields\n\n- `angle`: Where it stopped.\n";
+    let mut app = spinning_with(&[("channel/Turned.md", turned)]);
+    let e = &get(&mut app, "game-spin::Turned").unwrap()["entry"];
+    assert_eq!(
+        (&e["kind"], &e["summary"], &e["details"]),
+        (
+            &json!("channel"),
+            &json!("Sent when the wheel turns."),
+            &json!("One event a turn.")
+        )
+    );
+    assert_eq!(
+        e["fields"],
+        json!([
+            { "name": "angle", "type": "f32", "unit": "rad", "summary": "Where it stopped." },
+            { "name": "speed", "type": "f32" },
+            { "name": "spokes", "type": "u32[4]" },
+        ])
+    );
+}
+
+#[test]
+fn prose_outside_the_fields_and_example_sections_is_the_details() {
+    let text = "+++\nid = \"game-spin::Wheel\"\nsummary = \"A wheel that spins.\"\n+++\n\n\
+                First paragraph.\n\n1. A numbered list\n2. is prose here.\n\n\
+                ## Fields\n\n- `angle`: How far it has turned.\n\n\
+                ## Notes\n\n- a note\n\n\
+                ## Example\n\n```ts\nconst x = 1;\n```\n\nAfter the example.\n";
+    let mut app = spinning_with(&[(WHEEL_FILE, text)]);
+    let e = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    assert_eq!(
+        e["details"],
+        "First paragraph.\n\n1. A numbered list\n2. is prose here.\n\n## Notes\n\n- a note\n\n\
+         After the example."
+    );
+    assert!(e.get("goal").is_none() && e.get("steps").is_none(), "{e}");
+    assert_eq!(e["fields"][0]["summary"], "How far it has turned.");
+    assert_eq!(e["examples"][0]["code"], "const x = 1;\n");
+}
+
+/// A hot module registering the wheel, documented by the files of `dir`, read when it loads.
+struct HotWheel(String);
+
+impl Module for HotWheel {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest {
+            build: luna_app::Build::Native,
+            ..ModuleManifest::new("game.spin", "0.2.0").docs_dir(self.0.clone())
+        }
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let registry = ctx.registry();
+        registry.register_dynamic(wheel_desc("game-spin::Wheel"))?;
+        registry.register_channel(ChannelDesc {
+            record: wheel_desc("game-spin::Turned"),
+            capacity: 8,
+            payload_bytes: 0,
+        })?;
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_hot_module_s_component_files_are_read_from_its_docs_directory_at_load() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("hot-component/docs");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("component")).unwrap();
+    std::fs::create_dir_all(dir.join("channel")).unwrap();
+    std::fs::write(
+        dir.join(WHEEL_FILE),
+        WHEEL.replace("spin.get", "game-spin::Turned"),
+    )
+    .unwrap();
+    let turned = "+++\nid = \"game-spin::Turned\"\nsummary = \"Sent when the wheel turns.\"\n+++\n";
+    std::fs::write(dir.join("channel/Turned.md"), turned).unwrap();
+    let mut app = App::new();
+    app.add_module(HotWheel(dir.display().to_string())).unwrap();
+    let e = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    assert_eq!(e["fields"][0]["summary"], "How far it has turned.");
+    let e = &get(&mut app, "game-spin::Turned").unwrap()["entry"];
+    assert_eq!(e["kind"], "channel");
+}
+
+/// The docs of `game.nested`: the operation of the module whose docs directory below it is
+/// named like a kind with no files of its own.
+struct Nested;
+
+impl Module for Nested {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.nested", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        let op = "+++\nid = \"op.nested.check\"\nsummary = \"Check it.\"\n+++\n\n\
+                  Know it.\n\n1. Look.\n";
+        vec![("crates/game-nested/docs/singleton/check.md", op)]
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn only_component_and_channel_directories_hold_reference_files() {
+    let mut app = App::new();
+    app.add_module(Nested).unwrap();
+    let e = &get(&mut app, "op.nested.check").unwrap()["entry"];
+    assert_eq!(
+        (&e["kind"], &e["goal"]),
+        (&json!("operation"), &json!("Know it."))
+    );
+}
+
+/// A module enabled empty, as a C module is, whose wheel is registered afterwards.
+struct Late;
+
+impl Module for Late {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.late", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        let wheel = "+++\nid = \"game-late::Wheel\"\nsummary = \"A late wheel.\"\n+++\n";
+        vec![("crates/game-late/docs/component/Wheel.md", wheel)]
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_component_registered_after_its_module_is_enabled_is_served_with_its_fields() {
+    let mut app = App::new();
+    app.add_module(Late).unwrap();
+    assert!(
+        get(&mut app, "game-late::Wheel").is_err(),
+        "nothing registered yet"
+    );
+    app.with_module("game.late", |ctx| {
+        ctx.registry()
+            .register_dynamic(wheel_desc("game-late::Wheel"))
+            .unwrap();
+    })
+    .unwrap();
+    let e = &get(&mut app, "game-late::Wheel").unwrap()["entry"];
+    assert_eq!(e["summary"], "A late wheel.");
+    assert_eq!(
+        e["fields"][0],
+        json!({ "name": "angle", "type": "f32", "unit": "rad" })
+    );
+}
+
+luna_ecs::component! {
+    /// Never served: a doc comment is for readers of the code.
+    pub struct Gauge {
+        pub level: f32,
+    }
+}
+
+/// A module registering `Gauge`, whose doc comment says something else than its file.
+struct Gauged;
+
+impl Module for Gauged {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.gauge", "0.1.0")
+    }
+    fn docs(&self) -> Vec<DocFile> {
+        let gauge = "+++\nid = \"luna-app::Gauge\"\nsummary = \"How full the tank is.\"\n+++\n";
+        vec![("crates/game-gauge/docs/component/Gauge.md", gauge)]
+    }
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry().register::<Gauge>();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_doc_comment_on_a_component_is_not_read_into_its_entry() {
+    let mut app = App::new();
+    app.add_module(Gauged).unwrap();
+    let got = get(&mut app, "luna-app::Gauge").unwrap();
+    assert_eq!(got["entry"]["summary"], "How full the tank is.");
+    assert_eq!(
+        got["entry"]["fields"],
+        json!([{ "name": "level", "type": "f32" }])
+    );
+    assert!(!got.to_string().contains("Never served"), "{got}");
+    let described = app.invoke("ecs.component.list", json!({})).unwrap();
+    assert!(!described.to_string().contains("Never served"));
+}
+
+/// `WHEEL`'s `source`: its view holds its described fields by name.
+fn wheel_source() -> String {
+    hash(json!({
+        "summary": "A wheel that spins.",
+        "keywords": ["wheel", "rotor"],
+        "details": "The wheel turns about its axle,\n`speed` radians each second.",
+        "fields": {
+            "angle": "How far it has turned.",
+            "speed": "How fast it turns, in radians a second.",
+        },
+        "examples": {"1": {"title": "read the wheel"}},
+    }))
+}
+
+/// The table translating `WHEEL` into Chinese but for its `speed` field, made from the English
+/// that hashes to `source`.
+fn wheel_zh(source: &str) -> String {
+    format!(
+        "[\"game-spin::Wheel\"]\nsummary = \"一个会转的轮子。\"\nkeywords = [\"轮子\"]\n\
+         details = \"轮子绕轴转动，每秒转 `speed` 弧度。\"\n\
+         fields.angle = \"已经转过的角度。\"\nexamples.1.title = \"读取轮子\"\n\
+         source = \"{source}\"\n"
+    )
+}
+
+#[test]
+fn a_component_translation_in_the_directory_s_table_is_served_in_chinese() {
+    let zh = wheel_zh(&wheel_source());
+    let mut app = spinning_with(&[(WHEEL_FILE, WHEEL), (TABLE, &zh)]);
+    let e = &get_in(&mut app, "game-spin::Wheel", "zh-CN").unwrap()["entry"];
+    assert_eq!(
+        (&e["lang"], &e["summary"], &e["details"]),
+        (
+            &json!("zh-CN"),
+            &json!("一个会转的轮子。"),
+            &json!("轮子绕轴转动，每秒转 `speed` 弧度。")
+        )
+    );
+    assert_eq!(e["keywords"], json!(["轮子"]));
+    assert_eq!(e["examples"][0]["title"], "读取轮子");
+    assert_eq!(e["examples"][0]["code"], "return 1;\n");
+    assert_eq!(e["see_also"], json!(["spin.get"]));
+    assert!(e.get("stale").is_none(), "{e}");
+    let english = &get(&mut app, "game-spin::Wheel").unwrap()["entry"];
+    assert_eq!(english["summary"], "A wheel that spins.");
+    let found = hits(&mut app, json!({ "query": "轮子", "lang": "zh-CN" }));
+    assert_eq!(
+        (&found[0]["id"], &found[0]["lang"]),
+        (&json!("game-spin::Wheel"), &json!("zh-CN"))
+    );
+}
+
+#[test]
+fn a_field_translation_replaces_that_field_s_description_and_keeps_its_type_and_unit() {
+    let zh = wheel_zh(&wheel_source());
+    let mut app = spinning_with(&[(WHEEL_FILE, WHEEL), (TABLE, &zh)]);
+    let e = &get_in(&mut app, "game-spin::Wheel", "zh-CN").unwrap()["entry"];
+    assert_eq!(
+        e["fields"],
+        json!([
+            { "name": "angle", "type": "f32", "unit": "rad", "summary": "已经转过的角度。" },
+            { "name": "speed", "type": "f32",
+              "summary": "How fast it turns, in radians a second." },
+            { "name": "spokes", "type": "u32[4]" },
+        ])
+    );
+}
+
+#[test]
+fn a_channel_translation_is_served_like_a_component_s() {
+    let turned = "+++\nid = \"game-spin::Turned\"\nsummary = \"Sent when the wheel turns.\"\n+++\n\n\
+                  ## Fields\n\n- `angle`: Where it stopped.\n";
+    let source = hash(json!({
+        "summary": "Sent when the wheel turns.",
+        "fields": {"angle": "Where it stopped."},
+    }));
+    let zh = format!(
+        "[\"game-spin::Turned\"]\nsummary = \"轮子转动时发送。\"\nfields.angle = \"停下的位置。\"\n\
+         source = \"{source}\"\n"
+    );
+    let mut app = spinning_with(&[("channel/Turned.md", turned), (TABLE, &zh)]);
+    let e = &get_in(&mut app, "game-spin::Turned", "zh-CN").unwrap()["entry"];
+    assert_eq!(
+        (&e["kind"], &e["lang"], &e["summary"]),
+        (
+            &json!("channel"),
+            &json!("zh-CN"),
+            &json!("轮子转动时发送。")
+        )
+    );
+    assert_eq!(
+        e["fields"][0],
+        json!({ "name": "angle", "type": "f32", "unit": "rad", "summary": "停下的位置。" })
+    );
+    assert!(e.get("stale").is_none(), "{e}");
+}
+
+#[test]
+fn a_changed_field_description_makes_its_translation_stale() {
+    let zh = wheel_zh(&wheel_source());
+    let english = WHEEL.replace("How far it has turned.", "How far it has turned so far.");
+    let mut app = spinning_with(&[(WHEEL_FILE, &english), (TABLE, &zh)]);
+    let e = &get_in(&mut app, "game-spin::Wheel", "zh-CN").unwrap()["entry"];
+    assert_eq!(
+        (&e["stale"], &e["fields"][0]["summary"]),
+        (&json!(true), &json!("已经转过的角度。"))
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn doc_files_embeds_every_markdown_file_and_table_of_the_docs_directory_and_its_kind_directories() {
+    // The core's own docs directory, which this crate's build script lists.
+    let files = luna_app::doc_files!("crates/luna-app/docs");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut on_disk = Vec::new();
+    for dir in ["", "component/", "channel/"] {
+        let listed = std::fs::read_dir(root.join("crates/luna-app/docs").join(dir)).unwrap();
+        for name in listed.map(|e| e.unwrap().file_name().into_string().unwrap()) {
+            if name.ends_with(".md") || (dir.is_empty() && name.ends_with(".docs.toml")) {
+                on_disk.push(format!("crates/luna-app/docs/{dir}{name}"));
+            }
+        }
+    }
+    on_disk.sort();
+    let mut embedded: Vec<&str> = files.iter().map(|f| f.0).collect();
+    embedded.sort();
+    assert_eq!(embedded, on_disk);
+    for path in [
+        "crates/luna-app/docs/find.md",
+        "crates/luna-app/docs/zh-CN.docs.toml",
+        "crates/luna-app/docs/component/Catalog.md",
+        "crates/luna-app/docs/channel/InvokeResult.md",
+    ] {
+        assert!(embedded.contains(&path), "{path} in {embedded:?}");
+    }
+    for (path, text) in files {
+        assert_eq!(text, std::fs::read_to_string(root.join(path)).unwrap());
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-modules");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("crates/game-two");
+    for file in [
+        "docs/a.md",
+        "docs/zh-CN.docs.toml",
+        "docs/two.luna",
+        "docs/component/A.md",
+        "docs/component/zh-CN.docs.toml",
+        "docs/notes/skipped.md",
+        "docs/singleton/skipped.md",
+        "docs/assets/b.md",
+        "docs/assets/fr.docs.toml",
+        "docs/assets/channel/B.md",
+    ] {
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(file), "").unwrap();
+    }
+    let s = |t: &str| format!("crates/game-two/docs/{t}");
+    assert_eq!(
+        luna_abi::docs::files(&dir, &["docs", "docs/assets"]),
+        [
+            (
+                "crates/game-two/docs".to_string(),
+                vec![s("a.md"), s("component/A.md"), s("zh-CN.docs.toml")]
+            ),
+            (
+                s("assets"),
+                vec![
+                    s("assets/b.md"),
+                    s("assets/channel/B.md"),
+                    s("assets/fr.docs.toml")
+                ]
+            ),
+        ]
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn installing_a_docs_directory_leaves_none_of_an_earlier_install() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("install-docs");
+    let _ = std::fs::remove_dir_all(&root);
+    let (from, to) = (root.join("from"), root.join("to"));
+    std::fs::create_dir_all(from.join("component")).unwrap();
+    std::fs::write(from.join("component/Wheel.md"), "now").unwrap();
+    std::fs::create_dir_all(to.join("component")).unwrap();
+    std::fs::write(to.join("component/Gone.md"), "before").unwrap();
+    luna_app::testing::install_docs(&from, &to);
+    let text = std::fs::read_to_string(to.join("component/Wheel.md")).unwrap();
+    assert_eq!(text, "now");
+    assert!(!to.join("component/Gone.md").exists());
 }

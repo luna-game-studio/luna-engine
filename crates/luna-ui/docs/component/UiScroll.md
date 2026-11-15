@@ -1,0 +1,6 @@
++++
+id = "luna-ui::UiScroll"
+summary = "A scroll container: when its bars show, wheel, finger and focus behaviour, hints, and the scroll offset and finger state luna.ui writes."
++++
+
+A scroll container. `horizontal_mode` and `vertical_mode` (`SCROLL_MODE_*`) decide when each bar shows, whether it reserves room and whether the content's minimum reaches the container's; `custom_step` (x, y) is the bars' step (below 0: theirs); `deadzone` is how far a finger moves before it scrolls; with `horizontal_by_default` the wheel scrolls sideways (Shift swaps back). `follow_focus` scrolls a focused descendant into view; `draw_focus_border` draws the `focus` box over the content while the container or a descendant shows the focus (and keeps the content inside its margins). `hint_mode` (`SCROLL_HINT_MODE_*`) shows shadows at the edges with more content, tiled with `tile_hint`. Written by `luna.ui`: `scroll` (the whole-pixel offset the content is placed at, the bars' values truncated), `followed` (the focused descendant last seen) and the finger drag state: `finger` (its id + 1; 0 none), `drag_at`, `drag_from`, `drag_accum`, `last_accum`, `drag_speed`, `since_motion`, `touching`, `decelerating` (flung) and `beyond_deadzone`.

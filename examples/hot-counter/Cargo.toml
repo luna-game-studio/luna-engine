@@ -23,3 +23,6 @@ linked = []
 
 [dependencies]
 luna-abi = { path = "../../crates/luna-abi" }
+
+[build-dependencies]
+luna-abi = { path = "../../crates/luna-abi" }

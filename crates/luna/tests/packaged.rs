@@ -159,6 +159,55 @@ fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
 }
 
 #[test]
+fn a_packed_project_serves_component_entries_from_the_pack() {
+    let transform = luna::luna_app::DocEntry {
+        id: "luna-scene::Transform".into(),
+        kind: "component".into(),
+        summary: "The pack's transform.".into(),
+        fields: vec![luna::luna_app::DocField {
+            name: "translation".into(),
+            ty: "f32[3]".into(),
+            summary: "Where it is.".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data,
+    };
+    let pack = write_pack(vec![
+        entry("project", "project.luna", project.into()),
+        entry(
+            "docs",
+            "docs/luna.scene.json",
+            serde_json::to_vec(&[&transform]).unwrap(),
+        ),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    let got = app
+        .invoke(
+            "docs.get",
+            serde_json::json!({ "id": "luna-scene::Transform" }),
+        )
+        .unwrap();
+    assert_eq!(got["module"], "luna.scene");
+    assert_eq!(got["entry"]["summary"], "The pack's transform.");
+    assert_eq!(
+        got["entry"]["fields"],
+        serde_json::json!([{ "name": "translation", "type": "f32[3]", "summary": "Where it is." }])
+    );
+    let unpacked = app.invoke("docs.get", serde_json::json!({ "id": "luna-scene::Name" }));
+    assert!(
+        unpacked.is_err(),
+        "a packed project reads no component file, as the browser has none"
+    );
+}
+
+#[test]
 fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-translations");
     let _ = std::fs::remove_dir_all(&root);

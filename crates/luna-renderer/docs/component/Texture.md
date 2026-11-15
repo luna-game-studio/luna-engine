@@ -1,0 +1,6 @@
++++
+id = "luna-renderer::Texture"
+summary = "A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded)."
++++
+
+A `width` x `height` RGBA8 material texture; its texels are the entity's `PIXELS_BLOB` (exactly `4 * width * height` bytes, else it is not uploaded). The renderer uploads it and builds its mips in the first frame that draws an instance whose `luna-renderer::Material` names it (an instance inside a view's frustum, hidden or not), keeps the GPU texture while frames draw it (or the UI shows it, on the bindless path, where an image that is a `luna-ui::UiTexture` with no pixels of its own is drawn from this copy), frees it once none has for the idle time of `luna-resource::ResourceSettings` (or sooner over the VRAM budget, the texture drawn longest ago first) though its material is alive, and uploads it again from the blob in the frame that draws it again: at once, or some frames later when more than 16 MiB of evicted textures return in one frame. A surface whose texture is away is drawn with its material's own factors. A texture wider or taller than the device allows fails that frame with an error on the bindless path; the portable path scales every texture into a 1024 x 1024 layer.

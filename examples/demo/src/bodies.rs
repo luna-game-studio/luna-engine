@@ -42,7 +42,7 @@ pub struct BodiesModule;
 impl Module for BodiesModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new("demo.bodies", env!("CARGO_PKG_VERSION"))
-            .docs_dir("examples/demo/docs")
+            .docs_dir("examples/demo/docs/bodies")
             .requires("luna.scene", "*")
             .requires("luna.renderer", "*")
             .requires("luna.physics", "*")
@@ -50,10 +50,7 @@ impl Module for BodiesModule {
     }
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
-        vec![(
-            "examples/demo/docs/bodies.luna",
-            include_str!("../docs/bodies.luna"),
-        )]
+        luna::luna_app::doc_files!("examples/demo/docs/bodies")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

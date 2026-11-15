@@ -1,0 +1,6 @@
++++
+id = "luna-renderer::ReflectionSettings"
+summary = "Screen-space reflections, a post-process setting group."
++++
+
+`reflections` (0 off) marches each shiny pixel's reflected ray through the depth buffer up to `reflection_distance` meters and puts what it finds in place of the environment that surface reflects, by how confident the find is: fully at `reflections` 1 for a hit next to the surface, less the further the ray went and nothing at `reflection_distance`, and less over the last quarter of the roughness below `reflection_roughness`, nothing at it; a surface rougher than that, or a ray that finds nothing, keeps the environment, and 0 turns off this screen-space part alone. The ray is one sample of the surface's own lobe per pixel per frame, so `reflection_temporal` (0 off) is how much of the previous frame's reflection to keep — the frames then average into the lobe, and the resolve drops the past wherever the surface moved more than a fifth of the frame's height since the last frame, on a resize or on a camera cut, clamps it to what the new frame's neighbourhood reflects, and filters a pixel that has no past over its own surface. Off-screen *geometry* does not appear in a reflection. Read and blended as `luna-renderer::BloomSettings` is.

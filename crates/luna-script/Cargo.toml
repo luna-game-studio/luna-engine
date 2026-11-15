@@ -40,6 +40,9 @@ rayon.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.130"
 
+[build-dependencies]
+luna-abi = { path = "../luna-abi" }
+
 [dev-dependencies]
 # The Rust functions `luna.math` gives the same bits as.
 libm = "0.2"

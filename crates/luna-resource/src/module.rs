@@ -146,10 +146,7 @@ impl Module for ResourceModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!(
-            "crates/luna-resource/docs/budget.md",
-            "crates/luna-resource/docs/zh-CN.docs.toml",
-        );
+        let mut files = luna_app::doc_files!("crates/luna-resource/docs");
         files.push((
             "crates/luna-resource/docs/resources.luna",
             include_str!("../docs/resources.luna"),
