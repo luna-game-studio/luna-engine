@@ -166,12 +166,9 @@ impl Project {
             .chain(own.tags.iter().map(String::as_str))
             .collect();
         let doc = doc.resolve(&all);
-        let mut fonts = BTreeMap::new();
         for s in &doc.sections[1..] {
             let named = matches!(s.kind.as_str(), "singleton" | "importer") && s.name.is_some();
-            if s.kind == "fonts" && s.name.is_none() {
-                fonts.extend(read_fonts(s)?);
-            } else if !named {
+            if !named && (s.kind != "fonts" || s.name.is_some()) {
                 let message = format!(
                     "`[{}]` is not a section of a project; it has `[singleton <module>]`, \
                      `[importer <importer>]` and `[fonts]`",
@@ -183,7 +180,6 @@ impl Project {
         let mut project = header(&doc)?;
         project.tags = own.tags;
         project.text = text.to_string();
-        project.fonts = fonts;
         if !project.languages.is_empty() {
             let line = doc.sections[0].lines.iter().find(|l| l.key == "languages");
             let span = line.map_or(doc.sections[0].span, |l| l.span);
@@ -197,6 +193,15 @@ impl Project {
                 return Err(at(span, message.into()));
             }
             project.languages = tags;
+        }
+        // Without a list the languages are English and the tables', which only a running App
+        // knows; a font is named for a listed language.
+        let listed = match project.languages.is_empty() {
+            true => vec!["en".to_string()],
+            false => project.languages.clone(),
+        };
+        for s in doc.sections.iter().filter(|s| s.kind == "fonts") {
+            project.fonts.extend(read_fonts(s, &listed)?);
         }
         Ok(project)
     }
@@ -505,9 +510,13 @@ fn at(span: luna_format::Span, message: String) -> String {
     e.to_string()
 }
 
-/// The entries of a `[fonts]` section: per key, an array of font references, or a table of
+/// The entries of a `[fonts]` section: per key, a script or one of `languages`
+/// ([`luna_i18n::font_key`], kept as it reads it), an array of font references, or a table of
 /// `fonts` (that array) and `full`.
-fn read_fonts(s: &luna_format::Section) -> Result<BTreeMap<String, Fonts>, String> {
+fn read_fonts(
+    s: &luna_format::Section,
+    languages: &[String],
+) -> Result<BTreeMap<String, Fonts>, String> {
     use luna_format::{Op, Value};
     let refs = |v: &Value| match v {
         Value::List(l) if l.iter().all(|f| matches!(f, Value::Asset { .. })) => {
@@ -548,7 +557,12 @@ fn read_fonts(s: &luna_format::Section) -> Result<BTreeMap<String, Fonts>, Strin
                 full: false,
             },
         };
-        out.insert(key.clone(), fonts);
+        let key = match luna_i18n::font_key(key, languages) {
+            Ok(luna_i18n::FontKey::Language(tag)) => tag,
+            Ok(luna_i18n::FontKey::Script(s)) => String::from_utf8_lossy(&s).into_owned(),
+            Err(e) => return Err(at(line.span, e.0)),
+        };
+        out.insert(key, fonts);
     }
     Ok(out)
 }

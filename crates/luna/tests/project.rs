@@ -243,3 +243,25 @@ fn a_fonts_entry_may_be_a_table_with_fonts_and_full() {
     let err = Project::from_text(bad, &[]).err().unwrap();
     assert!(err.starts_with("5:1:") && err.contains("`cut`"), "{err}");
 }
+
+#[test]
+fn a_fonts_key_no_text_would_use_fails_at_its_line() {
+    for (key, why) in [
+        ("Hans", "write the script `Hani`, or the language `zh-Hans`"),
+        ("zh-CN", "write `zh-Hans`, which it falls back to"),
+        ("fr", "not a language the game lists (en, zh-Hans, zh-Hant)"),
+    ] {
+        let text = format!(
+            "[project]\nname = \"Bad\"\nlanguages = [en, zh-Hans, zh-Hant]\n\n[fonts]\n\
+             zh-Hant = [@fonts/tc.ttf]\n{key} = [@fonts/sc.ttf]\n"
+        );
+        let err = Project::from_text(&text, &[]).err().unwrap();
+        assert!(err.starts_with("7:1:") && err.contains(why), "{key}: {err}");
+    }
+    // Keys are kept as luna.i18n reads them.
+    let text = "[project]\nname = \"Ok\"\nlanguages = [en, zh-Hans]\n\n[fonts]\n\
+                zh-hans = [@fonts/sc.ttf]\nhani = [@fonts/sc.ttf]\n";
+    let project = Project::from_text(text, &[]).unwrap();
+    let keys: Vec<&str> = project.fonts.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["Hani", "zh-Hans"]);
+}

@@ -27,8 +27,9 @@ pub use luna_app::StringsFile;
 pub use luna_app::lang::LangError;
 pub use message::{Arg, Args, Message, Text, msg};
 pub use module::{
-    FONTS_BLOB, I18N, I18nModule, I18nSettings, I18nState, LANGUAGES_BLOB, LanguageChanged, SWITCH,
-    WATCH, language, languages, resolve, set_fonts, set_language, set_languages, text,
+    FONTS_BLOB, FontKey, I18N, I18nModule, I18nSettings, I18nState, LANGUAGES_BLOB,
+    LanguageChanged, SWITCH, WATCH, font_key, language, languages, resolve, set_fonts,
+    set_language, set_languages, text,
 };
 
 /// [`Args`] from `name: value` pairs, each value an integer, a float, a string or a [`Message`]:
