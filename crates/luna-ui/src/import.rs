@@ -131,21 +131,27 @@ fn import_font(call: &mut ApiCall) -> i32 {
     let Some(bytes) = w.blob(source, blob).map(<[u8]>::to_vec) else {
         return status::NOT_FOUND;
     };
-    if luna_text::FontDb::new().load(bytes.clone()).is_err() {
+    let Ok(faces) = luna_text::FontDb::new().load(bytes.clone()) else {
         return status::INVALID;
-    }
+    };
     // The browser cooks nothing, so nothing hands it characters to keep.
     #[cfg(target_arch = "wasm32")]
-    let _ = settings;
+    let _ = (settings, faces);
     #[cfg(not(target_arch = "wasm32"))]
     let bytes = {
         let keep = w.blob_id(luna_scene::KEEP_CHARS_BLOB);
         let keep = (keep.zip(settings))
             .and_then(|(blob, settings)| w.blob(settings, blob))
             .map(|chars| String::from_utf8_lossy(chars).into_owned());
-        // shortcut: a collection is cut to its first face, the one a font entity draws with
-        // unless it names another; cut each face when a game names one in a cut font.
-        match keep.map(|chars| luna_text::cut(&bytes, 0, &chars)) {
+        // A cut holds one face, so a collection would lose the others a font entity can name.
+        let cut = keep.map(|chars| match faces.len() {
+            1 => luna_text::cut(&bytes, 0, &chars).map_err(|e| e.to_string()),
+            n => Err(format!(
+                "a collection of {n} faces cannot be cut, which would keep one of them; keep \
+                 it whole (full = true)"
+            )),
+        });
+        match cut {
             None => bytes,
             Some(Ok(cut)) => {
                 let lacking = w.register_blob(luna_scene::LACKING_CHARS_BLOB);
@@ -154,7 +160,7 @@ fn import_font(call: &mut ApiCall) -> i32 {
             }
             Some(Err(e)) => {
                 let why = w.register_blob(luna_scene::IMPORT_ERROR_BLOB);
-                w.set_blob(asset, why, e.to_string().into_bytes());
+                w.set_blob(asset, why, e.into_bytes());
                 return status::INVALID;
             }
         }

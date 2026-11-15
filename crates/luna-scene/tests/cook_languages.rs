@@ -627,3 +627,23 @@ fn a_cff_font_in_a_cut_language_fails_the_cook() {
     let (pack, _) = cook(&mut app(&root, &text), &root);
     assert_eq!(packed_font(&pack, "fonts/cff.otf"), CFF);
 }
+
+#[test]
+fn a_collection_of_faces_in_a_cut_language_fails_the_cook() {
+    let pair: &[u8] = include_bytes!("../../luna-text/tests/fonts/pair.ttc");
+    let mut files = files(HELLO);
+    files.push(("fonts/pair.ttc", pair));
+    let root = root("collection", WEB, &files);
+    let mut cut = app(&root, &project("zh-CN = [@fonts/pair.ttc]\n"));
+    let refused = cut
+        .invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "fonts/pair.ttc: a collection of 2 faces cannot be cut, which would keep one of them; \
+         keep it whole (full = true)"
+    );
+    let text = project("zh-CN = { fonts = [@fonts/pair.ttc], full = true }\n");
+    let (pack, _) = cook(&mut app(&root, &text), &root);
+    assert_eq!(packed_font(&pack, "fonts/pair.ttc"), pair);
+}
