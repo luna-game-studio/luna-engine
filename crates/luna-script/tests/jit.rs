@@ -355,6 +355,13 @@ export function load() {
         assert_eq!((took[3], took[4]), ([1, 1, 0], [1, 1, 0]));
         assert_eq!(took[9], [1, 0, 0]);
         assert_eq!(took[10], [0, 0, 0]);
+        // The whole fault, past its first two lines: the frame that faulted, as the library
+        // gives it, where the interpreter gives the chain of calls.
+        let tier = with_jit(Jit::Wait, || overflow_of(&manifest, None));
+        let compiled = with_jit(Jit::Off, || overflow_of(&manifest, Some(&lib)));
+        let interpreted = with_jit(Jit::Off, || overflow_of(&manifest, None));
+        assert_eq!(tier, compiled);
+        assert!(interpreted.lines().count() > tier.lines().count(), "{interpreted}\n{tier}");
     }
 
     /// The counter module installed for `test` in an App whose script host has the settings
