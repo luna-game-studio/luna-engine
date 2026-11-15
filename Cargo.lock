@@ -2672,8 +2672,10 @@ name = "luna-js"
 version = "0.1.0"
 dependencies = [
  "icu_properties",
+ "libm",
  "luna-js-num",
  "luna-js-oracle",
+ "luna-script-rt",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
