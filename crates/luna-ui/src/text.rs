@@ -345,8 +345,10 @@ pub(crate) fn message(registry: &Registry, key: &str, args: Args) -> String {
 }
 
 /// luna-ui's English message `key` with `args` inserted as written.
-// shortcut: numbers are inserted without grouping (`1500`, not `1,500`); only a UI without
-// luna.i18n reads this, so ask luna.i18n for the formatting if one ever needs it.
+// shortcut: only `{name}` is read (`{{`, `}}` and plural forms are not, and a test keeps them
+// out of luna-ui's English table) and numbers are inserted without grouping (`1500`, not
+// `1,500`); only a UI without luna.i18n reads this, so ask luna.i18n for the formatting if one
+// ever needs it.
 fn english(key: &str, args: &Args) -> Option<String> {
     static TEXTS: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     let texts = TEXTS.get_or_init(|| {

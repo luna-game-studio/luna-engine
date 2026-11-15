@@ -23,6 +23,9 @@ fn switch(ui: &mut UiTestApp, tag: &str) {
     ui.step();
 }
 
+/// The keys of a plural message's forms.
+const PLURAL_FORMS: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
+
 /// Each message of luna-ui's table in `language`: its id and its fields, from the JSON the
 /// module hands `luna.i18n`.
 fn table(language: &str) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
@@ -41,7 +44,8 @@ fn table(language: &str) -> Vec<(String, serde_json::Map<String, serde_json::Val
         let serde_json::Value::Object(fields) = value else {
             continue;
         };
-        if fields.get("text").is_some_and(|t| t.is_string()) {
+        let form = |k: &str| k == "text" || PLURAL_FORMS.contains(&k);
+        if fields.iter().any(|(k, v)| form(k) && v.is_string()) {
             out.push((id.clone(), fields.clone()));
         }
         for (k, v) in fields {
@@ -90,6 +94,20 @@ fn luna_ui_tables_pass_check_strings() {
     assert!(
         undescribed.is_empty(),
         "described in English: {undescribed:?}"
+    );
+    // Without `luna.i18n` luna-ui fills its English text itself, and that reads `{name}` only.
+    let unreadable: Vec<&String> = english
+        .iter()
+        .filter(|(_, m)| {
+            m.get("text")
+                .and_then(|t| t.as_str())
+                .is_none_or(|t| t.contains("{{") || t.contains("}}"))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        unreadable.is_empty(),
+        "English without plural forms, `{{{{` or `}}}}`: {unreadable:?}"
     );
 }
 
