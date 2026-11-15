@@ -798,3 +798,36 @@ fn a_compiled_function_calls_a_compiled_reader_of_an_enum() {
     assert_eq!((x, forms), (json!(6.0), (2, 0)));
     assert!(compiled_calls() > before, "nothing ran compiled");
 }
+
+#[test]
+fn a_system_registered_by_a_function_called_above_a_captured_declaration_loads_in_both_forms() {
+    let name = "t.js.hoist";
+    let step = "main.js#load/reg/system[t.js.hoist.step].run";
+    // `reg` is hoisted, so `load` calls it while `K` holds nothing yet; the system runs later.
+    for declared in ["var K = 2;", "const K = 2;"] {
+        let main = adder(
+            name,
+            "",
+            &format!("  reg();\n  {declared}\n  function reg() {{"),
+            "K",
+        );
+        let main = main.replace("\n}\n", "\n  }\n}\n");
+        let built = library(name, &[("main.js", &main)]);
+        let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!(x, json!(3.0), "{declared}");
+        let entry = built.output.entry(step).unwrap();
+        let why = "captures 'K', which `load` declares, from a function that `load` may call \
+                   before the declaration";
+        assert_eq!(
+            (entry.form, entry.detail.as_str()),
+            (Form::Interpreted, why)
+        );
+    }
+    // A function that is not hoisted registers only after the declaration has run.
+    let before = "  const K = 2;\n  const reg = () => {";
+    let main = adder(name, "", before, "K").replace("\n}\n", "\n  };\n  reg();\n}\n");
+    let built = library(name, &[("main.js", &main)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+    assert_eq!((x, forms), (json!(3.0), (1, 0)));
+}

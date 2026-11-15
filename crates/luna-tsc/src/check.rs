@@ -1041,6 +1041,24 @@ impl<'c, 'a> Fx<'c, 'a> {
                     ),
                 );
             }
+            // A function declaration is hoisted: `load` may call it above the declaration.
+            let nodes = self.file.semantic.nodes();
+            let declares = scoping.symbol_scope_id(c.sym);
+            let hoisted = |s: ScopeId| matches!(nodes.kind(scoping.get_node_id(s)), AstKind::Function(f) if f.is_declaration());
+            let around = scope.into_iter().flat_map(|s| scoping.scope_ancestors(s));
+            if c.in_load.is_some()
+                && reg_start.is_some()
+                && around.take_while(|s| *s != declares).any(hoisted)
+            {
+                return why(
+                    Reason::Capture,
+                    format!(
+                        "captures '{}', which `load` declares, from a function that `load` may \
+                         call before the declaration",
+                        c.name
+                    ),
+                );
+            }
         }
         let captures = self.caps.iter().map(|c| (c.name.clone(), c.ty)).collect();
         let columns = self
