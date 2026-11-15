@@ -106,16 +106,47 @@ pub mod docs {
     ];
 
     /// The kinds whose entries are Markdown files in a directory named for the kind below a docs
-    /// directory (`component/<Name>.md`). A directory below a docs directory named otherwise is
-    /// another module's docs directory.
-    pub const FILE_KINDS: [&str; 2] = ["component", "channel"];
+    /// directory (`component/<Name>.md`), an API entry's one level further, in its table's
+    /// directory (`api/<table>/<entry>.md`). A directory below a docs directory named otherwise
+    /// is another module's docs directory.
+    pub const FILE_KINDS: [&str; 5] =
+        ["component", "channel", "api", "host_function", "c_function"];
 
-    /// The doc files of a crate's docs directories `dirs` (each relative to `crate_dir`), one
-    /// list per directory: the directory's path under the docs root, then the paths under that
-    /// root of its `*.md` files, of the `*.md` files of its kind directories ([`FILE_KINDS`]:
-    /// `component/`, `channel/`) and of its translation tables (`<lang>.docs.toml`), sorted.
-    /// Files are picked by name and never opened, and another directory below it (another
-    /// module's docs directory) is not entered.
+    /// The reference files below docs directory `dir`, as paths relative to it: the `*.md`
+    /// files of its kind directories ([`FILE_KINDS`]), and of each table's directory in `api/`.
+    pub fn kind_files(dir: &Path) -> Vec<String> {
+        let names = |dir: &Path| -> Vec<String> {
+            let listed = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            listed
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        let md = |dir: &Path, under: &str| -> Vec<String> {
+            let files = names(dir).into_iter().filter(|n| n.ends_with(".md"));
+            files.map(|n| format!("{under}/{n}")).collect()
+        };
+        let mut paths = Vec::new();
+        for kind in FILE_KINDS {
+            let at = dir.join(kind);
+            match kind {
+                "api" => {
+                    let tables = names(&at).into_iter().filter(|t| at.join(t).is_dir());
+                    for t in tables {
+                        paths.extend(md(&at.join(&t), &format!("api/{t}")));
+                    }
+                }
+                _ => paths.extend(md(&at, kind)),
+            }
+        }
+        paths
+    }
+
+    /// The doc files of a crate's docs directories `dirs` (each relative to `crate_dir`, another
+    /// crate's as `../<crate>/docs`), one list per directory: the directory's path under the
+    /// docs root, then the paths under that root of its `*.md` files, of its reference files
+    /// ([`kind_files`]) and of its translation tables (`<lang>.docs.toml`), sorted. Files are
+    /// picked by name and never opened, and another directory below it (another module's docs
+    /// directory) is not entered.
     // shortcut: the docs root is two directories above the crate, where every module crate of
     // the workspace sits (`crates/<name>`, `examples/<name>`); take the root as an argument when
     // a module crate sits elsewhere.
@@ -124,25 +155,24 @@ pub mod docs {
         let (name, parent) = (parts.next(), parts.next());
         let under_root = |dir: &str| {
             let parts = [parent, name].map(|p| p.unwrap_or_default().to_string_lossy());
-            format!("{}/{}/{dir}", parts[0], parts[1])
-        };
-        let names = |dir: &Path| -> Vec<String> {
-            let listed = std::fs::read_dir(dir).into_iter().flatten().flatten();
-            listed
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
+            let mut path: Vec<&str> = Vec::new();
+            for part in parts.iter().map(|p| &**p).chain(dir.split('/')) {
+                match part {
+                    ".." => drop(path.pop()),
+                    "." | "" => {}
+                    _ => path.push(part),
+                }
+            }
+            path.join("/")
         };
         let list = |dir: &&str| {
             let at = crate_dir.join(dir);
-            let own = names(&at).into_iter();
+            let listed = std::fs::read_dir(&at).into_iter().flatten().flatten();
+            let own = listed.map(|e| e.file_name().to_string_lossy().into_owned());
             let mut paths: Vec<String> = own
                 .filter(|n| n.ends_with(".md") || n.ends_with(".docs.toml"))
                 .collect();
-            for kind in FILE_KINDS {
-                let files = names(&at.join(kind)).into_iter();
-                let files = files.filter(|n| n.ends_with(".md"));
-                paths.extend(files.map(|n| format!("{kind}/{n}")));
-            }
+            paths.extend(kind_files(&at));
             paths.sort();
             let dir = under_root(dir);
             let paths = paths.iter().map(|p| format!("{dir}/{p}")).collect();
@@ -273,8 +303,6 @@ macro_rules! embedded_docs {
 pub struct LinkedModule {
     /// The text of the module's manifest file.
     pub manifest: &'static str,
-    /// Its doc files: path under the docs root (`crates/<crate>/docs/<file>.luna`) and text.
-    pub docs: &'static [(&'static str, &'static str)],
     /// The Markdown files and translation tables its build script lists, by docs directory,
     /// natively; none on wasm32, where docs come from the pack.
     pub doc_files: DocFiles,
@@ -993,11 +1021,11 @@ pub mod rt {
 }
 
 /// Generates the `luna_module_*` entry points for a type implementing [`HotModule`], and
-/// `pub fn linked() -> LinkedModule` with them, the manifest and the doc files (paths relative
-/// to the crate's directory):
+/// `pub fn linked() -> LinkedModule` with them and the manifest (its path relative to the crate's
+/// directory):
 ///
 /// ```ignore
-/// luna_abi::luna_module!(CounterModule, manifest = "counter.luna", docs = ["docs/counter.luna"]);
+/// luna_abi::luna_module!(CounterModule, manifest = "counter.luna");
 /// ```
 ///
 /// A crate whose build script lists its Markdown doc files and tables
@@ -1011,7 +1039,7 @@ pub mod rt {
 /// on wasm32 and with the crate's feature `linked`: modules linked into one binary would collide.
 #[macro_export]
 macro_rules! luna_module {
-    ($m:ty, manifest = $manifest:literal, docs = [$($doc:literal),* $(,)?]
+    ($m:ty, manifest = $manifest:literal
         $(, doc_files = $files:expr)? $(, compiled = $compiled:expr)? $(,)?) => {
         const LUNA_COMPILED: Option<&$crate::Compiled> = {
             let c: Option<&$crate::Compiled> = None;
@@ -1048,10 +1076,6 @@ macro_rules! luna_module {
         pub fn linked() -> $crate::LinkedModule {
             $crate::LinkedModule {
                 manifest: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $manifest)),
-                docs: &[$((
-                    concat!("crates/", env!("CARGO_PKG_NAME"), "/", $doc),
-                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $doc)),
-                )),*],
                 doc_files: {
                     let f: $crate::DocFiles = &[];
                     $(let f: $crate::DocFiles = $files;)?
@@ -1147,14 +1171,7 @@ macro_rules! luna_module {
     };
 }
 
-/// The doc files of the host functions and the C API, by path under the docs root.
-pub const DOCS: &[(&str, &str)] = &[
-    (
-        "crates/luna-abi/docs/host.luna",
-        include_str!("../docs/host.luna"),
-    ),
-    (
-        "crates/luna-abi/docs/capi.luna",
-        include_str!("../docs/capi.luna"),
-    ),
-];
+/// `abi.json`: the host functions and the C API with their params and C types, results,
+/// `since`, threads and deprecations. Natively only: the browser takes their docs from the pack.
+#[cfg(not(target_arch = "wasm32"))]
+pub const ABI_JSON: &str = include_str!("../abi.json");
