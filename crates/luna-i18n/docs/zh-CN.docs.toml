@@ -10,7 +10,7 @@ params.module = "只检查此模块的字符串表（项目的用 `project`）�
 params.language = "只检查此语言的字符串表，一个 BCP 47 标签。"
 examples.1.title = "检查每个字符串表"
 examples.2.title = "检查项目的中文"
-source = "0000000000000000"
+source = "57b4ba51cd4927c9"
 
 ["i18n.language.set"]
 title = "设置语言"
@@ -22,7 +22,7 @@ details = '''
 params.language = "一个 BCP 47 标签（`zh-CN`）；为空时取玩家的语言。"
 examples.1.title = "显示简体中文"
 examples.2.title = "找出不在字符串表中的文字"
-source = "0000000000000000"
+source = "7b9d1eb944b46a2e"
 
 ["i18n.missing.list"]
 title = "列出缺失的译文"
@@ -36,7 +36,7 @@ params.module = "只列出此模块的消息（项目的用 `project`）。"
 params.stale = "只列出过时的译文。"
 examples.1.title = "中文缺少什么"
 examples.2.title = "由旧英文翻译的中文"
-source = "0000000000000000"
+source = "23321b3268338098"
 
 ["luna-i18n::I18nSettings"]
 summary = "请求的语言，在 `luna.i18n` 单例上：一个 BCP 47 标签，为空时取玩家的语言。"
@@ -44,7 +44,7 @@ keywords = ["请求语言", "语言设置"]
 details = '''
 `language` 是一个符号：所请求的标签，可以是任意 BCP 47 写法（`zh-Hans` 会到达 `zh-CN`），为空时按顺序取玩家的语言。项目用 `[singleton."luna.i18n"] I18nSettings = { language = "zh-CN" }` 固定它。有三处会改变它：`luna_i18n::set_language`，由 `luna.i18n.switch` 在下一次 `First` 中应用；脚本的 `i18n.setLanguage`，需要打开 `luna.i18n` 的授权或系统的 `writes`，在系统中调用时延迟到该阶段结束执行；能力 `i18n.language.set`，在调用期间应用。每次应用的改变都会写入 `I18nState` 并发送 `LanguageChanged`。无法解析的标签每次写入记录一次日志，当前语言保持不变。
 '''
-source = "0000000000000000"
+source = "e1841e5523f72669"
 
 ["luna-i18n::I18nState"]
 summary = "显示的语言，在 `luna.i18n` 单例上：游戏列出的某种语言，或 `en-XA`。"
@@ -52,7 +52,7 @@ keywords = ["当前语言", "显示语言"]
 details = '''
 `language` 是一个符号：`I18nSettings` 经 CLDR 的回退链到达的已列出语言，否则为英语。`luna.i18n` 在加载时和每次应用改变时设置它；只有 `luna.i18n` 写入它。代码用 `luna_i18n::language` 读取它，脚本用 `i18n.language` 读取。
 '''
-source = "0000000000000000"
+source = "34306a2bf3fd33f4"
 
 ["luna-i18n::LanguageChanged"]
 summary = "当前语言的一次改变；重新读取当前语言的字符串表时，`from` 等于 `to`。"
@@ -60,7 +60,7 @@ keywords = ["语言改变", "语言切换事件"]
 details = '''
 有三处发送它。`luna.i18n.switch` 在 `First` 中、UI 排布之前发送它：`I18nSettings` 被写入、语言列表改变或监视重新读取了某个字符串表时，因此同一帧就显示新的文字。能力 `i18n.language.set` 立即应用语言，在调用期间发送它。游戏运行时启用的模块，在它的字符串表改变当前语言显示的内容时发送它。加载时的第一次选择不发送。`from` 和 `to` 是符号；译者保存之后 `from` 等于 `to`，所以在改变时重建文字的处理程序那时也会重建文字。用 `UiText` 绑定的文字自动跟随；代码构建的文字在新事件到达时重新构建，脚本从 `luna.i18n` 契约模块读取该事件。
 '''
-source = "0000000000000000"
+source = "171528e4384963d8"
 
 ["luna.i18n"]
 summary = "`luna.i18n` 的单例。"
