@@ -10,6 +10,7 @@ pub mod lower;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 pub mod rt;
+pub mod wasm;
 
 use std::time::Duration;
 
@@ -125,10 +126,36 @@ impl Library {
             code_bytes: 0,
         }
     }
+}
 
-    /// Whether the code of the function at place `k` is there.
-    pub fn has(&self, k: usize) -> bool {
-        self.slots.get(k).is_some_and(|s| s.func != 0)
+#[cfg(target_arch = "wasm32")]
+impl Library {
+    /// The library of a module's typed functions (`entries`, numbered from `ids` up, with the
+    /// texts their code names) whose WebAssembly module ([`wasm::module`]) was instantiated
+    /// with `base` as its place in this module's function table.
+    ///
+    /// # Safety
+    /// The table holds the module's function `k` at `base + k`.
+    pub unsafe fn installed(entries: Vec<Entry>, texts: Vec<String>, ids: u32, base: u32) -> Self {
+        let slot = |(k, entry): (usize, Entry)| {
+            // SAFETY: a function pointer is a table index here, and the caller's: the slot
+            // holds the entry's function, which was generated with the entry signature.
+            let enter = entry
+                .func
+                .map(|w| unsafe { std::mem::transmute::<usize, EntryFn>(base as usize + w) });
+            Slot {
+                entry,
+                enter,
+                func: base as usize + k,
+            }
+        };
+        Library {
+            ids,
+            slots: entries.into_iter().enumerate().map(slot).collect(),
+            texts,
+            compile_times: Vec::new(),
+            code_bytes: 0,
+        }
     }
 }
 
@@ -139,6 +166,11 @@ pub fn live() -> usize {
 }
 
 impl Library {
+    /// Whether the code of the function at place `k` is there.
+    pub fn has(&self, k: usize) -> bool {
+        self.slots.get(k).is_some_and(|s| s.func != 0)
+    }
+
     fn entry(&self, id: u32, system: bool) -> Option<(&Entry, EntryFn)> {
         let slot = self.slots.get(id.checked_sub(self.ids)? as usize)?;
         (slot.entry.system == system).then_some((&slot.entry, slot.enter?))

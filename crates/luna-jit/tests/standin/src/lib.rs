@@ -1,0 +1,112 @@
+//! See `Cargo.toml`. A run arrives as JSON in this module's memory and its result leaves the
+//! same way; `run.mjs` is the page's side.
+
+#[path = "../../common/world.rs"]
+mod world;
+
+use luna_app::{host_table, with_handle};
+use luna_jit::flat::Entry;
+use serde_json::{Value, json};
+use world::World;
+
+/// `len` bytes for a request.
+#[unsafe(no_mangle)]
+pub extern "C" fn standin_alloc(len: u32) -> *mut u8 {
+    Box::leak(vec![0u8; len as usize].into_boxed_slice()).as_mut_ptr()
+}
+
+/// The table index of runtime function `k`.
+#[unsafe(no_mangle)]
+pub extern "C" fn standin_rt(k: u32) -> u32 {
+    (luna_jit::rt::RT[k as usize].addr)() as u32
+}
+
+fn bytes(v: &Value) -> Vec<u8> {
+    let all = v.as_array().into_iter().flatten();
+    all.map(|b| b.as_u64().unwrap_or(0) as u8).collect()
+}
+
+/// Runs the request at `request` (`{link: {ids, base, entries, texts}, run: {id, system, rows,
+/// columns, args, captures, components}}`): a pointer to the length of the answer's JSON
+/// (`{status, columns, out, log, failed}`) and the JSON after it.
+///
+/// # Safety
+/// `request` holds `len` bytes, and the table holds the linked module's functions from
+/// `link.base` up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn standin_run(request: *const u8, len: u32) -> *const u8 {
+    // SAFETY: the caller's.
+    let request = unsafe { std::slice::from_raw_parts(request, len as usize) };
+    let request: Value = serde_json::from_slice(request).expect("a request");
+    let (link, run) = (&request["link"], &request["run"]);
+    let number = |v: &Value| v.as_u64().unwrap_or(0) as u32;
+    let entry = |e: &Value| Entry {
+        func: e[0].as_u64().map(|f| f as usize),
+        system: e[1] == true,
+        args: number(&e[2]),
+        out: number(&e[3]),
+        frame: number(&e[4]),
+        captures: number(&e[5]),
+        site: number(&e[6]),
+    };
+    let entries = link["entries"].as_array().expect("entries");
+    let texts = link["texts"].as_array().expect("texts").iter();
+    let texts = texts.map(|t| t.as_str().unwrap_or_default().to_string());
+    let (ids, base) = (number(&link["ids"]), number(&link["base"]));
+    // SAFETY: the caller's.
+    let library = unsafe {
+        luna_jit::Library::installed(
+            entries.iter().map(entry).collect(),
+            texts.collect(),
+            ids,
+            base,
+        )
+    };
+    let mut world = World {
+        captures: bytes(&run["captures"]),
+        ..World::default()
+    };
+    for c in run["components"].as_array().into_iter().flatten() {
+        let key = (c[0].as_u64().unwrap_or(0), number(&c[1]));
+        world.components.insert(key, bytes(&c[2]));
+    }
+    let id = number(&run["id"]);
+    let rows = number(&run["rows"]) as usize;
+    let mut columns: Vec<Vec<u8>> = run["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(bytes)
+        .collect();
+    let mut out = vec![0u8; 256];
+    let status = with_handle(&mut world, |h| {
+        if run["system"] == true {
+            // Generation 1, so an entity's number is past 2^32.
+            let entities: Vec<u64> = (1..=rows as u64).map(|k| 1 << 32 | k).collect();
+            let pointers: Vec<*mut u8> = columns.iter_mut().map(|c| c.as_mut_ptr()).collect();
+            // SAFETY: `h` is the handle of `world`'s call; the columns hold `rows` rows.
+            unsafe {
+                library.run_chunk(
+                    host_table(),
+                    id,
+                    h,
+                    rows,
+                    entities.as_ptr(),
+                    pointers.as_ptr(),
+                )
+            }
+        } else {
+            // SAFETY: `h` is the handle of `world`'s call.
+            unsafe { library.call(host_table(), id, h, &bytes(&run["args"]), &mut out) }
+        }
+    });
+    out.truncate(status.max(0) as usize);
+    let answer = json!({
+        "status": status, "columns": columns, "out": out, "log": world.log,
+        "failed": world.failed.map(|(s, site, why)| json!([s, site, why])),
+    });
+    let answer = answer.to_string();
+    let mut reply = (answer.len() as u32).to_le_bytes().to_vec();
+    reply.extend(answer.bytes());
+    Box::leak(reply.into_boxed_slice()).as_ptr()
+}
