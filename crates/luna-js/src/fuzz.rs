@@ -200,11 +200,11 @@ const CALLS: &[&str] = &[
     "isFinite(@)",
     "Object.is(@, @)",
     "Array.isArray(@)",
-    "Object.keys(@)",
-    "Object.values(@)",
-    "Object.entries(@)",
-    "Object.getOwnPropertyNames(@)",
-    "Object.assign({}, @, @)",
+    "Object.keys(cap(@))",
+    "Object.values(cap(@))",
+    "Object.entries(cap(@))",
+    "Object.getOwnPropertyNames(cap(@))",
+    "Object.assign({}, cap(@), cap(@))",
     "Object.isFrozen(@)",
     "Object.isExtensible(@)",
     "Number(@)",
@@ -315,7 +315,8 @@ const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];
 /// itself, and a long string out too, so that no array's text doubles with each element
 /// made from it; `near` keeps a key of an array a small index or no index, so that no array
 /// is long: converting an array to a string visits every index below its length, and
-/// itself again when it holds itself.
+/// itself again when it holds itself. What lists keys is given a string through `cap`: a
+/// string's keys are its indices.
 const START: &[&str] = &[
     "var t;",
     "function cap(x) { return typeof x === \"string\" && x.length > 40 ? \"long\" + x.length : x; }",
@@ -564,7 +565,7 @@ impl Generator {
             ),
             9 => format!("for (var k in {object}) out(k);"),
             10 => format!("out(Object.getOwnPropertyDescriptor({object}, \"{property}\"));"),
-            11 => format!("out(Object.assign({{}}, {object}, {}));", self.expr(2)),
+            11 => format!("out(Object.assign({{}}, {object}, cap({})));", self.expr(2)),
             _ => format!(
                 "out({object}, Object.keys({object}), Object.getOwnPropertyNames({object}));"
             ),
