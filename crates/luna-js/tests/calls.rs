@@ -3,6 +3,7 @@
 use std::thread;
 
 use luna_js::heap::Value;
+use luna_js::object::{Descriptor, JsObject};
 use luna_js::string::JsString;
 use luna_js::testing::{Host, text};
 use luna_js::{Completion, Position};
@@ -246,4 +247,114 @@ fn a_function_called_from_rust_gets_its_this_and_arguments() {
         string(host.rt.call(&reads, &Value::UNDEFINED, &[])),
         "RangeError at 255"
     );
+}
+
+#[test]
+fn an_element_of_arguments_is_its_parameter_until_it_is_redefined() {
+    let mut host = Host::new();
+    let source = "
+        function f(a, b) { return { args: arguments, a: () => a, b: () => b, set(x, y) { a = x; b = y; } }; }
+        var made = f(1, 2);";
+    host.run("test.js", source).unwrap();
+    let made = global(&mut host, "made");
+    let field = |host: &mut Host, of: &Value, key: &str| {
+        let key = host.rt.name(key);
+        host.rt.get_v(of, key.atom()).unwrap()
+    };
+    let args = field(&mut host, &made, "args");
+    let args_object = args.to_ref::<JsObject>().unwrap();
+    let (read_a, read_b) = (field(&mut host, &made, "a"), field(&mut host, &made, "b"));
+    let set = field(&mut host, &made, "set");
+    let (zero, one) = (host.rt.name("0"), host.rt.name("1"));
+    let state = |host: &mut Host| {
+        let call = |host: &mut Host, f: &Value| host.rt.call(f, &Value::UNDEFINED, &[]).unwrap();
+        let (a, b) = (call(host, &read_a), call(host, &read_b));
+        let element = |host: &mut Host, key: &luna_js::atom::Name| {
+            host.rt.get_v(&args, key.atom()).unwrap().as_int32()
+        };
+        (
+            a.as_int32(),
+            b.as_int32(),
+            element(host, &zero),
+            element(host, &one),
+        )
+    };
+    assert_eq!(state(&mut host), (Some(1), Some(2), Some(1), Some(2)));
+
+    // Defining a value writes the parameter; the element reads as an ordinary property.
+    let value = |value: i32| Descriptor {
+        value: Some(Value::int32(value)),
+        ..Descriptor::default()
+    };
+    assert!(
+        host.rt
+            .define_own_property(&args_object, &zero, &value(5))
+            .unwrap()
+    );
+    assert_eq!(state(&mut host), (Some(5), Some(2), Some(5), Some(2)));
+    let own = host
+        .rt
+        .get_own_property(&args_object, zero.atom())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (own.writable, own.enumerable, own.configurable),
+        (Some(true), Some(true), Some(true))
+    );
+
+    // Made read-only, the element keeps its value and the parameter goes its own way.
+    let frozen = Descriptor {
+        writable: Some(false),
+        ..value(6)
+    };
+    assert!(
+        host.rt
+            .define_own_property(&args_object, &zero, &frozen)
+            .unwrap()
+    );
+    // Made an accessor, the other one too.
+    let getter = Descriptor {
+        get: Some(read_a.clone()),
+        ..Descriptor::default()
+    };
+    assert!(
+        host.rt
+            .define_own_property(&args_object, &one, &getter)
+            .unwrap()
+    );
+    let both = [Value::int32(8), Value::int32(9)];
+    host.rt.call(&set, &Value::UNDEFINED, &both).unwrap();
+    assert_eq!(state(&mut host), (Some(8), Some(9), Some(6), Some(8)));
+
+    // A definition the property refuses changes nothing: it is not configurable now.
+    let enumerable = Descriptor {
+        enumerable: Some(false),
+        configurable: Some(false),
+        ..Descriptor::default()
+    };
+    let made = host
+        .run("test.js", "var again = f(1, 2);")
+        .map(|_| global(&mut host, "again"))
+        .unwrap();
+    let args = field(&mut host, &made, "args")
+        .to_ref::<JsObject>()
+        .unwrap();
+    assert!(
+        host.rt
+            .define_own_property(&args, &zero, &enumerable)
+            .unwrap()
+    );
+    let back = Descriptor {
+        enumerable: Some(true),
+        ..Descriptor::default()
+    };
+    assert!(!host.rt.define_own_property(&args, &zero, &back).unwrap());
+    // It is still the parameter.
+    let set = field(&mut host, &made, "set");
+    host.rt.call(&set, &Value::UNDEFINED, &both).unwrap();
+    assert_eq!(
+        host.rt.get(&args, zero.atom(), &made).unwrap().as_int32(),
+        Some(8)
+    );
+    assert!(!host.rt.delete(&args, zero.atom()).unwrap());
 }

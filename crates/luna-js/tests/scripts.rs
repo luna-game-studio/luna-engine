@@ -31,6 +31,14 @@ fn every_script_prints_what_its_out_file_says() {
         .map(|entry| entry.unwrap().path())
         .collect();
     scripts.retain(|path| path.extension().is_some_and(|extension| extension == "js"));
+    // `LUNA_JS_SCRIPTS=closures,this` runs those alone: what a slow checker has time for.
+    if let Ok(only) = std::env::var("LUNA_JS_SCRIPTS") {
+        let named = |path: &std::path::PathBuf| {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            only.split(',').any(|name| name == stem)
+        };
+        scripts.retain(named);
+    }
     scripts.sort();
     assert!(!scripts.is_empty());
     let mut wrong = Vec::new();
