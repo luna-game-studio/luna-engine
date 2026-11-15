@@ -177,13 +177,11 @@ component! {
     /// code wrote and are not shown while a key is set.
     #[derive(Default)]
     pub struct UiText {
-        /// What the element shows: the text of a label, a button or an item, a line edit's or
-        /// a text edit's placeholder, a rich text label's BBCode, a tab container page's tab
-        /// title.
+        // What the element shows; a text field's placeholder, a tab container page's tab title.
         #[symbol] pub key: u32,
-        /// Its tooltip, over the `tooltip` blob.
+        // Over the `tooltip` blob.
         #[symbol] pub tooltip: u32,
-        /// Its accessibility name, over the `a11y_name` blob.
+        // Over the `a11y_name` blob.
         #[symbol] pub name: u32,
     }
 }
