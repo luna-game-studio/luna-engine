@@ -608,6 +608,20 @@ fn compiling_costs_a_unit_of_fuel_for_each_range_a_set_gains() {
     assert_eq!(gains("[[a-z]--m--q]", "v"), (1 + 1) + 1 + 2 + 1 + 3);
     assert_eq!(gains("[[ab]&&[bc]]", "v"), (2 + 1) + (2 + 1) + 1);
     assert_eq!(gains("[\\q{ab|cd|e}--\\q{ab}]", "v"), 1 + 0 + (1 + 1));
+    // A group's name costs nothing while it is ASCII. Its first character outside ASCII
+    // costs the ranges of the characters that may start a name, and the first after that
+    // the ranges of those that may follow; they are searched from then on.
+    let (starts, continues) = (
+        ranges(unicode::binary_property("ID_Start")),
+        ranges(unicode::binary_property("ID_Continue")),
+    );
+    assert_eq!(gains("(?<a1_$>x)\\k<a1_$>", ""), 0);
+    assert_eq!(gains("(?<é>x)", ""), starts);
+    assert_eq!(gains("(?<aé>x)", "u"), continues);
+    assert_eq!(
+        gains("(?<éa>x)|(?<aéé>y)|(?<é\\u00e9>z)\\k<éa>", ""),
+        starts + continues
+    );
     // The count is exact: a unit less ends the compile with nothing left.
     let short = Budget {
         fuel: 5 + 1 + 26 - 1,
@@ -709,6 +723,11 @@ fn no_pattern_takes_ten_times_the_time_of_a_plain_one_for_a_unit_of_fuel() {
             ),
             "",
         ),
+        (
+            "a name of characters far into the tables",
+            format!("(?<{}>)", "\u{30000}".repeat(50_000)),
+            "",
+        ),
     ];
     for (name, pattern, flags) in &rows {
         let found = nanoseconds_a_unit(pattern, flags);
@@ -717,6 +736,15 @@ fn no_pattern_takes_ten_times_the_time_of_a_plain_one_for_a_unit_of_fuel() {
             "{name}: {found:.0} ns a unit, a plain pattern {plain:.0}"
         );
     }
+    // Repeats around a pattern cost what the pattern costs, however many they are.
+    let alternatives = vec!["a"; 200_000].join("|");
+    let once = nanoseconds_a_unit(&format!("(?:{alternatives})+"), "");
+    let inside = format!("{}{alternatives}{}", "(?:".repeat(250), ")+".repeat(250));
+    let often = nanoseconds_a_unit(&inside, "");
+    assert!(
+        often < 3.0 * once,
+        "{often:.0} ns a unit, {once:.0} in one repeat"
+    );
 }
 
 #[test]

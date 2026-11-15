@@ -68,16 +68,32 @@ pub(super) enum Node {
         negate: bool,
         node: Box<Node>,
     },
-    /// `max` is `UNBOUNDED` for no upper bound; `groups` are the groups inside `node`.
+    /// `max` is `UNBOUNDED` for no upper bound; `groups` are the groups inside `node`, and
+    /// `advances` is whether a match of `node` always consumes a character.
     Repeat {
         min: u32,
         max: u32,
         greedy: bool,
         groups: std::ops::Range<u32>,
+        advances: bool,
         node: Box<Node>,
     },
     Concat(Vec<Node>),
     Alternation(Vec<Node>),
+}
+
+/// Whether a match of `node` always consumes a character, so that a loop over it needs no
+/// check that an iteration advanced. A repeat inside knows it of what it repeats, so no node
+/// is asked again by the repeats around it.
+fn advances(node: &Node) -> bool {
+    match node {
+        Node::Char { .. } | Node::Set { .. } | Node::Any | Node::Dot => true,
+        Node::Capture { node, .. } => advances(node),
+        Node::Concat(nodes) => nodes.iter().any(advances),
+        Node::Alternation(nodes) => nodes.iter().all(advances),
+        Node::Repeat { min, advances, .. } => *min > 0 && *advances,
+        _ => false,
+    }
 }
 
 /// A parsed pattern.
@@ -170,6 +186,10 @@ struct Parser<'a> {
     references: BTreeMap<Box<str>, (u32, usize)>,
     /// Each set of the tree and its place among the parsed pattern's sets.
     sets: BTreeMap<Box<[(u32, u32)]>, u32>,
+    /// The characters that may start a group's name and those that may follow, once a name
+    /// has asked for one outside ASCII.
+    id_start: Option<CharSet>,
+    id_continue: Option<CharSet>,
 }
 
 /// The accounted sizes of a program's parts: a name without its text, and a list or a set
@@ -201,6 +221,8 @@ pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Resul
         lists: Vec::new(),
         references: BTreeMap::new(),
         sets: BTreeMap::new(),
+        id_start: None,
+        id_continue: None,
     };
     let node = parser.disjunction()?;
     if parser.at < pattern.len() {
@@ -566,6 +588,7 @@ impl Parser<'_> {
             max,
             greedy,
             groups,
+            advances: advances(&node),
             node: Box::new(node),
         })
     }
@@ -746,10 +769,8 @@ impl Parser<'_> {
             };
             let dollar = code == u32::from('$');
             let allowed = match name.is_empty() {
-                true => unicode::is_id_start(code) || dollar || code == u32::from('_'),
-                false => {
-                    unicode::is_id_continue(code) || dollar || code == 0x200C || code == 0x200D
-                }
+                true => self.identifier(code, false)? || dollar || code == u32::from('_'),
+                false => self.identifier(code, true)? || dollar || code == 0x200C || code == 0x200D,
             };
             match char::from_u32(code).filter(|_| allowed) {
                 Some(character) => name.push(character),
@@ -761,6 +782,28 @@ impl Parser<'_> {
         } else {
             Ok(name.into())
         }
+    }
+
+    /// Whether `code` may start an identifier, or with `continues` follow in one. The first
+    /// character outside ASCII asked of either costs the ranges of its property, which are
+    /// searched from then on.
+    fn identifier(&mut self, code: u32, continues: bool) -> Result<bool, Failure> {
+        if code < 0x80 {
+            return Ok(match continues {
+                true => unicode::is_id_continue(code),
+                false => unicode::is_id_start(code),
+            });
+        }
+        let (set, name) = match continues {
+            true => (&mut self.id_continue, "ID_Continue"),
+            false => (&mut self.id_start, "ID_Start"),
+        };
+        if set.is_none() {
+            let read = unicode::binary_property(name).unwrap_or_default();
+            self.budget.charge(read.ranges().len() as u64)?;
+            *set = Some(read);
+        }
+        Ok(set.as_ref().is_some_and(|set| set.contains(code)))
     }
 
     /// Reads an escape that is a term, at its `\`: an assertion, a back reference, or what

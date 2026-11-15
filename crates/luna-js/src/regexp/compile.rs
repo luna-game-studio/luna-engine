@@ -49,19 +49,6 @@ pub(super) fn compile(parsed: Parsed, flags: Flags, budget: &mut Budget) -> Resu
     })
 }
 
-/// Whether a match of `node` always consumes a character, so that a loop over it needs no
-/// check that an iteration advanced.
-fn advances(node: &Node) -> bool {
-    match node {
-        Node::Char { .. } | Node::Set { .. } | Node::Any | Node::Dot => true,
-        Node::Capture { node, .. } => advances(node),
-        Node::Concat(nodes) => nodes.iter().any(advances),
-        Node::Alternation(nodes) => nodes.iter().all(advances),
-        Node::Repeat { min, node, .. } => *min > 0 && advances(node),
-        _ => false,
-    }
-}
-
 /// Whether a loop over `node` must make the groups inside undefined at each iteration: not
 /// when the node is a plain sequence that sets every group of its own each time and reads
 /// none.
@@ -225,9 +212,12 @@ impl Compiler<'_> {
                 max,
                 greedy,
                 groups,
+                advances,
                 node,
             } => {
-                self.repeat(node, (*min, *max), *greedy, groups, backward)?;
+                // An iteration that may match nothing must not count once the owed ones
+                // are done.
+                self.repeat(node, (*min, *max), *greedy, groups, !advances, backward)?;
             }
         }
         Ok(())
@@ -239,10 +229,9 @@ impl Compiler<'_> {
         (min, max): (u32, u32),
         greedy: bool,
         groups: &std::ops::Range<u32>,
+        check: bool,
         backward: bool,
     ) -> Result<(), Stop> {
-        // An iteration that may match nothing must not count once the owed ones are done.
-        let check = !advances(node);
         let reset = (!groups.is_empty()).then(|| Inst::SaveReset {
             first: groups.start,
             last: groups.end - 1,
