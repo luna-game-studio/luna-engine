@@ -25,6 +25,8 @@ use crate::ir::{
 };
 use crate::{Contract, Reason};
 
+mod heap;
+
 /// 2^53: integers below it are exact doubles.
 const P53: f64 = 9007199254740992.0;
 
@@ -565,7 +567,7 @@ impl<'a> Ctx<'a> {
             time: None,
             loops: Vec::new(),
             labels: 0,
-            locals: BTreeMap::new(),
+            local_types: BTreeMap::new(),
             result: None,
             last_line: 0,
             api_calls: HashMap::new(),
@@ -574,6 +576,9 @@ impl<'a> Ctx<'a> {
             cx_kind: None,
             new_shapes: Vec::new(),
             handles: Vec::new(),
+            vars: Vec::new(),
+            temps: 0,
+            guards: Vec::new(),
         };
         let r = fx.run();
         let new_shapes = std::mem::take(&mut fx.new_shapes);
@@ -653,6 +658,10 @@ fn describe(p: &PTy) -> String {
         PTy::Val(Ty::Rec(_)) => "a record".into(),
         PTy::Val(Ty::Opt(_)) => "a value or undefined".into(),
         PTy::Val(Ty::Void) => "undefined".into(),
+        PTy::Val(Ty::Obj(_)) => "an object".into(),
+        PTy::Val(Ty::Arr(_)) => "an array".into(),
+        PTy::Val(Ty::Map(..)) => "a Map".into(),
+        PTy::Val(Ty::Var(_)) => "a value of no type yet".into(),
     }
 }
 
@@ -717,7 +726,8 @@ struct Fx<'c, 'a> {
     time: Option<u32>,
     loops: Vec<Loop>,
     labels: usize,
-    locals: BTreeMap<String, String>,
+    /// Its locals' types by name, for tests.
+    local_types: BTreeMap<String, Ty>,
     /// The type its returns give so far.
     result: Option<Ty>,
     last_line: usize,
@@ -730,6 +740,11 @@ struct Fx<'c, 'a> {
     /// Shapes made while typing, added to the module's when the function is done.
     new_shapes: Vec<Shape>,
     handles: Vec<(Layout, bool)>,
+    /// The types not known when they were made, with what each is of.
+    vars: Vec<(crate::ir::Var, String)>,
+    temps: usize,
+    /// The `if (i < a.length)` tests around the statement being typed.
+    guards: Vec<heap::Guard>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -838,7 +853,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 Kind::ApiEntry
             }
             FunKind::Helper => {
-                sig = self.helper(params)?;
+                sig = self.helper(params, &mut prologue)?;
                 Kind::Helper
             }
             FunKind::Load => unreachable!("load is interpreted"),
@@ -871,7 +886,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
             },
         };
-        let result = self.result.clone().unwrap_or(Ty::Void);
+        self.all_known()?;
+        let result = self.result.clone().unwrap_or(Ty::Void).real();
         if !exits && result != Ty::Void && kind != Kind::ApiEntry {
             return construct("may end without returning a value");
         }
@@ -944,8 +960,11 @@ impl<'c, 'a> Fx<'c, 'a> {
             columns,
             time: self.time,
             entry_site,
-            locals: std::mem::take(&mut self.locals),
+            locals: (self.local_types.iter())
+                .map(|(n, t)| (n.clone(), self.type_name(t)))
+                .collect(),
             handles: std::mem::take(&mut self.handles),
+            cells: None,
         })
     }
 
@@ -1124,7 +1143,7 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     /// A helper's parameters, typed by its compiled callers.
-    fn helper(&mut self, params: &'a FormalParameters<'a>) -> R<Vec<Param>> {
+    fn helper(&mut self, params: &'a FormalParameters<'a>, prologue: &mut Vec<S>) -> R<Vec<Param>> {
         let n = params.items.len();
         let sig = match self.state.sigs.get(&self.me) {
             Some(Sig { poly: Some(p), .. }) => return why(Reason::Polymorphic, p.clone()),
@@ -1150,16 +1169,33 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }
                 PTy::Val(ty) => {
                     self.check_annotation(p.type_annotation.as_deref(), &ty, ts, p.span);
-                    self.locals.insert(ts.to_string(), self.type_name(&ty));
+                    out.push(Param::Value(name.clone(), ty.clone()));
+                    // A record it writes or shares is an object of the heap from here on: the
+                    // caller passed its own object, or a value no other name holds.
+                    let ty = match ty {
+                        Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
+                            let held = Expr::new(Ty::Rec(s), E::Local(name.clone()));
+                            let held = self.to_obj(held)?;
+                            let ty = held.ty.clone();
+                            prologue.push(S::Let {
+                                name: name.clone(),
+                                ty: ty.clone(),
+                                init: held,
+                                mutable: false,
+                            });
+                            ty
+                        }
+                        ty => ty,
+                    };
+                    self.local_types.insert(ts.to_string(), (&ty).clone());
                     self.env.insert(
                         sym,
                         Bind::Val {
-                            rust: name.clone(),
-                            ty: ty.clone(),
+                            rust: name,
+                            ty,
                             mutable: false,
                         },
                     );
-                    out.push(Param::Value(name, ty));
                 }
             }
             if self.mutated(sym) {
@@ -1216,8 +1252,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                     let value = self.field(record.clone(), field)?;
                     let sym = id.symbol_id.get().expect("a bound identifier");
                     let rust = local(&id.name);
-                    self.locals
-                        .insert(id.name.to_string(), self.type_name(&value.ty));
+                    self.local_types
+                        .insert(id.name.to_string(), (&value.ty).clone());
                     self.env.insert(
                         sym,
                         Bind::Val {
@@ -1334,6 +1370,13 @@ impl<'c, 'a> Fx<'c, 'a> {
             Ty::Rec(s) => self.record_name(*s),
             Ty::Opt(t) => format!("{} | undefined", self.ts_name(t)),
             Ty::Void => "undefined".into(),
+            Ty::Obj(s) => self.record_name(*s),
+            Ty::Arr(t) => format!("{}[]", self.ts_name(t)),
+            Ty::Map(k, v) => format!("Map<{}, {}>", self.ts_name(k), self.ts_name(v)),
+            Ty::Var(v) => match v.get() {
+                Some(t) => self.ts_name(&t),
+                None => "a value of no type yet".into(),
+            },
         }
     }
 
@@ -1345,7 +1388,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 .next()
                 .unwrap_or(&layout.name)
                 .to_string(),
-            Shape::Value { fields, .. } => {
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
                 let fs: Vec<String> = fields
                     .iter()
                     .map(|(n, t)| format!("{n}: {}", self.ts_name(t)))
@@ -1368,6 +1411,13 @@ impl<'c, 'a> Fx<'c, 'a> {
             Ty::Rec(s) => self.record_name(*s),
             Ty::Opt(t) => format!("{} | undefined", self.type_name(t)),
             Ty::Void => "undefined".into(),
+            Ty::Obj(s) => format!("object {}", self.record_name(*s)),
+            Ty::Arr(t) => format!("{}[]", self.type_name(t)),
+            Ty::Map(k, v) => format!("Map<{}, {}>", self.type_name(k), self.type_name(v)),
+            Ty::Var(v) => match v.get() {
+                Some(t) => self.type_name(&t),
+                None => "unknown".into(),
+            },
         }
     }
 
@@ -1424,6 +1474,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     Statement::DoWhileStatement(w) => {
                         self.while_stmt(&w.test, &w.body, true, label)
                     }
+                    Statement::ForOfStatement(f) => self.for_of(f, label),
                     _ => construct("labels a statement that is not a loop"),
                 }
             }
@@ -1449,7 +1500,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             Statement::TryStatement(_) => construct("uses `try` (it compiles later)"),
             Statement::SwitchStatement(_) => construct("uses `switch`"),
-            Statement::ForOfStatement(_) => construct("uses `for … of` (it compiles with arrays)"),
+            Statement::ForOfStatement(f) => self.for_of(f, None),
             Statement::ForInStatement(_) => construct("uses `for … in`"),
             Statement::ClassDeclaration(_) => construct("uses a class"),
             _ => construct("uses a statement that does not compile"),
@@ -1498,10 +1549,25 @@ impl<'c, 'a> Fx<'c, 'a> {
                     self.env.insert(sym, Bind::Obj(o));
                 }
                 V::Val(e) => {
+                    // A record that is written through or that another name may come to hold
+                    // is an object of the heap.
+                    let e = match e.ty.real() {
+                        Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
+                            self.to_obj(e)?
+                        }
+                        Ty::Opt(t) => match *t {
+                            Ty::Rec(s) if self.needs_heap(self.fun().file, sym, s, 0) => {
+                                self.to_obj(e)?
+                            }
+                            _ => e,
+                        },
+                        _ => e,
+                    };
                     let ty = match (&e.ty, mutable) {
                         (Ty::Num(_), true) => Ty::NUM,
                         (Ty::Bool, _) => Ty::Bool,
                         (t, false) => t.clone(),
+                        (t, true) if t.heap() => t.clone(),
                         (Ty::Void, _) => return construct("keeps `undefined` in a variable"),
                         _ => {
                             return construct(format!(
@@ -1519,7 +1585,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         &id.name,
                         decl.span,
                     );
-                    self.locals.insert(id.name.to_string(), self.type_name(&ty));
+                    self.local_types.insert(id.name.to_string(), (&ty).clone());
                     let init = if mutable { self.convert(e, &ty) } else { e };
                     out.push(S::Let {
                         name: rust.clone(),
@@ -1534,12 +1600,27 @@ impl<'c, 'a> Fx<'c, 'a> {
         Ok(out)
     }
 
-    /// `e` as a value of `ty`: numbers become `f64` for a `num`.
+    /// `e` as a value of `ty`: numbers become `f64` for a `num`, a record by value an object
+    /// of the heap, a value an optional one.
     fn convert(&self, e: Expr, ty: &Ty) -> Expr {
-        if e.ty == *ty || !(e.ty.is_num() && ty.is_num()) {
+        let (from, ty) = (e.ty.real(), ty.real());
+        if from == ty {
             return e;
         }
-        Expr::new(ty.clone(), E::Conv(Box::new(e)))
+        match (&from, &ty) {
+            (Ty::Num(_), Ty::Num(_)) => Expr::new(ty, E::Conv(Box::new(e))),
+            (Ty::Rec(_), Ty::Obj(_)) => Expr::new(ty, E::ToObj(Box::new(e))),
+            (Ty::Opt(a), Ty::Opt(b)) if matches!((&**a, &**b), (Ty::Rec(_), Ty::Obj(_))) => {
+                Expr::new(ty, E::ToObj(Box::new(e)))
+            }
+            (Ty::Void, Ty::Opt(_)) => Expr::new(ty, E::Undefined),
+            (Ty::Opt(_), _) => e,
+            (_, Ty::Opt(inner)) => {
+                let e = self.convert(e, inner);
+                Expr::new(ty, E::Conv(Box::new(e)))
+            }
+            _ => e,
+        }
     }
 
     fn expr_stmt(&mut self, e: &'a Expression<'a>) -> R<Vec<S>> {
@@ -1556,12 +1637,6 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn assign(&mut self, a: &'a AssignmentExpression<'a>) -> R<Vec<S>> {
-        let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else {
-            return construct("assigns to something that is not a variable");
-        };
-        let (rust, ty) = self.assignable(id)?;
-        let value = self.expr(&a.right)?;
-        let current = Expr::new(ty.clone(), E::Local(rust.clone()));
         let op = match a.operator {
             AssignmentOperator::Assign => None,
             AssignmentOperator::Addition => Some(BinaryOperator::Addition),
@@ -1578,6 +1653,18 @@ impl<'c, 'a> Fx<'c, 'a> {
             AssignmentOperator::ShiftRightZeroFill => Some(BinaryOperator::ShiftRightZeroFill),
             _ => return construct("assigns with a logical operator"),
         };
+        let id = match &a.left {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => id,
+            AssignmentTarget::StaticMemberExpression(m) => {
+                let value = self.expr(&a.right)?;
+                return self.assign_field(m, op, value);
+            }
+            AssignmentTarget::ComputedMemberExpression(c) => return self.assign_index(c, a),
+            _ => return construct("assigns to something that is not a variable"),
+        };
+        let (rust, ty) = self.assignable(id)?;
+        let value = self.expr(&a.right)?;
+        let current = Expr::new(ty.clone(), E::Local(rust.clone()));
         // `x op= e` reads `x` before it evaluates `e`, as JavaScript does.
         let value = match op {
             Some(op) => self.binary(op, current, value)?,
@@ -1591,7 +1678,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         let ok = matches!(
             (&ty, &value.ty),
             (Ty::Num(_), Ty::Num(_)) | (Ty::Bool, Ty::Bool)
-        );
+        ) || (ty.heap() && ty.real() == value.ty.real());
         if !ok {
             return construct(format!(
                 "assigns {} to a {} variable",
@@ -1620,34 +1707,86 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn update(&mut self, u: &'a UpdateExpression<'a>) -> R<Vec<S>> {
-        let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else {
-            return construct("increments something that is not a variable");
-        };
-        let (rust, ty) = self.assignable(id)?;
         let op = match u.operator {
             UpdateOperator::Increment => BinaryOperator::Addition,
             UpdateOperator::Decrement => BinaryOperator::Subtraction,
         };
+        let id = match &u.argument {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => id,
+            SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                return self.assign_field(m, Some(op), Expr::num(1.0));
+            }
+            _ => return construct("increments something that is not a variable"),
+        };
+        let (rust, ty) = self.assignable(id)?;
         let current = Expr::new(ty.clone(), E::Local(rust.clone()));
         let value = self.binary(op, current, Expr::num(1.0))?;
         self.set(rust, ty, value)
     }
 
     fn if_stmt(&mut self, i: &'a IfStatement<'a>) -> R<Vec<S>> {
+        self.if_test(i, &i.test)
+    }
+
+    /// Whether `e` tests a local that may be undefined for it.
+    fn narrows(&self, e: &Expression) -> bool {
+        undefined_test(e).is_some_and(|(id, _)| {
+            let bind = self.symbol(id).and_then(|s| self.env.get(&s));
+            matches!(bind, Some(Bind::Val { ty, mutable: false, .. }) if matches!(ty.real(), Ty::Opt(_)))
+        })
+    }
+
+    /// Whether a disjunct of `e` narrows.
+    fn narrows_in(&self, e: &Expression) -> bool {
+        match strip(e) {
+            Expression::LogicalExpression(l) if l.operator == LogicalOperator::Or => {
+                self.narrows_in(&l.left) || self.narrows_in(&l.right)
+            }
+            e => self.narrows(e),
+        }
+    }
+
+    /// `if (test) <consequent of i>`, with `i`'s alternate.
+    fn if_test(&mut self, i: &'a IfStatement<'a>, test: &'a Expression<'a>) -> R<Vec<S>> {
+        // `if (a || b) <leaves>` is `if (a) <leaves>` then `if (b) <leaves>`, where `b` and
+        // what follows see what `a` narrowed.
+        if i.alternate.is_none()
+            && let Expression::LogicalExpression(l) = strip(test)
+            && l.operator == LogicalOperator::Or
+            && self.narrows_in(&l.left)
+        {
+            let mark = self.narrowed.len();
+            let mut out = self.if_test(i, &l.left)?;
+            out.extend(self.if_test(i, &l.right)?);
+            // The same, as long as every part leaves.
+            let leaves = out.iter().all(|s| match s {
+                S::Narrow { .. } => true,
+                S::If { then, els, .. } => always_exits(then) && els.is_empty(),
+                _ => false,
+            });
+            if leaves {
+                return Ok(out);
+            }
+            while self.narrowed.len() > mark {
+                let (sym, bind) = self.narrowed.pop().expect("a narrowing");
+                self.env.insert(sym, bind);
+            }
+        }
         // `if (x === undefined) <leaves>`: `x` is defined after it; after `if (!x) <leaves>` it
         // is also truthy, which a defined number or boolean need not be.
         if i.alternate.is_none()
-            && let Some((id, not)) = undefined_test(&i.test)
+            && let Some((id, not)) = undefined_test(test)
             && let Some(sym) = self.symbol(id)
             && let Some(Bind::Val {
                 rust,
-                ty: Ty::Opt(inner),
+                ty,
                 mutable: false,
             }) = self.env.get(&sym).cloned()
+            && let Ty::Opt(inner) = ty.real()
         {
             let els = self.nested(&i.consequent)?;
             if always_exits(&els) {
-                let truthy = match not && !matches!(*inner, Ty::Rec(_)) {
+                let truthy = match not && !matches!(*inner, Ty::Rec(_)) && !inner.heap() {
                     true => Some(self.truthy(Expr::new(*inner.clone(), E::Local(rust.clone())))?),
                     false => None,
                 };
@@ -1667,9 +1806,16 @@ impl<'c, 'a> Fx<'c, 'a> {
                 }]);
             }
         }
-        let cond = self.expr(&i.test)?;
+        let cond = self.expr(test)?;
         let cond = self.truthy(cond)?;
-        let then = self.nested(&i.consequent)?;
+        let guard = self.guard(test, &i.consequent);
+        let guarded = guard.is_some();
+        self.guards.extend(guard);
+        let then = self.nested(&i.consequent);
+        if guarded {
+            self.guards.pop();
+        }
+        let then = then?;
         let els = match &i.alternate {
             Some(a) => self.nested(a)?,
             None => Vec::new(),
@@ -1794,7 +1940,8 @@ impl<'c, 'a> Fx<'c, 'a> {
             return None;
         }
         let rust = local(&id.name);
-        self.locals.insert(id.name.to_string(), "index".into());
+        self.local_types
+            .insert(id.name.to_string(), Ty::Num(N::Index));
         self.env.insert(
             sym,
             Bind::Val {
@@ -1871,13 +2018,39 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.record(o, out, Base::Zero)?
             }
             FunKind::Handler | FunKind::Helper => match strip(arg) {
-                Expression::ObjectExpression(o) => self.value_record(o)?,
+                Expression::ObjectExpression(o)
+                    if !(o.properties.iter())
+                        .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_))) =>
+                {
+                    self.value_record(o)?
+                }
                 _ => {
                     let e = self.expr(arg)?;
+                    if e.ty.unknown() {
+                        return construct("returns a value whose type is not known yet");
+                    }
+                    // A handler's result crosses as numbers, booleans and arrays of them.
+                    let plain = |t: &Ty| match t.real() {
+                        Ty::Num(_) | Ty::Bool => true,
+                        Ty::Arr(el) => matches!(*el, Ty::Num(_) | Ty::Bool),
+                        _ => false,
+                    };
                     match &e.ty {
                         Ty::Num(_) => self.convert(e, &Ty::NUM),
                         Ty::Void | Ty::Opt(_) => {
                             return construct("returns a value that may be undefined");
+                        }
+                        Ty::Obj(s)
+                            if kind == FunKind::Handler
+                                && let Shape::Object { fields, .. } = self.shape(*s)
+                                && !fields.iter().all(|(_, t)| plain(t)) =>
+                        {
+                            return construct(
+                                "returns an object holding other than numbers, booleans and arrays of them",
+                            );
+                        }
+                        t @ (Ty::Arr(_) | Ty::Map(..)) if kind == FunKind::Handler && !plain(t) => {
+                            return construct(format!("returns {}", self.ts_name(t)));
                         }
                         // A handler's result crosses as numbers and booleans, field by field.
                         Ty::Rec(s)
@@ -2136,11 +2309,8 @@ impl<'c, 'a> Fx<'c, 'a> {
         };
         let handle = self.capture_handle(cap, &layout.name)?;
         self.uses(&layout, true);
-        let Expression::ObjectExpression(o) = strip(rec) else {
-            return construct("sends a record that is not an object literal");
-        };
         let shape = self.layout_shape(&layout);
-        let record = self.record(o, shape, Base::Default)?;
+        let record = self.record_of(rec, shape, Base::Default)?;
         let site = self.site(c.span.start);
         Ok(vec![S::Send {
             site,
@@ -2167,10 +2337,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                             base: Base::Default,
                         },
                     ),
-                    Some(Expression::ObjectExpression(o)) => {
-                        self.record(o, shape, Base::Default)?
-                    }
-                    Some(_) => return construct("inserts values that are not an object literal"),
+                    Some(_) => self.record_of(rest[0], shape, Base::Default)?,
                 };
                 Cmd::Insert {
                     entity,
@@ -2331,12 +2498,13 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return construct("builds an object with a computed name or a method");
             };
             let v = self.expr(&p.value)?;
-            let v = match v.ty {
+            let v = match v.ty.real() {
                 Ty::Num(_) => self.convert(v, &Ty::NUM),
                 Ty::Bool => v,
+                Ty::Arr(el) if matches!(*el, Ty::Num(_) | Ty::Bool) => v,
                 _ => {
                     return construct(
-                        "returns a record holding a value other than a number or a boolean",
+                        "returns a record holding a value other than a number, a boolean or an array of them",
                     );
                 }
             };
@@ -2773,6 +2941,15 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     fn value(&mut self, e: &'a Expression<'a>) -> R<V> {
+        let mut v = self.value_of(e)?;
+        // A type learned since the value's was written is the value's now.
+        if let V::Val(x) = &mut v {
+            x.ty = x.ty.real();
+        }
+        Ok(v)
+    }
+
+    fn value_of(&mut self, e: &'a Expression<'a>) -> R<V> {
         Ok(match e {
             Expression::ParenthesizedExpression(p) => return self.value(&p.expression),
             Expression::NumericLiteral(n) => V::Val(Expr::num(n.value)),
@@ -2801,7 +2978,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 let test = self.truthy(test)?;
                 let a = self.expr(&c.consequent)?;
                 let b = self.expr(&c.alternate)?;
-                let Some(ty) = join(&a.ty, &b.ty) else {
+                let Some(ty) = self.meet(&a.ty, &b.ty)? else {
                     return construct("chooses between values of different types");
                 };
                 let (a, b) = (self.convert(a, &ty), self.convert(b, &ty));
@@ -2814,24 +2991,12 @@ impl<'c, 'a> Fx<'c, 'a> {
                 Some(term) => V::Obj(Obj::View(term)),
                 None => V::Val(self.call(c, true)?),
             },
-            Expression::ArrayExpression(_) => {
-                return construct("uses an array (arrays compile later)");
-            }
-            Expression::ObjectExpression(_) => {
-                return construct(
-                    "builds an object outside a send, a command, an API call or a return",
-                );
-            }
+            Expression::ArrayExpression(a) => V::Val(self.array(a)?),
+            Expression::ObjectExpression(o) => V::Val(self.object(o)?),
             Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => {
                 return construct("uses a string outside a message (strings compile later)");
             }
-            Expression::NewExpression(n) => {
-                let name = match &n.callee {
-                    Expression::Identifier(id) => id.name.to_string(),
-                    _ => "a computed class".into(),
-                };
-                return construct(format!("constructs `{name}`"));
-            }
+            Expression::NewExpression(n) => V::Val(self.new_object(n)?),
             Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
                 return construct("declares a function inside it (closures compile later)");
             }
@@ -2842,9 +3007,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             Expression::Super(_) => return construct("uses `super`"),
             Expression::NullLiteral(_) => return construct("uses `null`"),
             Expression::AwaitExpression(_) => return construct("is async"),
-            Expression::ComputedMemberExpression(_) => {
-                return construct("indexes an array or object (arrays compile later)");
-            }
+            Expression::ComputedMemberExpression(c) => V::Val(self.index(c)?),
             _ => return construct("uses an expression that does not compile"),
         })
     }
@@ -2945,8 +3108,11 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     /// Field `p` of value `v`.
     fn field_of(&mut self, v: Expr, p: &str, optional: bool, span: Span) -> R<Expr> {
+        if let Some(e) = self.heap_property(&v, p) {
+            return Ok(e);
+        }
         match (&v.ty, optional) {
-            (Ty::Rec(s), false) => {
+            (Ty::Rec(s) | Ty::Obj(s), false) => {
                 let Some(k) = self.shape(*s).names().iter().position(|n| *n == p) else {
                     return construct(format!(
                         "reads `.{p}`, which `{}` does not have",
@@ -2956,7 +3122,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 self.field(v, k)
             }
             (Ty::Opt(inner), true) => {
-                let Ty::Rec(s) = **inner else {
+                let (Ty::Rec(s) | Ty::Obj(s)) = **inner else {
                     return construct("reads a field of a value that is not a record");
                 };
                 let Some(k) = self.shape(s).names().iter().position(|n| *n == p) else {
@@ -2965,14 +3131,14 @@ impl<'c, 'a> Fx<'c, 'a> {
                         self.record_name(s)
                     ));
                 };
-                let probe = Expr::new(Ty::Rec(s), E::Undefined);
+                let probe = Expr::new(*inner.clone(), E::Undefined);
                 let ty = self.field(probe, k)?.ty;
                 Ok(Expr::new(
                     Ty::Opt(Box::new(ty)),
                     E::OptField(Box::new(v), k),
                 ))
             }
-            (Ty::Rec(s), true) => {
+            (Ty::Rec(s) | Ty::Obj(s), true) => {
                 let Some(k) = self.shape(*s).names().iter().position(|n| *n == p) else {
                     return construct(format!(
                         "reads `.{p}`, which `{}` does not have",
@@ -2994,23 +3160,24 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     /// Field `k` of record `v`, read as JavaScript reads it.
     fn field(&mut self, v: Expr, k: usize) -> R<Expr> {
-        let Ty::Rec(s) = v.ty else {
+        let (Ty::Rec(s) | Ty::Obj(s)) = v.ty else {
             unreachable!("a record")
         };
         let ty = match self.shape(s) {
-            Shape::Value { fields, .. } => fields[k].1.clone(),
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => fields[k].1.clone(),
             Shape::Layout { layout, .. } => {
                 let f = &layout.fields[k];
-                if f.count != 1 {
-                    return construct(format!(
-                        "reads array field `{}` (arrays compile later)",
-                        f.name
-                    ));
-                }
-                read_type(f.kind).ok_or_else(|| Why {
+                let ty = read_type(f.kind).ok_or_else(|| Why {
                     reason: Reason::Construct,
                     detail: format!("reads 64-bit field `{}`, which holds a BigInt", f.name),
-                })?
+                })?;
+                if f.count != 1 {
+                    // The array a script reads from the record: made anew here, so only for
+                    // a read.
+                    let ty = Ty::Arr(Box::new(ty.stored()));
+                    return Ok(Expr::new(ty, E::FieldArray(Box::new(v), k)));
+                }
+                ty
             }
         };
         Ok(Expr::new(ty, E::Field(Box::new(v), k)))
@@ -3087,7 +3254,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         match &v.ty {
             Ty::Bool => Ok(v),
             Ty::Num(_) => Ok(Expr::new(Ty::Bool, E::Truthy(Box::new(v)))),
-            Ty::Opt(inner) if matches!(**inner, Ty::Rec(_)) => {
+            Ty::Opt(inner) if matches!(**inner, Ty::Rec(_)) || inner.heap() => {
                 let none = Expr::new(Ty::Bool, E::IsNone(Box::new(v)));
                 Ok(Expr::new(Ty::Bool, E::Not(Box::new(none))))
             }
@@ -3218,9 +3385,17 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return Ok(a);
             };
             let b = self.expr(&l.right)?;
-            let Some(ty) = join(&inner, &b.ty) else {
+            // `a ?? b` of two optional values is optional.
+            let (other, optional) = match b.ty.real() {
+                Ty::Opt(t) => (*t, true),
+                t => (t, false),
+            };
+            let Some(ty) = self.meet(&inner, &other)? else {
                 return construct("defaults with `??` to a value of another type");
             };
+            let opt = Ty::Opt(Box::new(ty.clone()));
+            let a = self.convert(a, &opt);
+            let ty = if optional { opt } else { ty };
             let b = self.convert(b, &ty);
             return Ok(Expr::new(ty, E::Coalesce(Box::new(a), Box::new(b))));
         }
@@ -3249,6 +3424,9 @@ impl<'c, 'a> Fx<'c, 'a> {
     fn call(&mut self, c: &'a CallExpression<'a>, used: bool) -> R<Expr> {
         if c.optional {
             return construct("calls optionally");
+        }
+        if let Some(e) = self.filled(c)? {
+            return Ok(e);
         }
         let args = self.args(c)?;
         match &c.callee {
@@ -3280,7 +3458,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     V::Obj(Obj::Commands) if p == "spawn" => self.spawn(&args, c.span),
                     V::Obj(Obj::Api { cap, table }) => self.api_call(cap, table, p, &args, c.span),
                     V::Obj(o) => construct(format!("calls `.{p}` of {}", obj_name(&o))),
-                    V::Val(v) => construct(format!("calls `.{p}` of {}", self.ts_name(&v.ty))),
+                    V::Val(v) => self.method(v, p, &args, c.span),
                 }
             }
             _ => construct("calls a computed function"),
@@ -3439,8 +3617,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                         base: Base::Default,
                     },
                 ),
-                Some(Expression::ObjectExpression(o)) => self.record(o, shape, Base::Default)?,
-                Some(_) => return construct("spawns values that are not an object literal"),
+                Some(_) => self.record_of(values.expect("values"), shape, Base::Default)?,
             };
             parts.push((handle, record));
         }
@@ -3468,14 +3645,9 @@ impl<'c, 'a> Fx<'c, 'a> {
         let [arg] = args else {
             return construct(format!("calls `{p}` with other than its input record"));
         };
-        let Expression::ObjectExpression(o) = strip(arg) else {
-            return construct(format!(
-                "calls `{p}` with something other than an object literal"
-            ));
-        };
         let api = self.capture(cap);
         let in_shape = self.layout_shape(&input);
-        let input = self.record(o, in_shape, Base::Zero)?;
+        let input = self.record_of(arg, in_shape, Base::Zero)?;
         let out_shape = self.layout_shape(&output);
         *self.api_calls.entry((table, entry as u32)).or_default() += 1;
         let site = self.site(span.start);
@@ -3593,6 +3765,11 @@ impl<'c, 'a> Fx<'c, 'a> {
                         Ty::Num(_) => Ty::NUM,
                         Ty::Opt(_) | Ty::Void => {
                             return construct("passes a value that may be undefined to a function");
+                        }
+                        t if t.unknown() => {
+                            return construct(
+                                "passes a function a value whose type is not known yet",
+                            );
                         }
                         t => t.clone(),
                     };
@@ -3767,7 +3944,7 @@ fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
 }
 
 /// The type a field of `kind` reads as; `None` for 64-bit integers, which read as BigInts.
-fn read_type(kind: FieldKind) -> Option<Ty> {
+pub(crate) fn read_type(kind: FieldKind) -> Option<Ty> {
     Some(match kind {
         FieldKind::U8 => Ty::Num(N::Int53(255.0)),
         FieldKind::I8 => Ty::Num(N::Int53(128.0)),

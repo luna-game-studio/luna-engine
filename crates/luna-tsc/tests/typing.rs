@@ -300,7 +300,7 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
       }",
     );
     let out = compile(&format!(
-        "{module}function twice(x: number): number {{ return [x, x].length; }}\n"
+        "{module}function twice(x: number): number {{ return `${{x}}`.length; }}\n"
     ));
     assert_eq!(interpreted(&out, "main.ts#twice").0, Reason::Construct);
     let (reason, detail) = interpreted(&out, STEP);
@@ -313,7 +313,7 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
     compiled(&out, "main.ts#twice");
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("t0[l_i].x = rt::store_f64(f1_twice(cx, &Cap1 {  }, t0[l_i].y)?);"),
+        rust.contains("t0[l_i].x = rt::store_f64(f1_twice(cx, hp, &Cap1 {  }, t0[l_i].y)?);"),
         "{rust}"
     );
 }
@@ -336,7 +336,7 @@ fn operands_are_evaluated_in_source_order() {
     ));
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("l_a = (l_a + f1_f(cx, &Cap1 {  }, l_a)?);"),
+        rust.contains("l_a = (l_a + f1_f(cx, hp, &Cap1 {  }, l_a)?);"),
         "{rust}"
     );
     let store = &rust[at(&rust, "t0[l_i].y = ")..];
@@ -364,4 +364,81 @@ fn math_hypot_is_the_runtime_s_hypot_compiled_in_its_own_crate() {
         rust.contains("t0[l_i].x = rt::store_f64(rt::hypot(t0[l_i].y, (-0.0_f64)));"),
         "{rust}"
     );
+}
+
+#[test]
+fn a_record_written_after_it_is_stored_in_a_map_is_written_in_the_map() {
+    let out = compile(&system(
+        "{ read: [P] }",
+        "      const seen = new Map<number, { x: number; y: number }>();
+      for (let i = 0; i < chunk.len; i++) {
+        const e = chunk.entity(i);
+        const r = seen.get(e) ?? chunk.get(e, P);
+        if (!r) continue;
+        seen.set(e, r);
+        r.x = r.x + 1;
+      }
+      for (const [k, v] of seen) chunk.commands.insert(k, P, v);",
+    ));
+    let rust = compiled(&out, STEP);
+    // The record is one object of the call's heap, which the map and the local both name.
+    assert_eq!(
+        out.type_of(STEP, "r"),
+        Some("object { x: number; y: number } | undefined")
+    );
+    assert_eq!(
+        out.type_of(STEP, "seen"),
+        Some("Map<num, object { x: number; y: number }>")
+    );
+    assert!(
+        rust.contains("(l_r).x.set(((l_r).x.get() + 1.0_f64));"),
+        "{rust}"
+    );
+    // The record `chunk.get` gives becomes an object where it may be stored.
+    let get = at(&rust, "cx.read::<P>");
+    assert!(rust[get..].contains("hp.alloc("), "{rust}");
+}
+
+#[test]
+fn a_record_that_is_only_read_stays_a_value() {
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        const r = chunk.get(chunk.entity(i), P);
+        if (!r) continue;
+        p.setX(i, r.x + r.y);
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "r"), Some("P | undefined"));
+    assert!(!rust.contains("hp.alloc"), "{rust}");
+}
+
+#[test]
+fn an_array_element_is_written_only_where_luna_proves_the_index() {
+    let body = |write: &str| {
+        system(
+            "{ write: [P] }",
+            &format!(
+                "      const p = chunk.write(P);
+      const xs = [1, 2, 3];
+      let n = 0;
+      for (let i = 0; i < chunk.len; i++) {{
+        const x = p.x(i);
+        {write}
+        p.setX(i, xs.length + n);
+      }}"
+            ),
+        )
+    };
+    let out = compile(&body("if (n < xs.length) xs[n++] = x;"));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "xs"), Some("num[]"));
+    assert!(rust.contains(".set(__o1, "), "{rust}");
+    // Past the end an array of numbers would get holes, which it cannot hold.
+    let out = compile(&body("xs[n++] = x;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Unsound, "{detail}");
+    assert!(detail.contains("main.ts:16:9"), "{detail}");
 }
