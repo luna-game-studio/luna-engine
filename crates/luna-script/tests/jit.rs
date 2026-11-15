@@ -107,7 +107,7 @@ mod tier {
     }
 
     #[test]
-    fn a_library_s_stale_function_goes_to_the_typed_tier_and_its_linked_ones_stay_compiled() {
+    fn a_stale_library_links_nothing_and_every_function_luna_tsc_types_goes_to_the_typed_tier() {
         let _serial = serial();
         let (manifest, lib) = install("stale-to-tier");
         edit(
@@ -117,22 +117,23 @@ mod tier {
         );
         with_jit(Jit::Wait, || {
             let mut app = counter(&manifest, Some(Library::File(lib)));
-            for key in [SCALED, SCALE] {
+            // The edited function, the ones the edit left, and one the library never compiled.
+            for key in [SCALED, SCALE, INCREMENT, GAIN_SET, SCALED_SUM] {
                 assert_eq!(function(&mut app, key)["form"], "jit", "{key}");
             }
-            for key in [INCREMENT, GAIN_SET, SPAWN_COUNTER] {
-                assert_eq!(function(&mut app, key)["form"], "compiled", "{key}");
+            // The library is hand-written: `luna-tsc` does not type its `spawnCounter` or
+            // `relayed`, which stay as the stale library left them.
+            for key in [SPAWN_COUNTER, "counter.ts#relayed"] {
+                assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
             }
-            // A function the library never compiled goes to the typed tier too.
-            assert_eq!(function(&mut app, SCALED_SUM)["form"], "jit");
-            // The library's `relayed` is hand-written: `luna-tsc` does not type it, so the
-            // typed tier leaves it as the library's link left it.
-            assert_eq!(function(&mut app, "counter.ts#relayed")["form"], "stale");
             let l = listed(&mut app, MODULE);
             assert_eq!(
-                (&l["form"], &l["jit"], &l["stale"]),
-                (&json!("compiled"), &json!(3), &json!(1))
+                (&l["form"], &l["compiled"], &l["stale"]),
+                (&json!("jit"), &json!(0), &json!(11))
             );
+            assert!(l["jit"].as_u64() >= Some(5), "{l}");
+            let why = l["library_error"].as_str().unwrap_or_default();
+            assert!(why.starts_with("the library is stale"), "{l}");
             let e = spawned(&mut app);
             app.invoke("counter_js.gain.set", json!({ "gain": 3 }))
                 .unwrap();
@@ -361,7 +362,10 @@ export function load() {
         let compiled = with_jit(Jit::Off, || overflow_of(&manifest, Some(&lib)));
         let interpreted = with_jit(Jit::Off, || overflow_of(&manifest, None));
         assert_eq!(tier, compiled);
-        assert!(interpreted.lines().count() > tier.lines().count(), "{interpreted}\n{tier}");
+        assert!(
+            interpreted.lines().count() > tier.lines().count(),
+            "{interpreted}\n{tier}"
+        );
     }
 
     /// The counter module installed for `test` in an App whose script host has the settings
@@ -490,7 +494,9 @@ export function load() {
         assert_eq!(calls, 1, "only `small` ran its code");
         let form = |key: &str| {
             let all = d["functions"].as_array().unwrap().iter();
-            let f = all.clone().find(|f| f["key"].as_str().unwrap().ends_with(key));
+            let f = all
+                .clone()
+                .find(|f| f["key"].as_str().unwrap().ends_with(key));
             f.unwrap_or_else(|| panic!("{key}: {d}")).clone()
         };
         let f = form("#big");
@@ -537,6 +543,9 @@ console.log(JSON.stringify(states));
         // A section that ends past the module's end.
         const BROKEN: &[u8] = b"\0asm\x01\0\0\0\x01\x05";
         // In the table from its first free slot; this module only; WebAssembly at all.
-        assert_eq!(page_states(&[EMPTY, BROKEN, EMPTY, EMPTY], 3), [1, -2, 1, -3]);
+        assert_eq!(
+            page_states(&[EMPTY, BROKEN, EMPTY, EMPTY], 3),
+            [1, -2, 1, -3]
+        );
     }
 }

@@ -125,10 +125,10 @@ impl Code for Tier {
     }
 }
 
-/// Types `typed` and gives the typed tier each function `linked` does not run from the
-/// module's library: adds its part to `linked`, the rewrites of those functions to `plans`,
-/// and their form and count to `report`. The functions compile off the frame, all of them at
-/// every load.
+/// Types `typed` and gives the typed tier its functions, for a module whose library linked
+/// nothing (a library links every function or none): makes `linked` of them, adds their
+/// rewrites to `plans`, and their form and count to `report`. The functions compile off the
+/// frame, all of them at every load.
 pub(crate) fn link(
     typed: &luna_tsc::Module,
     program: &Program,
@@ -158,7 +158,7 @@ pub(crate) fn link(
     let refused: HashMap<u32, String> = (luna_jit::wasm::refuse(&mut lowered).into_iter())
         .map(|(k, why)| (TIER_IDS + k as u32, why))
         .collect();
-    // Without a library that linked, every function is listed as interpreted so far.
+    // Every function is listed as interpreted so far, or stale for a stale library.
     let mut listed = match report["functions"].take() {
         Value::Array(listed) => listed,
         _ => (source.iter())
@@ -173,9 +173,6 @@ pub(crate) fn link(
         };
         // An interpreted function the tier's code calls keeps its form.
         if d.kind != "script" {
-            if entry["form"] == "compiled" {
-                continue;
-            }
             if let Some(why) = refused.get(&d.id) {
                 entry["reason"] = json!(format!("the typed tier: {why}"));
                 continue;
@@ -187,17 +184,16 @@ pub(crate) fn link(
         tiered.push((*d).clone());
     }
     let count = |form: &str| listed.iter().filter(|f| f["form"] == form).count();
-    let (compiled, jit) = (count("compiled"), count("jit"));
-    for form in ["jit", "stale", "interpreted"] {
+    let jit = count("jit");
+    // A stale library's count stays what it was: every function it compiled.
+    for form in ["jit", "interpreted"] {
         report[form] = json!(count(form));
     }
     report["functions"] = Value::Array(listed);
     if jit == 0 {
         return;
     }
-    if compiled == 0 {
-        report["form"] = json!("jit");
-    }
+    report["form"] = json!("jit");
     for (file, rewrites) in ours {
         plans.entry(file).or_default().extend(rewrites);
     }
@@ -213,12 +209,9 @@ pub(crate) fn link(
         layouts: description["layouts"].clone(),
         differs: OnceLock::new(),
     };
-    let linked = linked.get_or_insert_with(|| Linked {
-        module: typed.name.clone(),
-        functions: HashMap::new(),
-        keys: HashMap::new(),
-        parts: Vec::new(),
-    });
+    let linked = linked.insert(Linked::new(&typed.name));
+    linked.enums = crate::library::enums(&description, plans);
+    report["link"] = json!(linked.link);
     for f in tiered {
         linked.keys.insert(f.key.clone(), f.id);
         linked.functions.insert(f.id, f);
@@ -252,9 +245,14 @@ mod tests {
         let (mut linked, mut plans, mut report) = (None, HashMap::new(), json!({}));
         link(&typed, &program, &mut linked, &mut plans, &mut report);
         assert!(linked.is_none());
-        let why = report["jit_error"].as_str().expect("why the tier compiles nothing");
+        let why = report["jit_error"]
+            .as_str()
+            .expect("why the tier compiles nothing");
         let failures = crate::testing::jit_failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(failures[0].contains("`t.refused`") && failures[0].contains(why), "{failures:?}");
+        assert!(
+            failures[0].contains("`t.refused`") && failures[0].contains(why),
+            "{failures:?}"
+        );
     }
 }

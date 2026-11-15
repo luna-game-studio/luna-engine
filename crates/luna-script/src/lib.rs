@@ -484,9 +484,13 @@ fn list(app: &App) -> Vec<Value> {
     scripts
         .map(|m| {
             let mut v = all.get(&m.manifest.name).cloned().unwrap_or(json!({}));
-            // `script.describe` of the module gives them.
             if let Some(o) = v.as_object_mut() {
+                // `script.describe` of the module gives them.
                 o.remove("functions");
+                // What changed since the module loaded is read from its library.
+                let link = o.remove("link").and_then(|id| id.as_u64());
+                let missed = link.and_then(library::mismatches);
+                o.extend(missed.map(|m| ("capture_mismatches".to_string(), m)));
             }
             v["name"] = json!(m.manifest.name);
             v["state"] = json!(format!("{:?}", m.state).to_lowercase());
@@ -501,7 +505,9 @@ mod tests {
 
     /// The status `registry`'s App lists of script module `module`.
     fn status(registry: &Registry, module: &str) -> Value {
-        let known = registry.find_singleton(MODULE).zip(registry.blob_id(SCRIPTS));
+        let known = registry
+            .find_singleton(MODULE)
+            .zip(registry.blob_id(SCRIPTS));
         let blob = known.and_then(|(e, b)| registry.blob(e, b)).unwrap();
         serde_json::from_slice::<Value>(blob).unwrap()[module].clone()
     }
@@ -516,7 +522,11 @@ mod tests {
         };
         let (mut a, mut b) = (app(), app());
         let changed = json!({ "jit_error": "refused", "error": "" });
-        later(&a.registry).unwrap().lock().unwrap().push(("t.same".into(), changed.clone()));
+        later(&a.registry)
+            .unwrap()
+            .lock()
+            .unwrap()
+            .push(("t.same".into(), changed.clone()));
         b.update();
         assert_eq!(status(&b.registry, "t.same"), json!({ "error": "" }));
         a.update();

@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/enums/main.ts"],
+  "sourcesContent": ["// TypeScript enums: one declared in the file that reads it, one it exports, and one imported\n// from another file.\n\nimport { component, f64, system } from \"luna\";\nimport type { Chunk } from \"luna\";\nimport { Mode } from \"./mode\";\n\nexport const A = component(\"t.enums::A\", { x: f64 });\n\nenum Local { Idle, Run = 4, Back = -1 }\nexport enum Dir { Up = 1, Down = -1 }\n\nexport function load(): void {\n  system({\n    name: \"t.enums.step\",\n    stage: \"fixed\",\n    query: { write: [A] },\n    run(chunk: Chunk) {\n      const a = chunk.write(A);\n      for (let i = 0; i < chunk.len; i++) {\n        const m = Mode.Run + Local.Back + Dir.Up;\n        a.setX(i, a.x(i) + m);\n      }\n    },\n  });\n}\n"],
+  "mappings": "AAGA,SAAS,WAAW,KAAK,cAAc;AAEvC,SAAS,YAAY;AAEd,MAAM,IAAI,UAAU,cAAc,EAAE,GAAG,IAAI,CAAC;AAEnD,IAAK,QAAL,kBAAKA,WAAL;AAAa,EAAAA,cAAA;AAAM,EAAAA,cAAA,SAAM,KAAN;AAAS,EAAAA,cAAA,UAAO,MAAP;AAAvB,SAAAA;AAAA,GAAA;AACE,IAAK,MAAL,kBAAKC,SAAL;AAAW,EAAAA,UAAA,QAAK,KAAL;AAAQ,EAAAA,UAAA,UAAO,MAAP;AAAd,SAAAA;AAAA,GAAA;AAEL,SAAS,OAAa;AAC3B,SAAO;AAAA,IACL,MAAM;AAAA,IACN,OAAO;AAAA,IACP,OAAO,EAAE,OAAO,CAAC,CAAC,EAAE;AAAA,IACpB,IAAI,OAAc;AAChB,YAAM,IAAI,MAAM,MAAM,CAAC;AACvB,eAAS,IAAI,GAAG,IAAI,MAAM,KAAK,KAAK;AAClC,cAAM,IAAI,KAAK,MAAM,gBAAa;AAClC,UAAE,KAAK,GAAG,EAAE,EAAE,CAAC,IAAI,CAAC;AAAA,MACtB;AAAA,IACF;AAAA,EACF,CAAC;AACH;",
+  "names": ["Local", "Dir"]
+}

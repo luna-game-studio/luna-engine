@@ -89,7 +89,8 @@ impl ContractModule {
         }
     }
 
-    /// The exports as `luna-tsc` types a module that imports them, for module `module`.
+    /// The contract as the compiler takes it, of module `module`: what a module that imports
+    /// it is typed against.
     pub(crate) fn typed(&self, module: &str) -> luna_tsc::Contract {
         let pair = |(n, _, d): &(String, u32, Value)| (n.clone(), d.clone());
         luna_tsc::Contract {

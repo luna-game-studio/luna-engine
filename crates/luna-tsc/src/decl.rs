@@ -2,7 +2,158 @@
 //! the API tables a module provides or uses, from the module's literals and the descriptions the
 //! host gives.
 
+use oxc_ast::ast::{
+    AssignmentExpression, AssignmentOperator, AssignmentTarget, BindingPattern, CallExpression,
+    Expression, IdentifierReference, LogicalOperator, Statement, UnaryOperator,
+};
 use serde_json::{Value, json};
+
+/// `e` without parentheses.
+fn bare<'b, 'a>(e: &'b Expression<'a>) -> &'b Expression<'a> {
+    match e {
+        Expression::ParenthesizedExpression(p) => bare(&p.expression),
+        e => e,
+    }
+}
+
+/// The parameter and statements of the function `c` calls, when it is a function written
+/// there that takes one name.
+fn called<'b, 'a>(c: &'b CallExpression<'a>) -> Option<(&'b str, &'b [Statement<'a>])> {
+    let (params, body) = match bare(&c.callee) {
+        Expression::FunctionExpression(f) if !f.r#async && !f.generator => {
+            (&f.params, &**f.body.as_ref()?)
+        }
+        Expression::ArrowFunctionExpression(f) if !f.r#async => (&f.params, f.get_function_body()?),
+        _ => return None,
+    };
+    match (params.items.as_slice(), &params.rest) {
+        ([p], None) => match &p.pattern {
+            BindingPattern::BindingIdentifier(id) => Some((id.name.as_str(), &body.statements)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The variable `c` fills when it is the call that makes a TypeScript enum as tools write it,
+/// and whether the call assigns it: `(function (E) { … })(E || (E = {}))` from `tsc`, which
+/// does, and `((E2) => { …; return E2; })(E || {})` from esbuild, whose value the variable's
+/// declaration takes.
+pub(crate) fn enum_variable<'b, 'a>(
+    c: &'b CallExpression<'a>,
+) -> Option<(&'b IdentifierReference<'a>, bool)> {
+    let [arg] = c.arguments.as_slice() else {
+        return None;
+    };
+    let Expression::LogicalExpression(l) = bare(arg.as_expression()?) else {
+        return None;
+    };
+    let Expression::Identifier(id) = bare(&l.left) else {
+        return None;
+    };
+    let empty = |e: &Expression| matches!(bare(e), Expression::ObjectExpression(o) if o.properties.is_empty());
+    let assigns = match bare(&l.right) {
+        Expression::AssignmentExpression(a)
+            if a.operator == AssignmentOperator::Assign
+                && matches!(&a.left, AssignmentTarget::AssignmentTargetIdentifier(t) if t.name == id.name)
+                && empty(&a.right) =>
+        {
+            true
+        }
+        e if empty(e) => false,
+        _ => return None,
+    };
+    (l.operator == LogicalOperator::Or && called(c).is_some()).then_some((&**id, assigns))
+}
+
+/// What the function of an enum's call does when it does more than fill an enum.
+pub(crate) const NOT_AN_ENUM: &str =
+    "a namespace or another object that a function fills, not an enum";
+
+/// An enum's members by name, in the order they are written.
+pub(crate) type Members = Vec<(String, f64)>;
+
+/// Whether the function of the call `c` ends by returning the object it fills, as esbuild's
+/// does, whatever it fills it with.
+pub(crate) fn enum_returned(c: &CallExpression) -> bool {
+    called(c).is_some_and(|(param, statements)| {
+        matches!(statements.last(), Some(Statement::ReturnStatement(r))
+            if matches!(&r.argument, Some(Expression::Identifier(id)) if id.name == param))
+    })
+}
+
+/// The members of the enum the call `c` makes, each `E[E["Name"] = value] = "Name";`, by name;
+/// or what the call makes instead of an enum whose members are number literals. Its function
+/// may end by returning the object it filled.
+pub(crate) fn enum_members(c: &CallExpression) -> Result<Members, &'static str> {
+    let not_a_number = "an enum with a member that is not a number literal";
+    let (param, statements) = called(c).ok_or(NOT_AN_ENUM)?;
+    let object = |e: &Expression| matches!(e, Expression::Identifier(id) if id.name == param);
+    // `E["Name"] = …`, assigned with `=`: the name.
+    let named = |a: &AssignmentExpression| match &a.left {
+        AssignmentTarget::ComputedMemberExpression(m)
+            if object(&m.object) && a.operator == AssignmentOperator::Assign =>
+        {
+            match &m.expression {
+                Expression::StringLiteral(name) => name.value.as_str().map(str::to_string),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let mut members = Vec::new();
+    for (k, s) in statements.iter().enumerate() {
+        match s {
+            Statement::ExpressionStatement(s) => {
+                let Expression::AssignmentExpression(outer) = &s.expression else {
+                    return Err(NOT_AN_ENUM);
+                };
+                // A string member, `E["Name"] = "text";`.
+                if named(outer).is_some() && matches!(outer.right, Expression::StringLiteral(_)) {
+                    return Err(not_a_number);
+                }
+                // `E[E["Name"] = value] = "Name";`: the name gets the value, and the value's
+                // own slot the name.
+                let AssignmentTarget::ComputedMemberExpression(slot) = &outer.left else {
+                    return Err(NOT_AN_ENUM);
+                };
+                let Expression::AssignmentExpression(valued) = &slot.expression else {
+                    return Err(NOT_AN_ENUM);
+                };
+                let Some(name) = named(valued) else {
+                    return Err(NOT_AN_ENUM);
+                };
+                let reverse = matches!(&outer.right, Expression::StringLiteral(n) if n.value.as_str() == Some(name.as_str()));
+                if !object(&slot.object) || outer.operator != AssignmentOperator::Assign || !reverse
+                {
+                    return Err(NOT_AN_ENUM);
+                }
+                let value = match &valued.right {
+                    Expression::NumericLiteral(n) => n.value,
+                    Expression::UnaryExpression(u)
+                        if u.operator == UnaryOperator::UnaryNegation =>
+                    {
+                        match &u.argument {
+                            Expression::NumericLiteral(n) => -n.value,
+                            _ => return Err(not_a_number),
+                        }
+                    }
+                    _ => return Err(not_a_number),
+                };
+                // `__proto__` names no property of its own, and a value that is not finite
+                // takes the slot of a member named `Infinity`.
+                if name == "__proto__" || !value.is_finite() {
+                    return Err(NOT_AN_ENUM);
+                }
+                members.push((name, value));
+            }
+            Statement::ReturnStatement(r)
+                if k + 1 == statements.len() && r.argument.as_ref().is_some_and(object) => {}
+            _ => return Err(NOT_AN_ENUM),
+        }
+    }
+    Ok(members)
+}
 
 /// A field's scalar type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

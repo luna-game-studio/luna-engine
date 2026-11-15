@@ -366,6 +366,15 @@ pub enum Capture {
     Handle,
 }
 
+/// An enum a function was compiled against: the file that declares it, its variable there,
+/// and its members' values, which are written where the function, or one it calls, reads them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Enum {
+    pub(crate) file: String,
+    pub(crate) name: String,
+    pub(crate) members: Vec<(String, f64)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub key: String,
@@ -384,6 +393,8 @@ pub struct Function {
     pub locals: BTreeMap<String, String>,
     /// The component (false) and channel (true) layouts it uses by handle.
     pub handles: Vec<(Layout, bool)>,
+    /// The enums it and the functions it calls read.
+    pub(crate) enums: Vec<Enum>,
 }
 
 /// Whether control never reaches past `stmts`.

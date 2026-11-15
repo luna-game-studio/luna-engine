@@ -181,7 +181,11 @@ fn a_save_whose_load_throws_leaves_the_module_watched_and_the_next_good_save_loa
     std::fs::write(&path, &throws).unwrap();
     reloaded(&mut app);
     assert_ne!(state(&app, MODULE), Some(ModuleState::Enabled));
-    std::fs::write(&path, good.replacen("value * gain;", "value * gain + 1;", 1)).unwrap();
+    std::fs::write(
+        &path,
+        good.replacen("value * gain;", "value * gain + 1;", 1),
+    )
+    .unwrap();
     reloaded(&mut app);
     assert_eq!(state(&app, MODULE), Some(ModuleState::Enabled));
     assert_eq!(scaled(&mut app), 43);

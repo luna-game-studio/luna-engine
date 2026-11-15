@@ -305,10 +305,16 @@ fn node_validates(bytes: &[u8]) -> bool {
     let path = dir.join(format!("validate-{}.wasm", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
     let node = std::env::var("LUNA_NODE").unwrap_or_else(|_| "node".into());
-    let script = "process.exit(WebAssembly.validate(require('fs').readFileSync(process.argv[1])) ? 0 : 1)";
-    let status = std::process::Command::new(&node).args(["-e", script]).arg(&path).status();
+    let script =
+        "process.exit(WebAssembly.validate(require('fs').readFileSync(process.argv[1])) ? 0 : 1)";
+    let status = std::process::Command::new(&node)
+        .args(["-e", script])
+        .arg(&path)
+        .status();
     let _ = std::fs::remove_file(&path);
-    status.unwrap_or_else(|e| panic!("running `{node}`: {e}")).success()
+    status
+        .unwrap_or_else(|e| panic!("running `{node}`: {e}"))
+        .success()
 }
 
 #[test]
@@ -349,7 +355,10 @@ fn a_function_with_more_locals_than_a_browser_takes_and_its_callers_are_taken_ou
     assert_eq!(
         refused,
         [
-            ("main.ts#big".into(), "51005 locals, more than a browser takes".into()),
+            (
+                "main.ts#big".into(),
+                "51005 locals, more than a browser takes".into()
+            ),
             (
                 "main.ts#load/capability[t_big.big]".into(),
                 "calls a function too large for a browser".into()
@@ -383,7 +392,10 @@ const takes = (shared) => {
 console.log(JSON.stringify([takes(false), takes(true)]));
 "#;
         let node = std::env::var("LUNA_NODE").unwrap_or_else(|_| "node".into());
-        let out = std::process::Command::new(&node).args(["-e", script]).arg(&path).output();
+        let out = std::process::Command::new(&node)
+            .args(["-e", script])
+            .arg(&path)
+            .output();
         let _ = std::fs::remove_file(&path);
         let out = out.unwrap_or_else(|e| panic!("running `{node}`: {e}"));
         let text = String::from_utf8_lossy(&out.stdout).to_string();

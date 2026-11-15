@@ -70,25 +70,36 @@ impl ScriptModule {
         let tiered = crate::library::tiered(ctx.registry(), self.sandboxed);
         // With the typed tier the module's interpreted runs compute as its code does.
         let compiled = tiered || crate::library::ships(ctx.registry(), name);
-        let mut contracts = Vec::new();
+        // The contract modules the files import, as a library of the module and the typed
+        // tier type it against them.
+        let mut typed: Vec<luna_tsc::Contract> = Vec::new();
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
             let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
             let contract = ContractModule::new(ctx.registry(), &exports);
-            let js = contract.js();
-            contracts.push(contract.typed(import));
-            Ok(js)
+            typed.push(contract.typed(import));
+            Ok(contract.js())
         });
         let mut program = program.map_err(failed)?;
         // What the typed tier types the module against: the declarations of the running App.
         let tier = tiered.then(|| luna_tsc::Module {
             name: name.clone(),
             files: program.sources.clone(),
-            contracts,
+            contracts: typed.clone(),
             provides: self.provides(),
         });
-        let (library, plans, report) =
-            crate::library::link(ctx.registry(), name, self.sandboxed, &program, tier);
+        let contract = |import: &str| typed.iter().find(|c| c.module == import).cloned();
+        let (library, plans, report) = crate::library::link(
+            ctx.registry(),
+            name,
+            self.sandboxed,
+            &program,
+            &contract,
+            tier,
+        );
         self.report = report;
+        if let Some(why) = &program.map_error {
+            self.report["source_map_error"] = json!(why);
+        }
         program.relink(&plans).map_err(failed)?;
         #[cfg(not(target_arch = "wasm32"))]
         let files: Vec<String> = program.sources.iter().map(|(p, _)| p.clone()).collect();
@@ -97,7 +108,9 @@ impl ScriptModule {
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
         let host = Host::new(name, program, self.backend, sandbox, invoke);
         let host = Arc::new(host.map_err(failed)?);
-        Host::adopt(&host, library.map(Arc::new));
+        let library = library.map(Arc::new);
+        library.iter().for_each(crate::library::watch);
+        Host::adopt(&host, library);
         let mut scope = Scope::Load {
             ctx,
             owned: &mut self.owned,
@@ -116,6 +129,29 @@ impl ScriptModule {
         let differ = host.library.get().map(|l| l.layout_errors(ctx.registry()));
         for (form, why) in differ.unwrap_or_default() {
             interpreted(&mut self.report, form, why);
+        }
+        if let Some((errors, readers)) = host.library.get().and_then(|l| l.enum_errors()) {
+            let r = &mut self.report;
+            r["enum_errors"] = json!(errors);
+            let functions = r["functions"].as_array_mut().into_iter().flatten();
+            let linked = |f: &&mut Value| {
+                (f["form"] == "compiled" || f["form"] == "jit")
+                    && readers.iter().any(|key| f["key"] == *key)
+            };
+            let mut lost = Vec::new();
+            for f in functions.filter(linked) {
+                lost.push(f["form"].as_str().unwrap_or_default().to_string());
+                f["form"] = json!("interpreted");
+                f["reason"] = json!(errors[0]);
+            }
+            for form in &lost {
+                r[form.as_str()] = json!(r[form.as_str()].as_u64().unwrap_or(1) - 1);
+            }
+            r["interpreted"] = json!(r["interpreted"].as_u64().unwrap_or(0) + lost.len() as u64);
+            let left = ["compiled", "jit"]
+                .into_iter()
+                .find(|f| r[*f].as_u64() > Some(0));
+            r["form"] = json!(left.unwrap_or("interpreted"));
         }
         host.set_apis(apis);
         let _ = host.boundary.set(ctx.boundary(owned));
@@ -203,6 +239,10 @@ impl Module for ScriptModule {
         #[cfg(not(target_arch = "wasm32"))]
         crate::watch::unloading(registry, &self.manifest.name);
         host.unload();
+        // The library goes with the host: what `script.list` read from it is kept.
+        if let Some(missed) = host.library.get().and_then(|l| l.mismatches()) {
+            self.report["capture_mismatches"] = missed;
+        }
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {
             crate::record(registry, &self.manifest.name, self.status(fault));
