@@ -605,6 +605,9 @@ const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
     ("生成实体", "op.ecs.edit_entities"),
     ("剪贴板", "platform.clipboard.get"),
     ("随机数", "luna-logic::Rng"),
+    ("释放缓冲区", "luna_buf_free"),
+    ("标记变更", "mark_changed"),
+    ("碰撞组", "luna_physics_add_group_filter"),
 ];
 
 #[test]

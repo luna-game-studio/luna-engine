@@ -18,7 +18,7 @@ These stay exactly as the English has them, byte for byte:
 
 One Chinese term per luna term, in every entry. Luna's terms are defined in `GLOSSARY.md`.
 
-**Kept in English** (written as the English writes them, with spaces around them): Registry, blob, ECS, API, ABI, GPU, CPU, POD, LRU, VRAM in prose (keywords may add 显存), agent, id, UTF-8, wasm, schema (输入 schema), front matter.
+**Kept in English** (written as the English writes them, with spaces around them): Registry, blob, ECS, API, ABI, GPU, CPU, POD, LRU, VRAM in prose (keywords may add 显存), agent, id, UTF-8, wasm, schema (输入 schema), front matter, null, tick, URI, RGBA8, lambda (a constraint's impulse).
 
 **Fixed Chinese terms:**
 
@@ -68,6 +68,27 @@ One Chinese term per luna term, in every entry. Luna's terms are defined in `GLO
 | mouse cursor | 光标 | caret (in text) | 文本光标 |
 | label (text, not an order point) | 文本标签 | an entity's bits | 实体的位表示 |
 | screen reader, accessibility | 屏幕阅读器，无障碍 | MCP bridge | MCP 桥接器 |
+| deferred (a command) | 延迟执行 | commands (of a chunk or call) | 命令 |
+| record (a command, verb) | 记录 | apply (commands) | 应用 |
+| handle | 句柄 | callback | 回调 |
+| buffer | 缓冲区 | pointer (memory) | 指针 |
+| sequence number | 序号 | payload | 负载 |
+| layout descriptor | 布局描述符 | load context | 加载上下文 |
+| provider (of an API table) | 提供方 | query term, read term | 查询项，读取项 |
+| row (of a chunk) | 行 | changed tick | 变更 tick |
+| declared system (C) | 带声明的系统 | worker thread | 工作线程 |
+| reserve (an entity), provisional (an id) | 预留，临时 | resimulate | 重新模拟 |
+| compiled script code, interpreted function | 编译后的脚本代码，解释执行的函数 | cell block, capture record | 单元块，捕获记录 |
+| fallible site | 可失败点 | library's description | 库的描述 |
+| text field | 文本框 | on-screen keyboard | 屏幕键盘 |
+| selection, surrounding text | 选区，周围文本 | primary selection (Linux) | 主选区 |
+| hotspot (of a cursor) | 热点 | handler (the system's) | 处理程序 |
+| body (physics), dynamic body | 刚体，动态刚体 | constraint, joint, motor | 约束，关节，马达 |
+| impulse, center of mass | 冲量，质心 | collision group filter, sub group | 碰撞组过滤器，子组 |
+| object layer, layer pair | 对象层，层对 | character, capsule | 角色，胶囊体 |
+| ragdoll, soft body, vehicle | 布娃娃，软体，载具 | hair, groom | 毛发，发束 |
+| sweep (a shape cast) | 扫掠 | world space | 世界空间 |
+| debug draw, debug overlay | 调试绘制，调试叠加层 | widget, UI node, rect | 控件，UI 节点，矩形 |
 
 A word with a common Chinese rendering that the table lacks takes that rendering (着色器, 纹理, 网格, 碰撞体); add it here when a second entry needs it.
 
@@ -81,8 +102,32 @@ A word with a common Chinese rendering that the table lacks takes that rendering
 ## Keys
 
 - **`summary`**: one sentence or two, at most 160 characters; about half the English's length is usual. It ends with 。.
-- **`keywords`**: two to five Chinese words a reader would type to find the entry, chosen for Chinese rather than translated from the English keywords (`刚体`, `射线检测`). Search splits Chinese into two-character pieces, so a short exact word ranks well, and a keyword shared with a nearby entry can outrank it: an operation's keywords name the task, a capability's or component's name the thing.
+- **`keywords`**: two to five Chinese words a reader would type to find the entry, chosen for Chinese rather than translated from the English keywords (`刚体`, `射线检测`). Search splits Chinese into two-character pieces, so a short exact word ranks well, and a keyword shared with a nearby entry can outrank it: an operation's keywords name the task, a capability's or component's name the thing. A C function that mirrors a capability (`luna_platform_clipboard_get`, `platform.clipboard.get`) leaves the capability's bare word (`剪贴板`) to the capability and takes narrower ones.
 - **`details`, `goal`**: multi-line literal strings between `'''` lines, the English's paragraphs as Chinese paragraphs, a blank line between them.
 - **`steps`**: as many strings as the English has steps, in its order; one that holds `"` is a literal string `'…'`.
 - **`fields.<name>`, `params.<name>`, `errors.<STATUS>`, `returns`, `examples.<n>.title`, `title`, `deprecated`**: each written where its English has text, and only there.
 - **`source`**: the value the docs report gives for the entry.
+
+## Host and C functions
+
+Their params and summaries repeat the same sentences across many functions; each is translated one way everywhere, and a later change to one changes them all:
+
+| English | 中文 |
+|---|---|
+| The App. | 目标 App。 |
+| The handle of the call in progress (`run_chunk`, `invoke` or an API call). | 进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。 |
+| Length in bytes of the preceding pointer's data. | 前一个指针所指数据的字节长度。 |
+| Length of `name` in bytes. | `name` 的字节长度。 |
+| Receives the result. / Receives the id. | 接收结果。/ 接收 id。 |
+| Receives a pointer valid until the data changes. | 接收一个指针，在数据改变之前有效。 |
+| The deferred commands of the chunk. | 块的延迟命令。 |
+| The load context handle passed to `luna_module_load`. | 传给 `luna_module_load` 的加载上下文句柄。 |
+| Passed to the callback unchanged. | 原样传给回调。 |
+| The `x` argument. | `x` 参数。 |
+| Deferred like `insert`: … | 与 `insert` 一样延迟执行：… |
+| … if it fits in `cap` | 能放进 `cap` 时 … |
+| `NOT_FOUND` for a call that runs no compiled script code, such as a native hot module's. | 不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。 |
+| Null is ignored. | null 会被忽略。 |
+| use read_blob (a `deprecated` text) | 改用 read_blob |
+
+A C function and its `luna_platform_*` twin have the same English and take the same Chinese.

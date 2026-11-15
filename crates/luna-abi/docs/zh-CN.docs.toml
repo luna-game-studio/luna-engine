@@ -1,1 +1,1830 @@
 # luna-abi 宿主函数与 C 函数文档的简体中文译文。
+
+[api_call]
+summary = "调用句柄 `api` 背后的 API 表中的条目 `entry`。"
+keywords = ["调用 API", "API 表", "API 条目", "跨模块调用"]
+details = '''
+调用句柄 `api` 背后的 API 表中的条目 `entry`：`input_len` 必须等于条目的输入大小，`output_cap` 至少等于它的输出大小，否则返回 `INVALID`；输出写入 `output` 的开头几个字节。在 `run_chunk` 中只能调用 `chunk` 和 `any` 条目（`exclusive` 条目返回 `WRONG_PHASE`）；在 `invoke` 中可以调用任何条目。返回提供方的状态码；句柄或条目未知时返回 `NOT_FOUND`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.api = "API 表（名称或句柄）。"
+params.entry = "条目在表中的下标。"
+params.input = "条目的输入字节。"
+params.input_len = "`input` 的长度：恰好等于条目的输入大小。"
+params.output = "条目输出写入的位置。"
+params.output_cap = "`output` 的容量：至少等于条目的输出大小。"
+source = "4acfb30293b7bac7"
+
+[attach]
+summary = "与 `insert` 一样延迟执行：把 `child`（连同它的子树）设为 `parent` 的子实体，放在 `before`（`parent` 的另一个子实体）前面；`before` 为 0 时放在最后。"
+keywords = ["挂接实体", "设置父实体", "父子关系", "层级"]
+details = '''
+与 `insert` 一样延迟执行：把 `child`（连同它的子树）设为 `parent` 的子实体，放在 `before`（`parent` 的另一个子实体）前面；`before` 为 0 时放在最后。如果这次编辑会把实体放到它自己下面，或者给出的 `before` 不是 `parent` 的子实体，它在应用时失败；届时已被销毁的实体会被跳过。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.child = "子实体。"
+params.parent = "父实体。"
+params.before = "插在它前面的兄弟实体；0 表示放在最后。"
+source = "8800180d52c87dfd"
+
+[blob_get]
+summary = "返回实体的 blob 的长度，能放进 `cap` 时把它复制到 `dst`；实体没有这个 blob 时返回 `NOT_FOUND`。"
+keywords = ["读取 blob", "blob", "二进制数据"]
+deprecated = "改用 read_blob"
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.blob = "blob id。"
+params.dst = "字节复制到的位置。"
+params.cap = "`dst` 的容量，以字节计。"
+source = "bba4ed2c673c7f4f"
+
+[blob_id]
+summary = "注册一个 blob 名称，或查找已有的；在加载期间也可调用。"
+keywords = ["注册 blob", "blob 名称", "blob id"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "400c082a81ffcbd8"
+
+[blob_set]
+summary = "与 `insert` 一样延迟执行。"
+keywords = ["写入 blob", "设置 blob", "二进制数据"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.blob = "blob id。"
+params.ptr = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "084eae164fc19c4b"
+
+[call_script]
+summary = "从脚本模块的编译代码中调用它的一个解释执行的函数，嵌套在这次调用中。"
+keywords = ["调用脚本函数", "解释执行", "编译脚本", "嵌套调用"]
+details = '''
+以按签名编码的 `args` 调用库的描述中解释执行的函数 `function`，嵌套在这次调用中：它以这次调用的作用域运行。返回它编码后结果的长度，结果能放进 `out_cap` 时复制到 `out`；或者返回它失败时的状态码。不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.function = "函数在库的描述中的 id。"
+params.args = "参数，按函数签名编码。"
+params.args_len = "前一个指针所指数据的字节长度。"
+params.out = "编码后的结果复制到的位置。"
+params.out_cap = "`out` 的容量。"
+source = "4176f844c192c23d"
+
+[cells]
+summary = "本次调用所运行的编译代码所属脚本模块的单元块。"
+keywords = ["单元块", "脚本状态", "编译脚本"]
+details = '''
+本次调用所运行的编译代码所属脚本模块的单元块，在调用返回前有效；重载会生成一个新的单元块。不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.out_ptr = "接收单元块的地址。"
+source = "577182057f076f1d"
+
+[channel_id]
+summary = "按记录名查找通道；在加载期间也可调用。"
+keywords = ["通道 id", "查找通道", "事件通道"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "a8c0cbfdeb78214e"
+
+[chunk_time]
+summary = "在 `run_chunk` 中：块所属系统运行所依据的时钟。"
+keywords = ["块时间", "时间步长", "帧时间", "固定步"]
+details = '''
+在 `run_chunk` 中：在 `fixed` 阶段是 `FixedTime` 的 `dt` 和 `step`，否则是 `Time` 的 `delta` 和帧计数；即脚本的 `chunk.dt` 和 `chunk.step`。在块之外返回 `WRONG_PHASE`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.out_dt = "接收时间步长，以秒计。"
+params.out_step = "接收固定步或帧计数。"
+source = "f07b02a4ca02c24a"
+
+[closure]
+summary = "本次调用所运行的编译后脚本回调的捕获记录。"
+keywords = ["闭包", "捕获记录", "脚本回调"]
+details = '''
+本次调用所运行的编译后脚本回调的捕获记录：回调捕获的值，在注册回调时按类型编码一次，在调用返回前有效。不运行编译后脚本回调的调用（例如原生热模块的调用）返回 `NOT_FOUND`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.out_ptr = "接收记录的地址。"
+params.out_len = "接收记录的字节长度。"
+source = "1814230e99cb03f7"
+
+[component_id]
+summary = "按名称查找组件；在加载期间也可调用。"
+keywords = ["组件 id", "查找组件", "组件名称"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "240511608391fa0a"
+
+[despawn]
+summary = "记录销毁一个实体；在调用之后应用。"
+keywords = ["销毁实体", "删除实体", "延迟命令"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+source = "9b8863beda597976"
+
+[detach]
+summary = "与 `insert` 一样延迟执行：把 `entity` 连同它的子树从父实体下移出。"
+keywords = ["分离实体", "移出父实体", "层级"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+source = "0f086057cee0b9b3"
+
+[events_read]
+summary = "把从序号 `since` 开始的事件打包（若较旧的事件已被丢弃，则从保留的最旧事件开始），返回打包后的大小。"
+keywords = ["读取事件", "事件打包", "序号"]
+deprecated = "改用 read_events"
+details = '''
+把从序号 `since` 开始的事件打包（若较旧的事件已被丢弃，则从保留的最旧事件开始），返回打包后的大小。仅当打包后的大小能放进 `cap` 时，才把它们复制到 `dst`，并把下一个未读序号写入 `out_next`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.channel = "通道 id。"
+params.since = "要读取的第一个序号。"
+params.dst = "字节复制到的位置。"
+params.cap = "`dst` 的容量，以字节计。"
+params.out_next = "接收下一个未读的序号。"
+source = "1322f6f6ff5a22ca"
+
+[events_send]
+summary = "记录在通道上发送一个事件；同一系统的事件按块的顺序落入通道。"
+keywords = ["发送事件", "事件通道", "事件"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.channel = "通道 id。"
+params.record = "事件记录的字节。"
+params.record_len = "`record` 的字节长度。"
+params.payload = "事件负载的字节。"
+params.payload_len = "`payload` 的字节长度。"
+source = "705902359ffe7876"
+
+[fail]
+summary = "说明本次调用的编译后脚本代码为什么即将返回负的状态码。"
+keywords = ["失败原因", "错误消息", "故障", "编译脚本"]
+details = '''
+说明本次调用的编译后脚本代码为什么即将返回负的 `status`：库的描述中的可失败点 `site`，以及 UTF-8 消息。宿主把它们变成解释执行的代码会产生的故障或调用方状态码，消息相同，并带上该可失败点的 `file:line:column`；消息为空时保留上一个失败的宿主调用给出的原因。不运行编译后脚本代码的调用（例如原生热模块的调用）返回 `NOT_FOUND`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.status = "调用返回的负状态码。"
+params.site = "可失败点在库的描述中的下标。"
+params.msg = "UTF-8 消息。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "a00cfc75ab6e2e2f"
+
+[find_singleton]
+summary = "名为 `name` 的单例实体；没有时返回 `NOT_FOUND`（从不创建）。"
+keywords = ["查找单例", "单例", "单例实体"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "b162e023e9021296"
+
+[get]
+summary = "从 Registry 中复制出一个组件。"
+keywords = ["读取组件", "获取组件", "组件数据"]
+deprecated = "改用 read_component"
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.dst = "字节复制到的位置。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "2658a2e81dd1ce83"
+
+[insert]
+summary = "延迟添加一个组件。"
+keywords = ["添加组件", "插入组件", "延迟命令"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.ptr = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "56af077bc971135e"
+
+[log]
+summary = "以 `level`（0 错误，1 警告，2 信息，3 调试）记录一条 UTF-8 消息。"
+keywords = ["日志", "打印", "输出日志"]
+params.level = "0 错误，1 警告，2 信息，3 调试。"
+params.ptr = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "83993a48b4ba8680"
+
+[luna_action_state]
+summary = "把指定名称的输入动作在本帧的状态写入 `out`（名称未知时全为零）。"
+keywords = ["动作状态", "输入动作", "按键状态"]
+deprecated = "改用 luna_platform_action_state"
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out = "接收结果。"
+source = "08d7ce4ea01435fe"
+
+[luna_actions_set]
+summary = "添加、替换或移除输入动作：`json` 把名称映射到 `{bindings, deadzone}` 或 null，还可带可选的动作集 `set` 和 `reset`。"
+keywords = ["设置动作", "按键绑定", "输入动作"]
+deprecated = "改用 luna_platform_actions_set"
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "130ec87e65e5380d"
+
+[luna_agent_link_add_module]
+summary = "添加并启用 `luna.agent_link` 模块，它连接到位于 `ws://127.0.0.1:<port>` 的 MCP 桥接器。"
+keywords = ["连接桥接器", "智能体连接", "添加模块"]
+details = '''
+添加并启用 `luna.agent_link` 模块，它连接到位于 `ws://127.0.0.1:<port>` 的 MCP 桥接器（`port` 为 0 时使用默认值 7710），桥接器不在时持续重连；模块已被禁用时重新启用它。之后每次 `luna_app_update` 都会响应桥接器的请求：请求在帧之后运行，回复在下一帧发送。
+'''
+params.app = "目标 App。"
+params.port = "桥接器的端口；0 表示 7710。"
+source = "2f2520f3022f7d65"
+
+[luna_api_call]
+summary = "调用名为 `api`（`api_len` 字节的 UTF-8）的 API 表中的条目 `entry`，由它的已启用提供方以整个 Registry 提供服务。"
+keywords = ["调用 API", "API 表", "C 接口"]
+details = '''
+调用名为 `api`（`api_len` 字节的 UTF-8）的 API 表中的条目 `entry`，由它的已启用提供方以整个 Registry 提供服务。`input_len` 必须等于条目的输入大小，`output_cap` 至少等于它的输出大小（否则返回 `LUNA_ERR_INVALID`）；输出写入 `output` 的开头几个字节。没有模块提供该表或表中没有该条目时返回 `LUNA_ERR_NOT_FOUND`；否则返回提供方的状态码。
+'''
+params.app = "目标 App。"
+params.api = "API 表（名称或句柄）。"
+params.api_len = "`api` 的字节长度。"
+params.entry = "条目在表中的下标。"
+params.input = "条目的输入字节。"
+params.input_len = "`input` 的长度：恰好等于条目的输入大小。"
+params.output = "条目输出写入的位置。"
+params.output_cap = "`output` 的容量：至少等于条目的输出大小。"
+source = "4dec7919af145494"
+
+[luna_app_add_module]
+summary = "按名称添加并启用一个链接进库的模块，或在它被禁用时重新启用它：`luna.scene`、`luna.logic`、`luna.platform`。"
+keywords = ["添加模块", "启用模块", "内置模块"]
+details = '''
+按名称添加并启用一个链接进库的模块，或在它被禁用时重新启用它：`luna.scene`、`luna.logic`、`luna.platform`、`luna.physics`（会先添加 `luna.scene`）、`luna.physics_hair`、`luna.ui`、`luna.script`（脚本宿主；在 `luna-script::ScriptSettings.eval` 为 1 之前 `script.eval` 关闭）或 `luna.agent_link`（默认端口），与它们各自的 `luna_*_add_module` 函数相同。其他名称返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "bd6d14bbcf224098"
+
+[luna_app_create]
+summary = "创建一个启用了核心模块的 App。"
+keywords = ["创建 App", "初始化引擎", "引擎实例"]
+params.out = "接收结果。"
+source = "e56f3c8e4da165dc"
+
+[luna_app_destroy]
+summary = "销毁 App 及它拥有的一切。"
+keywords = ["销毁 App", "释放引擎", "关闭引擎"]
+details = '''
+销毁 App 及它拥有的一切。null 会被忽略。
+'''
+params.app = "目标 App。"
+source = "9f88bc0fd272da3a"
+
+[luna_app_update]
+summary = "运行一次调度。"
+keywords = ["更新", "运行一帧", "主循环"]
+params.app = "目标 App。"
+source = "38f7bc2b4f4f36ab"
+
+[luna_blob_get]
+summary = "让 `out_ptr` 指向实体的 blob 的字节（`out_len` 是它们的长度）。"
+keywords = ["读取 blob", "blob 指针", "二进制数据"]
+details = '''
+让 `out_ptr` 指向实体的 blob 的字节（`out_len` 是它们的长度）。实体没有这个 blob 时以 `LUNA_ERR_NOT_FOUND` 失败。指针在 blob 被再次设置或实体被销毁之前一直有效。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.blob = "blob id。"
+params.out_ptr = "接收一个指针，在数据改变之前有效。"
+params.out_len = "接收字节长度。"
+source = "0c268df945b45db1"
+
+[luna_blob_register]
+summary = "注册一个 blob 名称；已注册时查找它。"
+keywords = ["注册 blob", "blob 名称", "blob id"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "bf9c69847450569a"
+
+[luna_blob_set]
+summary = "把 `len` 个字节作为 blob `blob` 交给实体，替换它原有的内容。"
+keywords = ["写入 blob", "设置 blob", "二进制数据"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.blob = "blob id。"
+params.data = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "685cd9301f85b306"
+
+[luna_buf_free]
+summary = "释放库返回的缓冲区，并把它重置为空。"
+keywords = ["释放缓冲区", "内存释放", "缓冲区"]
+details = '''
+释放库返回的缓冲区，并把它重置为空。空缓冲区会被忽略。
+'''
+params.buf = "要释放的缓冲区。"
+source = "7a1e64d4d58147f8"
+
+[luna_capability_catalog]
+summary = "把能力目录 `{version, capabilities: [descriptor]}` 写入 `out`。"
+keywords = ["能力目录", "列出能力", "描述符"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "aeff8aabae2d142f"
+
+[luna_capability_invoke]
+summary = "用 JSON 参数（为空表示 `{}`）运行一个能力，并把它的 JSON 结果写入 `out`。"
+keywords = ["调用能力", "执行能力", "C 接口"]
+params.app = "目标 App。"
+params.id = "id。"
+params.id_len = "`id` 的字节长度。"
+params.args = "参数 JSON；为空表示 `{}`。"
+params.args_len = "`args` 的字节长度。"
+params.out = "接收结果。"
+source = "e2a09c91acf2a34b"
+
+[luna_capability_register]
+summary = "在打开的 C 模块下注册一个由 `callback` 提供服务的能力。"
+keywords = ["注册能力", "C 模块", "能力回调"]
+details = '''
+在打开的 C 模块下注册一个由 `callback` 提供服务的能力。`desc` 是描述符 JSON：`id` 和 `effects`（`read_only`、`mutating`、`destructive`）必填；`title`、`summary`、`description`、`keywords`、`input_schema`、`output_schema`、`idempotent`、`examples`（`[{args, note}]`）和 `docs` 可选。
+'''
+params.app = "目标 App。"
+params.desc = "描述符。"
+params.desc_len = "`desc` 的字节长度。"
+params.callback = "每个块或每次调用都会调用它。"
+params.user_data = "原样传给回调。"
+source = "6da0e65ec88b511f"
+
+[luna_clipboard_get]
+summary = "把剪贴板的文本（`primary` 为 1：Linux 主选区）写入 `out`。"
+keywords = ["粘贴文本", "读取文本", "主选区"]
+deprecated = "改用 luna_platform_clipboard_get"
+params.app = "目标 App。"
+params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
+params.out = "接收结果。"
+source = "751d0fb7b9dea7f0"
+
+[luna_clipboard_get_image]
+summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时，它们全部为空或 0。"
+keywords = ["剪贴板图片", "粘贴图片"]
+deprecated = "改用 luna_platform_clipboard_get_image"
+params.app = "目标 App。"
+params.out = "接收结果。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+source = "e301bdaad968858a"
+
+[luna_clipboard_set]
+summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
+keywords = ["复制文本", "写入文本", "主选区"]
+deprecated = "改用 luna_platform_clipboard_set"
+params.app = "目标 App。"
+params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
+params.text = "UTF-8 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "badff95b9d35347e"
+
+[luna_clipboard_set_image]
+summary = "把一张 `width` x `height` 的 RGBA8 图片放到剪贴板上，替换其中的文本。"
+keywords = ["复制图片", "剪贴板图片"]
+deprecated = "改用 luna_platform_clipboard_set_image"
+params.app = "目标 App。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+source = "cb7532b73271f606"
+
+[luna_commands_despawn]
+summary = "记录销毁一个实体。"
+keywords = ["销毁实体", "延迟命令", "块命令"]
+details = '''
+记录销毁一个实体。命令应用时已不存在的实体会被跳过。
+'''
+params.commands = "块的延迟命令。"
+params.entity = "实体 id。"
+source = "2b160e2d40bbd63b"
+
+[luna_commands_get]
+summary = "在带声明的 C 系统的块回调中：让 `out_ptr` 指向系统声明读取的、任意实体的一个组件。"
+keywords = ["读取组件", "块回调", "声明访问"]
+details = '''
+在用 `luna_system_register` 注册的系统的块回调中，让 `out_ptr` 指向任意实体的一个组件（`out_len` 是它的大小）；该系统要声明读取这个组件（读取项、`reads` 或 `writes`），且其查询不写入它。指针在回调期间有效。其他组件返回 `LUNA_ERR_DENIED`，实体没有该组件时返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.commands = "块的延迟命令。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.out_ptr = "接收一个指针，在数据改变之前有效。"
+params.out_len = "接收字节长度。"
+source = "1312c36e2cf621b0"
+
+[luna_commands_insert]
+summary = "记录用 `len` 个字节（恰好等于组件大小）添加或覆盖一个组件。"
+keywords = ["添加组件", "覆盖组件", "延迟命令"]
+params.commands = "块的延迟命令。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.data = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "71c1e47b58b01917"
+
+[luna_commands_read_events]
+summary = "在带声明的 C 系统的块回调中：读取它的 `reads_events` 中列出的通道，与 `luna_events_read2` 相同。"
+keywords = ["读取事件", "块回调", "声明访问"]
+details = '''
+与 `luna_events_read2` 相同，用于用 `luna_system_register` 注册、并在 `reads_events` 中声明了该通道的系统的块回调中；其他通道返回 `LUNA_ERR_DENIED`。
+'''
+params.commands = "块的延迟命令。"
+params.channel = "通道 id。"
+params.cursor = "读取位置；移到已读事件之后。"
+params.out = "接收结果。"
+params.out_count = "接收数量。"
+source = "0a9711ca5ea3c2bb"
+
+[luna_commands_remove]
+summary = "记录移除一个组件。"
+keywords = ["移除组件", "延迟命令", "块命令"]
+params.commands = "块的延迟命令。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+source = "cc770d5f43ff0210"
+
+[luna_commands_send_event]
+summary = "在带声明的 C 系统的块回调中：记录在它的 `sends` 中列出的通道上发送一个事件。"
+keywords = ["发送事件", "块回调", "延迟命令"]
+details = '''
+记录发送一个事件（与 `luna_events_send` 相同），用于用 `luna_system_register` 注册、并在 `sends` 中声明了该通道的系统的块回调中；命令应用时，一个块发送的事件按行的顺序落入通道。其他通道返回 `LUNA_ERR_DENIED`。
+'''
+params.commands = "块的延迟命令。"
+params.channel = "通道 id。"
+params.record = "事件记录的字节。"
+params.record_len = "`record` 的字节长度。"
+params.payload = "事件负载的字节。"
+params.payload_len = "`payload` 的字节长度。"
+source = "2b877c86fbe0950e"
+
+[luna_commands_spawn]
+summary = "记录生成一个带 `count` 个组件的实体（字节按 `ids` 顺序首尾相接，与 `luna_entity_spawn` 相同）。"
+keywords = ["生成实体", "延迟命令", "临时 id"]
+details = '''
+记录生成一个带 `count` 个组件的实体（字节按 `ids` 顺序首尾相接，与 `luna_entity_spawn` 相同）。写入 `out_entity` 的 id 可以立即用于其他命令。在并行系统中它是临时的：在这个块的命令中有效（包括这些命令添加的组件中的实体字段），命令应用时替换为真正的 id。
+'''
+params.commands = "块的延迟命令。"
+params.ids = "组件 id。"
+params.count = "数组中的元素个数。"
+params.data = "字节数据。"
+params.data_len = "`data` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "f2c7e74023b4ffe8"
+
+[luna_component_describe]
+summary = "把组件的 JSON 描述符写入 `out`。"
+keywords = ["组件描述符", "组件布局", "反射"]
+params.app = "目标 App。"
+params.id = "id。"
+params.out = "接收结果。"
+source = "ab14c9f23c9b0b7e"
+
+[luna_component_id]
+summary = "按名称查找组件 id。"
+keywords = ["组件 id", "查找组件", "组件名称"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "abaa88157200fb5c"
+
+[luna_component_register]
+summary = "从 JSON 描述符 `{name, size, align, fields: [{name, offset, kind, count, hint}]}` 注册一个组件。"
+keywords = ["注册组件", "组件描述符", "自定义组件", "字段"]
+details = '''
+从 JSON 描述符 `{name, size, align, fields: [{name, offset, kind, count, hint}]}` 注册一个组件（`kind`：u8、u16、u32、u64、i8、i16、i32、i64、f32、f64、bool、entity；`count` 默认为 1）。可选的 `hint` 说明字段值的含义：`{unit: "kg"}`、`{values: {static: 0, dynamic: 2}}`、`{flags: {contacts: 1}}`、`{color: "linear"}` 或 `{color: "srgb"}`，或 `{symbol: true}`；与字段不符的提示返回 `INVALID`。再次注册相同的名称和布局（包括提示）会返回已有的 id。
+'''
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "cd6ebc7fb34b37a7"
+
+[luna_cursor_set_image]
+summary = "把一张 `width` x `height` 的 RGBA8 图片显示为光标，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
+keywords = ["自定义光标", "光标图片", "鼠标光标"]
+deprecated = "改用 luna_platform_cursor_set_image"
+params.app = "目标 App。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+params.hotspot_x = "热点的 x 坐标，以像素计。"
+params.hotspot_y = "热点的 y 坐标，以像素计。"
+source = "f66d54a9ca86e7fe"
+
+[luna_cursor_set_shape]
+summary = "在窗口上方显示一种 `LUNA_CURSOR_*` 光标形状。"
+keywords = ["光标形状", "鼠标光标", "指针样式"]
+deprecated = "改用 luna_platform_cursor_set_shape"
+params.app = "目标 App。"
+params.shape = "`shape` 参数。"
+source = "c61fb068b7abacd2"
+
+[luna_cursor_set_shape_image]
+summary = "在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
+keywords = ["替换光标", "光标图片", "光标形状"]
+deprecated = "改用 luna_platform_cursor_set_shape_image"
+details = '''
+在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点；`rgba` 为 null 时恢复系统光标。
+'''
+params.app = "目标 App。"
+params.shape = "`shape` 参数。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+params.hotspot_x = "热点的 x 坐标，以像素计。"
+params.hotspot_y = "热点的 y 坐标，以像素计。"
+source = "70028a9511f3fdb9"
+
+[luna_docs_get]
+summary = "把已加载模块的文档条目 `id` 以 JSON 写入 `out`，与 `docs.get` 能力返回的相同。"
+keywords = ["读取文档", "文档条目", "帮助"]
+details = '''
+JSON 为 `{entry, module, capability?, refs?}`。用 `luna_capability_invoke` 调用 `docs.search` 来搜索。
+'''
+params.app = "目标 App。"
+params.id = "id。"
+params.id_len = "`id` 的字节长度。"
+params.out = "接收 JSON；用 `luna_buf_free` 释放它。"
+errors.NOT_FOUND = "没有已加载的模块为 `id` 提供文档"
+source = "2d877f94b1b134ff"
+
+[luna_dropped_file_read]
+summary = "把拖放到窗口上的文件（`files_dropped` 事件中的名称）的字节写入 `out`。"
+keywords = ["拖放文件", "读取文件", "文件拖放"]
+deprecated = "改用 luna_platform_dropped_file_read"
+details = '''
+把拖放到窗口上的文件（`files_dropped` 事件中的名称）的字节写入 `out`；未被拖放或无法读取的文件返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.path = "UTF-8 路径。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out = "接收结果。"
+source = "7dbf00aa5e778c94"
+
+[luna_entity_attach]
+summary = "把 `child`（连同它的子树）设为 `parent` 的子实体，放在 `before`（`parent` 的另一个子实体）前面；`before` 为 0 时放在最后。"
+keywords = ["挂接实体", "设置父实体", "层级"]
+details = '''
+把 `child`（连同它的子树）设为 `parent` 的子实体，放在 `before`（`parent` 的另一个子实体）前面；`before` 为 0 时放在最后。`parent` 是 `child` 或在它下面，或者 `before` 不是 `parent` 的子实体时，返回 `LUNA_ERR_INVALID`。
+'''
+params.app = "目标 App。"
+params.child = "子实体。"
+params.parent = "父实体。"
+params.before = "插在它前面的兄弟实体；0 表示放在最后。"
+source = "3e8b25b7a6859e8d"
+
+[luna_entity_despawn]
+summary = "销毁一个实体及其所有组件，连同它的子实体和它们的子树。"
+keywords = ["销毁实体", "删除实体", "子实体"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+source = "7393479e5f25b08d"
+
+[luna_entity_detach]
+summary = "把 `entity` 连同它的子树从父实体下移出。"
+keywords = ["分离实体", "移出父实体", "层级"]
+details = '''
+把 `entity` 连同它的子树从父实体下移出。对根实体不做任何事。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+source = "56079d85cd616fd2"
+
+[luna_entity_get]
+summary = "让 `out_ptr` 指向组件的字节（`out_len` 是它的大小）。"
+keywords = ["读取组件", "组件指针", "获取组件"]
+details = '''
+让 `out_ptr` 指向组件的字节（`out_len` 是它的大小）。指针在下一次结构性改变（生成、销毁、添加、移除、更新）之前有效。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.out_ptr = "接收一个指针，在数据改变之前有效。"
+params.out_len = "接收字节长度。"
+source = "36fe9f67467ed985"
+
+[luna_entity_get_json]
+summary = "把一个组件以由其字段组成的 JSON 对象写入 `out`。"
+keywords = ["组件 JSON", "读取组件", "字段"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.out = "接收结果。"
+source = "0305bd50212d55f2"
+
+[luna_entity_insert]
+summary = "用 `len` 个字节（恰好等于组件大小）添加或覆盖一个组件。"
+keywords = ["添加组件", "写入组件", "覆盖组件"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.data = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "3b9408d591a99af3"
+
+[luna_entity_remove]
+summary = "移除一个组件。"
+keywords = ["移除组件", "删除组件"]
+details = '''
+移除一个组件。实体没有该组件时以 `LUNA_ERR_NOT_FOUND` 失败。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+source = "8c0ca9ff34db6bfe"
+
+[luna_entity_set_json]
+summary = "设置 JSON 对象中给出的字段；其他字段保持原值。"
+keywords = ["修改字段", "组件 JSON", "写入组件"]
+details = '''
+设置 JSON 对象中给出的字段；其他字段保持原值。实体没有该组件时添加它（其他字段为零）。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "e9460b8a37bb35df"
+
+[luna_entity_spawn]
+summary = "生成一个带 `count` 个组件的实体；`data` 是它们按 `ids` 顺序首尾相接的字节，每个恰好等于组件的大小。"
+keywords = ["生成实体", "创建实体", "添加组件"]
+params.app = "目标 App。"
+params.ids = "组件 id。"
+params.count = "数组中的元素个数。"
+params.data = "字节数据。"
+params.data_len = "`data` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "4eec9e922ce13a11"
+
+[luna_events_channel]
+summary = "按记录名查找通道。"
+keywords = ["查找通道", "通道 id", "事件通道"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "1b39492a3423b940"
+
+[luna_events_describe]
+summary = "把通道的 JSON 描述符（与 `luna_events_register` 接受的形式相同）写入 `out`。"
+keywords = ["通道描述符", "事件通道"]
+params.app = "目标 App。"
+params.channel = "通道 id。"
+params.out = "接收结果。"
+source = "0958ef4cb6a7e965"
+
+[luna_events_read]
+summary = "把从序号 `*cursor` 开始的事件读入 `out`，每个事件是一个 `LunaEventHeader`，后跟它的记录和负载。"
+keywords = ["读取事件", "事件", "游标"]
+deprecated = "改用 luna_events_read2"
+details = '''
+把从序号 `*cursor` 开始的事件读入 `out`，每个事件是一个 `LunaEventHeader`，后跟它的记录和负载，并把事件数写入 `out_count`；把 `*cursor` 移到它们之后。如果通道丢弃了游标尚未读取的事件，读取从保留的最旧事件开始：第一个事件的 `seq` 减去旧游标就是丢失的数量。
+'''
+params.app = "目标 App。"
+params.channel = "通道 id。"
+params.cursor = "读取位置；移到已读事件之后。"
+params.out = "接收结果。"
+params.out_count = "接收数量。"
+source = "aa365b1881fda54f"
+
+[luna_events_read2]
+summary = "与 `luna_events_read` 相同，但每个事件前有一个 `LunaEventHeader2`，它还给出发送事件时所在的固定步，以及是否在重新模拟时发送。"
+keywords = ["读取事件", "事件头", "重新模拟"]
+params.app = "目标 App。"
+params.channel = "通道 id。"
+params.cursor = "读取位置；移到已读事件之后。"
+params.out = "接收结果。"
+params.out_count = "接收数量。"
+source = "f9b92bf20ff0a739"
+
+[luna_events_register]
+summary = "从 JSON 描述符 `{record: <component descriptor as in luna_component_register>, capacity, payload_bytes}` 注册一个事件通道。"
+keywords = ["注册通道", "事件通道", "自定义事件"]
+details = '''
+从 JSON 描述符 `{record: <component descriptor as in luna_component_register>, capacity, payload_bytes}` 注册一个事件通道：它保留最新的 `capacity` 个事件，且这些事件的负载合计不超过 `payload_bytes`。相同的记录布局返回已有的 id。
+'''
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "5c35890181223e1a"
+
+[luna_events_send]
+summary = "追加一个事件：`record_len` 必须等于记录的大小；负载可以为空。"
+keywords = ["发送事件", "事件", "事件通道"]
+details = '''
+追加一个事件：`record_len` 必须等于记录的大小；负载可以为空。`out_seq` 不为 null 时把事件的序号写入它。超出通道上限的最旧事件被丢弃。
+'''
+params.app = "目标 App。"
+params.channel = "通道 id。"
+params.record = "事件记录的字节。"
+params.record_len = "`record` 的字节长度。"
+params.payload = "事件负载的字节。"
+params.payload_len = "`payload` 的字节长度。"
+params.out_seq = "接收事件的序号。"
+source = "096b7190a4f4e6b9"
+
+[luna_ime_disable]
+summary = "文本框失去焦点：关闭输入法。"
+keywords = ["关闭输入法", "输入法", "失去焦点"]
+deprecated = "改用 luna_platform_ime_disable"
+params.app = "目标 App。"
+source = "c4d5cfc8ff883173"
+
+[luna_ime_enable]
+summary = "文本框获得焦点：为一种 `LUNA_TEXT_PURPOSE_*` 打开输入法，文本光标位于 `area`。"
+keywords = ["打开输入法", "输入法", "文本输入"]
+deprecated = "改用 luna_platform_ime_enable"
+params.app = "目标 App。"
+params.purpose = "`LUNA_TEXT_PURPOSE_*` 之一。"
+params.area = "文本光标的矩形，以物理像素计。"
+source = "6a88d2a8da9c2ad5"
+
+[luna_ime_set_surrounding]
+summary = "告诉输入法文本光标周围的 `len` 个字节的 UTF-8 文本，以及从字节 `anchor` 到字节 `cursor` 的选区（只有文本光标时两者相等）。"
+keywords = ["周围文本", "输入法", "选区"]
+deprecated = "改用 luna_platform_ime_set_surrounding"
+details = '''
+告诉输入法文本光标周围的 `len` 个字节的 UTF-8 文本，以及从字节 `anchor` 到字节 `cursor` 的选区（只有文本光标时两者相等）。输入法关闭时失败。
+'''
+params.app = "目标 App。"
+params.text = "UTF-8 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.cursor = "读取位置；移到已读事件之后。"
+params.anchor = "`anchor` 参数。"
+source = "8ef1264b758ac039"
+
+[luna_ime_update]
+summary = "文本光标移到了 `area`。"
+keywords = ["文本光标位置", "输入法", "候选窗"]
+deprecated = "改用 luna_platform_ime_update"
+details = '''
+文本光标移到了 `area`。输入法关闭时失败。
+'''
+params.app = "目标 App。"
+params.area = "文本光标的矩形，以物理像素计。"
+source = "2cd3a68ef9559b17"
+
+[luna_input_simulate]
+summary = "为下一帧排入输入事件；`json` 是 `{\"events\": [...]}`，与 `platform.input.simulate` 能力所用的相同。"
+keywords = ["模拟输入", "输入事件", "自动化测试"]
+deprecated = "改用 luna_platform_input_simulate"
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "26706e2422d0f43c"
+
+[luna_last_error]
+summary = "把调用线程上一次调用的消息写入 `out`：调用成功时为空。"
+keywords = ["错误消息", "最近错误", "错误处理"]
+details = '''
+把调用线程上一次调用的消息写入 `out`：调用成功时为空。每次调用开始时清除消息，这个函数在读取之后清除。
+'''
+params.out = "接收结果。"
+source = "3d3c052c6d9fc918"
+
+[luna_module_begin]
+summary = "打开 C 模块 `name`；它不存在时创建并启用它。"
+keywords = ["C 模块", "打开模块", "创建模块"]
+details = '''
+打开 C 模块 `name`；它不存在时创建并启用它。在 `luna_module_end` 之前添加的系统和能力属于它，并在它被禁用时移除。已有模块处于打开状态，或 `name` 属于不是在这里创建的模块时失败。
+'''
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "e17769bf69c039cf"
+
+[luna_module_begin_manifest]
+summary = "打开清单 JSON 描述的 C 模块；它不存在时创建并启用它。"
+keywords = ["模块清单", "C 模块", "模块依赖"]
+details = '''
+打开清单 JSON 描述的 C 模块；它不存在时创建并启用它：清单是 JSON 形式的热模块 `<stem>.luna` 清单（`name`、`version`、写成 `[{name, version}]` 的 `requires`、`provides`、`uses`、`contract`、`grants` 等；未知键无效），它像其他任何模块的清单一样解析，所以缺少必需的模块会失败。之前创建的模块会被重新打开，并保留它最初的清单。其余与 `luna_module_begin` 相同。
+'''
+params.app = "目标 App。"
+params.manifest = "`manifest` 参数。"
+params.manifest_len = "`manifest_len` 参数。"
+source = "d65819e3f9d00d1f"
+
+[luna_module_disable]
+summary = "禁用一个模块：移除它的系统和能力，保留 Registry 数据。"
+keywords = ["禁用模块", "关闭模块"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "77a0c702d1c95a43"
+
+[luna_module_enable]
+summary = "启用一个已禁用的模块（运行它的 `load`）。"
+keywords = ["启用模块", "加载模块"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "6e239815c3123755"
+
+[luna_module_end]
+summary = "关闭由 `luna_module_begin` 打开的模块。"
+keywords = ["结束模块", "C 模块"]
+params.app = "目标 App。"
+source = "bc7dc8aaf77a0a40"
+
+[luna_module_list]
+summary = "写入 `{\"modules\": [...]}`，包含每个模块的名称、版本、插件、状态以及它拥有的内容。"
+keywords = ["模块列表", "列出模块", "模块状态"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "0fd34eaee3966280"
+
+[luna_module_load_hot]
+summary = "从原生共享库加载一个热模块，启用它，并把它的名称写入 `out_name`。"
+keywords = ["加载热模块", "热模块", "动态库"]
+details = '''
+从原生共享库加载一个热模块，启用它，并把它的名称写入 `out_name`。同一模块之前加载时注册的 Registry 数据会被重用。
+'''
+params.app = "目标 App。"
+params.path = "UTF-8 路径。"
+params.path_len = "`path` 的字节长度。"
+params.out_name = "接收名称。"
+source = "a0bffd592a1bca4d"
+
+[luna_module_reload]
+summary = "卸载并重新加载一个模块；热模块从它的文件中取得当前代码。"
+keywords = ["重载模块", "热重载"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "21de2298ee03165a"
+
+[luna_module_unload]
+summary = "卸载一个模块：它的系统和能力（以及热模块的代码）被移除，Registry 数据保留。"
+keywords = ["卸载模块", "移除模块"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+source = "3642aef30ec82c35"
+
+[luna_open_uri]
+summary = "用系统的处理程序打开一个 URI（`https:`、`mailto:`、`file:` 等）。"
+keywords = ["打开链接", "打开网址", "外部程序"]
+deprecated = "改用 luna_platform_open_uri"
+params.app = "目标 App。"
+params.uri = "要打开的 URI。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "c5f510495c3d7457"
+
+[luna_physics_add_group_filter]
+summary = "注册一个碰撞组过滤器：它有 `sub_groups` 个子组，彼此都会碰撞，`disabled_pairs` 处的 `pair_count` 对除外。"
+keywords = ["碰撞组", "碰撞过滤", "碰撞分组"]
+details = '''
+注册一个碰撞组过滤器：它有 `sub_groups` 个子组，彼此都会碰撞，`disabled_pairs` 处的 `pair_count` 对（每对 2 个下标）除外，并写入它的句柄；把句柄加一作为 `LunaPhysicsBodyDesc::group_filter` 传入。
+'''
+params.app = "目标 App。"
+params.sub_groups = "`sub_groups` 参数。"
+params.disabled_pairs = "`disabled_pairs` 参数。"
+params.pair_count = "`pair_count` 参数。"
+params.out_handle = "接收句柄。"
+source = "36181090adfe159f"
+
+[luna_physics_add_module]
+summary = "添加并启用 `luna.physics` 模块（App 缺少它所用的 `luna.scene` 时一并添加）；模块已被禁用时重新启用它。"
+keywords = ["物理模块", "添加物理", "启用物理"]
+params.app = "目标 App。"
+source = "5ea049532615e8db"
+
+[luna_physics_apply_impulse]
+summary = "在动态刚体的质心施加一个冲量（N·s），并唤醒它。"
+keywords = ["冲量", "施加力", "推动物体"]
+details = '''
+在动态刚体的质心施加一个冲量（N·s），并唤醒它。没有动态刚体的实体返回 `LUNA_ERR_INVALID`。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.x = "`x` 参数。"
+params.y = "`y` 参数。"
+params.z = "`z` 参数。"
+source = "5096cd2c89004f28"
+
+[luna_physics_character_create]
+summary = "从 JSON 设置生成一个角色（为空时是位于原点的虚拟胶囊体角色），并写入它的实体。"
+keywords = ["角色控制器", "创建角色", "胶囊体"]
+details = '''
+从 JSON 设置生成一个角色（为空时是位于原点的虚拟胶囊体角色）：`kind`（`virtual` 或 `rigid`）、`shape`、`position`、`rotation`、`layer`、`max_slope_angle`、`mass`、`max_strength`、`friction`、`inner_body`、`stick_to_floor`、`step_up`；写入它的实体。
+'''
+params.app = "目标 App。"
+params.settings = "设置 JSON。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "3cea88835955b161"
+
+[luna_physics_character_move]
+summary = "设置角色期望的水平 `velocity`（3 个浮点数，m/s）和 `jump` 速度（m/s，0 表示不跳，在地面上时施加一次）。"
+keywords = ["角色移动", "跳跃", "移动速度"]
+details = '''
+设置角色期望的水平 `velocity`（3 个浮点数，m/s）和 `jump` 速度（m/s，0 表示不跳，在地面上时施加一次），从下一次更新起使用。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.velocity = "`velocity` 参数。"
+params.jump = "`jump` 参数。"
+source = "685ec25567d6ad8d"
+
+[luna_physics_character_state]
+summary = "写入上一次更新中角色的地面状态、位置、速度和接触数。"
+keywords = ["角色状态", "地面检测", "着地"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "a29b1030dd99a4d4"
+
+[luna_physics_constraint_create]
+summary = "在两个刚体之间创建一个 `type`（`fixed`、`hinge`、`slider`、`six_dof` 等）约束。"
+keywords = ["创建约束", "约束", "关节", "铰链"]
+details = '''
+在 `body1`（0 表示世界）和 `body2` 之间，用 JSON 设置（Jolt 的 `<Type>ConstraintSettings` 的字段，蛇形命名，`space` 为 world 或 local；为空时用默认值）创建一个 `type`（`fixed`、`point`、`distance`、`hinge`、`slider`、`cone`、`swing_twist`、`six_dof`、`path`、`pulley`、`gear`、`rack_and_pinion`）约束，并写入约束的实体：一个带有 `PhysicsJoint` 和该类型组件的关节实体。
+'''
+params.app = "目标 App。"
+params.type = "类型名。"
+params.type_len = "`type` 的字节长度。"
+params.body1 = "`body1` 参数。"
+params.body2 = "`body2` 参数。"
+params.settings = "设置 JSON。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "f7e0de2b0c5f55c6"
+
+[luna_physics_constraint_get]
+summary = "把约束的类型、刚体、启用状态、马达状态以及上一步的冲量（lambda）以 JSON 写入 `out`。"
+keywords = ["约束状态", "约束冲量", "关节"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "85b6211cbd3ce5b7"
+
+[luna_physics_constraint_list]
+summary = "把每个约束（`{constraints: [...]}`）以 JSON 写入 `out`。"
+keywords = ["列出约束", "约束列表", "关节"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "f3c39d89565c868c"
+
+[luna_physics_constraint_set_enabled]
+summary = "打开（1）或关闭（0）一个约束。"
+keywords = ["启用约束", "禁用约束", "关节开关"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.enabled = "`enabled` 参数。"
+source = "a69f56705ab89536"
+
+[luna_physics_constraint_set_motor]
+summary = "从 JSON 对象设置约束的马达状态和目标：`state`（`off`、`velocity`、`position`、`position_and_velocity`）和 `target_*` 字段。"
+keywords = ["约束马达", "关节马达", "驱动关节"]
+details = '''
+从 JSON 对象设置约束的马达状态和目标：`state`（`off`、`velocity`、`position`、`position_and_velocity`；摆动扭转约束还有 `swing_state`、`twist_state`，六自由度约束有按轴的 `states`）以及关节组件的 `target_*` 字段。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.motor = "`motor` 参数。"
+params.motor_len = "`motor_len` 参数。"
+source = "16a31d651558fd84"
+
+[luna_physics_create_body]
+summary = "生成一个带刚体的实体，并把它的 id 写入 `out_entity`。"
+keywords = ["创建刚体", "刚体", "物理物体"]
+details = '''
+生成一个带刚体的实体，并把它的 id 写入 `out_entity`。下一次同步进模拟（下一个固定步，或一次读取模拟的 `luna_physics_*` 调用）时才创建刚体，所以逐个调用创建许多刚体只花一个批次的代价。
+'''
+params.app = "目标 App。"
+params.desc = "描述符。"
+params.out_entity = "接收实体 id。"
+source = "14e3db844da0cdb7"
+
+[luna_physics_get_body]
+summary = "把实体刚体的实时状态写入 `out`。"
+keywords = ["刚体状态", "刚体速度", "刚体位置"]
+details = '''
+把实体刚体的实时状态写入 `out`。实体没有刚体时返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "563b8c7f21f51158"
+
+[luna_physics_get_layers]
+summary = "把对象层和会碰撞的层对以 JSON 写入 `out`。"
+keywords = ["碰撞层", "对象层", "层对"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "2cb03214562f062d"
+
+[luna_physics_hair_add_module]
+summary = "添加并启用 `luna.physics_hair` 模块（在渲染器的设备上模拟 GPU 毛发）；需要 `luna.physics`。"
+keywords = ["毛发模块", "头发", "毛发模拟"]
+details = '''
+添加并启用 `luna.physics_hair` 模块（在渲染器的设备上模拟 GPU 毛发）；需要 `luna.physics`。没有 `luna.renderer` 时，它先在找到的第一块 GPU 上添加一个离屏渲染（1 x 1）的渲染器（以及渲染器需要的 `luna.scene`），让毛发有设备可用；没有 GPU 时不模拟毛发。
+'''
+params.app = "目标 App。"
+source = "7897a5d1028ddf81"
+
+[luna_physics_hair_create]
+summary = "从 JSON 设置长出毛发，并写入持有 `PhysicsHair` 的实体。"
+keywords = ["创建毛发", "头发", "发丝"]
+details = '''
+从 JSON 设置（要长在其上的 `entity`，或新头部的 `position`；`strands`、`segments`、`length`、`radius`）长出毛发，并写入持有 `PhysicsHair` 的实体。
+'''
+params.app = "目标 App。"
+params.settings = "设置 JSON。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "673b857e2fa513b2"
+
+[luna_physics_hair_get]
+summary = "把发束的各项数量、是否被模拟（以及为什么没有）、帧数、包围盒和最低的发梢以 JSON 写入 `out`。"
+keywords = ["毛发状态", "发束", "头发"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "318eebf9cd7c1843"
+
+[luna_physics_ragdoll_activate]
+summary = "唤醒布娃娃的每个刚体。"
+keywords = ["唤醒布娃娃", "布娃娃", "激活"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+source = "2cfaab4a2ad35d26"
+
+[luna_physics_ragdoll_create]
+summary = "用 `physics.ragdoll.create` 的设置（JSON，为空时是位于原点的 Jolt 人形）生成一个布娃娃，并写入它的根实体。"
+keywords = ["创建布娃娃", "布娃娃", "人形"]
+params.app = "目标 App。"
+params.settings = "设置 JSON，即对应能力的参数对象。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "61b34c4168a42819"
+
+[luna_physics_ragdoll_get]
+summary = "把布娃娃的根姿态、包围盒、驱动模式和各部件以 JSON 写入 `out`。"
+keywords = ["布娃娃状态", "布娃娃", "姿态"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "be7ed27651d267c7"
+
+[luna_physics_ragdoll_set_pose]
+summary = "设置布娃娃的姿态，或把它驱动到某个姿态：不含 `entity` 的 `physics.ragdoll_pose.set` 的 JSON（`mode` 为 teleport、kinematic、motors 或 off；`turns`）。"
+keywords = ["布娃娃姿态", "驱动布娃娃", "姿态"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.pose = "`pose` 参数。"
+params.pose_len = "`pose_len` 参数。"
+source = "1b07f922e759be1c"
+
+[luna_physics_raycast]
+summary = "从 `origin` 沿 `direction`（各 3 个浮点数；`direction` 的长度无关紧要）投射一条射线，最远到 `max_distance`，并把第一个命中写入 `out`。"
+keywords = ["射线检测", "射线", "命中检测"]
+params.app = "目标 App。"
+params.origin = "`origin` 参数。"
+params.direction = "`direction` 参数。"
+params.max_distance = "`max_distance` 参数。"
+params.out = "接收结果。"
+source = "281e318fb555e68e"
+
+[luna_physics_remove]
+summary = "移除一个物理对象并销毁它的实体：刚体、约束、角色、载具、软体或布娃娃（它的根或任一部件）。"
+keywords = ["移除物理对象", "删除刚体", "销毁"]
+details = '''
+移除一个物理对象并销毁它的实体：刚体、约束、角色、载具、软体或布娃娃（它的根或任一部件）。实体不存活时返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+source = "2863409011a0d107"
+
+[luna_physics_remove_body]
+summary = "移除实体的刚体并销毁该实体。"
+keywords = ["移除刚体", "删除刚体"]
+details = '''
+移除实体的刚体并销毁该实体。实体没有刚体时返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+source = "31a86e8682691c21"
+
+[luna_physics_restore_state]
+summary = "把模拟回滚到 `luna_physics_save_state` 保存的状态，并让实体随之移动。"
+keywords = ["恢复物理状态", "回滚", "读档"]
+details = '''
+把模拟回滚到 `luna_physics_save_state` 保存的状态，并让实体随之移动；每份保存的毛发从它的状态继续（为某个实体保存的毛发，若该实体现在没有这种毛发，会在它再次拥有时继续；其他毛发照常运行）。数据被截断，或某个保存的刚体此后已被移除时，返回 `LUNA_ERR_INVALID`。
+'''
+params.app = "目标 App。"
+params.data = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "a0cb3a87a63d5bc1"
+
+[luna_physics_save_state]
+summary = "把模拟状态（刚体、接触缓存、重力和毛发）保存到 `out`。"
+keywords = ["保存物理状态", "物理存档", "回滚"]
+details = '''
+把模拟状态（每个刚体的姿态、速度和休眠状态，接触缓存，重力，以及每份毛发的运行状态，后者从 GPU 读回并等待完成）保存到 `out`；用 `luna_buf_free` 释放它。
+'''
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "c21f7e3ce1961326"
+
+[luna_physics_set_debug_draw]
+summary = "用由 `PhysicsDebugSettings` 的字段组成的 JSON 对象改变物理调试绘制显示的内容；省略的字段保持原值。"
+keywords = ["调试绘制", "物理调试", "显示碰撞体"]
+details = '''
+用由 `luna.physics` 单例上 `luna-physics-module::PhysicsDebugSettings` 组件的字段组成的 JSON 对象改变物理调试绘制显示的内容（`{"enabled": true, "contacts": true}`；标志写成布尔值，`shape_color` 和 `soft_body_constraint_color` 按名称给出；省略的字段保持原值）。它绘制到渲染器的调试叠加层中。未知字段或错误的值返回 `LUNA_ERR_INVALID`，此时什么都不改变。
+'''
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "5cd2da407e971b06"
+
+[luna_physics_set_gravity]
+summary = "设置世界的重力（m/s²；默认为 0, -9.81, 0）。"
+keywords = ["重力", "设置重力"]
+details = '''
+设置世界的重力（m/s²；默认为 0, -9.81, 0）：即 `luna.physics` 单例上 `luna-physics-module::PhysicsSettings` 组件的 `gravity`。
+'''
+params.app = "目标 App。"
+params.x = "`x` 参数。"
+params.y = "`y` 参数。"
+params.z = "`z` 参数。"
+source = "420064176ca48e1f"
+
+[luna_physics_set_layers]
+summary = "从 JSON 替换对象层以及哪些层对会碰撞：`layers`、`collide`、`enable` 和 `disable`；缺省的字段保持原值。"
+keywords = ["碰撞层", "层对", "碰撞矩阵"]
+details = '''
+从 JSON 替换对象层以及哪些层对会碰撞：`layers`（`[{broad_phase, static_only}]`，第 i 层就是第 i 项）、`collide`（每个会碰撞的 `[layer, layer]` 对）、`enable` 和 `disable`（各一对）；缺省的字段保持原值。世界会重建，保留每个刚体。
+'''
+params.app = "目标 App。"
+params.layers = "`layers` 参数。"
+params.layers_len = "`layers_len` 参数。"
+source = "6000a2379c82a724"
+
+[luna_physics_shape_cast]
+summary = "沿 `cast` 的方向扫掠它的形状，并把它碰到的第一个刚体写入 `out`。"
+keywords = ["形状投射", "扫掠检测", "碰撞检测"]
+details = '''
+沿 `cast` 的方向扫掠它的形状，并把它碰到的第一个刚体写入 `out`。形状有误，或扫掠为零或不是有限值时，返回 `LUNA_ERR_INVALID`。
+'''
+params.app = "目标 App。"
+params.cast = "`cast` 参数。"
+params.out = "接收结果。"
+source = "2052cbfe2d3aeb3b"
+
+[luna_physics_soft_create]
+summary = "用 `physics.soft.create` 的设置（带 `preset` 的 JSON：cloth、rope、sphere、cube 或 mesh）生成一个软体，并写入它的实体。"
+keywords = ["创建软体", "布料", "绳子"]
+params.app = "目标 App。"
+params.settings = "设置 JSON，即对应能力的参数对象。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "cf5b71ccfad3894e"
+
+[luna_physics_soft_get]
+summary = "把软体的各项数量、包围盒、最低点、体积和被固定的顶点以 JSON 写入 `out`。"
+keywords = ["软体状态", "软体", "顶点"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "4b187c4f08074348"
+
+[luna_physics_soft_pin]
+summary = "固定（`pinned` 为 1）或解除固定（0）软体的 `count` 个顶点，并把现在被固定的顶点数写入 `out_pinned`（可以为 null）。"
+keywords = ["固定顶点", "钉住顶点", "软体"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.vertices = "`vertices` 参数。"
+params.count = "数组中的元素个数。"
+params.pinned = "`pinned` 参数。"
+params.out_pinned = "接收被固定的顶点数。"
+source = "72d4e40de02a1a68"
+
+[luna_physics_soft_vertices]
+summary = "把软体最多 `capacity` 个世界空间顶点位置（各 3 个浮点数）复制到 `out_xyz`，并把顶点数写入 `out_count`。"
+keywords = ["软体顶点", "顶点位置", "软体网格"]
+details = '''
+把软体最多 `capacity` 个世界空间顶点位置（各 3 个浮点数）复制到 `out_xyz`，并把顶点数写入 `out_count`；用 `capacity` 为 0 调用可以得到数组需要的大小。
+'''
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out_xyz = "接收每个顶点的 x、y、z。"
+params.capacity = "通道保留的事件数。"
+params.out_count = "接收数量。"
+source = "15fca924c0877710"
+
+[luna_physics_stats]
+summary = "把刚体数、未休眠的刚体数、岛数、接触数和上一步的耗时写入 `out`。"
+keywords = ["物理统计", "物理性能", "刚体数量"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+source = "2a4d3a8d17356d8e"
+
+[luna_physics_vehicle_create]
+summary = "用 `physics.vehicle.create` 的设置（带 `kind` 的 JSON：car、motorcycle 或 tank）生成一辆载具，并写入它的（底盘）实体。"
+keywords = ["创建载具", "车辆", "载具"]
+params.app = "目标 App。"
+params.settings = "设置 JSON，即对应能力的参数对象。"
+params.settings_len = "`settings` 的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "e1c83c905c6f4134"
+
+[luna_physics_vehicle_drive]
+summary = "设置驾驶输入：`forward` -1..1（油门，负值倒车）、`right` -1..1（转向；坦克转动它的履带）、`brake` 和 `hand_brake` 0..1。"
+keywords = ["驾驶", "油门", "转向", "刹车"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.forward = "`forward` 参数。"
+params.right = "`right` 参数。"
+params.brake = "`brake` 参数。"
+params.hand_brake = "`hand_brake` 参数。"
+source = "5c1b938ad457882c"
+
+[luna_physics_vehicle_state]
+summary = "写入发动机转速、挡位、前进速度以及接触地面的车轮。"
+keywords = ["载具状态", "转速", "车速"]
+params.app = "目标 App。"
+params.entity = "实体 id。"
+params.out = "接收结果。"
+source = "82c20d4f386d0ba9"
+
+[luna_platform_action_state]
+summary = "把指定名称的输入动作在本帧的状态写入 `out`（名称未知时全为零）。"
+keywords = ["动作状态", "输入动作", "按键状态"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out = "接收结果。"
+source = "ce85014d5a5dde75"
+
+[luna_platform_actions_set]
+summary = "添加、替换或移除输入动作：`json` 把名称映射到 `{bindings, deadzone}` 或 null，还可带可选的动作集 `set` 和 `reset`。"
+keywords = ["设置动作", "按键绑定", "输入动作"]
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "666abf7ae278d30b"
+
+[luna_platform_add_module]
+summary = "添加 `luna.platform` 模块（或重新启用它）：平台能力、内存中的服务以及 `ui_*` 输入动作。"
+keywords = ["平台模块", "添加模块", "输入动作"]
+params.app = "目标 App。"
+source = "32db0c68ea03f177"
+
+[luna_platform_clipboard_get]
+summary = "把剪贴板的文本（`primary` 为 1：Linux 主选区）写入 `out`。"
+keywords = ["粘贴文本", "读取文本", "主选区"]
+params.app = "目标 App。"
+params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
+params.out = "接收结果。"
+source = "0e6f34f354aa5cc1"
+
+[luna_platform_clipboard_get_image]
+summary = "把剪贴板中的 RGBA8 图片写入 `out`，把它的尺寸写入 `width` 和 `height`；剪贴板中没有图片时，它们全部为空或 0。"
+keywords = ["剪贴板图片", "粘贴图片"]
+params.app = "目标 App。"
+params.out = "接收结果。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+source = "6fd27bf46d35ff09"
+
+[luna_platform_clipboard_set]
+summary = "把 UTF-8 文本放到剪贴板上（`primary` 为 1：Linux 主选区）。"
+keywords = ["复制文本", "写入文本", "主选区"]
+params.app = "目标 App。"
+params.primary = "1 表示 Linux 主选区，0 表示剪贴板。"
+params.text = "UTF-8 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "990393d66b74911f"
+
+[luna_platform_clipboard_set_image]
+summary = "把一张 `width` x `height` 的 RGBA8 图片放到剪贴板上，替换其中的文本。"
+keywords = ["复制图片", "剪贴板图片"]
+params.app = "目标 App。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+source = "78ce55131989e343"
+
+[luna_platform_cursor_set_image]
+summary = "把一张 `width` x `height` 的 RGBA8 图片显示为光标，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
+keywords = ["自定义光标", "光标图片", "鼠标光标"]
+params.app = "目标 App。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+params.hotspot_x = "热点的 x 坐标，以像素计。"
+params.hotspot_y = "热点的 y 坐标，以像素计。"
+source = "9025fb3156a36b34"
+
+[luna_platform_cursor_set_shape]
+summary = "在窗口上方显示一种 `LUNA_CURSOR_*` 光标形状。"
+keywords = ["光标形状", "鼠标光标", "指针样式"]
+params.app = "目标 App。"
+params.shape = "`shape` 参数。"
+source = "a80d89678d0db9b8"
+
+[luna_platform_cursor_set_shape_image]
+summary = "在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点。"
+keywords = ["替换光标", "光标图片", "光标形状"]
+details = '''
+在请求 `LUNA_CURSOR_*` 形状 `shape` 的任何地方显示一张 `width` x `height` 的 RGBA8 图片，以像素 (`hotspot_x`, `hotspot_y`) 为指向点；`rgba` 为 null 时恢复系统光标。
+'''
+params.app = "目标 App。"
+params.shape = "`shape` 参数。"
+params.rgba = "RGBA8 像素，逐行排列。"
+params.width = "宽度，以像素计。"
+params.height = "高度，以像素计。"
+params.hotspot_x = "热点的 x 坐标，以像素计。"
+params.hotspot_y = "热点的 y 坐标，以像素计。"
+source = "8ffd1c45dc57a0bf"
+
+[luna_platform_dropped_file_read]
+summary = "把拖放到窗口上的文件（`files_dropped` 事件中的名称）的字节写入 `out`。"
+keywords = ["拖放文件", "读取文件", "文件拖放"]
+details = '''
+把拖放到窗口上的文件（`files_dropped` 事件中的名称）的字节写入 `out`；未被拖放或无法读取的文件返回 `LUNA_ERR_NOT_FOUND`。
+'''
+params.app = "目标 App。"
+params.path = "UTF-8 路径。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out = "接收结果。"
+source = "2638ccafbfe45294"
+
+[luna_platform_ime_disable]
+summary = "文本框失去焦点：关闭输入法。"
+keywords = ["关闭输入法", "输入法", "失去焦点"]
+params.app = "目标 App。"
+source = "caf36b7ee2eda943"
+
+[luna_platform_ime_enable]
+summary = "文本框获得焦点：为一种 `LUNA_TEXT_PURPOSE_*` 打开输入法，文本光标位于 `area`。"
+keywords = ["打开输入法", "输入法", "文本输入"]
+params.app = "目标 App。"
+params.purpose = "`LUNA_TEXT_PURPOSE_*` 之一。"
+params.area = "文本光标的矩形，以物理像素计。"
+source = "05dbcf670a81205f"
+
+[luna_platform_ime_set_surrounding]
+summary = "告诉输入法文本光标周围的 `len` 个字节的 UTF-8 文本，以及从字节 `anchor` 到字节 `cursor` 的选区（只有文本光标时两者相等）。"
+keywords = ["周围文本", "输入法", "选区"]
+details = '''
+告诉输入法文本光标周围的 `len` 个字节的 UTF-8 文本，以及从字节 `anchor` 到字节 `cursor` 的选区（只有文本光标时两者相等）。输入法关闭时失败。
+'''
+params.app = "目标 App。"
+params.text = "UTF-8 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.cursor = "读取位置；移到已读事件之后。"
+params.anchor = "`anchor` 参数。"
+source = "7eb07bded1d3d23c"
+
+[luna_platform_ime_update]
+summary = "文本光标移到了 `area`。"
+keywords = ["文本光标位置", "输入法", "候选窗"]
+details = '''
+文本光标移到了 `area`。输入法关闭时失败。
+'''
+params.app = "目标 App。"
+params.area = "文本光标的矩形，以物理像素计。"
+source = "526c8b427ca7003b"
+
+[luna_platform_input_simulate]
+summary = "为下一帧排入输入事件；`json` 是 `{\"events\": [...]}`，与 `platform.input.simulate` 能力所用的相同。"
+keywords = ["模拟输入", "输入事件", "自动化测试"]
+params.app = "目标 App。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "311dfcb22f0bcc08"
+
+[luna_platform_open_uri]
+summary = "用系统的处理程序打开一个 URI（`https:`、`mailto:`、`file:` 等）。"
+keywords = ["打开链接", "打开网址", "外部程序"]
+params.app = "目标 App。"
+params.uri = "要打开的 URI。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "3a9949314b3cd7af"
+
+[luna_platform_step]
+summary = "不使用窗口，在上一帧之后 `dt` 秒运行一帧。"
+keywords = ["无头运行", "单步", "推进一帧"]
+details = '''
+不使用窗口，在上一帧之后 `dt` 秒运行一帧：把推进后的帧时钟交给 `luna.platform`，由它应用模拟输入并更新输入动作，然后运行调度。
+'''
+params.app = "目标 App。"
+params.dt = "这一帧推进的秒数。"
+source = "3e73af661ebe5da9"
+
+[luna_platform_virtual_keyboard_hide]
+summary = "隐藏屏幕键盘。"
+keywords = ["隐藏键盘", "屏幕键盘", "虚拟键盘"]
+params.app = "目标 App。"
+source = "faa32158bc6032a1"
+
+[luna_platform_virtual_keyboard_show]
+summary = "为一种 `LUNA_TEXT_PURPOSE_*` 显示屏幕键盘（移动浏览器；其他平台什么都不做）。"
+keywords = ["显示键盘", "屏幕键盘", "虚拟键盘"]
+params.app = "目标 App。"
+params.purpose = "`LUNA_TEXT_PURPOSE_*` 之一。"
+source = "0af4cb7204f2dd94"
+
+[luna_query_create]
+summary = "在 App 的 Registry 上创建一个查询。"
+keywords = ["创建查询", "查询", "遍历实体"]
+params.app = "目标 App。"
+params.desc = "描述符。"
+params.out = "接收结果。"
+source = "28bfb8b2015dae8f"
+
+[luna_query_destroy]
+summary = "销毁一个查询。"
+keywords = ["销毁查询", "释放查询"]
+details = '''
+销毁一个查询。null 会被忽略。
+'''
+params.query = "查询。"
+source = "200b2f1ade126a50"
+
+[luna_query_for_each_chunk]
+summary = "在这个线程上为每个匹配的块调用 `callback`，然后应用记录下的命令。"
+keywords = ["遍历块", "遍历实体", "查询"]
+params.app = "目标 App。"
+params.query = "查询。"
+params.callback = "每个块或每次调用都会调用它。"
+params.user_data = "原样传给回调。"
+source = "968b943a71a8aa06"
+
+[luna_query_par_for_each_chunk]
+summary = "在工作线程上并发地为互不重叠的块调用 `callback`，然后按行的顺序应用每个块的命令。"
+keywords = ["并行遍历", "多线程", "查询"]
+params.app = "目标 App。"
+params.query = "查询。"
+params.callback = "每个块或每次调用都会调用它。"
+params.user_data = "原样传给回调。"
+source = "fc79de5c3e1f85bf"
+
+[luna_registry_restore]
+summary = "恢复 `luna_registry_snapshot` 生成的快照。"
+keywords = ["恢复快照", "读档", "回滚"]
+details = '''
+恢复 `luna_registry_snapshot` 生成的快照。不带 `remap` 时，Registry 的实体、blob、符号和单例被替换，实体 id 保持不变；带 `remap` 时，快照中的实体作为新实体添加，它们的实体字段被改写。字节不是快照时返回 `LUNA_ERR_INVALID`；此时什么都不改变。
+'''
+params.app = "目标 App。"
+params.data = "字节数据。"
+params.len = "前一个指针所指数据的字节长度。"
+params.remap = "把快照中的实体作为新实体添加，而不是替换 Registry。"
+source = "a75bd76477ba6b21"
+
+[luna_registry_snapshot]
+summary = "把 Registry 保存到 `out`（用 `luna_buf_free` 释放它）。"
+keywords = ["保存快照", "存档", "序列化"]
+details = '''
+把 Registry 保存到 `out`（用 `luna_buf_free` 释放它）：描述符、符号、单例、实体 id、未标记为 transient 的组件、blob，以及（带 `channels` 时）各通道保留的事件。
+'''
+params.app = "目标 App。"
+params.channels = "同时保存各通道保留的事件。"
+params.out = "接收结果。"
+source = "ae3da52b06faddd8"
+
+[luna_result_set]
+summary = "设置能力回调的 JSON 结果（失败时为错误消息）。"
+keywords = ["能力结果", "返回结果", "能力回调"]
+params.result = "这次调用的结果槽。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "488365255b278639"
+
+[luna_singleton_get]
+summary = "名为 `name`（通常是模块名）的单例实体；没有时创建它。"
+keywords = ["单例", "获取单例", "单例实体"]
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "b26761916a2f2a5e"
+
+[luna_symbol_intern]
+summary = "`name` 的符号 id；名称是新的时先驻留它。"
+keywords = ["符号", "驻留", "字符串 id"]
+details = '''
+`name` 的符号 id；名称是新的时先驻留它。id 按首次驻留的顺序排列；带点的名称的父名称（`status.burning` 的 `status`）先于它驻留。
+'''
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "97ba220986760942"
+
+[luna_symbol_name]
+summary = "把符号 `id` 的名称写入 `out`；id 未知时返回 `LUNA_ERR_NOT_FOUND`。"
+keywords = ["符号名称", "符号"]
+params.app = "目标 App。"
+params.id = "id。"
+params.out = "接收结果。"
+source = "e079dd0217c95c27"
+
+[luna_system_add]
+summary = "向打开的 C 模块添加一个系统：每次更新时，它对 `desc` 匹配的块运行 `callback`（`parallel` 时在工作线程上）。"
+keywords = ["添加系统", "C 系统", "系统"]
+deprecated = "改用 luna_system_register"
+details = '''
+向打开的 C 模块添加一个系统：每次更新时，它对 `desc` 匹配的块运行 `callback`（`parallel` 时在工作线程上），然后应用记录下的命令。`stage` 是一个 `LUNA_STAGE_*` 常量。把供 `luna_system_remove` 使用的 id 写入 `out_id`。
+'''
+params.app = "目标 App。"
+params.name = "UTF-8 名称。"
+params.name_len = "`name` 的字节长度。"
+params.stage = "`LUNA_STAGE_*` 之一。"
+params.desc = "描述符。"
+params.callback = "每个块或每次调用都会调用它。"
+params.user_data = "原样传给回调。"
+params.parallel = "在工作线程上运行各个块。"
+params.out_id = "接收 id。"
+source = "f5255ebf984efe53"
+
+[luna_system_register]
+summary = "向打开的 C 模块添加一个带声明的系统。"
+keywords = ["注册系统", "声明访问", "C 系统", "并行系统"]
+details = '''
+向打开的 C 模块添加一个带声明的系统。`desc` 是 JSON 形式的声明，与热模块注册的相同：`{name, stage, labels, before, after, terms: [{access: "entity" | "read" | "write" | "write_marked", component}], with, without, changed, reads, writes, blob_reads, blob_writes, sends, reads_events, parallel}`，除 `name` 外每个键都可选（`stage` 是阶段名，例如 `update` 或 `fixed`，默认为 `update`）；组件、blob 和通道（通道按记录名）都以名称给出。每次更新时，它对查询匹配的块运行 `callback`；块的命令只能写入声明的组件。回调返回非零状态码时模块故障。把供 `luna_system_remove` 使用的 id 写入 `out_id`。
+'''
+params.app = "目标 App。"
+params.desc = "描述符。"
+params.desc_len = "`desc` 的字节长度。"
+params.callback = "每个块或每次调用都会调用它。"
+params.user_data = "原样传给回调。"
+params.out_id = "接收 id。"
+source = "2cc3e4cfdf11913c"
+
+[luna_system_remove]
+summary = "移除用 `luna_system_add` 添加的系统。"
+keywords = ["移除系统", "删除系统"]
+params.app = "目标 App。"
+params.id = "id。"
+source = "2f787bc51e6dd8fc"
+
+[luna_ui_add_module]
+summary = "添加并启用 `luna.ui` 模块；模块已被禁用时重新启用它。"
+keywords = ["界面模块", "添加模块", "启用界面"]
+params.app = "目标 App。"
+source = "d507d924f7e8d989"
+
+[luna_ui_attach]
+summary = "把 `node` 连同它的子树移到 `parent` 下，放在它的子节点 `before` 前面（0 = 最后），与 `luna_entity_attach` 相同，用于 UI 节点。"
+keywords = ["移动节点", "界面层级", "挂接节点"]
+deprecated = "改用 luna_entity_attach"
+details = '''
+把 `node` 连同它的子树移到 `parent` 下，放在它的子节点 `before` 前面（0 = 最后），与 `luna_entity_attach` 相同，用于 UI 节点。`parent` 是 `node` 或在它下面，或者 `before` 不是它的子节点时，返回 `LUNA_ERR_INVALID`。
+'''
+params.app = "目标 App。"
+params.node = "UI 节点实体。"
+params.parent = "父实体。"
+params.before = "插在它前面的兄弟实体；0 表示放在最后。"
+source = "fc7beb0fb7d06dc0"
+
+[luna_ui_detach]
+summary = "把 `node` 连同它的子树从父节点下移出，与 `luna_entity_detach` 相同，用于 UI 节点。"
+keywords = ["分离节点", "界面层级"]
+deprecated = "改用 luna_entity_detach"
+details = '''
+把 `node` 连同它的子树从父节点下移出，与 `luna_entity_detach` 相同，用于 UI 节点。没有父节点的节点保持原样。
+'''
+params.app = "目标 App。"
+params.node = "UI 节点实体。"
+source = "609cf049ce7a686c"
+
+[luna_ui_rect]
+summary = "写入上一次 `luna_app_update` 布局后节点的矩形。"
+keywords = ["节点矩形", "布局结果", "界面位置"]
+params.app = "目标 App。"
+params.node = "UI 节点实体。"
+params.out = "接收结果。"
+source = "f940e90baeeaafff"
+
+[luna_ui_spawn]
+summary = "在 `parent`（0 是屏幕根节点）下的最后位置生成一个 `kind`（`\"control\"`）控件，并把它的实体写入 `out`。"
+keywords = ["创建控件", "界面控件", "生成节点"]
+details = '''
+在 `parent`（0 是屏幕根节点）下的最后位置生成一个 `kind`（`"control"`）控件，并把它的实体写入 `out`。`props_json`（可以为空）按组件短名设置初始组件字段，例如 `{"UiPlace": {"offsets": [0, 0, 100, 30]}}`。
+'''
+params.app = "目标 App。"
+params.kind = "种类名。"
+params.kind_len = "`kind` 的字节长度。"
+params.parent = "父实体。"
+params.props_json = "属性 JSON：按组件短名给出组件字段。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out = "接收结果。"
+source = "72bf0770567a6426"
+
+[luna_virtual_keyboard_hide]
+summary = "隐藏屏幕键盘。"
+keywords = ["隐藏键盘", "屏幕键盘", "虚拟键盘"]
+deprecated = "改用 luna_platform_virtual_keyboard_hide"
+params.app = "目标 App。"
+source = "61257fff81a22857"
+
+[luna_virtual_keyboard_show]
+summary = "为一种 `LUNA_TEXT_PURPOSE_*` 显示屏幕键盘（移动浏览器；其他平台什么都不做）。"
+keywords = ["显示键盘", "屏幕键盘", "虚拟键盘"]
+deprecated = "改用 luna_platform_virtual_keyboard_show"
+params.app = "目标 App。"
+params.purpose = "`LUNA_TEXT_PURPOSE_*` 之一。"
+source = "12c6ec7bc8db04f3"
+
+[mark_changed]
+summary = "在 `run_chunk` 中：在系统查询的每个 `write_marked` 项中，把块的第 `row` 行标记为已写入。"
+keywords = ["标记变更", "变更检测", "变更日志"]
+details = '''
+在 `run_chunk` 中：在系统查询的每个 `write_marked` 项中，把块的第 `row` 行标记为已写入；只有被标记的行会获得新的变更 tick 和一条变更日志记录。行在块之外时返回 `INVALID`；查询没有 `write_marked` 项时什么都不做。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.row = "块中的行。"
+source = "8a230b2ee2dfcdab"
+
+[provide_api]
+summary = "提供由 `json` 描述的 API 表（`{api: {name, minor}, functions: [...]}`）。"
+keywords = ["提供 API", "API 表", "注册 API"]
+details = '''
+提供由 `json` 描述的 API 表（`{api: {name, minor}, functions: [{name, since, thread, input, output}]}`，`input` 和 `output` 是布局描述符；条目的下标就是它的 id）；宿主为它的条目调用 `luna_module_api_call(api, entry, ..)`。描述有误时返回 `INVALID`，已有启用的模块提供该名称时返回 `CONFLICT`。
+'''
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.api = "API 表（名称或句柄）。"
+source = "0ba5fe2db4cde9fd"
+
+[query]
+summary = "立即运行查询 `{terms, with, without}`，并对每个匹配的块依次调用 `luna_module_run_chunk(system, ..)`。"
+keywords = ["运行查询", "遍历实体", "匹配块"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.system = "模块自己的系统编号，回传给 `luna_module_run_chunk`。"
+source = "c7deb6ee8a44c67a"
+
+[read_blob]
+summary = "返回实体的 blob 的长度，能放进 `cap` 时把它复制到 `dst`；实体没有这个 blob 时返回 `NOT_FOUND`。"
+keywords = ["读取 blob", "blob", "声明访问"]
+details = '''
+返回实体的 blob 的长度，能放进 `cap` 时把它复制到 `dst`；实体没有这个 blob 时返回 `NOT_FOUND`。在 `run_chunk` 中只能读取系统声明的 blob（`blob_reads` 或 `blob_writes`），否则返回 `DENIED`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.blob = "blob id。"
+params.dst = "字节复制到的位置。"
+params.cap = "`dst` 的容量，以字节计。"
+source = "6bf2fec9f44fd89d"
+
+[read_component]
+summary = "把任意实体的一个组件复制到 `dst`（`len` 必须等于组件的大小）；实体没有它时返回 `NOT_FOUND`。"
+keywords = ["读取组件", "任意实体", "声明访问"]
+details = '''
+把任意实体的一个组件复制到 `dst`（`len` 必须等于组件的大小）；实体没有它时返回 `NOT_FOUND`。在 `run_chunk` 中只能读取系统读取（读取项、`reads` 或 `writes`，包括单例的组件）而其查询不写入的组件，否则返回 `DENIED`；在 `invoke` 中可以读取任何组件。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+params.dst = "字节复制到的位置。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "83dbdb442d4f5879"
+
+[read_events]
+summary = "与 `events_read` 相同，但每个事件带一个 32 字节的头：序号、固定步、记录和负载的长度、标志。"
+keywords = ["读取事件", "事件头", "重新模拟"]
+details = '''
+与 `events_read` 相同，但每个事件带一个 32 字节的头：`seq: u64`、`step: u64`（发送它时所在的固定步）、`record_len: u32`、`payload_len: u32`、`flags: u32`（位 0：在重新模拟时发送），以及 4 个零字节。在 `run_chunk` 中只能读取系统在 `reads_events` 中声明的通道，否则返回 `DENIED`。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.channel = "通道 id。"
+params.since = "要读取的第一个序号。"
+params.dst = "字节复制到的位置。"
+params.cap = "`dst` 的容量，以字节计。"
+params.out_next = "接收下一个未读的序号。"
+source = "4c3d20999420dbf4"
+
+[register_capability]
+summary = "在加载期间从描述符 JSON 注册一个能力；对它的调用通过 `luna_module_invoke` 回到模块。"
+keywords = ["注册能力", "能力", "描述符"]
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.capability = "模块自己的能力编号，回传给 `luna_module_invoke`。"
+source = "18e5b622ee18ded9"
+
+[register_channel]
+summary = "`{record: <layout descriptor>, capacity, payload_bytes}`；再次注册相同的记录布局会返回已有的通道。"
+keywords = ["注册通道", "事件通道", "通道容量"]
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "48b710c5d87cee4e"
+
+[register_component]
+summary = "在加载期间从布局描述符 `{name, size, align, fields: [{name, offset, kind, count, hint}]}` 注册一个组件。"
+keywords = ["注册组件", "组件布局", "字段"]
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "0c6c30c4c5d4dc7e"
+
+[register_system]
+summary = "在加载期间从 `SystemDesc` JSON 注册一个系统；它的块通过 `luna_module_run_chunk` 回到模块。"
+keywords = ["注册系统", "系统", "声明访问"]
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+params.system = "模块自己的系统编号，回传给 `luna_module_run_chunk`。"
+source = "d8ea4aeb002c5a39"
+
+[remove]
+summary = "延迟移除一个组件。"
+keywords = ["移除组件", "删除组件", "延迟命令"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.entity = "实体 id。"
+params.component = "组件 id。"
+source = "afb0526599bcfffd"
+
+[set_result]
+summary = "能力的 JSON 结果，失败时为它的错误消息。"
+keywords = ["能力结果", "返回结果", "错误消息"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.json = "JSON 文本。"
+params.len = "前一个指针所指数据的字节长度。"
+source = "b669555881afbd5c"
+
+[singleton]
+summary = "查找名为 `name` 的单例实体，没有时创建它。"
+keywords = ["单例", "获取单例", "创建单例"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_entity = "接收实体 id。"
+source = "9408965ab852217d"
+
+[spawn]
+summary = "延迟生成；`data` 是各组件按 `ids` 顺序首尾相接的字节。"
+keywords = ["生成实体", "延迟生成", "创建实体"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.ids = "组件 id。"
+params.data = "字节数据。"
+params.count = "数组中的元素个数。"
+source = "a4839be753466c7b"
+
+[spawn_entity]
+summary = "与 `spawn` 一样延迟生成，并且现在就给出这次生成将得到的实体。"
+keywords = ["生成实体", "预留实体", "延迟生成"]
+details = '''
+与 `spawn` 一样延迟生成：`data` 有 `data_len` 个字节，是各组件按 `ids` 顺序首尾相接的字节；长度不等于各组件大小之和时返回 `INVALID`，什么也不生成。实体立即被预留并写入 `out_entity`，就像脚本的 `commands.spawn` 返回它一样；组件在这次调用的命令应用时到达。
+'''
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.ids = "组件 id。"
+params.count = "`ids` 中 id 的个数。"
+params.data = "各组件的字节。"
+params.data_len = "`data` 中的字节数。"
+params.out_entity = "接收预留的实体。"
+source = "ed19d3214cea3e13"
+
+[symbol_intern]
+summary = "`name` 的符号 id；名称是新的时先驻留它。"
+keywords = ["符号", "驻留", "字符串 id"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.out_id = "接收 id。"
+source = "1a6e34677cb9ec55"
+
+[symbol_name]
+summary = "返回符号名称的长度，能放进 `cap` 时把它复制到 `dst`；id 未知时返回 `NOT_FOUND`。"
+keywords = ["符号名称", "符号", "查找名称"]
+params.run = "进行中的调用（`run_chunk`、`invoke` 或一次 API 调用）的句柄。"
+params.symbol = "符号 id。"
+params.dst = "字节复制到的位置。"
+params.cap = "`dst` 的容量，以字节计。"
+source = "2a84c53fbc256525"
+
+[use_api]
+summary = "API 表 `name` 在 `minor` 或更高次版本上的已启用提供方的句柄，供 `api_call` 使用。"
+keywords = ["使用 API", "API 句柄", "依赖"]
+details = '''
+API 表 `name` 在 `minor` 或更高次版本上的已启用提供方的句柄，供 `api_call` 使用；提供方成为依赖，所以它被禁用期间模块挂起。没有启用的模块提供它时返回 `NOT_FOUND`。
+'''
+params.ctx = "传给 `luna_module_load` 的加载上下文句柄。"
+params.name = "UTF-8 名称。"
+params.len = "前一个指针所指数据的字节长度。"
+params.minor = "至少需要的次版本号。"
+params.out_api = "接收 API 句柄。"
+source = "080586e7d3b2bc10"

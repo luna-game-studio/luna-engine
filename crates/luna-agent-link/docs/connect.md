@@ -5,7 +5,7 @@ keywords = ["mcp", "agent", "bridge", "connect", "websocket", "claude"]
 refs = ["agent_link.get", "luna_agent_link_add_module", "docs.search"]
 +++
 
-An agent's luna_search, luna_describe, luna_invoke and luna_read_doc reach this engine.
+An agent's `luna_search`, `luna_describe`, `luna_invoke` and `luna_read_doc` reach this engine.
 
 1. Start `luna-mcp` (it listens on ws://127.0.0.1:7710, or `--port <n>`).
 2. Add the `luna.agent_link` module (`AgentLink { port }` in Rust, `luna_agent_link_add_module` in

@@ -93,9 +93,9 @@ impl Module for DocsHttp {
             CapabilityDesc {
                 title: "Docs server status".into(),
                 summary: "Returns the URL where people browse the loaded modules' docs.".into(),
-                description: "The engine serves its docs over HTTP on 127.0.0.1 only, read-only, \
-                              while `luna.docs_http` is enabled; pages follow modules as they load \
-                              and unload. The server listens on 127.0.0.1 only and serves GET \
+                description: "The engine serves its docs over HTTP, read-only, while \
+                              `luna.docs_http` is enabled; pages follow modules as they load and \
+                              unload. The server listens on 127.0.0.1 only and serves GET \
                               requests; a request whose `Host` or `Origin` is not a loopback name \
                               is refused with 403."
                     .into(),

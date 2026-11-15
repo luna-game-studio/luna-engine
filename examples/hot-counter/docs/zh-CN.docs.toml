@@ -83,10 +83,10 @@ title = "计数器求和"
 summary = "返回所有计数器值的和。"
 keywords = ["计数器", "求和", "总数"]
 details = '''
-每次更新为每个 `counter::Counter` 加上一个固定的增量。
+每次更新为每个 `counter::Counter` 加上同样的数值。
 '''
 examples.1.title = "对所有计数器求和"
-source = "43ff67714caf4997"
+source = "e558faa91b5de678"
 
 ["counter.v1.add"]
 summary = "调用返回时把 `amount` 加到实体的计数器上，并返回新值；实体没有计数器时返回 `NOT_FOUND`。"

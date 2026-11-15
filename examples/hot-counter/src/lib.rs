@@ -336,7 +336,7 @@ impl HotModule for CounterModule {
             id: "counter.total.get",
             title: "Sum counters",
             summary: "Returns the sum of all counter values.",
-            description: "Every update adds a fixed step to each `counter::Counter`.",
+            description: "Every update adds the same amount to each `counter::Counter`.",
             keywords: &["counter", "sum", "total"],
             effects: "read_only",
             idempotent: true,

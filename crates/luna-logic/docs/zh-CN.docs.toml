@@ -43,12 +43,12 @@ details = '''
 source = "8219211ecbd8d48b"
 
 ["luna-logic::Timer"]
-summary = "倒计时器，由 `luna.logic.timers` 每个固定步用 `FixedTime.dt` 推进一次（设置了 `TIMER_STEPS` 时每步减一）。"
+summary = "倒计时器，由 `luna.logic.timers` 每个固定步推进一次：减去 `FixedTime.dt` 秒，`flags` 含 `TIMER_STEPS` 时减去一步。"
 keywords = ["计时器", "倒计时", "定时", "冷却"]
 details = '''
-倒计时器，由 `luna.logic.timers` 每个固定步用 `FixedTime.dt` 推进一次（设置了 `TIMER_STEPS` 时每步减一）。`remaining` 耗尽时计时器触发：`fired` 增加，并发送一条 `TimerFired` 记录。重复计时器把 `period` 加回 `remaining`（本步中每结束一个周期触发一次；`period` 为 0 或更小时每步触发一次）；一次性计时器设置 `TIMER_DONE`。
+倒计时器，由 `luna.logic.timers` 每个固定步推进一次：`remaining` 每步减去 `FixedTime.dt` 秒；`flags` 含 `TIMER_STEPS` 时每步减 1，这样 `remaining` 和 `period` 以固定步而不是秒计数。`remaining` 耗尽时计时器触发：`fired` 增加，并发送一条 `TimerFired` 记录。重复计时器把 `period` 加回 `remaining`（本步中每结束一个周期触发一次；`period` 为 0 或更小时每步触发一次）；一次性计时器设置 `TIMER_DONE`。
 '''
-source = "4eaedd6e0cd8d849"
+source = "b15b7787f2f0f164"
 
 ["luna-logic::TimerFired"]
 summary = "`entity` 的计时器触发时，发送到 `luna-logic::TimerFired` 通道：`count` 是本步中结束的周期数，`fired` 是此后计时器的触发总数。"
