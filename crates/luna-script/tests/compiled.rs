@@ -1991,6 +1991,104 @@ export function load(): void {
     }
 }
 
+/// What `run` gives on module `name` of `edited`, run with the library built from `built`, and
+/// the module's `script.list` counts.
+fn with_old_library(
+    name: &str,
+    built: &str,
+    edited: &str,
+    run: impl Fn(&mut App) -> Value,
+) -> (Value, Value) {
+    let library = build_ts(name, built).library;
+    let mut app = app();
+    luna_script::add_library(&mut app, name, Library::File(library));
+    ts(&mut app, name, "", edited).unwrap();
+    let r = run(&mut app);
+    let listed = listed(&mut app, name);
+    let counts = ["form", "compiled", "stale"].map(|k| listed[k].clone());
+    (r, json!(counts))
+}
+
+#[test]
+fn a_captured_let_that_an_edit_gives_a_writer_is_read_as_the_edit_writes_it() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+export function load(): void {
+  let speed = 2;
+  capability({ id: "t.speed.get", effects: "read_only", summary: "The speed." },
+    (cx: CapabilityContext) => ({ speed }));
+}
+"#;
+    let edited = code.replace(
+        "\n}\n",
+        r#"
+  capability({ id: "t.speed.set", effects: "mutating", summary: "Sets the speed.",
+    args: { v: "number" } }, (cx: CapabilityContext, { v }: { v: number }) => {
+    speed = v;
+    return { speed };
+  });
+}
+"#,
+    );
+    let run = |app: &mut App| {
+        let set = app.invoke("t.speed.set", json!({ "v": 40 })).ok();
+        json!([set, app.invoke("t.speed.get", json!({})).unwrap()])
+    };
+    let (r, counts) = with_old_library("t.speed", code, code, run);
+    assert_eq!(
+        (r, counts),
+        (json!([null, { "speed": 2 }]), json!(["compiled", 1, 0]))
+    );
+    let (r, counts) = with_old_library("t.speed", code, &edited, run);
+    assert_eq!(r, json!([{ "speed": 40 }, { "speed": 40 }]));
+    assert_eq!(counts, json!(["interpreted", 0, 1]));
+}
+
+#[test]
+fn a_cell_whose_name_an_edit_declares_again_in_load_is_read_as_the_edit_declares_it() {
+    let code = r#"import { capability } from "luna";
+import type { CapabilityContext } from "luna";
+
+let count = 0;
+
+function tick(): void {
+  count++;
+}
+
+export function load(): void {
+  capability({ id: "t.again.tick", effects: "mutating", summary: "Ticks." },
+    (cx: CapabilityContext) => {
+    tick();
+    return { ticked: 1 };
+  });
+  capability({ id: "t.again.get", effects: "read_only", summary: "The count." },
+    (cx: CapabilityContext) => ({ count }));
+}
+"#;
+    let edited = code.replace(
+        "export function load(): void {\n",
+        "export function load(): void {\n  let count = 0;\n",
+    );
+    assert_ne!(edited, code);
+    let run = |app: &mut App| {
+        for _ in 0..2 {
+            app.invoke("t.again.tick", json!({})).unwrap();
+        }
+        app.invoke("t.again.get", json!({})).unwrap()
+    };
+    let (r, counts) = with_old_library("t.again", code, code, run);
+    assert_eq!(
+        (r, counts),
+        (json!({ "count": 2 }), json!(["compiled", 2, 0]))
+    );
+    let (r, counts) = with_old_library("t.again", code, &edited, run);
+    assert_eq!(
+        (r, counts),
+        (json!({ "count": 0 }), json!(["interpreted", 0, 2]))
+    );
+}
+
 /// A module with a function of every form once `EDITED` is loaded with the library of `FORMS`:
 /// `step` compiles, `count` is edited, `label` builds a string, `words` captures one, `fresh` is
 /// new, and the parallel `tally` writes a cell.
