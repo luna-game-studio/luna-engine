@@ -1651,11 +1651,11 @@ impl<'a> Fx<'a> {
                         self.choose(
                             flag,
                             &x.ty,
-                            |f| Ok(V::Opt(X::I32(1), Box::new(V::S(f.to_obj(at, s, o)?)))),
+                            |f| Ok(V::Opt(X::I32(1), Box::new(V::S(f.object_of(at, s, o)?)))),
                             |f| Ok(f.zero(&x.ty)),
                         )?
                     }
-                    V::Rec(at) => V::S(self.to_obj(at, s, o)?),
+                    V::Rec(at) => V::S(self.object_of(at, s, o)?),
                     v => return Err(format!("`{}`: an object of {v:?}", self.f.key)),
                 }
             }
@@ -2196,7 +2196,7 @@ impl<'a> Fx<'a> {
 
     /// The record of shape `s` at `at` as a new object of shape `o`: each field read as a
     /// script reads it, an array field as a new array.
-    fn to_obj(&mut self, at: X, s: usize, o: usize) -> R<X> {
+    fn object_of(&mut self, at: X, s: usize, o: usize) -> R<X> {
         let m = self.m;
         let Shape::Object { fields, .. } = &m.shapes[o] else {
             return Err(format!("`{}`: an object's shape", self.f.key));

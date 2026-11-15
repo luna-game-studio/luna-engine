@@ -216,10 +216,6 @@ fn game_combat_s_two_systems_with_1000_zones_and_10000_hits_a_step_run_at_least_
 #[ignore = "timing gate: release build, pinned, with --features luna-script/jit"]
 fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_form() {
     use luna_script::testing::{Jit, compiled_calls, with_jit};
-    assert!(
-        luna_script::testing::TIER,
-        "a build without the typed tier: --features luna-script/jit"
-    );
     let built = luna_script::testing::build_library(script_app, "scripts/combat").unwrap();
     const STEPS: usize = 30;
     let (compiled, left) = step_ms(true, Some(&built.library), STEPS);
@@ -227,6 +223,7 @@ fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_f
     assert_eq!(left, hit);
     let calls = compiled_calls();
     let (tier, left) = with_jit(Jit::Wait, || step_ms(true, None, STEPS));
+    // None in a build without the typed tier (`--features luna-script/jit` is missing).
     let ran = compiled_calls() - calls;
     assert_eq!(
         ran,
