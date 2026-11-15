@@ -1244,3 +1244,27 @@ fn a_spread_call_s_list_of_arguments_takes_room_under_the_cap() {
         );
     }
 }
+
+#[test]
+fn a_realm_keeps_a_tagged_template_s_object_only_while_its_script_lives() {
+    let mut host = Host::new();
+    host.run("setup.js", "function tag(strings) { return strings; }")
+        .unwrap();
+    let mut accounted = Vec::new();
+    for round in 0..2 {
+        for script in 0..1000 {
+            let source = format!("tag`round {round} script {script} ${{1}}`;");
+            host.run("tagged.js", &source).unwrap();
+        }
+        host.rt.collect();
+        accounted.push(host.rt.heap.accounted());
+    }
+    // A script, its code and its template object are more than 400 bytes.
+    assert!(accounted[1] < accounted[0] + 100_000, "{accounted:?}");
+    // While its function lives, a site gives the same object each time it runs.
+    let source = "function site() { return tag`kept`; } var first = site();
+        for (var i = 0; i < 2000; i++) tag`gone ${i}`;
+        print(first === site());";
+    host.run("site.js", source).unwrap();
+    assert_eq!(host.take_output(), "true\n");
+}

@@ -114,11 +114,16 @@ pub struct Realm {
     lexicals: Vec<Lexical>,
     /// Where in `lexicals` each name is.
     lexical_index: AtomMap<u32>,
-    /// The template object of each tagged template's site that ran in the realm: the code,
-    /// the site's constant, and the object. The code is held so that its address, which
-    /// finds the site in `template_index`, is not another code's.
-    templates: Vec<(Ref<Code>, u32, Value)>,
-    template_index: HashMap<(u64, u32), usize>,
+    /// The template objects of the tagged templates' sites that ran in the realm, by the
+    /// code they are in: the code, and each site's constant and object. The code is held so
+    /// that its address, which finds it in `template_index`, is not another code's; its
+    /// entry goes once nothing else holds it, when none of its sites can run again.
+    templates: Vec<(Ref<Code>, Vec<(u32, Value)>)>,
+    template_index: HashMap<u64, usize>,
+    /// How many sites `templates` has.
+    sites: usize,
+    /// How many codes `templates` kept when it last let go of those nothing else holds.
+    kept: usize,
 }
 
 impl Realm {
@@ -134,16 +139,31 @@ impl Realm {
 
     /// The template object of the site `key`: the bits of its code as a value, and its
     /// constant.
-    pub(crate) fn template(&self, key: (u64, u32)) -> Option<Value> {
-        let index = *self.template_index.get(&key)?;
-        Some(self.templates[index].2.clone())
+    pub(crate) fn template(&self, (code, site): (u64, u32)) -> Option<Value> {
+        let index = *self.template_index.get(&code)?;
+        let sites = &self.templates[index].1;
+        let (_, found) = sites.iter().find(|(index, _)| *index == site)?;
+        Some(found.clone())
     }
 
     pub(crate) fn add_template(&mut self, code: Ref<Code>, index: u32, template: Value) {
-        let site: Value = code.clone().into();
-        self.template_index
-            .insert((site.bits(), index), self.templates.len());
-        self.templates.push((code, index, template));
+        if self.templates.len() >= 2 * self.kept.max(32) {
+            self.templates.retain(|(code, _)| code.count() > 1);
+            self.sites = self.templates.iter().map(|(_, sites)| sites.len()).sum();
+            self.kept = self.templates.len();
+            self.template_index.clear();
+            for (at, (code, _)) in self.templates.iter().enumerate() {
+                let key: Value = code.clone().into();
+                self.template_index.insert(key.bits(), at);
+            }
+        }
+        let key: Value = code.clone().into();
+        let at = *self.template_index.entry(key.bits()).or_insert_with(|| {
+            self.templates.push((code, Vec::new()));
+            self.templates.len() - 1
+        });
+        self.templates[at].1.push((index, template));
+        self.sites += 1;
     }
 
     /// Records `value` as the intrinsic `which`.
@@ -153,10 +173,10 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 168 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 184 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
-        40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64
+        40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64 + 24 * self.sites as u64
     }
 }
 
@@ -170,9 +190,11 @@ impl Trace for Realm {
         self.lexicals
             .iter()
             .for_each(|lexical| tracer.value(&lexical.cell));
-        for (code, _, template) in &self.templates {
+        for (code, sites) in &self.templates {
             tracer.cell(code);
-            tracer.value(template);
+            sites
+                .iter()
+                .for_each(|(_, template)| tracer.value(template));
         }
     }
 }
@@ -195,6 +217,8 @@ impl Runtime {
             lexical_index: AtomMap::default(),
             templates: Vec::new(),
             template_index: HashMap::new(),
+            sites: 0,
+            kept: 0,
         });
         let outer = self.enter(&realm);
 
