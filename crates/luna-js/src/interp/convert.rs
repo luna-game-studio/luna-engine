@@ -11,7 +11,7 @@ use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT, MAX_STRING_LENGTH, Termin
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::{JsString, STRING_SIZE, StringBuilder, comparison_units};
+use crate::string::{CodeUnits, JsString, STRING_SIZE, StringBuilder, comparison_units};
 use luna_js_num::Form;
 
 /// The first 64 code units of `string` as text, a pair of surrogates kept whole or left
@@ -81,7 +81,10 @@ pub fn is_white_space(unit: u16) -> bool {
 
 /// The number a string converts to: ECMA-262's StringToNumber.
 pub fn string_to_number(string: &JsString) -> f64 {
-    luna_js_num::string_to_number(&string.units().collect::<Vec<u16>>())
+    match string.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::string_to_number(units),
+        CodeUnits::Utf16(units) => luna_js_num::string_to_number(units),
+    }
 }
 
 impl Runtime {
@@ -196,8 +199,7 @@ impl Runtime {
             Type::Boolean => Ok(f64::from(u8::from(value.as_boolean() == Some(true)))),
             Type::String => {
                 let string = JsString::from_value(value).expect("a string");
-                self.charge(string.len() as u64)?;
-                self.number_reading_room(string.len())?;
+                self.charge(string.len() as u64 / BYTES_PER_UNIT)?;
                 Ok(string_to_number(&string))
             }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
@@ -215,15 +217,6 @@ impl Runtime {
         let (text, work) = luna_js_num::number_text(x, form);
         self.charge(work / LIMB_OPS_PER_UNIT)?;
         Ok(text)
-    }
-
-    /// Room under the memory cap for the copies reading a number from `length` code units
-    /// makes: the units, their ASCII bytes and the digits, four bytes a unit.
-    pub(crate) fn number_reading_room(&mut self, length: usize) -> Result<(), Exception> {
-        match self.fits(4 * length as u64) {
-            true => Ok(()),
-            false => Err(Exception::terminated(Terminated::Memory)),
-        }
     }
 
     /// ToString.

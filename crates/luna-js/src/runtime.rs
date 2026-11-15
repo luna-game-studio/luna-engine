@@ -353,6 +353,9 @@ impl Runtime {
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
         self.charge(text.len() as u64)?;
         compile(self, name, text, goal).map_err(|(error, source)| {
+            if let Some(why) = error.stopped {
+                return Exception::terminated(why);
+            }
             let (line, column) = source.position(error.offset);
             let mut exception = self.syntax_error(&error.message);
             exception.unsupported = error.unsupported;

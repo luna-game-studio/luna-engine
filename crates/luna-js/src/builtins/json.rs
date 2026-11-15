@@ -85,7 +85,7 @@ enum Open {
     Object(Object, Name),
 }
 
-impl<T: Copy + Into<u16>> Parser<'_, T> {
+impl<T: Copy + Into<u16> + luna_js_num::Unit> Parser<'_, T> {
     /// The code unit at `at` if it is ASCII, 0x80 for any other, `None` at the end.
     fn peek(&self) -> Option<u8> {
         let unit: u16 = (*self.units.get(self.at)?).into();
@@ -299,12 +299,8 @@ impl<T: Copy + Into<u16>> Parser<'_, T> {
         if !(integer && fraction && exponent) {
             return Err(self.error(rt));
         }
-        rt.number_reading_room(self.at - start)?;
-        let units: Vec<u16> = self.units[start..self.at]
-            .iter()
-            .map(|unit| (*unit).into())
-            .collect();
-        Ok(number(luna_js_num::string_to_number(&units)))
+        let units = &self.units[start..self.at];
+        Ok(number(luna_js_num::string_to_number(units)))
     }
 }
 

@@ -650,11 +650,11 @@ fn leading_zeros(digits: &[u8]) -> usize {
         .unwrap_or(digits.len())
 }
 
-/// Whether the integer `digits` (ASCII, each below `radix`) spell is refused from the count
-/// of its digits alone, as official QuickJS refuses it: when the bits its digits may need,
+/// Whether an integer of `significant` digits after its leading zeros in `radix` is
+/// refused from the count of its digits alone, as official QuickJS refuses it: when the bits its digits may need,
 /// 27/8 a decimal digit, and a bit for the sign take more than [`MAX_BITS`].
-pub fn too_many_digits(radix: u32, digits: &[u8]) -> bool {
-    let significant = (digits.len() - leading_zeros(digits)) as u64;
+pub fn too_many_digits(radix: u32, significant: usize) -> bool {
+    let significant = significant as u64;
     let bits = match radix {
         10 => (significant * 27).div_ceil(8),
         _ => significant * u64::from(32 - (radix - 1).leading_zeros()),
@@ -662,10 +662,10 @@ pub fn too_many_digits(radix: u32, digits: &[u8]) -> bool {
     bits / 64 + 1 > MAX_BITS / 64
 }
 
-/// The limb operations [`from_digits`] of `digits` takes: a multiplication of what is read
-/// so far for each chunk of digits.
-pub fn from_digits_cost(radix: u32, digits: &[u8]) -> u64 {
-    let significant = (digits.len() - leading_zeros(digits)) as u64;
+/// The limb operations [`from_digits`] of `significant` digits after the leading zeros
+/// takes: a multiplication of what is read so far for each chunk of digits.
+pub fn from_digits_cost(radix: u32, significant: usize) -> u64 {
+    let significant = significant as u64;
     let (per_chunk, _) = chunk(radix);
     let limbs = (significant as f64 * f64::from(radix).log2() / 64.0).ceil() as u64;
     limbs * significant.div_ceil(per_chunk as u64) / 2

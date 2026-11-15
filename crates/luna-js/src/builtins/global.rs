@@ -4,9 +4,11 @@
 use super::{HIDDEN, arg, number};
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Completion, Flags};
 use crate::realm::Intrinsic;
 use crate::runtime::Runtime;
+use crate::string::{CodeUnits, JsString};
 
 /// Names the intrinsics the realm has. The keys of the global object are in the order
 /// official QuickJS has them, which is the order of this function.
@@ -74,23 +76,28 @@ pub(super) fn install(rt: &mut Runtime) {
     );
 }
 
-/// The code units of the argument at `index`, as a string.
-fn units(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<Vec<u16>, crate::Exception> {
+/// The argument at `index` as a string, charged a unit per 64 code units to read.
+fn text(call: &mut Call<'_>, args: &[Value], index: usize) -> Result<JsString, crate::Exception> {
     let string = call.rt.to_string(&arg(args, index))?;
-    call.rt.charge(string.len() as u64)?;
-    call.rt.number_reading_room(string.len())?;
-    Ok(string.units().collect())
+    call.rt.charge(string.len() as u64 / BYTES_PER_UNIT)?;
+    Ok(string)
 }
 
 pub(super) fn parse_int(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    let text = units(call, args, 0)?;
+    let text = text(call, args, 0)?;
     let radix = luna_js_num::to_int32(call.rt.to_number(&arg(args, 1))?);
-    Ok(number(luna_js_num::parse_int(&text, radix)))
+    Ok(number(match text.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::parse_int(units, radix),
+        CodeUnits::Utf16(units) => luna_js_num::parse_int(units, radix),
+    }))
 }
 
 pub(super) fn parse_float(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    let text = units(call, args, 0)?;
-    Ok(number(luna_js_num::parse_float(&text)))
+    let text = text(call, args, 0)?;
+    Ok(number(match text.code_units() {
+        CodeUnits::Latin1(units) => luna_js_num::parse_float(units),
+        CodeUnits::Utf16(units) => luna_js_num::parse_float(units),
+    }))
 }
 
 fn is_nan(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

@@ -9,6 +9,8 @@
 //! as far as the one above), that neighbour is written, so the digits are the fewest
 //! ECMA-262's Number::toString asks for. QuickJS writes one more digit there.
 
+use std::ops::Range;
+
 const LIMB_BITS: i32 = 32;
 const RADIX_MAX: u32 = 36;
 /// The limbs a number may need: about 2^(1072 + 53) × 36^100, with room for a shift.
@@ -762,6 +764,32 @@ fn shortest_digits(d: f64) -> i32 {
     mantissa.bytes().filter(u8::is_ascii_digit).count() as i32
 }
 
+/// A code unit of a number's text: a Latin-1 byte or a UTF-16 unit, read where it is.
+pub trait Unit: Copy {
+    /// The unit as a code point.
+    fn code(self) -> u16;
+    /// The unit as an ASCII byte, 0 for any other: no number's text has one, and 0 ends it
+    /// as the text's end does.
+    fn ascii(self) -> u8 {
+        u8::try_from(self.code())
+            .ok()
+            .filter(u8::is_ascii)
+            .unwrap_or(0)
+    }
+}
+
+impl Unit for u8 {
+    fn code(self) -> u16 {
+        u16::from(self)
+    }
+}
+
+impl Unit for u16 {
+    fn code(self) -> u16 {
+        self
+    }
+}
+
 fn to_digit(c: u8) -> u32 {
     match c {
         b'0'..=b'9' => u32::from(c - b'0'),
@@ -774,8 +802,8 @@ fn to_digit(c: u8) -> u32 {
 /// The double `digits` spell in `radix`: an optional `-`, digits with a point unless
 /// `int_only`, and in radix 10 an exponent. Digits past the significant ones QuickJS reads
 /// are dropped in a radix that is no power of two, and round in one that is.
-fn atod(text: &[u8], radix: u32, int_only: bool) -> f64 {
-    let at = |i: usize| text.get(i).copied().unwrap_or(0);
+fn atod<T: Unit>(text: &[T], radix: u32, int_only: bool) -> f64 {
+    let at = |i: usize| text.get(i).map_or(0, |unit| unit.ascii());
     let mut p = 0;
     let negative = at(0) == b'-';
     if negative {
@@ -969,9 +997,11 @@ pub(crate) struct Scanned {
     pub negative: bool,
     /// The radix of the digits.
     pub radix: u32,
-    /// The digits, with a point and an exponent when it has them; `None` when the text
-    /// is no number, `Infinity` when it is that word.
-    pub digits: Option<Vec<u8>>,
+    /// Where the digits are in the text, with a point and an exponent when it has them;
+    /// `None` when the text is no number, empty when it is `Infinity`.
+    pub digits: Option<Range<usize>>,
+    /// Whether the digits have separators to leave out.
+    pub separated: bool,
     pub infinity: bool,
     /// Whether it has a point or an exponent.
     pub is_float: bool,
@@ -981,8 +1011,8 @@ pub(crate) struct Scanned {
 
 /// Reads the number at the start of `text` (official QuickJS's `js_atof` up to its
 /// conversion).
-pub(crate) fn scan(text: &[u8], mut radix: u32, accept: Accept) -> Scanned {
-    let at = |i: usize| text.get(i).copied().unwrap_or(0);
+pub(crate) fn scan<T: Unit>(text: &[T], mut radix: u32, accept: Accept) -> Scanned {
+    let at = |i: usize| text.get(i).map_or(0, |unit| unit.ascii());
     let sep: u16 = if accept.underscores {
         u16::from(b'_')
     } else {
@@ -995,6 +1025,7 @@ pub(crate) fn scan(text: &[u8], mut radix: u32, accept: Accept) -> Scanned {
         negative: false,
         radix,
         digits: None,
+        separated: false,
         infinity: false,
         is_float: false,
         legacy_octal: false,
@@ -1042,10 +1073,10 @@ pub(crate) fn scan(text: &[u8], mut radix: u32, accept: Accept) -> Scanned {
             scanned.end = p;
             return scanned;
         }
-    } else if !accept.int_only && text[p.min(text.len())..].starts_with(b"Infinity") {
+    } else if !accept.int_only && (0..8).all(|i| at(p + i) == b"Infinity"[i]) {
         scanned.end = p + 8;
         scanned.infinity = true;
-        scanned.digits = Some(Vec::new());
+        scanned.digits = Some(p..p);
         return scanned;
     }
     if radix == 0 {
@@ -1092,18 +1123,25 @@ pub(crate) fn scan(text: &[u8], mut radix: u32, accept: Accept) -> Scanned {
     if p == p_start {
         return scanned;
     }
-    let digits = text[p_start..p].iter().copied().filter(|c| *c != b'_');
-    scanned.digits = Some(digits.collect());
+    scanned.separated = sep_ok && (p_start..p).any(|i| at(i) == b'_');
+    scanned.digits = Some(p_start..p);
     scanned
 }
 
 /// The double a scanned number spells; NaN when it is none.
-fn scanned_value(scanned: &Scanned) -> f64 {
+fn scanned_value<T: Unit>(text: &[T], scanned: &Scanned) -> f64 {
     let sign = if scanned.negative { -1.0 } else { 1.0 };
+    let (radix, int_only) = (scanned.radix, !scanned.is_float);
     match &scanned.digits {
         None => f64::NAN,
         Some(_) if scanned.infinity => sign * f64::INFINITY,
-        Some(digits) => sign * atod(digits, scanned.radix, !scanned.is_float),
+        // Only a literal has separators, its text no longer than the source.
+        Some(digits) if scanned.separated => {
+            let kept = text[digits.clone()].iter().map(|unit| unit.ascii());
+            let kept: Vec<u8> = kept.filter(|c| *c != b'_').collect();
+            sign * atod(&kept, radix, int_only)
+        }
+        Some(digits) => sign * atod(&text[digits.clone()], radix, int_only),
     }
 }
 
@@ -1116,65 +1154,56 @@ pub fn is_white_space(unit: u16) -> bool {
     )
 }
 
-/// The bytes of `units` up to the first that is not ASCII, which no number's text has.
-fn ascii_prefix(units: &[u16]) -> Vec<u8> {
-    units
-        .iter()
-        .map_while(|unit| u8::try_from(*unit).ok().filter(u8::is_ascii))
-        .collect()
-}
-
 /// `units` without the white space at either end.
-fn trimmed(units: &[u16]) -> &[u16] {
-    let start = units.iter().position(|unit| !is_white_space(*unit));
+fn trimmed<T: Unit>(units: &[T]) -> &[T] {
+    let start = units.iter().position(|unit| !is_white_space(unit.code()));
     let start = start.unwrap_or(units.len());
-    let end = units.iter().rposition(|unit| !is_white_space(*unit));
+    let end = units.iter().rposition(|unit| !is_white_space(unit.code()));
     &units[start..end.map_or(start, |last| last + 1).max(start)]
 }
 
 /// The number a string converts to (ECMA-262 StringToNumber): white space around a decimal
 /// literal, `Infinity` with a sign, or a `0x`, `0o` or `0b` integer; nothing is 0 and
 /// anything else NaN.
-pub fn string_to_number(units: &[u16]) -> f64 {
+pub fn string_to_number<T: Unit>(units: &[T]) -> f64 {
     let units = trimmed(units);
     if units.is_empty() {
         return 0.0;
     }
-    let text = ascii_prefix(units);
     let accept = Accept {
         bin_oct: true,
         ..Accept::default()
     };
-    let scanned = scan(&text, 0, accept);
+    let scanned = scan(units, 0, accept);
     if scanned.end != units.len() {
         return f64::NAN;
     }
-    scanned_value(&scanned)
+    scanned_value(units, &scanned)
 }
 
 /// `parseFloat` of a string: the number its longest prefix that is a decimal literal
 /// spells, after leading white space; NaN when there is none.
-pub fn parse_float(units: &[u16]) -> f64 {
-    let start = units.iter().position(|unit| !is_white_space(*unit));
-    let text = ascii_prefix(&units[start.unwrap_or(units.len())..]);
-    scanned_value(&scan(&text, 10, Accept::default()))
+pub fn parse_float<T: Unit>(units: &[T]) -> f64 {
+    let start = units.iter().position(|unit| !is_white_space(unit.code()));
+    let text = &units[start.unwrap_or(units.len())..];
+    scanned_value(text, &scan(text, 10, Accept::default()))
 }
 
 /// `parseInt` of a string in `radix`, which is ToInt32 of the radix argument: the integer
 /// its longest prefix of digits spells, after leading white space and a sign; NaN when
 /// there is no digit or the radix is not 0 or from 2 to 36.
-pub fn parse_int(units: &[u16], radix: i32) -> f64 {
+pub fn parse_int<T: Unit>(units: &[T], radix: i32) -> f64 {
     if radix != 0 && !(2..=36).contains(&radix) {
         return f64::NAN;
     }
-    let start = units.iter().position(|unit| !is_white_space(*unit));
-    let text = ascii_prefix(&units[start.unwrap_or(units.len())..]);
+    let start = units.iter().position(|unit| !is_white_space(unit.code()));
+    let text = &units[start.unwrap_or(units.len())..];
     let accept = Accept {
         int_only: true,
         prefix_after_sign: true,
         ..Accept::default()
     };
-    scanned_value(&scan(&text, radix as u32, accept))
+    scanned_value(text, &scan(text, radix as u32, accept))
 }
 
 /// The number a numeric literal's source text spells: decimal with a point and an
@@ -1190,7 +1219,7 @@ pub fn parse_literal(text: &str) -> f64 {
     };
     let scanned = scan(text.as_bytes(), 0, accept);
     match scanned.end == text.len() {
-        true => scanned_value(&scanned),
+        true => scanned_value(text.as_bytes(), &scanned),
         false => f64::NAN,
     }
 }
@@ -1262,27 +1291,64 @@ pub fn to_precision(x: f64, precision: u32) -> String {
     number_text(x, Form::Precision(precision)).0
 }
 
-/// The decimal digits of a BigInt's text, or of its literal: StringToBigInt's reading
-/// (white space around, a `0x`, `0o` or `0b` prefix, no sign before a prefix, nothing is
-/// 0) when `literal` is false, a literal's (separators between digits) when it is.
-/// Returns the sign, the radix and the digits without separators; `None` when the text is
-/// no integer.
-pub fn integer_text(units: &[u16], literal: bool) -> Option<(bool, u32, Vec<u8>)> {
+/// An integer's text, read where it is: its sign, its radix, where its digits are, and
+/// whether the text ends with them.
+pub struct IntegerText<'a, T> {
+    pub negative: bool,
+    pub radix: u32,
+    pub whole: bool,
+    units: &'a [T],
+    separated: bool,
+}
+
+impl<T: Unit> IntegerText<'_, T> {
+    /// How many digits it has after its leading zeros.
+    pub fn significant(&self) -> usize {
+        let digits = self.units.iter().filter(|unit| unit.ascii() != b'_');
+        digits.skip_while(|unit| unit.ascii() == b'0').count()
+    }
+
+    /// Its digits as ASCII bytes, without separators.
+    pub fn digits(&self) -> Vec<u8> {
+        let digits = self.units.iter().map(|unit| unit.ascii());
+        match self.separated {
+            true => digits.filter(|c| *c != b'_').collect(),
+            false => digits.collect(),
+        }
+    }
+}
+
+/// The digits of a BigInt's text, or of its literal: StringToBigInt's reading (white space
+/// around, a `0x`, `0o` or `0b` prefix, no sign before a prefix, nothing is 0) when
+/// `literal` is false, a literal's (separators between digits) when it is. `None` when the
+/// text has no digits where they start; text after them is not `whole`, as official
+/// QuickJS reads the digits before it looks past them.
+pub fn integer_text<T: Unit>(units: &[T], literal: bool) -> Option<IntegerText<'_, T>> {
     let units = if literal { units } else { trimmed(units) };
     if units.is_empty() && !literal {
-        return Some((false, 10, b"0".to_vec()));
+        let (negative, radix, whole, separated) = (false, 10, true, false);
+        return Some(IntegerText {
+            negative,
+            radix,
+            whole,
+            units,
+            separated,
+        });
     }
-    let text = ascii_prefix(units);
     let accept = Accept {
         int_only: true,
         bin_oct: true,
         underscores: literal,
         ..Accept::default()
     };
-    let scanned = scan(&text, 0, accept);
-    if scanned.end != units.len() || scanned.legacy_octal || scanned.infinity {
-        return None;
-    }
-    let (negative, radix) = (scanned.negative, scanned.radix);
-    scanned.digits.map(|digits| (negative, radix, digits))
+    let scanned = scan(units, 0, accept);
+    let whole = scanned.end == units.len() && !scanned.legacy_octal && !scanned.infinity;
+    let (negative, radix, separated) = (scanned.negative, scanned.radix, scanned.separated);
+    scanned.digits.map(|digits| IntegerText {
+        negative,
+        radix,
+        whole,
+        units: &units[digits],
+        separated,
+    })
 }

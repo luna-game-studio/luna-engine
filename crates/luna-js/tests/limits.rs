@@ -1129,3 +1129,40 @@ fn a_unit_of_fuel_spent_parsing_json_takes_about_as_long_as_a_loop_s() {
     }
     assert!(slow.is_empty(), "{slow:#?}");
 }
+
+#[test]
+fn reading_a_number_from_a_long_text_is_charged_per_64_code_units() {
+    // 6 Mi digits are 98,304 units of 64: they fit a budget of 200,000.
+    let mut host = Host::new();
+    host.run("setup.js", "var s = '1'.repeat(6 << 20);")
+        .unwrap();
+    for work in [
+        "(1).toString(s);",
+        "Number(s);",
+        "parseInt(s);",
+        "parseFloat(s);",
+    ] {
+        host.rt.refuel(200_000);
+        let ended = host.run("work.js", work);
+        let thrown = ended.err().map(|thrown| thrown.terminated);
+        // toString's radix of 1.1e6291455 is a RangeError.
+        assert!(matches!(thrown, None | Some(None)), "{work}: {thrown:?}");
+    }
+}
+
+#[test]
+fn a_compile_that_owes_more_than_the_fuel_left_stops_out_of_fuel() {
+    // Three keys of 262,140 hex digits: reading and writing each costs about 2.1 million
+    // units, past what is left after the source's own.
+    let key = format!("0x{}n", "f".repeat(262_140));
+    let source =
+        format!("function f() {{ return [{{ {key}: 1 }}, {{ {key}: 2 }}, {{ {key}: 3 }}]; }}");
+    let mut host = with_fuel(source.len() as u64 + 100_000);
+    let started = std::time::Instant::now();
+    let thrown = host.run("keys.js", &source).unwrap_err();
+    let took = started.elapsed();
+    assert_eq!(thrown.terminated, Some(Terminated::Fuel));
+    // Stopped before the first key is read; all three were read and written, 2.4 s in a
+    // debug build here (Intel Core i5-14490F), before the fuel was checked.
+    assert!(took.as_secs_f64() < 0.5, "{took:?}");
+}

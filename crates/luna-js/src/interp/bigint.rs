@@ -11,7 +11,7 @@ use crate::bytecode::Op;
 use crate::heap::{Ref, Value};
 use crate::limits::{BYTES_PER_UNIT, LIMB_OPS_PER_UNIT, Terminated};
 use crate::runtime::{Exception, Runtime};
-use crate::string::JsString;
+use crate::string::{CodeUnits, JsString};
 
 use super::Hint;
 
@@ -95,15 +95,17 @@ impl Runtime {
         string: &JsString,
     ) -> Result<Option<Result<Limbs, TooLarge>>, Exception> {
         self.charge(string.len() as u64 / BYTES_PER_UNIT)?;
-        self.number_reading_room(string.len())?;
-        let units: Vec<u16> = string.units().collect();
-        let Some((negative, radix, digits)) = luna_js_num::integer_text(&units, false) else {
+        let read = match string.code_units() {
+            CodeUnits::Latin1(units) => integer(units),
+            CodeUnits::Utf16(units) => integer(units),
+        };
+        let Some((negative, radix, significant, digits)) = read else {
             return Ok(None);
         };
-        if bigint::too_many_digits(radix, &digits) {
+        let Some(digits) = digits else {
             return Ok(Some(Err(TooLarge)));
-        }
-        self.charge_limb_ops(bigint::from_digits_cost(radix, &digits))?;
+        };
+        self.charge_limb_ops(bigint::from_digits_cost(radix, significant))?;
         Ok(Some(bigint::from_digits(radix, &digits).and_then(
             |limbs| match negative {
                 true => bigint::neg(&limbs),
@@ -242,4 +244,18 @@ impl Runtime {
 /// Whether two BigInts are equal.
 pub(crate) fn bigint_equal(a: &BigInt, b: &BigInt) -> bool {
     a.limbs() == b.limbs()
+}
+
+/// The sign, the radix and the count of significant digits of the integer `units` spell,
+/// and its digits when they are few enough for the bound; `None` when it spells none. As
+/// in official QuickJS, digits past the bound are refused before what follows them is
+/// read.
+fn integer<T: luna_js_num::Unit>(units: &[T]) -> Option<(bool, u32, usize, Option<Vec<u8>>)> {
+    let text = luna_js_num::integer_text(units, false)?;
+    let significant = text.significant();
+    if bigint::too_many_digits(text.radix, significant) {
+        return Some((text.negative, text.radix, significant, None));
+    }
+    let digits = text.whole.then(|| text.digits())?;
+    Some((text.negative, text.radix, significant, Some(digits)))
 }

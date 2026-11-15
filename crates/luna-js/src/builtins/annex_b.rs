@@ -116,7 +116,8 @@ pub(super) fn escape(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completio
         grown(rt, index, out.len())?;
     }
     room(rt, out.len(), true)?;
-    Ok(JsString::from_latin1(&mut rt.heap, &out).into())
+    // Kept where it was built.
+    Ok(JsString::from_latin1_vec(&mut rt.heap, out).into())
 }
 
 /// Every 64 code units read: a unit of fuel, and a check that the string made so far may be

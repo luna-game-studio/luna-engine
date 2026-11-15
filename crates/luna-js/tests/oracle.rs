@@ -160,3 +160,19 @@ fn large_bigints_and_their_text_end_as_quickjs_s_do_within_the_oracle_s_fuel() {
         assert_eq!(compare("literal.js", &source), None, "{digits} digits");
     }
 }
+
+#[test]
+fn long_numeric_texts_read_as_quickjs_reads_them() {
+    let source = "
+        var n = 1 << 20, ones = '1'.repeat(n), zeros = '0'.repeat(n);
+        var texts = [ones, '0.' + zeros + '123', ones + 'e-' + n, '1' + zeros + 'e-' + n,
+            zeros + '17', '\\u2000'.repeat(n) + '7', ones + 'x', '0x' + 'f'.repeat(n),
+            '-' + ones.slice(0, 400) + '.5e-380', ' '.repeat(n) + '-0'];
+        for (var i = 0; i < texts.length; i++) {
+            var t = texts[i];
+            print(i, Number(t), parseFloat(t), parseInt(t), parseInt(t, 16), 1n == t, 1n < t);
+            try { print(JSON.parse(t)); } catch (e) { print(e.name); }
+            try { print(BigInt(t) % 1000n); } catch (e) { print(e.name); }
+        }";
+    assert_eq!(compare("long_numbers.js", source), None);
+}

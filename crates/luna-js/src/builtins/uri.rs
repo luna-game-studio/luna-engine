@@ -69,7 +69,8 @@ fn encode(rt: &mut Runtime, value: &Value, kept: &[u8]) -> Completion {
         index += width;
     }
     room(rt, out.len(), true)?;
-    Ok(JsString::from_latin1(&mut rt.heap, &out).into())
+    // Kept where it was built.
+    Ok(JsString::from_latin1_vec(&mut rt.heap, out).into())
 }
 
 fn decode_uri(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {

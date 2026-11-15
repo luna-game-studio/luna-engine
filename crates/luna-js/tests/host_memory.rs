@@ -165,14 +165,18 @@ fn stringify_checks_the_room_after_each_closing_indent() {
 }
 
 #[test]
-fn repeat_and_to_well_formed_build_their_result_once() {
-    // A result of 12 MB, and one of 6 MB: the host holds little more than it.
+fn repeat_to_well_formed_escape_and_encode_build_their_result_once() {
+    // A result of 12 MB, and of 6 MB: the host holds little more than it.
     for (work, size) in [
         ("var r = 'abcdefgh'.repeat(1.5e6);", 12_000_000),
         ("var r = 'ab\\u0101'.repeat(1e6);", 6_000_000),
         ("var r = lone.toWellFormed();", 6_000_000),
+        ("var r = escape(plain);", 6_000_000),
+        ("var r = encodeURI(plain);", 6_000_000),
+        ("var r = encodeURIComponent(plain);", 6_000_000),
     ] {
-        let (ended, peak) = peak_during("var lone = '\\ud800'.repeat(3e6);", work);
+        let setup = "var lone = '\\ud800'.repeat(3e6), plain = 'a'.repeat(6e6);";
+        let (ended, peak) = peak_during(setup, work);
         assert_eq!(ended, Ok(()), "{work}");
         assert!(
             peak < size * 5 / 4,
@@ -195,4 +199,29 @@ fn the_counting_allocator_counts_what_is_live_and_its_peak() {
     drop(bytes);
     assert!(PEAK.load(Ordering::Relaxed) >= before + 3000);
     assert!(LIVE.load(Ordering::Relaxed) < before + 3000);
+}
+
+#[test]
+fn a_long_numeric_text_is_read_in_place() {
+    // 8 Mi digits, and as many blanks before one: each reads as Node and QuickJS read it
+    // without a copy of its own size.
+    let setup = "var ones = '1'.repeat(1 << 23), wide = '\\u2000'.repeat(1 << 22) + '7',
+        blank = ' '.repeat(1 << 23) + '1', out = [];";
+    let works = [
+        "out.push(Number(ones), +ones, ones * 1, Math.max(ones), Number(blank), Number(wide));",
+        "out.push(JSON.parse(ones), parseFloat(ones), parseInt(ones), parseInt(blank, 16));",
+        "out.push(1n == ones, 1n < ones, 1n == blank);",
+        "try { BigInt(ones); } catch (e) { out.push(e.name); }",
+    ];
+    let mut failed = Vec::new();
+    for work in works {
+        let (ended, peak) = peak_during(setup, &format!("{work} print(out.join());"));
+        if ended != Ok(()) || peak >= 1 << 20 {
+            failed.push(format!(
+                "{work}: {ended:?}, the host held {} KiB more",
+                peak >> 10
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }
