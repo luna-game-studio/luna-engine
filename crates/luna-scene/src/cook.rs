@@ -70,10 +70,10 @@ impl Package {
             luna_format::from_document(&only).map_err(|e| e.to_string())
         };
         let own = header(head)?;
-        let at = |s: &Section, m: String| {
+        let at = |span: luna_format::Span, m: String| {
             let e = luna_format::Error {
-                line: s.span.line,
-                col: s.span.col,
+                line: span.line,
+                col: span.col,
                 message: m,
             };
             e.to_string()
@@ -83,11 +83,11 @@ impl Package {
                 "`platform` is linux, windows, macos or web, not `{}`",
                 own.platform
             );
-            return Err(at(head, m));
+            return Err(at(head.span, m));
         }
         if !["debug", "release"].contains(&own.profile.as_str()) {
             let m = format!("`profile` is debug or release, not `{}`", own.profile);
-            return Err(at(head, m));
+            return Err(at(head.span, m));
         }
         let doc = doc.resolve(&own.feature_tags());
         for s in doc.sections.iter().skip(1) {
@@ -97,10 +97,24 @@ impl Package {
                      `[singleton <module>]`",
                     s.kind
                 );
-                return Err(at(s, m));
+                return Err(at(s.span, m));
             }
         }
         let mut package = header(&doc.sections[0])?;
+        // Spelled as the docs' file names spell it, so `zh-CN` is not packed as nothing.
+        for lang in &package.docs {
+            let spelled = luna_app::lang::spelling(lang);
+            if spelled.as_ref().is_ok_and(|s| s == lang) {
+                continue;
+            }
+            let lines = doc.sections[0].lines.iter();
+            let line = lines.filter(|l| l.key == "docs").last();
+            let m = match spelled {
+                Ok(s) => format!("`docs` lists `{lang}`: write `{s}`"),
+                Err(e) => format!("`docs` lists `{lang}`: {e}"),
+            };
+            return Err(at(line.map_or(head.span, |l| l.span), m));
+        }
         package.text = text.to_string();
         Ok(package)
     }

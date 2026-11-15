@@ -366,18 +366,6 @@ fn served(e: &DocEntry, t: Option<&Translation>) -> DocEntry {
     out
 }
 
-/// How a translation file must spell its language: the canonical BCP 47 tag, Chinese with its
-/// script (`zh-Hans`, `zh-Hant`), so `zh-hans`, `zh-CN` and `zh_CN` are written `zh-Hans`.
-#[cfg(not(target_arch = "wasm32"))]
-fn tag_spelling(tag: &str) -> Result<String, String> {
-    let tag = crate::lang::parse(&tag.replace('_', "-")).map_err(|e| e.0)?;
-    if tag == "zh" || tag.starts_with("zh-") {
-        let scripts = crate::lang::chain(&tag, &["zh-Hans", "zh-Hant"]).map_err(|e| e.0)?;
-        return Ok(scripts.into_iter().next().unwrap_or(tag));
-    }
-    Ok(tag)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -732,7 +720,7 @@ fn markdown_files(files: Vec<(String, String)>, docs: &mut Parsed) {
     );
     for (name, of, mut t) in translated {
         let id = english.iter().find(|(stem, _)| *stem == of).map(|e| &e.1);
-        let problem = match (tag_spelling(&t.lang), id) {
+        let problem = match (crate::lang::spelling(&t.lang), id) {
             (Err(e), _) => Some(format!("doc file {name}: {e}")),
             (Ok(tag), _) if tag != t.lang => {
                 Some(format!("doc file {name}: write the language as {tag}"))

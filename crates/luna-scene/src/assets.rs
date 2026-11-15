@@ -1632,8 +1632,14 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let mut translations = Vec::new();
             for lang in package.docs.iter().filter(|l| *l != "en") {
-                let tables = app.translations(lang).into_iter();
-                translations.extend(tables.map(|(m, t)| (m, lang.clone(), t)));
+                let tables = app.translations(lang);
+                if tables.is_empty() {
+                    return Err(CapError::InvalidArgs(format!(
+                        "{file}: docs lists `{lang}`, but no enabled module's docs are \
+                         translated into it"
+                    )));
+                }
+                translations.extend(tables.into_iter().map(|(m, t)| (m, lang.clone(), t)));
             }
             let cooked = crate::cook(&mut app.registry, &package, &operations, &translations)
                 .map_err(CapError::InvalidArgs)?;

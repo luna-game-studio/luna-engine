@@ -343,3 +343,38 @@ fn a_package_listing_only_en_holds_no_translation() {
         .collect();
     assert!(translated.is_empty(), "{translated:?}");
 }
+
+#[test]
+fn a_docs_language_spelled_otherwise_than_the_docs_spell_it_is_refused() {
+    for (listed, canonical) in [
+        ("zh-CN", "zh-Hans"),
+        ("zh-hans", "zh-Hans"),
+        ("zh_CN", "zh-Hans"),
+    ] {
+        let text = format!("{WEB}docs = [en, {listed}]\n");
+        let refused = luna_scene::Package::from_text(&text).unwrap_err();
+        assert!(refused.starts_with("5:1: "), "{refused}");
+        assert!(
+            refused.contains(&format!("write `{canonical}`")),
+            "{refused}"
+        );
+    }
+    let refused = luna_scene::Package::from_text(&format!("{WEB}docs = [EN]\n")).unwrap_err();
+    assert!(refused.contains("write `en`"), "{refused}");
+    let ok = luna_scene::Package::from_text(&format!("{WEB}docs = [en, zh-Hans, fr]\n"));
+    assert_eq!(ok.unwrap().docs, ["en", "zh-Hans", "fr"]);
+}
+
+#[test]
+fn packing_a_language_no_enabled_module_is_translated_into_fails() {
+    let (_, mut app) = docs_project("pack-fr", &format!("{WEB}docs = [en, fr]\n"));
+    let refused = app
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(refused.status(), luna_abi::status::INVALID, "{refused}");
+    let message = refused.message();
+    assert!(
+        message.contains("docs lists `fr`, but no enabled module's docs are translated into it"),
+        "{message}"
+    );
+}
