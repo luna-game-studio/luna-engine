@@ -263,7 +263,7 @@ params.key = "一个消息 id：以当前语言显示的标题。"
 params.args = '消息的参数：数字、字符串和 `{ "key": id }`。'
 examples.1.title = "在标题栏中显示场景名"
 examples.2.title = "用消息作窗口标题"
-source = "0000000000000000"
+source = "d43fe31f6fb245a8"
 
 ["platform.uri.open"]
 title = "打开 URI"
