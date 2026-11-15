@@ -1035,3 +1035,29 @@ fn an_enum_written_through_a_typescript_wrapper_keeps_its_readers_interpreted() 
         }
     }
 }
+
+#[test]
+fn an_enum_its_own_file_imports_from_itself_and_writes_keeps_its_readers_interpreted() {
+    let name = "t.js.self";
+    let step = "main.js#load/system[t.js.self.step].run";
+    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let renamed = format!("import {{ Mode as M }} from \"./main.js\";\n{exported}");
+    let namespace = format!("import * as me from \"./main.js\";\n{exported}");
+    let handed = format!(
+        "import {{ tune }} from \"./tune.js\";\n{exported}\nexport {{ Mode as M2 }} from \"./main.js\";"
+    );
+    let tune = "import { M2 } from \"./main.js\";\nexport function tune() { M2.Run = 9; }";
+    for (top, before, others) in [
+        (&renamed, "M.Run = 9;", &[][..]),
+        (&namespace, "me.Mode.Run = 9;", &[][..]),
+        (&handed, "tune();", &[("tune.js", tune)][..]),
+    ] {
+        let main = adder(name, top, before, "Mode.Run");
+        let mut files = vec![("main.js", main.as_str())];
+        files.extend(others);
+        let built = library(name, &files);
+        assert_eq!(built.output.form(step), Some(Form::Interpreted), "{top}");
+        let (x, _) = both_forms(name, &files, &built.library, 1);
+        assert_eq!(x, json!(10.0), "{top}");
+    }
+}

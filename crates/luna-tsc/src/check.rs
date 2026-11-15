@@ -4112,7 +4112,6 @@ pub(crate) fn enums(files: &[File]) -> Enums {
                 .filter(|(_, local)| *local == name)
                 .map(|(exported, _)| exported.as_str())
                 .collect();
-            let elsewhere = files.iter().enumerate().filter(|(k, _)| *k != j);
             // A dynamic import gives a file's namespace to code these rules do not follow.
             let dynamic = |f: &File| {
                 let mut kinds = f.semantic.nodes().iter().map(|n| n.kind());
@@ -4121,7 +4120,8 @@ pub(crate) fn enums(files: &[File]) -> Enums {
             let untouched = only_reads_members(file, sym, &names, Some(call.span))
                 && (exported.is_empty()
                     || !files.iter().any(dynamic)
-                        && elsewhere.into_iter().all(|(_, other)| {
+                        // Every file, the enum's own too: it may import from itself.
+                        && files.iter().all(|other| {
                             imports_only_read_members(other, &paths, &file.path, &exported, &names)
                         }));
             let members = match untouched {
