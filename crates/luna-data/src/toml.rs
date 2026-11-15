@@ -107,8 +107,20 @@ impl Reader<'_> {
                 .pos(line_start + line.len() - line.trim_start().len());
             let message = match line.trim_start().strip_prefix('[') {
                 Some(header) => {
-                    let name = header.split(']').next().unwrap_or("").trim();
-                    format!("a name holding :: is quoted: [\"{name}\"]")
+                    // `[[…]]` is an array's header: its brackets stay doubled.
+                    let (open, close) = match header.strip_prefix('[') {
+                        Some(_) => ("[[", "]]"),
+                        None => ("[", "]"),
+                    };
+                    let name = header
+                        .trim_start_matches('[')
+                        .split(']')
+                        .next()
+                        .unwrap_or("");
+                    format!(
+                        "a name holding :: is quoted: {open}\"{}\"{close}",
+                        name.trim()
+                    )
                 }
                 None => {
                     let (key, value) = line.split_once('=').unwrap_or((line, ""));

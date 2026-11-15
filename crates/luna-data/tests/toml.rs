@@ -238,6 +238,10 @@ summary = \"区域内的可受伤实体。\"
         errors(text),
         ["4:1: a name holding :: is quoted: [\"luna-example-gameplay::Inside\"]"]
     );
+    assert_eq!(
+        errors("[[game::Wave]]\nn = 1\n"),
+        ["1:1: a name holding :: is quoted: [[\"game::Wave\"]]"]
+    );
 }
 
 #[test]
