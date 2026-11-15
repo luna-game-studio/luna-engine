@@ -183,8 +183,18 @@ impl Project {
         if !project.languages.is_empty() {
             let line = doc.sections[0].lines.iter().find(|l| l.key == "languages");
             let span = line.map_or(doc.sections[0].span, |l| l.span);
+            // Canonical case is taken (`zh-cn`); Chinese is named by its region only (`zh-CN`).
+            let spelled = |t: &String| {
+                let tag = luna_app::lang::parse(t)?;
+                match luna_app::lang::spelling(&tag)? {
+                    s if s == tag => Ok(tag),
+                    s => Err(luna_app::lang::LangError(format!(
+                        "write the language as {s}"
+                    ))),
+                }
+            };
             let tags = (project.languages.iter())
-                .map(|t| luna_app::lang::parse(t))
+                .map(spelled)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| at(span, e.0))?;
             if tags[0] != "en" {

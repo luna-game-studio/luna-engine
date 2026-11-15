@@ -42,7 +42,7 @@ pub struct Package {
     /// Globs of project paths never shipped; they win over everything else.
     #[serde(default)]
     pub exclude_paths: Vec<String>,
-    /// The languages whose docs the pack carries, English first (`[en, zh-Hans]`): the docs of
+    /// The languages whose docs the pack carries, English first (`[en, zh-CN]`): the docs of
     /// the modules below the project's `module_dirs`, every enabled module's operations and, for
     /// each other language, their translations. None when left out.
     #[serde(default)]
@@ -101,7 +101,7 @@ impl Package {
             }
         }
         let mut package = header(&doc.sections[0])?;
-        // Spelled as the docs' file names spell it, so `zh-CN` is not packed as nothing.
+        // Spelled as the docs' file names spell it, so `zh-Hans` is not packed as nothing.
         for lang in &package.docs {
             let spelled = luna_app::lang::spelling(lang);
             if spelled.as_ref().is_ok_and(|s| s == lang) {

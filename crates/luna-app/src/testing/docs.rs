@@ -209,7 +209,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
         let file = operation_files.iter().find(|f| f.0 == e.id).map(|f| &f.1);
         for k in (e.keywords.iter()).filter(|k| e.kind == "operation" && k.chars().any(is_cjk)) {
             let to = file.map_or("its translation".into(), |f| {
-                format!("{}/zh-Hans.docs.toml", crate::docs::split_dir(f).0)
+                format!("{}/zh-CN.docs.toml", crate::docs::split_dir(f).0)
             });
             bad(format!("keyword `{k}` is not English; move it to {to}"));
         }
@@ -257,7 +257,7 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport
     }
 }
 
-/// Reports, for `zh-Hans` and every other language the module ships, its operations whose
+/// Reports, for `zh-CN` and every other language the module ships, its operations whose
 /// translation is missing, stale or partial. The store left out every translation that breaks a
 /// rule of its table, with its error.
 #[cfg(not(target_arch = "wasm32"))]
@@ -265,7 +265,7 @@ fn translations(module: &str, docs: &crate::docs::Parsed) -> Vec<TranslationStat
     let operations: Vec<&DocEntry> = (docs.entries.iter())
         .filter(|e| e.kind == "operation")
         .collect();
-    let mut langs = BTreeSet::from(["zh-Hans"]);
+    let mut langs = BTreeSet::from(["zh-CN"]);
     langs.extend(docs.translations.iter().map(|t| t.lang.as_str()));
     let mut report = Vec::new();
     for lang in langs {

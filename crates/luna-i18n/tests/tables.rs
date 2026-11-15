@@ -25,7 +25,7 @@ fn menu(test: &str) -> luna_app::App {
         test,
         &[
             ("strings/en.strings.toml", EN),
-            ("strings/zh-Hans.strings.toml", ZH),
+            ("strings/zh-CN.strings.toml", ZH),
         ],
     )
 }
@@ -34,14 +34,14 @@ fn menu(test: &str) -> luna_app::App {
 fn a_plain_message_resolves_in_the_active_language() {
     let mut app = menu("plain");
     assert_eq!(text(&app.registry, "menu.start"), "Start");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
 }
 
 #[test]
 fn a_message_missing_in_chinese_shows_its_english() {
     let mut app = menu("missing");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
     assert_eq!(text(&app.registry, "menu.quit"), "Quit");
 }
@@ -69,12 +69,12 @@ fn traditional_chinese_falls_back_to_english_never_to_simplified() {
 }
 
 #[test]
-fn zh_cn_zh_sg_and_zh_reach_zh_hans() {
+fn zh_zh_hans_zh_sg_and_zh_hans_cn_reach_zh_cn() {
     let mut app = menu("simplified");
-    for tag in ["zh-CN", "zh-SG", "zh", "zh-Hans-CN"] {
+    for tag in ["zh", "zh-Hans", "zh-SG", "zh-Hans-CN", "zh-CN"] {
         switch(&mut app, "en");
         switch(&mut app, tag);
-        assert_eq!(luna_i18n::language(&app.registry), "zh-Hans", "{tag}");
+        assert_eq!(luna_i18n::language(&app.registry), "zh-CN", "{tag}");
         assert_eq!(text(&app.registry, "menu.start"), "开始", "{tag}");
     }
 }
@@ -92,7 +92,7 @@ fn a_posix_tag_is_refused_naming_its_bcp47_form() {
     let mut app = app(&root);
     assert_eq!(
         logged(),
-        ["luna.i18n: strings/zh_CN.strings.toml: write the language as zh-Hans"]
+        ["luna.i18n: strings/zh_CN.strings.toml: write the language as zh-CN"]
     );
     let refused = luna_i18n::set_language(&mut app.registry, "zh_CN").unwrap_err();
     assert_eq!(
@@ -103,8 +103,8 @@ fn a_posix_tag_is_refused_naming_its_bcp47_form() {
 }
 
 #[test]
-fn a_table_named_zh_or_zh_cn_is_refused_naming_zh_hans() {
-    for tag in ["zh", "zh-CN"] {
+fn a_table_named_zh_or_zh_hans_is_refused_naming_zh_cn() {
+    for tag in ["zh", "zh-Hans", "zh-cn"] {
         let file = format!("strings/{tag}.strings.toml");
         let root = project(
             &format!("spelling-{tag}"),
@@ -114,7 +114,7 @@ fn a_table_named_zh_or_zh_cn_is_refused_naming_zh_hans() {
         let app = app(&root);
         assert_eq!(
             logged(),
-            [format!("luna.i18n: {file}: write the language as zh-Hans")]
+            [format!("luna.i18n: {file}: write the language as zh-CN")]
         );
         assert_eq!(luna_i18n::languages(&app.registry), ["en"], "{tag}");
     }
@@ -249,10 +249,10 @@ source = "37a2bc9172b6fd67"
 "#;
     let files = [
         ("strings/en.strings.toml", en),
-        ("strings/zh-Hans.strings.toml", zh),
+        ("strings/zh-CN.strings.toml", zh),
     ];
     let mut app = app_with("stale", &files);
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
     let begin = luna_data::toml::parse("text = \"Begin\"").unwrap().hash64();
     let report = luna_i18n::testing::report(&app.registry);
@@ -260,7 +260,7 @@ source = "37a2bc9172b6fd67"
         report.languages,
         [luna_i18n::testing::LanguageReport {
             module: "project".into(),
-            language: "zh-Hans".into(),
+            language: "zh-CN".into(),
             missing: vec![],
             stale: vec![luna_i18n::testing::Behind {
                 id: "menu.start".into(),
@@ -284,7 +284,7 @@ fn a_static_module_table_embedded_as_json_is_read() {
     let mut app = app_with("static", &[]);
     app.add_module(TablesModule).unwrap();
     assert_eq!(text(&app.registry, "test.i18n.greeting"), "Hello");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "test.i18n.greeting"), "你好");
 }
 
@@ -296,7 +296,7 @@ fn the_project_tables_are_read_from_the_root_and_from_a_mounted_pack() {
     let pack = write_pack(vec![PackEntry {
         id: 0,
         kind: "raw".into(),
-        path: "strings/zh-Hans.strings.json".into(),
+        path: "strings/zh-CN.strings.json".into(),
         data: zh.as_bytes().to_vec(),
     }]);
     luna_i18n::testing::set_system_languages(&["en-US"]);
@@ -306,8 +306,8 @@ fn the_project_tables_are_read_from_the_root_and_from_a_mounted_pack() {
     app.add_module(assets.with_packs(vec![Pack::read(pack).unwrap()]))
         .unwrap();
     app.add_module(luna_i18n::I18nModule::default()).unwrap();
-    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-Hans"]);
+    assert_eq!(luna_i18n::languages(&app.registry), ["en", "zh-CN"]);
     assert_eq!(text(&app.registry, "menu.quit"), "Quit");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(text(&app.registry, "menu.start"), "开始");
 }

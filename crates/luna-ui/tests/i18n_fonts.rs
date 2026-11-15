@@ -38,11 +38,11 @@ impl Module for Demo {
                 r#"{"demo": {"hello": {"text": "Hello"}}}"#,
             ),
             StringsFile::Embedded(
-                "strings/zh-Hans.strings.json",
+                "strings/zh-CN.strings.json",
                 r#"{"demo": {"hello": {"text": "你好"}}}"#,
             ),
             StringsFile::Embedded(
-                "strings/zh-Hant.strings.json",
+                "strings/zh-TW.strings.json",
                 r#"{"demo": {"hello": {"text": "你好"}}}"#,
             ),
         ]
@@ -92,30 +92,30 @@ fn two_faces(ui: &mut UiTestApp) -> [Entity; 2] {
 
 #[test]
 fn chinese_text_draws_with_the_language_font_without_hex_boxes() {
-    let mut ui = ui(&["en", "zh-Hans"]);
+    let mut ui = ui(&["en", "zh-CN"]);
     let font = spawn_font(ui.registry(), CJK.to_vec());
     let shown = label(&mut ui, "你好世界", None);
     let in_font = label(&mut ui, "你好世界", Some(font));
     ui.step();
     let boxes = width(&ui, shown);
 
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
-    switch(&mut ui, "zh-Hans");
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[font]).unwrap();
+    switch(&mut ui, "zh-CN");
     assert_ne!(width(&ui, shown), boxes, "glyphs instead of hex boxes");
     assert_eq!(width(&ui, shown), width(&ui, in_font));
 }
 
 #[test]
 fn a_switch_loads_no_font() {
-    let mut ui = ui(&["en", "zh-Hans", "zh-Hant"]);
+    let mut ui = ui(&["en", "zh-CN", "zh-TW"]);
     let [hans, hant] = two_faces(&mut ui);
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[hans]).unwrap();
-    luna_i18n::set_fonts(ui.registry(), "zh-Hant", &[hant]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[hans]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-TW", &[hant]).unwrap();
     label(&mut ui, msg("demo.hello"), None);
     label(&mut ui, "你好世界", None);
     ui.step();
     let loaded = text::font_loads(ui.registry()).unwrap();
-    for tag in ["zh-Hans", "zh-Hant", "en", "zh-Hant"] {
+    for tag in ["zh-CN", "zh-TW", "en", "zh-TW"] {
         switch(&mut ui, tag);
         assert_eq!(
             text::font_loads(ui.registry()),
@@ -130,7 +130,7 @@ fn listed_language_fonts_stay_loaded_while_no_label_uses_them() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui-i18n-fonts-held");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let mut ui = ui(&["en", "zh-Hans"]);
+    let mut ui = ui(&["en", "zh-CN"]);
     ui.app.add_module(ResourceModule::default()).unwrap();
     ui.app.add_module(SceneModule).unwrap();
     let assets = AssetsModule::new(root.to_str().unwrap());
@@ -146,7 +146,7 @@ fn listed_language_fonts_stay_loaded_while_no_label_uses_them() {
     let chinese = import(&mut ui, "cjk.ttf", CJK);
     let han = import(&mut ui, "han.ttf", CJK);
     let unused = import(&mut ui, "inter.woff2", INTER);
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[chinese]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[chinese]).unwrap();
     luna_i18n::set_fonts(ui.registry(), "Hani", &[han]).unwrap();
 
     // Each sweep after the idle time unloads the imports nothing uses.
@@ -162,19 +162,19 @@ fn listed_language_fonts_stay_loaded_while_no_label_uses_them() {
 
 #[test]
 fn the_active_language_face_wins_for_a_character_two_language_fonts_share() {
-    let mut ui = ui(&["en", "zh-Hans", "zh-Hant"]);
+    let mut ui = ui(&["en", "zh-CN", "zh-TW"]);
     let faces = two_faces(&mut ui);
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[faces[0]]).unwrap();
-    luna_i18n::set_fonts(ui.registry(), "zh-Hant", &[faces[1]]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[faces[0]]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-TW", &[faces[1]]).unwrap();
     let [hans, hant] = faces.map(|f| label(&mut ui, "你好", Some(f)));
     ui.step();
     assert_ne!(width(&ui, hans), width(&ui, hant));
 
-    switch(&mut ui, "zh-Hant");
+    switch(&mut ui, "zh-TW");
     let shown = label(&mut ui, "你好", None);
     ui.step();
     assert_eq!(width(&ui, shown), width(&ui, hant), "the Traditional face");
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     let shown = label(&mut ui, "你好", None);
     ui.step();
     assert_eq!(width(&ui, shown), width(&ui, hans), "the Simplified face");
@@ -182,20 +182,20 @@ fn the_active_language_face_wins_for_a_character_two_language_fonts_share() {
 
 #[test]
 fn a_switch_redraws_text_that_stays_in_the_new_language_face() {
-    let mut ui = ui(&["en", "zh-Hans", "zh-Hant"]);
+    let mut ui = ui(&["en", "zh-CN", "zh-TW"]);
     let faces = two_faces(&mut ui);
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[faces[0]]).unwrap();
-    luna_i18n::set_fonts(ui.registry(), "zh-Hant", &[faces[1]]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[faces[0]]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-TW", &[faces[1]]).unwrap();
     let [hans, hant] = faces.map(|f| label(&mut ui, "你好", Some(f)));
     // A message whose text both languages share, and text written as is.
     let bound = label(&mut ui, msg("demo.hello"), None);
     let plain = label(&mut ui, "你好", None);
-    switch(&mut ui, "zh-Hans");
+    switch(&mut ui, "zh-CN");
     assert_eq!(text::shown(ui.registry(), bound), "你好");
     assert_eq!(width(&ui, bound), width(&ui, hans));
     assert_eq!(width(&ui, plain), width(&ui, hans));
 
-    switch(&mut ui, "zh-Hant");
+    switch(&mut ui, "zh-TW");
     assert_eq!(text::shown(ui.registry(), bound), "你好");
     assert_eq!(width(&ui, bound), width(&ui, hant), "the bound label");
     assert_eq!(width(&ui, plain), width(&ui, hant), "the plain label");
@@ -203,7 +203,7 @@ fn a_switch_redraws_text_that_stays_in_the_new_language_face() {
 
 #[test]
 fn another_listed_language_font_draws_a_name_in_its_script() {
-    let mut ui = ui(&["en", "zh-Hans"]);
+    let mut ui = ui(&["en", "zh-CN"]);
     let font = spawn_font(ui.registry(), NAME.to_vec());
     // A language menu's entry in an English game.
     let name = label(&mut ui, "简体中文", None);
@@ -211,7 +211,7 @@ fn another_listed_language_font_draws_a_name_in_its_script() {
     ui.step();
     let boxes = width(&ui, name);
 
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[font]).unwrap();
     ui.step();
     assert_eq!(luna_i18n::language(ui.registry()), "en");
     assert_ne!(width(&ui, name), boxes, "glyphs instead of hex boxes");
@@ -240,16 +240,16 @@ fn a_script_key_joins_that_script_s_fallbacks() {
 
 #[test]
 fn a_language_named_with_no_fonts_stops_serving_its_text() {
-    let mut ui = ui(&["en", "zh-Hans"]);
+    let mut ui = ui(&["en", "zh-CN"]);
     let font = spawn_font(ui.registry(), CJK.to_vec());
     let shown = label(&mut ui, "你好", None);
     ui.step();
     let boxes = width(&ui, shown);
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[font]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[font]).unwrap();
     ui.step();
     assert_ne!(width(&ui, shown), boxes);
 
-    luna_i18n::set_fonts(ui.registry(), "zh-Hans", &[]).unwrap();
+    luna_i18n::set_fonts(ui.registry(), "zh-CN", &[]).unwrap();
     ui.step();
     assert_eq!(width(&ui, shown), boxes, "hex boxes again");
 }

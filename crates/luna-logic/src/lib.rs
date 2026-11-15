@@ -51,7 +51,7 @@ impl Module for LogicModule {
         let mut files = luna_app::doc_files!(
             "crates/luna-logic/docs/state_machine.md",
             "crates/luna-logic/docs/timer.md",
-            "crates/luna-logic/docs/zh-Hans.docs.toml",
+            "crates/luna-logic/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-logic/docs/logic.luna",

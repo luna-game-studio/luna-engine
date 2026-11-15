@@ -528,7 +528,7 @@ fn speed_up_zh(source: &str, body: bool) -> String {
 }
 
 /// The spin module's Chinese table.
-const TABLE: &str = "zh-Hans.docs.toml";
+const TABLE: &str = "zh-CN.docs.toml";
 
 fn get_in(app: &mut App, id: &str, lang: &str) -> Result<Value, CapError> {
     app.invoke("docs.get", json!({ "id": id, "lang": lang }))
@@ -544,8 +544,8 @@ fn hits(app: &mut App, args: Value) -> Vec<Value> {
 fn an_operation_translation_in_the_table_serves_its_summary_goal_steps_and_example_titles() {
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
-    assert_eq!(e["lang"], "zh-Hans");
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
+    assert_eq!(e["lang"], "zh-CN");
     assert_eq!(e["summary"], "让轮子转得更快。");
     assert_eq!(e["goal"], "轮子转速提高到两倍。");
     assert_eq!(
@@ -562,7 +562,7 @@ fn an_operation_translation_in_the_table_serves_its_summary_goal_steps_and_examp
     assert!(e.get("stale").is_none(), "{e}");
     let found = hits(
         &mut app,
-        json!({ "query": "wheel faster", "lang": "zh-Hans" }),
+        json!({ "query": "wheel faster", "lang": "zh-CN" }),
     );
     let hit = found
         .iter()
@@ -570,7 +570,7 @@ fn an_operation_translation_in_the_table_serves_its_summary_goal_steps_and_examp
         .unwrap();
     assert_eq!(
         (&hit["summary"], &hit["lang"]),
-        (&json!("让轮子转得更快。"), &json!("zh-Hans"))
+        (&json!("让轮子转得更快。"), &json!("zh-CN"))
     );
 }
 
@@ -578,7 +578,7 @@ fn an_operation_translation_in_the_table_serves_its_summary_goal_steps_and_examp
 fn an_entry_without_a_translation_is_served_in_english_with_lang_en() {
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &zh)]);
-    let e = &get_in(&mut app, "spin.get", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "spin.get", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["lang"], &e["summary"]),
         (&json!("en"), &json!("Reads how fast the wheel spins."))
@@ -588,10 +588,7 @@ fn an_entry_without_a_translation_is_served_in_english_with_lang_en() {
         (&e["lang"], &e["summary"]),
         (&json!("en"), &json!("Make the wheel spin faster."))
     );
-    let found = hits(
-        &mut app,
-        json!({ "query": "wheel spins", "lang": "zh-Hans" }),
-    );
+    let found = hits(&mut app, json!({ "query": "wheel spins", "lang": "zh-CN" }));
     let hit = found.iter().find(|h| h["id"] == "spin.get").unwrap();
     assert_eq!(hit["lang"], "en");
 }
@@ -601,10 +598,10 @@ fn a_summary_only_translation_serves_the_english_goal_steps_and_details() {
     let english = format!("{SPEED_UP}\nThe wheel has no brake.\n");
     let zh = speed_up_zh(&speed_up_source(), false);
     let mut app = spinning_with(&[("speed_up.md", &english), (TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["lang"], &e["summary"]),
-        (&json!("zh-Hans"), &json!("让轮子转得更快。"))
+        (&json!("zh-CN"), &json!("让轮子转得更快。"))
     );
     assert_eq!(e["goal"], "The wheel turns twice as fast.");
     assert_eq!(e["steps"][1], "Double it, then write it back.");
@@ -620,7 +617,7 @@ fn a_key_left_out_serves_that_field_in_english() {
         speed_up_source()
     );
     let mut app = spinning_with(&[(TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["summary"], &e["goal"]),
         (&json!("让轮子转得更快。"), &json!("轮子转速提高到两倍。"))
@@ -638,7 +635,7 @@ fn a_multi_line_goal_string_is_served_without_its_closing_line_end() {
         speed_up_source()
     );
     let mut app = spinning_with(&[(TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(e["goal"], "轮子转速提高到两倍。\n\n它没有刹车。");
 }
 
@@ -647,7 +644,7 @@ fn a_changed_example_s_code_leaves_its_translation_fresh_and_serves_the_new_code
     let english = SPEED_UP.replace("\"args\": {}", "\"args\": {\"x\": 1}");
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[("speed_up.md", &english), (TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert!(e.get("stale").is_none(), "{e}");
     assert_eq!(e["examples"][0]["title"], "读取转速");
     assert_eq!(
@@ -671,7 +668,7 @@ fn example_titles_are_counted_from_one() {
         }))
     );
     let mut app = spinning_with(&[("speed_up.md", &english), (TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert!(e.get("stale").is_none(), "{e}");
     let titles: Vec<&str> = (e["examples"].as_array().unwrap().iter())
         .map(|x| x["title"].as_str().unwrap())
@@ -685,12 +682,12 @@ fn an_entry_breaking_a_rule_is_left_out_and_the_rest_of_its_table_is_served() {
         + "\n[\"game.spin.slow_down\"]\nsummary = \"让轮子转得更慢。\"\nrefs = [\"spin.get\"]\n\
            source = \"0000000000000000\"\n";
     let mut app = spinning_with(&[("slow_down.md", SLOW_DOWN), (TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.slow_down", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.slow_down", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["lang"], &e["summary"]),
         (&json!("en"), &json!("Make the wheel spin slower."))
     );
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(e["summary"], "让轮子转得更快。");
 }
 
@@ -719,10 +716,10 @@ fn a_hot_module_s_table_is_read_from_its_docs_directory_at_load() {
     std::fs::write(dir.join(TABLE), speed_up_zh(&speed_up_source(), true)).unwrap();
     let mut app = App::new();
     app.add_module(Hot(dir.display().to_string())).unwrap();
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["lang"], &e["goal"]),
-        (&json!("zh-Hans"), &json!("轮子转速提高到两倍。"))
+        (&json!("zh-CN"), &json!("轮子转速提高到两倍。"))
     );
     assert!(e.get("stale").is_none(), "{e}");
 }
@@ -737,14 +734,14 @@ fn a_table_edited_under_the_docs_root_is_served_without_a_rebuild() {
     std::fs::write(dir.join(TABLE), zh.replace("更快", "更快些")).unwrap();
     let mut app = spinning_with(&[(TABLE, &zh)]);
     app.set_docs_root(Some(root));
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(e["summary"], "让轮子转得更快些。");
 }
 
 #[test]
 fn a_markdown_file_named_with_a_language_tag_is_read_as_an_operation() {
-    let mut app = spinning_with(&[("slow_down.zh-Hans.md", SLOW_DOWN)]);
-    let e = &get_in(&mut app, "game.spin.slow_down", "zh-Hans").unwrap()["entry"];
+    let mut app = spinning_with(&[("slow_down.zh-CN.md", SLOW_DOWN)]);
+    let e = &get_in(&mut app, "game.spin.slow_down", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["lang"], &e["kind"], &e["goal"]),
         (
@@ -759,7 +756,7 @@ fn a_markdown_file_named_with_a_language_tag_is_read_as_an_operation() {
 fn example_code_is_always_the_english_entry_s() {
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &zh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(e["examples"][0]["title"], "读取转速");
     assert_eq!(
         e["examples"][0]["code"],
@@ -771,31 +768,32 @@ fn example_code_is_always_the_english_entry_s() {
 fn a_translation_whose_source_is_not_the_english_hash_is_served_stale() {
     let old = speed_up_zh("0123456789abcdef", true);
     let mut app = spinning_with(&[(TABLE, &old)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert_eq!(
         (&e["summary"], &e["stale"]),
         (&json!("让轮子转得更快。"), &json!(true))
     );
-    let found = hits(&mut app, json!({ "query": "转速", "lang": "zh-Hans" }));
+    let found = hits(&mut app, json!({ "query": "转速", "lang": "zh-CN" }));
     assert_eq!(
         (&found[0]["id"], &found[0]["stale"]),
         (&json!("game.spin.speed_up"), &json!(true))
     );
     let fresh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &fresh)]);
-    let e = &get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap()["entry"];
+    let e = &get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap()["entry"];
     assert!(e.get("stale").is_none(), "{e}");
 }
 
 #[test]
-fn lang_resolves_through_the_cldr_fallback() {
+fn lang_resolves_to_a_served_language_of_its_language_and_script() {
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &zh)]);
     for (asked, served) in [
-        ("zh", "zh-Hans"),
-        ("zh-CN", "zh-Hans"),
-        ("zh-SG", "zh-Hans"),
-        ("zh-Hans-TW", "zh-Hans"),
+        ("zh", "zh-CN"),
+        ("zh-Hans", "zh-CN"),
+        ("zh-CN", "zh-CN"),
+        ("zh-SG", "zh-CN"),
+        ("zh-Hans-TW", "zh-CN"),
         ("zh-TW", "en"),
         ("zh-HK", "en"),
         ("fr", "en"),
@@ -837,10 +835,10 @@ fn a_chinese_query_finds_an_entry_through_its_translation_and_serves_it_in_the_l
         (&english[0]["lang"], &english[0]["summary"]),
         (&json!("en"), &json!("Make the wheel spin faster."))
     );
-    let chinese = hits(&mut app, json!({ "query": "加速", "lang": "zh-Hans" }));
+    let chinese = hits(&mut app, json!({ "query": "加速", "lang": "zh-CN" }));
     assert_eq!(
         (&chinese[0]["lang"], &chinese[0]["summary"]),
-        (&json!("zh-Hans"), &json!("让轮子转得更快。"))
+        (&json!("zh-CN"), &json!("让轮子转得更快。"))
     );
 }
 
@@ -895,14 +893,14 @@ The wheel turns half as fast.
 fn docs_get_serves_refs_in_the_language_and_the_capability_descriptor_in_english() {
     let zh = speed_up_zh(&speed_up_source(), true);
     let mut app = spinning_with(&[(TABLE, &zh), ("slow_down.md", SLOW_DOWN)]);
-    let got = get_in(&mut app, "game.spin.slow_down", "zh-Hans").unwrap();
+    let got = get_in(&mut app, "game.spin.slow_down", "zh-CN").unwrap();
     assert_eq!(got["entry"]["lang"], "en", "no translation of its own");
     assert_eq!(
         (&got["refs"][0]["lang"], &got["refs"][0]["summary"]),
-        (&json!("zh-Hans"), &json!("让轮子转得更快。"))
+        (&json!("zh-CN"), &json!("让轮子转得更快。"))
     );
     assert_eq!(got["refs"][1]["lang"], "en");
-    let cap = get_in(&mut app, "spin.get", "zh-Hans").unwrap();
+    let cap = get_in(&mut app, "spin.get", "zh-CN").unwrap();
     assert_eq!(cap["capability"]["title"], "Get spin");
 }
 
@@ -940,12 +938,12 @@ fn an_operation_below_a_dotted_directory_of_a_windows_path_is_english() {
               source = \"0000000000000000\"\n";
     let mut app = spinning_with(&[
         ("john.smith\\slow_down.md", SLOW_DOWN),
-        ("john.smith\\zh-Hans.docs.toml", zh),
+        ("john.smith\\zh-CN.docs.toml", zh),
     ]);
-    let got = get_in(&mut app, "game.spin.slow_down", "zh-Hans").unwrap();
+    let got = get_in(&mut app, "game.spin.slow_down", "zh-CN").unwrap();
     assert_eq!(
         (&got["entry"]["lang"], &got["entry"]["summary"]),
-        (&json!("zh-Hans"), &json!("让轮子转得更慢。"))
+        (&json!("zh-CN"), &json!("让轮子转得更慢。"))
     );
 }
 
@@ -962,7 +960,7 @@ impl Module for Rival {
     fn docs(&self) -> Vec<DocFile> {
         vec![
             ("crates/game-rival/docs/speed_up.md", SPEED_UP),
-            ("crates/game-rival/docs/zh-Hans.docs.toml", self.0),
+            ("crates/game-rival/docs/zh-CN.docs.toml", self.0),
         ]
     }
     fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -975,10 +973,10 @@ fn a_translation_from_the_module_whose_entry_lost_its_id_is_not_served() {
     let zh = speed_up_zh(&speed_up_source(), false).leak();
     let mut app = spinning();
     app.add_module(Rival(zh)).unwrap();
-    let found = hits(&mut app, json!({ "query": "faster", "lang": "zh-Hans" }));
+    let found = hits(&mut app, json!({ "query": "faster", "lang": "zh-CN" }));
     let hit = found.iter().find(|h| h["id"] == "game.spin.speed_up");
     let english = (&json!("en"), &json!("Make the wheel spin faster."));
     assert_eq!(hit.map(|h| (&h["lang"], &h["summary"])), Some(english));
-    let got = get_in(&mut app, "game.spin.speed_up", "zh-Hans").unwrap();
+    let got = get_in(&mut app, "game.spin.speed_up", "zh-CN").unwrap();
     assert_eq!((&got["entry"]["lang"], &got["entry"]["summary"]), english);
 }

@@ -736,7 +736,7 @@ pub enum ModuleState {
 /// One string table a module ships.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StringsFile {
-    /// Embedded: the table's path in its crate (`strings/zh-Hans.strings.toml`) and its JSON.
+    /// Embedded: the table's path in its crate (`strings/zh-CN.strings.toml`) and its JSON.
     Embedded(&'static str, &'static str),
     /// A file read when it is needed: TOML, or JSON when its name ends in `.json`.
     File(std::path::PathBuf),

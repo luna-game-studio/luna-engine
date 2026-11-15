@@ -59,7 +59,7 @@ impl luna_app::Module for UnitStub {
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![
             ("crates/game-unit/docs/march.md", MARCH),
-            ("crates/game-unit/docs/zh-Hans.docs.toml", MARCH_ZH),
+            ("crates/game-unit/docs/zh-CN.docs.toml", MARCH_ZH),
         ]
     }
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
