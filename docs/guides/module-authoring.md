@@ -330,7 +330,8 @@ impl luna_abi::HotModule for ArmorRust {
         }
         let (dt, _) = chunk.host.chunk_time()?;
         // SAFETY: the query is (`Regen`, `Health`), read and written.
-        let (regen, health) = unsafe { (chunk.column::<Regen>(0), chunk.column_mut::<ts::Health>(1)) };
+        let (regen, health) =
+            unsafe { (chunk.column::<Regen>(0), chunk.column_mut::<ts::Health>(1)) };
         for (h, r) in health.iter_mut().zip(regen) {
             h.current += r.per_second * dt as f32;
         }

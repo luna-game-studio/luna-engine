@@ -3,8 +3,8 @@
 //! public functions of its `script` module, read with `syn`. The TypeScript part, as the Rust
 //! calls it: the functions its entry file exports, typed by their annotations.
 
-use syn::ext::IdentExt;
 use std::path::{Path, PathBuf};
+use syn::ext::IdentExt;
 
 use oxc_ast::ast::{BindingPattern, Declaration, Statement, TSType, TSTypeAnnotation, TSTypeName};
 use serde_json::{Value, json};
@@ -185,11 +185,52 @@ fn doc(attrs: &[syn::Attribute]) -> String {
 
 /// The reserved words of JavaScript: no name of a binding.
 pub const RESERVED: &[&str] = &[
-    "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-    "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
-    "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null",
-    "package", "private", "protected", "public", "return", "static", "super", "switch", "this",
-    "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
 ];
 
 /// Whether an item with `attrs` is in this build: `#[cfg(feature = "…")]` and

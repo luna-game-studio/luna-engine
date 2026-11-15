@@ -306,7 +306,10 @@ impl Host {
         // SAFETY: as in `invoke`.
         let app = unsafe { &mut *app };
         let r = self.enter(Some(&mut scope), |_| {
-            let library = self.library.get().expect("a module with a Rust part has its library");
+            let library = self
+                .library
+                .get()
+                .expect("a module with a Rust part has its library");
             library.invoke(self, self.shared.current(), capability, &args.to_string())
         });
         self.answer(r, cmds, app)

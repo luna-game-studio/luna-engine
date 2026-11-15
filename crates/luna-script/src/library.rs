@@ -394,7 +394,14 @@ pub(crate) trait Code: Send + Sync {
         status::NOT_FOUND
     }
     /// Entry `entry` of the Rust part's API table `api`.
-    fn api_call(&self, _api: u32, _entry: u32, _handle: u64, _input: &[u8], _out: &mut [u8]) -> i32 {
+    fn api_call(
+        &self,
+        _api: u32,
+        _entry: u32,
+        _handle: u64,
+        _input: &[u8],
+        _out: &mut [u8],
+    ) -> i32 {
         status::NOT_FOUND
     }
     fn unload(&mut self) {}
@@ -511,7 +518,9 @@ fn named(registry: &Registry, module: &str) -> Option<Value> {
 
 /// The library file the `LIBRARIES` blob names for script module `module`, if it names one.
 pub(crate) fn file(registry: &Registry, module: &str) -> Option<String> {
-    named(registry, module)?["file"].as_str().map(str::to_string)
+    named(registry, module)?["file"]
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Whether script module `module` ships compiled: a library is named for it. Its interpreted
@@ -1210,7 +1219,11 @@ impl Linked {
                             let get = format!("{arg}[{}]", Value::from(fname));
                             if kind == "u64" || kind == "i64" {
                                 // As a view's setter takes it: a number or a BigInt.
-                                let set = if kind == "u64" { "setBigUint64" } else { "setBigInt64" };
+                                let set = if kind == "u64" {
+                                    "setBigUint64"
+                                } else {
+                                    "setBigInt64"
+                                };
                                 body += &format!(
                                     "  {{ const v = {get} ?? 0; if (typeof v !== \"number\" && typeof v !== \"bigint\") {} __luna_view.{set}({offset}, BigInt(v), true); }}\n",
                                     wrong(&format!(
@@ -1379,7 +1392,7 @@ impl Linked {
         parts.find_map(|p| p.code.land(&self.module))
     }
 
-        /// Function `id` run by `run`, which gets its code and the handle of `call`.
+    /// Function `id` run by `run`, which gets its code and the handle of `call`.
     fn enter(&self, call: &mut Call, id: u32, run: impl FnOnce(&dyn Code, u64) -> i32) -> i32 {
         match self.part(id) {
             Some(p) => with_handle(call, |h| run(&*p.code, h)),

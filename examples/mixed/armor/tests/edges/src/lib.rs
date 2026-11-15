@@ -111,7 +111,11 @@ impl luna_abi::HotModule for EdgesRust {
         if (api, entry) != (API, 0) {
             return Err(luna_abi::status::NOT_FOUND);
         }
-        let x = f64::from_le_bytes(input[..8].try_into().map_err(|_| luna_abi::status::INVALID)?);
+        let x = f64::from_le_bytes(
+            input[..8]
+                .try_into()
+                .map_err(|_| luna_abi::status::INVALID)?,
+        );
         let y = ts::twice(host, x)?;
         output[..8].copy_from_slice(&y.to_le_bytes());
         Ok(())

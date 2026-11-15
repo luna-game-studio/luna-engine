@@ -26,7 +26,12 @@ fn copy(test: &str) -> PathBuf {
     let dir = crate_dir().join("../../../target/mixed-tests").join(test);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
-    let files = ["armor.luna", "armor.ts", "armor.test.ts", "docs/zh-CN.docs.toml"];
+    let files = [
+        "armor.luna",
+        "armor.ts",
+        "armor.test.ts",
+        "docs/zh-CN.docs.toml",
+    ];
     let components = ["Armor", "Health", "Hit", "Regen"].map(|c| format!("docs/component/{c}.md"));
     for f in files
         .iter()
@@ -272,7 +277,10 @@ fn typescript_to_rust_to_typescript_in_one_call_is_allowed() {
 
 #[test]
 fn both_parts_register_into_one_contract_that_module_list_shows() {
-    for (form, name) in [(Form::Compiled, "compiled"), (Form::Interpreted, "interpreted")] {
+    for (form, name) in [
+        (Form::Compiled, "compiled"),
+        (Form::Interpreted, "interpreted"),
+    ] {
         let mut app = armor(form);
         assert_eq!(listed(&mut app)["form"], name);
         let list = app.invoke("module.list", json!({})).unwrap();

@@ -502,8 +502,10 @@ impl Scope<'_, '_> {
         };
         let desc = CapabilityDesc::from_json(&parse(json)?).map_err(invalid)?;
         let host = host.clone();
-        ctx.capability(desc, move |app, args| host.invoke_rust(capability, app, args))
-            .map_err(|e| cap(e.into()))?;
+        ctx.capability(desc, move |app, args| {
+            host.invoke_rust(capability, app, args)
+        })
+        .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 

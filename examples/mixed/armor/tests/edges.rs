@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 
-use luna_app::{App, ApiRegistry, ModuleState};
+use luna_app::{ApiRegistry, App, ModuleState};
 use luna_script::{Form, Library, ScriptHost, ScriptSettings};
 use luna_test_mixed_edges::{Probe, ROWS};
 use serde_json::{Value, json};
 
 const EDGES: &str = "t.edges";
-const FORMS: [(Form, &str); 2] = [(Form::Compiled, "compiled"), (Form::Interpreted, "interpreted")];
+const FORMS: [(Form, &str); 2] = [
+    (Form::Compiled, "compiled"),
+    (Form::Interpreted, "interpreted"),
+];
 
 /// The fixture crate's directory: the module's manifest and TypeScript.
 fn edges_dir() -> PathBuf {
@@ -22,11 +25,7 @@ fn edges_dir() -> PathBuf {
 
 /// An App with `luna.script` without the typed tier and `t.edges` run in `form` from
 /// `library`; `before` runs first.
-fn edges_with(
-    form: Form,
-    library: Library,
-    before: impl FnOnce(&mut App),
-) -> Result<App, String> {
+fn edges_with(form: Form, library: Library, before: impl FnOnce(&mut App)) -> Result<App, String> {
     let mut app = App::new();
     app.add_module(ScriptHost).unwrap();
     let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
@@ -114,7 +113,10 @@ fn faults(op: u32, x: f32, keys: &[&str]) -> String {
 
 /// Runs `f` on a thread with a stack of `bytes`.
 fn on_stack(bytes: usize, f: impl FnOnce() + Send + 'static) {
-    let t = std::thread::Builder::new().stack_size(bytes).spawn(f).unwrap();
+    let t = std::thread::Builder::new()
+        .stack_size(bytes)
+        .spawn(f)
+        .unwrap();
     t.join().unwrap();
 }
 
@@ -131,14 +133,16 @@ fn nesting() {
         let past = past.unwrap_err();
         assert_eq!(past.status(), luna_abi::status::LIMIT, "{past:?}");
         assert_eq!(app.module_state(EDGES), Some(ModuleState::Faulted));
-        reasons.push(past.message().lines().next().unwrap_or_default().to_string());
+        reasons.push(
+            past.message()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        );
     }
     assert_eq!(reasons[0], reasons[1], "the forms fault alike");
-    assert!(
-        reasons[0].contains("nest deeper than"),
-        "{}",
-        reasons[0]
-    );
+    assert!(reasons[0].contains("nest deeper than"), "{}", reasons[0]);
 }
 
 #[test]
@@ -156,7 +160,10 @@ fn an_export_that_throws_under_a_rust_call_keeps_its_reason_in_both_forms() {
     let why = faults(2, -1.0, &["edges.ts#strict"]);
     assert!(why.starts_with("PANIC: RangeError: negative\n"), "{why}");
     let line = line_of("throw new RangeError(\"negative\")");
-    assert!(why.contains(&format!("at strict (edges.ts:{line}:")), "{why}");
+    assert!(
+        why.contains(&format!("at strict (edges.ts:{line}:")),
+        "{why}"
+    );
 }
 
 #[test]
@@ -190,7 +197,10 @@ fn an_export_that_ends_without_returning_names_its_end_in_both_forms() {
     );
     // The `}` that ends it.
     let line = line_of("if (x > 0) return x;") + 1;
-    assert!(why.contains(&format!("at partial (edges.ts:{line}:1)")), "{why}");
+    assert!(
+        why.contains(&format!("at partial (edges.ts:{line}:1)")),
+        "{why}"
+    );
 }
 
 #[test]
@@ -205,7 +215,10 @@ fn an_entity_result_that_is_no_entity_faults_in_both_forms() {
         );
         assert_eq!(seen[0], want);
         let line = line_of("return x as Entity;");
-        assert_eq!(seen[1], format!("{want}\n    at owner (edges.ts:{line}:10)"));
+        assert_eq!(
+            seen[1],
+            format!("{want}\n    at owner (edges.ts:{line}:10)")
+        );
     }
 }
 
@@ -221,9 +234,14 @@ fn names_of_the_rust_part_do_not_collide_with_the_generated_code_in_both_forms()
         let y = app.invoke("edges.twice.get", json!({ "x": 4 }));
         assert_eq!(y, Ok(json!({ "y": 8 })));
         let files = luna_script::declarations(&mut app);
-        let (_, d) = files.iter().find(|(n, _)| n == "t.edges/rust.d.ts").unwrap();
+        let (_, d) = files
+            .iter()
+            .find(|(n, _)| n == "t.edges/rust.d.ts")
+            .unwrap();
         assert!(
-            d.contains("export declare function zoom(view: number, rust: number, type: number): number;"),
+            d.contains(
+                "export declare function zoom(view: number, rust: number, type: number): number;"
+            ),
             "{d}"
         );
     }
@@ -297,7 +315,11 @@ fn setting_a_form_needs_a_library() {
     let code = "export function load() {}\n";
     luna_script::load_files(&mut app, manifest, "p.js", [("p.js", code)]).unwrap();
     let l = listed(&mut app, "t.plain");
-    assert_eq!((l["library"].clone(), l["library_error"].clone()), (Value::Null, Value::Null), "{l}");
+    assert_eq!(
+        (l["library"].clone(), l["library_error"].clone()),
+        (Value::Null, Value::Null),
+        "{l}"
+    );
 }
 
 /// The fixture crate built as a shared library with `features`, as a project opens it, copied
@@ -315,10 +337,20 @@ fn built(features: &str) -> PathBuf {
     if !features.is_empty() {
         command.args(["--features", features]);
     }
-    assert!(command.status().expect("cargo runs").success(), "building t.edges failed");
+    assert!(
+        command.status().expect("cargo runs").success(),
+        "building t.edges failed"
+    );
     let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let lib = target.join(format!("debug/{prefix}luna_test_mixed_edges{suffix}"));
-    let kept = target.join(format!("edges-{}{suffix}", if features.is_empty() { "narrow" } else { features }));
+    let kept = target.join(format!(
+        "edges-{}{suffix}",
+        if features.is_empty() {
+            "narrow"
+        } else {
+            features
+        }
+    ));
     std::fs::copy(lib, &kept).unwrap();
     kept
 }
@@ -329,11 +361,16 @@ fn rebuilding_the_rust_part_reloads_the_module_and_migrates_its_layouts() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/mixed-tests/rebuild");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(narrow.file_name().unwrap()).with_file_name("libedges.so");
+    let file = dir
+        .join(narrow.file_name().unwrap())
+        .with_file_name("libedges.so");
     std::fs::copy(&narrow, &file).unwrap();
     let mut app = edges_with(Form::Compiled, Library::File(file.clone()), |app| {
         let host = app.registry.find_singleton(luna_script::MODULE).unwrap();
-        app.registry.get_mut::<ScriptSettings>(host).unwrap().watch_ms = 1;
+        app.registry
+            .get_mut::<ScriptSettings>(host)
+            .unwrap()
+            .watch_ms = 1;
     })
     .unwrap();
     assert_eq!(listed(&mut app, EDGES)["form"], "compiled");
@@ -376,7 +413,10 @@ fn an_exported_function_that_returns_another_type_faults_at_its_return() {
         "{why}"
     );
     let line = line_of("if (x > 1) return \"all\" as any;");
-    assert!(why.contains(&format!("at label (edges.ts:{line}:")), "{why}");
+    assert!(
+        why.contains(&format!("at label (edges.ts:{line}:")),
+        "{why}"
+    );
 }
 
 /// A script module of the test, `t.caller`, whose capability `caller.edges.check` calls back
@@ -427,7 +467,11 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
     let line = line_of("throw new RangeError(\"too much\")");
     let throw = format!("PANIC: RangeError: too much\n    at run (edges.ts:{line}:34)");
     for (op, x, starts) in [
-        (1, -1.0, "INVALID: `checked` of the module's Rust part returned INVALID"),
+        (
+            1,
+            -1.0,
+            "INVALID: `checked` of the module's Rust part returned INVALID",
+        ),
         (7, 0.0, throw.as_str()),
     ] {
         let mut seen = Vec::new();
@@ -439,7 +483,10 @@ fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
             assert_eq!(form_of(&mut app, PROBE), name);
             probe(&mut app, op, x);
             let why = fault(&mut app);
-            assert_eq!(app.module_state("t.dependent"), Some(ModuleState::Suspended));
+            assert_eq!(
+                app.module_state("t.dependent"),
+                Some(ModuleState::Suspended)
+            );
             assert!(why.starts_with(starts), "{why}");
             seen.push(why);
         }
