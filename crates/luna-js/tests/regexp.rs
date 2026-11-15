@@ -680,26 +680,37 @@ fn fuel_is_a_unit_an_instruction_and_a_unit_a_character_or_group_within_one() {
         assert_eq!(left.memory, AMPLE.memory);
         AMPLE.fuel - left.fuel
     };
-    // save_start; three times split, char and goto; a split and a char that fails; then
-    // char, save_end and match.
-    assert_eq!(used("a*b", "", "aaab"), 15);
+    // A unit for the whole match, before anything runs; save_start; three times split, char
+    // and goto; a split and a char that fails; then char, save_end and match.
+    assert_eq!(used("a*b", "", "aaab"), 1 + 15);
     // A failed start costs what ran, and the next start begins again.
-    assert_eq!(used("b", "", "aab"), 2 + 2 + 4);
-    assert_eq!(used("b", "y", "aab"), 2);
+    assert_eq!(used("b", "", "aab"), 1 + 2 + 2 + 4);
+    assert_eq!(used("b", "y", "aab"), 1 + 2);
     // A back reference costs its instruction and each character it compares: one more
     // than the characters written out.
-    assert_eq!(used("(aa)aa", "y", "aaaa"), 9);
-    assert_eq!(used("(aa)\\1", "y", "aaaa"), 10);
+    assert_eq!(used("(aa)aa", "y", "aaaa"), 2 + 9);
+    assert_eq!(used("(aa)\\1", "y", "aaaa"), 2 + 10);
     // A reset costs each group it resets: two here, in ten instructions.
-    assert_eq!(used("(?:(a)|(b))*", "y", ""), 11);
+    assert_eq!(used("(?:(a)|(b))*", "y", ""), 3 + 11);
+    // Every group costs a unit when an exec starts, whatever the match then reads: here
+    // save_start, split, char, goto, save_end and match.
+    let many = compile(&format!("a|{}", "()".repeat(2000)), "y");
+    assert_eq!(limited(&many, "a", AMPLE).1.fuel, AMPLE.fuel - 2001 - 6);
+    assert_eq!(
+        limited(&many, "a", Budget { fuel: 2000, ..AMPLE }),
+        (Err(Stop::Fuel), Budget { fuel: 0, ..AMPLE })
+    );
+    let mut past = AMPLE;
+    assert_eq!(many.exec(Input::Utf16(&units("a")), 2, &mut past), Ok(None));
+    assert_eq!(past.fuel, AMPLE.fuel - 2001);
     // Fuel that is exactly enough is enough, and one unit less is not.
     let program = compile("a*b", "");
     assert_eq!(
-        limited(&program, "aaab", Budget { fuel: 15, ..AMPLE }),
+        limited(&program, "aaab", Budget { fuel: 16, ..AMPLE }),
         (Ok(true), Budget { fuel: 0, ..AMPLE })
     );
     assert_eq!(
-        limited(&program, "aaab", Budget { fuel: 14, ..AMPLE }).0,
+        limited(&program, "aaab", Budget { fuel: 15, ..AMPLE }).0,
         Err(Stop::Fuel)
     );
     assert_eq!(
@@ -721,9 +732,9 @@ fn a_reference_by_name_costs_a_unit_for_each_group_of_the_name_it_looks_at() {
     assert_eq!(used(named, "xx"), used(&numbered(1), "xx"));
     assert_eq!(used(named, "yy"), used(&numbered(2), "yy") + 1);
     assert_eq!(used(named, "zz"), used(&numbered(3), "zz") + 2);
-    // save_start; the reference, which looks at both groups and finds neither; save_end and
-    // match.
-    assert_eq!(used("(?:(?<a>x)|(?<a>y)){0}\\k<a>", ""), 1 + 2 + 1 + 1);
+    // Three groups; save_start; the reference, which looks at both groups and finds
+    // neither; save_end and match.
+    assert_eq!(used("(?:(?<a>x)|(?<a>y)){0}\\k<a>", ""), 3 + 1 + 2 + 1 + 1);
     // A name that many groups have is paid for each time it is read.
     let groups = vec!["(?<a>x)"; 2000].join("|");
     let program = compile(&format!("(?:{groups}){{0}}(?:\\k<a>b)*"), "y");

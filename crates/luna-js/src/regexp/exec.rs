@@ -1,7 +1,8 @@
 //! The matcher: QuickJS's backtracking executor over a program. It keeps its own stack, so
 //! a pattern's nesting and a match's length cost none of the thread's; it charges fuel for
-//! every instruction and every character or group a single instruction works through; and
-//! its stack's growth is counted against a memory bound.
+//! every group when it starts, for every instruction and for every character or group a
+//! single instruction works through; and its stack's growth is counted against a memory
+//! bound.
 
 use super::Flags;
 use super::program::{Inst, Program};
@@ -44,8 +45,11 @@ impl Input<'_> {
 /// What one match may use. Both are counted the same on every target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// The fuel left: a unit an instruction, and one more for each character a back
-    /// reference compares and each group an instruction resets. A match takes what it uses.
+    /// The fuel left. A match takes what it uses: a unit for each group of the program when
+    /// it starts, the whole match among them, then a unit an instruction. An instruction
+    /// that resets groups costs a unit for each of them in all; a back reference costs a
+    /// unit for each group of its list it looks at in all, and one more for each character
+    /// it compares.
     pub fuel: u64,
     /// The accounted bytes the matcher may hold during the match: eight for each end of a
     /// capture and each register of the program, and on its stack sixteen a saved
@@ -120,13 +124,20 @@ impl Program {
     /// `exec` does: at `last_index` only when the program is sticky, else at the first
     /// position from there on that matches, a code point at a time in Unicode mode. A
     /// `last_index` inside a surrogate pair starts at the pair in Unicode mode, and one past
-    /// the end matches nothing.
+    /// the end matches nothing. Every call costs a unit of fuel for each group first, the
+    /// whole match among them.
     pub fn exec(
         &self,
         input: Input<'_>,
         last_index: usize,
         budget: &mut Budget,
     ) -> Result<Option<Match>, Stop> {
+        // The slots and the result hold every group, whatever the match then reads.
+        let Some(fuel) = budget.fuel.checked_sub(self.names.len() as u64) else {
+            budget.fuel = 0;
+            return Err(Stop::Fuel);
+        };
+        budget.fuel = fuel;
         // Positions are 32 bits, the largest of them kept for a capture that holds nothing.
         if u32::try_from(input.len()).is_ok_and(|length| length == NONE)
             || input.len() > NONE as usize
