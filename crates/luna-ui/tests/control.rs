@@ -317,13 +317,14 @@ fn right_to_left_mirrors_rects_inside_the_parent() {
 }
 
 #[test]
-fn a_right_to_left_locale_makes_the_layout_right_to_left() {
+fn a_right_to_left_language_makes_the_layout_right_to_left() {
     let mut ui = Ui::new();
+    luna_i18n::testing::set_system_languages(&["en"]);
+    ui.app.add_module(luna_i18n::I18nModule::default()).unwrap();
     let c = ui.control(ui.root);
     assert!(!rtl(&mut ui, c));
-    let s = settings_entity(&mut ui.app.registry).unwrap();
-    let ar = ui.app.registry.intern("ar_EG").0;
-    ui.app.registry.get_mut::<UiSettings>(s).unwrap().locale = ar;
+    luna_i18n::set_languages(&mut ui.app.registry, &["en", "ar"]);
+    luna_i18n::set_language(&mut ui.app.registry, "ar-EG").unwrap();
     assert!(rtl(&mut ui, c));
 }
 

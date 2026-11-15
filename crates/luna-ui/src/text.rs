@@ -1,5 +1,5 @@
-//! Text in the UI: font entities, labels measured through a shaped-paragraph cache, and the
-//! locale.
+//! Text in the UI: font entities, labels measured through a shaped-paragraph cache, and text
+//! bound to messages of `luna.i18n`.
 //!
 //! - **Fonts** are entities with [`UiFont`] and the font file in the `font_data` blob (or a
 //!   `base` font they vary); `fallbacks` lists font entities tried after it, `scripts` makes it a
@@ -9,6 +9,11 @@
 //! - **Labels** keep their text in the `text` blob, split into paragraphs at `\n`. Each
 //!   paragraph is shaped once and kept while its text, font, size, language and direction stay;
 //!   a changed text reshapes only the paragraphs that changed.
+//! - **Bound text**: [`UiText`] names an element's messages by id, with the arguments in the
+//!   `text_args` blob; a tree item's or a tree's columns bind through the `text_keys` blob. The
+//!   text cache resolves them in the active language when they change and on every
+//!   `LanguageChanged`; a different result is measured and painted again. Paragraphs are
+//!   shaped in the active language.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -16,7 +21,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use luna_ecs::{BlobId, ChangeCursor, Component, Entity, Registry, component};
+use luna_ecs::{BlobId, ChangeCursor, Component, Entity, EventCursor, Registry, component};
+use luna_i18n::{Args, LanguageChanged, Text};
 use luna_text::{
     Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, Spacing, SubpixelPositioning,
     TextStyle,
@@ -26,6 +32,12 @@ use crate::*;
 
 /// A node's text, UTF-8.
 pub const TEXT_BLOB: &str = "luna-ui::text";
+/// The arguments of a [`UiText`]'s messages and of `text_keys`: a JSON object
+/// (`{"count": 3}`, `{"title": {"key": "demo.layout.physics"}}`).
+pub const TEXT_ARGS_BLOB: &str = "luna-ui::text_args";
+/// A tree item's message per column of its cells, or a tree's per column title, separated by
+/// NUL; an empty key leaves that column as written.
+pub const TEXT_KEYS_BLOB: &str = "luna-ui::text_keys";
 /// A font entity's file: TTF, OTF, TTC, WOFF, WOFF2 or BMFont.
 pub const FONT_DATA_BLOB: &str = "luna-ui::font_data";
 /// Font entities tried, in order, for characters a font lacks: entity bits, `u64` little endian.
@@ -160,6 +172,23 @@ impl Default for UiFont {
 }
 
 component! {
+    /// The messages an element shows, by id (symbols of `luna.i18n` message ids); 0 leaves that
+    /// text as written. The arguments are the `text_args` blob. The element's blobs keep what
+    /// code wrote and are not shown while a key is set.
+    #[derive(Default)]
+    pub struct UiText {
+        /// What the element shows: the text of a label, a button or an item, a line edit's or
+        /// a text edit's placeholder, a rich text label's BBCode, a tab container page's tab
+        /// title.
+        #[symbol] pub key: u32,
+        /// Its tooltip, over the `tooltip` blob.
+        #[symbol] pub tooltip: u32,
+        /// Its accessibility name, over the `a11y_name` blob.
+        #[symbol] pub name: u32,
+    }
+}
+
+component! {
     /// A label: its text is the `text` blob.
     pub struct UiLabel {
         // A `UiLabelSettings` entity; none uses the theme's font, size, colour and spacing.
@@ -263,14 +292,17 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register::<UiFont>();
     registry.register::<UiLabel>();
     registry.register::<UiLabelSettings>();
+    registry.register::<UiText>();
     for name in BLOBS {
         registry.register_blob(name);
     }
 }
 
-const BLOBS: [&str; 10] = [
+const BLOBS: [&str; 12] = [
     FONT_PAGES_BLOB,
     TEXT_BLOB,
+    TEXT_ARGS_BLOB,
+    TEXT_KEYS_BLOB,
     FONT_DATA_BLOB,
     FALLBACKS_BLOB,
     SCRIPTS_BLOB,
@@ -281,16 +313,76 @@ const BLOBS: [&str; 10] = [
     STACKED_SHADOWS_BLOB,
 ];
 
-/// Sets `e`'s text; false when `e` does not exist.
-pub fn set_text(registry: &mut Registry, e: Entity, text: &str) -> bool {
-    let id = registry.register_blob(TEXT_BLOB);
-    registry.set_blob(e, id, text.as_bytes().to_vec())
+/// Sets what `e` shows: plain text into its `text` blob, clearing its key, or a message as its
+/// [`UiText`] key and `text_args`. False when `e` does not exist.
+pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bool {
+    bind(registry, e, text.into(), TEXT_BLOB, |t| &mut t.key)
 }
 
-/// `e`'s text, empty when it has none.
+/// `e`'s text blob, what code wrote; empty when it has none.
 pub fn text(registry: &mut Registry, e: Entity) -> String {
     let id = registry.register_blob(TEXT_BLOB);
     String::from_utf8_lossy(registry.blob(e, id).unwrap_or(&[])).into_owned()
+}
+
+/// What `e` shows: its [`UiText`] key resolved in the active language, else its text blob. A
+/// line edit's or a text edit's key binds its placeholder, so it shows its text blob.
+pub fn shown(registry: &Registry, e: Entity) -> String {
+    let field = registry.get::<crate::UiTextEdit>(e).is_some();
+    let bound = resolved(registry, e).and_then(|r| r.key).filter(|_| !field);
+    bound.unwrap_or_else(|| blob_string(registry, e, TEXT_BLOB))
+}
+
+pub(crate) fn blob_string(registry: &Registry, e: Entity, name: &str) -> String {
+    let bytes = registry.blob_id(name).and_then(|id| registry.blob(e, id));
+    String::from_utf8_lossy(bytes.unwrap_or_default()).into_owned()
+}
+
+/// Writes `text` as what `field` of `e`'s [`UiText`] binds: plain text into blob `blob`,
+/// clearing the key, or a message as the key and `text_args`. False when `e` does not exist.
+pub(crate) fn bind(
+    registry: &mut Registry,
+    e: Entity,
+    text: Text,
+    blob: &str,
+    field: fn(&mut UiText) -> &mut u32,
+) -> bool {
+    if !registry.contains(e) {
+        return false;
+    }
+    let key = match text {
+        Text::Plain(s) => {
+            if let Some(mut t) = registry.get::<UiText>(e).copied()
+                && *field(&mut t) != 0
+            {
+                *field(&mut t) = 0;
+                registry.insert(e, (t,));
+            }
+            let id = registry.register_blob(blob);
+            return registry.set_blob(e, id, s.into_bytes());
+        }
+        Text::Message(m) => {
+            set_args(registry, e, &m.args);
+            registry.intern(&m.key).0
+        }
+    };
+    registry.register::<UiText>();
+    let mut t = registry.get::<UiText>(e).copied().unwrap_or_default();
+    *field(&mut t) = key;
+    registry.insert(e, (t,))
+}
+
+/// Writes `args` as `e`'s `text_args`; none removes the blob.
+pub(crate) fn set_args(registry: &mut Registry, e: Entity, args: &Args) {
+    let id = registry.register_blob(TEXT_ARGS_BLOB);
+    match args.is_empty() {
+        true => {
+            registry.remove_blob(e, id);
+        }
+        false => {
+            registry.set_blob(e, id, args.to_json().to_string().into_bytes());
+        }
+    }
 }
 
 /// Spawns a font entity holding the font file `bytes`.
@@ -409,14 +501,6 @@ pub fn set_stacked_shadows(registry: &mut Registry, e: Entity, shadows: &[Stacke
     registry.set_blob(e, id, floats(values))
 }
 
-/// Sets `UiSettings::locale` (e.g. `ar`, `pt_BR`).
-pub fn set_locale(registry: &mut Registry, locale: &str) {
-    let id = registry.intern(locale).0;
-    if let Some(s) = settings_entity(registry) {
-        registry.get_mut::<UiSettings>(s).unwrap().locale = id;
-    }
-}
-
 /// One paragraph of a node, shaped on demand.
 struct Para {
     text: String,
@@ -440,23 +524,23 @@ struct NodeText {
 
 /// The text module cache ([`TEXT`]): the font database and font tables built from the
 /// Registry, and each node's shaped paragraphs.
-pub(crate) static TEXT: luna_app::Slot<UiText> = luna_app::Slot::new();
+pub(crate) static TEXT: luna_app::Slot<TextCache> = luna_app::Slot::new();
 
 thread_local! {
     /// The text cache this thread holds read, with its Registry's id.
-    static HELD: RefCell<Option<(u64, Rc<luna_app::SlotRef<UiText>>)>> =
+    static HELD: RefCell<Option<(u64, Rc<luna_app::SlotRef<TextCache>>)>> =
         const { RefCell::new(None) };
 }
 
 /// The text cache, read for one use or from the read this thread holds.
 pub(crate) enum TextRef {
-    Held(Rc<luna_app::SlotRef<UiText>>),
-    Read(luna_app::SlotRef<UiText>),
+    Held(Rc<luna_app::SlotRef<TextCache>>),
+    Read(luna_app::SlotRef<TextCache>),
 }
 
 impl std::ops::Deref for TextRef {
-    type Target = UiText;
-    fn deref(&self) -> &UiText {
+    type Target = TextCache;
+    fn deref(&self) -> &TextCache {
         match self {
             TextRef::Held(t) => t,
             TextRef::Read(t) => t,
@@ -484,7 +568,7 @@ pub(crate) fn hold(registry: &Registry) -> Hold {
 }
 
 /// Gives the thread back the text cache it held before (mostly none) when dropped.
-pub(crate) struct Hold(Option<(u64, Rc<luna_app::SlotRef<UiText>>)>);
+pub(crate) struct Hold(Option<(u64, Rc<luna_app::SlotRef<TextCache>>)>);
 
 impl Drop for Hold {
     fn drop(&mut self) {
@@ -516,7 +600,7 @@ fn shared_key(style: &Style, text: &str) -> SharedKey {
     )
 }
 
-pub struct UiText {
+pub struct TextCache {
     db: FontDb,
     default_font: FontId,
     fonts: HashMap<Entity, FontId>,
@@ -524,8 +608,16 @@ pub struct UiText {
     bases: HashMap<Entity, Option<Entity>>,
     /// The script fallbacks set from font packs.
     scripts: BTreeMap<[u8; 4], Vec<FontId>>,
-    /// `UiSettings::locale` as of the last sync.
+    /// The active language as of the last resolve: what paragraphs are shaped in.
     language: String,
+    /// Bound elements: what their keys show in the active language.
+    resolved: luna_ecs::EntityMap<Resolved>,
+    /// `UiText`, `text_args` and `text_keys` changes.
+    bind_logs: [ChangeCursor; 3],
+    /// Where `LanguageChanged` was read to, once `luna.i18n` registered it.
+    switches: Option<EventCursor>,
+    /// Whether every binding was resolved since the cache was made.
+    bound: bool,
     default_entity: Option<Entity>,
     ready: bool,
     /// By entity, in shards so nodes shaping in parallel rarely wait for each other.
@@ -533,7 +625,7 @@ pub struct UiText {
     /// Shaped paragraphs by style and text, shared by the nodes that show the same text; in
     /// shards by key.
     shared: Vec<RwLock<HashMap<SharedKey, Arc<Paragraph>>>>,
-    /// Paragraphs shaped since the last [`UiText::take_shaped`].
+    /// Paragraphs shaped since the last [`TextCache::take_shaped`].
     shaped: AtomicU32,
     font_logs: Vec<ChangeCursor>,
     data_log: ChangeCursor,
@@ -552,6 +644,8 @@ struct Blobs {
     tab_stops: BlobId,
     stacked_outlines: BlobId,
     stacked_shadows: BlobId,
+    text_args: BlobId,
+    text_keys: BlobId,
 }
 
 impl Blobs {
@@ -566,6 +660,8 @@ impl Blobs {
             tab_stops: registry.register_blob(TAB_STOPS_BLOB),
             stacked_outlines: registry.register_blob(STACKED_OUTLINES_BLOB),
             stacked_shadows: registry.register_blob(STACKED_SHADOWS_BLOB),
+            text_args: registry.register_blob(TEXT_ARGS_BLOB),
+            text_keys: registry.register_blob(TEXT_KEYS_BLOB),
         }
     }
 }
@@ -575,19 +671,27 @@ fn track<C: Component>(registry: &mut Registry) -> ChangeCursor {
     registry.track_changes(id)
 }
 
-impl UiText {
+impl TextCache {
     fn new(registry: &mut Registry) -> Self {
         register(registry);
         let b = Blobs::new(registry);
         let mut db = FontDb::new();
         let default_font = db.load(OPEN_SANS.to_vec()).expect("Open Sans loads")[0];
-        UiText {
+        TextCache {
             db,
             default_font,
             fonts: HashMap::new(),
             bases: HashMap::new(),
             scripts: BTreeMap::new(),
             language: String::new(),
+            resolved: Default::default(),
+            bind_logs: [
+                track::<UiText>(registry),
+                registry.track_blob_changes(b.text_args),
+                registry.track_blob_changes(b.text_keys),
+            ],
+            switches: None,
+            bound: false,
             default_entity: None,
             ready: false,
             nodes: (0..NODE_SHARDS).map(|_| Mutex::default()).collect(),
@@ -650,7 +754,7 @@ impl UiText {
         entity.map_or(self.default_font, |e| self.fonts[&e])
     }
 
-    /// The locale's language.
+    /// The active language.
     pub(crate) fn language(&self) -> &str {
         &self.language
     }
@@ -666,7 +770,7 @@ pub fn font_data_bytes(registry: &Registry) -> Option<usize> {
 pub fn sync(registry: &mut Registry) {
     let mut t = match TEXT.take(registry) {
         Some(t) => t,
-        None => UiText::new(registry),
+        None => TextCache::new(registry),
     };
     let mut missed = false;
     let mut read = |registry: &Registry, c: &mut ChangeCursor, out: &mut Vec<Entity>| match registry
@@ -701,16 +805,141 @@ pub fn sync(registry: &mut Registry) {
     }
     t.ready = true;
     let s = crate::all::<UiSettings>(registry).first().map(|(_, s)| *s);
-    let s = s.unwrap_or(UiSettings::new(0));
-    t.language = registry
-        .symbol_name(Symbol(s.locale))
-        .unwrap_or("")
-        .to_string();
-    t.default_entity = s.default_font;
+    t.default_entity = s.unwrap_or_default().default_font;
+    resolve_bindings(registry, &mut t);
     TEXT.put(registry, t);
 }
 
-fn sync_fonts(registry: &mut Registry, t: &mut UiText, data: &[Entity], all: bool) {
+/// What an element's bindings show in the active language; `None` where nothing is bound.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Resolved {
+    pub key: Option<String>,
+    pub tooltip: Option<String>,
+    pub name: Option<String>,
+    /// A tree item's cells or a tree's column titles, per column.
+    pub columns: Vec<Option<String>>,
+}
+
+impl Resolved {
+    fn is_empty(&self) -> bool {
+        self == &Resolved::default()
+    }
+}
+
+/// What `e`'s bindings show, when it has any and the text cache exists.
+pub(crate) fn resolved(registry: &Registry, e: Entity) -> Option<Resolved> {
+    read(registry)?.resolved.get(&e).cloned()
+}
+
+/// Resolves the bindings that changed, and every binding when the language changed or its
+/// tables were read again. Layout runs it first, and again before it syncs the text cache, so
+/// what the frame's syncs bound shows in the same frame.
+pub(crate) fn resolve(registry: &mut Registry) {
+    let mut t = match TEXT.take(registry) {
+        Some(t) => t,
+        None => TextCache::new(registry),
+    };
+    resolve_bindings(registry, &mut t);
+    TEXT.put(registry, t);
+}
+
+fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
+    let mut all = !t.bound;
+    let mut changed: Vec<Entity> = vec![];
+    for c in &mut t.bind_logs {
+        match registry.read_changes(c) {
+            Some(list) => changed.extend_from_slice(list),
+            None => all = true,
+        }
+    }
+    let language = luna_i18n::language(registry);
+    all |= language != t.language;
+    t.language = language;
+    match &mut t.switches {
+        Some(c) => {
+            all |= registry
+                .read_events(c)
+                .map_or(true, |mut e| e.next().is_some())
+        }
+        None => {
+            if let Some(id) = registry.channel_id(LanguageChanged::NAME) {
+                t.switches = Some(registry.channel_cursor(id));
+                all = true;
+            }
+        }
+    }
+    if all {
+        t.bound = true;
+        changed.extend(t.resolved.keys().copied());
+        changed.extend(crate::all::<UiText>(registry).into_iter().map(|(e, _)| e));
+        let mut trees: Vec<Entity> = crate::all::<crate::widgets::tree::UiTreeItem>(registry)
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
+        trees.extend(
+            crate::all::<crate::widgets::tree::UiTree>(registry)
+                .iter()
+                .map(|(e, _)| *e),
+        );
+        changed.extend(
+            trees
+                .into_iter()
+                .filter(|&e| registry.blob(e, t.blobs.text_keys).is_some()),
+        );
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    let mut touched = vec![];
+    for e in changed {
+        let now = resolve_one(registry, t.blobs, e);
+        let was = match now.is_empty() {
+            true => t.resolved.remove(&e),
+            false => t.resolved.insert(e, now.clone()),
+        };
+        if was.unwrap_or_default() != now {
+            touched.push(e);
+        }
+    }
+    // Writing the binding (or the tree item) again tells layout, drawing and accessibility to
+    // take the new text; the resolver skips its own writes.
+    for e in touched {
+        if registry.get_mut::<UiText>(e).is_none() {
+            registry.get_mut::<crate::widgets::tree::UiTreeItem>(e);
+        }
+    }
+    let _ = registry.read_changes(&mut t.bind_logs[0]);
+}
+
+/// `e`'s bindings resolved in the active language.
+fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
+    let ui = registry.get::<UiText>(e).copied().unwrap_or_default();
+    let args = registry
+        .blob(e, b.text_args)
+        .map_or_else(Args::default, |bytes| {
+            Args::from_json(&serde_json::from_slice(bytes).unwrap_or_default())
+        });
+    let text = |key: &str| luna_i18n::text(registry, key, args.clone());
+    let symbol = |s: u32| {
+        let name = registry.symbol_name(Symbol(s)).filter(|k| !k.is_empty());
+        name.filter(|_| s != 0).map(text)
+    };
+    let keys = registry.blob(e, b.text_keys).unwrap_or_default();
+    let columns = match keys.is_empty() {
+        true => vec![],
+        false => keys
+            .split(|&c| c == 0)
+            .map(|k| (!k.is_empty()).then(|| text(&String::from_utf8_lossy(k))))
+            .collect(),
+    };
+    Resolved {
+        key: symbol(ui.key),
+        tooltip: symbol(ui.tooltip),
+        name: symbol(ui.name),
+        columns,
+    }
+}
+
+fn sync_fonts(registry: &mut Registry, t: &mut TextCache, data: &[Entity], all: bool) {
     let b = t.blobs;
     let entities: BTreeMap<Entity, UiFont> = crate::all::<UiFont>(registry).into_iter().collect();
     let db = &mut t.db;
@@ -920,7 +1149,7 @@ mod items {
     pub(super) static SHADOW_OUTLINE: Item = Item::new(K, "shadow_outline_size");
 }
 
-fn label_style(registry: &Registry, t: &UiText, e: Entity, label: &UiLabel) -> LabelStyle {
+fn label_style(registry: &Registry, t: &TextCache, e: Entity, label: &UiLabel) -> LabelStyle {
     let settings = (label.settings).and_then(|s| Some((s, *registry.get::<UiLabelSettings>(s)?)));
     // A list item's text takes its list's theme.
     let src = crate::widgets::item_list::style_source(registry, e)
@@ -1010,7 +1239,7 @@ fn label_style(registry: &Registry, t: &UiText, e: Entity, label: &UiLabel) -> L
 
 /// How glyphs of font entity `font` rasterize (its oversampling, antialiasing and MSDF); the
 /// glyphs carry their own faces, sizes and colours.
-pub(crate) fn raster_style(registry: &Registry, t: &UiText, font: Option<Entity>) -> LabelStyle {
+pub(crate) fn raster_style(registry: &Registry, t: &TextCache, font: Option<Entity>) -> LabelStyle {
     let f = font.and_then(|e| registry.get::<UiFont>(e).copied());
     LabelStyle {
         font: t.face(font),
@@ -1058,9 +1287,12 @@ pub(crate) fn theme_font(registry: &Registry, e: Entity) -> Option<(TextRef, Fon
     Some((t, font, size))
 }
 
-/// The text a label shows: its `text` blob.
-fn shown_text(registry: &Registry, t: &UiText, e: Entity) -> String {
-    String::from_utf8_lossy(registry.blob(e, t.blobs.text).unwrap_or(&[])).into_owned()
+/// The text a label shows: its key resolved, else its `text` blob.
+fn shown_text(registry: &Registry, t: &TextCache, e: Entity) -> String {
+    match t.resolved.get(&e).and_then(|r| r.key.as_ref()) {
+        Some(s) => s.clone(),
+        None => String::from_utf8_lossy(registry.blob(e, t.blobs.text).unwrap_or(&[])).into_owned(),
+    }
 }
 
 /// A label's shaped paragraphs and what it draws them with.

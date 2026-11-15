@@ -98,10 +98,10 @@ pub fn announce(registry: &mut Registry, text: &str, assertive: bool) {
     registry.set_blob(s, blob, text.as_bytes().to_vec());
 }
 
-/// Sets node `e`'s name for a reader ([`A11Y_NAME`]).
-pub fn set_name(registry: &mut Registry, e: Entity, name: &str) {
-    let blob = registry.register_blob(A11Y_NAME);
-    registry.set_blob(e, blob, name.as_bytes().to_vec());
+/// Sets node `e`'s name for a reader: plain text into [`A11Y_NAME`], clearing its `UiText`
+/// name, or a message as that name and `text_args`.
+pub fn set_name(registry: &mut Registry, e: Entity, name: impl Into<luna_i18n::Text>) {
+    text::bind(registry, e, name.into(), A11Y_NAME, |t| &mut t.name);
 }
 
 /// Sets node `e`'s relations (`REL_*`, other node).
@@ -144,7 +144,7 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
         n.set_bounds(Rect::new(lo(0), lo(1), hi(0), hi(1)));
         n.add_action(accesskit::Action::ScrollIntoView);
     }
-    let tooltip = roles::blob_text(registry, e, input::TOOLTIP_BLOB);
+    let tooltip = input::tooltip_of(registry, e);
     if !tooltip.is_empty() {
         n.set_tooltip(tooltip);
         n.add_action(accesskit::Action::ShowTooltip);
@@ -185,7 +185,8 @@ pub(crate) fn describe(registry: &Registry, e: Entity) -> Node {
         LIVE_ASSERTIVE => n.set_live(Live::Assertive),
         _ => {}
     }
-    let name = roles::blob_text(registry, e, A11Y_NAME);
+    let bound = text::resolved(registry, e).and_then(|r| r.name);
+    let name = bound.unwrap_or_else(|| roles::blob_text(registry, e, A11Y_NAME));
     if !name.is_empty() {
         n.set_label(name);
     }
@@ -664,6 +665,8 @@ fn watch(registry: &mut Registry) -> Vec<ChangeLogKey> {
         registry.register::<UiMouse>(),
         registry.register::<UiA11y>(),
         registry.register::<UiWindowFocus>(),
+        // Written again when what a binding shows changed.
+        registry.register::<text::UiText>(),
     ];
     for (names, _) in roles::WIDGETS {
         ids.extend(

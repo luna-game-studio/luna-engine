@@ -29,13 +29,14 @@ const KEEP: &[&str] = &[
     "agent_link.get",
     "docs_http.get",
     // What the Registry does not hold: the schedule, reflection, a frame's render graph, layout
-    // reasons and the counters of a module's own work.
+    // reasons, the text bound UI shows and the counters of a module's own work.
     "schedule.list",
     "ecs.component.list",
     "ecs.symbol.list",
     "render.frame.describe",
     "render.stats",
     "ui.layout.explain",
+    "ui.find",
     "ui.stats",
     "resource.stats",
     "asset.stats",

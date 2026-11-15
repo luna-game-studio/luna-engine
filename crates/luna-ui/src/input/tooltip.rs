@@ -20,6 +20,18 @@ use crate::*;
 /// Blob of a node: its tooltip text (UTF-8).
 pub const TOOLTIP_BLOB: &str = "luna-ui::tooltip";
 
+/// Sets node `e`'s tooltip: plain text into its `tooltip` blob, clearing its `UiText` tooltip,
+/// or a message as that tooltip and `text_args`. False when `e` does not exist.
+pub fn set_tooltip(registry: &mut Registry, e: Entity, text: impl Into<luna_i18n::Text>) -> bool {
+    text::bind(registry, e, text.into(), TOOLTIP_BLOB, |t| &mut t.tooltip)
+}
+
+/// Node `e`'s tooltip: its bound message resolved, else its `tooltip` blob.
+pub(crate) fn tooltip_of(registry: &Registry, e: Entity) -> String {
+    let bound = text::resolved(registry, e).and_then(|r| r.tooltip);
+    bound.unwrap_or_else(|| text::blob_string(registry, e, TOOLTIP_BLOB))
+}
+
 /// The tooltip timer and the shown tooltip (part of routing's module cache).
 #[derive(Default)]
 pub(crate) struct Tooltip {
@@ -37,10 +49,9 @@ pub(crate) struct Tooltip {
 /// The tooltip text at `e`: its blob's, else its parent's, stopping after a node that stops
 /// the mouse and at a top-level node (Godot's `_gui_get_tooltip`), with the node holding it.
 fn text_at(registry: &mut Registry, e: Entity) -> (String, Entity) {
-    let id = registry.register_blob(TOOLTIP_BLOB);
     let mut x = e;
     loop {
-        let own = String::from_utf8_lossy(registry.blob(x, id).unwrap_or_default());
+        let own = tooltip_of(registry, x);
         // What the pointer is over in a rich text label goes before its own tooltip.
         let text =
             crate::widgets::rich_text::tooltip(registry, x).unwrap_or(own.trim().to_string());

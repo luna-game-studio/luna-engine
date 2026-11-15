@@ -584,6 +584,56 @@ fn strings(registry: &Registry, e: Entity, name: &str, n: usize) -> Vec<String> 
     s
 }
 
+/// Column `c` of `e`'s blob `name` shown: what its key in `text_keys` resolves to, else the
+/// blob's.
+fn shown_strings(registry: &Registry, e: Entity, name: &str, n: usize) -> Vec<String> {
+    let mut s = strings(registry, e, name, n);
+    if let Some(r) = text::resolved(registry, e) {
+        for (s, k) in s.iter_mut().zip(r.columns) {
+            if let Some(k) = k {
+                *s = k;
+            }
+        }
+    }
+    s
+}
+
+/// Writes `text` as column `c` of `e`'s blob `name`: plain text there, clearing the column's
+/// key in `text_keys`, or a message as that key and `text_args`. Returns what the column shows.
+fn set_column_text(
+    registry: &mut Registry,
+    e: Entity,
+    name: &str,
+    c: usize,
+    text: luna_i18n::Text,
+) -> String {
+    let (key, shown) = match text {
+        luna_i18n::Text::Plain(s) => {
+            let mut all = strings(registry, e, name, c + 1);
+            all[c] = s.clone();
+            set_strings(registry, e, name, &all);
+            (String::new(), s)
+        }
+        luna_i18n::Text::Message(m) => {
+            text::set_args(registry, e, &m.args);
+            let shown = luna_i18n::text(registry, &m.key, m.args);
+            (m.key, shown)
+        }
+    };
+    let mut keys = strings(registry, e, text::TEXT_KEYS_BLOB, c + 1);
+    if keys[c] != key {
+        keys[c] = key;
+        match keys.iter().all(String::is_empty) {
+            true => {
+                let id = registry.register_blob(text::TEXT_KEYS_BLOB);
+                registry.remove_blob(e, id);
+            }
+            false => set_strings(registry, e, text::TEXT_KEYS_BLOB, &keys),
+        }
+    }
+    shown
+}
+
 fn set_strings(registry: &mut Registry, e: Entity, name: &str, s: &[String]) {
     let mut s = s.to_vec();
     while s.last().is_some_and(|x| x.is_empty()) {
@@ -1213,37 +1263,41 @@ fn edit_cell(
     set_item_cell(registry, e, col, c)
 }
 
-/// The texts of item `e`'s cells, one per column.
+/// The texts item `e`'s cells show, one per column: bound ones resolved.
 pub fn item_texts(registry: &Registry, e: Entity) -> Vec<String> {
     let n = item_tree(registry, e).map_or(1, |t| columns(registry, t));
-    strings(registry, e, CELL_TEXT_BLOB, n)
+    shown_strings(registry, e, CELL_TEXT_BLOB, n)
 }
 
-/// The text of cell `col` of item `e` (Godot's `get_text`).
+/// The text cell `col` of item `e` shows (Godot's `get_text`).
 pub fn item_text(registry: &Registry, e: Entity, col: i32) -> Result<String, String> {
     let c = column_index(registry, e, col)?;
-    Ok(strings(registry, e, CELL_TEXT_BLOB, c + 1).swap_remove(c))
+    Ok(shown_strings(registry, e, CELL_TEXT_BLOB, c + 1).swap_remove(c))
 }
 
-/// Sets the text of cell `col` of item `e` (Godot's `set_text`): a range cell's text lists
-/// its options (`label[:id],...`), which set its `min` and `max` to the ids' range and its
-/// step to 0.
+/// Sets the text of cell `col` of item `e` (Godot's `set_text`): plain text, or a message the
+/// column's key in `text_keys` binds. A range cell's text lists its options
+/// (`label[:id],...`), which set its `min` and `max` to the ids' range and its step to 0.
 pub fn set_item_text(
     registry: &mut Registry,
     e: Entity,
     col: i32,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
 ) -> Result<(), String> {
     let c = column_index(registry, e, col)?;
-    let mut all = strings(registry, e, CELL_TEXT_BLOB, c + 1);
-    if all[c] == text {
+    // What the column holds: its text and its key.
+    let held = |w: &Registry| {
+        let at = |name| strings(w, e, name, c + 1).swap_remove(c);
+        (at(CELL_TEXT_BLOB), at(text::TEXT_KEYS_BLOB))
+    };
+    let was = held(registry);
+    let text = set_column_text(registry, e, CELL_TEXT_BLOB, c, text.into());
+    if held(registry) == was {
         return Ok(());
     }
-    all[c] = text.to_string();
-    set_strings(registry, e, CELL_TEXT_BLOB, &all);
     let cell = item_cell(registry, e, col)?;
     if cell.mode == CELL_MODE_RANGE {
-        let ids = options(text).into_iter().map(|o| o.1);
+        let ids = options(&text).into_iter().map(|o| o.1);
         let (min, max) = ids.fold((i32::MAX, i32::MIN), |(a, b), v| (a.min(v), b.max(v)));
         let cell = UiTreeCell {
             min: min as f64,
@@ -1565,7 +1619,7 @@ pub fn tree_columns(registry: &Registry, t: Entity) -> Vec<UiTreeColumn> {
 
 /// The column titles of tree `t`.
 pub fn column_titles(registry: &Registry, t: Entity) -> Vec<String> {
-    let mut s = strings(registry, t, COLUMN_TITLES_BLOB, columns(registry, t));
+    let mut s = shown_strings(registry, t, COLUMN_TITLES_BLOB, columns(registry, t));
     s.truncate(columns(registry, t));
     s
 }
@@ -1626,17 +1680,16 @@ pub fn set_tree_column(
     Ok(())
 }
 
-/// Sets the title of column `col` of tree `t`.
+/// Sets the title of column `col` of tree `t`: plain text, or a message the column's key in
+/// `text_keys` binds.
 pub fn set_column_title(
     registry: &mut Registry,
     t: Entity,
     col: i32,
-    title: &str,
+    title: impl Into<luna_i18n::Text>,
 ) -> Result<(), String> {
     let c = tree_column_index(registry, t, col)?;
-    let mut all = strings(registry, t, COLUMN_TITLES_BLOB, c + 1);
-    all[c] = title.to_string();
-    set_strings(registry, t, COLUMN_TITLES_BLOB, &all);
+    set_column_text(registry, t, COLUMN_TITLES_BLOB, c, title.into());
     Ok(())
 }
 

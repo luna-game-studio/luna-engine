@@ -518,6 +518,14 @@ pub(crate) fn sync_container(registry: &mut Registry, c: Entity) {
             let _ = registry.attach(tab, bar, None);
         }
     }
+    // A page's `UiText` key titles its tab.
+    for (&tab, &p) in list.iter().zip(&pages) {
+        if let Some(title) = text::resolved(registry, p).and_then(|r| r.key)
+            && registry.blob(tab, text) != Some(title.as_bytes())
+        {
+            registry.set_blob(tab, text, title.into_bytes());
+        }
+    }
     record(registry, bar, &list);
     super::tabs::settle_offset(registry, bar);
     // Entering a root's tree applies a current tab set before.

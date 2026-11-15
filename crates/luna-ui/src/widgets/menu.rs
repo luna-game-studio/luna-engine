@@ -388,11 +388,9 @@ fn shown(registry: &Registry, w: Entity) -> bool {
     registry.contains(w) && is_shown(registry, w)
 }
 
-/// The text of `e`'s `luna-ui::text` blob.
+/// What `e` shows: its bound text, else its `luna-ui::text` blob.
 fn text_of(registry: &Registry, e: Entity) -> String {
-    let id = registry.blob_id(TEXT_BLOB);
-    let bytes = id.and_then(|id| registry.blob(e, id)).unwrap_or_default();
-    String::from_utf8_lossy(bytes).into_owned()
+    text::shown(registry, e)
 }
 
 // --- Items -------------------------------------------------------------------------------------
@@ -410,9 +408,14 @@ fn menu_of(registry: &Registry, m: Entity) -> Result<(), String> {
     }
 }
 
-/// Adds an item showing `text` to popup menu `m` (Godot's `add_item`); `id` below 0 becomes the
-/// item's index. Emits `menu_changed`.
-pub fn add_item(registry: &mut Registry, m: Entity, text: &str, id: i64) -> Result<Entity, String> {
+/// Adds an item showing `text` (plain, or a message it binds) to popup menu `m` (Godot's
+/// `add_item`); `id` below 0 becomes the item's index. Emits `menu_changed`.
+pub fn add_item(
+    registry: &mut Registry,
+    m: Entity,
+    text: impl Into<luna_i18n::Text>,
+    id: i64,
+) -> Result<Entity, String> {
     menu_of(registry, m)?;
     let id = if id < 0 {
         menu_items(registry, m).len() as i64
@@ -430,7 +433,7 @@ pub fn add_item(registry: &mut Registry, m: Entity, text: &str, id: i64) -> Resu
 pub fn add_check_item(
     registry: &mut Registry,
     m: Entity,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
     id: i64,
     checkable: u8,
 ) -> Result<Entity, String> {
@@ -443,7 +446,7 @@ pub fn add_check_item(
 pub fn add_separator(
     registry: &mut Registry,
     m: Entity,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
     id: i64,
 ) -> Result<Entity, String> {
     menu_of(registry, m)?;
@@ -460,7 +463,7 @@ pub fn add_separator(
 pub fn add_submenu_item(
     registry: &mut Registry,
     m: Entity,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
     submenu: Entity,
     id: i64,
 ) -> Result<Entity, String> {
@@ -880,7 +883,7 @@ fn sync_item(
         .unwrap_or_else(|| spawn_part(registry, i, ITEM_TEXT_PART));
     let accel = part(registry, i, ITEM_ACCEL_PART)
         .unwrap_or_else(|| spawn_part(registry, i, ITEM_ACCEL_PART));
-    let title = registry.blob(i, text_id).unwrap_or_default().to_vec();
+    let title = text::shown(registry, i).into_bytes();
     if registry.blob(label, text_id) != Some(&title[..]) {
         registry.set_blob(label, text_id, title.clone());
     }
