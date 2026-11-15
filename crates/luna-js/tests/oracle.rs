@@ -64,6 +64,7 @@ fn a_difference_names_the_corpus_file_and_the_first_differing_line() {
     let outcome = |printed: &str, ended| Outcome {
         printed: printed.to_string(),
         ended,
+        limit: None,
     };
     let constructor = "TypeError".to_string();
     let (ours, theirs) = (

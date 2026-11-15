@@ -7,35 +7,8 @@
 #include "quickjs.h"
 
 /* How a program ended. */
-enum { ENDED_NORMAL, ENDED_THREW, ENDED_SYNTAX_ERROR, ENDED_NEVER, ENDED_LIMIT };
+enum { ENDED_NORMAL, ENDED_THREW, ENDED_SYNTAX_ERROR, ENDED_NEVER };
 
-/* The messages of the InternalErrors QuickJS throws for its limits. */
-static const char *const limits[] = { "out of memory", "stack overflow", "string too long" };
-
-/* Whether `thrown` is the InternalError of one of QuickJS's limits. */
-static int is_limit(JSContext *ctx, JSValueConst thrown)
-{
-    const char *message;
-    size_t i;
-    int found = 0;
-    if (!JS_IsError(ctx, thrown))
-        return 0;
-    JSValue name = JS_GetPropertyStr(ctx, thrown, "name");
-    const char *named = JS_ToCString(ctx, name);
-    JS_FreeValue(ctx, name);
-    if (named && !strcmp(named, "InternalError")) {
-        JSValue text = JS_GetPropertyStr(ctx, thrown, "message");
-        message = JS_ToCString(ctx, text);
-        JS_FreeValue(ctx, text);
-        for (i = 0; message && i < sizeof limits / sizeof *limits; i++)
-            found |= !strcmp(message, limits[i]);
-        JS_FreeCString(ctx, message);
-    }
-    JS_FreeCString(ctx, named);
-    /* What reading them threw is not the program's end. */
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return found;
-}
 
 /* How often QuickJS may ask whether to go on, about once per 10,000 jumps and calls,
    before a program counts as one that does not end. */
@@ -51,6 +24,9 @@ typedef struct {
     Text printed;
     /* The name of the constructor of what was thrown. */
     Text constructor;
+    /* Whether QuickJS met one of its limits, and how many lines were printed then. */
+    int limited;
+    size_t limit_lines;
 } Outcome;
 
 static void push(Text *text, const char *bytes, size_t len)
@@ -94,6 +70,19 @@ static int push_value(JSContext *ctx, Text *text, JSValueConst value)
     }
     JS_FreeCString(ctx, bytes);
     return 0;
+}
+
+/* Called where QuickJS throws for one of its limits: records the first, with the lines
+   printed before it. */
+void luna_oracle_limit(JSContext *ctx)
+{
+    Outcome *outcome = JS_GetContextOpaque(ctx);
+    size_t i;
+    if (!outcome || outcome->limited)
+        return;
+    outcome->limited = 1;
+    for (i = 0; i < outcome->printed.len; i++)
+        outcome->limit_lines += outcome->printed.bytes[i] == '\n';
 }
 
 /* print(...values): a line of the values as strings, a space between them. */
@@ -171,8 +160,6 @@ void luna_oracle_run(const char *source, size_t len, Outcome *outcome)
             JSValue thrown = JS_GetException(ctx);
             if (times > ASKED_MOST) {
                 outcome->ended = ENDED_NEVER;
-            } else if (is_limit(ctx, thrown)) {
-                outcome->ended = ENDED_LIMIT;
             } else {
                 outcome->ended = ENDED_THREW;
                 constructor_of(ctx, thrown, &outcome->constructor);

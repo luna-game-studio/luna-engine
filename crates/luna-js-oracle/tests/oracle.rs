@@ -52,17 +52,24 @@ fn the_oracle_prints_what_the_program_prints_and_reports_a_thrown_constructor() 
 }
 
 #[test]
-fn a_limit_nothing_catches_ends_the_program_at_a_limit() {
-    let overflow = ran("print('before'); function down() { down(); } down();");
-    assert_eq!(overflow.printed, "before\n");
-    assert_eq!(overflow.ended, Ended::Limit);
-    // Caught, it is an InternalError like any.
-    let caught = ran("function down() { down(); } try { down(); } catch (e) { print(e.name); }");
-    assert_eq!(caught.printed, "InternalError\n");
-    // An InternalError of another message is no limit.
-    let own = ran("throw new InternalError('mine')");
+fn a_limit_quickjs_meets_is_recorded_with_the_lines_printed_before_it() {
+    // Caught and never printed, it is still recorded.
+    let caught =
+        ran("print(1); function down() { down(); } try { down(); } catch (e) {} print(2);");
+    assert_eq!(caught.printed, "1\n2\n");
+    assert_eq!((caught.ended, caught.limit), (Ended::Normal, Some(1)));
+    // Nothing catches it.
+    let uncaught = ran("print('before'); function down() { down(); } down();");
     let constructor = "InternalError".to_string();
-    assert_eq!(own.ended, Ended::Threw { constructor });
+    assert_eq!(uncaught.ended, Ended::Threw { constructor });
+    assert_eq!(uncaught.limit, Some(1));
+    // Memory, and a regular expression's memory.
+    let memory = ran("var s = 'ab'; try { for (;;) s += s; } catch (e) {} print(s.length > 0);");
+    assert_eq!((memory.printed.as_str(), memory.limit), ("true\n", Some(0)));
+    // An InternalError the program makes is no limit of QuickJS's.
+    let own = ran("throw new InternalError('stack overflow')");
+    assert_eq!(own.limit, None);
+    assert_eq!(ran("print(1)").limit, None);
 }
 
 #[test]

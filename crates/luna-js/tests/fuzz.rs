@@ -163,60 +163,79 @@ fn generated_programs_reach_every_operator_with_every_edge_value() {
     assert!(hooks("valueOf: function") && hooks("toString: function"));
 }
 
-/// An oracle that prints what `luna-js` does, but for its lines `edit` changes; a program
-/// that prints nothing, as a reduced one may, it leaves as it is.
-fn edited(edit: fn(&mut Vec<String>)) -> impl FnMut(&str) -> Result<Outcome, String> {
+/// An oracle that prints what `luna-js` does, but for its lines `edit` changes, and says
+/// it met a limit after the line `limit` returns; a program that prints nothing, as a
+/// reduced one may, it leaves as it is.
+fn edited(
+    edit: fn(&mut Vec<String>),
+    limit: fn(&[String]) -> Option<usize>,
+) -> impl FnMut(&str) -> Result<Outcome, String> {
     move |program: &str| {
         let ran = run(program)?;
         let mut lines: Vec<String> = ran.printed.lines().map(String::from).collect();
-        if !lines.is_empty() {
-            edit(&mut lines);
+        if lines.is_empty() {
+            return Ok(ran);
         }
+        let limit = limit(&lines);
+        edit(&mut lines);
         let printed = lines.iter().map(|line| format!("{line}\n")).collect();
-        Ok(Outcome { printed, ..ran })
+        Ok(Outcome {
+            printed,
+            limit,
+            ..ran
+        })
     }
 }
 
-/// The line official QuickJS's printer writes for an InternalError saying `message`.
-fn internal_error(message: &str) -> String {
-    format!("Error(\"InternalError\", \"{message}\")")
+/// The lines but the last: a limit met before it.
+fn before_the_last(lines: &[String]) -> Option<usize> {
+    Some(lines.len() - 1)
 }
 
 #[test]
 fn the_lines_before_the_oracle_meets_a_limit_are_compared_and_none_after() {
-    // A limit on the last line: what came before matches, what comes after is not run.
-    let limit = |lines: &mut Vec<String>| {
-        *lines.last_mut().unwrap() = internal_error("out of memory");
-        lines.push("not compared".to_string());
+    // What comes after the limit is not compared.
+    let after = |lines: &mut Vec<String>| {
+        *lines.last_mut().unwrap() = "not compared".to_string();
+        lines.push("nor this".to_string());
     };
-    assert!(check(7, &mut edited(limit)).is_none());
+    assert!(check(7, &mut edited(after, before_the_last)).is_none());
 
     // A line before the limit differs.
-    let earlier = |lines: &mut Vec<String>| {
-        lines[0].push_str(" differs");
-        *lines.last_mut().unwrap() = internal_error("stack overflow");
-    };
-    let found = check(7, &mut edited(earlier)).expect("the first line differs");
+    let earlier = |lines: &mut Vec<String>| lines[0].push_str(" differs");
+    let found = check(7, &mut edited(earlier, before_the_last)).expect("the first line differs");
     assert!(found.difference.contains("differs"), "{found}");
 
-    // An InternalError that is no limit is compared like any other error.
-    let other = |lines: &mut Vec<String>| {
-        *lines.last_mut().unwrap() = internal_error("invalid index for append");
-    };
-    assert!(check(7, &mut edited(other)).is_some());
+    // Without a limit, every line is compared.
+    let last = |lines: &mut Vec<String>| lines.last_mut().unwrap().push_str(" differs");
+    assert!(check(7, &mut edited(last, |_| None)).is_some());
 }
 
 #[test]
-fn a_program_the_oracle_ends_at_a_limit_is_compared_up_to_its_last_line() {
-    let ended = |program: &str| {
+fn a_program_a_limit_ended_is_compared_up_to_the_limit() {
+    let threw = |program: &str| {
         let ran = run(program)?;
-        let mut lines: Vec<&str> = ran.printed.lines().collect();
-        lines.pop();
-        let printed = lines.iter().map(|line| format!("{line}\n")).collect();
+        let constructor = "InternalError".to_string();
+        let limit = Some(ran.printed.lines().count());
         Ok(Outcome {
-            printed,
-            ended: Ended::Limit,
+            ended: Ended::Threw { constructor },
+            limit,
+            ..ran
         })
     };
-    assert!(check(7, &mut { ended }).is_none());
+    assert!(check(7, &mut { threw }).is_none());
+
+    // A difference before the limit ended it is one.
+    let differs = |program: &str| {
+        let ran = run(program)?;
+        let lines = ran.printed.lines().count();
+        let constructor = "InternalError".to_string();
+        let printed = ran.printed.replacen('\n', " differs\n", 1);
+        Ok(Outcome {
+            printed,
+            ended: Ended::Threw { constructor },
+            limit: Some(lines),
+        })
+    };
+    assert!(check(7, &mut { differs }).is_some());
 }

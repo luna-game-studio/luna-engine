@@ -25,9 +25,6 @@ pub enum Ended {
     },
     /// It is not a program: no part of it ran.
     SyntaxError,
-    /// It met one of QuickJS's limits, its memory, its stack or the length of a string, and
-    /// nothing caught the `InternalError` that says which.
-    Limit,
 }
 
 /// What a program did.
@@ -39,6 +36,9 @@ pub struct Outcome {
     pub printed: String,
     /// How it ended.
     pub ended: Ended,
+    /// When QuickJS met one of its limits (its memory, its stack, the length of a string),
+    /// caught or not: how many lines were printed before the first.
+    pub limit: Option<usize>,
 }
 
 /// Runs `source` as a script of a new realm of official QuickJS whose global object has
@@ -96,6 +96,8 @@ mod quickjs {
         ended: c_int,
         printed: Text,
         constructor: Text,
+        limited: c_int,
+        limit_lines: usize,
     }
 
     unsafe extern "C" {
@@ -113,13 +115,13 @@ mod quickjs {
             raw.assume_init_mut()
         };
         let printed = raw.printed.text();
+        let limit = (raw.limited != 0).then_some(raw.limit_lines);
         let ended = match raw.ended {
             0 => Ok(Ended::Normal),
             1 => Ok(Ended::Threw {
                 constructor: raw.constructor.text(),
             }),
             2 => Ok(Ended::SyntaxError),
-            4 => Ok(Ended::Limit),
             _ => Err("the program did not end on official QuickJS".to_string()),
         };
         // SAFETY: `raw` is what `luna_oracle_run` filled in, freed once.
@@ -127,6 +129,7 @@ mod quickjs {
         Ok(Outcome {
             printed,
             ended: ended?,
+            limit,
         })
     }
 }

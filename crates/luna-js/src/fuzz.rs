@@ -807,30 +807,10 @@ impl fmt::Display for Found {
     }
 }
 
-/// The messages of the `InternalError`s official QuickJS throws for its limits: its memory,
-/// its stack, the length of a string and the time it was given.
-const LIMITS: [&str; 4] = [
-    "out of memory",
-    "stack overflow",
-    "string too long",
-    "interrupted",
-];
-
-/// What both engines did up to where official QuickJS met one of its limits, which are not
-/// compared: the lines before the first it printed one on, or all it printed when it ended
-/// at one, and no end. `None` when it met none.
+/// What both engines printed before official QuickJS met one of its limits, which are not
+/// compared, and no end. `None` when it met none.
 fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)> {
-    let lines: Vec<&str> = oracle.printed.lines().collect();
-    let printed = |line: &&str| {
-        LIMITS
-            .iter()
-            .any(|limit| line.contains(&format!("Error(\"InternalError\", \"{limit}\")")))
-    };
-    let kept = match lines.iter().position(printed) {
-        Some(line) => line,
-        None if oracle.ended == Ended::Limit => lines.len(),
-        None => return None,
-    };
+    let kept = oracle.limit?;
     let cut = |outcome: &Outcome| Outcome {
         printed: outcome
             .printed
@@ -838,7 +818,8 @@ fn before_a_limit(luna: &Outcome, oracle: &Outcome) -> Option<(Outcome, Outcome)
             .take(kept)
             .map(|line| format!("{line}\n"))
             .collect(),
-        ended: Ended::Limit,
+        ended: Ended::Normal,
+        limit: None,
     };
     Some((cut(luna), cut(oracle)))
 }

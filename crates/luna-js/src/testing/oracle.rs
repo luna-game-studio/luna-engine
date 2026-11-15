@@ -16,9 +16,9 @@ use crate::string::JsString;
 const FUEL: u64 = 200_000_000;
 
 /// The printer: `show(value)` is a value as text, and `out(...values)` prints the values
-/// shown, a space between them. An error shows as its `name`, never its message but for an
-/// `InternalError`'s, which says which limit of official QuickJS it met; an object shows its
-/// enumerable properties three levels deep, an array its first eight elements.
+/// shown, a space between them. An error shows as its `name`, never its message; an
+/// object shows its enumerable properties three levels deep, an array its first eight
+/// elements.
 pub const PRINTER: &str = r#"function show(value, depth) {
     if (value === null) return "null";
     var type = typeof value;
@@ -30,10 +30,7 @@ pub const PRINTER: &str = r#"function show(value, depth) {
     depth = depth | 0;
     if (depth > 2) return "...";
     var tag = Object.prototype.toString.call(value), parts = [], i;
-    if (tag === "[object Error]") {
-        var internal = value.name === "InternalError";
-        return "Error(" + show(value.name) + (internal ? ", " + show(value.message) : "") + ")";
-    }
+    if (tag === "[object Error]") return "Error(" + show(value.name) + ")";
     if (tag === "[object Array]") {
         for (i = 0; i < value.length && i < 8; i++)
             parts.push(i in value ? show(value[i], depth + 1) : "hole");
@@ -65,10 +62,6 @@ pub enum Ended {
     },
     /// It is not a program: no part of it ran.
     SyntaxError,
-    /// The oracle met one of its limits, its memory, its stack or the length of a string,
-    /// and nothing caught the error it threw: what it printed before is compared, and how
-    /// it ended is not.
-    Limit,
 }
 
 /// What a program did.
@@ -80,6 +73,10 @@ pub struct Outcome {
     pub printed: String,
     /// How it ended.
     pub ended: Ended,
+    /// When the oracle met one of its limits (its memory, its stack, the length of a
+    /// string), caught or not: how many lines it had printed before the first. What it
+    /// printed after, and how it ended, are not compared. Never set for `luna-js`.
+    pub limit: Option<usize>,
 }
 
 /// The program both engines run for `source`: the printer, then `source`.
@@ -134,7 +131,11 @@ pub fn run(source: &str) -> Result<Outcome, String> {
     let name = "program.js";
     if host.rt.compile(name, source, Goal::Script).is_err() {
         let (printed, ended) = (String::new(), Ended::SyntaxError);
-        return Ok(Outcome { printed, ended });
+        return Ok(Outcome {
+            printed,
+            ended,
+            limit: None,
+        });
     }
     host.rt.refuel(FUEL);
     let ended = match host.run(name, source) {
@@ -145,7 +146,11 @@ pub fn run(source: &str) -> Result<Outcome, String> {
         },
     };
     let printed = host.take_output();
-    Ok(Outcome { printed, ended })
+    Ok(Outcome {
+        printed,
+        ended,
+        limit: None,
+    })
 }
 
 /// What differs between what the program called `name` did on `luna-js` and on the
