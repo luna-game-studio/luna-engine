@@ -76,9 +76,21 @@ fn a_title_given_a_key_follows_the_language() {
     luna_platform_module::set_title(&app.registry, "my game");
     switch(&mut app, "zh-CN");
     assert_eq!(title(&mut app), "my game");
-    let both = json!({ "title": "a", "key": "demo.title" });
-    assert!(app.invoke("platform.title.set", both).is_err());
-    assert!(app.invoke("platform.title.set", json!({})).is_err());
+    for bad in [
+        json!({ "title": "a", "key": "demo.title" }),
+        json!({}),
+        json!({ "title": "a", "args": {} }),
+        json!({ "key": "demo.scene", "args": true }),
+        json!({ "key": "demo.scene", "args": null }),
+        json!({ "key": "demo.scene", "args": { "scene": true } }),
+        json!({ "key": "demo.scene", "args": { "scene": null } }),
+        json!({ "key": "demo.scene", "args": { "scene": { "name": "x" } } }),
+        json!({ "key": 3 }),
+    ] {
+        let err = app.invoke("platform.title.set", bad.clone()).unwrap_err();
+        assert_eq!(err.status(), luna_abi::status::INVALID, "{bad}: {err:?}");
+    }
+    assert_eq!(title(&mut app), "my game", "a refused call changes nothing");
 }
 
 #[test]
@@ -97,14 +109,45 @@ fn platform_get_returns_the_shown_title() {
 #[test]
 fn i18n_check_names_a_title_key_english_lacks() {
     let mut app = app();
-    luna_platform_module::set_title(&app.registry, msg("demo.titel"));
+    let title = msg("demo.titel").with(args! { scene: msg("demo.scen") });
+    luna_platform_module::set_title(&app.registry, title);
     let out = app.invoke("i18n.check", json!({})).unwrap();
     let title: Vec<_> = (out["problems"].as_array().unwrap().iter())
         .filter(|p| p["at"] == "window title")
         .collect();
     assert_eq!(
         json!(title),
-        json!([{ "at": "window title", "message": "no message \"demo.titel\"; nearest: demo.title" }]),
+        json!([
+            { "at": "window title", "message": "no message \"demo.titel\"; nearest: demo.title" },
+            { "at": "window title", "message": "no message \"demo.scen\"; nearest: demo.scene" },
+        ]),
         "{out:#}"
     );
+}
+
+#[test]
+fn a_title_follows_its_table_edited_while_the_game_runs() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("platform-title-table");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("strings")).unwrap();
+    let table = |t: &str| format!("[demo.title]\ntext = \"{t}\"\n");
+    std::fs::write(root.join("strings/en.strings.toml"), table("luna demo")).unwrap();
+    luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut app = App::new();
+    app.add_module(PlatformModule).unwrap();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    app.add_module(luna_scene::AssetsModule::new(root.to_str().unwrap()))
+        .unwrap();
+    let assets = app.registry.find_singleton(luna_scene::ASSETS).unwrap();
+    let settings = app.registry.get_mut::<luna_scene::AssetSettings>(assets);
+    settings.unwrap().watch_ms = 1;
+    app.add_module(I18nModule::default()).unwrap();
+    luna_platform_module::set_title(&app.registry, msg("demo.title"));
+    app.update();
+    assert_eq!(title(&mut app), "luna demo");
+    std::fs::write(root.join("strings/en.strings.toml"), table("luna showcase")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    app.update();
+    app.update();
+    assert_eq!(title(&mut app), "luna showcase");
 }

@@ -238,10 +238,21 @@ fn show_title(h: &PlatformHost, title: &str) {
     *h.title.lock().unwrap() = title.into();
 }
 
-/// Shows a message title again when its text in the active language changed: a switch, or its
-/// table read again.
-fn retitle(registry: &Registry) {
-    let Some(h) = host(registry) else { return };
+/// Shows a message title again after a `LanguageChanged` (a switch, or the active language's
+/// tables read again). `switches` is where the channel was read to, once `luna.i18n` registered it.
+fn retitle(registry: &mut Registry, switches: &mut Option<luna_ecs::EventCursor>) {
+    use luna_ecs::Component;
+    let changed = match switches {
+        Some(c) => registry.read_events(c).map_or(true, |mut e| e.next().is_some()),
+        None => {
+            let id = registry.channel_id(luna_i18n::LanguageChanged::NAME);
+            *switches = id.map(|id| registry.channel_cursor(id));
+            switches.is_some()
+        }
+    };
+    let Some(h) = host(registry).filter(|_| changed) else {
+        return;
+    };
     let Some(m) = h.title_message.lock().unwrap().clone() else {
         return;
     };
@@ -251,20 +262,28 @@ fn retitle(registry: &Registry) {
     }
 }
 
-/// The message key the window title binds, for `i18n.check`.
+/// The message keys the window title binds, its arguments' included, for `i18n.check`.
 fn title_key(registry: &mut Registry) -> Vec<(String, String)> {
-    let m = host(registry).and_then(|h| h.title_message.lock().unwrap().clone());
-    m.map(|m| ("window title".to_string(), m.key))
-        .into_iter()
-        .collect()
+    let Some(m) = host(registry).and_then(|h| h.title_message.lock().unwrap().clone()) else {
+        return Vec::new();
+    };
+    let args = m.args.iter().filter_map(|(_, a)| match a {
+        luna_i18n::Arg::Message(k) => Some(k.clone()),
+        _ => None,
+    });
+    let keys = std::iter::once(m.key.clone()).chain(args);
+    keys.map(|k| ("window title".to_string(), k)).collect()
 }
 
 fn set_title_capability(app: &mut App, args: Value) -> Result<Value, CapError> {
-    let title: luna_i18n::Text = match (args.get("title"), args.get("key")) {
-        (Some(Value::String(t)), None) => t.as_str().into(),
-        (None, Some(Value::String(k))) => {
-            let args = luna_i18n::Args::from_json(args.get("args").unwrap_or(&Value::Null));
-            luna_i18n::msg(k).with(args).into()
+    let title: luna_i18n::Text = match (args.get("title"), args.get("key"), args.get("args")) {
+        (Some(Value::String(t)), None, None) => t.as_str().into(),
+        (None, Some(Value::String(k)), message_args) => {
+            let message_args = match message_args {
+                None => luna_i18n::Args::default(),
+                Some(a) => luna_i18n::Args::try_from_json(a).map_err(invalid)?,
+            };
+            luna_i18n::msg(k).with(message_args).into()
         }
         _ => {
             return Err(invalid(
@@ -665,10 +684,11 @@ impl Module for PlatformModule {
         });
         // Held by the system, so the title's keys leave the check when the module unloads.
         let title_keys = luna_i18n::check_bound_keys(ctx.registry(), PLATFORM, title_key);
+        let mut switches = None;
         ctx.add_system(Stage::Last, "luna.platform.windows", move |w| {
             let _held = &title_keys;
             windows::request(w, &mut asked);
-            retitle(w);
+            retitle(w, &mut switches);
         });
         let step = SystemDesc {
             labels: vec!["luna.platform.step_input".into()],
