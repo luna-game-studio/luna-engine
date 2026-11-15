@@ -512,7 +512,7 @@ impl DocStore {
                 else {
                     continue;
                 };
-                match packed_translations(key, lang, json) {
+                match packed_translations(key, lang, json, &docs.entries) {
                     Ok(t) => docs.translations.extend(t),
                     Err(e) => docs
                         .errors
@@ -581,12 +581,14 @@ impl DocStore {
     }
 }
 
-/// The translations a pack holds as `docs/<key>.json`, in the table form `table` writes.
+/// The translations a pack holds as `docs/<key>.json`, in the table form `table` writes, of
+/// the module's `english` entries. An example index must be one of its English entry's.
 fn packed_translations(
     key: &str,
     lang: &str,
     json: &str,
-) -> Result<Vec<Translation>, serde_json::Error> {
+    english: &[DocEntry],
+) -> Result<Vec<Translation>, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Table {
@@ -609,9 +611,15 @@ fn packed_translations(
     struct Title {
         title: String,
     }
-    let tables: HashMap<String, Table> = serde_json::from_str(json)?;
+    let tables: HashMap<String, Table> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let translation = |(id, t): (String, Table)| {
-        let count = t.examples.keys().next_back().map_or(0, |n| n + 1);
+        let of = english.iter().find(|e| e.id == id);
+        let count = of.map_or(0, |e| e.examples.len());
+        if let Some(n) = t.examples.keys().find(|n| **n >= count) {
+            return Err(format!(
+                "`{id}` titles examples.{n}, but its English has {count} examples"
+            ));
+        }
         let mut examples = vec![DocExample::default(); count];
         t.examples
             .into_iter()
@@ -626,15 +634,15 @@ fn packed_translations(
             examples,
             ..Default::default()
         };
-        Translation {
+        Ok(Translation {
             lang: lang.to_string(),
             file: format!("docs/{key}.json"),
             entry,
             source: t.source,
             ..Default::default()
-        }
+        })
     };
-    Ok(tables.into_iter().map(translation).collect())
+    tables.into_iter().map(translation).collect()
 }
 
 fn capability_entry(d: &CapabilityDesc) -> DocEntry {
