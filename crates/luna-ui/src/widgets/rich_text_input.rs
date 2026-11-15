@@ -426,8 +426,12 @@ fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
     }
     let m = spawn(registry, "popup_menu", None).ok()?;
     registry.get_mut::<UiWindow>(m)?.owner = Some(e);
-    widgets::menu::add_item(registry, m, "Copy", RICH_MENU_COPY as i64).ok()?;
-    widgets::menu::add_item(registry, m, "Select All", RICH_MENU_SELECT_ALL as i64).ok()?;
+    let (copy, all) = (
+        luna_i18n::msg("ui.edit.copy"),
+        luna_i18n::msg("ui.edit.select_all"),
+    );
+    widgets::menu::add_item(registry, m, copy, RICH_MENU_COPY as i64).ok()?;
+    widgets::menu::add_item(registry, m, all, RICH_MENU_SELECT_ALL as i64).ok()?;
     put(
         registry,
         e,

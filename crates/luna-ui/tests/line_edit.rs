@@ -376,7 +376,7 @@ fn the_context_menu_offers_the_actions_and_disables_what_cannot_run() {
         .collect();
     let names: Vec<String> = items
         .iter()
-        .map(|&b| text::text(ui.registry(), b))
+        .map(|&b| text::shown(ui.registry(), b))
         .collect();
     assert_eq!(
         names,

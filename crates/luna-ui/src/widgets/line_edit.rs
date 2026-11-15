@@ -65,17 +65,17 @@ pub const KEYBOARD_TYPE_EMAIL_ADDRESS: u8 = 5;
 pub const KEYBOARD_TYPE_PASSWORD: u8 = 6;
 pub const KEYBOARD_TYPE_URL: u8 = 7;
 
-/// The context menu: option (the item's id) and text; `None` separates groups.
+/// The context menu: option (the item's id) and its text's message; `None` separates groups.
 pub(crate) const MENU: [Option<(u32, &str)>; 9] = [
-    Some((MENU_CUT, "Cut")),
-    Some((MENU_COPY, "Copy")),
-    Some((MENU_PASTE, "Paste")),
+    Some((MENU_CUT, "ui.edit.cut")),
+    Some((MENU_COPY, "ui.edit.copy")),
+    Some((MENU_PASTE, "ui.edit.paste")),
     None,
-    Some((MENU_SELECT_ALL, "Select All")),
-    Some((MENU_CLEAR, "Clear")),
+    Some((MENU_SELECT_ALL, "ui.edit.select_all")),
+    Some((MENU_CLEAR, "ui.edit.clear")),
     None,
-    Some((MENU_UNDO, "Undo")),
-    Some((MENU_REDO, "Redo")),
+    Some((MENU_UNDO, "ui.edit.undo")),
+    Some((MENU_REDO, "ui.edit.redo")),
 ];
 
 /// Seconds within which a second left press near the first is a double click.
@@ -2292,7 +2292,9 @@ fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
     registry.get_mut::<UiWindow>(m)?.owner = Some(e);
     for item in MENU {
         match item {
-            Some((option, label)) => widgets::menu::add_item(registry, m, label, option as i64),
+            Some((option, key)) => {
+                widgets::menu::add_item(registry, m, luna_i18n::msg(key), option as i64)
+            }
             None => widgets::menu::add_separator(registry, m, "", -1),
         }
         .ok()?;

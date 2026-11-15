@@ -813,8 +813,11 @@ fn rgba8(c: [f32; 4]) -> luna_platform::accesskit::Color {
     }
 }
 
-fn color_name(c: [f32; 4]) -> String {
-    format!("Color #{}", color::to_html(c, c[3] < 1.0))
+/// What a reader calls colour `c`: its code.
+fn color_name(registry: &Registry, c: [f32; 4]) -> String {
+    let code = color::to_html(c, c[3] < 1.0);
+    let args = luna_i18n::args! { code: code };
+    crate::text::message(registry, "ui.color_picker.color", args)
 }
 
 fn swatch(registry: &Registry, e: Entity, n: &mut Node) -> bool {
@@ -822,7 +825,7 @@ fn swatch(registry: &Registry, e: Entity, n: &mut Node) -> bool {
         return false;
     };
     button(registry, e, n);
-    n.set_label(color_name(s.color));
+    n.set_label(color_name(registry, s.color));
     n.set_color_value(rgba8(s.color));
     true
 }
@@ -833,7 +836,7 @@ fn color_button(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     };
     button(registry, e, n);
     if n.label().is_none() {
-        n.set_label(color_name(b.color));
+        n.set_label(color_name(registry, b.color));
     }
     n.set_has_popup(HasPopup::Dialog);
     n.set_color_value(rgba8(b.color));
@@ -849,25 +852,51 @@ fn picker(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     true
 }
 
-/// Per picker shape: the main control's name and the components it sets, and the bar's name
-/// and component (0..3 HSV, 3..6 OKHSL; `usize::MAX` none).
+/// Per picker shape: the message naming the main control and the components it sets, and the
+/// bar's message and component (0..3 HSV, 3..6 OKHSL; `usize::MAX` none).
 type Shape = (&'static str, &'static [usize], &'static str, usize);
 const SHAPES: [Shape; 7] = [
-    ("Saturation and value", &[1, 2], "Hue", 0),
-    ("Hue, saturation and value", &[0, 1, 2], "", usize::MAX),
-    ("Hue and saturation", &[0, 1], "Value", 2),
-    ("Hue and saturation", &[3, 4], "Lightness", 5),
+    (
+        "ui.color_picker.plane.sv",
+        &[1, 2],
+        "ui.color_picker.channel.hue",
+        0,
+    ),
+    ("ui.color_picker.plane.hsv", &[0, 1, 2], "", usize::MAX),
+    (
+        "ui.color_picker.plane.hs",
+        &[0, 1],
+        "ui.color_picker.channel.value",
+        2,
+    ),
+    (
+        "ui.color_picker.plane.hs",
+        &[3, 4],
+        "ui.color_picker.channel.lightness",
+        5,
+    ),
     ("", &[], "", usize::MAX),
-    ("Hue and saturation", &[3, 4], "Lightness", 5),
-    ("Hue and lightness", &[3, 5], "Saturation", 4),
+    (
+        "ui.color_picker.plane.hs",
+        &[3, 4],
+        "ui.color_picker.channel.lightness",
+        5,
+    ),
+    (
+        "ui.color_picker.plane.hl",
+        &[3, 5],
+        "ui.color_picker.channel.saturation",
+        4,
+    ),
 ];
+/// The messages telling each component's value, by component.
 const COMPONENTS: [&str; 6] = [
-    "hue",
-    "saturation",
-    "value",
-    "hue",
-    "saturation",
-    "lightness",
+    "ui.color_picker.component.hue",
+    "ui.color_picker.component.saturation",
+    "ui.color_picker.component.value",
+    "ui.color_picker.component.hue",
+    "ui.color_picker.component.saturation",
+    "ui.color_picker.component.lightness",
 ];
 
 /// Component `i` in its unit (hue in degrees, the others in percent) and its maximum.
@@ -897,13 +926,13 @@ fn color_shape(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     };
     if x.main == Some(e) {
         n.set_role(Role::Group);
-        n.set_label(main_name);
+        n.set_label(say(registry, main_name));
         let parts: Vec<String> = main
             .iter()
             .map(|&i| {
-                let (v, max) = component(st, i);
-                let unit = if max == 360.0 { " degrees" } else { "%" };
-                format!("{} {v}{unit}", COMPONENTS[i])
+                let value = component(st, i).0 as i64;
+                let args = luna_i18n::args! { value: value };
+                crate::text::message(registry, COMPONENTS[i], args)
             })
             .collect();
         n.set_value(parts.join(", "));
@@ -912,7 +941,7 @@ fn color_shape(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     if x.bar == Some(e) && bar != usize::MAX {
         let (v, max) = component(st, bar);
         n.set_role(Role::Slider);
-        n.set_label(bar_name);
+        n.set_label(say(registry, bar_name));
         n.set_orientation(Orientation::Vertical);
         n.set_numeric_value(v);
         n.set_min_numeric_value(0.0);
@@ -961,11 +990,14 @@ fn player(registry: &Registry, e: Entity, n: &mut Node) -> bool {
         return false;
     };
     n.set_role(Role::Video);
-    n.set_value(match (v.playing, v.paused) {
-        (_, true) => "paused",
-        (true, false) => "playing",
-        (false, false) => "stopped",
-    });
+    n.set_value(say(
+        registry,
+        match (v.playing, v.paused) {
+            (_, true) => "ui.a11y.video.paused",
+            (true, false) => "ui.a11y.video.playing",
+            (false, false) => "ui.a11y.video.stopped",
+        },
+    ));
     true
 }
 
@@ -978,13 +1010,14 @@ fn element(registry: &Registry, e: Entity, n: &mut Node) {
     }
 }
 
-/// The graph node actions a reader runs on the selected slot, by id: connect its input or
-/// output port (start or end a keyboard connection there), follow its input or output.
+/// The messages naming the graph node actions a reader runs on the selected slot, by id:
+/// connect its input or output port (start or end a keyboard connection there), follow its
+/// input or output.
 pub(crate) const SLOT_ACTIONS: [&str; 4] = [
-    "Edit Input Port Connection",
-    "Edit Output Port Connection",
-    "Follow Input Port Connection",
-    "Follow Output Port Connection",
+    "ui.a11y.graph.edit_input",
+    "ui.a11y.graph.edit_output",
+    "ui.a11y.graph.follow_input",
+    "ui.a11y.graph.follow_output",
 ];
 
 fn graph_node(registry: &Registry, e: Entity, n: &mut Node) -> bool {
@@ -1009,7 +1042,7 @@ fn graph_node(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     for (id, name) in SLOT_ACTIONS.iter().enumerate() {
         n.push_custom_action(CustomAction {
             id: id as i32,
-            description: (*name).into(),
+            description: say(registry, name).into(),
         });
     }
     n.add_action(Action::CustomAction);
@@ -1028,7 +1061,8 @@ fn graph_frame(registry: &Registry, e: Entity, n: &mut Node) -> bool {
 /// its ports are connected to.
 fn slot_text(registry: &Registry, node: Entity, i: usize, links: bool) -> String {
     let count = graph_node::slot_children(registry, node).len();
-    let mut out = format!("slot {} of {count}", i + 1);
+    let slot = luna_i18n::args! { index: i + 1, count: count };
+    let mut out = crate::text::message(registry, "ui.a11y.graph.slot", slot);
     let Some(slot) = graph_node::graph_slot(registry, node, i as i32) else {
         return out;
     };
@@ -1041,9 +1075,15 @@ fn slot_text(registry: &Registry, node: Entity, i: usize, links: bool) -> String
         if !on {
             continue;
         }
-        let side = if output { "output" } else { "input" };
+        let side = if output {
+            "ui.a11y.graph.output"
+        } else {
+            "ui.a11y.graph.input"
+        };
         let name = g.and_then(|g| graph_connect::graph_type_name(registry, g, kind));
-        out += &format!(", {side} port {}", name.unwrap_or_else(|| kind.to_string()));
+        let port = luna_i18n::args! { type: name.unwrap_or_else(|| kind.to_string()) };
+        out += ", ";
+        out += &crate::text::message(registry, side, port);
         let ports = graph_node::graph_ports(registry, node, output);
         let Some(port) = ports.iter().position(|p| p.slot == i as i32) else {
             continue;
@@ -1057,7 +1097,9 @@ fn slot_text(registry: &Registry, node: Entity, i: usize, links: bool) -> String
             .map(|o| text_of(registry, o))
             .collect();
         if links && !others.is_empty() {
-            out += &format!(" connected to {}", others.join(", "));
+            let nodes = luna_i18n::args! { nodes: others.join(", ") };
+            out += " ";
+            out += &crate::text::message(registry, "ui.a11y.graph.connected", nodes);
         }
     }
     out
