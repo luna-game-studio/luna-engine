@@ -1,0 +1,29 @@
+# luna.i18n 文档的简体中文译文。
+["luna-i18n::I18nSettings"]
+summary = "请求的语言，在 `luna.i18n` 单例上：一个 BCP 47 标签，为空时取玩家的语言。"
+keywords = ["请求语言", "语言设置", "切换语言"]
+details = '''
+项目用 `[singleton."luna.i18n"] I18nSettings = { language = "zh-CN" }` 固定它；游戏的设置菜单、脚本或 agent 写入它，`luna.i18n.switch` 在 `First` 中应用它。无法解析的标签每次写入记录一次日志，当前语言保持不变。
+'''
+source = "c858154d55b40cd9"
+
+["luna-i18n::I18nState"]
+summary = "显示的语言，在 `luna.i18n` 单例上：游戏列出的某种语言，或 `en-XA`。"
+keywords = ["当前语言", "显示语言"]
+details = '''
+`luna.i18n` 在加载时和 `luna.i18n.switch` 应用改变时设置它；只有 `luna.i18n` 写入它。
+'''
+source = "fc2cbc5218511680"
+
+["luna-i18n::LanguageChanged"]
+summary = "当前语言的一次改变，由 `luna.i18n.switch` 发送。"
+keywords = ["语言改变", "语言切换事件"]
+details = '''
+重新读取当前语言的文本表时，`from` 等于 `to`，所以在改变时重建文字的处理程序在译者保存之后也会重建文字。加载时的第一次选择不发送事件。
+'''
+source = "778004c063934aa5"
+
+["luna.i18n"]
+summary = "`luna.i18n` 的单例。"
+keywords = ["本地化单例", "语言单例"]
+source = "acd34735a250ecf6"
