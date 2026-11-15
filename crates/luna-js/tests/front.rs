@@ -83,7 +83,7 @@ fn an_early_error_oxc_reports_fails_before_any_code_runs() {
 
 /// Sources that nest `depth` levels of one construct: a head, `open` repeated, `inner`,
 /// and `close` repeated. A `#` in `open` is the level's number.
-const CHAINS: [(&str, &str, &str, &str, &str); 34] = [
+const CHAINS: [(&str, &str, &str, &str, &str); 39] = [
     ("parentheses", "var x = ", "(", "1", ")"),
     ("brackets", "var x = ", "[", "1", "]"),
     ("blocks", "", "{", "", "}"),
@@ -142,6 +142,11 @@ const CHAINS: [(&str, &str, &str, &str, &str); 34] = [
         ")",
     ),
     ("negations", "var x = ", "-", "1", ""),
+    ("classes", "", "class C# { m() { ", "", "} }"),
+    ("class fields", "", "class C# { x = () => { ", "", "} }"),
+    ("static blocks", "", "class C# { static { ", "", "} }"),
+    ("yields", "function* g() { ", "yield ", "1 }", ""),
+    ("generator methods", "", "({ *m() { ", "", "} });"),
 ];
 
 fn chain((_, head, open, inner, close): (&str, &str, &str, &str, &str), depth: usize) -> String {
@@ -392,12 +397,17 @@ fn a_slash_after_yield_await_or_of_is_refused_only_when_its_two_readings_differ(
     for source in [
         "var yield = 4, a = 2, g = 1; print(yield / a / g);",
         "var await = 4, a = 2, g = 1; print(await /a/g);",
+        // Brackets that pair up are the same brackets either way.
+        "var await = 4; print(await / (2) / 1);",
+        "var yield = 8; print(yield / [2][0] / 2);",
     ] {
-        host.run("test.js", source).unwrap();
+        if let Err(thrown) = host.run("test.js", source) {
+            panic!("{source}: {}", host.describe(&thrown));
+        }
     }
-    assert_eq!(host.take_output(), "2\n2\n");
+    assert_eq!(host.take_output(), "2\n2\n2\n2\n");
     let thrown = host
-        .run("test.js", "var await = 4; print(await / (2) / 1);")
+        .run("test.js", "var await = 4; print(await / ')' / 1);")
         .unwrap_err();
     assert!(
         host.describe(&thrown)

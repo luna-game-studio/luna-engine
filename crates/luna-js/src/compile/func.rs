@@ -391,6 +391,10 @@ impl<'a> Compiler<'a, '_> {
 
         match &definition.body {
             Body::Statements(body) => {
+                if kind == CodeKind::Generator {
+                    // The generator is made once the parameters are bound.
+                    self.emit(Op::InitialYield, &[]);
+                }
                 self.statements(&body.statements)?;
                 let result = self.temp();
                 self.emit(Op::LoadUndefined, &[result]);
@@ -486,9 +490,10 @@ impl<'a> Compiler<'a, '_> {
         span: Span,
         dst: Reg,
     ) -> Compiled {
-        if function.generator {
-            return self.unsupported("a generator", function.span);
-        }
+        let kind = match function.generator {
+            true => CodeKind::Generator,
+            false => kind,
+        };
         if function.r#async {
             return self.unsupported("an async function", function.span);
         }
@@ -586,6 +591,7 @@ impl<'a> Compiler<'a, '_> {
         let f = self.f();
         f.strict
             && f.kind != CodeKind::Script
+            && f.kind != CodeKind::Generator
             && f.this_cell.is_none()
             && f.control
                 .iter()

@@ -282,6 +282,7 @@ impl Runtime {
             argc: 0,
             construct: false,
             caller_realm: self.realm.clone(),
+            generator: Value::UNDEFINED,
         };
         self.push_frame(code, frame, 0)?;
         self.run()

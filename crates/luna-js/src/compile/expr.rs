@@ -300,6 +300,7 @@ impl<'a> Compiler<'a, '_> {
                 self.class(class, super::class::ClassName::Units(&[]), dst)?;
             }
             Expression::PrivateInExpression(private) => self.private_in(private, dst)?,
+            Expression::YieldExpression(expression) => self.yield_expression(expression, dst)?,
             other => return self.unsupported(expression_name(other), other.span()),
         }
         Ok(())
@@ -949,6 +950,56 @@ impl<'a> Compiler<'a, '_> {
             Err(place) => self.set(place, value),
         }
     }
+
+    /// `yield` and `yield*`. Resumed with `return()`, the generator returns from where the
+    /// `yield` is, through the `finally` blocks and iterator closes around it.
+    fn yield_expression(&mut self, expression: &YieldExpression<'a>, dst: Reg) -> Compiled {
+        // The value sent in, and the register after it, how the generator was resumed.
+        let sent = self.temp();
+        self.temp();
+        let (returning, after) = (self.label(), self.label());
+        if expression.delegate {
+            let argument = expression.argument.as_ref().expect("yield* has an operand");
+            let value = self.value(argument)?;
+            let record = self.temp();
+            self.temp();
+            self.temp();
+            self.position(expression.span);
+            self.emit(Op::GetIterator, &[record, value]);
+            self.emit(Op::LoadUndefined, &[sent]);
+            self.emit(Op::LoadInt, &[sent + 1, 0]);
+            let step = self.label();
+            self.bind(step);
+            self.position(expression.span);
+            let (to_after, to_returning) = (
+                crate::bytecode::Builder::to(after),
+                crate::bytecode::Builder::to(returning),
+            );
+            self.emit(Op::YieldStar, &[dst, record, sent, to_after, to_returning]);
+            self.emit(Op::YieldResult, &[sent, dst]);
+            self.jump(Op::Jump, None, step);
+            self.bind(returning);
+            self.leave_function(dst);
+        } else {
+            let value = match &expression.argument {
+                Some(argument) => self.value(argument)?,
+                None => {
+                    let value = self.temp();
+                    self.emit(Op::LoadUndefined, &[value]);
+                    value
+                }
+            };
+            self.emit(Op::Yield, &[sent, value]);
+            self.position(expression.span);
+            self.jump(Op::ResumeAbrupt, Some(sent), returning);
+            self.emit(Op::Move, &[dst, sent]);
+            self.jump(Op::Jump, None, after);
+            self.bind(returning);
+            self.leave_function(sent);
+        }
+        self.bind(after);
+        Ok(())
+    }
 }
 
 /// What an expression the compiler does not take yet is called.
@@ -957,7 +1008,6 @@ fn expression_name(e: &Expression) -> &'static str {
         Expression::BigIntLiteral(_) => "a BigInt",
         Expression::RegExpLiteral(_) => "a regular expression",
         Expression::TaggedTemplateExpression(_) => "a tagged template",
-        Expression::YieldExpression(_) => "a generator",
         Expression::AwaitExpression(_) => "an async function",
         Expression::ImportExpression(_) => "a module's syntax",
         _ => "this syntax",

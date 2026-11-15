@@ -745,6 +745,21 @@ impl Generator {
         guarded(&format!("{base} {derived} {uses}"))
     }
 
+    /// A generator with `yield`, `yield*` and a `finally`, stepped, spread and closed.
+    fn generator(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (b, c, d, e) = (self.expr(2), self.expr(2), self.expr(2), self.expr(2));
+        let body = format!(
+            "function* G{n}(a) {{ var s = yield a; yield* [s, {b}]; \
+             try {{ yield {c}; }} finally {{ out(\"f{n}\"); }} return a; }} \
+             var i{n} = G{n}({d}); var r{n} = i{n}.next(); out(r{n}.value, r{n}.done); \
+             r{n} = i{n}.next({e}); out(r{n}.value, r{n}.done); out([...G{n}({b})]); \
+             r{n} = i{n}.return({c}); out(r{n}.value, r{n}.done); out(i{n}.next().done);"
+        );
+        guarded(&body)
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -838,7 +853,8 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=57 => statements.push(g.simple()),
+            0..=55 => statements.push(g.simple()),
+            56 | 57 => statements.push(g.generator()),
             58 | 59 => statements.push(g.class()),
             60..=79 => statements.push(g.compound()),
             80..=88 if g.functions < 4 => statements.extend(g.function()),

@@ -61,7 +61,7 @@ pub enum Class {
     DataView,
     Promise,
     Proxy,
-    Generator,
+    Generator(Box<crate::interp::generator::GeneratorData>),
     AsyncGenerator,
     IteratorHelper,
     ModuleNamespace,
@@ -116,6 +116,7 @@ impl Accounted for JsObject {
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
             Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
+            Class::Generator(generator) => generator.accounted(),
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -144,6 +145,7 @@ impl Trace for JsObject {
             | Class::BigInt(value) => tracer.value(value),
             Class::ArrayIterator(state) => tracer.value(&state.target),
             Class::StringIterator(state) => tracer.value(&state.string),
+            Class::Generator(generator) => generator.trace(tracer),
             _ => {}
         }
     }

@@ -55,11 +55,15 @@ pub enum Intrinsic {
     StringIteratorPrototype,
     /// `Array.prototype.values`: also an `arguments` object's `[Symbol.iterator]`.
     ArrayPrototypeValues,
+    /// `%GeneratorFunction.prototype%`: what a generator function inherits from.
+    GeneratorFunctionPrototype,
+    /// `%GeneratorPrototype%`: what a generator object inherits from.
+    GeneratorPrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::ArrayPrototypeValues as usize + 1;
+    const COUNT: usize = Intrinsic::GeneratorPrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

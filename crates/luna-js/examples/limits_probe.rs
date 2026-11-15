@@ -35,3 +35,8 @@ pub extern "C" fn out_of_memory() -> *const u64 {
 pub extern "C" fn reentry_stack() -> *const u64 {
     export(vec![programs::reentry_stack()])
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn generators() -> *const u64 {
+    export(programs::generators())
+}

@@ -326,6 +326,24 @@ ops! {
     InitThis(Reg, Reg);
     /// Throws a `ReferenceError` that the constant says.
     ThrowReferenceError(Const);
+
+    /// Makes the generator object of a generator function's running frame, which then
+    /// suspends with it as the call's result.
+    InitialYield();
+    /// Suspends the generator with `{ value, done: false }` of the second register; once
+    /// resumed, the first holds the value sent in and the register after it how it was
+    /// resumed: 0 `next`, 1 `throw`, 2 `return`.
+    Yield(Reg, Reg);
+    /// As `Yield`, with the iterator result in the second register given as it is.
+    YieldResult(Reg, Reg);
+    /// After a `yield` that left the sent value in the register: goes on for `next`, throws
+    /// it for `throw`, and jumps for `return`.
+    ResumeAbrupt(Reg, Jump);
+    /// A step of `yield*` with the iterator record in the second register and the sent
+    /// value and how in the third and the one after it: the inner iterator's result in the
+    /// first, to yield; or its value in the first and a jump to the first target when it is
+    /// done, or to the second when the generator is to return it.
+    YieldStar(Reg, Reg, Reg, Jump, Jump);
 }
 
 impl Op {
@@ -426,6 +444,8 @@ pub enum CodeKind {
     BaseConstructor,
     /// The constructor of a class with `extends`: `this` is bound by `super()`.
     DerivedConstructor,
+    /// A generator function or method: a call makes a generator object.
+    Generator,
 }
 
 impl CodeKind {

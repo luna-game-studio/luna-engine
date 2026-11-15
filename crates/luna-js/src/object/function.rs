@@ -345,7 +345,11 @@ impl Runtime {
     /// `this` and `new_target` are those an arrow keeps.
     pub(crate) fn closure(&mut self, code: Ref<Code>, this: Value, new_target: Value) -> Object {
         let realm = self.realm();
-        let proto = self.intrinsic(Intrinsic::FunctionPrototype);
+        let generator = code.kind == CodeKind::Generator;
+        let proto = match generator {
+            true => self.intrinsic(Intrinsic::GeneratorFunctionPrototype),
+            false => self.intrinsic(Intrinsic::FunctionPrototype),
+        };
         let (name, length, constructs) = (
             code.name.clone(),
             code.length,
@@ -372,6 +376,12 @@ impl Runtime {
                 &Name::fixed(Atom::CONSTRUCTOR),
                 &constructor,
             );
+            let prototype = Descriptor::data(prototype.into(), Flags::WRITABLE);
+            self.ordinary_define_own_property(&function, &Name::fixed(Atom::PROTOTYPE), &prototype);
+        } else if generator {
+            // What the function's generators inherit from: an object of their own.
+            let proto = self.intrinsic(Intrinsic::GeneratorPrototype);
+            let prototype = self.object_with_proto(&proto);
             let prototype = Descriptor::data(prototype.into(), Flags::WRITABLE);
             self.ordinary_define_own_property(&function, &Name::fixed(Atom::PROTOTYPE), &prototype);
         }

@@ -6,6 +6,7 @@
 mod class;
 mod convert;
 mod for_in;
+pub(crate) mod generator;
 mod iterate;
 mod literals;
 
@@ -61,6 +62,8 @@ pub(crate) struct Frame {
     pub(crate) construct: bool,
     /// The realm that was current before the call.
     pub(crate) caller_realm: Option<Ref<Realm>>,
+    /// The generator object whose frame this is, or `undefined`.
+    pub(crate) generator: Value,
 }
 
 /// What an instruction leaves the loop to do.
@@ -73,6 +76,9 @@ enum Step {
     Enter,
     /// The running frame returns this.
     Return(Value),
+    /// The running frame, a generator's, suspends and gives this to its caller; once
+    /// resumed, the `yield` at this register receives the value sent in.
+    Suspend(Value, Option<u32>),
 }
 
 /// Where a call's arguments are.
@@ -157,6 +163,7 @@ impl Runtime {
             argc: count as u32,
             construct,
             caller_realm,
+            generator: Value::UNDEFINED,
         });
         Ok(())
     }
@@ -356,6 +363,14 @@ impl Runtime {
                         Err(exception) => (exception, self.frame().pc - 1),
                     };
                     self.unwind(thrower.0, thrower.1, entry)?;
+                    (code, base, pc) = running(self);
+                }
+                Ok(Step::Suspend(value, resume)) => {
+                    let frame = self.suspend(pc, resume);
+                    if self.frames.len() < entry {
+                        return Ok(value);
+                    }
+                    self.stack[frame.result] = value;
                     (code, base, pc) = running(self);
                 }
                 Err(mut exception) => {
@@ -918,6 +933,26 @@ impl Runtime {
                     return Err(self.reference_error("super() was called twice"));
                 }
                 self.store_ref(&cell, get!(1));
+            }
+            Op::InitialYield => return self.initial_yield(),
+            Op::Yield => {
+                let value = self.iterator_result(get!(1), false);
+                return Ok(Step::Suspend(value, Some(a[0])));
+            }
+            Op::YieldResult => return Ok(Step::Suspend(get!(1), Some(a[0]))),
+            Op::ResumeAbrupt => match self.stack[base + a[0] as usize + 1].as_int32() {
+                Some(1) => return Err(Exception::new(get!(0))),
+                Some(2) => return Ok(jump(a[1])),
+                _ => {}
+            },
+            Op::YieldStar => {
+                let record = base + a[1] as usize;
+                let (sent, how) = (get!(2), self.stack[base + a[2] as usize + 1].as_int32());
+                let (result, target) = self.yield_star(record, sent, how)?;
+                set!(0, result);
+                if let Some(target) = target {
+                    return Ok(jump(a[3 + target]));
+                }
             }
             Op::ThrowReferenceError => {
                 let message = self.describe(code.name(a[0]).atom());

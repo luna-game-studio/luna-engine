@@ -1,0 +1,13 @@
+inner got sent 3
+inner got sent 4
+result inner result
+1,2,inner 1,inner 2,a,b
+t/false
+r/true
+next undefined | next second | throw oops | return stop
+inner closed,outer closed
+TypeError 1
+true kept
+outer finally
+bye true
+321001002100100

@@ -1,0 +1,127 @@
+//! Generators: a suspended generator keeps its frame in the heap, not on the Rust stack, and
+//! is resumed, closed and freed as ECMA-262 says.
+
+use std::thread;
+
+use luna_js::testing::Host;
+
+/// Runs `source` and returns what it printed; fails on an exception.
+fn printed(source: &str) -> String {
+    let mut host = Host::new();
+    if let Err(thrown) = host.run("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+    host.take_output()
+}
+
+#[test]
+fn a_suspended_generator_holds_no_rust_stack() {
+    let run = || {
+        let source = "
+            function* counter(start) { var i = start; for (;;) { yield i++; } }
+            var live = [];
+            for (var n = 0; n < 100000; n++) { var g = counter(n); g.next(); live.push(g); }
+            var sum = 0;
+            for (var n = 0; n < live.length; n += 25000) sum += live[n].next().value;
+            print(live.length, sum);";
+        printed(source)
+    };
+    let thread = thread::Builder::new().stack_size(256 * 1024).spawn(run);
+    let output = thread.expect("a thread").join().expect("no overflow");
+    assert_eq!(output, "100000 150004\n");
+}
+
+#[test]
+fn a_generator_resumed_while_running_throws_a_type_error() {
+    let source = "
+        var g;
+        function* reentering() {
+            try { g.next(); } catch (error) { print(error.constructor.name); }
+            try { g.return(1); } catch (error) { print(error.constructor.name); }
+            try { g.throw(2); } catch (error) { print(error.constructor.name); }
+            yield 'after';
+        }
+        g = reentering();
+        print(g.next().value);";
+    assert_eq!(printed(source), "TypeError\nTypeError\nTypeError\nafter\n");
+}
+
+#[test]
+fn a_completed_generator_returns_done_without_running_again() {
+    let source = "
+        var runs = 0;
+        function* once() { runs++; yield 1; return 2; }
+        var g = once();
+        var results = [g.next(), g.next(), g.next(), g.return(3)];
+        for (var r of results) print(r.value, r.done);
+        try { g.throw(new RangeError('x')); } catch (error) { print(error.constructor.name); }
+        var fresh = once();
+        print(fresh.return(4).value, fresh.next().done, runs);";
+    assert_eq!(
+        printed(source),
+        "1 false\n2 true\nundefined true\n3 true\nRangeError\n4 true 1\n"
+    );
+}
+
+#[test]
+fn a_cycle_through_a_suspended_generator_is_freed_by_the_cycle_pass() {
+    let mut host = Host::new();
+    let setup = "
+        function* holding(box) { box.generator = arguments; yield box; }
+        function cycles(count) {
+            for (var i = 0; i < count; i++) { var box = {}; var g = holding(box); g.next(); box.g = g; }
+        }";
+    host.run("setup.js", setup).unwrap();
+    host.rt.collect();
+    let before = host.rt.heap.accounted();
+    host.run("cycles.js", "cycles(2000);").unwrap();
+    host.rt.collect();
+    let after = host.rt.heap.accounted();
+    assert!(after <= before + 1024, "{before} then {after}");
+}
+
+#[test]
+fn generator_methods_and_generator_expressions_have_their_own_prototype_property() {
+    let source = "
+        var GeneratorPrototype = Object.getPrototypeOf(function* () {}).prototype;
+        var expression = function* () {};
+        var object = { *method() {} };
+        class C { *method() {} static *method() {} }
+        for (var f of [expression, object.method, C.prototype.method, C.method]) {
+            var descriptor = Object.getOwnPropertyDescriptor(f, 'prototype');
+            print(
+                Object.getPrototypeOf(f.prototype) === GeneratorPrototype,
+                descriptor.writable, descriptor.enumerable, descriptor.configurable,
+                Object.getOwnPropertyNames(f.prototype).length,
+                Object.getPrototypeOf(f()) === f.prototype
+            );
+        }
+        var replaced = function* () {};
+        replaced.prototype = null;
+        print(Object.getPrototypeOf(replaced()) === GeneratorPrototype);
+        try { new expression(); } catch (error) { print(error.constructor.name); }";
+    let line = "true true false false 0 true\n";
+    assert_eq!(
+        printed(source),
+        format!("{}true\nTypeError\n", line.repeat(4))
+    );
+}
+
+#[test]
+fn a_generator_frame_keeps_its_closure_variables_across_suspensions() {
+    let source = "
+        function make() {
+            var shared = 0;
+            function* stepping() {
+                let local = 10;
+                var read = () => shared + local;
+                while (true) { local++; shared++; yield read(); }
+            }
+            return { g: stepping(), bump: () => shared += 100 };
+        }
+        var m = make();
+        print(m.g.next().value, m.g.next().value);
+        m.bump();
+        print(m.g.next().value);";
+    assert_eq!(printed(source), "12 14\n116\n");
+}

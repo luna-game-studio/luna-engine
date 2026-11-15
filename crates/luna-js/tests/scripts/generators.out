@@ -1,0 +1,25 @@
+who are you?
+hello Ada
+Ada is happy true
+undefined true
+0,1,2,3 5,6,7 8
+closed at 3
+early true closed at 3 | finally ran
+rethrown boom
+true
+waiting
+got x
+waiting
+recovered from trouble
+waiting
+from finally false
+after the finally yield
+done true
+11,12,13
+[object Generator] [object GeneratorFunction]
+true function
+true
+default evaluated
+called
+body
+1 2 closed

@@ -118,3 +118,22 @@ pub fn reentry_stack() -> u64 {
 fn global_of(host: &mut Host, name: &str) -> u64 {
     global(host, name)
 }
+
+/// Generators: the fuel a program of generators used, the accounted size with a thousand
+/// of them suspended, and how deep resumes nested in resumes went before the stack ran out.
+pub fn generators() -> Vec<u64> {
+    let mut host = Host::new();
+    let source = "
+        function* counter(n) { for (var i = 0; i < n; i++) { var sent = yield i; if (sent) i += sent; } return n; }
+        function* outer() { var r = yield* counter(50); yield r; }
+        var total = 0;
+        for (var round = 0; round < 200; round++) for (var v of outer()) total += v;
+        var suspended = [];
+        for (var k = 0; k < 1000; k++) { var g = counter(k + 1); g.next(); suspended.push(g); }
+        var depth = 0;
+        function* nested() { depth++; nested().next(); yield; }
+        try { nested().next(); } catch (e) {}";
+    host.run("program.js", source).unwrap();
+    let (fuel, size) = (host.rt.fuel_used(), host.rt.heap.accounted());
+    vec![fuel, size, global(&mut host, "depth")]
+}

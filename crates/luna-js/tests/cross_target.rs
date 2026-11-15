@@ -1,5 +1,6 @@
 //! The limits count the same natively and as wasm32 under Node: fuel, the depth of a
-//! recursion, the accounted size and the cycle passes, and where memory runs out. Skipped
+//! recursion, the accounted size and the cycle passes, where memory runs out, and what
+//! generators count. Skipped
 //! when Node or the wasm32 target is missing.
 
 use std::path::{Path, PathBuf};
@@ -115,6 +116,12 @@ fn out_of_memory_happens_at_the_same_allocation_natively_and_in_wasm32() {
         in_wasm32(module, "out_of_memory"),
         programs::out_of_memory()
     );
+}
+
+#[test]
+fn generators_count_the_same_natively_and_in_wasm32() {
+    let Some(module) = module() else { return };
+    assert_eq!(in_wasm32(module, "generators"), programs::generators());
 }
 
 #[test]

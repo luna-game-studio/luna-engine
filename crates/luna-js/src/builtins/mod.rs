@@ -7,6 +7,7 @@ mod array;
 mod boolean;
 mod error;
 mod function;
+mod generator;
 mod global;
 pub(crate) mod iterator;
 mod math;
@@ -41,6 +42,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     symbol::install(rt);
     math::install(rt);
     iterator::install(rt);
+    generator::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }
