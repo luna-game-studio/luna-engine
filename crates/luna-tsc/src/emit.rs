@@ -31,8 +31,11 @@ pub(crate) struct Module<'a> {
     /// key.
     pub(crate) scripts: Vec<(String, Vec<PTy>)>,
     pub(crate) sites: &'a [(String, u32)],
-    /// Fingerprints by key.
-    pub(crate) fingerprints: &'a HashMap<String, u64>,
+    /// The module's fingerprint.
+    pub(crate) fingerprint: u64,
+    /// The contract modules it was typed against, by module name, in the order the
+    /// fingerprint holds them.
+    pub(crate) contracts: Vec<&'a str>,
 }
 
 /// The library's Rust, and per compiled function its Rust.
@@ -1259,16 +1262,25 @@ impl Em<'_, '_> {
     fn description(&self) -> String {
         let shapes = self.m.shapes;
         let mut functions = Vec::new();
+        // The enums the functions were compiled against, each once, in the order met.
+        let mut enums: Vec<&crate::ir::Enum> = Vec::new();
         for (k, (_, f)) in self.m.functions.iter().enumerate() {
+            let read = f.enums.iter().map(|e| {
+                let known = enums.iter().position(|x| *x == e);
+                known.unwrap_or_else(|| {
+                    enums.push(e);
+                    enums.len() - 1
+                })
+            });
+            let read: Vec<usize> = read.collect();
             let caps: Vec<Value> = f
                 .captures
                 .iter()
                 .map(|(n, c)| json!([n, capture_type(*c)]))
                 .collect();
-            let fp = self.m.fingerprints.get(&f.key).copied().unwrap_or(0);
             let mut d = json!({
-                "key": f.key, "fingerprint": format!("{fp:016x}"), "kind": f.kind.name(),
-                "id": self.id(k), "captures": caps,
+                "key": f.key, "kind": f.kind.name(),
+                "id": self.id(k), "captures": caps, "enums": read,
             });
             match f.kind {
                 Kind::System => {}
@@ -1319,9 +1331,15 @@ impl Em<'_, '_> {
                 }
             }
         }
+        let enums: Vec<Value> = (enums.iter())
+            .map(|e| json!({ "file": e.file, "name": e.name, "members": e.members }))
+            .collect();
         let d = json!({
-            "luna_tsc": 0, "build": "", "module": self.m.name, "functions": functions,
+            "luna_tsc": 0, "build": "", "module": self.m.name,
+            "fingerprint": format!("{:016x}", self.m.fingerprint), "contracts": self.m.contracts,
+            "functions": functions,
             "sites": sites, "cells": [], "layouts": { "components": components, "channels": channels },
+            "enums": enums,
         });
         serde_json::to_string(&d).expect("JSON serializes")
     }
