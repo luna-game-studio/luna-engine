@@ -162,7 +162,7 @@ impl<'a> Compiler<'a, '_> {
                 );
             }
             Expression::NullLiteral(_) => self.emit(Op::LoadNull, &[dst]),
-            Expression::NumericLiteral(literal) => self.load_number(literal.value, dst),
+            Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
             Expression::StringLiteral(literal) => {
                 let units: Vec<u16> = literal.value.encode_utf16().collect();
                 self.load_string(&units, dst);
@@ -477,7 +477,7 @@ impl<'a> Compiler<'a, '_> {
                 PropertyKey::StaticIdentifier(identifier) => Some(utf16(identifier.name.as_str())),
                 PropertyKey::StringLiteral(literal) => Some(literal.value.encode_utf16().collect()),
                 PropertyKey::NumericLiteral(literal) => {
-                    Some(utf16(&number_to_string(literal.value)))
+                    Some(utf16(&number_to_string(number_of(literal))))
                 }
                 key => return self.unsupported("this property key", key.span()),
             };
@@ -724,6 +724,14 @@ impl<'a> Compiler<'a, '_> {
             Ok(binding) => self.write(binding, value),
             Err(place) => self.set(place, value),
         }
+    }
+}
+
+/// The Number a numeric literal spells, read from its source text by `luna-js-num`.
+fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
+    match &literal.raw {
+        Some(raw) => luna_js_num::parse_literal(raw),
+        None => literal.value,
     }
 }
 

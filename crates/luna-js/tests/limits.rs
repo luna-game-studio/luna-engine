@@ -403,6 +403,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             colliding,
             "for (var n = 0; n < 4096; n++) o[names[n]];",
         ),
+        (
+            "a Number's digits",
+            "var x = -5e-324;",
+            "for (var i = 0; i < 3000; i++) x.toString(2);",
+        ),
     ];
     cases
         .into_iter()

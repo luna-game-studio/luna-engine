@@ -48,64 +48,8 @@ fn type_of(value: &Value) -> Type {
 }
 
 /// The text of a number, as ECMA-262's Number::toString gives it in radix 10.
-// shortcut: Rust's shortest digits that read back as the same double, laid out as ECMA-262
-// asks; the port of QuickJS's dtoa replaces it together with the other radixes.
 pub fn number_to_string(number: f64) -> String {
-    if number.is_nan() {
-        return "NaN".to_string();
-    }
-    if number == 0.0 {
-        return "0".to_string();
-    }
-    if number.is_infinite() {
-        return if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }
-        .to_string();
-    }
-    let sign = if number < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", number.abs());
-    let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
-    let mut digits: String = mantissa.chars().filter(|digit| *digit != '.').collect();
-    // Of two strings of the shortest length that are as close, Rust writes the larger and
-    // ECMA-262 the one that ends even. Only numbers of 16 or 17 digits have two.
-    if digits.len() >= 16 && digits.ends_with(['1', '3', '5', '7', '9']) {
-        // Every digit the number has: a Number has at most 767.
-        let exact = format!("{:.800e}", number.abs());
-        let exact: String = exact.chars().take_while(|digit| *digit != 'e').collect();
-        let exact = exact.replace('.', "");
-        let (even, rest) = exact.split_at(digits.len());
-        let same = format!("{}.{}e{exponent}", &even[..1], &even[1..]).parse() == Ok(number.abs());
-        if rest.trim_end_matches('0') == "5" && same {
-            digits = even.to_string();
-        }
-    }
-    // The digits are `0.digits` times ten to the power `point`.
-    let point = exponent.parse::<i32>().expect("an integer") + 1;
-    let count = digits.len() as i32;
-    let body = if count <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - count) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat(-point as usize))
-    } else {
-        let sign = if point > 0 { "+" } else { "-" };
-        let fraction = if count > 1 { "." } else { "" };
-        format!(
-            "{}{fraction}{}e{sign}{}",
-            &digits[..1],
-            &digits[1..],
-            (point - 1).abs()
-        )
-    };
-    format!("{sign}{body}")
+    luna_js_num::number_to_string(number)
 }
 
 /// Whether `unit` is white space or a line terminator to `trim` and to a number's text.
@@ -261,7 +205,7 @@ impl Runtime {
             Type::Boolean => Intrinsic::BooleanPrototype,
             Type::String => Intrinsic::StringPrototype,
             Type::Symbol => Intrinsic::SymbolPrototype,
-            // shortcut: a number's prototype is `%Object.prototype%` until `Number` exists.
+            Type::Number => Intrinsic::NumberPrototype,
             _ => Intrinsic::ObjectPrototype,
         });
         proto.to_ref().expect("the realm has the prototype")

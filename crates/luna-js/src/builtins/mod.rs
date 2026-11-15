@@ -9,6 +9,7 @@ mod error;
 mod function;
 mod global;
 mod math;
+mod number;
 mod object;
 mod string;
 mod symbol;
@@ -22,6 +23,15 @@ use crate::runtime::{Exception, Runtime};
 /// The attributes of a built-in's methods and of the global object's functions: writable
 /// and configurable, not enumerable.
 pub(crate) const HIDDEN: Flags = Flags::WRITABLE.with(Flags::CONFIGURABLE);
+
+/// `value` as a Number value: an int32 when it is one, as an operator's result is.
+pub(crate) fn number(value: f64) -> Value {
+    let int = value as i32;
+    match f64::from(int) == value && (int != 0 || value.is_sign_positive()) {
+        true => Value::int32(int),
+        false => Value::number(value),
+    }
+}
 
 /// The argument at `index`, or `undefined` when the call passed fewer.
 pub(crate) fn arg(args: &[Value], index: usize) -> Value {
@@ -39,6 +49,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    number::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

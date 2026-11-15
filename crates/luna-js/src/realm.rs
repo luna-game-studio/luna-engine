@@ -48,11 +48,15 @@ pub enum Intrinsic {
     String,
     StringPrototype,
     Math,
+    Number,
+    NumberPrototype,
+    ParseInt,
+    ParseFloat,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::Math as usize + 1;
+    const COUNT: usize = Intrinsic::ParseFloat as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.
@@ -166,6 +170,9 @@ impl Runtime {
         let global = self.new_object();
         self.heap.get_mut(&realm).global = global.into();
         crate::builtins::install(self);
+        // Building the intrinsics is the engine's work, not a script's to pay for.
+        self.atoms.take_excess();
+        self.shapes.take_excess();
 
         if outer.is_some() {
             self.leave(outer);

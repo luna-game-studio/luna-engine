@@ -8,7 +8,8 @@
 //! A generated program stays inside what the two engines are compared on. It never reads
 //! a message or `stack`, never recurses or grows a value without bound, never lists the
 //! keys of an intrinsic or of the global object, and uses `**` only where ECMA-262 gives
-//! the result exactly: the other powers are the math library's.
+//! the result exactly: the other powers are the math library's, as are `Math`'s
+//! transcendental functions, which it never calls.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -194,6 +195,36 @@ const CALLS: &[&str] = &[
     "Object.assign({}, keyed(@), keyed(@))",
     "Object.isFrozen(@)",
     "Object.isExtensible(@)",
+    "Number(@)",
+    "new Number(@)",
+    "Number.isInteger(@)",
+    "Number.isSafeInteger(@)",
+    "Number.isNaN(@)",
+    "Number.isFinite(@)",
+    "Number(@).toString(@)",
+    "Number(@).toString(7)",
+    "Number(@).toString(16)",
+    "Number(@).toString(36)",
+    "Number(@).toFixed(@)",
+    "Number(@).toFixed(3)",
+    "Number(@).toExponential(@)",
+    "Number(@).toExponential(4)",
+    "Number(@).toPrecision(@)",
+    "Number(@).toPrecision(5)",
+    "Number.prototype.valueOf.call(@)",
+    "Math.max(@, @)",
+    "Math.min(@, @, @)",
+    "Math.abs(@)",
+    "Math.floor(@)",
+    "Math.ceil(@)",
+    "Math.round(@)",
+    "Math.trunc(@)",
+    "Math.sign(@)",
+    "Math.sqrt(@)",
+    "Math.fround(@)",
+    "Math.f16round(@)",
+    "Math.clz32(@)",
+    "Math.imul(@, @)",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];

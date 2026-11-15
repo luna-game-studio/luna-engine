@@ -92,3 +92,26 @@ fn a_name_the_corpus_leaves_for_later_is_one_luna_js_does_not_have() {
     let built = ran.printed.lines().last();
     assert_eq!(built, Some(""), "take these out of their `later` lists");
 }
+
+#[test]
+fn a_number_written_in_fewer_digits_that_read_back_alike_is_no_difference() {
+    // The departure on powers of two: luna-js writes the fewest digits, QuickJS one more.
+    let outcome = |printed: &str| Outcome {
+        printed: printed.to_string(),
+        ended: Ended::Normal,
+    };
+    let (ours, theirs) = (
+        outcome("[5.960464477539063e-8, \"x\"] -1.1641532182693481e-10\n"),
+        outcome("[5.9604644775390625e-8, \"x\"] -1.16415321826934814e-10\n"),
+    );
+    assert_eq!(difference("power.js", &ours, &theirs), None);
+    // A digit more on luna-js's side, another Number, or other text is a difference.
+    for (ours, theirs) in [
+        ("5.9604644775390625e-8\n", "5.960464477539063e-8\n"),
+        ("5.960464477539062e-8\n", "5.9604644775390625e-8\n"),
+        ("[5.960464477539063e-8, \"y\"]\n", "[5.9604644775390625e-8, \"x\"]\n"),
+        ("1.5 2\n", "1.5\n"),
+    ] {
+        assert!(difference("power.js", &outcome(ours), &outcome(theirs)).is_some());
+    }
+}
