@@ -160,7 +160,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 12] = [
+pub const CHARGES: [Charge; 14] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -208,5 +208,13 @@ pub const CHARGES: [Charge; 12] = [
     Charge {
         work: "a property key's lookup",
         per: "probe of the table of names or of shapes past the fourth",
+    },
+    Charge {
+        work: "a walk along a prototype chain",
+        per: "object stepped to (a lookup, in, an assignment, for-in, instanceof, isPrototypeOf, setPrototypeOf)",
+    },
+    Charge {
+        work: "a walk along a chain of bound functions",
+        per: "bound function of the chain (a call, new and instanceof)",
     },
 ];

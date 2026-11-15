@@ -544,6 +544,22 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             colliding,
             "for (var n = 0; n < 4096; n++) o[names[n]];",
         ),
+        // The walk's units are owed, and the call after it pays them.
+        (
+            "a walk along a prototype chain",
+            "var o = {}; for (var i = 0; i < 20000; i++) o = Object.create(o);",
+            "o.missing; Object();",
+        ),
+        // A name that is no string keeps `bind` from making longer and longer ones.
+        (
+            "a walk along a chain of bound functions",
+            "var f = function () {};
+             for (var i = 0; i < 20000; i++) {
+                 f = f.bind();
+                 Object.defineProperty(f, 'name', { value: 0 });
+             }",
+            "f();",
+        ),
     ];
     cases
         .into_iter()
