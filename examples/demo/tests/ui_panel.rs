@@ -166,7 +166,7 @@ fn the_rich_text_shows_the_imported_picture_in_the_imported_font() {
             assert_eq!(a.state, Asset::READY);
             fonts += 1;
         });
-    assert_eq!(fonts, 1, "the imported font");
+    assert_eq!(fonts, 2, "the imported font and the Chinese face");
     let root = screen_root(&mut app.registry).unwrap();
     let d = UiDrawData::read(&app.registry, root);
     let images = d
