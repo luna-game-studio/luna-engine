@@ -94,6 +94,8 @@ pub struct Typed {
     /// The parameters each interpreted function compiled code calls is passed, in the order
     /// of their ids, which follow the functions'.
     pub scripts: Vec<Vec<ir::Param>>,
+    /// How many module cells the module has.
+    pub cells: usize,
     /// The library's description with ids from `ids` up: the module's fingerprint, keys,
     /// signatures, captures, fault sites and layouts.
     pub description: String,
@@ -123,6 +125,7 @@ pub fn typed(module: &Module, ids: u32) -> Result<Typed, String> {
             scripts: (m.scripts.iter())
                 .map(|(_, ps)| ps.iter().map(param).collect())
                 .collect(),
+            cells: m.cells.len(),
             description,
             report: Report {
                 module: module.name.clone(),

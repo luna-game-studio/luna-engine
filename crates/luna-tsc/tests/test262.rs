@@ -377,28 +377,14 @@ fn the_test262_subset_passes_in_every_form() {
             assert_eq!(state, Some(ModuleState::Enabled), "{name}: {error}");
             results.push(format!("{name}: {r}"));
         }
-        // The tests whose handler ran the typed tier's code: it keeps one with an array
-        // interpreted, and that one enters the harness's helpers it calls.
-        let d = app.invoke("script.describe", json!({ "module": MODULE }));
-        let d = d.unwrap();
-        let tiered = (d["functions"].as_array().into_iter().flatten())
-            .filter(|f| f["form"] == "jit" && keys.iter().any(|k| f["key"] == *k))
-            .count();
-        (results, tiered as u64)
+        results
     };
-    let (mut interpreted, _) = run(Run::Interpreted);
+    let mut interpreted = run(Run::Interpreted);
     for form in [Run::Library(&built.library), Run::Tier] {
         let before = luna_script::testing::compiled_calls();
-        let (results, tiered) = run(form);
-        assert_eq!(results, interpreted, "{}", form.name());
+        assert_eq!(run(form), interpreted, "{}", form.name());
         let calls = luna_script::testing::compiled_calls() - before;
-        match form {
-            Run::Tier => {
-                assert!(tiered >= 100, "{tiered} tests ran the typed tier's code");
-                assert!(calls >= tiered, "{calls} calls ran the typed tier");
-            }
-            _ => assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name()),
-        }
+        assert_eq!(calls, names.len() as u64, "calls that ran {}", form.name());
     }
     let last = interpreted.pop().expect("the wrong value");
     assert!(

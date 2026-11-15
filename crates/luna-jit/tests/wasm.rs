@@ -140,13 +140,18 @@ fn a_generated_module_imports_the_memory_the_table_and_the_host_functions_by_nam
 }
 
 /// What a run of one generated function leaves: its status or result, its fault, the host
-/// calls it made and its columns.
+/// calls it made, and its columns (none for a call) and the module cells after it.
 type Ran = (
     Result<Vec<u8>, i32>,
     Option<(i32, u32, String)>,
     Vec<String>,
     Vec<Vec<u8>>,
 );
+
+/// The cells a run left, as bytes, so a NaN is compared by its bits.
+fn cell_bytes(world: &World) -> Vec<u8> {
+    world.cells.iter().flat_map(|c| c.to_le_bytes()).collect()
+}
 
 /// Runs function `k` of `batch` on its rows and calls in `form`.
 fn fuzzed(forms: &Forms, batch: &fuzz::Batch, k: usize, form: Form) -> Vec<Ran> {
@@ -170,6 +175,8 @@ fn fuzzed(forms: &Forms, batch: &fuzz::Batch, k: usize, form: Form) -> Vec<Ran> 
     let world = |terms: &[String]| {
         let mut world = World {
             captures: forms.captures(&f.key, |name| f64::from(id(name).unwrap())),
+            // The module's cells, each holding a value of its own.
+            cells: (0..forms.typed.cells).map(|k| k as f64 + 0.5).collect(),
             ..World::default()
         };
         for (row, parts) in f.rows.iter().enumerate() {
@@ -215,6 +222,7 @@ fn fuzzed(forms: &Forms, batch: &fuzz::Batch, k: usize, form: Form) -> Vec<Ran> 
             .collect();
         let mut world = world(&terms);
         let status = forms.run(form, &f.key, &mut world, f.rows.len(), &mut columns);
+        columns.push(cell_bytes(&world));
         return vec![(Err(status), world.failed, world.log, columns)];
     }
     let mut ran = Vec::new();
@@ -237,7 +245,8 @@ fn fuzzed(forms: &Forms, batch: &fuzz::Batch, k: usize, form: Form) -> Vec<Ran> 
         {
             *first = f64::NAN.to_le_bytes();
         }
-        ran.push((r, world.failed, world.log, Vec::new()));
+        let cells = vec![cell_bytes(&world)];
+        ran.push((r, world.failed, world.log, cells));
     }
     ran
 }
@@ -374,7 +383,6 @@ fn the_module_imports_the_engine_s_memory_shared_when_the_engine_s_is() {
         funcs: Vec::new(),
         entries: Vec::new(),
         texts: Vec::new(),
-        refused: Vec::new(),
     };
     // Which memories node instantiates the module with: not shared, shared.
     let takes = |shared: bool| {
@@ -405,4 +413,19 @@ console.log(JSON.stringify([takes(false), takes(true)]));
     };
     assert_eq!(takes(false), [true, false]);
     assert_eq!(takes(true), [false, true]);
+}
+
+#[test]
+fn arena_records_arrays_and_maps_lower_to_the_imported_runtime_calls() {
+    heap_operations();
+}
+
+#[test]
+fn try_finally_runs_finally_on_both_paths_in_webassembly() {
+    try_paths();
+}
+
+#[test]
+fn module_cells_written_by_webassembly_are_seen_through_the_cell_block() {
+    module_cells();
 }

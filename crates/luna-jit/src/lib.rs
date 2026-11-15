@@ -167,6 +167,10 @@ impl Library {
         args: &[u8],
         out: &mut [u8],
     ) -> i32 {
+        // The result the last call kept, which did not fit its buffer.
+        if function == luna_script_rt::Writer::PENDING {
+            return luna_script_rt::Writer::pending(out).map_or_else(|s| s, |n| n as i32);
+        }
         let Some((e, f)) = self.entry(function, false) else {
             return status::NOT_FOUND;
         };
@@ -184,6 +188,16 @@ impl Library {
                 std::ptr::null(),
             )
         };
+        if e.dynamic {
+            let s = self.enter(&mut cx, e, f, args.as_ptr(), std::ptr::null_mut());
+            if s < 0 {
+                return s;
+            }
+            // A result longer than `out` is kept for the host to take with one that fits.
+            let mut w = luna_script_rt::Writer::new(out);
+            let _ = w.bytes(&cx.result);
+            return w.finish() as i32;
+        }
         // A result that does not fit is found after the function ran, as when it is encoded.
         let mut spare = Vec::new();
         let fits = out.len() >= e.out as usize;
