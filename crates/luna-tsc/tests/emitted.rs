@@ -126,3 +126,142 @@ fn the_example_modules_built_by_tsc_and_esbuild_compile_as_their_typescript_does
         }
     }
 }
+
+/// The module `t.emitted` with the JavaScript `main` as its only file.
+fn compile(main: &str) -> Output {
+    let module = Module {
+        name: "t.emitted".into(),
+        files: vec![("main.js".into(), main.into())],
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    luna_tsc::compile(&module).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A JavaScript module with `top` at its top level, whose system `t.emitted.step` runs `body`
+/// over the rows of `P { x: f64, y: f64 }` and may read `G { value: u32 }` of the singleton
+/// `input`.
+fn system(top: &str, body: &str) -> String {
+    format!(
+        r#"import {{ component, f64, singleton, system, u32 }} from "luna";
+const P = component("t.emitted::P", {{ x: f64, y: f64 }});
+const G = component("t.emitted::G", {{ value: u32 }});
+{top}
+export function load() {{
+  const input = singleton("t.emitted");
+  system({{
+    name: "t.emitted.step",
+    query: {{ write: [P] }},
+    reads: [G],
+    run(chunk) {{
+{body}
+    }},
+  }});
+}}
+"#
+    )
+}
+
+const STEP: &str = "main.js#load/system[t.emitted.step].run";
+
+/// The Rust of function `key`, which must have compiled.
+fn compiled(out: &Output, key: &str) -> String {
+    let e = out.entry(key).unwrap_or_else(|| panic!("no {key}"));
+    assert_eq!(e.form, Form::Compiled, "{key}: {:?} {}", e.reason, e.detail);
+    out.function(key).unwrap().to_string()
+}
+
+/// Function `key`'s reason and detail; it must run interpreted.
+fn interpreted(out: &Output, key: &str) -> (Reason, String) {
+    let e = out.entry(key).unwrap_or_else(|| panic!("no {key}"));
+    assert_eq!(e.form, Form::Interpreted, "{key} compiled");
+    (e.reason.unwrap(), e.detail.clone())
+}
+
+#[test]
+fn a_var_used_after_its_declaration_types_as_a_local() {
+    let out = compile(&system(
+        "",
+        "      var p = chunk.write(P);
+      for (var i = 0; i < chunk.len; i++) {
+        var v = p.x(i) + 1;
+        v += p.y(i);
+        p.setX(i, v);
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert_eq!(out.type_of(STEP, "i"), Some("index"));
+    assert_eq!(out.type_of(STEP, "v"), Some("num"));
+    assert!(rust.contains("for l_i in 0..chunk.len()"), "{rust}");
+    assert!(rust.contains("let mut l_v: f64"), "{rust}");
+}
+
+#[test]
+fn a_var_read_before_its_declaration_keeps_its_function_interpreted_with_the_reason() {
+    let reads_before = "reads `v` before its `var`".to_string();
+    // Read on the line above its declaration: `undefined` there, and the last row's value in
+    // every later turn of the loop.
+    let out = compile(&system(
+        "",
+        "      var p = chunk.write(P);
+      for (var i = 0; i < chunk.len; i++) {
+        p.setX(i, v);
+        var v = p.y(i);
+      }",
+    ));
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, reads_before));
+    // Read after the block that declares it, which may not have run.
+    let out = compile(&system(
+        "",
+        "      var p = chunk.write(P);
+      for (var i = 0; i < chunk.len; i++) {
+        if (p.x(i) > 0) {
+          var v = p.y(i);
+        }
+        p.setX(i, v);
+      }",
+    ));
+    let outside = "reads `v` outside the block its `var` is in".to_string();
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, outside));
+    // Declared twice: the second declaration assigns to the first's variable.
+    let out = compile(&system(
+        "",
+        "      var p = chunk.write(P);
+      for (var i = 0; i < chunk.len; i++) {
+        var v = p.x(i);
+        var v = p.y(i);
+        p.setX(i, v);
+      }",
+    ));
+    let twice = "declares `v` with `var` more than once".to_string();
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, twice));
+}
+
+#[test]
+fn void_0_is_undefined() {
+    // esbuild writes every `undefined` as `void 0`.
+    let body = |undefined: &str| {
+        format!(
+            "      const p = chunk.write(P);
+      const g = chunk.get(input, G);
+      if (g === {undefined}) return;
+      const h = chunk.get(input, G);
+      const scale = h !== {undefined} ? 2 : 1;
+      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) * g.value * scale);"
+        )
+    };
+    let emitted = compile(&system("", &body("void 0")));
+    let written = compile(&system("", &body("undefined")));
+    let rust = compiled(&emitted, STEP);
+    // The same Rust but for the comments that quote the source's lines.
+    let code = |rust: &str| -> Vec<String> {
+        let lines = rust.lines().filter(|l| !l.trim_start().starts_with("//"));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(code(&rust), code(&compiled(&written, STEP)));
+    assert!(rust.contains("is_none()"), "{rust}");
+    // It is a value like `undefined`, which no variable keeps.
+    let out = compile(&system("", "      let u = void 0;"));
+    let kept = "keeps `undefined` in a variable".to_string();
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, kept));
+}

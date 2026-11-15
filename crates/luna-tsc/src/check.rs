@@ -1472,16 +1472,46 @@ impl<'c, 'a> Fx<'c, 'a> {
         })
     }
 
-    fn declaration(&mut self, d: &'a VariableDeclaration<'a>) -> R<Vec<S>> {
-        if d.kind == VariableDeclarationKind::Var {
-            return construct("declares a `var`");
+    /// Whether the `var` that `decl` declares is a local of the block it is in, as a `let`
+    /// there would be: declared once, and read and written only after it, inside that block.
+    /// A statement of a block runs only after the ones before it, so such a variable holds
+    /// the declaration's value wherever it is used.
+    fn var_is_local(&self, decl: &VariableDeclarator, sym: SymbolId) -> R<()> {
+        let scoping = self.file.scoping();
+        let name = scoping.symbol_name(sym);
+        if !scoping.symbol_redeclarations(sym).is_empty() {
+            return construct(format!("declares `{name}` with `var` more than once"));
         }
+        let nodes = self.file.semantic.nodes();
+        let declarator = self.file.semantic.symbol_declaration(sym).id();
+        let block = match nodes.ancestor_kinds(declarator).nth(1) {
+            Some(AstKind::FunctionBody(b)) => b.span,
+            Some(AstKind::BlockStatement(b)) => b.span,
+            Some(AstKind::ForStatement(f)) => f.span,
+            _ => return construct(format!("declares `{name}` with `var` outside a block")),
+        };
+        for r in scoping.get_resolved_references(sym) {
+            let at = nodes.get_node(r.node_id()).span();
+            if at.start < decl.span.end {
+                return construct(format!("reads `{name}` before its `var`"));
+            }
+            if at.start < block.start || block.end < at.end {
+                return construct(format!("reads `{name}` outside the block its `var` is in"));
+            }
+        }
+        Ok(())
+    }
+
+    fn declaration(&mut self, d: &'a VariableDeclaration<'a>) -> R<Vec<S>> {
         let mut out = Vec::new();
         for decl in &d.declarations {
             let BindingPattern::BindingIdentifier(id) = &decl.id else {
                 return construct("destructures in a declaration");
             };
             let sym = id.symbol_id.get().expect("bound");
+            if d.kind == VariableDeclarationKind::Var {
+                self.var_is_local(decl, sym)?;
+            }
             let Some(init) = &decl.init else {
                 return construct("declares a variable without a value");
             };
@@ -1750,10 +1780,11 @@ impl<'c, 'a> Fx<'c, 'a> {
             return None;
         };
         let zero = matches!(&decl.init, Some(Expression::NumericLiteral(n)) if n.value == 0.0);
-        if !zero || d.kind == VariableDeclarationKind::Var {
+        let sym = id.symbol_id.get()?;
+        let var = d.kind == VariableDeclarationKind::Var;
+        if !zero || (var && self.var_is_local(decl, sym).is_err()) {
             return None;
         }
-        let sym = id.symbol_id.get()?;
         let Some(Expression::BinaryExpression(t)) = &f.test else {
             return None;
         };
@@ -2793,6 +2824,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return self.cast(&a.expression, &a.type_annotation, a.span);
             }
             Expression::TSSatisfiesExpression(s) => return self.value(&s.expression),
+            e if void_0(e) => V::Val(Expr::new(Ty::Void, E::Undefined)),
             Expression::UnaryExpression(u) => V::Val(self.unary(u)?),
             Expression::BinaryExpression(b) => V::Val(self.binary_expr(b)?),
             Expression::LogicalExpression(l) => V::Val(self.logical(l)?),
@@ -2865,7 +2897,12 @@ impl<'c, 'a> Fx<'c, 'a> {
                 return calls_itself();
             }
             if fun.start <= declared && declared < fun.end {
-                return construct(format!("uses `{}` before it is declared", id.name));
+                let flags = self.file.scoping().symbol_flags(sym);
+                return construct(if flags.is_function_scoped_declaration() {
+                    format!("reads `{}` before its `var`", id.name)
+                } else {
+                    format!("uses `{}` before it is declared", id.name)
+                });
             }
             return self.free_ident(id);
         }
@@ -3105,7 +3142,7 @@ impl<'c, 'a> Fx<'c, 'a> {
         );
         // `x === undefined` of an optional value.
         if eq {
-            let undefined = |e: &Expression| matches!(strip(e), Expression::Identifier(id) if id.name == "undefined" && id.reference_id.get().and_then(|r| self.file.scoping().get_reference(r).symbol_id()).is_none());
+            let undefined = |e: &Expression| void_0(e) || matches!(strip(e), Expression::Identifier(id) if id.name == "undefined" && id.reference_id.get().and_then(|r| self.file.scoping().get_reference(r).symbol_id()).is_none());
             let other = if undefined(&b.right) {
                 Some(&b.left)
             } else if undefined(&b.left) {
@@ -3807,6 +3844,13 @@ fn strip<'b, 'a>(e: &'b Expression<'a>) -> &'b Expression<'a> {
     }
 }
 
+/// `void 0`, which tools write for `undefined`.
+fn void_0(e: &Expression) -> bool {
+    matches!(strip(e), Expression::UnaryExpression(u)
+        if u.operator == UnaryOperator::Void
+            && matches!(strip(&u.argument), Expression::NumericLiteral(_)))
+}
+
 /// `!x`, `x === undefined` or `x == null`: the `x` an `if` tests for undefined, and whether the
 /// test is `!x`, which also holds for a falsy `x`.
 fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierReference<'a>, bool)> {
@@ -3825,6 +3869,7 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierRefere
         {
             let undef = |e: &Expression| {
                 matches!(strip(e), Expression::Identifier(id) if id.name == "undefined")
+                    || void_0(e)
                     || (b.operator == BinaryOperator::Equality
                         && matches!(strip(e), Expression::NullLiteral(_)))
             };
