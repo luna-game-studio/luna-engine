@@ -157,8 +157,8 @@ fn the_scan_takes_toml_files_by_their_names_and_leaves_cargo_toml_alone() {
 #[test]
 fn string_and_translation_tables_in_a_project_are_listed_and_are_not_assets() {
     let tables = [
-        "strings/zh-Hans.strings.toml",
-        "modules/combat/docs/zh-Hans.docs.toml",
+        "strings/zh-CN.strings.toml",
+        "modules/combat/docs/zh-CN.docs.toml",
     ];
     // Broken TOML: a scan that opened them would report it.
     let root = project(
@@ -190,14 +190,14 @@ fn string_and_translation_tables_in_a_project_are_listed_and_are_not_assets() {
 
 #[test]
 fn asset_check_given_a_table_s_path_reports_no_error() {
-    let table = "modules/combat/docs/zh-Hans.docs.toml";
+    let table = "modules/combat/docs/zh-CN.docs.toml";
     let broken = "[op.combat.damage_zone]\nsummary = \n";
     let root = project("table-check", &[(table, broken)]);
     let mut app = app(&root);
     for args in [
         json!({ "path": table }),
         json!({ "path": table, "text": broken }),
-        json!({ "path": "strings/zh-Hans.strings.toml", "text": "[menu]\ntext = 1\n" }),
+        json!({ "path": "strings/zh-CN.strings.toml", "text": "[menu]\ntext = 1\n" }),
     ] {
         let out = app.invoke("asset.check", args.clone()).unwrap();
         assert_eq!(out["errors"], json!([]), "{args}");

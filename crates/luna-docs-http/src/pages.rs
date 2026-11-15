@@ -8,7 +8,7 @@ use luna_app::CapError;
 use serde_json::{Value, json};
 
 /// The languages the site has pages in, under `/<lang>/`, and each one's own name.
-pub(crate) const LANGS: [&str; 2] = ["en", "zh-Hans"];
+pub(crate) const LANGS: [&str; 2] = ["en", "zh-CN"];
 const NAMES: [&str; 2] = ["English", "中文"];
 
 /// The page chrome: its English, and its Chinese. Kind names stay as the code spells them.
@@ -58,7 +58,7 @@ const CHROME: &[(&str, &str)] = &[
 fn tr(lang: &str, en: &'static str) -> &'static str {
     let row = CHROME.iter().find(|(e, _)| *e == en);
     match lang {
-        "zh-Hans" => row.map_or(en, |r| r.1),
+        "zh-CN" => row.map_or(en, |r| r.1),
         _ => en,
     }
 }
@@ -104,7 +104,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const JSON: &str = "application/json";
 
 /// The language and route of a request target (path and query), or `None` for a page that does
-/// not exist. A page's language is its path's first segment (`/zh-Hans/index.html`); it is
+/// not exist. A page's language is its path's first segment (`/zh-CN/index.html`); it is
 /// `None` for the JSON endpoints, and for a page's path without one, which the server sends on
 /// to a language.
 pub(crate) fn route(target: &str) -> Option<(Option<&'static str>, Route)> {
@@ -157,8 +157,8 @@ pub(crate) fn route(target: &str) -> Option<(Option<&'static str>, Route)> {
 }
 
 /// The language of [`LANGS`] an `Accept-Language` header prefers: its tags by quality, each
-/// walked down CLDR's fallback chain to the first language with pages; English without the
-/// header or when no tag reaches one (`*`, `fr`, `zh-TW`).
+/// resolved as `lang::chain` resolves it to the first language with pages (`zh`, `zh-Hans` reach
+/// `zh-CN`); English without the header or when no tag reaches one (`*`, `fr`, `zh-TW`).
 pub(crate) fn pick(accept: Option<&str>) -> &'static str {
     let mut tags: Vec<(f32, &str)> = (accept.unwrap_or("").split(','))
         .filter_map(|item| {
@@ -746,11 +746,8 @@ mod tests {
         assert_eq!(route("/"), Some((None, Route::Index)));
         assert_eq!(route("/en/"), Some((Some("en"), Route::Index)));
         assert_eq!(
-            route("/zh-Hans/entry/luna-scene%3A%3ATransform.html"),
-            Some((
-                Some("zh-Hans"),
-                Route::Entry("luna-scene::Transform".into())
-            ))
+            route("/zh-CN/entry/luna-scene%3A%3ATransform.html"),
+            Some((Some("zh-CN"), Route::Entry("luna-scene::Transform".into())))
         );
         assert_eq!(
             route("/en/search.html?q=spawn+entity"),

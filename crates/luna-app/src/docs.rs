@@ -738,7 +738,7 @@ impl Parsed {
 pub(crate) struct DocStore {
     root: Option<PathBuf>,
     /// A packed project's docs as JSON, by module (`luna.scene`: its operations) and by module
-    /// and language (`luna.scene.zh-Hans`: its translations): they replace the modules'
+    /// and language (`luna.scene.zh-CN`: its translations): they replace the modules'
     /// Markdown.
     packed: Option<HashMap<String, String>>,
     modules: Vec<ModuleDocs>,
@@ -829,7 +829,7 @@ impl DocStore {
     }
 
     /// The language `tag` asks for among those the store serves (English, and every language a
-    /// loaded translation is in), through CLDR's fallback chain; English without a tag.
+    /// loaded translation is in), as `lang::resolve` resolves it; English without a tag.
     fn lang(&mut self, tag: Option<&str>) -> Result<String, CapError> {
         let Some(tag) = tag else {
             return Ok("en".into());

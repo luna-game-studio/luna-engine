@@ -586,7 +586,7 @@ impl Module for PlatformModule {
         let mut files = luna_app::doc_files!(
             "crates/luna-platform-module/docs/simulate_input.md",
             "crates/luna-platform-module/docs/text_input.md",
-            "crates/luna-platform-module/docs/zh-Hans.docs.toml",
+            "crates/luna-platform-module/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-platform-module/docs/platform.luna",

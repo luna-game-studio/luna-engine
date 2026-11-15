@@ -28,3 +28,5 @@ We chose this because:
 ## Status
 
 Accepted 2026-11-14. Supersedes ADR 0048's "every translation is a file `<name>.<lang>.md` beside its English file", with its considered option "keeping the translation table for the generated kinds", and #439 decision 1's translation files for operations. Design: `docs/design/luna-files.md` §8.7 (revised 2026-11-14).
+
+Amended 2026-11-14, by the user's decision (#457): Simplified Chinese is named `zh-CN`, which replaced the `zh-Hans` this decision was written with. The tables are `zh-CN.docs.toml` (`crates/luna-ui/docs/zh-CN.docs.toml`), a table named `zh-Hans.docs.toml` fails naming `zh-CN`, and `lang` takes `zh`, `zh-Hans` and `zh-SG` to `zh-CN`.

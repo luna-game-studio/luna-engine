@@ -166,7 +166,7 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
     let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
     std::fs::write(root.join("project.luna"), project).unwrap();
     let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
-                   docs = [en, zh-Hans]\n";
+                   docs = [en, zh-CN]\n";
     std::fs::write(root.join("packages/web.luna"), package).unwrap();
     let mut native = Project::open(root.join("project.luna"))
         .unwrap()
@@ -180,9 +180,9 @@ fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
         .unwrap()
         .app(&[])
         .unwrap();
-    let ask = serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-Hans" });
+    let ask = serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-CN" });
     let served = packed.invoke("docs.get", ask.clone()).unwrap();
-    assert_eq!(served["entry"]["lang"], "zh-Hans", "{served}");
+    assert_eq!(served["entry"]["lang"], "zh-CN", "{served}");
     assert!(
         served["entry"].get("stale").is_none(),
         "as fresh as the native store serves it: {served}"
@@ -211,7 +211,7 @@ fn reads_broken_docs_files_from_a_pack() {
         entry("docs", "docs/luna.scene.json", b"[{\"id\": \"op.cut"),
         entry(
             "docs",
-            "docs/luna.scene.zh-Hans.json",
+            "docs/luna.scene.zh-CN.json",
             b"{\"op.scene.save_load\": {\"su",
         ),
     ]);
@@ -234,7 +234,7 @@ fn a_broken_docs_file_in_a_pack_is_reported() {
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success(), "{stdout}");
     let stderr = String::from_utf8_lossy(&run.stderr);
-    for file in ["docs/luna.scene.json", "docs/luna.scene.zh-Hans.json"] {
+    for file in ["docs/luna.scene.json", "docs/luna.scene.zh-CN.json"] {
         let said = format!("{file} in the pack: ");
         assert!(stderr.contains(&said), "{file} not reported: {stderr}");
     }
@@ -279,12 +279,12 @@ fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
             ),
             entry(
                 "docs",
-                "docs/luna.scene.zh-Hans.json",
+                "docs/luna.scene.zh-CN.json",
                 table.to_string().into(),
             ),
         ]);
         let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
-        let ask = serde_json::json!({ "id": "op.packed.wave", "lang": "zh-Hans" });
+        let ask = serde_json::json!({ "id": "op.packed.wave", "lang": "zh-CN" });
         let got = app.invoke("docs.get", ask).unwrap();
         assert_eq!(
             got["entry"]["lang"], "en",
@@ -336,7 +336,7 @@ impl luna::luna_app::Module for Ops {
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
         vec![
             ("crates/game-ops/docs/wave.md", WAVE),
-            ("crates/game-ops/docs/zh-Hans.docs.toml", WAVE_ZH),
+            ("crates/game-ops/docs/zh-CN.docs.toml", WAVE_ZH),
         ]
     }
     fn load(
@@ -355,7 +355,7 @@ fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
     let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets, game.ops]\n";
     std::fs::write(root.join("project.luna"), project).unwrap();
     let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
-                   docs = [en, zh-Hans]\n";
+                   docs = [en, zh-CN]\n";
     std::fs::write(root.join("packages/web.luna"), package).unwrap();
     let add = |app: &mut luna::App| app.add_module(Ops);
     let linked: [(&str, luna::AddLinked); 1] = [("game.ops", &add)];
@@ -371,13 +371,13 @@ fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
         .app(&linked)
         .unwrap();
 
-    let ask = serde_json::json!({ "id": "op.ops.wave", "lang": "zh-Hans" });
+    let ask = serde_json::json!({ "id": "op.ops.wave", "lang": "zh-CN" });
     let served = packed.invoke("docs.get", ask.clone()).unwrap();
     assert_eq!(served, native.invoke("docs.get", ask).unwrap());
     let e = &served["entry"];
     assert_eq!(
         (&e["lang"], &e["stale"]),
-        (&serde_json::json!("zh-Hans"), &serde_json::json!(true))
+        (&serde_json::json!("zh-CN"), &serde_json::json!(true))
     );
     assert_eq!(e["goal"], "单位挥手。");
     assert_eq!(e["steps"], serde_json::json!(["举起手。", "挥动它。"]));

@@ -2082,7 +2082,7 @@ impl Module for PhysicsModule {
             "crates/luna-physics-module/docs/objects.md",
             "crates/luna-physics-module/docs/query.md",
             "crates/luna-physics-module/docs/save_restore.md",
-            "crates/luna-physics-module/docs/zh-Hans.docs.toml",
+            "crates/luna-physics-module/docs/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-physics-module/docs/physics.luna",

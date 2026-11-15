@@ -316,7 +316,7 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
     let zh = "[\"game.embedding.steer\"]\nsummary = \"转向。\"\nsource = \"0000000000000000\"\n";
     for (file, text) in [
         ("steer.md", STEER),
-        ("zh-Hans.docs.toml", zh),
+        ("zh-CN.docs.toml", zh),
         ("forgotten.md", STEER),
     ] {
         std::fs::write(dir.join(file), text).unwrap();
@@ -338,7 +338,7 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
                 "`game.embedding`: `{dir}/forgotten.md` is in the docs directory and not embedded"
             ),
             format!(
-                "`game.embedding`: `{dir}/zh-Hans.docs.toml` is in the docs directory and not \
+                "`game.embedding`: `{dir}/zh-CN.docs.toml` is in the docs directory and not \
                  embedded"
             ),
         ]
@@ -389,8 +389,8 @@ fn fresh() -> String {
 
 const CHECK_BODY_ZH: &str = "goal = \"知道轮子的角度。\"\nsteps = [\"调用 `wheel.get`。\"]\n";
 
-const TABLE: &str = "zh-Hans.docs.toml";
-const FILE: &str = "crates/game-wheel/docs/zh-Hans.docs.toml";
+const TABLE: &str = "zh-CN.docs.toml";
+const FILE: &str = "crates/game-wheel/docs/zh-CN.docs.toml";
 
 /// `check_docs`'s problems for the wheel module with this Chinese table.
 fn table_problems(table: &str) -> Vec<String> {
@@ -454,13 +454,13 @@ fn a_translation_without_a_summary_fails() {
 
 #[test]
 fn a_table_name_with_a_non_canonical_language_tag_fails() {
-    for tag in ["zh-hans", "zh_CN", "zh"] {
+    for tag in ["zh-Hans", "zh-cn", "zh_CN", "zh"] {
         let file = format!("{tag}.docs.toml");
         let problems = check_docs(translated(&[(&file, &check_zh(&fresh()))]), "game.wheel");
         assert_eq!(
             problems.unwrap_err(),
             [format!(
-                "`game.wheel`: crates/game-wheel/docs/{file}: write the language as zh-Hans"
+                "`game.wheel`: crates/game-wheel/docs/{file}: write the language as zh-CN"
             )]
         );
     }
@@ -635,7 +635,7 @@ fn a_table_breaking_several_rules_fails_with_each_message_and_serves_english() {
     );
     let mut app = app();
     for id in ["game.wheel.check", "game.wheel.steer", "game.wheel.turn"] {
-        let got = app.invoke("docs.get", json!({ "id": id, "lang": "zh-Hans" }));
+        let got = app.invoke("docs.get", json!({ "id": id, "lang": "zh-CN" }));
         assert_eq!(got.unwrap()["entry"]["lang"], "en", "{id}");
     }
 }
@@ -676,7 +676,7 @@ fn a_stale_entry_s_key_whose_english_has_no_text_is_neither_served_nor_failed() 
     let got = app()
         .invoke(
             "docs.get",
-            json!({ "id": "game.wheel.check", "lang": "zh-Hans" }),
+            json!({ "id": "game.wheel.check", "lang": "zh-CN" }),
         )
         .unwrap();
     let e = &got["entry"];
@@ -717,7 +717,7 @@ fn a_stale_translation_is_reported_and_not_compared() {
     assert_eq!(
         states(&report),
         [(
-            s("zh-Hans"),
+            s("zh-CN"),
             s("game.wheel.check"),
             s("stale"),
             check_source()
@@ -732,7 +732,7 @@ fn missing_translations_are_reported_per_language_with_their_source() {
     assert_eq!(
         states(&report),
         [(
-            s("zh-Hans"),
+            s("zh-CN"),
             s("game.wheel.check"),
             s("missing"),
             check_source()
@@ -746,7 +746,7 @@ fn missing_translations_are_reported_per_language_with_their_source() {
         [
             (s("fr"), s("game.wheel.check"), s("stale"), check_source()),
             (
-                s("zh-Hans"),
+                s("zh-CN"),
                 s("game.wheel.check"),
                 s("missing"),
                 check_source()
@@ -763,7 +763,7 @@ fn a_summary_only_translation_is_reported_partial() {
     assert_eq!(
         states(&report),
         [(
-            s("zh-Hans"),
+            s("zh-CN"),
             s("game.wheel.check"),
             s("partial"),
             check_source()
@@ -808,7 +808,7 @@ fn luna_docs_report_appends_the_report_as_json_lines() {
         lines,
         [
             json!({ "earlier": true }),
-            json!({ "module": "game.wheel", "lang": "zh-Hans", "id": "game.wheel.check",
+            json!({ "module": "game.wheel", "lang": "zh-CN", "id": "game.wheel.check",
                     "state": "missing", "source": check_source() }),
         ]
     );
@@ -824,7 +824,7 @@ fn chinese_keywords_on_an_english_entry_fail_check_docs() {
         problems,
         [
             "`game.wheel`: entry `game.wheel.check`: keyword `检查` is not English; move it to \
-             crates/game-wheel/docs/zh-Hans.docs.toml"
+             crates/game-wheel/docs/zh-CN.docs.toml"
         ]
     );
 }

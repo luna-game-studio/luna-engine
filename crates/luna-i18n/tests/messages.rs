@@ -23,7 +23,7 @@ fn keys(test: &str) -> luna_app::App {
         test,
         &[
             ("strings/en.strings.toml", EN),
-            ("strings/zh-Hans.strings.toml", ZH),
+            ("strings/zh-CN.strings.toml", ZH),
         ],
     )
 }
@@ -48,7 +48,7 @@ fn english_plural_forms_follow_cldr_one_for_1_other_for_2_and_1_point_0() {
 #[test]
 fn chinese_uses_other_for_every_count() {
     let mut app = keys("plural-zh");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     for (count, want) in [(1, "你找到了 1 把钥匙。"), (2, "你找到了 2 把钥匙。")] {
         assert_eq!(
             text(&app.registry, "hud.keys", args! { count: count }),
@@ -87,7 +87,7 @@ const NUMBERS: [(&str, &str); 3] = [
         "[n]\ntext = \"{n}\"\nsource = \"0\"\n",
     ),
     (
-        "strings/zh-Hans.strings.toml",
+        "strings/zh-CN.strings.toml",
         "[n]\ntext = \"{n}\"\nsource = \"0\"\n",
     ),
 ];
@@ -103,7 +103,7 @@ fn integers_are_grouped_for_the_language() {
     let mut app = app_with("integers", &NUMBERS);
     let n = || luna_i18n::Arg::Int(12345);
     assert_eq!(number(&mut app, "en", n()), "12,345");
-    assert_eq!(number(&mut app, "zh-Hans", n()), "12,345");
+    assert_eq!(number(&mut app, "zh-CN", n()), "12,345");
     assert_eq!(number(&mut app, "de", n()), "12.345");
     assert_eq!(number(&mut app, "en", luna_i18n::Arg::Int(-7)), "-7");
 }
@@ -179,7 +179,7 @@ source = "e753b5a329756301"
 "#;
     let files = [
         ("strings/en.strings.toml", en),
-        ("strings/zh-Hans.strings.toml", zh),
+        ("strings/zh-CN.strings.toml", zh),
     ];
     let mut app = app_with("message-arg", &files);
     let settings = |app: &luna_app::App, title: &str| {
@@ -191,7 +191,7 @@ source = "e753b5a329756301"
         )
     };
     assert_eq!(settings(&app, "demo.layout.physics"), "Physics settings");
-    switch(&mut app, "zh-Hans");
+    switch(&mut app, "zh-CN");
     assert_eq!(settings(&app, "demo.layout.physics"), "物理设置");
     assert_eq!(settings(&app, "demo.layout.audio"), "Audio设置");
 }

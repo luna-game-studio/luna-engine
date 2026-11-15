@@ -46,8 +46,10 @@ fn a_hot_module_reads_its_luna_sidecar() {
 fn a_hot_module_s_string_tables_are_the_strings_beside_its_manifest() {
     let path = install("strings", "");
     let strings = path.with_file_name("strings");
+    // An earlier run's tables may still be there.
+    let _ = std::fs::remove_dir_all(&strings);
     std::fs::create_dir_all(&strings).unwrap();
-    for name in ["zh-Hans.strings.toml", "en.strings.toml", "notes.txt"] {
+    for name in ["zh-CN.strings.toml", "en.strings.toml", "notes.txt"] {
         std::fs::write(strings.join(name), "").unwrap();
     }
     let mut app = App::new();
@@ -56,7 +58,7 @@ fn a_hot_module_s_string_tables_are_the_strings_beside_its_manifest() {
         app.exports(&name).unwrap().strings,
         [
             luna_app::StringsFile::File(strings.join("en.strings.toml")),
-            luna_app::StringsFile::File(strings.join("zh-Hans.strings.toml")),
+            luna_app::StringsFile::File(strings.join("zh-CN.strings.toml")),
         ]
     );
 }

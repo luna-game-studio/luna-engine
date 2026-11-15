@@ -322,7 +322,7 @@ impl Module for AssetsModule {
         let mut files = luna_app::doc_files!(
             "crates/luna-scene/docs/assets/edit_files.md",
             "crates/luna-scene/docs/assets/residency.md",
-            "crates/luna-scene/docs/assets/zh-Hans.docs.toml",
+            "crates/luna-scene/docs/assets/zh-CN.docs.toml",
         );
         files.push((
             "crates/luna-scene/docs/assets/assets.luna",
@@ -1574,7 +1574,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
                           the modules below the project's `module_dirs`, and, when the package's \
-                          `docs` lists languages (`[en, zh-Hans]`), their docs, every enabled \
+                          `docs` lists languages (`[en, zh-CN]`), their docs, every enabled \
                           module's operations (`docs/<module>.json`) and its translations into \
                           each other language listed (`docs/<module>.<lang>.json`). \
                           `exclude_paths` globs win. Sources, import descriptions, \

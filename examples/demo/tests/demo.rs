@@ -483,14 +483,14 @@ fn the_golden_doc_queries_find_their_entries_in_the_engine_s_store() {
 }
 
 #[test]
-fn search_with_lang_zh_hans_serves_the_deferred_operation_s_chinese_summary() {
+fn search_with_lang_zh_cn_serves_the_deferred_operation_s_chinese_summary() {
     let mut app = demo();
-    let args = json!({ "query": "延迟渲染", "lang": "zh-Hans", "limit": 5 });
+    let args = json!({ "query": "延迟渲染", "lang": "zh-CN", "limit": 5 });
     let found = app.invoke("docs.search", args).unwrap();
     let hit = &found["hits"][0];
     assert_eq!(
         (&hit["id"], &hit["lang"]),
-        (&json!("op.render.deferred"), &json!("zh-Hans")),
+        (&json!("op.render.deferred"), &json!("zh-CN")),
         "{hit}"
     );
     assert!(

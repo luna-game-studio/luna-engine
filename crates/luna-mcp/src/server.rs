@@ -82,7 +82,7 @@ impl Bridge {
                     "kind": {"type": "string", "enum": ["any", "capability", "doc"], "default": "any"},
                     "module": {"type": "string", "description": "Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
-                    "lang": {"type": "string", "description": "Language to read hits in, a BCP 47 tag: 'en' or 'zh-Hans' ('zh', 'zh-CN' reach 'zh-Hans'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
+                    "lang": {"type": "string", "description": "Language to read hits in, a BCP 47 tag: 'en' or 'zh-CN' ('zh', 'zh-Hans', 'zh-SG' reach 'zh-CN'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
             )
@@ -126,7 +126,7 @@ impl Bridge {
                     "id": {"type": "string", "description": "Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset to start at."},
                     "max_chars": {"type": "integer", "minimum": 100, "maximum": MAX_CHARS, "default": DEFAULT_MAX_CHARS},
-                    "lang": {"type": "string", "description": "Language to read the entry in, a BCP 47 tag: 'en' or 'zh-Hans'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
+                    "lang": {"type": "string", "description": "Language to read the entry in, a BCP 47 tag: 'en' or 'zh-CN'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
             ),
