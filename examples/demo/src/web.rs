@@ -59,11 +59,7 @@ macro_rules! compiled {
                 }
             }
 
-            luna_abi::luna_module!(
-                Library,
-                manifest = $manifest,
-                compiled = COMPILED
-            );
+            luna_abi::luna_module!(Library, manifest = $manifest, compiled = COMPILED);
         }
     };
 }
