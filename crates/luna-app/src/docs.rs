@@ -731,7 +731,7 @@ fn join_abi(
     if !md.returns.is_empty() {
         e.returns.clone_from(&md.returns);
         if !returns_prose(&e.returns) {
-            let m = "a `## Returns` paragraph is a sentence, ending with a period";
+            let m = "a `## Returns` paragraph says what the result is, in more than one word";
             refuse_section(md, "Returns", m, path, errors);
         }
     }
@@ -752,10 +752,10 @@ fn join_abi(
 }
 
 /// Whether `returns` is a paragraph on the result rather than a type's or record's name.
-// shortcut: told by its final period, which no C type or record name has; carry the form
-// beside the entry if a type ever ends in one.
+// shortcut: told by a space, which no result type of `abi.json` (one word) or record name has;
+// carry the form beside the entry if a result type of two words (`const char *`) comes.
 pub(crate) fn returns_prose(returns: &str) -> bool {
-    returns.ends_with('.')
+    returns.contains(char::is_whitespace)
 }
 
 /// The keys a translation of an entry of `kind` takes, as its messages list them.
@@ -1227,6 +1227,10 @@ pub(crate) fn table(t: &Translation) -> Value {
         ..t.entry.clone()
     };
     let mut table = english_view(&text);
+    // A translated paragraph needs no space (Chinese has none): it is kept whenever written.
+    if !t.entry.returns.is_empty() {
+        table["returns"] = json!(t.entry.returns);
+    }
     table["source"] = json!(t.source);
     table
 }

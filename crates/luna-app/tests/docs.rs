@@ -1787,7 +1787,7 @@ fn function_view(e: &Value) -> Value {
     if !errors.is_empty() {
         view["errors"] = Value::Object(errors);
     }
-    if e["returns"].as_str().unwrap().ends_with('.') {
+    if e["returns"].as_str().unwrap().contains(' ') {
         view["returns"] = e["returns"].clone();
     }
     view
@@ -1854,4 +1854,97 @@ fn a_host_function_returns_key_replaces_its_returns_paragraph() {
     assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
     assert_eq!(e["returns"], "无：这一行已写出。");
     assert_eq!(e["params"][0]["type"], "uint32_t");
+}
+
+/// `fresh` serving, as a packed project does, the Markdown entries and Chinese translations
+/// `app` would pack.
+fn packed(app: &mut App, mut fresh: App) -> App {
+    let entries = app.markdown_entries().into_iter();
+    let mut pack: Vec<(String, String)> = entries
+        .map(|(m, e)| (m, serde_json::to_string(&e).unwrap()))
+        .collect();
+    let tables = app.translations("zh-CN").into_iter();
+    pack.extend(tables.map(|(m, t)| (format!("{m}.zh-CN"), t.to_string())));
+    fresh.set_pack_docs(pack);
+    fresh
+}
+
+/// The log host function's file with a `## Returns` paragraph, and a Chinese table translating
+/// it and `luna_docs_get`.
+#[cfg(not(target_arch = "wasm32"))]
+fn translated_functions(name: &str, returns: &str) -> App {
+    let log = "crates/luna-abi/docs/host_function/log.md";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text =
+        std::fs::read_to_string(root.join(log)).unwrap() + &format!("\n## Returns\n\n{returns}\n");
+    let english = get(
+        &mut core_with(&format!("{name}-en"), &[(log, &text)]),
+        "log",
+    )
+    .unwrap();
+    assert_eq!(english["entry"]["returns"], returns);
+    let c = get(&mut App::new(), "luna_docs_get").unwrap()["entry"].clone();
+    let zh = format!(
+        "[log]\nsummary = \"按 `level` 记录一条消息。\"\nreturns = \"无：这一行已写出。\"\nsource = \"{}\"\n\n\
+         [luna_docs_get]\nsummary = \"把文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 一样。\"\n\
+         params.id_len = \"`id` 的字节数。\"\nsource = \"{}\"\n",
+        hash(function_view(&english["entry"])),
+        hash(function_view(&c))
+    );
+    core_with(name, &[(log, &text), (ABI_TABLE, &zh)])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_returns_paragraph_ending_in_a_parenthesis_is_prose() {
+    let mut app = translated_functions("abi-returns-paren", "Nothing (the line is written)");
+    let e = &get_in(&mut app, "log", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["returns"], "无：这一行已写出。");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_packed_app_serves_host_and_c_function_entries_and_their_translations() {
+    let mut app = translated_functions("abi-packed", "Nothing: the line is written.");
+    let mut packed = packed(&mut app, App::new());
+    let log = &get_in(&mut packed, "log", "zh-CN").unwrap()["entry"];
+    assert_eq!((&log["lang"], log.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(log["returns"], "无：这一行已写出。");
+    assert_eq!(log["params"][0]["type"], "uint32_t");
+    let c = &get_in(&mut packed, "luna_docs_get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&c["lang"], c.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(
+        c["summary"],
+        "把文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 一样。"
+    );
+    assert_eq!(
+        c["params"][2],
+        json!({"name": "id_len", "type": "size_t", "summary": "`id` 的字节数。"})
+    );
+    let english = &get(&mut packed, "log").unwrap()["entry"];
+    assert_eq!(english["returns"], "Nothing: the line is written.");
+}
+
+#[test]
+fn a_packed_app_serves_api_entries_and_their_translations() {
+    let zh = format!(
+        "[\"game.spin.v1.get\"]\nsummary = \"它转得多快。\"\nparams.target = \"转动的东西。\"\n\
+         fields.speed = \"每秒的圈数。\"\nerrors.NOT_FOUND = \"`target` 什么也不转。\"\n\
+         source = \"{}\"\n",
+        get_source()
+    );
+    let mut fresh = App::new();
+    fresh.add_module(Spin(Vec::new())).unwrap();
+    let mut packed = packed(&mut spinning_with(&[(TABLE, &zh)]), fresh);
+    let e = &get_in(&mut packed, "game.spin.v1.get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["summary"], "它转得多快。");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "target", "type": "entity", "summary": "转动的东西。"}])
+    );
+    assert_eq!(e["errors"][0]["when"], "`target` 什么也不转。");
+    let english = &get(&mut packed, "game.spin.v1.get").unwrap()["entry"];
+    assert_eq!(english["since"], "1.1");
 }
