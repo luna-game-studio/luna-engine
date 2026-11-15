@@ -1,5 +1,5 @@
-//! The docs check: every capability, component, channel, singleton and API entry a module
-//! registers has a doc entry, and every entry names something that exists.
+//! The docs check: every component, channel and API entry a module declares has its doc file,
+//! every file names something that exists, and every capability has a summary.
 
 use luna_abi::status;
 use luna_app::testing::{DocsReport, check_docs};
@@ -12,7 +12,7 @@ use serde_json::json;
 const TURN: &str = r#"{
   "api": {"name": "game.wheel.v1", "minor": 0},
   "functions": [
-    {"name": "turn", "since": 0, "thread": "exclusive",
+    {"name": "turn", "since": 0, "thread": "exclusive", "status": ["OK", "NOT_FOUND"],
      "input": {"name": "game-wheel::Turn", "size": 4, "align": 4,
                "fields": [{"name": "by", "offset": 0, "kind": "f32", "count": 1}]},
      "output": {"name": "game-wheel::Turn", "size": 4, "align": 4,
@@ -20,20 +20,9 @@ const TURN: &str = r#"{
   ]
 }"#;
 
-const COMPLETE: &str = r#"
-[docs]
-
-[entry wheel.get kind=capability]
-summary = "Reads the wheel."
-errors = [{status = NOT_FOUND, when = "there is no wheel"}]
-
-[entry game.wheel kind=singleton]
-summary = "The wheel module's settings."
-
-[entry game.wheel.v1.turn kind=api]
-summary = "Turns the wheel."
-see_also = [wheel.get]
-"#;
+/// The file of the wheel table's entry `turn`.
+const TURN_FILE: &str = "crates/game-wheel/docs/api/game.wheel.v1/turn.md";
+const COMPLETE: &str = "+++\nid = \"game.wheel.v1.turn\"\nsummary = \"Turns the wheel.\"\nsee_also = [\"wheel.get\"]\n+++\n";
 
 const CHECK: &str = r#"+++
 id = "game.wheel.check"
@@ -52,17 +41,7 @@ Know the wheel's angle.
 ```
 "#;
 
-const SLOPPY: &str = r#"
-[docs]
-
-[entry wheel.get kind=capability]
-summary = "Reads the wheel."
-errors = [{status = MISSING, when = "never"}]
-see_also = [wheel.gone]
-
-[entry wheel.set kind=capability]
-summary = "Sets the wheel."
-"#;
+const SLOPPY: &str = "+++\nid = \"game.wheel.v1.turn\"\nsummary = \"Turns the wheel.\"\nsee_also = [\"wheel.gone\"]\n+++\n";
 
 const SLOPPY_CHECK: &str = r#"+++
 id = "game.wheel.check"
@@ -85,7 +64,7 @@ const TURNED_FILE: &str = "crates/game-wheel/docs/channel/Turned.md";
 const TURNED_DOC: &str =
     "+++\nid = \"game-wheel::Turned\"\nsummary = \"Sent when a wheel turns.\"\n+++\n";
 
-/// The wheel module with its reference entries, its operation file, its component's and its
+/// The wheel module with its API entry's file, its operation file, its component's and its
 /// channel's files, and more doc files: one at the path of a file it has replaces that file, and
 /// one without text leaves it out.
 struct Wheel(&'static str, &'static str, Vec<DocFile>);
@@ -96,8 +75,8 @@ impl Module for Wheel {
     }
     fn docs(&self) -> Vec<DocFile> {
         let mut files = vec![
-            ("crates/game-wheel/docs/wheel.luna", self.0),
             ("crates/game-wheel/docs/check.md", self.1),
+            (TURN_FILE, self.0),
             (WHEEL_FILE, WHEEL_DOC),
             (TURNED_FILE, TURNED_DOC),
         ];
@@ -107,6 +86,7 @@ impl Module for Wheel {
                 files.push(*f);
             }
         }
+        files.retain(|f| !f.1.is_empty());
         files
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -136,6 +116,7 @@ impl Module for Wheel {
         ctx.capability(
             CapabilityDesc {
                 summary: "Reads the wheel.".into(),
+                keywords: KEYWORDS.with(|k| k.borrow().clone()),
                 ..CapabilityDesc::new("wheel.get", Effects::ReadOnly)
             },
             |_, args| match args.get("fail") {
@@ -144,6 +125,11 @@ impl Module for Wheel {
             },
         )
     }
+}
+
+thread_local! {
+    /// The keywords of `wheel.get`'s descriptor in the wheel modules this thread makes.
+    static KEYWORDS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn wheel(docs: &'static str, check: &'static str) -> impl Fn() -> App {
@@ -165,13 +151,10 @@ fn the_docs_check_reports_missing_and_unknown_entries() {
     assert_eq!(
         problems,
         [
-            "`game.wheel`: singleton `game.wheel` has no doc entry",
-            "`game.wheel`: api `game.wheel.v1.turn` has no doc entry",
-            "`game.wheel`: entry `wheel.get`: `MISSING` is not a status",
-            "`game.wheel`: entry `wheel.get`: see_also `wheel.gone` is no loaded doc entry",
-            "`game.wheel`: entry `wheel.set`: no capability `wheel.set` is registered by the module",
             "`game.wheel`: entry `game.wheel.check`: an operation needs a goal and steps",
             "`game.wheel`: entry `game.wheel.check`: example 1: `wheel.get` failed: no wheel",
+            "`game.wheel`: entry `game.wheel.v1.turn`: see_also `wheel.gone` is no loaded doc \
+             entry",
         ]
     );
 }
@@ -181,18 +164,9 @@ fn the_core_s_docs_cover_it() {
     check_docs(App::new, luna_app::CORE).unwrap();
 }
 
-const DIAL: &str = r#"
-[docs]
-
-[entry dial.get kind=capability]
-summary = "Reads the dial."
-
-[example lang=eval]
-code = "return 1;"
-
-[example lang=eval]
-code = "throw new Error('no dial');"
-"#;
+const DIAL: &str = "+++\nid = \"game-dial::Dial\"\nsummary = \"Where the dial points.\"\n+++\n\n\
+                    ## Example\n\n```eval\nreturn 1;\n```\n\n\
+                    ## Example\n\n```eval\nthrow new Error('no dial');\n```\n";
 
 struct Dial;
 
@@ -201,9 +175,11 @@ impl Module for Dial {
         ModuleManifest::new("game.dial", "0.1.0")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![("crates/game-dial/docs/dial.luna", DIAL)]
+        vec![("crates/game-dial/docs/component/Dial.md", DIAL)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        ctx.registry()
+            .register_dynamic(luna_ecs::ComponentDesc::opaque("game-dial::Dial", 4, 4))?;
         ctx.capability(
             CapabilityDesc {
                 summary: "Reads the dial.".into(),
@@ -242,7 +218,7 @@ fn eval_examples_run_through_script_eval_on_a_fresh_app_that_has_it() {
     };
     assert_eq!(
         check_docs(with_eval, "game.dial").unwrap_err(),
-        ["`game.dial`: entry `dial.get`: example 2: `script.eval` failed: the code threw"]
+        ["`game.dial`: entry `game-dial::Dial`: example 2: `script.eval` failed: the code threw"]
     );
     let without = || {
         let mut app = App::new();
@@ -319,6 +295,11 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         ("component/Lost.md", STEER),
         ("component/zh-CN.docs.toml", zh),
         ("notes/skipped.md", STEER),
+        ("api/game.embedding.v1/lost.md", STEER),
+        ("embedding.luna", "[docs]\n"),
+        ("component/old.luna", "[docs]\n"),
+        ("api/game.embedding.v1/old.luna", "[docs]\n"),
+        ("api/stray.md", STEER),
     ] {
         std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
         std::fs::write(dir.join(file), text).unwrap();
@@ -336,6 +317,26 @@ fn a_static_module_embeds_exactly_the_markdown_files_and_tables_of_its_docs_dire
         check_docs(embedding, "game.embedding").unwrap_err(),
         [
             format!("`game.embedding`: doc file `{dir}/gone.md` does not exist"),
+            format!(
+                "`game.embedding`: doc file {dir}/api/game.embedding.v1/old.luna: a docs \
+                 directory holds Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
+                "`game.embedding`: doc file {dir}/component/old.luna: a docs directory holds \
+                 Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
+                "`game.embedding`: doc file {dir}/embedding.luna: a docs directory holds \
+                 Markdown files and `<lang>.docs.toml` tables, not this file"
+            ),
+            format!(
+                "`game.embedding`: doc file {dir}/api/stray.md: an API entry's file is in its \
+                 table's directory, api/<table>/stray.md"
+            ),
+            format!(
+                "`game.embedding`: `{dir}/api/game.embedding.v1/lost.md` is in the docs \
+                 directory and not embedded"
+            ),
             format!(
                 "`game.embedding`: `{dir}/component/Lost.md` is in the docs directory and not \
                  embedded"
@@ -421,7 +422,8 @@ fn a_key_the_entry_s_kind_does_not_take_fails_naming_its_keys() {
         "{}refs = [\"wheel.get\"]\nexamples.1.code = \"[]\"\n",
         fresh()
     );
-    let takes = "summary, keywords, details, goal, steps, examples.<n>.title and source";
+    let takes =
+        "summary, keywords, details, deprecated, goal, steps, examples.<n>.title and source";
     assert_eq!(
         table_problems(&check_zh(&keys)),
         [
@@ -774,6 +776,19 @@ fn missing_translations_are_reported_per_language_with_their_source() {
     );
 }
 
+/// The `source`s of the generated entries and the API entry: each view is a summary.
+fn singleton_source() -> String {
+    hash(json!({ "summary": "Singleton of `game.wheel`." }))
+}
+
+fn turn_source() -> String {
+    hash(json!({ "summary": "Turns the wheel." }))
+}
+
+fn wheel_get_source() -> String {
+    hash(json!({ "summary": "Reads the wheel." }))
+}
+
 #[test]
 fn a_summary_only_translation_is_reported_partial() {
     let s = |t: &str| t.to_string();
@@ -831,8 +846,14 @@ fn luna_docs_report_appends_the_report_as_json_lines() {
                     "state": "missing", "source": turned_source() }),
             json!({ "module": "game.wheel", "lang": "zh-CN", "id": "game-wheel::Wheel",
                     "state": "missing", "source": wheel_source() }),
+            json!({ "module": "game.wheel", "lang": "zh-CN", "id": "game.wheel",
+                    "state": "missing", "source": singleton_source() }),
             json!({ "module": "game.wheel", "lang": "zh-CN", "id": "game.wheel.check",
                     "state": "missing", "source": check_source() }),
+            json!({ "module": "game.wheel", "lang": "zh-CN", "id": "game.wheel.v1.turn",
+                    "state": "missing", "source": turn_source() }),
+            json!({ "module": "game.wheel", "lang": "zh-CN", "id": "wheel.get",
+                    "state": "missing", "source": wheel_get_source() }),
         ]
     );
 }
@@ -1070,13 +1091,157 @@ fn an_example_in_a_component_file_runs_under_check_docs() {
 }
 
 #[test]
-fn a_component_entry_in_a_luna_doc_file_is_refused_naming_its_markdown_file() {
-    let component = "[docs]\n\n[entry game-wheel::Wheel kind=component]\nsummary = \"A wheel.\"\n";
-    let e = luna_app::parse_doc_file(component).unwrap_err();
-    assert!(e.contains("docs/component/Wheel.md"), "{e}");
-    let channel = "[docs]\n\n[entry game-wheel::Turned kind=channel]\nsummary = \"Sent.\"\n";
-    let e = luna_app::parse_doc_file(channel).unwrap_err();
-    assert!(e.contains("docs/channel/Turned.md"), "{e}");
+fn a_luna_doc_file_in_a_docs_directory_is_refused() {
+    let old = "[docs]\n\n[entry wheel.get kind=capability]\nsummary = \"Reads the wheel.\"\n";
+    assert_eq!(
+        problems_with(&[("wheel.luna", old)]),
+        [
+            "`game.wheel`: doc file crates/game-wheel/docs/wheel.luna: a docs directory holds \
+             Markdown files and `<lang>.docs.toml` tables, not this file"
+        ]
+    );
+}
+
+#[test]
+fn an_api_entry_without_a_file_fails_naming_the_path_and_its_params() {
+    assert_eq!(
+        problems_with(&[("api/game.wheel.v1/turn.md", "")]),
+        [
+            "`game.wheel`: api entry `game.wheel.v1.turn` has no doc: write \
+             crates/game-wheel/docs/api/game.wheel.v1/turn.md; its params: by"
+        ]
+    );
+}
+
+/// The wheel table's `turn` file with `body` after its front matter.
+fn turn_file(body: &str) -> String {
+    format!("{COMPLETE}\n{body}")
+}
+
+#[test]
+fn a_param_item_naming_no_param_fails_naming_the_params() {
+    let file = turn_file("## Params\n\n- `bye`: How far.\n");
+    assert_eq!(
+        problems_with(&[("api/game.wheel.v1/turn.md", &file)]),
+        [format!(
+            "`game.wheel`: doc file {TURN_FILE}:9:3: turn has no param \"bye\"; its params: by"
+        )]
+    );
+}
+
+#[test]
+fn an_errors_item_must_name_a_status_the_entry_declares() {
+    let file = turn_file("## Errors\n\n- `NOT_FOUND`: No wheel.\n- `INVALID`: Never.\n");
+    assert_eq!(
+        problems_with(&[("api/game.wheel.v1/turn.md", &file)]),
+        [format!(
+            "`game.wheel`: doc file {TURN_FILE}:10:3: turn declares no status \"INVALID\"; it \
+             declares NOT_FOUND"
+        )]
+    );
+}
+
+#[test]
+fn an_api_file_naming_no_entry_of_a_provided_table_fails_naming_the_nearest() {
+    let turm = COMPLETE.replace("v1.turn", "v1.turm");
+    assert_eq!(
+        problems_with(&[("api/game.wheel.v1/turm.md", &turm)]),
+        [
+            "`game.wheel`: doc file crates/game-wheel/docs/api/game.wheel.v1/turm.md: no api \
+             entry `game.wheel.v1.turm` is provided; nearest: game.wheel.v1.turn"
+        ]
+    );
+}
+
+#[test]
+fn chinese_keywords_in_a_capability_descriptor_fail_check_docs() {
+    KEYWORDS.with(|k| *k.borrow_mut() = vec!["wheel".into(), "轮子".into()]);
+    let problems = check_docs(wheel(COMPLETE, CHECK), "game.wheel").unwrap_err();
+    KEYWORDS.with(|k| k.borrow_mut().clear());
+    assert_eq!(
+        problems,
+        [
+            "`game.wheel`: entry `wheel.get`: keyword `轮子` is not English; move it to \
+             crates/game-wheel/docs/zh-CN.docs.toml"
+        ]
+    );
+}
+
+#[test]
+fn a_capability_without_a_summary_fails_check_docs() {
+    let bare = || {
+        let mut app = App::new();
+        app.add_module(Wheel(COMPLETE, CHECK, Vec::new())).unwrap();
+        app.with_module("game.wheel", |ctx| {
+            let desc = CapabilityDesc::new("wheel.spin", Effects::Mutating);
+            ctx.capability(desc, |_, _| Ok(json!({})))
+        })
+        .unwrap()
+        .unwrap();
+        app
+    };
+    assert_eq!(
+        check_docs(bare, "game.wheel").unwrap_err(),
+        ["`game.wheel`: capability `wheel.spin` has no summary"]
+    );
+}
+
+#[test]
+fn a_table_id_naming_no_capability_of_the_module_fails_naming_the_nearest() {
+    let zh = format!("[\"wheel.gte\"]\n{}", fresh());
+    assert_eq!(
+        table_problems(&zh),
+        [format!(
+            "`game.wheel`: {FILE}:1:2: crates/game-wheel/docs documents no \"wheel.gte\"; \
+             nearest: wheel.get"
+        )]
+    );
+}
+
+#[test]
+fn a_title_key_on_an_entry_that_is_not_a_capability_fails() {
+    let keys = format!("{}title = \"检查\"\n", fresh());
+    let takes =
+        "summary, keywords, details, deprecated, goal, steps, examples.<n>.title and source";
+    assert_eq!(
+        table_problems(&check_zh(&keys)),
+        [format!(
+            "`game.wheel`: {FILE}:4:1: game.wheel.check is an operation; its translation takes \
+             {takes}, not title"
+        )]
+    );
+}
+
+#[test]
+fn a_deprecated_key_on_an_entry_that_is_not_deprecated_fails() {
+    let keys = format!("{}deprecated = \"别用了。\"\n", fresh());
+    assert_eq!(
+        table_problems(&check_zh(&keys)),
+        [format!(
+            "`game.wheel`: {FILE}:4:1: game.wheel.check's English is not deprecated"
+        )]
+    );
+}
+
+#[test]
+fn a_core_capability_translated_outside_luna_app_s_table_fails_naming_that_table() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("docs-root-core-cap");
+    let dir = root.join("crates/luna-abi/docs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let zh = "[\"module.list\"]\nsummary = \"列出模块。\"\nsource = \"0000000000000000\"\n";
+    std::fs::write(dir.join(TABLE), zh).unwrap();
+    let app = move || {
+        let mut app = App::new();
+        app.set_docs_root(Some(root.clone()));
+        app
+    };
+    assert_eq!(
+        check_docs(app, luna_app::CORE).unwrap_err(),
+        [
+            "`luna.core`: crates/luna-abi/docs/zh-CN.docs.toml:1:2: crates/luna-abi/docs \
+             documents no \"module.list\"; crates/luna-app/docs does: translate it in its table"
+        ]
+    );
 }
 
 /// The wheel's Chinese table holding the wheel component's entry with `keys`.
@@ -1114,7 +1279,8 @@ fn a_component_id_in_another_docs_directory_s_table_fails_naming_the_table_that_
 #[test]
 fn goal_or_steps_on_a_component_fails_naming_the_keys_a_component_takes() {
     let keys = format!("{}goal = \"目标。\"\nsteps = [\"一步。\"]\n", fresh_wheel());
-    let takes = "summary, keywords, details, fields.<name>, examples.<n>.title and source";
+    let takes =
+        "summary, keywords, details, deprecated, fields.<name>, examples.<n>.title and source";
     assert_eq!(
         table_problems(&wheel_zh(&keys)),
         [
@@ -1197,7 +1363,7 @@ fn a_summary_only_component_translation_is_reported_partial() {
 }
 
 #[test]
-fn missing_component_and_channel_translations_are_reported_with_their_source() {
+fn missing_translations_of_every_kind_are_reported_with_their_source() {
     let s = |t: &str| t.to_string();
     let report = check_docs(wheel(COMPLETE, CHECK), "game.wheel").unwrap();
     assert_eq!(
@@ -1217,10 +1383,23 @@ fn missing_component_and_channel_translations_are_reported_with_their_source() {
             ),
             (
                 s("zh-CN"),
+                s("game.wheel"),
+                s("missing"),
+                singleton_source()
+            ),
+            (
+                s("zh-CN"),
                 s("game.wheel.check"),
                 s("missing"),
                 check_source()
             ),
+            (
+                s("zh-CN"),
+                s("game.wheel.v1.turn"),
+                s("missing"),
+                turn_source()
+            ),
+            (s("zh-CN"), s("wheel.get"), s("missing"), wheel_get_source()),
         ]
     );
 }

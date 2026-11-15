@@ -355,7 +355,7 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
     let (_, assets) = translations("luna.assets");
     assert_eq!(
         ids(&assets),
-        ["op.assets.edit_files", "op.assets.residency"]
+        ["asset.stats", "op.assets.edit_files", "op.assets.residency"]
     );
     let (_, core) = translations("luna.core");
     assert!(ids(&core).contains(&"op.docs.find".to_string()));

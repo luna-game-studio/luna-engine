@@ -429,6 +429,52 @@ impl App {
             .ok_or_else(|| ModuleError::Unknown(name.to_string()))
     }
 
+    /// What module `i`'s reference docs are joined with besides its components and channels,
+    /// and its capabilities' and singletons' entries.
+    fn declared(&self, i: usize) -> crate::docs::Declared {
+        let rec = &self.modules[i];
+        let name = &rec.manifest.name;
+        let apis = self.apis.descriptions(name);
+        let outputs = apis.iter().flat_map(|d| {
+            let functions = d["functions"].as_array().into_iter().flatten();
+            functions.filter_map(|f| f["output"]["name"].as_str())
+        });
+        let w = &self.registry;
+        let components = outputs.filter(|n| w.component_id_by_name(n).is_some());
+        let components = components.map(str::to_string).collect();
+        let mut generated: Vec<crate::DocEntry> = (self.capabilities.of_module(name))
+            .map(crate::docs::capability_entry)
+            .collect();
+        let mut singletons = rec.singletons.clone();
+        if name == CORE {
+            // What every Registry makes before any module loads belongs to the core, and so
+            // does its own singleton, made when the schedule or an invoke first needs it.
+            singletons.extend(Registry::new().singletons().map(|(n, _)| n.to_string()));
+            singletons.push(CORE.to_string());
+            singletons.dedup();
+        }
+        for s in singletons {
+            let e = w.find_singleton(&s);
+            let held = e
+                .into_iter()
+                .flat_map(|e| w.components().filter(move |(c, _)| w.has(e, *c)));
+            let held = held.map(|(_, d)| d.name.clone()).collect();
+            let blobs = e.into_iter().flat_map(|e| w.blobs_of(e));
+            let blobs: Vec<String> = blobs
+                .filter_map(|(id, _)| w.blob_name(id).map(str::to_string))
+                .collect();
+            generated.push(crate::docs::singleton_entry(&s, name, held, &blobs));
+        }
+        let home = rec.manifest.docs.as_deref();
+        crate::docs::Declared {
+            apis,
+            components,
+            generated,
+            home: home.map(|d| d.trim_end_matches('/').to_string()),
+            ..Default::default()
+        }
+    }
+
     /// The components and channels of other modules that module `i`'s grants do not open.
     fn foreign(&self, i: usize) -> Foreign {
         self.foreign_to(&self.modules[i].manifest.grants, Some(i))
@@ -552,7 +598,10 @@ impl App {
                 .map(|(p, t)| Text::Embedded(p, t))
                 .collect(),
         };
-        self.docs.insert(&rec.manifest.name, files, &self.registry);
+        let declared = self.declared(i);
+        let rec = &self.modules[i];
+        self.docs
+            .insert(&rec.manifest.name, files, &self.registry, declared);
         self.modules[i].state = ModuleState::Enabled;
         self.announce(i);
         Ok(())
@@ -608,13 +657,14 @@ impl App {
     }
 
     /// The entries of every enabled module read from Markdown, in English, by module: its
-    /// operations, and its components and channels joined with their descriptors. What a pack
-    /// ships.
+    /// operations, and its reference docs joined with their declarations (components, channels,
+    /// API entries, host and C functions). What a pack ships; capabilities and singletons are
+    /// generated wherever the module runs.
     pub fn markdown_entries(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
         let modules = self.docs.modules();
         let entries = modules.map(|(m, d)| {
-            let from_markdown = ["operation", "component", "channel"];
-            let list = (d.entries.iter()).filter(|e| from_markdown.contains(&e.kind.as_str()));
+            let generated = ["capability", "singleton"];
+            let list = (d.entries.iter()).filter(|e| !generated.contains(&e.kind.as_str()));
             (m.to_string(), list.cloned().collect::<Vec<_>>())
         });
         entries.filter(|(_, list)| !list.is_empty()).collect()
@@ -651,6 +701,7 @@ impl App {
             )));
         }
         let before = registered(&self.registry);
+        let caps = self.capabilities.version();
         let foreign = self.foreign(i);
         let (earlier, rest) = self.modules.split_at_mut(i);
         let rec = &mut rest[0];
@@ -671,13 +722,15 @@ impl App {
         rec.systems.extend(ctx.systems);
         rec.hooks.extend(ctx.hooks);
         let new = registered_since(&self.registry, before);
-        // What it registers now may be what its component and channel files document.
-        if !new.components.is_empty() || !new.channels.is_empty() {
-            self.docs.declare(name, &self.registry);
-        }
+        let documented = !new.components.is_empty() || !new.channels.is_empty();
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);
+        // What it registers now may be what its reference files document, or a capability.
+        if documented || self.capabilities.version() != caps {
+            let declared = self.declared(i);
+            self.docs.declare(name, &self.registry, declared);
+        }
         Ok(r)
     }
 

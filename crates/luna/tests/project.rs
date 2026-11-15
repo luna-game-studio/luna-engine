@@ -130,7 +130,6 @@ fn module_dirs_load_native_and_script_module_manifests() {
             ),
             ("modules/script/script.luna", script_manifest),
             ("modules/script/script.ts", "export function load() {}\n"),
-            ("modules/script/docs/notes.luna", "[docs]\n"),
             ("modules/native/counter.luna", COUNTER),
         ],
     );

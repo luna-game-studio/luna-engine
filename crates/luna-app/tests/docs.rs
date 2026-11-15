@@ -1,6 +1,6 @@
 use luna_app::{
-    App, CapError, CapabilityDesc, DocEntry, DocExample, DocFile, Effects, Module, ModuleContext,
-    ModuleError, ModuleManifest, parse_operation,
+    App, CapError, CapabilityDesc, DocEntry, DocExample, DocFile, Effects, Example, Module,
+    ModuleContext, ModuleError, ModuleManifest, parse_operation,
 };
 use luna_ecs::{ChannelDesc, ComponentDesc, FieldDesc, FieldHint, ScalarKind, Unit};
 use serde_json::{Value, json};
@@ -194,14 +194,49 @@ fn a_step_holding_a_list_a_code_block_or_a_second_paragraph_is_refused_naming_it
     assert_eq!(parse_operation(&loose).unwrap().steps.len(), 2);
 }
 
-const SPIN_DOCS: &str = r#"
-[docs]
+/// The spin module's API table: `get` reads a wheel's speed, `reset` (deprecated) its wheel.
+const SPIN_API: &str = r#"{
+  "api": {"name": "game.spin.v1", "minor": 1},
+  "functions": [
+    {"name": "get", "since": 1, "thread": "chunk", "status": ["OK", "NOT_FOUND", "INVALID"],
+     "input": {"name": "game-spin::SpinRef", "size": 8, "align": 8,
+               "fields": [{"name": "target", "offset": 0, "kind": "entity", "count": 1}]},
+     "output": {"name": "game-spin::Speed", "size": 8, "align": 4,
+                "fields": [{"name": "speed", "offset": 0, "kind": "f32", "count": 1},
+                           {"name": "turns", "offset": 4, "kind": "u32", "count": 1}]}},
+    {"name": "reset", "since": 0, "thread": "exclusive", "status": ["OK"],
+     "deprecated": "Set the speed with script.eval.",
+     "input": {"name": "game-spin::SpinRef", "size": 8, "align": 8,
+               "fields": [{"name": "target", "offset": 0, "kind": "entity", "count": 1}]},
+     "output": {"name": "game-spin::Wheel", "size": 24, "align": 4,
+                "fields": [{"name": "angle", "offset": 0, "kind": "f32", "count": 1},
+                           {"name": "speed", "offset": 4, "kind": "f32", "count": 1},
+                           {"name": "spokes", "offset": 8, "kind": "u32", "count": 4}]}}
+  ]
+}"#;
 
-[entry spin.get kind=capability]
-summary = "Reads how fast the wheel spins."
-since = "0.1.0"
-see_also = [game.spin.speed_up]
+const GET_FILE: &str = "api/game.spin.v1/get.md";
+const GET: &str = r#"+++
+id = "game.spin.v1.get"
+summary = "How fast it turns."
++++
+
+Reads the speed.
+
+## Params
+
+- `target`: What turns.
+
+## Returns
+
+- `speed`: Turns per second.
+
+## Errors
+
+- `NOT_FOUND`: `target` turns nothing.
 "#;
+
+const RESET: &str = "+++\nid = \"game.spin.v1.reset\"\nsummary = \"Stops it.\"\n+++\n";
 
 /// The layout of the spin module's wheel, and of the record of its `Turned` channel: an angle in
 /// radians, a speed and four spokes.
@@ -233,13 +268,14 @@ impl Module for Spin {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest {
             docs: Some("crates/game-spin/docs".into()),
-            ..ModuleManifest::new("game.spin", "0.2.0")
+            ..ModuleManifest::new("game.spin", "0.2.0").provides_api("game.spin.v1", 1)
         }
     }
     fn docs(&self) -> Vec<DocFile> {
         let mut files = vec![
-            ("crates/game-spin/docs/spin.luna", SPIN_DOCS),
             ("crates/game-spin/docs/speed_up.md", SPEED_UP),
+            ("crates/game-spin/docs/api/game.spin.v1/get.md", GET),
+            ("crates/game-spin/docs/api/game.spin.v1/reset.md", RESET),
         ];
         for f in &self.0 {
             match files.iter_mut().find(|g| g.0 == f.0) {
@@ -250,17 +286,28 @@ impl Module for Spin {
         files
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let settings = ctx.singleton();
         let registry = ctx.registry();
-        registry.register_dynamic(wheel_desc("game-spin::Wheel"))?;
+        let wheel = registry.register_dynamic(wheel_desc("game-spin::Wheel"))?;
+        registry.insert_raw(settings, &[(wheel, &[0; 24])])?;
+        let marks = registry.register_blob("game-spin::marks");
+        registry.set_blob(settings, marks, &b"1"[..]);
         registry.register_channel(ChannelDesc {
             record: wheel_desc("game-spin::Turned"),
             capacity: 8,
             payload_bytes: 0,
         })?;
+        ctx.provide_api(SPIN_API, |_| 0)?;
         ctx.capability(
             CapabilityDesc {
                 title: "Get spin".into(),
-                summary: "How fast the wheel spins.".into(),
+                summary: "Reads how fast the wheel spins.".into(),
+                description: "Gives the wheel's `speed`.".into(),
+                input_schema: json!({ "type": "object", "properties": {
+                    "wheel": { "type": "integer", "description": "The wheel's entity." } } }),
+                examples: vec![Example::new(json!({}), "the speed now")],
+                since: "0.1.0".into(),
+                docs: vec!["game.spin.speed_up".into()],
                 ..CapabilityDesc::new("spin.get", Effects::ReadOnly)
             },
             |_, _| Ok(json!({ "speed": 1.0 })),
@@ -342,9 +389,14 @@ fn search_filters_by_module_kind_and_since() {
         search(&mut app, q(json!({ "kind": "operation" }))),
         ["game.spin.speed_up"]
     );
+    // The API entries' `since` is their table's version, 1.1 and 1.0.
     assert_eq!(
         search(&mut app, q(json!({ "since": "0.2.0" }))),
-        ["game.spin.speed_up"]
+        [
+            "game.spin.speed_up",
+            "game.spin.v1.get",
+            "game.spin.v1.reset"
+        ]
     );
     assert!(search(&mut app, q(json!({ "module": "luna.core" }))).is_empty());
     assert_eq!(
@@ -358,7 +410,13 @@ fn an_empty_query_lists_every_entry_that_passes_the_filters_in_id_order() {
     let mut app = spinning();
     assert_eq!(
         search(&mut app, json!({ "query": "", "module": "game.spin" })),
-        ["game.spin.speed_up", "spin.get"]
+        [
+            "game.spin",
+            "game.spin.speed_up",
+            "game.spin.v1.get",
+            "game.spin.v1.reset",
+            "spin.get"
+        ]
     );
     assert_eq!(
         search(
@@ -402,14 +460,6 @@ fn a_capability_without_an_entry_is_still_found_by_its_descriptor() {
     assert_eq!(got["entry"]["summary"], "Teleports the player.");
 }
 
-const DIAL_DOCS: &str = r#"
-[docs]
-
-[entry dial.turn.set kind=capability]
-summary = "Turns the dial: sets the dial's turn."
-
-"#;
-
 const DIAL_FILE: &str = "+++\nid = \"game-dial::Dial\"\n\
                          summary = \"Where a dial points; set it to turn the dial.\"\n+++\n\n\
                          ## Example\n\n```eval\nreturn 1;\n```\n";
@@ -421,10 +471,7 @@ impl Module for Dial {
         ModuleManifest::new("game.dial", "0.1.0")
     }
     fn docs(&self) -> Vec<DocFile> {
-        vec![
-            ("crates/game-dial/docs/dial.luna", DIAL_DOCS),
-            ("crates/game-dial/docs/component/Dial.md", DIAL_FILE),
-        ]
+        vec![("crates/game-dial/docs/component/Dial.md", DIAL_FILE)]
     }
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         ctx.registry()
@@ -432,7 +479,7 @@ impl Module for Dial {
         ctx.capability(
             CapabilityDesc {
                 title: "Turn dial".into(),
-                summary: "Turns the dial.".into(),
+                summary: "Turns the dial: sets the dial's turn.".into(),
                 deprecated: Some("Use script.eval: set `game-dial::Dial`.".into()),
                 ..CapabilityDesc::new("dial.turn.set", Effects::Mutating)
             },
@@ -482,24 +529,89 @@ fn docs_are_read_from_the_docs_root_when_one_is_set() {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("docs-root");
     let dir = root.join("crates/game-spin/docs");
     std::fs::create_dir_all(&dir).unwrap();
-    let edited = SPIN_DOCS.replace("Reads how fast", "Tells how fast");
-    std::fs::write(dir.join("spin.luna"), edited).unwrap();
+    let edited = SPEED_UP.replace("Make the wheel", "Have the wheel");
+    std::fs::write(dir.join("speed_up.md"), edited).unwrap();
 
     let mut app = spinning();
     app.set_docs_root(Some(root));
-    let got = get(&mut app, "spin.get").unwrap();
-    assert_eq!(got["entry"]["summary"], "Tells how fast the wheel spins.");
+    let got = get(&mut app, "game.spin.speed_up").unwrap();
+    assert_eq!(got["entry"]["summary"], "Have the wheel spin faster.");
 
     app.set_docs_root(None);
-    let got = get(&mut app, "spin.get").unwrap();
-    assert_eq!(got["entry"]["summary"], "Reads how fast the wheel spins.");
+    let got = get(&mut app, "game.spin.speed_up").unwrap();
+    assert_eq!(got["entry"]["summary"], "Make the wheel spin faster.");
 }
 
 #[test]
-fn an_operation_in_a_luna_doc_file_is_refused_naming_the_markdown_form() {
-    let old = "[docs]\n\n[entry op.x kind=operation]\nsummary = \"X.\"\ngoal = \"X.\"\n";
-    let e = luna_app::parse_doc_file(old).unwrap_err();
-    assert!(e.contains("docs/<name>.md"), "{e}");
+fn an_api_entry_file_gives_its_param_and_result_descriptions_with_types_from_the_description() {
+    let mut app = spinning();
+    let e = &get(&mut app, "game.spin.v1.get").unwrap()["entry"];
+    assert_eq!(e["kind"], "api");
+    assert_eq!(e["summary"], "How fast it turns.");
+    assert_eq!(e["details"], "Reads the speed.");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "target", "type": "entity", "summary": "What turns."}])
+    );
+    assert_eq!(e["returns"], "game-spin::Speed");
+    assert_eq!(
+        e["fields"],
+        json!([{"name": "speed", "type": "f32", "summary": "Turns per second."},
+               {"name": "turns", "type": "u32"}])
+    );
+}
+
+#[test]
+fn an_api_entry_s_statuses_since_and_deprecation_come_from_the_description() {
+    let mut app = spinning();
+    let e = &get(&mut app, "game.spin.v1.get").unwrap()["entry"];
+    assert_eq!(
+        e["errors"],
+        json!([{"status": "NOT_FOUND", "when": "`target` turns nothing."},
+               {"status": "INVALID"}])
+    );
+    assert_eq!(e["since"], "1.1", "table v1, minor 1");
+    assert!(e.get("deprecated").is_none(), "{e}");
+    let e = &get(&mut app, "game.spin.v1.reset").unwrap()["entry"];
+    assert_eq!(e["since"], "1.0");
+    assert_eq!(e["deprecated"], "Set the speed with script.eval.");
+    assert!(e.get("errors").is_none(), "only OK: {e}");
+}
+
+#[test]
+fn an_api_entry_without_items_is_served_with_its_params_and_results_types() {
+    let bare = "+++\nid = \"game.spin.v1.get\"\nsummary = \"How fast it turns.\"\n+++\n";
+    let mut app = spinning_with(&[(GET_FILE, bare)]);
+    let e = &get(&mut app, "game.spin.v1.get").unwrap()["entry"];
+    assert_eq!(e["params"], json!([{"name": "target", "type": "entity"}]));
+    assert_eq!(e["returns"], "game-spin::Speed");
+    assert_eq!(
+        e["fields"],
+        json!([{"name": "speed", "type": "f32"}, {"name": "turns", "type": "u32"}])
+    );
+    assert_eq!(
+        e["errors"],
+        json!([{"status": "NOT_FOUND"}, {"status": "INVALID"}])
+    );
+}
+
+#[test]
+fn an_output_record_with_its_own_component_file_takes_no_returns_section() {
+    let mut app = spinning();
+    let e = &get(&mut app, "game.spin.v1.reset").unwrap()["entry"];
+    assert_eq!(e["returns"], "game-spin::Wheel");
+    assert!(e.get("fields").is_none(), "its own entry has them: {e}");
+    let returns = format!("{RESET}\n## Returns\n\n- `angle`: Where it points.\n");
+    let files = [("api/game.spin.v1/reset.md", returns.leak() as &str)];
+    let problems = luna_app::testing::check_docs(|| spinning_with(&files), "game.spin");
+    let problems = problems.unwrap_err();
+    assert!(
+        problems.iter().any(|p| p.contains(
+            "reset.md:6:1: game-spin::Wheel has its own entry, so reset's file takes no \
+             `## Returns`"
+        )),
+        "{problems:?}"
+    );
 }
 
 #[test]
@@ -900,7 +1012,9 @@ fn hits_of_one_entry_in_two_languages_merge_into_one_hit() {
     );
     assert_eq!(found["total"], ids.len());
     let listing = search(&mut app, json!({ "query": "", "module": "game.spin" }));
-    assert_eq!(listing, ["game.spin.speed_up", "spin.get"]);
+    let api = ["game.spin.v1.get", "game.spin.v1.reset"];
+    let ops = ["game.spin", "game.spin.speed_up"];
+    assert_eq!(listing, [&ops[..], &api[..], &["spin.get"]].concat());
 }
 
 #[test]
@@ -1467,6 +1581,10 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
         "docs/assets/b.md",
         "docs/assets/fr.docs.toml",
         "docs/assets/channel/B.md",
+        "docs/api/game.two.v1/get.md",
+        "docs/api/stray.md",
+        "docs/host_function/log.md",
+        "docs/c_function/luna_app_create.md",
     ] {
         std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
         std::fs::write(dir.join(file), "").unwrap();
@@ -1477,7 +1595,14 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
         [
             (
                 "crates/game-two/docs".to_string(),
-                vec![s("a.md"), s("component/A.md"), s("zh-CN.docs.toml")]
+                vec![
+                    s("a.md"),
+                    s("api/game.two.v1/get.md"),
+                    s("c_function/luna_app_create.md"),
+                    s("component/A.md"),
+                    s("host_function/log.md"),
+                    s("zh-CN.docs.toml")
+                ]
             ),
             (
                 s("assets"),
@@ -1488,6 +1613,17 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
                 ]
             ),
         ]
+    );
+    // Another crate's docs directory, as the core lists luna-abi's, keeps its own path.
+    let other = root.join("crates/game-abi/docs/c_function");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("x.md"), "").unwrap();
+    assert_eq!(
+        luna_abi::docs::files(&dir, &["../game-abi/docs"]),
+        [(
+            "crates/game-abi/docs".to_string(),
+            vec!["crates/game-abi/docs/c_function/x.md".to_string()]
+        )]
     );
 }
 
@@ -1505,4 +1641,351 @@ fn installing_a_docs_directory_leaves_none_of_an_earlier_install() {
     let text = std::fs::read_to_string(to.join("component/Wheel.md")).unwrap();
     assert_eq!(text, "now");
     assert!(!to.join("component/Gone.md").exists());
+}
+
+/// `GET`'s `source`: its view holds its described param, field and status.
+fn get_source() -> String {
+    hash(json!({
+        "summary": "How fast it turns.",
+        "details": "Reads the speed.",
+        "params": {"target": "What turns."},
+        "fields": {"speed": "Turns per second."},
+        "errors": {"NOT_FOUND": "`target` turns nothing."},
+    }))
+}
+
+#[test]
+fn an_api_entry_translation_replaces_its_param_result_and_error_descriptions() {
+    let zh = format!(
+        "[\"game.spin.v1.get\"]\nsummary = \"它转得多快。\"\nparams.target = \"转动的东西。\"\n\
+         fields.speed = \"每秒的圈数。\"\nerrors.NOT_FOUND = \"`target` 什么也不转。\"\n\
+         source = \"{}\"\n",
+        get_source()
+    );
+    let mut app = spinning_with(&[(TABLE, &zh)]);
+    let e = &get_in(&mut app, "game.spin.v1.get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["summary"], "它转得多快。");
+    assert_eq!(e["details"], "Reads the speed.", "left out: English");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "target", "type": "entity", "summary": "转动的东西。"}])
+    );
+    assert_eq!(
+        e["fields"],
+        json!([{"name": "speed", "type": "f32", "summary": "每秒的圈数。"},
+               {"name": "turns", "type": "u32"}])
+    );
+    assert_eq!(
+        e["errors"],
+        json!([{"status": "NOT_FOUND", "when": "`target` 什么也不转。"},
+               {"status": "INVALID"}])
+    );
+}
+
+/// `spin.get`'s `source`: its view is its descriptor's text.
+fn spin_get_source() -> String {
+    hash(json!({
+        "summary": "Reads how fast the wheel spins.",
+        "title": "Get spin",
+        "details": "Gives the wheel's `speed`.",
+        "params": {"wheel": "The wheel's entity."},
+        "examples": {"1": {"title": "the speed now"}},
+    }))
+}
+
+fn spin_get_zh() -> String {
+    format!(
+        "[\"spin.get\"]\ntitle = \"读取转速\"\nsummary = \"读取轮子转得多快。\"\n\
+         details = \"给出轮子的 `speed`。\"\nparams.wheel = \"轮子的实体。\"\n\
+         examples.1.title = \"现在的转速\"\nsource = \"{}\"\n",
+        spin_get_source()
+    )
+}
+
+#[test]
+fn a_capability_translation_in_its_module_s_table_covers_its_title_details_params_and_example_titles()
+ {
+    let zh = spin_get_zh();
+    let mut app = spinning_with(&[(TABLE, &zh)]);
+    let e = &get_in(&mut app, "spin.get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["title"], "读取转速");
+    assert_eq!(e["summary"], "读取轮子转得多快。");
+    assert_eq!(e["details"], "给出轮子的 `speed`。");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "wheel", "type": "integer", "summary": "轮子的实体。"}])
+    );
+    assert_eq!(e["examples"][0]["title"], "现在的转速");
+    assert_eq!(e["examples"][0]["code"], r#"[{"args":{},"id":"spin.get"}]"#);
+    let hit = &hits(&mut app, json!({ "query": "转速", "lang": "zh-CN" }))[0];
+    assert_eq!(
+        (&hit["id"], &hit["title"]),
+        (&json!("spin.get"), &json!("读取转速"))
+    );
+}
+
+#[test]
+fn docs_get_serves_a_chinese_capability_entry_with_its_descriptor_in_english() {
+    let zh = spin_get_zh();
+    let mut app = spinning_with(&[(TABLE, &zh)]);
+    let got = get_in(&mut app, "spin.get", "zh-CN").unwrap();
+    assert_eq!(got["entry"]["title"], "读取转速");
+    let cap = &got["capability"];
+    assert_eq!(cap["title"], "Get spin");
+    assert_eq!(cap["summary"], "Reads how fast the wheel spins.");
+    assert_eq!(cap["description"], "Gives the wheel's `speed`.");
+    assert_eq!(
+        cap["input_schema"]["properties"]["wheel"]["description"],
+        "The wheel's entity."
+    );
+}
+
+#[test]
+fn a_singleton_s_entry_names_the_components_it_holds() {
+    let mut app = spinning();
+    let e = &get(&mut app, "game.spin").unwrap()["entry"];
+    assert_eq!(e["kind"], "singleton");
+    assert_eq!(
+        e["summary"],
+        "Singleton of `game.spin` holding `Wheel` and the blob `marks`."
+    );
+    assert_eq!(e["see_also"], json!(["game-spin::Wheel"]));
+}
+
+#[test]
+fn a_capability_s_entry_is_generated_from_its_descriptor() {
+    let mut app = spinning();
+    let e = &get(&mut app, "spin.get").unwrap()["entry"];
+    assert_eq!(e["kind"], "capability");
+    assert_eq!(e["title"], "Get spin");
+    assert_eq!(e["summary"], "Reads how fast the wheel spins.");
+    assert_eq!(e["details"], "Gives the wheel's `speed`.");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "wheel", "type": "integer", "summary": "The wheel's entity."}])
+    );
+    assert_eq!(e["examples"][0]["lang"], "invoke");
+    assert_eq!(e["examples"][0]["title"], "the speed now");
+    assert_eq!(e["see_also"], json!(["game.spin.speed_up"]));
+    assert_eq!(e["since"], "0.1.0");
+}
+
+/// The English view of a served host or C function entry: its text under a translation's keys.
+fn function_view(e: &Value) -> Value {
+    let mut view = json!({ "summary": e["summary"] });
+    if let Some(d) = e.get("details") {
+        view["details"] = d.clone();
+    }
+    let params = e["params"].as_array().unwrap().iter();
+    let params =
+        params.filter_map(|p| Some((p["name"].as_str()?.to_string(), p.get("summary")?.clone())));
+    let params: serde_json::Map<String, Value> = params.collect();
+    if !params.is_empty() {
+        view["params"] = Value::Object(params);
+    }
+    let errors = e["errors"].as_array().into_iter().flatten();
+    let errors: serde_json::Map<String, Value> = errors
+        .map(|x| (x["status"].as_str().unwrap().to_string(), x["when"].clone()))
+        .collect();
+    if !errors.is_empty() {
+        view["errors"] = Value::Object(errors);
+    }
+    if e["returns"].as_str().unwrap().contains(' ') {
+        view["returns"] = e["returns"].clone();
+    }
+    view
+}
+
+/// A core App reading the doc files at these paths under the docs root from `files`.
+#[cfg(not(target_arch = "wasm32"))]
+fn core_with(name: &str, files: &[(&str, &str)]) -> App {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, text) in files {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let mut app = App::new();
+    app.set_docs_root(Some(root));
+    app
+}
+
+const ABI_TABLE: &str = "crates/luna-abi/docs/zh-CN.docs.toml";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_c_function_translation_in_luna_abi_s_table_is_served_in_chinese() {
+    let english = get(&mut App::new(), "luna_docs_get").unwrap()["entry"].clone();
+    let zh = format!(
+        "[luna_docs_get]\nsummary = \"把已加载模块的文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 能力返回的一样。\"\n\
+         params.id_len = \"`id` 的字节数。\"\nerrors.NOT_FOUND = \"没有已加载的模块为 `id` 写文档\"\n\
+         source = \"{}\"\n",
+        hash(function_view(&english))
+    );
+    let mut app = core_with("abi-table", &[(ABI_TABLE, &zh)]);
+    let e = &get_in(&mut app, "luna_docs_get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(
+        e["summary"],
+        "把已加载模块的文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 能力返回的一样。"
+    );
+    assert_eq!(
+        e["params"][2],
+        json!({"name": "id_len", "type": "size_t", "summary": "`id` 的字节数。"})
+    );
+    assert_eq!(e["params"][0]["summary"], "The App.", "left out: English");
+    assert_eq!(e["errors"][0]["when"], "没有已加载的模块为 `id` 写文档");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_host_function_returns_key_replaces_its_returns_paragraph() {
+    let log = "crates/luna-abi/docs/host_function/log.md";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(root.join(log)).unwrap()
+        + "\n## Returns\n\nNothing: the line is written.\n";
+    let english = get(&mut core_with("abi-returns-en", &[(log, &text)]), "log").unwrap();
+    let english = &english["entry"];
+    assert_eq!(english["returns"], "Nothing: the line is written.");
+    let zh = format!(
+        "[log]\nsummary = \"按 `level` 记录一条 UTF-8 消息（0 错误，1 警告，2 信息，3 调试）。\"\n\
+         returns = \"无：这一行已写出。\"\nsource = \"{}\"\n",
+        hash(function_view(english))
+    );
+    let mut app = core_with("abi-returns", &[(log, &text), (ABI_TABLE, &zh)]);
+    let e = &get_in(&mut app, "log", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["returns"], "无：这一行已写出。");
+    assert_eq!(e["params"][0]["type"], "uint32_t");
+}
+
+/// `fresh` serving, as a packed project does, the Markdown entries and Chinese translations
+/// `app` would pack.
+fn packed(app: &mut App, mut fresh: App) -> App {
+    let entries = app.markdown_entries().into_iter();
+    let mut pack: Vec<(String, String)> = entries
+        .map(|(m, e)| (m, serde_json::to_string(&e).unwrap()))
+        .collect();
+    let tables = app.translations("zh-CN").into_iter();
+    pack.extend(tables.map(|(m, t)| (format!("{m}.zh-CN"), t.to_string())));
+    fresh.set_pack_docs(pack);
+    fresh
+}
+
+/// The log host function's file with a `## Returns` paragraph, and a Chinese table translating
+/// it and `luna_docs_get`.
+#[cfg(not(target_arch = "wasm32"))]
+fn translated_functions(name: &str, returns: &str) -> App {
+    let log = "crates/luna-abi/docs/host_function/log.md";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text =
+        std::fs::read_to_string(root.join(log)).unwrap() + &format!("\n## Returns\n\n{returns}\n");
+    let english = get(
+        &mut core_with(&format!("{name}-en"), &[(log, &text)]),
+        "log",
+    )
+    .unwrap();
+    assert_eq!(english["entry"]["returns"], returns);
+    let c = get(&mut App::new(), "luna_docs_get").unwrap()["entry"].clone();
+    let zh = format!(
+        "[log]\nsummary = \"按 `level` 记录一条消息。\"\nreturns = \"无：这一行已写出。\"\nsource = \"{}\"\n\n\
+         [luna_docs_get]\nsummary = \"把文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 一样。\"\n\
+         params.id_len = \"`id` 的字节数。\"\nsource = \"{}\"\n",
+        hash(function_view(&english["entry"])),
+        hash(function_view(&c))
+    );
+    core_with(name, &[(log, &text), (ABI_TABLE, &zh)])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_returns_paragraph_ending_in_a_parenthesis_is_prose() {
+    let mut app = translated_functions("abi-returns-paren", "Nothing (the line is written)");
+    let e = &get_in(&mut app, "log", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["returns"], "无：这一行已写出。");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_packed_app_serves_host_and_c_function_entries_and_their_translations() {
+    let mut app = translated_functions("abi-packed", "Nothing: the line is written.");
+    let mut packed = packed(&mut app, App::new());
+    let log = &get_in(&mut packed, "log", "zh-CN").unwrap()["entry"];
+    assert_eq!((&log["lang"], log.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(log["returns"], "无：这一行已写出。");
+    assert_eq!(log["params"][0]["type"], "uint32_t");
+    let c = &get_in(&mut packed, "luna_docs_get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&c["lang"], c.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(
+        c["summary"],
+        "把文档条目 `id` 以 JSON 写到 `out`，与 `docs.get` 一样。"
+    );
+    assert_eq!(
+        c["params"][2],
+        json!({"name": "id_len", "type": "size_t", "summary": "`id` 的字节数。"})
+    );
+    let english = &get(&mut packed, "log").unwrap()["entry"];
+    assert_eq!(english["returns"], "Nothing: the line is written.");
+}
+
+#[test]
+fn a_packed_app_serves_api_entries_and_their_translations() {
+    let zh = format!(
+        "[\"game.spin.v1.get\"]\nsummary = \"它转得多快。\"\nparams.target = \"转动的东西。\"\n\
+         fields.speed = \"每秒的圈数。\"\nerrors.NOT_FOUND = \"`target` 什么也不转。\"\n\
+         source = \"{}\"\n",
+        get_source()
+    );
+    let mut fresh = App::new();
+    fresh.add_module(Spin(Vec::new())).unwrap();
+    let mut packed = packed(&mut spinning_with(&[(TABLE, &zh)]), fresh);
+    let e = &get_in(&mut packed, "game.spin.v1.get", "zh-CN").unwrap()["entry"];
+    assert_eq!((&e["lang"], e.get("stale")), (&json!("zh-CN"), None));
+    assert_eq!(e["summary"], "它转得多快。");
+    assert_eq!(
+        e["params"],
+        json!([{"name": "target", "type": "entity", "summary": "转动的东西。"}])
+    );
+    assert_eq!(e["errors"][0]["when"], "`target` 什么也不转。");
+    let english = &get(&mut packed, "game.spin.v1.get").unwrap()["entry"];
+    assert_eq!(english["since"], "1.1");
+}
+
+/// The counter module linked in, its embedded files with a Chinese table translating its
+/// `counter.spawn` capability.
+fn linked_counter_with_table() -> App {
+    let linked = luna_example_hot_counter::linked();
+    let (dir, files) = linked.doc_files[0];
+    let table = format!(
+        "[\"counter.spawn\"]\nsummary = \"生成一个计数器。\"\nsource = \"{}\"\n",
+        "0".repeat(16)
+    );
+    let mut files = files.to_vec();
+    files.push((format!("{dir}/zh-CN.docs.toml").leak(), table.leak()));
+    let doc_files: &'static [_] = vec![(dir, &*files.leak())].leak();
+    let mut app = App::new();
+    app.add_linked_module(luna_app::LinkedModule {
+        doc_files,
+        ..linked
+    })
+    .unwrap();
+    app
+}
+
+#[test]
+fn a_linked_module_translates_its_capabilities_in_the_table_beside_its_embedded_files() {
+    let mut app = linked_counter_with_table();
+    let e = &get_in(&mut app, "counter.spawn", "zh-CN").unwrap()["entry"];
+    assert_eq!(e["lang"], "zh-CN", "{e}");
+    assert_eq!(e["summary"], "生成一个计数器。");
+    let problems = luna_app::testing::check_docs(linked_counter_with_table, "counter")
+        .err()
+        .unwrap_or_default();
+    assert!(
+        !problems.iter().any(|p| p.contains("counter.spawn")),
+        "{problems:?}"
+    );
 }

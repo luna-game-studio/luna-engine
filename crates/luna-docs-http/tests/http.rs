@@ -12,15 +12,6 @@ use luna_app::{
 use luna_docs_http::{DocsHttp, MODULE};
 use serde_json::{Value, json};
 
-const SPIN_DOCS: &str = r#"
-[docs]
-
-[entry spin.get kind=capability]
-summary = "Reads how fast the wheel spins."
-see_also = [game.spin.speed_up]
-errors = [{status = NOT_FOUND, when = "There is no wheel."}]
-"#;
-
 const SPEED_UP: &str = r#"+++
 id = "game.spin.speed_up"
 summary = "Make the wheel spin <faster>."
@@ -48,7 +39,6 @@ impl Module for Spin {
     }
     fn docs(&self) -> Vec<DocFile> {
         vec![
-            ("crates/game-spin/docs/spin.luna", SPIN_DOCS),
             ("crates/game-spin/docs/speed_up.md", SPEED_UP),
             ("crates/game-spin/docs/zh-CN.docs.toml", SPEED_UP_ZH),
         ]
@@ -57,7 +47,10 @@ impl Module for Spin {
         ctx.capability(
             CapabilityDesc {
                 title: "Get spin".into(),
-                summary: "How fast the wheel spins.".into(),
+                summary: "Reads how fast the wheel spins.".into(),
+                description: "Gives the wheel's speed in turns per second.".into(),
+                examples: vec![luna_app::Example::new(json!({}), "the speed now")],
+                docs: vec!["game.spin.speed_up".into()],
                 ..CapabilityDesc::new("spin.get", Effects::ReadOnly)
             },
             |_, _| Ok(json!({ "speed": 1.0 })),
@@ -155,14 +148,18 @@ fn serves_the_index_entry_pages_and_search_results() {
         spin.contains("href=\"../entry/game.spin.speed_up.html\""),
         "see_also: {spin}"
     );
+    let c_get = page(&mut app, port, "/en/entry/luna_docs_get.html");
     assert!(
-        spin.contains("href=\"../status.html#NOT_FOUND\""),
-        "status link: {spin}"
+        c_get.contains("href=\"../status.html#NOT_FOUND\""),
+        "status link: {c_get}"
     );
     assert!(
         spin.contains("Get spin"),
         "the capability's descriptor: {spin}"
     );
+    for once in ["turns per second", "the speed now"] {
+        assert_eq!(spin.matches(once).count(), 1, "{once} shown once: {spin}");
+    }
 
     let found = page(&mut app, port, "/en/search.html?q=wheel+spins");
     assert!(found.contains("href=\"entry/spin.get.html\""), "{found}");

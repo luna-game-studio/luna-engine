@@ -1,7 +1,6 @@
 [api luna.ui.api.v1 minor=1]
 
 [function drag_force since=0 thread=exclusive]
-doc = "Starts a drag from UI node `source` without a press: its blob `luna-ui::drag_data` is the payload, of kind symbol `kind`, shown under the pointer by `preview` unless it is 0; the next left press drops it on the pressed node. `NOT_FOUND` if `source` is not a UI node, `CONFLICT` while another drag is in progress, `INVALID` if `preview` cannot be shown (it holds `source`)."
 status = [OK, NOT_FOUND, CONFLICT, INVALID]
 input.name = luna-ui::ForceDrag
 input.size = 24
@@ -17,7 +16,6 @@ output.align = 1
 output.fields = []
 
 [function drag_cancel since=0 thread=exclusive]
-doc = "Ends the drag in progress, if any, without a drop: `luna-ui::UiDrag` on the `luna.ui` singleton reads not dragging and not successful, and the source emits `drag_end` with `i0` 0."
 status = [OK]
 input.name = luna-ui::Empty
 input.size = 0
@@ -29,7 +27,6 @@ output.align = 1
 output.fields = []
 
 [function range_set since=1 thread=exclusive]
-doc = "Sets the value of the value widget `node` (any UI node with `luna-ui::UiRange`) and of the ranges sharing it, snapped, rounded and clamped as the range says. Unless `silent`, a change emits `value_changed` (`f0` the value) from each of them. `NOT_FOUND` if `node` is not a UI node with a range."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::RangeSet
 input.size = 24
@@ -45,7 +42,6 @@ output.align = 1
 output.fields = []
 
 [function button_press since=1 thread=exclusive]
-doc = "Presses button `node` as an accessibility click does: a toggle button flips (turning on, it unpresses the rest of its group, which emits `pressed` with `item` the button) and emits `toggled`, then the button emits `pressed`; no `button_down` or `button_up`. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`, `FAILED` if it is disabled."
 status = [OK, NOT_FOUND, FAILED]
 input.name = luna-ui::ButtonPress
 input.size = 8
@@ -57,7 +53,6 @@ output.align = 1
 output.fields = []
 
 [function button_set_pressed since=1 thread=exclusive]
-doc = "Turns toggle button `node` on (`pressed` 1) or off (0); nothing changes outside toggle mode. Unless `silent` is 1, a change emits `toggled`, and turning on first unpresses the rest of its group, whose `pressed` names the button. `NOT_FOUND` if `node` has no `luna-ui::UiPressable`."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::ButtonSetPressed
 input.size = 16

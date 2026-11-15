@@ -87,7 +87,7 @@ pub(crate) fn describe(app: &mut App, args: Value) -> Result<Value, CapError> {
                     continue;
                 };
                 (
-                    header(&module, export) + &api_declaration(export, d),
+                    header(&module, export) + &api_declaration(app, export, d),
                     entry_ids(d),
                 )
             }

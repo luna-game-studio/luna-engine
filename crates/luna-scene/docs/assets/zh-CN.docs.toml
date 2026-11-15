@@ -1,3 +1,8 @@
+["asset.stats"]
+summary = "驻留策略，正在使用、保温和已卸载的导入及其字节数（按负载 blob 分列），以及卸载与重新加载的计数。"
+keywords = ["资源", "内存"]
+source = "8ae690fd66b22ba2"
+
 ["op.assets.edit_files"]
 summary = "读取、修改并写入项目的资产文件，同时让指向它们的引用保持有效。"
 keywords = ["资源", "文件"]

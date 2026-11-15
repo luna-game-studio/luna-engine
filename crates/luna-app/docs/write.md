@@ -15,11 +15,12 @@ A new feature that loads, unloads, reloads and is described to agents like every
    in `load`.
 3. Write the docs in the directory the manifest's `docs` names: an operation per task as
    `docs/<name>.md` (TOML front matter between `+++` lines, the goal, the steps as an ordered list,
-   `## Example: <title>` sections), a file per component and channel as
-   `docs/component/<Name>.md` and `docs/channel/<Name>.md` (front matter, details, an optional
-   `## Fields` list; the fields' types come from the descriptor), and the other reference entries
-   in `docs/*.luna` (`[docs]`, then `[entry <id> kind=…]` sections); a static module's `build.rs`
-   lists the Markdown with `luna_abi::docs::embed_files` and its `docs()` embeds it with
-   `luna_app::doc_files!`.
+   `## Example: <title>` sections), and a file per component, channel and API entry as
+   `docs/component/<Name>.md`, `docs/channel/<Name>.md` and `docs/api/<table>/<entry>.md` (front
+   matter, details, optional `## Fields`, `## Params`, `## Returns` and `## Errors` lists; types,
+   statuses and versions come from the declarations). A capability's entry comes from its
+   descriptor and a singleton's from what it holds; translations are entries of
+   `docs/<lang>.docs.toml`. A static module's `build.rs` lists the files with
+   `luna_abi::docs::embed_files` and its `docs()` embeds them with `luna_app::doc_files!`.
 4. Test with `luna_app::testing::check_module`, `check_capabilities` and `check_docs` on a headless
    App.

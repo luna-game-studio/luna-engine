@@ -2077,12 +2077,7 @@ impl Module for PhysicsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-physics-module/docs");
-        files.push((
-            "crates/luna-physics-module/docs/physics.luna",
-            include_str!("../docs/physics.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-physics-module/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

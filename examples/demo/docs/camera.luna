@@ -1,3 +1,0 @@
-// demo.camera: flies the active camera on the gameplay actions (move_*, look_*) and the mouse.
-[docs]
-entry = []

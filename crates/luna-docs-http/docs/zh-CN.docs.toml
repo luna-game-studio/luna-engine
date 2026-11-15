@@ -1,3 +1,8 @@
+["docs_http.get"]
+summary = "返回浏览已加载模块文档的网址。"
+keywords = ["文档"]
+source = "8e3390da8bc7d88f"
+
 ["op.docs_http.browse"]
 summary = "在网页浏览器中浏览此刻已加载模块的文档，由引擎自己提供。"
 keywords = ["文档", "浏览"]

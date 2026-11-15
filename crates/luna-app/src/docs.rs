@@ -1,9 +1,10 @@
-//! Structured docs: the operations each module ships as `docs/<name>.md`, its components' and
-//! channels' files (`docs/component/<Name>.md`, `docs/channel/<Name>.md`) joined with their
-//! registered descriptors, and the reference entries of its `docs/*.luna`, with their
-//! translations (one table per docs directory and language, `docs/<lang>.docs.toml`), loaded with
-//! the module, dropped on unload, searched with BM25 and served by `docs.search` and `docs.get`
-//! in the language asked for.
+//! Structured docs: the operations each module ships as `docs/<name>.md`, its reference docs
+//! joined with their declarations (components and channels, `docs/component/<Name>.md`, with
+//! their registered descriptors; API entries, `docs/api/<table>/<entry>.md`, with the tables it
+//! provides; host and C functions, `docs/host_function/<name>.md`, with `abi.json`), the entries
+//! generated from its capabilities and singletons, and their translations (one table per docs
+//! directory and language, `docs/<lang>.docs.toml`), loaded with the module, dropped on unload,
+//! searched with BM25 and served by `docs.search` and `docs.get` in the language asked for.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use crate::{CapError, CapabilityDesc, CapabilityRegistry};
 pub(crate) mod markdown;
 
 /// One doc file a module embeds: its path relative to the docs root (`crates/<crate>/docs/
-/// <file>.luna`) and its text. With a docs root set, the file at that path is read instead.
+/// <file>.md`) and its text. With a docs root set, the file at that path is read instead.
 pub type DocFile = (&'static str, &'static str);
 
 /// The doc files a static module embeds for [`Module::docs`](crate::Module::docs): those of its
@@ -44,13 +45,15 @@ macro_rules! doc_files {
 }
 
 /// One documented thing. `kind` is one of `luna_abi::docs::KINDS`; only `id`, `kind` and
-/// `summary` are required. In a doc file it is an `[entry <id> kind=…]` section.
+/// `summary` are required.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "entry", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DocEntry {
     pub id: String,
-    #[serde(serialize_with = "luna_format::attr_word")]
     pub kind: String,
+    /// A capability's title.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// One line, at most 160 characters.
     pub summary: String,
     /// Markdown.
@@ -65,6 +68,8 @@ pub struct DocEntry {
     /// A component's, record's or singleton's fields.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<DocField>,
+    /// An API entry's output record, or a host or C function's result: its type, or a
+    /// paragraph on it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub returns: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -77,10 +82,7 @@ pub struct DocEntry {
     /// Why it is deprecated and what replaces it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<String>,
-    #[serde(
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub see_also: Vec<String>,
     /// An operation's goal.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -89,10 +91,7 @@ pub struct DocEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
     /// The entries an operation uses; `docs.get` returns them with it.
-    #[serde(
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
     /// The language it is served in: `en`, or that of the translation applied. The store sets
     /// it when it serves the entry; files never hold it.
@@ -106,13 +105,8 @@ pub struct DocEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocField {
-    #[serde(serialize_with = "luna_format::word")]
     pub name: String,
-    #[serde(
-        rename = "type",
-        skip_serializing_if = "String::is_empty",
-        serialize_with = "luna_format::word"
-    )]
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
     pub ty: String,
     /// The unit of a number: `m`, `s`, `rad`, `px`, ...
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -125,24 +119,20 @@ pub struct DocField {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocError {
-    #[serde(serialize_with = "luna_format::word")]
     pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub when: String,
 }
 
 /// `lang = "invoke"` examples are a JSON list of `{id, args}` capability calls, run in order by
 /// `testing::check_docs`; `lang = "eval"` examples are `script.eval` code, which it runs when the
-/// App has the script host; other languages are shown as they are. In a doc file it is an
-/// `[example lang=… title=…]` section after its entry's.
+/// App has the script host; other languages are shown as they are. In a Markdown file it is a
+/// `## Example: <title>` section's first fenced block, its info string the language.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "example", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct DocExample {
-    #[serde(serialize_with = "luna_format::attr_word")]
     pub lang: String,
-    #[serde(
-        skip_serializing_if = "String::is_empty",
-        serialize_with = "luna_format::attr"
-    )]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub code: String,
 }
@@ -203,13 +193,23 @@ pub(crate) struct Translation {
     pub(crate) source: String,
 }
 
-/// The keys of an operation's, a component's and a channel's translation. A top-level table of
-/// a translation table holding one of them is an entry; one holding only tables is a dotted id
-/// written unquoted.
-// shortcut: the kinds read from Markdown so far; the other reference kinds bring their keys.
+/// The top-level keys of a translation of any kind. A top-level table of a translation table
+/// holding one of them is an entry; one holding only tables is a dotted id written unquoted.
 #[cfg(not(target_arch = "wasm32"))]
-const KEYS: [&str; 8] = [
-    "summary", "keywords", "details", "goal", "steps", "examples", "fields", "source",
+const KEYS: [&str; 13] = [
+    "summary",
+    "keywords",
+    "title",
+    "details",
+    "deprecated",
+    "goal",
+    "steps",
+    "examples",
+    "fields",
+    "params",
+    "returns",
+    "errors",
+    "source",
 ];
 
 /// Doc file `path` split into its directory and its name, at its last `/` or `\`.
@@ -364,52 +364,123 @@ struct ReferenceFront {
     deprecated: Option<String>,
 }
 
-/// Parses the file of a component or channel (`kind`): front matter as an operation's, without
-/// `refs`; a `## Fields` list describing fields, `- `name`: description`; examples as an
-/// operation's; the rest the details. Its fields come from its descriptor when it is joined.
+/// The front matter of an API entry's, a host function's or a C function's file: their `since`
+/// and deprecation are their declaration's.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclaredFront {
+    id: String,
+    summary: String,
+    #[serde(default)]
+    keywords: Vec<String>,
+    #[serde(default)]
+    see_also: Vec<String>,
+}
+
+/// Parses the file of a reference doc of `kind`: front matter as an operation's, without
+/// `refs` (and for an API entry or a host or C function without `since` and `deprecated`); its
+/// kind's sections describing what its declaration declares (`- `name`: description`);
+/// examples as an operation's; the rest the details. Its structure comes from its declaration
+/// when it is joined.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_reference(
     text: &str,
     kind: &str,
-) -> Result<(DocEntry, Vec<markdown::ListItem>), Vec<luna_data::Diagnostic>> {
-    let md = markdown::read(text, Some(kind))?;
-    let front: ReferenceFront = md.front()?;
-    let entry = DocEntry {
-        id: front.id,
-        kind: kind.into(),
-        summary: front.summary,
-        keywords: front.keywords,
-        see_also: front.see_also,
-        since: front.since,
-        deprecated: front.deprecated,
-        details: md.details,
-        examples: md.examples.into_iter().map(|e| e.0).collect(),
-        ..Default::default()
+) -> Result<(DocEntry, markdown::Markdown), Vec<luna_data::Diagnostic>> {
+    let mut md = markdown::read(text, Some(kind))?;
+    let mut entry = match kind {
+        "component" | "channel" => {
+            let front: ReferenceFront = md.front()?;
+            DocEntry {
+                id: front.id,
+                summary: front.summary,
+                keywords: front.keywords,
+                see_also: front.see_also,
+                since: front.since,
+                deprecated: front.deprecated,
+                ..Default::default()
+            }
+        }
+        _ => {
+            let front: DeclaredFront = md.front()?;
+            DocEntry {
+                id: front.id,
+                summary: front.summary,
+                keywords: front.keywords,
+                see_also: front.see_also,
+                ..Default::default()
+            }
+        }
     };
-    Ok((entry, md.fields))
+    entry.kind = kind.into();
+    entry.details = std::mem::take(&mut md.details);
+    entry.examples = std::mem::take(&mut md.examples)
+        .into_iter()
+        .map(|e| e.0)
+        .collect();
+    Ok((entry, md))
 }
 
 /// The kind of reference doc file `path`, from the kind directory it is in
-/// (`docs/component/Wheel.md`, one of `luna_abi::docs::FILE_KINDS`), else `None`: an
-/// operation's.
+/// (`docs/component/Wheel.md`, one of `luna_abi::docs::FILE_KINDS`; an API entry's
+/// `docs/api/<table>/<entry>.md`), else `None`: an operation's.
 pub(crate) fn reference_kind(path: &str) -> Option<&'static str> {
     let (dir, _) = split_dir(path);
-    let kind = split_dir(dir).1;
-    luna_abi::docs::FILE_KINDS.into_iter().find(|k| *k == kind)
+    let (up, kind) = split_dir(dir);
+    let in_kind = |k: &str| luna_abi::docs::FILE_KINDS.into_iter().find(|f| *f == k);
+    match in_kind(kind) {
+        Some("api") => None,
+        Some(k) => Some(k),
+        None => in_kind(split_dir(up).1).filter(|k| *k == "api"),
+    }
 }
 
-/// The docs directory doc file `path` is read from: its directory, above its kind directory.
+/// The docs directory doc file `path` is read from: its directory, above its kind directory
+/// (and an API entry's table directory).
 pub(crate) fn docs_dir(path: &str) -> &str {
     let (dir, _) = split_dir(path);
     match reference_kind(path) {
+        Some("api") => split_dir(split_dir(dir).0).0,
         Some(_) => split_dir(dir).0,
         None => dir,
     }
 }
 
+/// What a module's reference docs are joined with, and its generated entries.
+// The browser joins nothing: its entries come from the pack.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[derive(Default)]
+pub(crate) struct Declared {
+    /// The descriptors of its components and channels, as [`data`] finds them.
+    pub(crate) data: Vec<(&'static str, ComponentDesc)>,
+    /// The descriptions of the API tables it provides, in their JSON form.
+    pub(crate) apis: Vec<Value>,
+    /// The tables' output records that are registered components: each has an entry of its own.
+    pub(crate) components: Vec<String>,
+    /// The entries of its capabilities and singletons, generated from their declarations.
+    pub(crate) generated: Vec<DocEntry>,
+    /// The docs directory its manifest names, whose tables translate the generated entries.
+    pub(crate) home: Option<String>,
+}
+
+/// Where a module translates its capabilities and singletons: `named`, its manifest's docs
+/// directory, when one of `files` is in it, else the docs directory of the first of `files`. A
+/// linked module's manifest names its directory relative to itself, while its embedded files
+/// are named under the workspace.
+fn home(named: Option<String>, files: &[Text]) -> Option<String> {
+    let dirs: Vec<String> = files
+        .iter()
+        .map(|f| docs_dir(&f.name()).to_string())
+        .collect();
+    named
+        .filter(|n| dirs.contains(n))
+        .or_else(|| dirs.into_iter().next())
+}
+
 /// The descriptors of the components and channels in `registry` that the reference files among
 /// `files` may document: each named as its file is (`component/Wheel.md`, `<crate>::Wheel`).
-pub(crate) fn declared(files: &[Text], registry: &Registry) -> Vec<(&'static str, ComponentDesc)> {
+pub(crate) fn data(files: &[Text], registry: &Registry) -> Vec<(&'static str, ComponentDesc)> {
     let mut out = Vec::new();
     for f in files {
         let name = f.name();
@@ -433,58 +504,335 @@ pub(crate) fn declared(files: &[Text], registry: &Registry) -> Vec<(&'static str
     out
 }
 
-/// Component or channel entry `e`, read from `path`, with the fields of its descriptor `d` in
-/// their order: name, type and unit from `d`, a description from the item naming it. An item
-/// naming no field, and a field described twice, are errors at the item.
+/// A field's type as an entry shows it: its kind, with `[count]` when the count is not 1.
 #[cfg(not(target_arch = "wasm32"))]
-fn join(
-    e: &mut DocEntry,
-    d: &ComponentDesc,
-    items: &[markdown::ListItem],
-    path: &str,
-    errors: &mut Vec<String>,
-) {
-    let field = |f: &luna_ecs::FieldDesc| DocField {
-        name: f.name.clone(),
-        ty: match (crate::reflect::kind_name(f.kind), f.count) {
-            (kind, 1) => kind.to_string(),
-            (kind, n) => format!("{kind}[{n}]"),
-        },
-        unit: match f.hint {
-            luna_ecs::FieldHint::Unit(u) => u.name().to_string(),
-            _ => String::new(),
-        },
-        summary: String::new(),
+fn field_type(kind: &str, count: u64) -> String {
+    match count {
+        1 => kind.to_string(),
+        n => format!("{kind}[{n}]"),
+    }
+}
+
+/// The name an entry's messages give it: a component's after its crate, an API entry's after
+/// its table.
+#[cfg(not(target_arch = "wasm32"))]
+fn short(id: &str) -> &str {
+    match id.rsplit_once("::") {
+        Some((_, n)) => n,
+        None => id.rsplit_once('.').map_or(id, |(_, n)| n),
+    }
+}
+
+/// The descriptions the items of `section` give the names `declared` (field, param or status
+/// names), in `declared`'s order, empty where none. An item naming none of them is an error at
+/// the item, `unknown` saying why, and so is a name described twice.
+#[cfg(not(target_arch = "wasm32"))]
+fn described_by(
+    md: &markdown::Markdown,
+    section: &str,
+    declared: &[&str],
+    (path, errors): (&str, &mut Vec<String>),
+    unknown: impl Fn(&str) -> String,
+) -> Vec<String> {
+    let mut out = vec![String::new(); declared.len()];
+    let items: Vec<&markdown::ListItem> =
+        md.items.iter().filter(|i| i.section == section).collect();
+    let noun = match section {
+        "Params" => "param",
+        "Errors" => "status",
+        _ => "field",
     };
-    e.fields = d.fields.iter().map(field).collect();
-    let short = e.id.rsplit_once("::").map_or(e.id.as_str(), |(_, n)| n);
     for (n, item) in items.iter().enumerate() {
         let at = |m: String| located(path, &luna_data::Diagnostic::new(item.at, &m));
         if let Some(first) = items[..n].iter().find(|i| i.name == item.name) {
             let (a, b) = (first.at, item.at);
             errors.push(at(format!(
-                "field \"{}\" is described twice: at {}:{} and {}:{}",
+                "{noun} \"{}\" is described twice: at {}:{} and {}:{}",
                 item.name, a.line, a.col, b.line, b.col
             )));
             continue;
         }
-        match e.fields.iter_mut().find(|f| f.name == item.name) {
-            Some(f) => f.summary.clone_from(&item.text),
-            None => {
-                let names: Vec<&str> = d.fields.iter().map(|f| f.name.as_str()).collect();
-                errors.push(at(format!(
-                    "{short} has no field \"{}\"; its fields: {}",
-                    item.name,
-                    names.join(", ")
-                )));
-            }
+        match declared.iter().position(|d| *d == item.name) {
+            Some(i) => out[i].clone_from(&item.text),
+            None => errors.push(at(unknown(&item.name))),
         }
+    }
+    out
+}
+
+/// `names` as a message lists them.
+#[cfg(not(target_arch = "wasm32"))]
+fn listed(names: &[&str]) -> String {
+    match names.is_empty() {
+        true => "none".into(),
+        false => names.join(", "),
     }
 }
 
+/// A section `md` holds that its entry does not take: an error at its heading.
+#[cfg(not(target_arch = "wasm32"))]
+fn refuse_section(
+    md: &markdown::Markdown,
+    section: &str,
+    why: &str,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    for (_, at) in md.sections.iter().filter(|(s, _)| *s == section) {
+        errors.push(located(path, &luna_data::Diagnostic::new(*at, why)));
+    }
+}
+
+/// `fields` named and typed as a layout's or descriptor's JSON fields, described in order.
+#[cfg(not(target_arch = "wasm32"))]
+fn typed(fields: &[Value], described: Vec<String>) -> Vec<DocField> {
+    let fields = fields.iter().zip(
+        described
+            .into_iter()
+            .chain(std::iter::repeat_with(String::new)),
+    );
+    fields
+        .map(|(f, summary)| DocField {
+            name: f["name"].as_str().unwrap_or_default().to_string(),
+            ty: match f.get("type") {
+                Some(t) => t.as_str().unwrap_or_default().to_string(),
+                None => field_type(
+                    f["kind"].as_str().unwrap_or_default(),
+                    f["count"].as_u64().unwrap_or(1),
+                ),
+            },
+            summary,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// The names of a layout's or descriptor's JSON fields.
+#[cfg(not(target_arch = "wasm32"))]
+fn names(fields: &[Value]) -> Vec<&str> {
+    fields.iter().filter_map(|f| f["name"].as_str()).collect()
+}
+
+/// Component or channel entry `e`, read from `path`, with the fields of its descriptor `d` in
+/// their order: name, type and unit from `d`, a description from the item naming it.
+#[cfg(not(target_arch = "wasm32"))]
+fn join(
+    e: &mut DocEntry,
+    d: &ComponentDesc,
+    md: &markdown::Markdown,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    let declared: Vec<&str> = d.fields.iter().map(|f| f.name.as_str()).collect();
+    let (name, list) = (short(&e.id), listed(&declared));
+    let unknown = |n: &str| format!("{name} has no field \"{n}\"; its fields: {list}");
+    let described = described_by(md, "Fields", &declared, (path, errors), unknown);
+    let field = |(f, summary): (&luna_ecs::FieldDesc, String)| DocField {
+        name: f.name.clone(),
+        ty: field_type(crate::reflect::kind_name(f.kind), f.count as u64),
+        unit: match f.hint {
+            luna_ecs::FieldHint::Unit(u) => u.name().to_string(),
+            _ => String::new(),
+        },
+        summary,
+    };
+    e.fields = d.fields.iter().zip(described).map(field).collect();
+}
+
+/// API entry `e`, read from `path`, with its table's description of it, `f` (table `table`):
+/// `params` the input record's fields, `returns` the output record's name and `fields` its
+/// fields (none when it is a registered `component`, which has its own entry), `errors` every
+/// status it declares but `OK`, and its `since` and deprecation; each described by the item
+/// naming it.
+#[cfg(not(target_arch = "wasm32"))]
+fn join_api(
+    e: &mut DocEntry,
+    (table, f): (&str, &Value),
+    component: bool,
+    md: &markdown::Markdown,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let (input, output) = (list(&f["input"]["fields"]), list(&f["output"]["fields"]));
+    let name = short(&e.id).to_string();
+    let (list, inputs) = (listed(&names(&input)), names(&input));
+    let unknown = |n: &str| format!("{name} has no param \"{n}\"; its params: {list}");
+    let params = described_by(md, "Params", &inputs, (path, errors), unknown);
+    e.params = typed(&input, params);
+    e.returns = f["output"]["name"].as_str().unwrap_or_default().to_string();
+    if component {
+        let m = format!(
+            "{} has its own entry, so {}'s file takes no `## Returns`",
+            e.returns,
+            short(&e.id)
+        );
+        refuse_section(md, "Returns", &m, path, errors);
+    } else {
+        let (list, outputs) = (listed(&names(&output)), names(&output));
+        let record = &e.returns;
+        let unknown = |n: &str| format!("{record} has no field \"{n}\"; its fields: {list}");
+        let fields = described_by(md, "Returns", &outputs, (path, errors), unknown);
+        e.fields = typed(&output, fields);
+    }
+    let statuses: Vec<&str> = (f["status"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|s| *s != "OK")
+        .collect();
+    let list = listed(&statuses);
+    let unknown = |n: &str| format!("{name} declares no status \"{n}\"; it declares {list}");
+    let whens = described_by(md, "Errors", &statuses, (path, errors), unknown);
+    e.errors = (statuses.iter().zip(whens))
+        .map(|(s, when)| DocError {
+            status: s.to_string(),
+            when,
+        })
+        .collect();
+    // An entry's `since` is its table's minor; a table's major version ends its name (`.v1`).
+    let major = table.rsplit_once(".v").map_or("", |(_, v)| v);
+    e.since = format!("{major}.{}", f["since"].as_u64().unwrap_or(0));
+    e.deprecated = f["deprecated"].as_str().map(str::to_string);
+}
+
+/// `abi.json`, natively: what host and C functions' files are joined with.
+#[cfg(not(target_arch = "wasm32"))]
+fn abi() -> &'static Value {
+    static ABI: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    ABI.get_or_init(|| serde_json::from_str(luna_abi::ABI_JSON).expect("abi.json is JSON"))
+}
+
+/// Host or C function `e`, read from `path`, with its declaration `f` in `abi.json`: `params`
+/// with their C types, `returns` the result's type or the `## Returns` paragraph, `since` as
+/// `2.<minor>` and its deprecation; params described by their items, and `errors` the items,
+/// each a status of the status table.
+#[cfg(not(target_arch = "wasm32"))]
+fn join_abi(
+    e: &mut DocEntry,
+    f: &Value,
+    md: &markdown::Markdown,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    let params = f["params"].as_array().cloned().unwrap_or_default();
+    let (name, list) = (e.id.clone(), listed(&names(&params)));
+    let unknown = |n: &str| format!("{name} has no param \"{n}\"; its params: {list}");
+    let described = described_by(md, "Params", &names(&params), (path, errors), unknown);
+    e.params = typed(&params, described);
+    e.returns = f["result"].as_str().unwrap_or_default().to_string();
+    if !md.returns.is_empty() {
+        e.returns.clone_from(&md.returns);
+        if !returns_prose(&e.returns) {
+            let m = "a `## Returns` paragraph says what the result is, in more than one word";
+            refuse_section(md, "Returns", m, path, errors);
+        }
+    }
+    let statuses: Vec<&str> = luna_abi::status::ALL[1..].iter().map(|s| s.1).collect();
+    let list = listed(&statuses);
+    let unknown = |n: &str| format!("\"{n}\" is not a status; the statuses: {list}");
+    let whens = described_by(md, "Errors", &statuses, (path, errors), unknown);
+    let described = statuses.iter().zip(whens).filter(|(_, w)| !w.is_empty());
+    e.errors = described
+        .map(|(s, when)| DocError {
+            status: s.to_string(),
+            when,
+        })
+        .collect();
+    let abi_major = abi()["abi"]["major"].as_u64().unwrap_or(2);
+    e.since = format!("{abi_major}.{}", f["since"].as_u64().unwrap_or(0));
+    e.deprecated = f["deprecated"].as_str().map(str::to_string);
+}
+
+/// Whether `returns` is a paragraph on the result rather than a type's or record's name.
+// shortcut: told by a space, which no result type of `abi.json` (one word) or record name has;
+// carry the form beside the entry if a result type of two words (`const char *`) comes.
+pub(crate) fn returns_prose(returns: &str) -> bool {
+    returns.contains(char::is_whitespace)
+}
+
+/// The keys a translation of an entry of `kind` takes, as its messages list them.
+#[cfg(not(target_arch = "wasm32"))]
+fn takes(kind: &str) -> &'static str {
+    match kind {
+        "operation" => {
+            "summary, keywords, details, deprecated, goal, steps, examples.<n>.title and source"
+        }
+        "component" | "channel" => {
+            "summary, keywords, details, deprecated, fields.<name>, examples.<n>.title and source"
+        }
+        "api" => {
+            "summary, keywords, details, deprecated, params.<name>, fields.<name>, \
+             errors.<STATUS>, examples.<n>.title and source"
+        }
+        "host_function" | "c_function" => {
+            "summary, keywords, details, deprecated, params.<name>, returns, errors.<STATUS>, \
+             examples.<n>.title and source"
+        }
+        "capability" => {
+            "summary, keywords, title, details, deprecated, params.<name>, examples.<n>.title \
+             and source"
+        }
+        _ => "summary, keywords and source",
+    }
+}
+
+/// A key of a translation: what it translates, as its kind's English names it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq)]
+enum Key {
+    /// `summary`, `keywords`, `details`, `goal`, `steps`, `title`, `returns`, `deprecated` or
+    /// `source`.
+    Text(&'static str),
+    Example(usize),
+    Field(String),
+    Param(String),
+    Error(String),
+}
+
+/// The key `path` names in a translation of an entry of `kind`, if that kind takes it.
+#[cfg(not(target_arch = "wasm32"))]
+fn key(path: &str, kind: &str) -> Option<Key> {
+    let named = |prefix: &str| {
+        let name = path.strip_prefix(prefix)?;
+        (!name.contains('.')).then(|| name.to_string())
+    };
+    let (op, data) = (kind == "operation", matches!(kind, "component" | "channel"));
+    let (api, abi) = (
+        kind == "api",
+        matches!(kind, "host_function" | "c_function"),
+    );
+    let (cap, single) = (kind == "capability", kind == "singleton");
+    let text = match path {
+        "summary" => Some("summary"),
+        "keywords" => Some("keywords"),
+        "source" => Some("source"),
+        "details" if !single => Some("details"),
+        "deprecated" if !single => Some("deprecated"),
+        "goal" if op => Some("goal"),
+        "steps" if op => Some("steps"),
+        "title" if cap => Some("title"),
+        "returns" if abi => Some("returns"),
+        _ => None,
+    };
+    if let Some(t) = text {
+        return Some(Key::Text(t));
+    }
+    if let Some(n) = example_number(path).filter(|_| !single) {
+        return Some(Key::Example(n));
+    }
+    let field = named("fields.").filter(|_| data || api).map(Key::Field);
+    field
+        .or_else(|| {
+            named("params.")
+                .filter(|_| api || abi || cap)
+                .map(Key::Param)
+        })
+        .or_else(|| named("errors.").filter(|_| api || abi).map(Key::Error))
+}
+
 /// Translation `id` of table directory `dir`, read from its table `table`: of the entry of `docs`
-/// with that id whose file is in `dir` (an operation, a component or a channel). Else every rule
-/// it breaks, each at its key's position or (`None`) at its id's.
+/// with that id whose file is in `dir`, or of a capability or singleton of the module when `dir`
+/// is the docs directory its manifest names. Else every rule it breaks, each at its key's
+/// position or (`None`) at its id's.
 #[cfg(not(target_arch = "wasm32"))]
 fn translation(
     id: &str,
@@ -494,18 +842,33 @@ fn translation(
 ) -> Result<Translation, Vec<(Option<luna_data::Pos>, String)>> {
     use luna_data::{Pos, Value as Model};
     let in_dir = |path: &String| docs_dir(path) == dir;
-    let here = docs.files.iter().any(|(i, path)| i == id && in_dir(path));
-    let english = (docs.entries.iter()).find(|e| here && e.id == id);
+    let generated = |e: &DocEntry| matches!(e.kind.as_str(), "capability" | "singleton");
+    let home = docs.home.as_deref();
+    let filed = docs.files.iter().any(|(i, path)| i == id && in_dir(path));
+    let english = (docs.entries.iter())
+        .find(|e| e.id == id && ((filed && !generated(e)) || (generated(e) && home == Some(dir))));
     let Some(e) = english else {
-        let elsewhere = docs.files.iter().find(|(i, _)| i == id);
-        let own = docs.files.iter().filter(|(_, path)| in_dir(path));
-        let near = own.min_by_key(|(i, _)| crate::capability::edit_distance(id, i));
+        let made = (docs.entries.iter()).any(|e| e.id == id && generated(e));
+        let elsewhere = docs
+            .files
+            .iter()
+            .find(|(i, _)| i == id)
+            .map(|f| docs_dir(&f.1));
+        let elsewhere = elsewhere.or(home.filter(|_| made));
+        let own = docs
+            .files
+            .iter()
+            .filter(|(_, path)| in_dir(path))
+            .map(|f| &f.0);
+        let made_here = (docs.entries.iter()).filter(|e| generated(e) && home == Some(dir));
+        let near = own
+            .chain(made_here.map(|e| &e.id))
+            .min_by_key(|i| crate::capability::edit_distance(id, i));
         let why = match (elsewhere, near) {
-            (Some((_, path)), _) => {
-                let other = docs_dir(path);
+            (Some(other), _) => {
                 format!("{dir} documents no \"{id}\"; {other} does: translate it in its table")
             }
-            (None, Some((n, _))) => format!("{dir} documents no \"{id}\"; nearest: {n}"),
+            (None, Some(n)) => format!("{dir} documents no \"{id}\"; nearest: {n}"),
             (None, None) => format!("{dir} documents no \"{id}\""),
         };
         return Err(vec![(None, why)]);
@@ -513,40 +876,22 @@ fn translation(
     let mut keys = Vec::new();
     flatten("", table, &mut keys);
     let source = source_of(e);
-    let operation = e.kind == "operation";
-    let short = id.rsplit_once("::").map_or(id, |(_, n)| n);
-    // `fields.<name>`'s name, for a component or channel.
-    let field = |path: &str| {
-        let name = path.strip_prefix("fields.")?;
-        (!operation && !name.contains('.')).then_some(name.to_string())
-    };
+    let name = short(id);
     let mut problems: Vec<(Option<Pos>, String)> = Vec::new();
     // Each key with its position, its value's and its text.
-    let mut held: Vec<(String, Pos, Pos, Held)> = Vec::new();
+    let mut held: Vec<(Key, Pos, Pos, Held)> = Vec::new();
     for (path, key_at, item) in keys.iter() {
-        let list = match path.as_str() {
-            "keywords" => true,
-            "steps" if operation => true,
-            "summary" | "details" | "source" => false,
-            "goal" if operation => false,
-            _ if example_number(path).is_some() || field(path).is_some() => false,
-            _ => {
-                let (a, takes) = match operation {
-                    true => (
-                        "an",
-                        "summary, keywords, details, goal, steps, examples.<n>.title and source",
-                    ),
-                    false => (
-                        "a",
-                        "summary, keywords, details, fields.<name>, examples.<n>.title and source",
-                    ),
-                };
-                let kind = &e.kind;
-                let m = format!("{id} is {a} {kind}; its translation takes {takes}, not {path}");
-                problems.push((Some(*key_at), m));
-                continue;
-            }
+        let Some(k) = key(path, &e.kind) else {
+            let a = match e.kind.as_str() {
+                "operation" => "an",
+                _ => "a",
+            };
+            let (kind, takes) = (&e.kind, takes(&e.kind));
+            let m = format!("{id} is {a} {kind}; its translation takes {takes}, not {path}");
+            problems.push((Some(*key_at), m));
+            continue;
         };
+        let list = matches!(k, Key::Text("keywords" | "steps"));
         let text = match (&item.value, list) {
             (Model::String(s), false) => Held::One(s.clone()),
             (Model::Array(a), true) if a.iter().all(|i| i.as_str().is_some()) => {
@@ -587,12 +932,12 @@ fn translation(
             problems.push((Some(*key_at), m));
             continue;
         }
-        held.push((path.clone(), *key_at, item.at, text));
+        held.push((k, *key_at, item.at, text));
     }
     let written = |key: &str| keys.iter().any(|k| k.0 == key);
     let one = |key: &str| {
         held.iter().find_map(|(k, key_at, _, t)| match t {
-            Held::One(s) if k == key => Some((s.as_str(), *key_at)),
+            Held::One(s) if matches!(k, Key::Text(t) if *t == key) => Some((s.as_str(), *key_at)),
             _ => None,
         })
     };
@@ -623,37 +968,62 @@ fn translation(
     let tr = &mut t.entry;
     (tr.id, tr.kind) = (id.to_string(), e.kind.clone());
     tr.examples = vec![DocExample::default(); e.examples.len()];
+    let describes = |list: &[DocField], what: &str, n: &str| {
+        let names: Vec<&str> = (list.iter())
+            .filter(|f| !f.summary.is_empty())
+            .map(|f| f.name.as_str())
+            .collect();
+        format!(
+            "{name}'s English describes no {what} \"{n}\"; it describes {}",
+            listed(&names)
+        )
+    };
+    let error_text = |s: &str| (e.errors.iter()).find(|x| x.status == s && !x.when.is_empty());
     // Each field compared with its English when fresh: what it is called, where, both texts.
     let mut compared: Vec<(String, Pos, &str, &str)> = Vec::new();
-    for (path, key_at, at, text) in &held {
-        let number = example_number(path);
-        let lacks = match path.as_str() {
-            "goal" if e.goal.is_empty() => Some(format!("{id}'s English has no goal")),
-            "details" if e.details.is_empty() => Some(format!("{id}'s English has no details")),
-            "steps" if e.steps.is_empty() => Some(format!("{id}'s English has no steps")),
-            _ => match (number, field(path)) {
-                (Some(n), _) if n > e.examples.len() => Some(format!(
-                    "{id}'s English has no example {n}; it has {}",
-                    e.examples.len()
-                )),
-                (Some(n), _) if e.examples[n - 1].title.is_empty() => {
-                    Some(format!("{id}'s English example {n} has no title"))
-                }
-                (_, Some(name)) if described(e, &name).is_none() => {
-                    let names: Vec<&str> = (e.fields.iter())
-                        .filter(|f| !f.summary.is_empty())
-                        .map(|f| f.name.as_str())
-                        .collect();
-                    let names = match names.is_empty() {
-                        true => "none".to_string(),
-                        false => names.join(", "),
-                    };
-                    Some(format!(
-                        "{short}'s English describes no field \"{name}\"; it describes {names}"
-                    ))
-                }
-                _ => None,
-            },
+    for (k, key_at, at, text) in &held {
+        let lacks = match k {
+            Key::Text("goal") if e.goal.is_empty() => Some(format!("{id}'s English has no goal")),
+            Key::Text("details") if e.details.is_empty() => {
+                Some(format!("{id}'s English has no details"))
+            }
+            Key::Text("steps") if e.steps.is_empty() => {
+                Some(format!("{id}'s English has no steps"))
+            }
+            Key::Text("title") if e.title.is_empty() => {
+                Some(format!("{id}'s English has no title"))
+            }
+            Key::Text("deprecated") if e.deprecated.is_none() => {
+                Some(format!("{id}'s English is not deprecated"))
+            }
+            Key::Text("returns") if !returns_prose(&e.returns) => Some(format!(
+                "{id}'s English returns {}, a type, not a paragraph",
+                e.returns
+            )),
+            Key::Example(n) if *n > e.examples.len() => Some(format!(
+                "{id}'s English has no example {n}; it has {}",
+                e.examples.len()
+            )),
+            Key::Example(n) if e.examples[n - 1].title.is_empty() => {
+                Some(format!("{id}'s English example {n} has no title"))
+            }
+            Key::Field(n) if described(&e.fields, n).is_none() => {
+                Some(describes(&e.fields, "field", n))
+            }
+            Key::Param(n) if described(&e.params, n).is_none() => {
+                Some(describes(&e.params, "param", n))
+            }
+            Key::Error(s) if error_text(s).is_none() => {
+                let statuses: Vec<&str> = (e.errors.iter())
+                    .filter(|x| !x.when.is_empty())
+                    .map(|x| x.status.as_str())
+                    .collect();
+                Some(format!(
+                    "{name}'s English describes no status \"{s}\"; it describes {}",
+                    listed(&statuses)
+                ))
+            }
+            _ => None,
         };
         if let Some(m) = lacks {
             if fresh {
@@ -663,21 +1033,40 @@ fn translation(
         }
         // A multi-line string's line end before its closing quotes is not part of its text.
         let block = text.one().strip_suffix('\n').unwrap_or(text.one());
-        match path.as_str() {
-            "summary" => {
-                tr.summary = text.one().to_string();
+        let one = text.one().to_string();
+        let field = |name: &String, summary: String| DocField {
+            name: name.clone(),
+            summary,
+            ..Default::default()
+        };
+        match k {
+            Key::Text("summary") => {
+                tr.summary = one;
                 compared.push(("the summary".into(), *at, &e.summary, text.one()));
             }
-            "keywords" => tr.keywords = text.all(),
-            "goal" => {
+            Key::Text("keywords") => tr.keywords = text.all(),
+            Key::Text("goal") => {
                 tr.goal = block.to_string();
                 compared.push(("the goal".into(), *at, &e.goal, block));
             }
-            "details" => {
+            Key::Text("details") => {
                 tr.details = block.to_string();
                 compared.push(("the details".into(), *at, &e.details, block));
             }
-            "steps" => {
+            Key::Text("title") => {
+                tr.title = one;
+                compared.push(("the title".into(), *at, &e.title, text.one()));
+            }
+            Key::Text("deprecated") => {
+                tr.deprecated = Some(one);
+                let en = e.deprecated.as_deref().unwrap_or("");
+                compared.push(("the deprecation".into(), *at, en, text.one()));
+            }
+            Key::Text("returns") => {
+                tr.returns = block.to_string();
+                compared.push(("the returns".into(), *at, &e.returns, block));
+            }
+            Key::Text("steps") => {
                 tr.steps = text.all();
                 if fresh && tr.steps.len() != e.steps.len() {
                     let (n, m) = (tr.steps.len(), e.steps.len());
@@ -689,22 +1078,30 @@ fn translation(
                     }
                 }
             }
-            _ => {
-                if let Some(n) = number {
-                    tr.examples[n - 1].title = text.one().to_string();
-                    let en = &e.examples[n - 1].title;
-                    compared.push((format!("example {n}'s title"), *at, en, text.one()));
-                } else if let Some(name) = field(path) {
-                    let en = described(e, &name).unwrap_or("");
-                    compared.push((format!("field {name}"), *at, en, text.one()));
-                    let summary = text.one().to_string();
-                    tr.fields.push(DocField {
-                        name,
-                        summary,
-                        ..Default::default()
-                    });
-                }
+            Key::Example(n) => {
+                tr.examples[n - 1].title = one;
+                let en = &e.examples[n - 1].title;
+                compared.push((format!("example {n}'s title"), *at, en, text.one()));
             }
+            Key::Field(n) => {
+                let en = described(&e.fields, n).unwrap_or("");
+                compared.push((format!("field {n}"), *at, en, text.one()));
+                tr.fields.push(field(n, one));
+            }
+            Key::Param(n) => {
+                let en = described(&e.params, n).unwrap_or("");
+                compared.push((format!("param {n}"), *at, en, text.one()));
+                tr.params.push(field(n, one));
+            }
+            Key::Error(s) => {
+                let en = error_text(s).map_or("", |x| x.when.as_str());
+                compared.push((format!("error {s}"), *at, en, text.one()));
+                tr.errors.push(DocError {
+                    status: s.clone(),
+                    when: one,
+                });
+            }
+            Key::Text(_) => {}
         }
     }
     if fresh {
@@ -725,11 +1122,10 @@ fn translation(
     }
 }
 
-/// The description entry `e` gives its field `name`, if it describes it.
+/// The description `list` (fields or params) gives `name`, if it describes it.
 #[cfg(not(target_arch = "wasm32"))]
-fn described<'a>(e: &'a DocEntry, name: &str) -> Option<&'a str> {
-    let f = e
-        .fields
+fn described<'a>(list: &'a [DocField], name: &str) -> Option<&'a str> {
+    let f = list
         .iter()
         .find(|f| f.name == name && !f.summary.is_empty());
     f.map(|f| f.summary.as_str())
@@ -761,15 +1157,24 @@ fn differences(field: &str, en: &str, zh: &str) -> Vec<String> {
 }
 
 /// The English an entry's translation is made from: its text under the keys a translation uses,
-/// empty fields left out (`summary`, `details`, `keywords`, `goal`, `steps`, `fields.<name>` for
-/// each described field and `examples.<n>.title`, its examples counted from 1). Example code is
-/// in no translation, so it is not in the view either.
+/// empty fields left out (`summary`, `title`, `details`, `deprecated`, `keywords`, `goal`,
+/// `steps`, `returns` when it is a paragraph, `fields.<name>` and `params.<name>` for each
+/// described field and param, `errors.<STATUS>` for each described status, and
+/// `examples.<n>.title`, its examples counted from 1). Example code is in no translation, so it
+/// is not in the view either.
 pub(crate) fn english_view(e: &DocEntry) -> Value {
     let mut view = serde_json::Map::new();
+    let returns = match returns_prose(&e.returns) {
+        true => e.returns.as_str(),
+        false => "",
+    };
     let texts = [
-        ("summary", &e.summary),
+        ("summary", e.summary.as_str()),
+        ("title", &e.title),
         ("details", &e.details),
+        ("deprecated", e.deprecated.as_deref().unwrap_or("")),
         ("goal", &e.goal),
+        ("returns", returns),
     ];
     for (key, text) in texts.into_iter().filter(|(_, t)| !t.is_empty()) {
         view.insert(key.into(), json!(text));
@@ -783,15 +1188,24 @@ pub(crate) fn english_view(e: &DocEntry) -> Value {
     let examples: serde_json::Map<String, Value> = titled
         .map(|(n, x)| ((n + 1).to_string(), json!({ "title": x.title })))
         .collect();
-    if !examples.is_empty() {
-        view.insert("examples".into(), Value::Object(examples));
-    }
-    let fields: serde_json::Map<String, Value> = (e.fields.iter())
-        .filter(|f| !f.summary.is_empty())
-        .map(|f| (f.name.clone(), json!(f.summary)))
+    let described = |list: &[DocField]| -> serde_json::Map<String, Value> {
+        (list.iter())
+            .filter(|f| !f.summary.is_empty())
+            .map(|f| (f.name.clone(), json!(f.summary)))
+            .collect()
+    };
+    let errors = (e.errors.iter())
+        .filter(|x| !x.when.is_empty())
+        .map(|x| (x.status.clone(), json!(x.when)))
         .collect();
-    if !fields.is_empty() {
-        view.insert("fields".into(), Value::Object(fields));
+    let maps = [
+        ("examples", examples),
+        ("fields", described(&e.fields)),
+        ("params", described(&e.params)),
+        ("errors", errors),
+    ];
+    for (key, map) in maps.into_iter().filter(|(_, m)| !m.is_empty()) {
+        view.insert(key.into(), Value::Object(map));
     }
     Value::Object(view)
 }
@@ -804,6 +1218,10 @@ pub(crate) fn table(t: &Translation) -> Value {
         ..t.entry.clone()
     };
     let mut table = english_view(&text);
+    // A translated paragraph needs no space (Chinese has none): it is kept whenever written.
+    if !t.entry.returns.is_empty() {
+        table["returns"] = json!(t.entry.returns);
+    }
     table["source"] = json!(t.source);
     table
 }
@@ -824,14 +1242,23 @@ fn served(e: &DocEntry, t: Option<&Translation>) -> DocEntry {
         return out;
     };
     let tr = &t.entry;
+    let returns = match returns_prose(&out.returns) {
+        true => &tr.returns,
+        false => &String::new(),
+    };
     for (to, from) in [
         (&mut out.summary, &tr.summary),
+        (&mut out.title, &tr.title),
         (&mut out.details, &tr.details),
         (&mut out.goal, &tr.goal),
+        (&mut out.returns, returns),
     ] {
         if !from.is_empty() {
             to.clone_from(from);
         }
+    }
+    if let (Some(to), Some(from)) = (&mut out.deprecated, &tr.deprecated) {
+        to.clone_from(from);
     }
     for (to, from) in [
         (&mut out.keywords, &tr.keywords),
@@ -850,56 +1277,22 @@ fn served(e: &DocEntry, t: Option<&Translation>) -> DocEntry {
             x.title.clone_from(title);
         }
     }
-    // A described field keeps its type and unit, and takes its translated description.
-    for f in out.fields.iter_mut().filter(|f| !f.summary.is_empty()) {
-        if let Some(t) = tr.fields.iter().find(|t| t.name == f.name) {
-            f.summary.clone_from(&t.summary);
+    // A described field or param keeps its type and unit, and takes its translated description.
+    for (list, from) in [(&mut out.fields, &tr.fields), (&mut out.params, &tr.params)] {
+        for f in list.iter_mut().filter(|f| !f.summary.is_empty()) {
+            if let Some(t) = from.iter().find(|t| t.name == f.name) {
+                f.summary.clone_from(&t.summary);
+            }
+        }
+    }
+    for x in out.errors.iter_mut().filter(|x| !x.when.is_empty()) {
+        if let Some(t) = tr.errors.iter().find(|t| t.status == x.status) {
+            x.when.clone_from(&t.when);
         }
     }
     out.lang.clone_from(&t.lang);
     out.stale = t.source != source_of(e);
     out
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    #[serde(default)]
-    entry: Vec<DocEntry>,
-}
-
-/// Parses one doc file (`[docs]`, then an `[entry]` section per entry); checks each entry's
-/// kind and that `id` and `summary` are set.
-pub fn parse_doc_file(text: &str) -> Result<Vec<DocEntry>, String> {
-    let doc = luna_format::parse(text).map_err(|e| e.to_string())?;
-    if doc.sections.first().is_none_or(|s| s.kind != "docs") {
-        return Err("a doc file starts with `[docs]`".into());
-    }
-    let file: File = luna_format::from_document(&doc).map_err(|e| e.to_string())?;
-    for e in &file.entry {
-        if !luna_abi::docs::KINDS.contains(&e.kind.as_str()) {
-            return Err(format!("entry `{}`: unknown kind `{}`", e.id, e.kind));
-        }
-        if e.id.is_empty() || e.summary.trim().is_empty() {
-            return Err(format!("entry `{}`: `id` and `summary` are required", e.id));
-        }
-        if e.kind == "operation" {
-            return Err(format!(
-                "entry `{}`: an operation is a Markdown file, docs/<name>.md, its keys in TOML \
-                 front matter between `+++` lines",
-                e.id
-            ));
-        }
-        if e.kind == "component" || e.kind == "channel" {
-            let name = e.id.rsplit_once("::").map_or(e.id.as_str(), |(_, n)| n);
-            return Err(format!(
-                "entry `{}`: a {} is a Markdown file, docs/{}/{name}.md, its keys in TOML front \
-                 matter between `+++` lines",
-                e.id, e.kind, e.kind
-            ));
-        }
-    }
-    Ok(file.entry)
 }
 
 pub(crate) enum Text {
@@ -923,8 +1316,8 @@ impl Text {
 struct ModuleDocs {
     module: String,
     files: Vec<Text>,
-    /// The descriptors its component and channel files are joined with.
-    declared: Vec<(&'static str, ComponentDesc)>,
+    /// What its reference files are joined with, and its generated entries.
+    declared: Declared,
     /// Parsed on first use.
     parsed: Option<Parsed>,
 }
@@ -935,12 +1328,15 @@ struct ModuleDocs {
 pub(crate) struct Parsed {
     pub(crate) entries: Vec<DocEntry>,
     pub(crate) translations: Vec<Translation>,
-    /// Its Markdown files (operations', components' and channels'), by the id each holds: empty
-    /// for one that did not parse.
+    /// Its Markdown files (operations' and reference docs'), by the id each holds: empty for one
+    /// that did not parse.
     pub(crate) files: Vec<(String, String)>,
-    /// The component and channel files naming nothing registered, as `(kind, id, path)`: not
-    /// served, kept for the check.
+    /// The reference files naming nothing declared, as `(kind, id, path)`: not served, kept for
+    /// the check.
     pub(crate) unjoined: Vec<(String, String, String)>,
+    /// The docs directory the module's manifest names, whose tables translate its capabilities
+    /// and singletons.
+    pub(crate) home: Option<String>,
     pub(crate) errors: Vec<String>,
 }
 
@@ -965,23 +1361,44 @@ pub(crate) struct DocStore {
 }
 
 impl DocStore {
-    /// Adds `module`'s doc files, its component and channel files joined with the descriptors
-    /// of `registry`.
-    pub(crate) fn insert(&mut self, module: &str, files: Vec<Text>, registry: &Registry) {
+    /// Adds `module`'s doc files, its reference files joined with what it declares: `declared`,
+    /// and the descriptors of its components and channels in `registry`.
+    pub(crate) fn insert(
+        &mut self,
+        module: &str,
+        files: Vec<Text>,
+        registry: &Registry,
+        declared: Declared,
+    ) {
         self.remove(module);
         self.modules.push(ModuleDocs {
             module: module.to_string(),
-            declared: declared(&files, registry),
+            declared: Declared {
+                data: data(&files, registry),
+                home: home(declared.home.clone(), &files),
+                ..declared
+            },
             files,
             parsed: None,
         });
         self.version += 1;
     }
 
-    /// Joins `module`'s component and channel files again, with what `registry` holds now.
-    pub(crate) fn declare(&mut self, module: &str, registry: &Registry) {
+    /// Joins `module`'s reference files again, with what it declares now.
+    pub(crate) fn declare(&mut self, module: &str, registry: &Registry, declared: Declared) {
         if let Some(m) = self.modules.iter_mut().find(|m| m.module == module) {
-            (m.declared, m.parsed) = (declared(&m.files, registry), None);
+            let (data, home) = (
+                data(&m.files, registry),
+                home(declared.home.clone(), &m.files),
+            );
+            (m.declared, m.parsed) = (
+                Declared {
+                    data,
+                    home,
+                    ..declared
+                },
+                None,
+            );
             self.version += 1;
         }
     }
@@ -1126,6 +1543,16 @@ fn packed_translations(
         examples: std::collections::BTreeMap<usize, Title>,
         #[serde(default)]
         fields: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        deprecated: Option<String>,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        returns: String,
+        #[serde(default)]
+        errors: std::collections::BTreeMap<String, String>,
         source: String,
     }
     #[derive(Deserialize)]
@@ -1146,21 +1573,31 @@ fn packed_translations(
         t.examples
             .into_iter()
             .for_each(|(n, x)| examples[n - 1].title = x.title);
+        let described = |map: std::collections::BTreeMap<String, String>| {
+            let fields = map.into_iter().map(|(name, summary)| DocField {
+                name,
+                summary,
+                ..Default::default()
+            });
+            fields.collect()
+        };
+        let errors = (t.errors.into_iter())
+            .map(|(status, when)| DocError { status, when })
+            .collect();
         let entry = DocEntry {
             id,
             summary: t.summary,
+            title: t.title,
             details: t.details,
+            deprecated: t.deprecated,
             keywords: t.keywords,
             goal: t.goal,
             steps: t.steps,
             examples,
-            fields: (t.fields.into_iter())
-                .map(|(name, summary)| DocField {
-                    name,
-                    summary,
-                    ..Default::default()
-                })
-                .collect(),
+            fields: described(t.fields),
+            params: described(t.params),
+            returns: t.returns,
+            errors,
             ..Default::default()
         };
         Ok(Translation {
@@ -1172,12 +1609,82 @@ fn packed_translations(
     tables.into_iter().map(translation).collect()
 }
 
-fn capability_entry(d: &CapabilityDesc) -> DocEntry {
+/// A capability's entry, generated from its descriptor: its title, summary, keywords, its
+/// description as the details, its input schema's properties as params, its examples (as
+/// `invoke` calls titled by their notes), its `docs` as `see_also`, its `since` and deprecation.
+pub(crate) fn capability_entry(d: &CapabilityDesc) -> DocEntry {
+    let props = d.input_schema.get("properties").and_then(Value::as_object);
+    let params = props.into_iter().flatten().map(|(name, p)| {
+        let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        DocField {
+            name: name.clone(),
+            ty: text("type"),
+            summary: text("description"),
+            ..Default::default()
+        }
+    });
+    let examples = d.examples.iter().map(|x| DocExample {
+        lang: "invoke".into(),
+        title: x.note.clone(),
+        code: json!([{ "id": d.id, "args": x.args }]).to_string(),
+    });
     DocEntry {
         id: d.id.clone(),
         kind: "capability".into(),
+        title: d.title.clone(),
         summary: d.summary.clone(),
+        details: d.description.clone(),
+        keywords: d.keywords.clone(),
+        params: params.collect(),
+        examples: examples.collect(),
+        see_also: d.docs.clone(),
         since: d.since.clone(),
+        deprecated: d.deprecated.clone(),
+        ..Default::default()
+    }
+}
+
+/// A singleton's entry, generated: `module` made it, and it holds `components` and `blobs`.
+pub(crate) fn singleton_entry(
+    name: &str,
+    module: &str,
+    components: Vec<String>,
+    blobs: &[String],
+) -> DocEntry {
+    let short = |names: &[String]| -> Vec<String> {
+        let short = names.iter().map(|n| n.rsplit("::").next().unwrap_or(n));
+        short.map(|n| format!("`{n}`")).collect()
+    };
+    let mut held = short(&components).join(", ");
+    let named = short(blobs).join(", ");
+    let blobs_said = match blobs.len() {
+        0 => String::new(),
+        1 => format!("the blob {named}"),
+        _ => format!("the blobs {named}"),
+    };
+    match (held.is_empty(), blobs_said.is_empty()) {
+        (_, true) => {}
+        (true, false) => held = blobs_said,
+        (false, false) => held = format!("{held} and {blobs_said}"),
+    }
+    let summary = match held.is_empty() {
+        true => format!("Singleton of `{module}`."),
+        false => format!("Singleton of `{module}` holding {held}."),
+    };
+    // Too many to name in a summary: its see-also names the components.
+    let summary = match summary.chars().count() > 160 {
+        true => format!(
+            "Singleton of `{module}` holding {} components and {} blobs.",
+            components.len(),
+            blobs.len()
+        ),
+        false => summary,
+    };
+    DocEntry {
+        id: name.to_string(),
+        kind: "singleton".into(),
+        summary,
+        see_also: components,
         ..Default::default()
     }
 }
@@ -1187,45 +1694,43 @@ fn markdown_or_table(name: &str) -> bool {
     name.ends_with(".md") || name.ends_with(".docs.toml")
 }
 
-/// Parses a module's doc files; its Markdown files and translation tables only with
-/// `markdown`. Files that do not load are in its `errors`.
+/// Parses a module's doc files, with its generated entries; its Markdown files and translation
+/// tables only with `markdown`. Files that do not load are in its `errors`.
 fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
-    let files = &m.files;
-    let mut docs = Parsed::default();
+    let mut docs = Parsed {
+        entries: m.declared.generated.clone(),
+        home: m.declared.home.clone(),
+        ..Default::default()
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let mut texts: Vec<(String, String)> = Vec::new();
-    // The browser reads no Markdown or TOML: its operations and translations come from the pack.
+    // The browser reads no Markdown or TOML: its entries and translations come from the pack.
     let markdown = markdown && cfg!(not(target_arch = "wasm32"));
-    for f in files
-        .iter()
-        .filter(|f| markdown || !markdown_or_table(&f.name()))
-    {
-        let (name, text): (Cow<str>, Option<Cow<str>>) = match f {
+    for f in &m.files {
+        let name = f.name();
+        if !markdown_or_table(&name) {
+            docs.errors.push(format!(
+                "doc file {name}: a docs directory holds Markdown files and `<lang>.docs.toml` \
+                 tables, not this file"
+            ));
+            continue;
+        }
+        if !markdown {
+            continue;
+        }
+        let text = match f {
             Text::Embedded(path, text) => {
                 let on_disk = root.and_then(|r| read(&r.join(path)));
-                (
-                    Cow::Borrowed(*path),
-                    Some(on_disk.map_or(Cow::Borrowed(*text), Cow::Owned)),
-                )
+                Some(on_disk.unwrap_or_else(|| text.to_string()))
             }
-            Text::File(path) => (
-                path.display().to_string().into(),
-                read(path).map(Cow::Owned),
-            ),
+            Text::File(path) => read(path),
         };
-        let Some(text) = text else {
+        let Some(_text) = text else {
             docs.errors.push(format!("doc file {name}: cannot be read"));
             continue;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if markdown_or_table(&name) {
-            texts.push((name.into_owned(), text.into_owned()));
-            continue;
-        }
-        match parse_doc_file(&text) {
-            Ok(e) => docs.entries.extend(e),
-            Err(e) => docs.errors.push(format!("doc file {name}: {e}")),
-        }
+        texts.push((name.into_owned(), _text));
     }
     #[cfg(not(target_arch = "wasm32"))]
     markdown_and_tables(texts, &m.declared, &mut docs);
@@ -1233,30 +1738,34 @@ fn parse_files(m: &ModuleDocs, root: Option<&Path>, markdown: bool) -> Parsed {
 }
 
 /// Reads `(name, text)` Markdown files and translation tables into `docs`: every `*.md` of a
-/// kind directory (`component/`, `channel/`) a reference doc joined with its descriptor among
-/// `declared`, every other `*.md` an operation, whatever its name, and every `<lang>.docs.toml`
-/// the translations of the entries read from its directory.
+/// kind directory a reference doc joined with its declaration among `declared`, every other
+/// `*.md` an operation, whatever its name, and every `<lang>.docs.toml` the translations of the
+/// entries read from its directory.
 #[cfg(not(target_arch = "wasm32"))]
-fn markdown_and_tables(
-    files: Vec<(String, String)>,
-    declared: &[(&str, ComponentDesc)],
-    docs: &mut Parsed,
-) {
+fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: &mut Parsed) {
     let (tables, markdown): (Vec<_>, Vec<_>) = files
         .iter()
         .partition(|(name, _)| name.ends_with(".docs.toml"));
-    for (name, text) in markdown {
-        let Some(kind) = reference_kind(name) else {
-            match parse_operation(text) {
-                Ok(e) => {
-                    docs.files.push((e.id.clone(), name.clone()));
-                    docs.entries.push(e);
+    // Each file parses on its own, so a large directory parses on rayon's pool too.
+    let parsed = par_map(&markdown, |(name, text)| match reference_kind(name) {
+        None => Err(Box::new(parse_operation(text))),
+        Some(kind) => Ok((kind, parse_reference(text, kind))),
+    });
+    for ((name, _), read) in markdown.into_iter().zip(parsed) {
+        let (kind, read) = match read {
+            Ok(read) => read,
+            Err(operation) => {
+                match *operation {
+                    Ok(e) => {
+                        docs.files.push((e.id.clone(), name.clone()));
+                        docs.entries.push(e);
+                    }
+                    Err(found) => docs.errors.extend(found.iter().map(|d| located(name, d))),
                 }
-                Err(found) => docs.errors.extend(found.iter().map(|d| located(name, d))),
+                continue;
             }
-            continue;
         };
-        let (mut e, items) = match parse_reference(text, kind) {
+        let (mut e, md) = match read {
             Ok(read) => read,
             Err(found) => {
                 docs.files.push((String::new(), name.clone()));
@@ -1264,19 +1773,58 @@ fn markdown_and_tables(
                 continue;
             }
         };
-        // The file is named for the part of its id after `::`.
-        let own = e.id.rsplit_once("::").map_or(e.id.as_str(), |(_, n)| n);
-        if split_dir(name).1 != format!("{own}.md") {
+        // A component's file is named for the part of its id after `::`, an API entry's for its
+        // entry in its table's directory, a function's for its name.
+        let own = match kind {
+            "api" => {
+                let (table, entry) = e.id.rsplit_once('.').unwrap_or(("", &e.id));
+                format!("{table}/{entry}.md")
+            }
+            _ => format!("{}.md", short(&e.id)),
+        };
+        if !name.replace('\\', "/").ends_with(&format!("{kind}/{own}")) {
             docs.files.push((e.id.clone(), name.clone()));
             docs.errors.push(format!(
-                "doc file {name}: it holds `{}`: name it {kind}/{own}.md",
+                "doc file {name}: it holds `{}`: name it {kind}/{own}",
                 e.id
             ));
             continue;
         }
-        match declared.iter().find(|(k, d)| *k == kind && d.name == e.id) {
-            Some((_, d)) => {
-                join(&mut e, d, &items, name, &mut docs.errors);
+        let errors = &mut docs.errors;
+        let joined = match kind {
+            "component" | "channel" => (declared.data.iter())
+                .find(|(k, d)| *k == kind && d.name == e.id)
+                .map(|(_, d)| join(&mut e, d, &md, name, errors)),
+            "api" => {
+                let (table, entry) = e.id.rsplit_once('.').unwrap_or_default();
+                let (table, entry) = (table.to_string(), entry.to_string());
+                let desc = (declared.apis.iter()).find(|d| d["api"]["name"] == table);
+                let functions = desc.and_then(|d| d["functions"].as_array());
+                let f = functions.and_then(|f| f.iter().find(|f| f["name"] == entry));
+                f.map(|f| {
+                    let component = declared
+                        .components
+                        .iter()
+                        .any(|c| f["output"]["name"] == **c);
+                    join_api(&mut e, (&table, f), component, &md, name, errors)
+                })
+            }
+            _ => {
+                let surface = match kind {
+                    "host_function" => "host",
+                    _ => "capi",
+                };
+                let functions = abi()["functions"].as_array().into_iter().flatten();
+                let mut named = functions.filter(|f| f["name"] == e.id.as_str());
+                let f = named.find(|f| {
+                    let surfaces = f["surfaces"].as_array().into_iter().flatten();
+                    surfaces.into_iter().any(|s| s == surface)
+                });
+                f.map(|f| join_abi(&mut e, f, &md, name, errors))
+            }
+        };
+        match joined {
+            Some(()) => {
                 docs.files.push((e.id.clone(), name.clone()));
                 docs.entries.push(e);
             }
@@ -1309,26 +1857,19 @@ fn read(_: &Path) -> Option<String> {
     None
 }
 
-/// The `*.luna` and `*.md` files and the translation tables of a hot or script module's doc
-/// directory, and the `*.md` files of its kind directories, sorted by path.
+/// The files of a hot or script module's docs directory: its `*.md` files and translation
+/// tables, its reference files, and any `*.luna` file, which the store refuses; sorted by path.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn dir_files(dir: &Path) -> Vec<Text> {
-    let listed = |dir: &Path| -> Vec<PathBuf> {
-        let read = std::fs::read_dir(dir).into_iter().flatten();
-        read.filter_map(|e| Some(e.ok()?.path())).collect()
-    };
-    let name = |p: &PathBuf| {
-        p.file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into())
-    };
-    let mut paths: Vec<PathBuf> = listed(dir)
-        .into_iter()
-        .filter(|p| name(p).ends_with(".luna") || markdown_or_table(&name(p)))
-        .collect();
-    for kind in luna_abi::docs::FILE_KINDS {
-        let md = listed(&dir.join(kind)).into_iter();
-        paths.extend(md.filter(|p| name(p).ends_with(".md")));
-    }
+    let read = std::fs::read_dir(dir).into_iter().flatten();
+    let mut paths: Vec<PathBuf> = read.filter_map(|e| Some(e.ok()?.path())).collect();
+    paths.retain(|p| {
+        let name = p
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into());
+        name.ends_with(".luna") || markdown_or_table(&name)
+    });
+    paths.extend(luna_abi::docs::kind_files(dir).iter().map(|f| dir.join(f)));
     paths.sort();
     paths.into_iter().map(Text::File).collect()
 }
@@ -1749,7 +2290,10 @@ fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>) -> Indexed 
         id: e.id.clone(),
         kind: e.kind.clone(),
         module: module.to_string(),
-        title: cap.map_or(e.id.clone(), |c| c.title.clone()),
+        title: match e.title.is_empty() {
+            true => e.id.clone(),
+            false => e.title.clone(),
+        },
         summary: e.summary.clone(),
         since: e.since.clone(),
         deprecated: e.deprecated.is_some() || cap.is_some_and(|c| c.deprecated.is_some()),
@@ -1759,6 +2303,7 @@ fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>) -> Indexed 
         len: 0.0,
     };
     i.add(&e.id, ID_BOOST);
+    i.add(&e.title, TITLE_BOOST);
     i.add(&e.keywords.join(" "), KEYWORD_BOOST);
     i.add(&e.summary, SUMMARY_BOOST);
     for f in e.params.iter().chain(&e.fields) {
@@ -1769,15 +2314,16 @@ fn indexed(module: &str, e: &DocEntry, cap: Option<&CapabilityDesc>) -> Indexed 
     i.add(&e.goal, BODY_BOOST);
     i.add(&e.steps.join(" "), BODY_BOOST);
     if let Some(c) = cap {
-        i.add(&c.title, TITLE_BOOST);
-        i.add(&c.keywords.join(" "), KEYWORD_BOOST);
-        if e.summary != c.summary {
-            i.add(&c.summary, SUMMARY_BOOST);
-        }
+        // A capability's nested properties are its params too.
         let mut params = String::new();
-        schema_params(&c.input_schema, &mut params);
+        let top = c.input_schema.get("properties").and_then(Value::as_object);
+        for p in top.into_iter().flat_map(|t| t.values()) {
+            schema_params(p, &mut params);
+            if let Some(items) = p.get("items") {
+                schema_params(items, &mut params);
+            }
+        }
         i.add(&params, PARAM_BOOST);
-        i.add(&c.description, BODY_BOOST);
     }
     i
 }
@@ -1800,10 +2346,14 @@ fn translation_indexed(english: &Indexed, e: &DocEntry, t: &Translation) -> Inde
         len: 0.0,
         ..english.clone_head()
     };
+    if !tr.title.is_empty() {
+        i.title.clone_from(&tr.title);
+    }
     i.add(&tr.id, ID_BOOST);
+    i.add(&tr.title, TITLE_BOOST);
     i.add(&tr.keywords.join(" "), KEYWORD_BOOST);
     i.add(&tr.summary, SUMMARY_BOOST);
-    for f in &tr.fields {
+    for f in tr.params.iter().chain(&tr.fields) {
         i.add(&f.summary, PARAM_BOOST);
     }
     i.add(&tr.details, BODY_BOOST);

@@ -59,49 +59,86 @@ pub(crate) fn register(
                 Effects::ReadOnly,
                 "Renderer statistics",
                 "Backend, frame time, the last frame's counts and a recent frame's visible clusters and triangles.",
-                "`visible_*`, `tested_clusters`, `occluded_*` and `dropped_*` come from the GPU \
-                 cull passes of a recent frame, read back without waiting for the GPU (null \
-                 until the first read arrives, and on the null backend). \
-                 `visible_instances` passed the GPU instance cull; `tested_clusters` reached the \
-                 cluster test through the BVH traversal; `occluded_instances` / `_nodes` / \
-                 `_clusters` were in the frustum (clusters: and the LOD cut) but hidden behind \
-                 closer geometry; `backfacing_clusters` were in the LOD cut and the frustum but \
-                 faced away from the eye; `dropped_*` exceeded the per-frame budgets, and \
+                "Never waits for the GPU. Besides the instance, mesh, material, debug, strand, \
+                 dynamic mesh, slot and UI counts it reports `uploaded_bytes` (bytes the last frame \
+                 wrote to GPU buffers and textures: 0 for a frame where nothing changed), \
+                 `bind_groups` (bind groups the last frame created: on the bindless path 0 for a \
+                 frame whose passes bind what the frame before bound; the portable path makes each \
+                 pass's group anew every frame), `graph_build_us` (microseconds spent building and \
+                 compiling the frame's render graph) and `views` (the main view, one per camera with \
+                 a target texture, and a probe's capture view in a frame that draws a face). \
+                 `textures` counts the texture indices in use: the material textures resident in the \
+                 VRAM cache and the render targets a material samples. `texture_bytes` is what the \
+                 resident material textures hold on the GPU (each one's mip chain on the bindless \
+                 path, its 1024 x 1024 layer of the material array on the portable one) and the \
+                 resident grading tables (4 bytes a texel, a texture of its own on both paths), \
+                 `texture_budget_bytes` the `luna-resource::ResourceSettings.vram_budget_mb` in \
+                 bytes, which bounds the entries of every consumer of the VRAM cache together \
+                 (material textures, grading tables, UI textures; `resource.stats` gives each one's \
+                 bytes), `texture_pinned` how many of them the frame drew or applied (those are never \
+                 evicted; a texture is drawn when a material of an instance inside the frustum of the \
+                 main camera or of a camera with a target names it, hidden behind something or not), \
+                 `texture_uploads` and `texture_evicted` the uploads and evictions since the renderer \
+                 started, `texture_reloads` the uploads of a texture that had been evicted and was \
+                 drawn again, `texture_uploads_deferred` the evicted textures the frame drew whose \
+                 upload waits for a later frame (a frame uploads 16 MiB of returning textures, and \
+                 always the first; a surface whose texture is away shows its material's own factors), \
+                 `texture_evicted_idle` and `texture_evicted_budget` the evictions of a texture no \
+                 frame drew for the idle time and of one that had to go for the budget, the one drawn \
+                 longest ago first, and `texture_over_budget` whether the VRAM cache's entries of \
+                 every consumer weigh more than that budget, which after a sweep means the ones the \
+                 frame uses alone do. On the portable path the material textures are the layers of \
+                 one array texture: `texture_array_layers` is how many layers it is allocated with \
+                 (`textures` of them are in use; a free one is taken by the next upload, which writes \
+                 that layer alone) and `texture_array_bytes` what the array holds on the GPU \
+                 (5,592,404 bytes a layer; 4 bytes, one white texel, without textures). Once at most \
+                 half its layers have been in use for `luna-resource::ResourceSettings.idle_ms` (10 s \
+                 where that is 0), the array is built again with the layers in use only, which \
+                 uploads each of them again; so after that time fewer than half its layers are free. \
+                 Both fields are 0 on the bindless path, where each texture is a GPU texture of its \
+                 own. `visible_*` and the other cull counts are the main view's, from a recent frame; \
+                 `blended_clusters` of the `visible_clusters` are drawn with a blended material, by \
+                 the forward pass alone, and `visible_triangles` counts the triangles of the others, \
+                 which the visibility pass draws. `shadow_visible_clusters`, \
+                 `shadow_visible_triangles`, `shadow_dropped_clusters` and `shadow_dropped_triangles` \
+                 count the main view's list of what casts the sun's shadow, from the last frame that \
+                 redrew its cascades: that list is culled from the sun's own view, holds a quarter of \
+                 the camera's budgets, and drops and counts what is past them. `shadow_tiles` is how \
+                 many tiles of the shadow atlas lights hold, `shadow_tile_passes` how many the last \
+                 frame drew (none in a frame where no holder, level of detail or geometry changed) \
+                 and `shadow_casters_left_out` how many spot and point lights that cast and that a \
+                 view sees hold none, the atlas having eight and a point light taking six. \
                  `dropped_transparent_triangles` were not blended: they were past the 262 144 \
-                 see-through triangles a view blends, or past the 2^28 comparisons a frame \
-                 spends putting those of one depth in order (16 384 triangles at one depth). \
-                 `blended_clusters` of the `visible_clusters` are drawn with a blended \
-                 material: the forward pass draws them, and `visible_triangles` counts only the \
-                 triangles of the others, which the visibility and shadow passes draw. \
-                 `uploaded_instances` were written to the GPU this frame (only changed ones), \
-                 `scanned_instances` the instance entities the CPU looked at (only changed ones), \
-                 `commands` is the frame's recorded command count. `bindless` tells whether \
-                 passes read resources by slot from global binding arrays (Vulkan, native wgpu \
-                 with binding arrays) or bind a group per pass. `textures` counts the texture \
-                 indices in use: the material textures resident in the VRAM cache and the \
-                 render targets a material samples. `texture_bytes` is what the resident \
-                 material textures hold on the GPU (each one's mip chain, or its 1024 x 1024 \
-                 layer where passes bind a group each), `texture_budget_bytes` the \
-                 `luna-resource` VRAM budget in bytes, which every consumer of the VRAM cache \
-                 shares (material textures, grading tables, UI textures; `resource.stats` \
-                 gives each one's bytes), `texture_pinned` how many of them the frame drew (a material \
-                 of an instance inside a view's frustum names them; those are never evicted), \
-                 `texture_uploads` and `texture_evicted` the uploads and evictions since the \
-                 renderer started, `texture_reloads` the uploads of a texture that had been \
-                 evicted and was drawn again, `texture_uploads_deferred` the evicted textures \
-                 the frame drew whose upload waits for a later frame (a frame uploads 16 MiB \
-                 of them again, and their surfaces show the material's own factors until \
-                 then), `texture_evicted_idle` and `texture_evicted_budget` the evictions of \
-                 a texture no frame drew for the idle time and of one that had to go for the \
-                 budget, and `texture_over_budget` whether the cache's entries of every consumer \
-                 weigh more than that budget, which after a sweep means the ones the frame \
-                 uses alone do. Where passes bind a group each, the material \
-                 textures are the layers of one array texture: `texture_array_layers` is how \
-                 many layers it is allocated with (`textures` of them are in use, the rest \
-                 wait for the next upload) and `texture_array_bytes` what it holds; once at \
-                 most half its layers have been in use for the `luna-resource` idle time it is \
-                 built again with the layers in use only. Both are 0 on the bindless path. \
-                 `error` is the last frame's error, if any.",
+                 see-through triangles a view blends, or past the 2^28 comparisons a frame spends \
+                 putting those of one depth in order (16 384 triangles at one depth). \
+                 `light_overflow` counts the main view's light clusters (16 x 16 tiles by 8 depth \
+                 slices) that its light list, 65 536 light indices long, had no room for: their \
+                 pixels walk every light, where every other cluster walks only the lights that reach \
+                 it. `probes` counts the frame's probes, `probes_captured` those whose capture has \
+                 landed, `probes_left_out` those without one of the eight capture slots (they show \
+                 their `color`), `probe_overflow` those a pixel may leave out because four probes \
+                 before them in the list, which puts small volumes first, reach into theirs (counted \
+                 by the spheres around the volumes, so it errs high), and `probe_faces_drawn` the \
+                 probe faces the frame drew, 0 or 1; a frame that draws one counts its capture view \
+                 in `views`. `post_fx` is the post-process settings the main view rendered with, \
+                 every setting of every group by its name, without the overrides (see \
+                 `luna-renderer::BloomSettings`), `post_fx_volumes` how many volumes blended into it, \
+                 `bloom_passes` how many bloom passes the frame recorded (0 when no view collects \
+                 bloom) and `motion_vector_passes` how many motion-vector passes it recorded. Eye \
+                 adaptation's exposure is kept on the GPU and is not reported.\n\n\
+                 `visible_*`, `tested_clusters`, `occluded_*` and `dropped_*` come from the GPU cull \
+                 passes of a recent frame, read back without waiting for the GPU (null until the \
+                 first read arrives, and on the null backend). `visible_instances` passed the GPU \
+                 instance cull; `tested_clusters` reached the cluster test through the BVH traversal; \
+                 `occluded_instances` / `_nodes` / `_clusters` were in the frustum (clusters: and the \
+                 LOD cut) but hidden behind closer geometry; `backfacing_clusters` were in the LOD \
+                 cut and the frustum but faced away from the eye; `dropped_*` exceeded the per-frame \
+                 budgets. `uploaded_instances` were written to the GPU this frame (only changed \
+                 ones), `scanned_instances` the instance entities the CPU looked at (only changed \
+                 ones), `commands` is the frame's recorded command count. `bindless` tells whether \
+                 passes read resources by slot from global binding arrays (Vulkan, native wgpu with \
+                 binding arrays) or bind a group per pass. `error` is the last frame's error, if any.",
+
             )
         },
         {

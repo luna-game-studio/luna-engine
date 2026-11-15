@@ -1,7 +1,6 @@
 [api luna.ui.tree.v1 minor=1]
 
 [function create_item since=0 thread=exclusive]
-doc = "Creates an item in tree `node` (Godot's `create_item`): under item `parent` at `index` (-1 or past the end: last); with `parent` 0 the root when the tree has none, else a child of the root. Returns the new item. `NOT_FOUND` if `node` is no tree or `parent` is no item of it."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeCreateItem
 input.size = 24
@@ -17,7 +16,6 @@ output.align = 8
 output.fields = [{name = item, offset = 0, kind = entity, count = 1}]
 
 [function select since=0 thread=exclusive]
-doc = "Selects cell `column` of `item` in tree `node`: with `add` 0 as the tree's only selection in every mode (Godot's `set_selected`), with `add` 1 as Godot's `TreeItem.select` (in multi select mode the cell joins the selection and takes the cursor silently). Outside multi mode, and for `set_selected` in it, the tree emits its selection events. With `item` 0 every cell is deselected and the cursor forgotten (Godot's `deselect_all`, silent). `NOT_FOUND` if `node` is no tree, `item` is no item of it or `column` is out of range."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeSelect
 input.size = 24
@@ -34,7 +32,6 @@ output.align = 1
 output.fields = []
 
 [function set_collapsed since=0 thread=exclusive]
-doc = "Collapses (`collapsed` 1) or expands `item`, with `recursive` 1 also every item below it (Godot's `set_collapsed` and `set_collapsed_recursive`): a cursor inside the folded subtree moves to the item, and each change emits `item_collapsed`. `NOT_FOUND` if `item` is no item of a tree."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeCollapse
 input.size = 16
@@ -50,7 +47,6 @@ output.align = 1
 output.fields = []
 
 [function propagate_check since=0 thread=exclusive]
-doc = "Godot's `propagate_check`: the items below `item` take its check state in `column`, the items above it become checked, unchecked or indeterminate from their children. With `report` 1 the tree emits `check_propagated_to_item` for `item`, each item below it in pre-order, then each item above it. `NOT_FOUND` if `item` is no item of a tree or `column` is out of range."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeCheck
 input.size = 16
@@ -66,7 +62,6 @@ output.align = 1
 output.fields = []
 
 [function scroll_to_item since=0 thread=exclusive]
-doc = "Scrolls the tree of `item` vertically at its next layout so the item shows, centred with `center` 1 (Godot's `scroll_to_item`). `NOT_FOUND` if `item` is no item of a tree."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeScrollTo
 input.size = 16
@@ -81,7 +76,6 @@ output.align = 1
 output.fields = []
 
 [function edit_selected since=1 thread=exclusive]
-doc = "Edits the cursor cell of tree `node` (Godot's `edit_selected`): an editable check cell toggles and the tree emits `item_edited`; an editable string cell or numeric range opens its inline editor over the cell, an option range its option menu below it, a custom cell emits `custom_popup_edited` then `item_edited`. Returns `edited` 1 when the cell edits. `NOT_FOUND` if `node` is no tree or nothing is selected."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeNode
 input.size = 8
@@ -93,7 +87,6 @@ output.align = 4
 output.fields = [{name = edited, offset = 0, kind = u32, count = 1}]
 
 [function drop_target since=1 thread=exclusive]
-doc = "Where a drag at point (`x`, `y`) of tree `node`'s rect space would drop with the tree's `drop_mode_flags` (Godot's `get_drop_section_at_position` with the item there): the `item` and its `section`, -1 before it, 0 on it, 1 after it, 2 as its first child; no item and `section` -100 where it would not drop or without a drop mode. `NOT_FOUND` if `node` is no tree."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::TreeDropAt
 input.size = 16
