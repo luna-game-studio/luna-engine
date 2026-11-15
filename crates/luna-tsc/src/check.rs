@@ -343,7 +343,10 @@ enum Obj {
     /// A global: `Math`, `Number`, `RangeError`, …
     Global(String),
     /// The events a `chunk.events` read: the local that holds them and their record's shape.
-    Events { rust: String, shape: usize },
+    Events {
+        rust: String,
+        shape: usize,
+    },
 }
 
 /// A typed expression or a compile-time object.
@@ -403,6 +406,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) shapes: Vec<Shape>,
     /// Helpers that call themselves through other functions, which run interpreted.
     recursive: HashSet<usize>,
+    /// The module's cells: each one's file, binding, name and the key of the `load` that
+    /// declares it.
+    pub(crate) cells: Vec<(usize, SymbolId, String, Option<String>)>,
 }
 
 /// The typed module.
@@ -455,7 +461,17 @@ impl<'a> Ctx<'a> {
         }
         let used = contracts.iter().flat_map(|c| c.apis.iter().map(|(_, d)| d));
         let tables = used.chain(provides).filter_map(Table::from_json).collect();
+        let mut cells = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            for c in crate::front::cells(&file.path, file.text, front) {
+                let scoping = file.scoping();
+                let sym =
+                    (scoping.symbol_ids()).find(|s| scoping.symbol_span(*s).start == c.declared);
+                cells.extend(sym.map(|sym| (i, sym, c.name, c.function)));
+            }
+        }
         Ctx {
+            cells,
             files,
             funs,
             by_start,
@@ -583,6 +599,7 @@ impl<'a> Ctx<'a> {
             temps: 0,
             guards: Vec::new(),
             event_rows: HashMap::new(),
+            cells: None,
         };
         let r = fx.run();
         let new_shapes = std::mem::take(&mut fx.new_shapes);
@@ -751,6 +768,8 @@ struct Fx<'c, 'a> {
     guards: Vec<heap::Guard>,
     /// The variables of loops that count a channel's events, with the events' local.
     event_rows: HashMap<SymbolId, String>,
+    /// The site of taking the module's cells and the cells used, once one is.
+    cells: Option<(u32, Vec<usize>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -970,7 +989,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 .map(|(n, t)| (n.clone(), self.type_name(t)))
                 .collect(),
             handles: std::mem::take(&mut self.handles),
-            cells: None,
+            cells: self.cells.take(),
         })
     }
 
@@ -1673,6 +1692,10 @@ impl<'c, 'a> Fx<'c, 'a> {
             AssignmentTarget::ComputedMemberExpression(c) => return self.assign_index(c, a),
             _ => return construct("assigns to something that is not a variable"),
         };
+        if let Some(k) = self.cell_target(id)? {
+            let value = self.expr(&a.right)?;
+            return self.set_cell(k, op, value);
+        }
         let (rust, ty) = self.assignable(id)?;
         let value = self.expr(&a.right)?;
         let current = Expr::new(ty.clone(), E::Local(rust.clone()));
@@ -1729,10 +1752,79 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             _ => return construct("increments something that is not a variable"),
         };
+        if let Some(k) = self.cell_target(id)? {
+            return self.set_cell(k, Some(op), Expr::num(1.0));
+        }
         let (rust, ty) = self.assignable(id)?;
         let current = Expr::new(ty.clone(), E::Local(rust.clone()));
         let value = self.binary(op, current, Expr::num(1.0))?;
         self.set(rust, ty, value)
+    }
+
+    /// The module cell `id` names, to assign to.
+    fn cell_target(&mut self, id: &IdentifierReference) -> R<Option<usize>> {
+        let (None, Some(sym)) = (self.local(id), self.symbol(id)) else {
+            return Ok(None);
+        };
+        let file = self.fun().file;
+        let cell = self.cell(file, sym, &id.name, true)?;
+        if cell.is_none() {
+            // Why the binding outside the function is no cell.
+            self.free(file, sym, &id.name)?;
+        }
+        Ok(cell)
+    }
+
+    /// The module cell that binding `sym` of `file` is, used by this function: a registered
+    /// callback, which runs after the module's load declared the cell, and none that runs on
+    /// replicas, each of which has the module's variables for itself.
+    fn cell(&mut self, file: usize, sym: SymbolId, name: &str, write: bool) -> R<Option<usize>> {
+        let mut cells = self.cx.cells.iter();
+        let Some(k) = cells.position(|(f, s, ..)| (*f, *s) == (file, sym)) else {
+            return Ok(None);
+        };
+        let fun = self.fun();
+        match &fun.reg {
+            None => why(
+                Reason::Capture,
+                format!(
+                    "captures '{name}', which is assigned after it is initialised, outside a registered callback"
+                ),
+            ),
+            Some(Reg::System { desc, .. }) if parallel(desc) => why(
+                Reason::ParallelCell,
+                format!(
+                    "a parallel system {} module cell '{name}'",
+                    if write { "writes" } else { "reads" }
+                ),
+            ),
+            Some(_) => {
+                let site = self.cells.as_ref().map(|(site, _)| *site);
+                let site = site.unwrap_or_else(|| self.site(fun.start));
+                let (_, used) = self.cells.get_or_insert((site, Vec::new()));
+                if !used.contains(&k) {
+                    used.push(k);
+                }
+                Ok(Some(k))
+            }
+        }
+    }
+
+    /// `cell = value`, or `cell op= value`.
+    fn set_cell(&mut self, k: usize, op: Option<BinaryOperator>, value: Expr) -> R<Vec<S>> {
+        // `x op= e` reads `x` before it evaluates `e`, as JavaScript does.
+        let value = match op {
+            Some(op) => self.binary(op, Expr::new(Ty::NUM, E::Cell(k)), value)?,
+            None => value,
+        };
+        if !matches!(value.ty, Ty::Num(_)) {
+            return construct(format!(
+                "assigns {} to '{}', which holds a number",
+                self.ts_name(&value.ty),
+                self.cx.cells[k].2
+            ));
+        }
+        Ok(vec![S::SetCell(k, self.convert(value, &Ty::NUM))])
     }
 
     fn if_stmt(&mut self, i: &'a IfStatement<'a>) -> R<Vec<S>> {
@@ -2614,6 +2706,9 @@ impl<'c, 'a> Fx<'c, 'a> {
                 construct(format!("uses `{name}`, a default or namespace import"))
             }
             (AstKind::VariableDeclarator(d), _) => {
+                if let Some(k) = self.cell(file, sym, name, false)? {
+                    return Ok(V::Val(Expr::new(Ty::NUM, E::Cell(k))));
+                }
                 if f.scoping()
                     .get_resolved_references(sym)
                     .any(|r| r.is_write())
@@ -2621,7 +2716,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                     return why(
                         Reason::Capture,
                         format!(
-                            "captures '{name}', which is assigned after it is initialised (module cells compile later)"
+                            "captures '{name}', which is assigned after it is initialised and is no module cell"
                         ),
                     );
                 }
@@ -2707,6 +2802,11 @@ impl<'c, 'a> Fx<'c, 'a> {
                     }
                     Some("singleton") => {
                         self.capture(cap(Capture::Entity));
+                        Ok(V::Val(Expr::new(Ty::NUM, E::Cap(ident(name)))))
+                    }
+                    // A symbol is the number the Registry gave its name.
+                    Some("symbol") => {
+                        self.capture(cap(Capture::Num));
                         Ok(V::Val(Expr::new(Ty::NUM, E::Cap(ident(name)))))
                     }
                     Some("api.use") => {
@@ -3989,6 +4089,19 @@ pub(crate) fn read_type(kind: FieldKind) -> Option<Ty> {
         FieldKind::F64 | FieldKind::Entity => Ty::NUM,
         FieldKind::Bool => Ty::Bool,
         FieldKind::U64 | FieldKind::I64 => return None,
+    })
+}
+
+/// Whether a system's descriptor says `parallel`; anything but a literal `false` there does.
+fn parallel(desc: &ObjectExpression) -> bool {
+    desc.properties.iter().any(|p| match p {
+        ObjectPropertyKind::ObjectProperty(p)
+            if key_name(&p.key).as_deref() == Some("parallel") =>
+        {
+            !matches!(&p.value, Expression::BooleanLiteral(b) if !b.value)
+        }
+        ObjectPropertyKind::ObjectProperty(_) => false,
+        ObjectPropertyKind::SpreadProperty(_) => true,
     })
 }
 

@@ -229,7 +229,7 @@ impl Em<'_, '_> {
                     f.kind,
                 )
             }
-            E::Cell(k) => format!("__cells.get({k})"),
+            E::Cell(k) => format!("cx.cell({}, {}, {k})?", self.cell_site, self.cells),
             _ => unreachable!("written by `expr`"),
         }
     }
@@ -388,7 +388,10 @@ impl Em<'_, '_> {
                 let [(_, c)] = ops;
                 format!("{i}{lets}let {name} = cx.events::<{rust}>({site}, cap.{channel}, {c})?;\n")
             }
-            S::SetCell(k, v) => format!("{i}__cells.set({k}, rt::store_f64({}));\n", self.num(v)),
+            S::SetCell(k, v) => {
+                let (v, site, n) = (self.num(v), self.cell_site, self.cells);
+                format!("{i}let __c = {v};\n{i}cx.set_cell({site}, {n}, {k}, __c)?;\n")
+            }
             S::Try {
                 body,
                 catch,

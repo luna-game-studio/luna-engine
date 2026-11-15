@@ -130,7 +130,11 @@ pub fn compile(module: &Module) -> Result<Output, String> {
         scripts,
         sites: &typed.sites,
         fingerprints: &fingerprints,
-        cells: Vec::new(),
+        cells: (cx.cells.iter())
+            .map(|(file, _, name, function)| {
+                (name.clone(), function.clone(), cx.files[*file].path.clone())
+            })
+            .collect(),
     });
     let mut entries = Vec::new();
     let mut warnings = typed.warnings.clone();

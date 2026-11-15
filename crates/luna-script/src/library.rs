@@ -236,6 +236,8 @@ pub(crate) struct Function {
     captures: Vec<(String, Type)>,
     params: Vec<Type>,
     result: Type,
+    /// The module cells it reads or writes, by index.
+    cells: Vec<usize>,
 }
 
 impl Function {
@@ -273,6 +275,9 @@ impl Function {
                 .map(Type::parse)
                 .collect::<Result<_, _>>()?,
             result: Type::parse(v.get("result").unwrap_or(&json!("void")))?,
+            cells: (types("cells").iter())
+                .filter_map(|k| k.as_u64().map(|k| k as usize))
+                .collect(),
             key,
         })
     }
@@ -328,6 +333,8 @@ pub(crate) struct Linked {
     sites: Vec<Option<String>>,
     /// The component and channel layouts the library was typed against.
     layouts: Value,
+    /// How many module cells the library's description lists.
+    pub(crate) cells: usize,
     /// Why the layouts differ from the Registry's, once compared.
     differs: OnceLock<Option<String>>,
 }
@@ -463,15 +470,33 @@ pub(crate) fn link(
             .find(|(p, _)| p == file)
             .map(|(_, t)| t)
     };
+    // The library's cells that are cells of this source too: the same binding, every use of
+    // which can be a use of the cell.
+    let cells = description["cells"].as_array().cloned().unwrap_or_default();
+    let cells: Vec<Option<(&str, luna_tsc::front::Cell)>> = (cells.iter())
+        .map(|c| {
+            let file = c["file"].as_str()?;
+            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
+            let found = luna_tsc::front::cells(file, text, &source);
+            let same = |x: &luna_tsc::front::Cell| {
+                Some(x.name.as_str()) == c["name"].as_str()
+                    && x.function.as_deref() == c["function"].as_str()
+            };
+            Some((file.as_str(), found.into_iter().find(same)?))
+        })
+        .collect();
+    let mut used = std::collections::BTreeSet::new();
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
     let mut listed = Vec::new();
     let (mut compiled, mut stale) = (0, 0);
     for f in &source {
         let ours = by_key.get(f.key.as_str());
+        let has_cells =
+            |d: &Function| (d.cells.iter()).all(|k| cells.get(*k).is_some_and(Option::is_some));
         let form = match ours {
             Some(d) if d.kind == "script" => "interpreted",
-            Some(d) if d.fingerprint == Some(f.fingerprint) => "compiled",
+            Some(d) if d.fingerprint == Some(f.fingerprint) && has_cells(d) => "compiled",
             Some(_) => "stale",
             None => "interpreted",
         };
@@ -508,7 +533,23 @@ pub(crate) fn link(
             _ => None,
         };
         plans.entry(f.file.clone()).or_default().extend(rewrite);
+        if form == "compiled" {
+            used.extend(d.cells.iter().copied());
+        }
         linked.insert(d.id, (*d).clone());
+    }
+    for k in used {
+        let Some((file, cell)) = &cells[k] else {
+            unreachable!("a linked function's cells are the source's")
+        };
+        plans
+            .entry(file.to_string())
+            .or_default()
+            .push(Rewrite::Cell {
+                index: k as u32,
+                init: cell.init.0,
+                uses: cell.uses.clone(),
+            });
     }
     let starts: HashMap<&str, (&str, u32)> = source
         .iter()
@@ -541,6 +582,7 @@ pub(crate) fn link(
         functions: linked,
         sites: sites.collect(),
         layouts: description["layouts"].clone(),
+        cells: cells.len(),
         differs: OnceLock::new(),
     };
     (Some(linked), plans, report)
@@ -897,6 +939,11 @@ impl HostScope for Call<'_> {
 
     fn chunk_time(&mut self) -> Result<(f64, u64), i32> {
         self.clock.ok_or(status::WRONG_PHASE)
+    }
+
+    fn cells(&mut self) -> Result<*mut u8, i32> {
+        let cells = self.host.shared.cells().ok_or(status::NOT_FOUND)?;
+        Ok(cells.as_ptr().cast_mut().cast())
     }
 
     fn closure(&mut self) -> Result<&[u8], i32> {

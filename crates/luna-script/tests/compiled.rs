@@ -1327,5 +1327,77 @@ fn a_system_reads_a_channel_s_events_from_a_cursor_the_same_in_both_forms() {
         app.run_fixed(1);
         json!(null)
     });
-    assert!(error.contains("1.5 is not an event cursor"), "{state:?} {error}");
+    assert!(
+        error.contains("1.5 is not an event cursor"),
+        "{state:?} {error}"
+    );
+}
+
+#[test]
+fn a_captured_let_written_by_a_compiled_system_is_a_module_cell_reset_by_reload() {
+    // `total` is the file's, `runs` is `load`'s; the system and `bump` write them compiled, and
+    // `peek`, which builds a string, reads them interpreted.
+    let code = r#"import { capability, component, f64, system } from "luna";
+import type { CapabilityContext, Chunk } from "luna";
+
+export const Seen = component("t.cell::Seen", { runs: f64, total: f64 });
+let total = -0.5;
+
+export function load(): void {
+  let runs = 10, spare = 1;
+  system({ name: "t.cell.count", stage: "fixed", query: { write: [Seen] },
+    run(chunk: Chunk) {
+      const s = chunk.write(Seen);
+      runs++;
+      total += runs;
+      for (let i = 0; i < chunk.len; i++) {
+        s.setRuns(i, runs);
+        s.setTotal(i, total);
+      }
+    },
+  });
+  capability({ id: "t.cell.bump", effects: "mutating", summary: "Adds to the runs.",
+    args: { by: "number" } },
+    (cx: CapabilityContext, { by }: { by: number }) => {
+    runs += by;
+    spare = runs / 0 - runs / 0;
+    return { runs };
+  });
+  capability({ id: "t.cell.peek", effects: "read_only", summary: "The cells, as a script sees them." },
+    (cx: CapabilityContext) => ({ runs, total, spare: `${spare}` }));
+}
+"#;
+    let keys = [
+        "main.ts#load/system[t.cell.count].run",
+        "main.ts#load/capability[t.cell.bump]",
+    ];
+    let (r, ..) = same_in_both_forms("t.cell", code, &keys, |app| {
+        let e = spawn(app, &[("t.cell::Seen", &[0; 16])]);
+        let peek = |app: &mut App| app.invoke("t.cell.peek", json!({})).unwrap();
+        let seen = |app: &App| {
+            let b = read(app, e, "t.cell::Seen").unwrap();
+            let f = |k: usize| f64::from_ne_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
+            json!([f(0), f(1)])
+        };
+        let mut out = vec![peek(app)];
+        app.run_fixed(2);
+        out.extend([seen(app), peek(app)]);
+        out.push(app.invoke("t.cell.bump", json!({ "by": 2.5 })).unwrap());
+        app.run_fixed(1);
+        out.extend([seen(app), peek(app)]);
+        // A reload declares the bindings again.
+        app.reload_module("t.cell").unwrap();
+        out.push(peek(app));
+        app.run_fixed(1);
+        out.extend([seen(app), peek(app)]);
+        json!(out)
+    });
+    assert_eq!(r[0], json!({ "runs": 10, "total": -0.5, "spare": "1" }));
+    assert_eq!(r[1], json!([12.0, 22.5]));
+    assert_eq!(r[2], json!({ "runs": 12, "total": 22.5, "spare": "1" }));
+    assert_eq!(r[3], json!({ "runs": 14.5 }));
+    assert_eq!(r[4], json!([15.5, 38.0]));
+    assert_eq!(r[5], json!({ "runs": 15.5, "total": 38, "spare": "NaN" }));
+    assert_eq!(r[6], json!({ "runs": 10, "total": -0.5, "spare": "1" }));
+    assert_eq!(r[7], json!([11.0, 10.5]));
 }

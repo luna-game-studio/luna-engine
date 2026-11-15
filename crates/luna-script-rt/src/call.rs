@@ -99,11 +99,13 @@ pub fn finish<T>(cx: &Call, r: Result<T, Fault>) -> Result<T, i32> {
 /// The call of the host compiled code runs in: a chunk, a capability or an entry.
 pub struct Call {
     host: Host,
+    /// The module's cell block, once the call took it.
+    cells: Option<*const std::cell::Cell<f64>>,
 }
 
 impl Call {
     pub fn new(host: Host) -> Call {
-        Call { host }
+        Call { host, cells: None }
     }
 
     pub fn host(&self) -> Host {
@@ -191,16 +193,31 @@ impl Call {
         Ok(out)
     }
 
-    /// The module's `n` cells: the captured numbers its functions write, which live as long
+    /// The module's `n` cells: the captured numbers its callbacks write, which live as long
     /// as the module's load.
-    pub fn cells(&mut self, site: u32, n: usize) -> Result<Cells<'_>, Fault> {
-        let p = self.host.cells().map_err(|s| Fault::host(site, s))?;
+    fn cells(&mut self, site: u32, n: usize) -> Result<&[std::cell::Cell<f64>], Fault> {
+        let p = match self.cells {
+            Some(p) => p,
+            None => {
+                let p = self.host.cells().map_err(|s| Fault::host(site, s))?;
+                *self.cells.insert(p.cast())
+            }
+        };
         // SAFETY: the host's block holds the `n` numbers the library's description lists, is
         // valid for the call, and nothing else reads or writes it while the call runs. A
         // `Cell<f64>` is laid out as an `f64`.
-        Ok(Cells(unsafe {
-            std::slice::from_raw_parts(p.cast::<std::cell::Cell<f64>>(), n)
-        }))
+        Ok(unsafe { std::slice::from_raw_parts(p, n) })
+    }
+
+    /// Cell `k` of the module's `n`.
+    pub fn cell(&mut self, site: u32, n: usize, k: usize) -> Result<f64, Fault> {
+        Ok(self.cells(site, n)?[k].get())
+    }
+
+    /// Writes cell `k` of the module's `n`.
+    pub fn set_cell(&mut self, site: u32, n: usize, k: usize, v: f64) -> Result<(), Fault> {
+        self.cells(site, n)?[k].set(v);
+        Ok(())
     }
 
     /// `commands.spawn([[C, values], …])`: the entity the spawn reserved.
@@ -459,19 +476,6 @@ impl<T> Events<T> {
 
     pub fn record(&self, i: usize) -> &T {
         &self.records[i]
-    }
-}
-
-/// The module's cells, by index.
-pub struct Cells<'a>(&'a [std::cell::Cell<f64>]);
-
-impl Cells<'_> {
-    pub fn get(&self, k: usize) -> f64 {
-        self.0[k].get()
-    }
-
-    pub fn set(&self, k: usize, v: f64) {
-        self.0[k].set(v);
     }
 }
 

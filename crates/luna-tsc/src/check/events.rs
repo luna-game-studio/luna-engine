@@ -79,9 +79,8 @@ impl<'c, 'a> Fx<'c, 'a> {
             return construct(format!("reads `{p}` of an event without saying which"));
         };
         let counted = match strip(first) {
-            Expression::Identifier(id) => {
-                (self.symbol(id)).is_some_and(|s| self.event_rows.get(&s).is_some_and(|e| e == rust))
-            }
+            Expression::Identifier(id) => (self.symbol(id))
+                .is_some_and(|s| self.event_rows.get(&s).is_some_and(|e| e == rust)),
             _ => false,
         };
         if !counted {

@@ -608,6 +608,7 @@ pub(crate) struct Function {
     pub(crate) locals: BTreeMap<String, String>,
     /// The component (false) and channel (true) layouts it uses by handle.
     pub(crate) handles: Vec<(Layout, bool)>,
-    /// The site of taking the module's cells, when it reads or writes one.
-    pub(crate) cells: Option<u32>,
+    /// The site of taking the module's cells and the cells it reads or writes, when it uses
+    /// one.
+    pub(crate) cells: Option<(u32, Vec<usize>)>,
 }

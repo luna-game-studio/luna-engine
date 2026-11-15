@@ -80,6 +80,7 @@ pub(crate) fn emit(m: &Module) -> Emitted {
         columns: HashMap::new(),
         tries: 0,
         cells: m.cells.len(),
+        cell_site: 0,
     };
     let mut out = String::new();
     let mut functions = BTreeMap::new();
@@ -151,6 +152,8 @@ struct Em<'m, 'a> {
     tries: usize,
     /// How many cells the module has.
     cells: usize,
+    /// The site of taking the cells in the function being written.
+    cell_site: u32,
 }
 
 /// A number literal.
@@ -280,7 +283,8 @@ fn uses_cx(e: &Expr) -> bool {
         E::Cond(c, a, b) => uses_cx(c) || uses_cx(a) || uses_cx(b),
         E::Math(_, args) => args.iter().any(uses_cx),
         E::Record { fields, .. } => fields.iter().flat_map(|(_, vs)| vs).any(uses_cx),
-        E::NewMap | E::EvLen(_) | E::EvNext(_) | E::Cell(_) => false,
+        E::NewMap | E::EvLen(_) | E::EvNext(_) => false,
+        E::Cell(_) => true,
         E::ToObj(a) | E::FieldArray(a, _) | E::EvHead(_, _, a) | E::EvField { row: a, .. } => {
             uses_cx(a)
         }
@@ -554,9 +558,7 @@ impl Em<'_, '_> {
         if let Some(site) = f.time {
             let _ = writeln!(out, "    let (__dt, __step) = chunk.time({site})?;");
         }
-        if let Some(site) = f.cells {
-            let _ = writeln!(out, "    let __cells = cx.cells({site}, {})?;", self.cells);
-        }
+        self.cell_site = f.cells.as_ref().map_or(0, |(site, _)| *site);
         for (term, shape, written) in &f.columns {
             let rust = self.shape(*shape).rust().to_string();
             let how = if *written { "column_mut" } else { "column" };
@@ -1366,6 +1368,9 @@ impl Em<'_, '_> {
                 "key": f.key, "fingerprint": format!("{fp:016x}"), "kind": f.kind.name(),
                 "id": self.id(k), "captures": caps,
             });
+            if let Some((_, used)) = &f.cells {
+                d["cells"] = json!(used);
+            }
             match f.kind {
                 Kind::System => {}
                 Kind::ApiEntry => {
@@ -1415,9 +1420,12 @@ impl Em<'_, '_> {
                 }
             }
         }
+        let cells: Vec<Value> = (self.m.cells.iter())
+            .map(|(name, function, file)| json!({ "name": name, "function": function, "file": file }))
+            .collect();
         let d = json!({
             "luna_tsc": 0, "build": "", "module": self.m.name, "functions": functions,
-            "sites": sites, "cells": [], "layouts": { "components": components, "channels": channels },
+            "sites": sites, "cells": cells, "layouts": { "components": components, "channels": channels },
         });
         serde_json::to_string(&d).expect("JSON serializes")
     }

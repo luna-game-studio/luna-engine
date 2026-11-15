@@ -473,7 +473,10 @@ export function load(): void {{
     };
     let out = compile(&code("sum += hits.amount(i) + hits.seq(i);"));
     let rust = compiled(&out, STEP);
-    assert!(rust.contains("l_hits.record(l_i as usize).amount"), "{rust}");
+    assert!(
+        rust.contains("l_hits.record(l_i as usize).amount"),
+        "{rust}"
+    );
     // The number of one read's events proves nothing about another's, nor about the chunk's
     // rows; a row of the chunk proves nothing about the events.
     for read in [
@@ -487,4 +490,92 @@ export function load(): void {{
         assert_eq!(reason, Reason::Unsound, "{read}: {detail}");
         assert!(detail.contains("main.ts:15:"), "{read}: {detail}");
     }
+}
+
+/// A module whose system `t.typing.step`, declared with `flags`, runs `body`; `count` is the
+/// file's and `seen` is `load`'s.
+fn counting(flags: &str, top: &str, body: &str) -> String {
+    format!(
+        r#"import {{ component, f64, system }} from "luna";
+import type {{ Chunk }} from "luna";
+const P = component("t.typing::P", {{ x: f64, y: f64 }});
+let count = 0;
+{top}
+export function load(): void {{
+  let seen = -1;
+  system({{ name: "t.typing.step", query: {{ write: [P] }},{flags}
+    run(chunk: Chunk) {{
+      const p = chunk.write(P);
+{body}
+      for (let i = 0; i < chunk.len; i++) p.setX(i, count + seen);
+    }},
+  }});
+}}
+"#
+    )
+}
+
+#[test]
+fn a_captured_let_a_callback_writes_is_a_cell_of_the_module() {
+    let out = compile(&counting(
+        "",
+        "",
+        "      count += chunk.len;\n      seen++;",
+    ));
+    let rust = compiled(&out, STEP);
+    assert!(rust.contains("cx.set_cell(0, 2, 0, __c)?;"), "{rust}");
+    assert!(rust.contains("cx.cell(0, 2, 1)?"), "{rust}");
+    let cells = r#""cells":[{"file":"main.ts","function":null,"name":"count"},{"file":"main.ts","function":"main.ts#load","name":"seen"}]"#;
+    assert!(out.rust.contains(cells), "{}", out.rust);
+    assert!(out.rust.contains(r#""cells":[0,1]"#), "{}", out.rust);
+    // What a cell holds is a number.
+    let out = compile(&counting("", "", "      count = chunk.len > 1;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
+    assert!(
+        detail.contains("assigns boolean to 'count', which holds a number"),
+        "{detail}"
+    );
+    // A use outside the module's functions is not a use of the cell: the binding stays one.
+    let out = compile(&counting("", "count = 2;", "      count += 1;"));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::Capture, "{detail}");
+    assert!(
+        detail.contains("captures 'count', which is assigned"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn a_parallel_system_that_writes_a_cell_is_interpreted_with_parallel_cell() {
+    let out = compile(&counting(
+        " parallel: true,",
+        "",
+        "      count += chunk.len;",
+    ));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::ParallelCell, "{detail}");
+    assert_eq!(detail, "a parallel system writes module cell 'count'");
+    let entry = out.entry(STEP).unwrap();
+    assert!(
+        out.warnings.iter().any(|w| w.contains(&entry.detail)),
+        "{:?}",
+        out.warnings
+    );
+    // Each replica has the module's variables for itself, so reading one is no better.
+    let out = compile(&counting(
+        " parallel: true,",
+        "function bump(): void { count++; }",
+        "",
+    ));
+    let (reason, detail) = interpreted(&out, STEP);
+    assert_eq!(reason, Reason::ParallelCell, "{detail}");
+    assert_eq!(detail, "a parallel system reads module cell 'count'");
+    // The same system, not parallel, compiles.
+    let out = compile(&counting(
+        " parallel: false,",
+        "",
+        "      count += chunk.len;",
+    ));
+    compiled(&out, STEP);
 }

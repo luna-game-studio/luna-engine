@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::status;
@@ -159,6 +159,9 @@ pub(crate) struct Shared {
     pub(crate) host: OnceLock<Weak<Host>>,
     /// The capture records of the compiled helpers entered so far, by id.
     captures: Mutex<HashMap<u32, Vec<u8>>>,
+    /// The module's cells, as the bits of their numbers: the captured variables its library's
+    /// callbacks write, which this load (or this replica) has for itself.
+    cells: OnceLock<Box<[AtomicU64]>>,
 }
 
 impl Shared {
@@ -190,6 +193,15 @@ impl Shared {
         let host = self.host.get()?.upgrade()?;
         let library = host.library.get()?.clone();
         Some((host, library))
+    }
+
+    /// The module's cells, when its library linked.
+    pub(crate) fn cells(&self) -> Option<&[AtomicU64]> {
+        if self.cells.get().is_none() {
+            let n = self.library()?.1.cells;
+            let _ = self.cells.set((0..n).map(|_| AtomicU64::new(0)).collect());
+        }
+        self.cells.get().map(|c| &**c)
     }
 
     /// Runs `f` with `scope` as the call's scope.
@@ -1040,6 +1052,8 @@ pub(crate) enum Raw {
     SendEvents,
     CallCompiled,
     Capture,
+    CellGet,
+    CellSet,
 }
 
 /// A raw function as an engine binds it: `raw.<name>(args)` in the runtime.
@@ -1093,6 +1107,8 @@ pub(crate) const RAW: &[RawFn] = &[
         &[Num, Num, Bytes, Bytes],
     ),
     f("capture", Raw::Capture, &[Num, Text]),
+    f("cell_get", Raw::CellGet, &[Num]),
+    f("cell_set", Raw::CellSet, &[Num, Num]),
 ];
 
 impl Shared {
@@ -1270,6 +1286,16 @@ impl Shared {
                 r
             }
             Raw::Capture => self.capture(a[0].u32(), a[1].text()),
+            Raw::CellGet => match self.cells().and_then(|c| c.get(a[0].u32() as usize)) {
+                Some(c) => Ret::Num(f64::from_bits(c.load(Ordering::Relaxed))),
+                None => Ret::Undefined,
+            },
+            Raw::CellSet => {
+                if let Some(c) = self.cells().and_then(|c| c.get(a[0].u32() as usize)) {
+                    c.store(a[1].num().to_bits(), Ordering::Relaxed);
+                }
+                Ret::Undefined
+            }
         }
     }
 

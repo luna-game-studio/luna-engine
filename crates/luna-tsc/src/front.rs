@@ -223,6 +223,116 @@ pub fn functions(
     Ok(out)
 }
 
+/// A module cell: a `let` of a number that the module's functions write after it is
+/// initialised, declared at the top level of a file or directly in its `load`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub name: String,
+    /// The key of the `load` that declares it; `None` at the top level.
+    pub function: Option<String>,
+    /// Where its name starts in its declaration.
+    pub declared: u32,
+    /// Where its initialiser starts and ends.
+    pub init: (u32, u32),
+    /// Where each use of it starts.
+    pub uses: Vec<u32>,
+}
+
+/// The module cells of the file at `path`, whose keyed functions are among `functions`, in
+/// source order. A binding is a cell when it is a `let` of one name initialised to a number
+/// literal, it is assigned somewhere, there is one of it per load of the module (it is
+/// declared at the top level or directly in `load`), and every use of it is inside a keyed
+/// function, so that every use can become a use of the cell. A file that does not parse has
+/// none.
+pub fn cells(path: &str, text: &str, functions: &[Function]) -> Vec<Cell> {
+    let ty = if path.ends_with(".ts") {
+        SourceType::ts()
+    } else {
+        SourceType::mjs()
+    };
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, text, ty.with_module(true)).parse();
+    if parsed.diagnostics.errors().next().is_some() {
+        return Vec::new();
+    }
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let (scoping, nodes) = (semantic.scoping(), semantic.nodes());
+    let inside =
+        |at: u32| (functions.iter()).any(|f| f.file == path && f.start <= at && at < f.end);
+    let load = format!("{path}#load");
+    let load = functions.iter().find(|f| f.key == load);
+    let mut out = Vec::new();
+    for symbol in scoping.symbol_ids() {
+        let node = semantic.symbol_declaration(symbol);
+        let (AstKind::VariableDeclarator(d), AstKind::VariableDeclaration(list)) =
+            (node.kind(), nodes.parent_kind(node.id()))
+        else {
+            continue;
+        };
+        let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) else {
+            continue;
+        };
+        let number = match init {
+            Expression::NumericLiteral(_) => true,
+            Expression::UnaryExpression(u) => {
+                u.operator == UnaryOperator::UnaryNegation
+                    && matches!(u.argument, Expression::NumericLiteral(_))
+            }
+            _ => false,
+        };
+        if list.kind != VariableDeclarationKind::Let || list.declare || !number {
+            continue;
+        }
+        let scope = scoping.symbol_scope_id(symbol);
+        let function = if scope == scoping.root_scope_id() {
+            // Another file's uses of an exported binding are not uses of the cell.
+            let exported = (parsed.module_record.local_export_entries.iter())
+                .any(|e| matches!(&e.local_name, ExportLocalName::Name(l) if l.name == id.name));
+            if exported {
+                continue;
+            }
+            None
+        } else {
+            let start = nodes.get_node(scoping.get_node_id(scope)).span().start;
+            match load {
+                Some(l) if scoping.scope_flags(scope).is_function() && l.start == start => {
+                    Some(l.key.clone())
+                }
+                _ => continue,
+            }
+        };
+        // A use in a type is erased with the types. `({ name } = value)` names the binding and
+        // the property at once, which no use of a cell can.
+        let refs = || {
+            scoping
+                .get_resolved_references(symbol)
+                .filter(|r| !r.is_type())
+        };
+        let short = refs().any(|r| {
+            let parent = nodes.parent_kind(r.node_id());
+            matches!(parent, AstKind::AssignmentTargetPropertyIdentifier(_))
+        });
+        let uses: Vec<(u32, bool)> = refs()
+            .map(|r| (nodes.get_node(r.node_id()).span().start, r.is_write()))
+            .collect();
+        if short || !uses.iter().any(|(_, w)| *w) || !uses.iter().all(|(at, _)| inside(*at)) {
+            continue;
+        }
+        out.push(Cell {
+            name: id.name.to_string(),
+            function,
+            declared: id.span.start,
+            init: (init.span().start, init.span().end),
+            uses: uses.into_iter().map(|(at, _)| at).collect(),
+        });
+    }
+    out.sort_by_key(|c| c.declared);
+    out
+}
+
 /// The hash of a function's own text and the declarations it reads.
 fn base(f: &Found) -> u64 {
     let mut h = Fnv::new();
