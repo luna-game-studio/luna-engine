@@ -156,6 +156,7 @@ pub enum St {
     /// A `Br` to its label starts the body again; running off its end leaves the loop.
     Loop(u32, Vec<St>),
     Br(u32),
+    /// Returns the value, or zero when the function returns a value and none is given.
     Return(Option<X>),
 }
 

@@ -292,6 +292,10 @@ impl<'b> Tx<'b> {
                 let mut falls = false;
                 for (block, body) in [(yes, then), (no, els)] {
                     self.b.switch_to_block(block);
+                    // A throw, or a return out of the code around: off the hot path.
+                    if matches!(body.last(), Some(St::Return(None))) {
+                        self.b.set_cold_block(block);
+                    }
                     if self.stmts(body) {
                         self.b.ins().jump(after, &[]);
                         falls = true;

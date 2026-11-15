@@ -858,16 +858,17 @@ impl<'a> Fx<'a> {
                 let body = self.block(body);
                 self.env.pop();
                 self.labels.pop();
-                let done = X::bin(Bin::GeU, T::I32, X::Local(i), X::Local(self.len));
+                // One test a turn, at its end: the loop is entered only with a row to run.
+                let more = X::bin(Bin::LtU, T::I32, X::Local(i), X::Local(self.len));
                 let step = X::bin(Bin::Add, T::I32, X::Local(i), X::I32(1));
                 self.out.push(St::Set(i, X::I32(0)));
                 let turn = vec![
-                    St::If(done, vec![St::Br(leave)], vec![]),
                     St::Block(next, body?),
                     St::Set(i, step),
-                    St::Br(top),
+                    St::If(more.clone(), vec![St::Br(top)], vec![]),
                 ];
-                self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
+                let rows = vec![St::If(more, vec![St::Loop(top, turn)], vec![])];
+                self.out.push(St::Block(leave, rows));
             }
             S::Loop {
                 label,
@@ -982,6 +983,9 @@ impl<'a> Fx<'a> {
                         self.rt("throw_status", vec![cx(), site(s), X::I32(code)], None)?;
                     }
                 }
+                // A throw always faults: the check after it is a return.
+                self.out.pop();
+                self.out.push(St::Return(None));
             }
             S::Narrow { name, truthy, els } => {
                 let V::Opt(flag, inner) = self.lookup(name)? else {
