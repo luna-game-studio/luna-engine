@@ -8,7 +8,7 @@ use crate::decl::Layout;
 
 /// What luna proved about a number beyond its being a double.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum N {
+pub enum N {
     /// Any number: `f64`.
     Num,
     /// An integer of magnitude at most the bound, which is below 2^53: `f64`.
@@ -23,7 +23,7 @@ pub(crate) enum N {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Ty {
+pub enum Ty {
     Num(N),
     Bool,
     /// A record of the module's shape `n`, by value.
@@ -34,16 +34,16 @@ pub(crate) enum Ty {
 }
 
 impl Ty {
-    pub(crate) const NUM: Ty = Ty::Num(N::Num);
+    pub const NUM: Ty = Ty::Num(N::Num);
 
-    pub(crate) fn is_num(&self) -> bool {
+    pub fn is_num(&self) -> bool {
         matches!(self, Ty::Num(_))
     }
 }
 
 /// A record's shape.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Shape {
+pub enum Shape {
     /// A layout the host reads or writes: a `repr(C)` struct of the layout's bytes.
     Layout { rust: String, layout: Layout },
     /// A record of values: a handler's arguments or result, a helper's record.
@@ -54,13 +54,13 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    pub(crate) fn rust(&self) -> &str {
+    pub fn rust(&self) -> &str {
         match self {
             Shape::Layout { rust, .. } | Shape::Value { rust, .. } => rust,
         }
     }
 
-    pub(crate) fn names(&self) -> Vec<&str> {
+    pub fn names(&self) -> Vec<&str> {
         match self {
             Shape::Layout { layout, .. } => layout.fields.iter().map(|f| f.name.as_str()).collect(),
             Shape::Value { fields, .. } => fields.iter().map(|(n, _)| n.as_str()).collect(),
@@ -69,7 +69,7 @@ impl Shape {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Arith {
+pub enum Arith {
     Add,
     Sub,
     Mul,
@@ -78,7 +78,7 @@ pub(crate) enum Arith {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Bits {
+pub enum Bits {
     Or,
     And,
     Xor,
@@ -89,7 +89,7 @@ pub(crate) enum Bits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Cmp {
+pub enum Cmp {
     Eq,
     Ne,
     Lt,
@@ -100,7 +100,7 @@ pub(crate) enum Cmp {
 
 /// Where a record literal's fields not given come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Base {
+pub enum Base {
     /// The layout's defaults (sends, spawns, inserts).
     Default,
     /// Zeros (API inputs and outputs).
@@ -110,13 +110,13 @@ pub(crate) enum Base {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Expr {
-    pub(crate) ty: Ty,
-    pub(crate) e: E,
+pub struct Expr {
+    pub ty: Ty,
+    pub e: E,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum E {
+pub enum E {
     Num(f64),
     Bool(bool),
     Undefined,
@@ -204,11 +204,11 @@ pub(crate) enum E {
 }
 
 impl Expr {
-    pub(crate) fn new(ty: Ty, e: E) -> Expr {
+    pub fn new(ty: Ty, e: E) -> Expr {
         Expr { ty, e }
     }
 
-    pub(crate) fn num(v: f64) -> Expr {
+    pub fn num(v: f64) -> Expr {
         let ty = if v.fract() == 0.0
             && v.abs() < 9007199254740992.0
             && !(v == 0.0 && v.is_sign_negative())
@@ -223,7 +223,7 @@ impl Expr {
 
 /// What a `throw` constructs.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Thrown {
+pub enum Thrown {
     /// `Error`, `RangeError` or `TypeError`.
     Error(&'static str),
     /// `Status` with a status name.
@@ -232,13 +232,13 @@ pub(crate) enum Thrown {
 
 /// A piece of a message string.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Part {
+pub enum Part {
     Text(String),
     Value(Expr),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Cmd {
+pub enum Cmd {
     Insert {
         entity: Expr,
         handle: String,
@@ -257,7 +257,7 @@ pub(crate) enum Cmd {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum S {
+pub enum S {
     /// A TypeScript line, written as a comment above its statements.
     Line(String),
     Let {
@@ -330,7 +330,7 @@ pub(crate) enum S {
 
 /// What a compiled function is to the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     System,
     Handler,
     ApiEntry,
@@ -338,7 +338,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::System => "system",
             Kind::Handler => "handler",
@@ -350,7 +350,7 @@ impl Kind {
 
 /// A parameter of a compiled function after the call (and chunk) every function takes.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Param {
+pub enum Param {
     /// The context of the call.
     Cx,
     Value(String, Ty),
@@ -358,7 +358,7 @@ pub(crate) enum Param {
 
 /// The type a capture crosses as.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Capture {
+pub enum Capture {
     Num,
     Entity,
     Bool,
@@ -367,21 +367,31 @@ pub(crate) enum Capture {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Function {
-    pub(crate) key: String,
-    pub(crate) kind: Kind,
-    pub(crate) params: Vec<Param>,
-    pub(crate) captures: Vec<(String, Capture)>,
-    pub(crate) result: Ty,
-    pub(crate) body: Vec<S>,
+pub struct Function {
+    pub key: String,
+    pub kind: Kind,
+    pub params: Vec<Param>,
+    pub captures: Vec<(String, Capture)>,
+    pub result: Ty,
+    pub body: Vec<S>,
     /// The query terms it takes a column of: term, shape, written.
-    pub(crate) columns: Vec<(usize, usize, bool)>,
+    pub columns: Vec<(usize, usize, bool)>,
     /// The site of reading the chunk's clock, when it reads `dt` or `step`.
-    pub(crate) time: Option<u32>,
+    pub time: Option<u32>,
     /// The site of reading its captures.
-    pub(crate) entry_site: u32,
+    pub entry_site: u32,
     /// Its locals' types, for tests.
-    pub(crate) locals: BTreeMap<String, String>,
+    pub locals: BTreeMap<String, String>,
     /// The component (false) and channel (true) layouts it uses by handle.
-    pub(crate) handles: Vec<(Layout, bool)>,
+    pub handles: Vec<(Layout, bool)>,
+}
+
+/// Whether control never reaches past `stmts`.
+pub fn always_exits(stmts: &[S]) -> bool {
+    stmts.iter().any(|s| match s {
+        S::Return(_) | S::Throw { .. } | S::Break(_) | S::Continue(_) => true,
+        S::Block(b) => always_exits(b),
+        S::If { then, els, .. } => always_exits(then) && always_exits(els),
+        _ => false,
+    })
 }

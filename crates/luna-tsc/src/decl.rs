@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 /// A field's scalar type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     U8,
     I8,
     Bool,
@@ -22,7 +22,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn parse(s: &str) -> Option<Kind> {
+    pub fn parse(s: &str) -> Option<Kind> {
         Some(match s {
             "u8" => Kind::U8,
             "i8" => Kind::I8,
@@ -40,7 +40,7 @@ impl Kind {
         })
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::U8 => "u8",
             Kind::I8 => "i8",
@@ -57,7 +57,7 @@ impl Kind {
         }
     }
 
-    pub(crate) fn size(self) -> u32 {
+    pub fn size(self) -> u32 {
         match self {
             Kind::U8 | Kind::I8 | Kind::Bool => 1,
             Kind::U16 | Kind::I16 => 2,
@@ -67,7 +67,7 @@ impl Kind {
     }
 
     /// The Rust type a field of this kind is stored as.
-    pub(crate) fn rust(self) -> &'static str {
+    pub fn rust(self) -> &'static str {
         match self {
             Kind::Bool => "u8",
             Kind::Entity => "rt::Entity",
@@ -77,27 +77,27 @@ impl Kind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Field {
-    pub(crate) name: String,
-    pub(crate) offset: u32,
-    pub(crate) kind: Kind,
-    pub(crate) count: u32,
+pub struct Field {
+    pub name: String,
+    pub offset: u32,
+    pub kind: Kind,
+    pub count: u32,
 }
 
 /// A record layout: a component, a channel's record or an API entry's input or output.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Layout {
-    pub(crate) name: String,
-    pub(crate) size: u32,
-    pub(crate) align: u32,
-    pub(crate) fields: Vec<Field>,
+pub struct Layout {
+    pub name: String,
+    pub size: u32,
+    pub align: u32,
+    pub fields: Vec<Field>,
     /// The values sends, spawns and inserts start from.
-    pub(crate) default: Option<Value>,
+    pub default: Option<Value>,
 }
 
 impl Layout {
     /// A descriptor as the host gives it; `None` if it is not one.
-    pub(crate) fn from_json(v: &Value) -> Option<Layout> {
+    pub fn from_json(v: &Value) -> Option<Layout> {
         let fields = v["fields"].as_array()?.iter().map(|f| {
             Some(Field {
                 name: f["name"].as_str()?.to_string(),
@@ -117,11 +117,7 @@ impl Layout {
 
     /// `fields` laid out in declaration order with C alignment, as the runtime lays out a
     /// `component(…)` or `channel(…)` literal.
-    pub(crate) fn literal(
-        name: &str,
-        fields: &[(String, Kind, u32)],
-        default: Option<Value>,
-    ) -> Layout {
+    pub fn literal(name: &str, fields: &[(String, Kind, u32)], default: Option<Value>) -> Layout {
         let (mut offset, mut align) = (0u32, 1u32);
         let mut out = Vec::new();
         for (field, kind, count) in fields {
@@ -146,7 +142,7 @@ impl Layout {
     }
 
     /// The descriptor the library's description holds: without hints and defaults.
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let fields: Vec<Value> = self
             .fields
             .iter()
@@ -155,32 +151,32 @@ impl Layout {
         json!({ "name": self.name, "size": self.size, "align": self.align, "fields": fields })
     }
 
-    pub(crate) fn field(&self, name: &str) -> Option<usize> {
+    pub fn field(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|f| f.name == name)
     }
 }
 
 /// An entry of an API table.
 #[derive(Clone, Debug)]
-pub(crate) struct Entry {
-    pub(crate) name: String,
+pub struct Entry {
+    pub name: String,
     /// `thread = exclusive`: it may queue commands, send and call used tables.
-    pub(crate) exclusive: bool,
-    pub(crate) input: Layout,
-    pub(crate) output: Layout,
+    pub exclusive: bool,
+    pub input: Layout,
+    pub output: Layout,
 }
 
 /// An API table, as its description gives it.
 #[derive(Clone, Debug)]
-pub(crate) struct Table {
-    pub(crate) name: String,
-    pub(crate) entries: Vec<Entry>,
+pub struct Table {
+    pub name: String,
+    pub entries: Vec<Entry>,
 }
 
 impl Table {
     /// A description as the host gives it: `{api: {name}, functions: [{name, thread, input,
     /// output}]}`.
-    pub(crate) fn from_json(v: &Value) -> Option<Table> {
+    pub fn from_json(v: &Value) -> Option<Table> {
         let entries = v["functions"].as_array()?.iter().map(|f| {
             Some(Entry {
                 name: f["name"].as_str()?.to_string(),

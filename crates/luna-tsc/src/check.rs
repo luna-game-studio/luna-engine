@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::decl::{Kind as FieldKind, Layout, Table};
 use crate::ir::{
     Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
-    Thrown, Ty,
+    Thrown, Ty, always_exits,
 };
 use crate::{Contract, Reason};
 
@@ -3836,16 +3836,6 @@ fn undefined_test<'b, 'a>(e: &'b Expression<'a>) -> Option<(&'b IdentifierRefere
         }
         _ => None,
     }
-}
-
-/// Whether control never reaches past `stmts`.
-pub(crate) fn always_exits(stmts: &[S]) -> bool {
-    stmts.iter().any(|s| match s {
-        S::Return(_) | S::Throw { .. } | S::Break(_) | S::Continue(_) => true,
-        S::Block(b) => always_exits(b),
-        S::If { then, els, .. } => always_exits(then) && always_exits(els),
-        _ => false,
-    })
 }
 
 /// A literal as JSON: numbers, booleans, arrays and objects of them.

@@ -4,11 +4,11 @@
 //! the module library's Rust; every other function runs interpreted, reported with its reason.
 
 mod check;
-mod decl;
+pub mod decl;
 mod emit;
 pub mod front;
 pub mod fuzz;
-mod ir;
+pub mod ir;
 mod report;
 pub mod testing;
 
@@ -81,9 +81,91 @@ impl Output {
     }
 }
 
+/// A module typed: what the emitter writes Rust from, for another lowering of the same
+/// functions.
+pub struct Typed {
+    /// The record shapes the functions' types name by index.
+    pub shapes: Vec<ir::Shape>,
+    /// The functions that typed completely, in the order of their ids.
+    pub functions: Vec<ir::Function>,
+    /// Per module function index an `E::Call` names, its index in `functions`.
+    pub callees: HashMap<usize, usize>,
+    /// The parameters each interpreted function compiled code calls is passed, in the order
+    /// of their ids, which follow the functions'.
+    pub scripts: Vec<Vec<ir::Param>>,
+    /// The library's description with ids from `ids` up: keys, fingerprints, signatures,
+    /// captures, fault sites and layouts.
+    pub description: String,
+    pub report: Report,
+    /// One per function that runs interpreted, and one per annotation luna disagrees with.
+    pub warnings: Vec<String>,
+}
+
+/// Types `module` as [`compile`] does, without writing Rust; the description numbers the
+/// functions from `ids` up.
+pub fn typed(module: &Module, ids: u32) -> Result<Typed, String> {
+    checked(module, |cx, typed, m| {
+        let description = emit::description(m, ids);
+        let build = format!("{:016x}", emit::fnv(&description));
+        let description = description.replace("\"build\":\"\"", &format!("\"build\":\"{build}\""));
+        let (entries, warnings) = entries(cx, typed);
+        let param = |p: &check::PTy| match p {
+            check::PTy::Cx(_) => ir::Param::Cx,
+            check::PTy::Val(t) => ir::Param::Value(String::new(), t.clone()),
+        };
+        Typed {
+            shapes: cx.shapes.clone(),
+            functions: typed.functions.iter().map(|(_, f)| f.clone()).collect(),
+            callees: (typed.functions.iter().enumerate())
+                .map(|(k, (f, _))| (*f, k))
+                .collect(),
+            scripts: (m.scripts.iter())
+                .map(|(_, ps)| ps.iter().map(param).collect())
+                .collect(),
+            description,
+            report: Report {
+                module: module.name.clone(),
+                build,
+                functions: entries,
+            },
+            warnings,
+        }
+    })
+}
+
 /// Compiles `module`. A file that does not parse, and `eval` of a string, `new Function` or
 /// `Function`, are errors naming their position.
 pub fn compile(module: &Module) -> Result<Output, String> {
+    checked(module, |cx, typed, m| {
+        let emitted = emit::emit(m);
+        let (entries, warnings) = entries(cx, typed);
+        let functions = typed
+            .functions
+            .iter()
+            .map(|(_, f)| {
+                let rust = emitted.functions.get(&f.key).cloned().unwrap_or_default();
+                (f.key.clone(), (rust, f.locals.clone()))
+            })
+            .collect();
+        Output {
+            rust: emitted.rust,
+            report: Report {
+                module: module.name.clone(),
+                build: emitted.build,
+                functions: entries,
+            },
+            warnings,
+            functions,
+        }
+    })
+}
+
+/// Parses and types `module`, and gives `then` the checker, the typed functions and what the
+/// emitter reads of them.
+fn checked<R>(
+    module: &Module,
+    then: impl FnOnce(&check::Ctx, &check::Typed, &emit::Module) -> R,
+) -> Result<R, String> {
     let paths: Vec<&str> = module.files.iter().map(|(p, _)| p.as_str()).collect();
     let texts: Vec<(&str, &str)> = (module.files.iter())
         .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -123,14 +205,20 @@ pub fn compile(module: &Module) -> Result<Output, String> {
     let scripts = (typed.scripts.iter())
         .map(|(g, p)| (cx.funs[*g].key.clone(), p.clone()))
         .collect();
-    let emitted = emit::emit(&emit::Module {
+    let m = emit::Module {
         name: &module.name,
         shapes: &cx.shapes,
         functions: &typed.functions,
         scripts,
         sites: &typed.sites,
         fingerprints: &fingerprints,
-    });
+    };
+    Ok(then(&cx, &typed, &m))
+}
+
+/// The report's line of each function, and the warnings: one per function that runs
+/// interpreted beside the typer's own.
+fn entries(cx: &check::Ctx, typed: &check::Typed) -> (Vec<Entry>, Vec<String>) {
     let mut entries = Vec::new();
     let mut warnings = typed.warnings.clone();
     for (k, fun) in cx.funs.iter().enumerate() {
@@ -159,24 +247,7 @@ pub fn compile(module: &Module) -> Result<Output, String> {
         };
         entries.push(entry);
     }
-    let functions = typed
-        .functions
-        .iter()
-        .map(|(_, f)| {
-            let rust = emitted.functions.get(&f.key).cloned().unwrap_or_default();
-            (f.key.clone(), (rust, f.locals.clone()))
-        })
-        .collect();
-    Ok(Output {
-        rust: emitted.rust,
-        report: Report {
-            module: module.name.clone(),
-            build: emitted.build,
-            functions: entries,
-        },
-        warnings,
-        functions,
-    })
+    (entries, warnings)
 }
 
 /// Fails on code built from a string, with its position.

@@ -1,0 +1,153 @@
+//! `luna-jit`, the typed tier: the functions `luna-tsc` types completely, lowered at run time
+//! from its typed IR, the IR the module library's Rust is emitted from. [`lower`] writes them
+//! in a flat form, whose every JavaScript rule is a call of the Rust function the emitted
+//! Rust calls; [`compile`] turns that into machine code through Cranelift. The result is a
+//! [`Library`], which `luna.script` links by fingerprint and calls as it calls a module
+//! library's `luna_module_run_chunk` and `luna_module_call`.
+
+pub mod flat;
+pub mod lower;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+pub mod rt;
+
+use std::time::Duration;
+
+use luna_abi::{LunaHostV2, status};
+
+use flat::Entry;
+use rt::Cx;
+
+/// A generated function as the host enters it: the call, its frame, its capture record, its
+/// encoded arguments and where its encoded result goes.
+pub type EntryFn = unsafe extern "C" fn(*mut Cx, *mut u8, *const u8, *const u8, *mut u8);
+
+/// A module's typed functions as generated code in memory: the typed tier's module library.
+pub struct Library {
+    /// The first function's id; the others follow in the description's order.
+    ids: u32,
+    entries: Vec<(Entry, Option<EntryFn>)>,
+    texts: Vec<String>,
+    /// How long each function took to compile, and the bytes of the code.
+    pub compile_times: Vec<Duration>,
+    pub code_bytes: usize,
+    /// The code's memory, freed when the library drops.
+    #[cfg(not(target_arch = "wasm32"))]
+    _code: native::Code,
+}
+
+/// Lowers every function of `typed` (its description's ids start at `ids`) to machine code.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn compile(typed: &luna_tsc::Typed, ids: u32) -> Result<Library, String> {
+    let lowered = lower::lower(typed, ids, flat::T::I64)?;
+    let code = native::compile(&lowered)?;
+    let entries = lowered.entries.into_iter().map(|e| {
+        // SAFETY: an entry's function was generated with the entry signature.
+        let f = e
+            .func
+            .map(|k| unsafe { std::mem::transmute::<*const u8, EntryFn>(code.functions[k]) });
+        (e, f)
+    });
+    Ok(Library {
+        ids,
+        entries: entries.collect(),
+        texts: lowered.texts,
+        compile_times: code.times.clone(),
+        code_bytes: code.bytes,
+        _code: code,
+    })
+}
+
+impl Library {
+    fn entry(&self, id: u32, system: bool) -> Option<(&Entry, EntryFn)> {
+        let (e, f) = self.entries.get(id.checked_sub(self.ids)? as usize)?;
+        (e.system == system).then_some((e, (*f)?))
+    }
+
+    /// Runs `f`, entry `e`, in `cx`: the status the call ends with.
+    fn enter(&self, cx: &mut Cx, e: &Entry, f: EntryFn, args: *const u8, out: *mut u8) -> i32 {
+        let captures = match e.captures {
+            0 => Some(std::ptr::null()),
+            n => cx.captures(e.site, n as usize),
+        };
+        if let Some(captures) = captures {
+            // Words, so every record in the frame is aligned.
+            let mut frame = vec![0u64; e.frame.div_ceil(8) as usize];
+            // SAFETY: the code was generated for this call record, a frame of `e.frame`
+            // bytes, a capture record of `e.captures` bytes, `e.args` bytes of arguments and
+            // `e.out` bytes of result, which the callers of `enter` give it.
+            unsafe { f(cx, frame.as_mut_ptr().cast(), captures, args, out) };
+        }
+        cx.finish()
+    }
+
+    /// Runs compiled system `system` over one chunk in call `run` of the host whose table
+    /// is `host`, as a module library's `luna_module_run_chunk` does: 0 or a negative status.
+    ///
+    /// # Safety
+    /// `run` is the handle of a call in progress; `entities` points at `len` entity ids and
+    /// `columns` at the columns of the system's query terms, of `len` rows each.
+    pub unsafe fn run_chunk(
+        &self,
+        host: &'static LunaHostV2,
+        system: u32,
+        run: u64,
+        len: usize,
+        entities: *const u64,
+        columns: *const *mut u8,
+    ) -> i32 {
+        let Some((e, f)) = self.entry(system, true) else {
+            return status::NOT_FOUND;
+        };
+        // SAFETY: the caller's.
+        let mut cx = unsafe { Cx::new(host, run, &self.texts, len as u32, entities, columns) };
+        self.enter(&mut cx, e, f, std::ptr::null(), std::ptr::null_mut())
+    }
+
+    /// Runs compiled function `function` with `args` encoded by its parameters in call `run`,
+    /// as a module library's `luna_module_call` does: the length of its encoded result,
+    /// written to `out`, or a negative status.
+    ///
+    /// # Safety
+    /// `run` is the handle of a call in progress.
+    pub unsafe fn call(
+        &self,
+        host: &'static LunaHostV2,
+        function: u32,
+        run: u64,
+        args: &[u8],
+        out: &mut [u8],
+    ) -> i32 {
+        let Some((e, f)) = self.entry(function, false) else {
+            return status::NOT_FOUND;
+        };
+        if args.len() < e.args as usize {
+            return status::INVALID;
+        }
+        // SAFETY: the caller's; a function that is no system reads no chunk.
+        let mut cx = unsafe {
+            Cx::new(
+                host,
+                run,
+                &self.texts,
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        // A result that does not fit is found after the function ran, as when it is encoded.
+        let mut spare = Vec::new();
+        let fits = out.len() >= e.out as usize;
+        let to = if fits {
+            out.as_mut_ptr()
+        } else {
+            spare.resize(e.out as usize, 0u8);
+            spare.as_mut_ptr()
+        };
+        match self.enter(&mut cx, e, f, args.as_ptr(), to) {
+            s if s < 0 => s,
+            _ if !fits => status::LIMIT,
+            _ => e.out as i32,
+        }
+    }
+}

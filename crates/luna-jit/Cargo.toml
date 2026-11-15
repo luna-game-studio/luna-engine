@@ -1,0 +1,26 @@
+[package]
+name = "luna-jit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The typed tier: the functions luna-tsc types completely, lowered at run time from its typed IR to machine code through Cranelift natively and to WebAssembly on the web, as a module library in memory"
+
+[dependencies]
+libm = "0.2"
+luna-abi = { path = "../luna-abi" }
+luna-script-rt = { path = "../luna-script-rt" }
+luna-tsc = { path = "../luna-tsc" }
+serde_json = "1"
+
+# The native lowering: machine code through Cranelift.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cranelift-codegen = "0.137.1"
+cranelift-frontend = "0.137.1"
+cranelift-jit = "0.137.1"
+cranelift-module = "0.137.1"
+cranelift-native = "0.137.1"
+
+[dev-dependencies]
+# The emitted Rust's library, opened beside the generated code and run on the same rows.
+luna-app = { path = "../luna-app" }
+luna-ecs = { path = "../luna-ecs" }
