@@ -225,7 +225,9 @@ fn bigint_to_string_matches_official_quickjs_in_every_radix() {
     );
     assert_eq!(compare("radix.js", &source), None);
     assert_eq!(
-        printed("print((2n ** 64n).toString(16), (-255n).toString(2), (35n).toString(36), BigInt.prototype[Symbol.toStringTag], (2n ** 64n).toLocaleString());"),
+        printed(
+            "print((2n ** 64n).toString(16), (-255n).toString(2), (35n).toString(36), BigInt.prototype[Symbol.toStringTag], (2n ** 64n).toLocaleString());"
+        ),
         "10000000000000000 -11111111 z BigInt 18446744073709551616\n"
     );
 }

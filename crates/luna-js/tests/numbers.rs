@@ -24,7 +24,10 @@ fn numbers(expressions: &[String]) -> Vec<f64> {
         panic!("{}", host.describe(&thrown));
     }
     let (global, key) = (host.rt.global(), host.rt.name("results"));
-    let results = host.rt.get(&global, key.atom(), &global.clone().into()).unwrap();
+    let results = host
+        .rt
+        .get(&global, key.atom(), &global.clone().into())
+        .unwrap();
     let results = results.to_ref().unwrap();
     (0..expressions.len())
         .map(|index| {
@@ -253,13 +256,19 @@ fn math_gives_the_bits_of_libm_with_ecma_262_special_cases() {
 fn math_hypot_is_built_once_in_luna_js_num_and_never_inlined() {
     // Compiled code and the interpreter call the one function, built in `luna-js-num`.
     let same: fn(f64, f64) -> f64 = luna_script_rt::hypot;
-    assert_eq!(same as usize, luna_js_num::hypot as fn(f64, f64) -> f64 as usize);
+    assert_eq!(
+        same as usize,
+        luna_js_num::hypot as fn(f64, f64) -> f64 as usize
+    );
     // The case its copies once got wrong: −0 as the second argument in every call.
     for x in [f64::INFINITY, f64::NEG_INFINITY, 3.0, -0.0, f64::NAN] {
         let got = numbers(&[format!("Math.hypot({}, -0)", literal(x))])[0];
         let expected = luna_js_num::hypot(x, -0.0);
         assert!(got.to_bits() == expected.to_bits() || (got.is_nan() && expected.is_nan()));
-        assert!(got.is_nan() || got == x.abs(), "Math.hypot({x:e}, -0) is {got:e}");
+        assert!(
+            got.is_nan() || got == x.abs(),
+            "Math.hypot({x:e}, -0) is {got:e}"
+        );
     }
 }
 
@@ -269,7 +278,10 @@ fn math_f16round_and_fround_round_ties_to_even() {
         ("Math.f16round(1 + 2 ** -11)", 1.0),
         ("Math.f16round(1 + 3 * 2 ** -11)", 1.0 + 2f64.powi(-9)),
         // Rounded once, from the double: through a float the 2^-40 would be lost first.
-        ("Math.f16round(1 + 2 ** -11 + 2 ** -40)", 1.0 + 2f64.powi(-10)),
+        (
+            "Math.f16round(1 + 2 ** -11 + 2 ** -40)",
+            1.0 + 2f64.powi(-10),
+        ),
         ("Math.f16round(65504)", 65504.0),
         ("Math.f16round(65519.99)", 65504.0),
         ("Math.f16round(65520)", f64::INFINITY),
