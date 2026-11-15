@@ -4,7 +4,9 @@
 #![forbid(unsafe_code)]
 
 use crate::atom::{Atom, Name};
-use crate::bytecode::Globals;
+use std::collections::HashMap;
+
+use crate::bytecode::{Code, Globals};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
 use crate::object::{
@@ -48,11 +50,16 @@ pub enum Intrinsic {
     String,
     StringPrototype,
     Math,
+    IteratorPrototype,
+    ArrayIteratorPrototype,
+    StringIteratorPrototype,
+    /// `Array.prototype.values`: also an `arguments` object's `[Symbol.iterator]`.
+    ArrayPrototypeValues,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::Math as usize + 1;
+    const COUNT: usize = Intrinsic::ArrayPrototypeValues as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.
@@ -85,6 +92,11 @@ pub struct Realm {
     lexicals: Vec<Lexical>,
     /// Where in `lexicals` each name is.
     lexical_index: AtomMap<u32>,
+    /// The template object of each tagged template's site that ran in the realm: the code,
+    /// the site's constant, and the object. The code is held so that its address, which
+    /// finds the site in `template_index`, is not another code's.
+    templates: Vec<(Ref<Code>, u32, Value)>,
+    template_index: HashMap<(u64, u32), usize>,
 }
 
 impl Realm {
@@ -98,6 +110,20 @@ impl Realm {
         self.global.clone()
     }
 
+    /// The template object of the site `key`: the bits of its code as a value, and its
+    /// constant.
+    pub(crate) fn template(&self, key: (u64, u32)) -> Option<Value> {
+        let index = *self.template_index.get(&key)?;
+        Some(self.templates[index].2.clone())
+    }
+
+    pub(crate) fn add_template(&mut self, code: Ref<Code>, index: u32, template: Value) {
+        let site: Value = code.clone().into();
+        self.template_index
+            .insert((site.bits(), index), self.templates.len());
+        self.templates.push((code, index, template));
+    }
+
     /// Records `value` as the intrinsic `which`.
     pub fn set_intrinsic(&mut self, which: Intrinsic, value: Value) {
         self.intrinsics[which as usize] = value;
@@ -105,10 +131,10 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 96 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 168 + 8 * Intrinsic::COUNT as u64;
 
     fn extra(&self) -> u64 {
-        40 * self.lexicals.len() as u64
+        40 * self.lexicals.len() as u64 + 48 * self.templates.len() as u64
     }
 }
 
@@ -122,6 +148,10 @@ impl Trace for Realm {
         self.lexicals
             .iter()
             .for_each(|lexical| tracer.value(&lexical.cell));
+        for (code, _, template) in &self.templates {
+            tracer.cell(code);
+            tracer.value(template);
+        }
     }
 }
 
@@ -139,6 +169,8 @@ impl Runtime {
             global: Value::UNDEFINED,
             lexicals: Vec::new(),
             lexical_index: AtomMap::default(),
+            templates: Vec::new(),
+            template_index: HashMap::new(),
         });
         let outer = self.enter(&realm);
 

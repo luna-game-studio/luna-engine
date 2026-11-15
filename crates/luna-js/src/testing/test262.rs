@@ -646,12 +646,8 @@ pub fn sample(scope: &[String], count: usize) -> Vec<String> {
 
 /// The syntax the compiler refuses as not supported yet, as its message names it, with the
 /// slice that brings it.
-const LATER_SYNTAX: [(&str, &str); 18] = [
-    ("destructuring", "B1"),
-    ("spread", "B1"),
-    ("iteration over an object", "B1"),
-    ("a tagged template", "B1"),
-    ("this property key", "B1"),
+const LATER_SYNTAX: [(&str, &str); 14] = [
+    ("this property key", "C2"),
     ("a class", "B2"),
     ("super", "B2"),
     ("a private name", "B2"),

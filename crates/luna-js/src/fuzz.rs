@@ -647,6 +647,80 @@ impl Generator {
         [declaration, guarded(&call)]
     }
 
+    /// A value an iteration or a pattern takes: an array, a string, or any expression.
+    fn iterable(&mut self) -> String {
+        match self.rng.below(4) {
+            0 if !self.arrays.is_empty() => self.rng.pick(&self.arrays).clone(),
+            1 => format!(
+                "\"{}\"",
+                ["", "ab", "a\\uD83D\\uDE00b", "\\uDC00x"][self.rng.below(4)]
+            ),
+            2 => format!("[{}, , {}]", self.expr(2), self.expr(2)),
+            _ => self.expr(2),
+        }
+    }
+
+    /// A statement of the syntax ES2015 and later add: destructuring, spread, iteration,
+    /// templates and computed keys.
+    fn modern(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let body = match self.rng.below(9) {
+            0 => {
+                let (value, default) = (self.iterable(), self.expr(2));
+                format!("var [p{n}, , q{n} = {default}, ...r{n}] = {value}; out(p{n}, q{n}, r{n});")
+            }
+            1 => {
+                let (value, default) = (self.expr(2), self.expr(2));
+                let key = self.rng.pick(PROPERTIES);
+                format!(
+                    "var {{ {key}: p{n}, b: q{n} = {default}, ...r{n} }} = keyed({value}); out(p{n}, q{n}, r{n});"
+                )
+            }
+            2 => format!(
+                "out([{}, ...{}, {}]);",
+                self.expr(2),
+                self.iterable(),
+                self.expr(1)
+            ),
+            3 => format!(
+                "out({{ a: {}, ...keyed({}), b: 1 }});",
+                self.expr(2),
+                self.expr(2)
+            ),
+            4 => {
+                let leave = ["", "break;", "continue;"][self.rng.below(3)];
+                format!(
+                    "for (const v{n} of {}) {{ out(v{n}); if ({}) {{ {leave} }} }}",
+                    self.iterable(),
+                    self.expr(1)
+                )
+            }
+            5 if self.assignable.len() > 1 => {
+                let a = self.rng.pick(&self.assignable).clone();
+                let b = self.rng.pick(&self.assignable).clone();
+                format!("[{a}, {b}] = [{b}, {a}]; out({a}, {b});")
+            }
+            6 => format!(
+                "out(((s, ...v) => [s, s.raw, v])`x${{{}}}y\\n${{{}}}`);",
+                self.expr(2),
+                self.expr(2)
+            ),
+            7 => format!(
+                "out({{ [{}]: {}, [\"k\" + {}]: () => 0 }});",
+                self.expr(1),
+                self.expr(2),
+                self.expr(1)
+            ),
+            _ => format!(
+                "out(Math.pow(...[{}, 2]), String(...{}));",
+                self.expr(1),
+                self.iterable()
+            ),
+        };
+        guarded(&body)
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -743,7 +817,8 @@ pub fn generate(seed: u64) -> Generated {
             0..=59 => statements.push(g.simple()),
             60..=79 => statements.push(g.compound()),
             80..=88 if g.functions < 4 => statements.extend(g.function()),
-            89..=96 => statements.push(g.declaration()),
+            89..=92 => statements.push(g.modern()),
+            93..=96 => statements.push(g.declaration()),
             // Seldom, what a statement throws ends the program.
             97 => statements.push(format!("out({});", g.expr(3))),
             98 if g.rng.chance(25) => statements.push(format!("throw {};", g.expr(2))),

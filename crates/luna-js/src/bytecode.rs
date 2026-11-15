@@ -242,6 +242,40 @@ ops! {
     ForInStart(Reg, Reg);
     /// The next key of the walk in the second register, or a jump when there is none left.
     ForInNext(Reg, Reg, Jump);
+
+    /// An iterator record in three registers from the first one on (the iterator, its
+    /// `next`, whether it is done) for the iterable in the second.
+    GetIterator(Reg, Reg);
+    /// The next value of the iterator record in the second register, or `undefined` once
+    /// it is done.
+    IteratorStep(Reg, Reg);
+    /// The next value of the iterator record in the second register, or a jump when it is
+    /// done.
+    IteratorNext(Reg, Reg, Jump);
+    /// Closes the iterator record unless it is done, after a normal completion.
+    IteratorClose(Reg);
+    /// Closes the iterator record unless it is done, after a throw: what closing throws is
+    /// ignored.
+    IteratorCloseQuietly(Reg);
+    /// An array of the values the iterator record in the second register still gives.
+    IteratorRest(Reg, Reg);
+    /// Appends every value of the iterable in the second register to an array literal.
+    ArraySpread(Reg, Reg);
+    /// The result, the function, `this`, an array of the arguments.
+    CallArray(Reg, Reg, Reg, Reg, Slot): Call;
+    /// The result, the constructor, an array of the arguments.
+    ConstructArray(Reg, Reg, Reg, Slot): Call;
+    /// Copies the own enumerable properties of the second register's value to the object
+    /// in the first, but for the keys in the count of registers from the third on.
+    CopyDataProperties(Reg, Reg, Reg, Count);
+    /// A `TypeError` when the register holds `null` or `undefined`: what an object pattern
+    /// destructures.
+    CheckObjectCoercible(Reg);
+    /// Names the function in the first register after the property key in the second, with
+    /// `get ` (1) or `set ` (2) before it.
+    SetFunctionName(Reg, Reg, Int);
+    /// The template object of a tagged template's site.
+    GetTemplate(Reg, Const);
 }
 
 impl Op {
@@ -259,6 +293,9 @@ pub enum Constant {
     Name(Name),
     /// A nested function.
     Code(Ref<Code>),
+    /// A tagged template's strings: each cooked one (`None` where an escape is invalid), and
+    /// each raw one.
+    Template(Box<[Option<JsString>]>, Box<[JsString]>),
 }
 
 /// Where an instruction range hands an exception to.
@@ -428,6 +465,14 @@ impl Code {
         }
     }
 
+    /// The strings of the tagged template at `index` of the constant pool.
+    pub fn template(&self, index: u32) -> (&[Option<JsString>], &[JsString]) {
+        match &self.constants[index as usize] {
+            Constant::Template(cooked, raw) => (cooked, raw),
+            _ => panic!("the constant is a template"),
+        }
+    }
+
     /// The source offset the instruction at `pc` comes from.
     pub fn offset_at(&self, pc: u32) -> u32 {
         let mut bytes = self.positions.iter();
@@ -526,6 +571,10 @@ pub fn disassemble(rt: &Runtime, code: &Code) -> String {
                     Constant::Name(name) => write!(text, "{separator}{}", rt.describe(name.atom())),
                     Constant::Code(nested) => {
                         write!(text, "{separator}function {:?}", text_of(&nested.name))
+                    }
+                    Constant::Template(_, raw) => {
+                        let raw: Vec<String> = raw.iter().map(text_of).collect();
+                        write!(text, "{separator}template {raw:?}")
                     }
                     Constant::Value(value) => match JsString::from_value(value) {
                         Some(string) => write!(text, "{separator}{string:?}"),
@@ -702,7 +751,7 @@ impl Builder {
                 Some(string) => ConstantKey::String(string),
                 None => ConstantKey::Bits(value.bits()),
             },
-            Constant::Code(_) => {
+            Constant::Code(_) | Constant::Template(..) => {
                 self.constants.push(constant);
                 return self.constants.len() as u32 - 1;
             }

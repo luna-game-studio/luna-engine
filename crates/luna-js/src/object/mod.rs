@@ -64,6 +64,8 @@ pub enum Class {
     IteratorHelper,
     ModuleNamespace,
     Intl,
+    ArrayIterator(Box<crate::builtins::iterator::ArrayIteration>),
+    StringIterator(Box<crate::builtins::iterator::StringIteration>),
 }
 
 /// An object.
@@ -111,6 +113,7 @@ impl Accounted for JsObject {
             Class::Array(Some(elements)) => 8 * elements.len() as u64,
             Class::Function(function) => function.accounted(),
             Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
+            Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -137,6 +140,8 @@ impl Trace for JsObject {
             | Class::String(value)
             | Class::Symbol(value)
             | Class::BigInt(value) => tracer.value(value),
+            Class::ArrayIterator(state) => tracer.value(&state.target),
+            Class::StringIterator(state) => tracer.value(&state.string),
             _ => {}
         }
     }

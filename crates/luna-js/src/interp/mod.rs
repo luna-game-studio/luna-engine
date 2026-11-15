@@ -5,6 +5,8 @@
 
 mod convert;
 mod for_in;
+mod iterate;
+mod literals;
 
 use luna_js_num::{to_int32, to_uint32};
 
@@ -223,6 +225,9 @@ impl Runtime {
         slots.push(length_value(args.len() as u32));
         let proto = self.intrinsic(Intrinsic::ObjectPrototype);
         let object = self.alloc_object(&proto, props, slots, Class::Arguments);
+        let values = self.intrinsic(Intrinsic::ArrayPrototypeValues);
+        let iterator = Descriptor::data(values, hidden);
+        self.define_own_property(&object, &Name::fixed(Atom::SYMBOL_ITERATOR), &iterator)?;
         // Sloppy code reads its function there; other code may not ask.
         let callee = match cells {
             Some(_) => Descriptor::data(callee, hidden),
@@ -692,7 +697,7 @@ impl Runtime {
             }
             Op::Return => return Ok(Step::Return(get!(0))),
 
-            Op::Call | Op::Construct | Op::TailCall => {
+            Op::Call | Op::Construct | Op::TailCall | Op::CallArray | Op::ConstructArray => {
                 return self.call_op(op, a, code, base, next);
             }
             Op::Closure => {
@@ -734,12 +739,75 @@ impl Runtime {
                 Some(key) => set!(0, key.into()),
                 None => return Ok(jump(a[2])),
             },
+
+            Op::GetIterator => {
+                let (iterator, next) = self.get_iterator(&get!(1))?;
+                let record = base + a[0] as usize;
+                self.stack[record] = iterator;
+                self.stack[record + 1] = next;
+                self.stack[record + 2] = Value::boolean(false);
+            }
+            Op::IteratorStep | Op::IteratorNext => match self.record_step(base + a[1] as usize)? {
+                Some(value) => set!(0, value),
+                None if op == Op::IteratorNext => return Ok(jump(a[2])),
+                None => set!(0, Value::UNDEFINED),
+            },
+            Op::IteratorClose | Op::IteratorCloseQuietly => {
+                let record = base + a[0] as usize;
+                if self.stack[record + 2].as_boolean() != Some(true) {
+                    // Done from here on: a close that throws is not tried again.
+                    self.stack[record + 2] = Value::boolean(true);
+                    let iterator = self.stack[record].clone();
+                    match op {
+                        Op::IteratorClose => self.iterator_close(&iterator)?,
+                        _ => self.iterator_close_quietly(&iterator)?,
+                    }
+                }
+            }
+            Op::IteratorRest => {
+                let record = base + a[1] as usize;
+                let mut rest = Vec::new();
+                if self.stack[record + 2].as_boolean() != Some(true) {
+                    self.stack[record + 2] = Value::boolean(true);
+                    let (iterator, next) =
+                        (self.stack[record].clone(), self.stack[record + 1].clone());
+                    rest = self.iterator_to_list(&iterator, &next)?;
+                }
+                set!(0, self.new_array(rest).into())
+            }
+            Op::ArraySpread => {
+                let array = get!(0).to_ref().expect("an array literal");
+                let (iterator, next) = self.get_iterator(&get!(1))?;
+                while let Some(value) = self.iterator_step(&iterator, &next)? {
+                    self.array_append(&array, value)?;
+                }
+            }
+            Op::CopyDataProperties => {
+                let excluded = &self.stack[base + a[2] as usize..][..a[3] as usize].to_vec();
+                self.copy_data_properties(&get!(0), &get!(1), excluded)?;
+            }
+            Op::CheckObjectCoercible => {
+                let value = get!(0);
+                if value.is_undefined() || value.is_null() {
+                    let message = format!("cannot destructure {}", self.show(&value));
+                    return Err(self.type_error(&message));
+                }
+            }
+            Op::SetFunctionName => {
+                let prefix = match a[2] {
+                    1 => "get ",
+                    2 => "set ",
+                    _ => "",
+                };
+                self.set_function_name(&get!(0), &get!(1), prefix)?;
+            }
+            Op::GetTemplate => set!(0, self.template_object(code, a[1])),
         }
         Ok(Step::Next)
     }
 
-    /// `Call`, `Construct` and `TailCall`: a native function runs here; a closure's frame
-    /// becomes the running one.
+    /// `Call`, `Construct`, `TailCall` and their forms with an array of arguments: a native
+    /// function runs here; a closure's frame becomes the running one.
     fn call_op(
         &mut self,
         op: Op,
@@ -748,51 +816,90 @@ impl Runtime {
         base: usize,
         next: usize,
     ) -> Result<Step, Exception> {
-        let (dst, callee, this, first, count, slot) = match op {
-            Op::Call => (a[0], a[1], Some(a[2]), a[3], a[4], a[5]),
-            Op::Construct => (a[0], a[1], None, a[2], a[3], a[4]),
-            _ => (0, a[0], Some(a[1]), a[2], a[3], a[4]),
+        /// Where the arguments are: registers that follow each other, or an array's elements.
+        enum List {
+            Regs(u32, u32),
+            Array(u32),
+        }
+        let (dst, callee, this, list, slot) = match op {
+            Op::Call => (a[0], a[1], Some(a[2]), List::Regs(a[3], a[4]), a[5]),
+            Op::Construct => (a[0], a[1], None, List::Regs(a[2], a[3]), a[4]),
+            Op::CallArray => (a[0], a[1], Some(a[2]), List::Array(a[3]), a[4]),
+            Op::ConstructArray => (a[0], a[1], None, List::Array(a[2]), a[3]),
+            _ => (0, a[0], Some(a[1]), List::Regs(a[2], a[3]), a[4]),
         };
+        let constructs = matches!(op, Op::Construct | Op::ConstructArray);
         let register = |register: u32| base + register as usize;
         let function = self.stack[register(callee)].clone();
-        let callable = match op {
-            Op::Construct => self.is_constructor(&function),
-            _ => self.is_callable(&function),
+        let callable = match constructs {
+            true => self.is_constructor(&function),
+            false => self.is_callable(&function),
         };
         if let (false, Some(name)) = (callable, code.callee(slot)) {
-            let kind = match op {
-                Op::Construct => "constructor",
-                _ => "function",
+            let kind = match constructs {
+                true => "constructor",
+                false => "function",
             };
             let message = format!("'{}' is not a {kind}", self.describe(name.atom()));
             return Err(self.type_error(&message));
         }
         let this = this.map(|this| self.stack[register(this)].clone());
-        let (first, count) = (register(first), count as usize);
-        let args = |rt: &Runtime| rt.stack[first..first + count].to_vec();
+        // The elements of an array the compiler made for a call with spread arguments.
+        let spread: Option<Vec<Value>> = match list {
+            List::Array(array) => {
+                let array = &self.stack[register(array)];
+                let elements = self.heap.payload::<JsObject>(array);
+                let elements = elements.and_then(JsObject::fast_elements);
+                Some(elements.expect("the arguments' array is dense").to_vec())
+            }
+            List::Regs(..) => None,
+        };
+        let (first, count) = match (&list, &spread) {
+            (List::Regs(first, count), _) => (register(*first), *count as usize),
+            (_, spread) => (0, spread.as_ref().map_or(0, Vec::len)),
+        };
+        let args = |rt: &Runtime| match &spread {
+            Some(spread) => spread.clone(),
+            None => rt.stack[first..first + count].to_vec(),
+        };
         let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
-        match (op, this) {
-            (Op::Call, Some(this)) if is_closure => {
+        let tail = op == Op::TailCall;
+        match (constructs, this) {
+            (false, Some(this)) if is_closure && !tail => {
                 self.charge(1)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
-                let (args, result) = (Args::Stack(first, count), register(dst));
-                self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)?;
+                let list = match &spread {
+                    Some(spread) => Args::Slice(spread),
+                    None => Args::Stack(first, count),
+                };
+                self.enter_closure(
+                    &function,
+                    this,
+                    Value::UNDEFINED,
+                    list,
+                    register(dst),
+                    false,
+                )?;
                 Ok(Step::Enter)
             }
-            (Op::Call, Some(this)) => {
+            (false, Some(this)) if !tail => {
                 let value = self.call(&function, &this, &args(self))?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)
             }
-            (Op::Construct, _) if is_closure && self.is_constructor(&function) => {
+            (true, _) if is_closure && self.is_constructor(&function) => {
                 self.charge(1)?;
                 let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
-                let (args, result) = (Args::Stack(first, count), register(dst));
-                self.enter_closure(&function, this.into(), function.clone(), args, result, true)?;
+                let list = match &spread {
+                    Some(spread) => Args::Slice(spread),
+                    None => Args::Stack(first, count),
+                };
+                let (result, target) = (register(dst), function.clone());
+                self.enter_closure(&function, this.into(), target, list, result, true)?;
                 Ok(Step::Enter)
             }
-            (Op::Construct, _) => {
+            (true, _) => {
                 let value = self.construct(&function, &args(self), &function)?;
                 self.stack[register(dst)] = value;
                 Ok(Step::Next)

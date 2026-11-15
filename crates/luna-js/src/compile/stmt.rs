@@ -4,8 +4,8 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
-use super::{Compiled, Compiler, Control, Loc, Var, utf16};
-use crate::bytecode::{Builder, Label, Op};
+use super::{Compiled, Compiler, Control, Loc, utf16};
+use crate::bytecode::{Builder, Label, Op, Reg};
 
 impl<'a> Compiler<'a, '_> {
     /// The statements of a block or a function: its function declarations first.
@@ -104,6 +104,10 @@ impl<'a> Compiler<'a, '_> {
             }
             Statement::ForStatement(for_loop) => self.for_loop(for_loop)?,
             Statement::ForInStatement(for_in) => self.for_in(for_in)?,
+            Statement::ForOfStatement(for_of) if for_of.r#await => {
+                return self.unsupported("an async function", for_of.span);
+            }
+            Statement::ForOfStatement(for_of) => self.for_of(for_of)?,
             Statement::BreakStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
                 self.leave_to(label, false);
@@ -134,6 +138,7 @@ impl<'a> Compiler<'a, '_> {
                     break_to: done,
                     continue_to: None,
                     breakable: false,
+                    iterator: None,
                 });
                 self.stmt(&labeled.body)?;
                 self.f().control.pop();
@@ -153,7 +158,16 @@ impl<'a> Compiler<'a, '_> {
     fn declaration(&mut self, declaration: &VariableDeclaration<'a>) -> Compiled {
         for declarator in &declaration.declarations {
             let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
-                return self.unsupported("destructuring", declarator.span);
+                let mark = self.f().b.top;
+                let value = self.temp();
+                match &declarator.init {
+                    Some(init) => self.expr(init, value)?,
+                    // `for (let [a] of …)` has none: its head binds each value.
+                    None => self.emit(Op::LoadUndefined, &[value]),
+                }
+                self.bind_pattern(&declarator.id, value)?;
+                self.f().b.top = mark;
+                continue;
             };
             let (symbol, binding) = self.binding(identifier);
             let mark = self.f().b.top;
@@ -183,6 +197,12 @@ impl<'a> Compiler<'a, '_> {
     /// A loop's labels for `continue` and `break`, with the loop on the control stack until
     /// [`Compiler::end_loop`].
     fn begin_loop(&mut self) -> (Label, Label) {
+        self.begin_iteration(None)
+    }
+
+    /// [`Compiler::begin_loop`] for a loop that closes the iterator record `iterator` when
+    /// something leaves it.
+    fn begin_iteration(&mut self, iterator: Option<Reg>) -> (Label, Label) {
         let (continue_to, break_to) = (self.label(), self.label());
         let labels = std::mem::take(&mut self.labels);
         self.f().control.push(Control::Target {
@@ -190,6 +210,7 @@ impl<'a> Compiler<'a, '_> {
             break_to,
             continue_to: Some(continue_to),
             breakable: true,
+            iterator,
         });
         (continue_to, break_to)
     }
@@ -214,6 +235,7 @@ impl<'a> Compiler<'a, '_> {
                     break_to,
                     continue_to,
                     breakable,
+                    ..
                 } = control
                 else {
                     return None;
@@ -228,9 +250,9 @@ impl<'a> Compiler<'a, '_> {
                 })
             });
         let (index, to) = found.expect("the parser refuses a break or continue with no target");
-        for (ret, block) in self.finally_blocks(index) {
-            self.jump(Op::Gosub, Some(ret), block);
-        }
+        // A `break` closes the loop's own iterator; a `continue` goes on with it.
+        let exits = self.exits(index, !continues);
+        self.leave_through(&exits);
         self.jump(Op::Jump, None, to);
     }
 
@@ -306,39 +328,88 @@ impl<'a> Compiler<'a, '_> {
         self.position(for_in.span);
         self.emit(Op::ForInNext, &[key, walk, Builder::to(done)]);
         let scratch = self.f().b.top;
-        match &for_in.left {
+        self.loop_head(&for_in.left, scope, key)?;
+        self.f().b.top = scratch;
+        self.stmt(&for_in.body)?;
+        self.jump(Op::Jump, None, next);
+        self.end_loop(done);
+        self.exit_scope(scope, mark);
+        Ok(())
+    }
+
+    /// Gives the head of a `for…in` or `for…of` loop the value in `value`: a new binding of
+    /// each name a `let` or `const` declares, for the closures of the iteration.
+    fn loop_head(
+        &mut self,
+        left: &ForStatementLeft<'a>,
+        scope: oxc_semantic::ScopeId,
+        value: Reg,
+    ) -> Compiled {
+        match left {
             ForStatementLeft::VariableDeclaration(declaration) => {
                 let [declarator] = declaration.declarations.as_slice() else {
-                    unreachable!("the parser takes one binding in the head of a for-in loop");
+                    unreachable!("the parser takes one binding in the head of a loop");
                 };
                 if declarator.init.is_some() {
                     return self.unsupported("an initializer in a for-in head", declarator.span);
                 }
-                let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
-                    return self.unsupported("destructuring", declarator.span);
-                };
-                let (symbol, binding) = self.binding(identifier);
-                if let (Var::Cell(cell), true) = (binding.var, self.is_lexical(symbol)) {
-                    // Each iteration has its own binding for the closures it makes.
-                    self.emit(Op::NewRefUninit, &[cell]);
+                let mut symbols: Vec<SymbolId> = self
+                    .scoping()
+                    .get_bindings(scope)
+                    .values()
+                    .copied()
+                    .collect();
+                symbols.sort_unstable();
+                for symbol in symbols {
+                    if let (Some(Loc::Cell(cell)), true) =
+                        (self.locs[symbol.index()], self.is_lexical(symbol))
+                    {
+                        self.emit(Op::NewRefUninit, &[cell]);
+                    }
                 }
-                self.initialize(symbol, binding, key);
-            }
-            ForStatementLeft::AssignmentTargetIdentifier(identifier) => {
-                let binding = self.reference(identifier);
-                self.write(binding, key);
-            }
-            left => match left.as_member_expression() {
-                Some(target) => {
-                    let place = self.target_place(target, false)?;
-                    self.set(place, key);
+                match &declarator.id {
+                    BindingPattern::BindingIdentifier(identifier) => {
+                        let (symbol, binding) = self.binding(identifier);
+                        self.initialize(symbol, binding, value);
+                    }
+                    pattern => self.bind_pattern(pattern, value)?,
                 }
-                None => return self.unsupported("destructuring", left.span()),
-            },
+            }
+            left => self.assign_pattern(left.to_assignment_target(), value)?,
         }
+        Ok(())
+    }
+
+    fn for_of(&mut self, for_of: &ForOfStatement<'a>) -> Compiled {
+        let scope = for_of
+            .scope_id
+            .get()
+            .expect("the analysis numbers each scope");
+        let mark = self.enter_scope(scope);
+        // The iterable is evaluated while a `let` or `const` of the head is not initialised.
+        let iterable = self.value(&for_of.right)?;
+        let record = self.temp();
+        let (_, _, exception, value) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.position(for_of.right.span());
+        self.emit(Op::GetIterator, &[record, iterable]);
+        let (next, done) = self.begin_iteration(Some(record));
+        self.bind(next);
+        self.position(for_of.span);
+        self.emit(Op::IteratorNext, &[value, record, Builder::to(done)]);
+        let (start, end) = (self.label(), self.label());
+        self.bind(start);
+        let scratch = self.f().b.top;
+        self.loop_head(&for_of.left, scope, value)?;
         self.f().b.top = scratch;
-        self.stmt(&for_in.body)?;
+        self.stmt(&for_of.body)?;
+        self.bind(end);
         self.jump(Op::Jump, None, next);
+        // What the head or the body throws closes the iterator on its way out.
+        let thrown = self.label();
+        self.bind(thrown);
+        self.f().b.handler(start, end, thrown, exception);
+        self.emit(Op::IteratorCloseQuietly, &[record]);
+        self.emit(Op::Rethrow, &[exception]);
         self.end_loop(done);
         self.exit_scope(scope, mark);
         Ok(())
@@ -377,6 +448,7 @@ impl<'a> Compiler<'a, '_> {
             break_to: done,
             continue_to: None,
             breakable: true,
+            iterator: None,
         });
         for (case, body) in switch.cases.iter().zip(&bodies) {
             self.bind(*body);
@@ -392,7 +464,6 @@ impl<'a> Compiler<'a, '_> {
 /// What a statement the compiler does not take yet is called.
 fn statement_name(statement: &Statement) -> &'static str {
     match statement {
-        Statement::ForOfStatement(_) => "iteration over an object",
         Statement::WithStatement(_) => "with",
         Statement::ClassDeclaration(_) => "a class",
         _ => "a module's syntax",

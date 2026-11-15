@@ -139,29 +139,36 @@ impl<'a> Compiler<'a, '_> {
         // The arguments arrive in the first registers, one for each parameter.
         let count = params.items.len() as u32;
         (0..count).for_each(|_| _ = self.temp());
+        let symbol_of = |name: &BindingIdentifier| {
+            name.symbol_id
+                .get()
+                .expect("the analysis numbers each binding")
+        };
+        // Every name the parameters bind, a pattern's in its order.
         let mut names = Vec::new();
         for item in &params.items {
-            let BindingPattern::BindingIdentifier(name) = &item.pattern else {
-                return self.unsupported("destructuring", item.span);
-            };
-            names.push(
-                name.symbol_id
-                    .get()
-                    .expect("the analysis numbers each binding"),
+            names.extend(
+                item.pattern
+                    .get_binding_identifiers()
+                    .into_iter()
+                    .map(symbol_of),
             );
         }
-        let rest = match &params.rest {
-            Some(rest) => match &rest.rest.argument {
-                BindingPattern::BindingIdentifier(name) => Some(
-                    name.symbol_id
-                        .get()
-                        .expect("the analysis numbers each binding"),
-                ),
-                pattern => return self.unsupported("destructuring", pattern.span()),
-            },
-            None => None,
+        let rest: Vec<SymbolId> = match &params.rest {
+            Some(rest) => rest
+                .rest
+                .argument
+                .get_binding_identifiers()
+                .into_iter()
+                .map(symbol_of)
+                .collect(),
+            None => Vec::new(),
         };
-        let simple = rest.is_none() && params.items.iter().all(|item| item.initializer.is_none());
+        let simple = params.rest.is_none()
+            && params.items.iter().all(|item| {
+                item.initializer.is_none()
+                    && matches!(item.pattern, BindingPattern::BindingIdentifier(_))
+            });
         // A `var arguments` of the function is a binding of its own, which starts as the
         // arguments object all the same.
         let mut declared = self.scoping().get_bindings(scope).iter();
@@ -219,22 +226,21 @@ impl<'a> Compiler<'a, '_> {
             }
         }
         if !simple {
-            for ((register, symbol), item) in (0..).zip(&names).zip(&params.items) {
+            for (register, item) in (0..).zip(&params.items) {
                 if let Some(initializer) = &item.initializer {
                     let given = self.label();
                     self.jump(Op::JumpIfNotUndefined, Some(register), given);
-                    let name = utf16(self.scoping().symbol_name(*symbol));
+                    let name = item.pattern.get_identifier_name();
+                    let name = name.map(|name| utf16(name.as_str())).unwrap_or_default();
                     self.named(initializer, &name, register)?;
                     self.bind(given);
                 }
-                let binding = self.symbol(*symbol);
-                self.initialize(*symbol, binding, register);
+                self.bind_pattern(&item.pattern, register)?;
             }
-            if let Some(symbol) = rest {
+            if let Some(rest) = &params.rest {
                 let array = self.temp();
                 self.emit(Op::CreateRest, &[array, count]);
-                let binding = self.symbol(symbol);
-                self.initialize(symbol, binding, array);
+                self.bind_pattern(&rest.rest.argument, array)?;
             }
         }
 
@@ -266,7 +272,7 @@ impl<'a> Compiler<'a, '_> {
                 .iter()
                 .take_while(|item| is_plain(item))
                 .count() as u32,
-            all_args: own_arguments || rest.is_some(),
+            all_args: own_arguments || params.rest.is_some(),
             handlers: assembled.handlers,
             positions: assembled.positions,
             feedback: assembled.feedback,
@@ -427,14 +433,14 @@ impl<'a> Compiler<'a, '_> {
     // Returning.
 
     /// Whether a call in return position may take the place of the running frame: in
-    /// strict code, where no `try` waits for it.
+    /// strict code, where no `try` waits for it and no iterator is to be closed.
     fn tail_calls(&mut self) -> bool {
         let f = self.f();
         f.strict
             && f.kind != CodeKind::Script
             && f.control
                 .iter()
-                .all(|c| matches!(c, Control::Target { .. }))
+                .all(|c| matches!(c, Control::Target { iterator: None, .. }))
     }
 
     /// Returns the value of `e` from the function.
@@ -455,12 +461,19 @@ impl<'a> Compiler<'a, '_> {
     /// `return e` where a call in tail position is a tail call.
     fn tail(&mut self, e: &Expression<'a>) -> Compiled {
         match e {
-            Expression::CallExpression(call) if !call.optional => {
+            Expression::CallExpression(call)
+                if !call.optional && !call.arguments.iter().any(Argument::is_spread) =>
+            {
                 let (callee, this, first) = self.call_parts(call)?;
                 self.position(call.span);
                 let count = call.arguments.len() as u32;
                 self.emit(Op::TailCall, &[callee, this, first, count]);
                 self.name_callee(&call.callee);
+            }
+            Expression::TaggedTemplateExpression(tagged) => {
+                let (callee, this, first, count) = self.tagged_parts(tagged)?;
+                self.emit(Op::TailCall, &[callee, this, first, count]);
+                self.name_callee(&tagged.tag);
             }
             Expression::ConditionalExpression(conditional) => {
                 let otherwise = self.label();
@@ -493,10 +506,11 @@ impl<'a> Compiler<'a, '_> {
         Ok(())
     }
 
-    /// Returns `value`, after the `finally` blocks the `return` is inside of.
+    /// Returns `value`, after the `finally` blocks the `return` is inside of and the closing
+    /// of the iterators it leaves.
     pub(super) fn leave_function(&mut self, value: Reg) {
-        let finally: Vec<(Reg, super::Label)> = self.finally_blocks(0);
-        if finally.is_empty() {
+        let exits = self.exits(0, true);
+        if exits.is_empty() {
             return self.emit(Op::Return, &[value]);
         }
         // The blocks run with the function's registers: the value waits where they do not
@@ -508,21 +522,35 @@ impl<'a> Compiler<'a, '_> {
         }
         let kept = f.returned[f.finalizers];
         self.emit(Op::Move, &[kept, value]);
-        for (ret, block) in finally {
-            self.jump(Op::Gosub, Some(ret), block);
-        }
+        self.leave_through(&exits);
         self.emit(Op::Return, &[kept]);
     }
 
-    /// The `finally` blocks around the code being compiled from the control stack's entry
-    /// `from` on, the innermost first.
-    pub(super) fn finally_blocks(&mut self, from: usize) -> Vec<(Reg, super::Label)> {
-        let inside = self.f().control[from..].iter().rev();
-        let blocks = inside.filter_map(|control| match control {
-            Control::Finally { ret, block } => Some((*ret, *block)),
+    /// What leaving the control stack's entries from `from` on runs, the innermost first:
+    /// `finally` blocks, and the closing of iterators. The iterator of the entry at `from`
+    /// itself is closed when `closing`.
+    pub(super) fn exits(&mut self, from: usize, closing: bool) -> Vec<Exit> {
+        let inside = self.f().control[from..].iter().enumerate().rev();
+        let exits = inside.filter_map(|(index, control)| match control {
+            Control::Finally { ret, block } => Some(Exit::Finally(*ret, *block)),
+            Control::Iterator(record) => Some(Exit::Close(*record)),
+            Control::Target {
+                iterator: Some(record),
+                ..
+            } if index > 0 || closing => Some(Exit::Close(*record)),
             _ => None,
         });
-        blocks.collect()
+        exits.collect()
+    }
+
+    /// Runs what `exits` lists, in its order.
+    pub(super) fn leave_through(&mut self, exits: &[Exit]) {
+        for exit in exits {
+            match *exit {
+                Exit::Finally(ret, block) => self.jump(Op::Gosub, Some(ret), block),
+                Exit::Close(record) => self.emit(Op::IteratorClose, &[record]),
+            }
+        }
     }
 
     // try.
@@ -600,7 +628,11 @@ impl<'a> Compiler<'a, '_> {
                     let (symbol, binding) = self.binding(name);
                     self.initialize(symbol, binding, exception);
                 }
-                Some(pattern) => return self.unsupported("destructuring", pattern.span()),
+                Some(pattern) => {
+                    let value = self.temp();
+                    self.emit(Op::Move, &[value, exception]);
+                    self.bind_pattern(pattern, value)?;
+                }
                 None => {}
             }
             let body = self.statements(&handler.body.body);
@@ -630,6 +662,14 @@ impl<'a> Compiler<'a, '_> {
         self.bind(done);
         Ok(())
     }
+}
+
+/// What a jump out of statements runs on its way.
+pub(super) enum Exit {
+    /// A `finally` block: where it keeps where to come back to, and where it is.
+    Finally(Reg, super::Label),
+    /// The closing of an iterator record.
+    Close(Reg),
 }
 
 impl Func<'_> {

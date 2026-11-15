@@ -8,6 +8,7 @@ mod boolean;
 mod error;
 mod function;
 mod global;
+pub(crate) mod iterator;
 mod math;
 mod object;
 mod string;
@@ -39,6 +40,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     boolean::install(rt);
     symbol::install(rt);
     math::install(rt);
+    iterator::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

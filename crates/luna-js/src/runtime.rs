@@ -102,6 +102,8 @@ pub struct Runtime {
     pub(crate) pc: usize,
     /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
+    /// The property keys the engine reads often, by their text.
+    pub(crate) words: Vec<(&'static str, Name)>,
 }
 
 impl Runtime {
@@ -134,6 +136,7 @@ impl Runtime {
             stack_slots: limits.stack_slots as usize,
             pc: 0,
             symbol_registry: Default::default(),
+            words: Vec::new(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,

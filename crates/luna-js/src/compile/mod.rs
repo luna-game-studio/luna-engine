@@ -11,6 +11,7 @@
 
 mod expr;
 mod func;
+mod pattern;
 mod stmt;
 
 use oxc_allocator::Allocator;
@@ -87,7 +88,13 @@ enum Control<'a> {
         continue_to: Option<Label>,
         /// Whether a `break` without a label means this: a loop or a `switch`.
         breakable: bool,
+        /// The iterator record of a `for…of` loop: closed by a `break` out of the loop, and
+        /// by anything that leaves it further.
+        iterator: Option<Reg>,
     },
+    /// The iterator record of an array pattern being destructured: closed by whatever
+    /// leaves it, such as a generator's `return()` at a `yield` in a default value.
+    Iterator(Reg),
     /// The `try` block of a statement with a `catch`: a call in it is not a tail call.
     Protected,
     /// What a `finally` block follows: whatever leaves it enters the block at `block`

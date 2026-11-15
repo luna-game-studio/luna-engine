@@ -82,5 +82,5 @@ list("an error", new Error("m"), ["stack"], []);
 list("an error without a message", new Error(), ["stack"], []);
 list("an error with a cause", new TypeError("m", { cause: 1 }), ["stack"], []);
 list("an AggregateError", new AggregateError([], "m", { cause: 1 }), ["stack"], []);
-list("arguments", (function () { return arguments; })(1, 2), [], ["[Symbol.iterator]"]);
-list("strict arguments", (function () { "use strict"; return arguments; })(1, 2), [], ["[Symbol.iterator]"]);
+list("arguments", (function () { return arguments; })(1, 2), [], []);
+list("strict arguments", (function () { "use strict"; return arguments; })(1, 2), [], []);

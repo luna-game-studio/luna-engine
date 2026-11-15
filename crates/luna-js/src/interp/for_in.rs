@@ -17,8 +17,8 @@ pub(crate) struct ForIn {
     keys: Vec<Name>,
     /// Which of `keys` is next.
     next: usize,
-    /// Every key visited so far, enumerable or not: a prototype's key of the same name is
-    /// not visited again.
+    /// The keys of the objects the walk is done with, enumerable or not: a prototype's key
+    /// of the same name is not visited.
     visited: AtomMap<Name>,
 }
 
@@ -94,7 +94,12 @@ impl Runtime {
                 }
                 let keys = self.string_keys(&proto)?;
                 let state = self.heap.get_mut(&walk);
-                (state.object, state.keys, state.next) = (proto, keys, 0);
+                // Every name this object had when the walk reached it hides the prototype's,
+                // also one deleted since.
+                for key in std::mem::replace(&mut state.keys, keys) {
+                    state.visited.insert(key.atom(), key);
+                }
+                (state.object, state.next) = (proto, 0);
                 self.heap.reaccount(&walk);
                 continue;
             };
@@ -107,11 +112,6 @@ impl Runtime {
             let Some(own) = self.get_own_property(&object, key.atom())? else {
                 continue;
             };
-            self.heap
-                .get_mut(&walk)
-                .visited
-                .insert(key.atom(), key.clone());
-            self.heap.reaccount(&walk);
             if own.enumerable == Some(true) {
                 return Ok(Some(self.key_string(&key)));
             }

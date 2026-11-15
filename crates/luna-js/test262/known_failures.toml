@@ -1,50 +1,6 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["destructuring"]
-"test/language/expressions/arrow-function/dstr/ary-ptrn-elem-id-init-fn-name-arrow.js" = "B1"
-"test/language/expressions/arrow-function/dstr/obj-ptrn-rest-val-obj.js" = "B1"
-"test/language/expressions/assignment/dstr/array-rest-yield-ident-valid.js" = "B1"
-"test/language/expressions/assignment/dstr/obj-prop-elem-init-assignment-missing.js" = "B1"
-"test/language/expressions/function/dstr/ary-ptrn-elem-id-iter-complete.js" = "B1"
-"test/language/expressions/function/dstr/dflt-ary-ptrn-rest-id-iter-val-err.js" = "B1"
-"test/language/expressions/object/dstr/meth-ary-ptrn-rest-ary-elem.js" = "B1"
-"test/language/expressions/object/dstr/meth-dflt-obj-ptrn-id-init-fn-name-cover.js" = "B1"
-"test/language/statements/const/dstr/obj-init-undefined.js" = "B1"
-"test/language/statements/for/dstr/const-obj-ptrn-id-init-fn-name-gen.js" = "B1"
-"test/language/statements/for/dstr/let-ary-ptrn-rest-obj-id.js" = "B1"
-"test/language/statements/for/dstr/var-ary-ptrn-rest-id-iter-close.js" = "B1"
-"test/language/statements/function/dstr/dflt-ary-ptrn-elem-ary-empty-iter.js" = "B1"
-"test/language/statements/function/dstr/obj-ptrn-empty.js" = "B1"
-"test/language/statements/try/dstr/ary-ptrn-elem-ary-rest-init.js" = "B1"
-"test/language/statements/variable/dstr/ary-ptrn-elem-ary-elem-iter.js" = "B1"
-"test/language/statements/variable/dstr/obj-ptrn-prop-obj-value-null.js" = "B1"
-
-["for-in and for-of"]
-"test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "B1"
-"test/built-ins/DataView/dataview.js" = "B1"
-"test/built-ins/String/prototype/includes/includes.js" = "B1"
-
-["iteration over an object"]
-"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "B1"
-"test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Cased.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_-_Modi.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Avestan.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Medefaidrin.js" = "B1"
-"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Zanabazar_Square.js" = "B1"
-"test/built-ins/RegExp/unicodeSets/generated/character-union-character-property-escape.js" = "B1"
-"test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js" = "B1"
-"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "B1"
-"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "B1"
-"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "B1"
-"test/language/statements/for-of/dstr/const-ary-init-iter-close.js" = "B1"
-"test/language/statements/for-of/dstr/const-obj-ptrn-prop-id-init-skipped.js" = "B1"
-"test/language/statements/for-of/dstr/let-obj-ptrn-id-init-skipped.js" = "B1"
-"test/language/statements/for-of/dstr/var-ary-ptrn-elem-id-iter-complete.js" = "B1"
-"test/language/statements/for-of/set.js" = "B1"
-
 ["a class"]
 "test/built-ins/Iterator/prototype/drop/get-next-method-throws.js" = "B2"
 "test/built-ins/Iterator/prototype/reduce/get-next-method-only-once.js" = "B2"
@@ -177,6 +133,8 @@
 "test/language/statements/for-await-of/async-gen-dstr-let-obj-ptrn-prop-id-trailing-comma.js" = "B3"
 "test/language/statements/for-await-of/async-gen-dstr-var-async-ary-ptrn-elem-id-init-fn-name-fn.js" = "B3"
 "test/language/statements/for-of/dstr/array-elem-trlg-iter-list-rtrn-close.js" = "B3"
+"test/language/statements/for/dstr/const-obj-ptrn-id-init-fn-name-gen.js" = "B3"
+"test/language/statements/for/dstr/var-ary-ptrn-rest-id-iter-close.js" = "B3"
 "test/language/statements/generators/dstr/dflt-obj-ptrn-prop-ary.js" = "B3"
 "test/language/statements/generators/unscopables-with-in-nested-fn.js" = "B3"
 "test/language/statements/let/dstr/ary-ptrn-rest-ary-elision.js" = "B3"
@@ -332,6 +290,8 @@
 "test/language/expressions/less-than/bigint-and-bigint.js" = "C2"
 
 ["the built-in String"]
+"test/annexB/built-ins/String/prototype/trimRight/prop-desc.js" = "C3"
+"test/built-ins/String/prototype/includes/includes.js" = "C3"
 "test/built-ins/String/fromCharCode/touint16-tonumber-throws-valueof.js" = "C3"
 "test/built-ins/String/prototype/replaceAll/searchValue-replacer-method-abrupt.js" = "C3"
 "test/built-ins/String/prototype/slice/this-value-not-obj-coercible.js" = "C3"
@@ -345,7 +305,6 @@
 "test/built-ins/decodeURIComponent/S15.1.3.2_A4_T1.js" = "C3"
 
 ["the built-in Array"]
-"test/built-ins/Array/prototype/entries/iteration-mutable.js" = "C4"
 "test/built-ins/Array/prototype/filter/15.4.4.20-1-10.js" = "C4"
 "test/built-ins/Array/prototype/filter/15.4.4.20-9-c-ii-19.js" = "C4"
 "test/built-ins/Array/prototype/forEach/15.4.4.18-3-21.js" = "C4"
@@ -365,6 +324,7 @@
 "test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js" = "C5"
 
 ["the global DataView"]
+"test/built-ins/DataView/dataview.js" = "C5"
 "test/built-ins/DataView/prototype/setFloat32/index-check-before-value-conversion.js" = "C5"
 "test/built-ins/DataView/prototype/setInt32/this-is-not-object.js" = "C5"
 
@@ -398,6 +358,13 @@
 "test/built-ins/TypedArrayConstructors/internals/Set/BigInt/undefined-tobigint.js" = "C6"
 "test/built-ins/TypedArrayConstructors/prototype/lastIndexOf/bigint-inherited.js" = "C6"
 
+["the global Uint8Array"]
+"test/built-ins/Array/prototype/find/resizable-buffer-grow-mid-iteration.js" = "C6"
+"test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js" = "C6"
+"test/built-ins/TypedArray/prototype/fill/resizable-buffer.js" = "C6"
+"test/built-ins/TypedArray/prototype/keys/resizable-buffer-shrink-mid-iteration.js" = "C6"
+"test/built-ins/TypedArray/prototype/some/resizable-buffer-shrink-mid-iteration.js" = "C6"
+
 ["the global Uint8ClampedArray"]
 "test/built-ins/TypedArrayConstructors/Uint8ClampedArray/length.js" = "C6"
 
@@ -414,6 +381,7 @@
 ["the global Set"]
 "test/built-ins/Set/length.js" = "C7"
 "test/built-ins/Set/prototype/has/returns-true-when-value-present-number.js" = "C7"
+"test/language/statements/for-of/set.js" = "C7"
 
 ["the global JSON"]
 "test/built-ins/JSON/parse/not-a-constructor.js" = "C8"
@@ -468,15 +436,23 @@
 
 ["the global Atomics"]
 "test/built-ins/Atomics/notify/name.js" = "M3"
+"test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "M3"
 
 ["a regular expression"]
 "test/built-ins/Function/prototype/toString/generator-method.js" = "R3"
 "test/built-ins/RegExp/S15.10.2.7_A3_T11.js" = "R3"
 "test/built-ins/RegExp/S15.10.2.8_A3_T25.js" = "R3"
 "test/built-ins/RegExp/lookBehind/sliced-strings.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Cased.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Script_-_Modi.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Avestan.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Medefaidrin.js" = "R3"
+"test/built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Zanabazar_Square.js" = "R3"
 "test/built-ins/RegExp/prototype/Symbol.replace/arg-2-coerce-err.js" = "R3"
 "test/built-ins/RegExp/prototype/test/y-fail-return.js" = "R3"
 "test/built-ins/RegExp/regexp-modifiers/add-remove-modifiers.js" = "R3"
+"test/built-ins/RegExp/unicodeSets/generated/character-union-character-property-escape.js" = "R3"
 "test/built-ins/String/prototype/matchAll/flags-undefined-throws.js" = "R3"
 "test/built-ins/String/prototype/replace/S15.5.4.11_A1_T16.js" = "R3"
 

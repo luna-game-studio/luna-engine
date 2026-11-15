@@ -403,6 +403,16 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             colliding,
             "for (var n = 0; n < 4096; n++) o[names[n]];",
         ),
+        (
+            "a step of an iterator",
+            "var a = []; a.length = 100000;",
+            "[...a];",
+        ),
+        (
+            "CopyDataProperties",
+            "var o = {}; for (var i = 0; i < 100000; i++) o['k' + i] = i;",
+            "({ ...o });",
+        ),
     ];
     cases
         .into_iter()
