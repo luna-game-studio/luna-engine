@@ -4134,10 +4134,11 @@ pub(crate) fn enums(files: &[File]) -> Enums {
     out
 }
 
-/// Whether every use of `sym` in `file` outside `own` reads one of the members `names`
-/// (`E.Name`, neither assigned, updated nor deleted). In the file that declares the enum,
-/// which gives its call as `own`, a use may also export the binding; a file that imports it
-/// and exports it hands it on.
+/// Whether every use of `sym` in `file` outside `own` reads one of the members `names`:
+/// `E.Name` where its value is known to be read. Any other use, one whose place these rules
+/// do not know among them, may write the enum or hand it on. In the file that declares the
+/// enum, which gives its call as `own`, a use may also export the binding; a file that
+/// imports it and exports it hands it on.
 fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Span>) -> bool {
     let nodes = file.semantic.nodes();
     file.scoping().get_resolved_references(sym).all(|r| {
@@ -4151,31 +4152,67 @@ fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Sp
             Some(AstKind::StaticMemberExpression(m))
                 if names.contains(&m.property.name.as_str()) =>
             {
-                let start = m.span.start;
-                let written = match up.find(|k| !matches!(k, AstKind::ParenthesizedExpression(_))) {
-                    Some(AstKind::AssignmentExpression(a)) => a.left.span().start == start,
-                    Some(AstKind::ForInStatement(f)) => f.left.span().start == start,
-                    Some(AstKind::ForOfStatement(f)) => f.left.span().start == start,
-                    Some(AstKind::AssignmentTargetWithDefault(t)) => {
-                        t.binding.span().start == start
-                    }
-                    Some(AstKind::AssignmentTargetPropertyProperty(t)) => {
-                        t.binding.span().start == start
-                    }
-                    Some(AstKind::UnaryExpression(u)) => u.operator == UnaryOperator::Delete,
-                    Some(
-                        AstKind::UpdateExpression(_)
-                        | AstKind::ArrayAssignmentTarget(_)
-                        | AstKind::ObjectAssignmentTarget(_)
-                        | AstKind::AssignmentTargetRest(_),
-                    ) => true,
-                    _ => false,
-                };
-                !written
+                // Parentheses and what only tells TypeScript a type leave the member in the
+                // place they are in.
+                let mut at = m.span;
+                for parent in up {
+                    at = match parent {
+                        AstKind::ParenthesizedExpression(e) => e.span,
+                        AstKind::TSNonNullExpression(e) => e.span,
+                        AstKind::TSAsExpression(e) => e.span,
+                        AstKind::TSTypeAssertion(e) => e.span,
+                        AstKind::TSSatisfiesExpression(e) => e.span,
+                        _ => return reads_value(parent, at),
+                    };
+                }
+                false
             }
             _ => false,
         }
     })
+}
+
+/// Whether `parent` only reads the value of the expression at `at`, one of its children:
+/// the places these rules know to use a value and write nothing through it.
+fn reads_value(parent: AstKind, at: Span) -> bool {
+    let is = |e: &Expression| e.span().start <= at.start && at.end <= e.span().end;
+    match parent {
+        AstKind::BinaryExpression(_)
+        | AstKind::LogicalExpression(_)
+        | AstKind::ConditionalExpression(_)
+        | AstKind::SequenceExpression(_)
+        | AstKind::TemplateLiteral(_)
+        | AstKind::ArrayExpression(_)
+        | AstKind::ObjectProperty(_)
+        | AstKind::StaticMemberExpression(_)
+        | AstKind::ComputedMemberExpression(_)
+        | AstKind::ExpressionStatement(_)
+        | AstKind::ReturnStatement(_)
+        | AstKind::ThrowStatement(_)
+        | AstKind::IfStatement(_)
+        | AstKind::WhileStatement(_)
+        | AstKind::DoWhileStatement(_)
+        | AstKind::ForStatement(_)
+        | AstKind::SwitchStatement(_)
+        | AstKind::SwitchCase(_) => true,
+        AstKind::UnaryExpression(u) => u.operator != UnaryOperator::Delete,
+        AstKind::AssignmentExpression(a) => is(&a.right),
+        AstKind::VariableDeclarator(d) => d.init.as_ref().is_some_and(is),
+        AstKind::AssignmentPattern(p) => is(&p.right),
+        AstKind::FormalParameter(p) => p.initializer.as_deref().is_some_and(is),
+        AstKind::PropertyDefinition(p) => p.value.as_ref().is_some_and(is),
+        AstKind::ForInStatement(f) => is(&f.right),
+        AstKind::ForOfStatement(f) => is(&f.right),
+        AstKind::CallExpression(c) => c
+            .arguments
+            .iter()
+            .any(|a| a.as_expression().is_some_and(is)),
+        AstKind::NewExpression(c) => c
+            .arguments
+            .iter()
+            .any(|a| a.as_expression().is_some_and(is)),
+        _ => false,
+    }
 }
 
 /// Whether `file` only reads the members `names` of the enum that the file at `from` exports

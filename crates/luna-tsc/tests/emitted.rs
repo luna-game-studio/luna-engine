@@ -588,6 +588,36 @@ fn a_function_calls_a_reader_of_an_enum_of_another_file() {
 }
 
 #[test]
+fn an_enum_whose_members_are_read_where_values_are_read_stays_its_constants() {
+    let reads = "const table = { [Mode.Run]: 1, back: Mode.Back };
+function pick(m = Mode.Idle) {
+  switch (m) { case Mode.Run: return 1; }
+  return m === Mode.Back ? Mode.Run : -Mode.Idle;
+}
+const list = [Mode.Run, (Mode.Back)];
+let last;
+last = Mode.Run;
+for (let i = Mode.Idle; i < Mode.Run; i++) { String(Mode.Run, `${Mode.Back}`); }
+if (Mode.Run) { Mode.Run.toFixed(); list[Mode.Idle]; }
+while (!Mode.Run) { throw Mode.Run; }";
+    for top in [TSC_ENUM, ESBUILD_ENUM] {
+        let out = compile(&system(&format!("{top}\n{reads}"), READS_MODE));
+        compiled(&out, STEP);
+    }
+    // A place that is not known to read the member's value is taken to write it.
+    let written = "captures 'Mode', an enum that is written or handed on after its declaration";
+    for unknown in [
+        "Mode.Run`x`;",
+        "for (Mode.Run of [9]) {}",
+        "Mode.Run ||= 9;",
+    ] {
+        let out = compile(&system(&format!("{TSC_ENUM}\n{unknown}"), READS_MODE));
+        let why = (Reason::Capture, written.to_string());
+        assert_eq!(interpreted(&out, STEP), why, "{unknown}");
+    }
+}
+
+#[test]
 fn an_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
     let written = "captures 'Mode', an enum that is written or handed on after its declaration";
     for top in [TSC_ENUM, ESBUILD_ENUM] {

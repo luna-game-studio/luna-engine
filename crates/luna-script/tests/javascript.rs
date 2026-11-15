@@ -436,15 +436,18 @@ fn tuner(name: &str, body: &str) -> String {
 /// many of its functions `script.list` counts as compiled and as stale.
 type Stepped = (Value, Option<ModuleState>, String, (u64, u64));
 
-/// Loads module `name` of `files` (its entry is `main.js`), linked to `library` when there is
-/// one, and runs `steps` fixed steps over a row whose `x` is 1.
+/// Loads module `name` of `files` (its entry is `main.js`, or `main.ts` when it has one),
+/// linked to `library` when there is one, and runs `steps` fixed steps over a row whose `x`
+/// is 1.
 fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u64) -> Stepped {
     let mut app = app();
     if let Some(lib) = library {
         luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
     }
     let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
-    let loaded = luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied());
+    let typescript = files.iter().any(|(path, _)| *path == "main.ts");
+    let entry = if typescript { "main.ts" } else { "main.js" };
+    let loaded = luna_script::load_files(&mut app, &manifest, entry, files.iter().copied());
     if let Err(e) = loaded {
         let first = e.to_string().lines().next().unwrap_or_default().to_string();
         return (Value::Null, state(&app, name), first, (0, 0));
@@ -996,4 +999,39 @@ fn an_enum_whose_object_is_not_its_constants_after_loading_keeps_its_readers_int
     let (x, forms) = both_forms(name, &[("main.js", &main)], &built.library, 1);
     assert_eq!((x, forms), (json!(12.0), (1, 0)));
     assert!(compiled_calls() > before, "nothing ran compiled");
+}
+
+#[test]
+fn an_enum_written_through_a_typescript_wrapper_keeps_its_readers_interpreted() {
+    let name = "t.js.wrapped";
+    let step = "main.ts#load/system[t.js.wrapped.step].run";
+    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    for (write, x) in [
+        ("Mode.Run! = 9;", 10.0),
+        ("(Mode.Run as number) = 9;", 10.0),
+        ("(<number>Mode.Run) = 9;", 10.0),
+        ("(Mode.Run satisfies number) = 9;", 10.0),
+        ("Mode.Run!++;", 6.0),
+    ] {
+        // Written by the file that declares the enum, and by one that imports it.
+        let own = adder(name, TSC_ENUM, write, "Mode.Run");
+        let top = format!("import {{ tune }} from \"./tune.js\";\n{exported}");
+        let main = adder(name, &top, "tune();", "Mode.Run");
+        let tune =
+            format!("import {{ Mode }} from \"./main.js\";\nexport function tune() {{ {write} }}");
+        for files in [
+            vec![("main.ts", own.as_str())],
+            vec![("main.ts", main.as_str()), ("tune.ts", tune.as_str())],
+        ] {
+            let built = library(name, &files);
+            assert_eq!(
+                built.output.form(step),
+                Some(Form::Interpreted),
+                "{write} in {}",
+                files.len()
+            );
+            let (got, _) = both_forms(name, &files, &built.library, 1);
+            assert_eq!(got, json!(x), "{write} in {}", files.len());
+        }
+    }
 }
