@@ -319,7 +319,10 @@ fn same_in_both_forms(
         use luna_script::testing::{Jit, with_jit};
         let before = compiled_calls();
         let tier = with_jit(Jit::Wait, || outcome(name, code, None, &run));
-        assert!(compiled_calls() > before, "nothing ran the typed tier's code");
+        assert!(
+            compiled_calls() > before,
+            "nothing ran the typed tier's code"
+        );
         assert_eq!(tier, interpreted, "the typed tier");
     }
     interpreted

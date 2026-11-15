@@ -25,7 +25,6 @@ use crate::rt::Cx;
 
 type R<V> = Result<V, String>;
 
-
 /// Whether a value of `ty` is a reference to an object, an array or a map of the call's heap.
 fn heap(ty: &Ty) -> bool {
     matches!(ty.real(), Ty::Arr(_) | Ty::Map(..) | Ty::Obj(_))

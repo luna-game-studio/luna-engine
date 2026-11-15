@@ -228,7 +228,11 @@ fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_f
     let calls = compiled_calls();
     let (tier, left) = with_jit(Jit::Wait, || step_ms(true, None, STEPS));
     let ran = compiled_calls() - calls;
-    assert_eq!(ran, 2 * (STEPS as u64 + 3), "calls that ran the typed tier's code");
+    assert_eq!(
+        ran,
+        2 * (STEPS as u64 + 3),
+        "calls that ran the typed tier's code"
+    );
     assert_eq!(left, hit);
     let (without, _) = step_ms(false, None, STEPS);
     let (c, t) = (compiled - without, tier - without);

@@ -200,7 +200,12 @@ fn the_gameplay_behaviour_test_passes_with_game_combat_through_the_typed_tier() 
         let d = d.unwrap();
         // Registration (`load`) runs interpreted by rule; both systems run their code.
         let forms: Vec<(String, String)> = (d["functions"].as_array().unwrap().iter())
-            .map(|f| (f["key"].as_str().unwrap().into(), f["form"].as_str().unwrap().into()))
+            .map(|f| {
+                (
+                    f["key"].as_str().unwrap().into(),
+                    f["form"].as_str().unwrap().into(),
+                )
+            })
             .collect();
         let jit = forms.iter().filter(|f| f.1 == "jit").count();
         let load = forms.iter().filter(|f| f.0.ends_with("#load")).count();

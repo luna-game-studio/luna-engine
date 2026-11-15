@@ -611,8 +611,13 @@ unsafe extern "C" fn obj_new(cx: *mut Cx, words: u32) -> *const u8 {
     let room = cx.objects.last().map_or(0, |b| b.len() - cx.taken);
     if room < n {
         // Blocks double from 64 words to 4,096, so a call that makes one object takes little.
-        let size = cx.objects.last().map_or(64, |b| (b.len() * 2).min(4096)).max(n);
-        cx.objects.push((0..size).map(|_| std::cell::Cell::new(0)).collect());
+        let size = cx
+            .objects
+            .last()
+            .map_or(64, |b| (b.len() * 2).min(4096))
+            .max(n);
+        cx.objects
+            .push((0..size).map(|_| std::cell::Cell::new(0)).collect());
         cx.taken = 0;
     }
     let block = cx.objects.last().expect("a block with room");
