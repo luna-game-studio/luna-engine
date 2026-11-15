@@ -340,7 +340,21 @@ fn duplicate_group_names_are_allowed_only_in_different_alternatives() {
         ("(?:(?<a>x)|(?<b>y))(?:(?<a>z)|w)", "", false),
         ("(?<a>x)|(?<a>y)(?<a>z)", "", false),
         ("(?<a>x)(?=(?<a>y))", "", false),
+        // Any alternative of any group around both keeps them apart; none does not.
+        ("(?:(?<a>x)|(?:y|(?:z|(?<a>w))))", "", true),
+        ("(?:(?:(?<a>x)|y)|z)|(?<a>w)", "", true),
+        ("(?:(?:(?<a>x)|y)|z)(?<a>w)", "", false),
+        ("(?<a>x)(?:y|(?<a>z))", "", false),
+        ("(?:(?<a>x)|y)(?:z|(?<a>w))", "", false),
+        ("(?:(?<a>x)|(?<a>y))|(?<a>z)", "", true),
+        ("(?:(?<a>x)|(?<a>y))(?<a>z)", "", false),
+        ("(?:(?<a>x)|(?<a>y)|(?<b>z)(?<a>w))", "", true),
+        ("(?:(?<a>x)|(?<b>y)(?:(?<a>z)|(?<a>w)(?<b>v)))", "", false),
+        ("(?!(?<a>x))(?!(?<b>y)|(?<a>z))", "", false),
     ]);
+    // A name given again far from where it was first given, and deep inside.
+    let deep = |last: &str| format!("{}(?<a>x)|y{}{last}", "(?:".repeat(200), ")".repeat(200));
+    check(&[(&deep("|(?<a>z)"), "", true), (&deep("(?<a>z)"), "", false)]);
 }
 
 #[test]
@@ -461,6 +475,7 @@ fn an_invalid_pattern_is_a_syntax_error_at_its_position() {
     assert_eq!(position("x{2,1}", ""), 1);
     assert_eq!(position("(?<n>a)(?<n>b)", ""), 7);
     assert_eq!(position("\\k<m>(?<n>a)", ""), 0);
+    assert_eq!(position("(?<n>a)\\k<n>\\k<z>\\k<m>\\k<z>", ""), 12);
     assert_eq!(position("ab\\3", "u"), 2);
     assert_eq!(position("\\p{Nope}", "u"), 2);
     assert_eq!(position("a(?i-i:b)", ""), 1);
@@ -635,6 +650,8 @@ fn no_pattern_takes_ten_times_the_time_of_a_plain_one_for_a_unit_of_fuel() {
         let character = |index| char::from_u32(0x10000 + 2 * index).unwrap();
         (0..count).map(character).collect()
     };
+    let names =
+        |count: u32| -> String { (0..count).map(|index| format!("(?<a{index}>)")).collect() };
     let rows = [
         (
             "a class of characters apart",
@@ -673,6 +690,25 @@ fn no_pattern_takes_ten_times_the_time_of_a_plain_one_for_a_unit_of_fuel() {
             format!("{}\\p{{L}}{}", "[a".repeat(250), "]".repeat(250)).repeat(40),
             "v",
         ),
+        (
+            "references by name",
+            format!("(?<a>){}{}", "()".repeat(65_000), "\\k<a>".repeat(10_000)),
+            "",
+        ),
+        (
+            "names inside many groups",
+            format!("{}{}{}", "(?:".repeat(250), names(20_000), ")".repeat(250)),
+            "",
+        ),
+        (
+            "a name of many groups",
+            format!(
+                "{}{}",
+                vec!["(?<a>x)"; 20_000].join("|"),
+                "\\k<a>".repeat(5000)
+            ),
+            "",
+        ),
     ];
     for (name, pattern, flags) in &rows {
         let found = nanoseconds_a_unit(pattern, flags);
@@ -703,6 +739,21 @@ fn equal_sets_of_a_pattern_are_one_set_of_its_program() {
             "   4: set_i 'a'-'c'"
         ]
     );
+}
+
+#[test]
+fn references_to_one_name_share_the_list_of_its_groups() {
+    let groups = vec!["(?<a>x)"; 1000].join("|");
+    let size = |references: usize| {
+        let pattern = format!("{groups}{}", "\\k<a>".repeat(references));
+        compile(&pattern, "").unwrap().accounted_size()
+    };
+    // Each reference more is an instruction more.
+    assert_eq!(size(500) - size(1), 16 * 499);
+    // The list of a name is not the list of a number, and each number has its own.
+    assert_eq!(size(0) + 16 + (16 + 4 * 1000), size(1));
+    let numbered = compile("(?<a>x)\\1\\k<a>\\1", "").unwrap();
+    assert_eq!(numbered.accounted_size(), 16 + 17 + 16 * 9 + 3 * 20);
 }
 
 #[test]

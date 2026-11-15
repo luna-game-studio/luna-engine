@@ -158,13 +158,16 @@ struct Parser<'a> {
     /// Whether the pattern has a named group anywhere, which makes `\k` a reference outside
     /// Unicode mode too.
     has_named_groups: bool,
-    /// The names declared so far, in order, and those among them that a new group of the
-    /// same name would share an alternative with.
-    declared: Vec<Box<str>>,
-    taken: BTreeSet<Box<str>>,
+    /// How many named groups there were when each disjunction being read started, and when
+    /// its alternative being read started: the innermost disjunction last.
+    open: Vec<(usize, usize)>,
+    /// How many named groups there are, and which of them took each name last.
+    named: usize,
+    latest: BTreeMap<Box<str>, usize>,
     lists: Vec<Box<[u32]>>,
-    /// The references by name: the list to fill, the name, and where it is written.
-    named_references: Vec<(usize, Box<str>, usize)>,
+    /// The names references are made by: the list all references to a name share, and where
+    /// the first of them is written.
+    references: BTreeMap<Box<str>, (u32, usize)>,
     /// Each set of the tree and its place among the parsed pattern's sets.
     sets: BTreeMap<Box<[(u32, u32)]>, u32>,
 }
@@ -192,26 +195,36 @@ pub(super) fn parse(pattern: &[u16], flags: Flags, budget: &mut Budget) -> Resul
         names: vec![None],
         group_count,
         has_named_groups,
-        declared: Vec::new(),
-        taken: BTreeSet::new(),
+        open: Vec::new(),
+        named: 0,
+        latest: BTreeMap::new(),
         lists: Vec::new(),
-        named_references: Vec::new(),
+        references: BTreeMap::new(),
         sets: BTreeMap::new(),
     };
     let node = parser.disjunction()?;
     if parser.at < pattern.len() {
         return parser.fail("unmatched ')'");
     }
-    for (list, name, position) in std::mem::take(&mut parser.named_references) {
-        let named = |(group, of): (usize, &Option<Box<str>>)| {
-            (of.as_deref() == Some(&*name)).then_some(group as u32)
+    if !parser.references.is_empty() {
+        let mut groups_of: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for (group, name) in parser.names.iter().enumerate() {
+            if let Some(name) = name {
+                groups_of.entry(name).or_default().push(group as u32);
+            }
+        }
+        // The first reference written to a name that no group has.
+        let unnamed = |(name, (_, position)): (&Box<str>, &(u32, usize))| {
+            (!groups_of.contains_key(&**name)).then_some(*position)
         };
-        let groups: Box<[u32]> = parser.names.iter().enumerate().filter_map(named).collect();
-        if groups.is_empty() {
+        if let Some(position) = parser.references.iter().filter_map(unnamed).min() {
             return fail_at("reference to a group name that is not defined", position);
         }
-        parser.budget.grow(HEADER_SIZE + 4 * groups.len() as u64)?;
-        parser.lists[list] = groups;
+        for (name, (list, _)) in &parser.references {
+            let groups = groups_of.remove(&**name).unwrap_or_default();
+            parser.budget.grow(HEADER_SIZE + 4 * groups.len() as u64)?;
+            parser.lists[*list as usize] = groups.into();
+        }
     }
     let mut sets = vec![Box::default(); parser.sets.len()];
     for (set, index) in parser.sets {
@@ -377,22 +390,17 @@ impl Parser<'_> {
 
     fn disjunction(&mut self) -> Result<Node, Failure> {
         self.enter()?;
-        // A name may be given again in another alternative of the same disjunction: names
-        // of an alternative are free in the next, and all are taken after the last.
-        let first_declared = self.declared.len();
+        // A name may be given again in another alternative of the same disjunction.
+        self.open.push((self.named, self.named));
         let mut alternatives = Vec::new();
         loop {
-            let declared = self.declared.len();
             alternatives.push(self.alternative()?);
-            for name in &self.declared[declared..] {
-                self.taken.remove(name);
-            }
             if !self.eat('|') {
                 break;
             }
+            self.open.last_mut().expect("pushed above").1 = self.named;
         }
-        self.taken
-            .extend(self.declared[first_declared..].iter().cloned());
+        self.open.pop();
         self.depth -= 1;
         Ok(match alternatives.len() {
             1 => alternatives.remove(0),
@@ -629,10 +637,18 @@ impl Parser<'_> {
             Some('<') => {
                 self.at += 3;
                 let name = self.group_name()?;
-                if !self.taken.insert(name.clone()) {
-                    return fail_at("duplicate group name", start);
+                // The last group of the name may match with this one unless the innermost
+                // disjunction still being read that holds it has it in an earlier
+                // alternative. The groups of the name before it are apart from it, and so
+                // from this one whenever it is.
+                if let Some(&last) = self.latest.get(&name) {
+                    let holds = self.open.partition_point(|(start, _)| *start <= last) - 1;
+                    if self.open[holds].1 <= last {
+                        return fail_at("duplicate group name", start);
+                    }
                 }
-                self.declared.push(name.clone());
+                self.latest.insert(name.clone(), self.named);
+                self.named += 1;
                 self.capture(Some(name))
             }
             Some('i' | 'm' | 's' | '-') => {
@@ -771,15 +787,13 @@ impl Parser<'_> {
                     return self.fail("invalid named reference");
                 }
                 let name = self.group_name()?;
-                self.named_references.push((self.lists.len(), name, start));
-                self.lists.push(Box::default());
-                Ok((
-                    Node::BackReference {
-                        list: self.lists.len() as u32 - 1,
-                        ignore_case,
-                    },
-                    true,
-                ))
+                // The list is filled when every group is read.
+                let next = self.lists.len() as u32;
+                let (list, _) = *self.references.entry(name).or_insert((next, start));
+                if list == next {
+                    self.lists.push(Box::default());
+                }
+                Ok((Node::BackReference { list, ignore_case }, true))
             }
             Some('1'..='9') => {
                 self.at += 1;
