@@ -4,8 +4,8 @@
 use luna_js::Completion;
 use luna_js::heap::Value;
 use luna_js::limits::{
-    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS,
-    Terminated,
+    CHARGES, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_FRAMES,
+    STACK_NAME_LENGTH, STACK_SLOTS, Terminated,
 };
 use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
@@ -208,6 +208,28 @@ fn a_string_of_two_to_the_thirty_code_units_or_more_is_a_range_error() {
         try { s += s; } catch (e) { print(e instanceof RangeError, s.length); }";
     host.run("test.js", source).unwrap();
     assert_eq!(host.take_output(), "true 536870912\n");
+}
+
+#[test]
+fn an_error_keeps_the_innermost_frames_of_its_stack_with_their_names_cut_short() {
+    // Names of 16 Ki units, 2,000 frames deep, under a cap of 16 MiB.
+    let mut host = with_memory(baseline() + 16 * 1024 * 1024);
+    let name = "f".repeat(16 * 1024);
+    let source = format!(
+        "function {name}(depth) {{ return depth ? {name}(depth - 1) : new Error('m'); }}
+         print({name}(2000).stack);"
+    );
+    host.run("test.js", &source).unwrap();
+    let output = host.take_output();
+    let lines: Vec<&str> = output.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines.len(), STACK_FRAMES);
+    let cut = format!("    at {}... (test.js:", "f".repeat(STACK_NAME_LENGTH));
+    assert!(
+        lines[0].starts_with(&cut),
+        "{}",
+        &lines[0][..lines[0].len().min(300)]
+    );
+    assert!(lines.iter().all(|line| line.len() < STACK_NAME_LENGTH + 40));
 }
 
 #[test]
@@ -448,11 +470,6 @@ fn long_work() -> Vec<(&'static str, String, String)> {
         ),
         ("ToNumber of a string", "", "+s;"),
         ("parseInt and parseFloat", "", "parseFloat(s);"),
-        (
-            "an error's stack",
-            "function down(depth) { return depth ? down(depth - 1) : new Error(); }",
-            "down(5000);",
-        ),
         (
             "Function.prototype.toString",
             "",

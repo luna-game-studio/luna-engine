@@ -86,8 +86,9 @@ pub(super) fn install(rt: &mut Runtime) {
 impl Runtime {
     /// Gives a new error its `stack`: the call stack where it was made.
     pub(crate) fn capture_stack(&mut self, error: &Object) {
-        let stack = self.stack_trace();
-        self.define(error, &Name::fixed(Atom::STACK), stack.into(), HIDDEN);
+        if let Some(stack) = self.stack_trace() {
+            self.define(error, &Name::fixed(Atom::STACK), stack.into(), HIDDEN);
+        }
     }
 }
 

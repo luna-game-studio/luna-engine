@@ -11,13 +11,16 @@ use luna_js_num::{to_int32, to_uint32};
 use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
-use crate::limits::{MAX_REENTRIES, REENTRY_SLOTS};
+use crate::limits::{
+    BYTES_PER_UNIT, MAX_REENTRIES, REENTRY_SLOTS, STACK_FRAMES, STACK_NAME_LENGTH,
+};
 use crate::object::{
     Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
 };
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Runtime};
 use crate::shape::Prop;
+use crate::string::STRING_SIZE;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
 
@@ -278,13 +281,12 @@ impl Runtime {
 
     /// The call stack as an error's `stack` has it: a line for each frame, the innermost
     /// first, with the function's name and the place it is at.
-    pub(crate) fn stack_trace(&mut self) -> crate::string::JsString {
+    pub(crate) fn stack_trace(&mut self) -> Option<crate::string::JsString> {
         use std::fmt::Write as _;
         let mut lines = String::new();
         let innermost = self.frames.len().saturating_sub(1);
-        // A unit a frame, charged with the next charge.
-        self.owed += self.frames.len() as u64;
-        for (index, frame) in self.frames.iter().enumerate().rev() {
+        let frames = self.frames.iter().enumerate().rev().take(STACK_FRAMES);
+        for (index, frame) in frames {
             let code = &frame.code;
             // Where the frame goes on is just after the instruction it is in.
             let after = if index == innermost {
@@ -297,12 +299,26 @@ impl Runtime {
             let name = match code.kind {
                 CodeKind::Script => "<script>".to_string(),
                 _ if code.name.is_empty() => "<anonymous>".to_string(),
-                _ => crate::testing::text(&code.name),
+                _ => {
+                    let units: Vec<u16> = code.name.units().take(STACK_NAME_LENGTH).collect();
+                    let mut name = String::from_utf16_lossy(&units);
+                    if code.name.len() > STACK_NAME_LENGTH {
+                        name.push_str("...");
+                    }
+                    name
+                }
             };
             let source = &code.source.name;
             let _ = writeln!(lines, "    at {name} ({source}:{line}:{column})");
         }
-        self.string(&lines)
+        // A unit a frame and for each 64 bytes, charged with the next charge.
+        let frames = self.frames.len().min(STACK_FRAMES) as u64;
+        self.owed += frames + lines.len() as u64 / BYTES_PER_UNIT;
+        // Out of room, the error has no stack, and the next charge ends the call.
+        if !self.heap.fits(STRING_SIZE + 2 * lines.len() as u64) {
+            return None;
+        }
+        Some(self.string(&lines))
     }
 
     /// Runs the frame on top of the frame stack until it returns or throws.

@@ -129,6 +129,13 @@ pub const REENTRY_SLOTS: u32 = 256;
 /// most), with room to spare. It fits the 2 MiB of Rust's spawned threads and of rayon's.
 pub const NATIVE_STACK: usize = 1792 << 10;
 
+/// How many frames an error's `stack` names: the innermost.
+pub const STACK_FRAMES: usize = 64;
+
+/// The most characters of a function's name an error's `stack` keeps; a longer name is cut
+/// there and ends in `...`.
+pub const STACK_NAME_LENGTH: usize = 256;
+
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 
@@ -146,7 +153,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 13] = [
+pub const CHARGES: [Charge; 12] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -186,10 +193,6 @@ pub const CHARGES: [Charge; 13] = [
     Charge {
         work: "parseInt and parseFloat",
         per: "code unit",
-    },
-    Charge {
-        work: "an error's stack",
-        per: "frame",
     },
     Charge {
         work: "Function.prototype.toString",
