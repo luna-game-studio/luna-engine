@@ -355,8 +355,8 @@ fn table(path: &str, json: &str) -> luna_scene::PackEntry {
     }
 }
 
-#[test]
-fn a_remap_from_a_packed_game_reads_the_target_s_pack_entry() {
+/// A packed game holding the title picture in English and Chinese and the tables remapping it.
+fn packed() -> App {
     let zh = format!(
         r#"{{"assets":{{"@textures/title.png#{TITLE}":"@textures/title.zh-CN.png#{TITLE_ZH}"}}}}"#
     );
@@ -371,8 +371,12 @@ fn a_remap_from_a_packed_game_reads_the_target_s_pack_entry() {
     ]);
     let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/remaps-no-project");
     let packs = vec![luna_scene::Pack::read(pack).unwrap()];
-    let mut app = with(AssetsModule::new(nowhere).with_packs(packs));
+    with(AssetsModule::new(nowhere).with_packs(packs))
+}
 
+#[test]
+fn a_remap_from_a_packed_game_reads_the_target_s_pack_entry() {
+    let mut app = packed();
     switch(&mut app, "zh-CN");
     let title = luna_scene::load_asset(&mut app.registry, bits(TITLE), "").unwrap();
     assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
@@ -381,6 +385,34 @@ fn a_remap_from_a_packed_game_reads_the_target_s_pack_entry() {
 
     switch(&mut app, "en");
     assert_eq!(pixels(&app, title).as_deref(), Some("Title"));
+}
+
+#[test]
+fn a_packed_asset_loaded_again_in_english_takes_the_next_switch() {
+    let mut app = packed();
+    switch(&mut app, "zh-CN");
+    let title = luna_scene::load_asset(&mut app.registry, bits(TITLE), "").unwrap();
+    assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
+    app.registry.despawn(title);
+
+    switch(&mut app, "en");
+    let title = luna_scene::load_asset(&mut app.registry, bits(TITLE), "").unwrap();
+    assert_eq!(pixels(&app, title).as_deref(), Some("Title"));
+    let list = app.invoke("asset.list", json!({})).unwrap();
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "textures/title.png");
+    assert_eq!(
+        row.unwrap().get("remapped_from"),
+        None,
+        "it shows its own payload"
+    );
+
+    switch(&mut app, "zh-CN");
+    app.update();
+    assert_eq!(pixels(&app, title).as_deref(), Some("标题"));
 }
 
 #[test]

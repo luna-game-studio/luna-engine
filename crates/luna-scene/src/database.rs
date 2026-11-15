@@ -705,6 +705,8 @@ fn load_mounted(registry: &mut Registry, db: &Shared, entry: Packed) -> Result<E
         }
     }
     let root = resolve_new(registry, db, id, root, &loaded, path)?;
+    // Its own payload, whatever an entity despawned before held.
+    lock(db).remapped.remove(&id);
     if kind == "import" {
         let brought: BTreeSet<_> = (loaded.iter())
             .flat_map(|&e| registry.blobs_of(e).map(|(b, _)| b))
