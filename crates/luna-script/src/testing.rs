@@ -43,7 +43,8 @@ pub enum Jit {
     /// Never.
     Off,
     /// Always, and a load waits for its code and links it before it returns, as a frame
-    /// boundary does for code a load under [`Jit::Hold`] left compiling.
+    /// boundary does for code a load under [`Jit::Hold`] left compiling. On the web nothing can
+    /// wait: the page compiles between calls, and the code is linked at a frame boundary after.
     Wait,
     /// Always, and no code is linked at a frame boundary: every function stays interpreted.
     Hold,
@@ -95,7 +96,8 @@ pub fn jit_compiles() -> usize {
 }
 
 /// How long each function of the typed-tier code that landed on this thread took to compile,
-/// since the last call.
+/// since the last call. On the web the page compiles a load's functions as one module: one
+/// time per load, from the load until its functions were linked.
 pub fn jit_compile_times() -> Vec<std::time::Duration> {
     JIT_TIMES.take()
 }

@@ -23,8 +23,8 @@ use crate::transform::Rewrite;
 #[cfg(target_arch = "wasm32")]
 use crate::web::TierCompile as Compile;
 
-/// A compile's code and how long it took in milliseconds, or why there is none.
-pub(crate) type Compiled = Result<(luna_jit::Library, f64), String>;
+/// A compile's code, or why there is none.
+pub(crate) type Compiled = Result<luna_jit::Library, String>;
 
 /// The width of a pointer in the code the tier generates.
 const POINTER: luna_jit::flat::T = if cfg!(target_arch = "wasm32") {
@@ -43,18 +43,8 @@ impl Compile {
     fn start(lowered: luna_jit::flat::Lowered, reuse: Option<luna_jit::Reuse>) -> Compile {
         let (send, compiling) = channel();
         std::thread::spawn(move || {
-            let code = luna_jit::assemble(lowered, TIER_IDS, reuse.as_ref());
-            let timed = code.map(|c| {
-                let ms = c
-                    .compile_times
-                    .iter()
-                    .sum::<std::time::Duration>()
-                    .as_secs_f64()
-                    * 1e3;
-                (c, ms)
-            });
             // The module may have unloaded meanwhile: then nobody takes the code.
-            let _ = send.send(timed);
+            let _ = send.send(luna_jit::assemble(lowered, TIER_IDS, reuse.as_ref()));
         });
         Compile(compiling)
     }
@@ -132,7 +122,7 @@ impl Code for Arc<Tier> {
         place.is_some_and(|k| self.current().is_some_and(|code| code.has(k)))
     }
 
-    fn land(&self, module: &str) -> Option<Result<f64, String>> {
+    fn land(&self, module: &str) -> Option<String> {
         if self.landed.load(Ordering::Relaxed) {
             return None;
         }
@@ -143,19 +133,19 @@ impl Code for Arc<Tier> {
         };
         let done = compiling.as_ref()?.done(wait)?;
         self.landed.store(true, Ordering::Relaxed);
-        Some(match done {
-            Ok((code, ms)) => {
+        match done {
+            Ok(code) => {
                 crate::testing::jit_landed(&code.compile_times);
                 let _ = self.code.set(Arc::new(code));
-                Ok(ms)
+                None
             }
             // The functions stay interpreted.
             Err(why) => {
                 let why = format!("script module `{module}`: the typed tier: {why}");
                 crate::testing::jit_failed(why.clone());
-                Err(why)
+                Some(why)
             }
-        })
+        }
     }
 }
 

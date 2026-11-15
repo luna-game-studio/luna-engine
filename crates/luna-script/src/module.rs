@@ -125,9 +125,9 @@ impl ScriptModule {
         let _ = host.boundary.set(ctx.boundary(owned));
         // A test that waits for the typed tier's code gets it linked by the end of the load.
         if crate::testing::jit() == Some(crate::testing::Jit::Wait)
-            && let Some(done) = host.library.get().and_then(|l| l.land())
+            && let Some(why) = host.library.get().and_then(|l| l.land())
         {
-            landed(&mut self.report, done);
+            interpreted(&mut self.report, "jit", &why);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let (false, Source::Dir(dir)) = (self.sandboxed, &self.source) {
@@ -189,15 +189,6 @@ fn interpreted(r: &mut Value, form: &str, why: &str) {
     }
 }
 
-/// Puts what the typed tier's compile ended with into `report`: how long it took, or why its
-/// functions stay interpreted.
-fn landed(report: &mut Value, done: Result<f64, String>) {
-    match done {
-        Ok(ms) => report["jit_ms"] = json!(ms),
-        Err(why) => interpreted(report, "jit", &why),
-    }
-}
-
 impl Module for ScriptModule {
     fn manifest(&self) -> ModuleManifest {
         self.manifest.clone()
@@ -231,8 +222,10 @@ impl Module for ScriptModule {
     fn begin_frame(&mut self) {
         let Some(h) = &self.host else { return };
         h.refuel();
-        if let Some(done) = h.library.get().and_then(|l| l.land()) {
-            landed(&mut self.report, done);
+        // Code that arrives changes nothing the Registry holds: the frame it lands in is
+        // the machine's. Code that does not arrive is an error, which `script.list` shows.
+        if let Some(why) = h.library.get().and_then(|l| l.land()) {
+            interpreted(&mut self.report, "jit", &why);
             crate::record_later(&self.manifest.name, self.status(None));
         }
     }

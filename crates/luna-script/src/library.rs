@@ -308,9 +308,9 @@ pub(crate) trait Code: Send + Sync {
     fn ready(&self, _id: u32) -> bool {
         true
     }
-    /// At a frame boundary: links code that finished compiling. What a compile ended with,
-    /// once: how long it took in milliseconds, or why its code is not there.
-    fn land(&self, _module: &str) -> Option<Result<f64, String>> {
+    /// At a frame boundary: links code that finished compiling. Why a compile's code did
+    /// not arrive, once.
+    fn land(&self, _module: &str) -> Option<String> {
         None
     }
     fn unload(&mut self) {}
@@ -737,9 +737,9 @@ impl Linked {
         differ.collect()
     }
 
-    /// At a frame boundary: links code that finished compiling. What the typed tier's
-    /// compile ended with, once: its milliseconds, or why its code is not there.
-    pub(crate) fn land(&self) -> Option<Result<f64, String>> {
+    /// At a frame boundary: links code that finished compiling. Why the typed tier's code
+    /// did not arrive, once.
+    pub(crate) fn land(&self) -> Option<String> {
         let mut parts = self.parts.iter();
         parts.find_map(|p| p.code.land(&self.module))
     }

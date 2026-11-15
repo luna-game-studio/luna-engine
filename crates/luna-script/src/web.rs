@@ -137,7 +137,7 @@ impl TierCompile {
                 let (entries, texts) = (self.entries.clone(), self.texts.clone());
                 // SAFETY: the page put the module's function `k` at `base + k` in the table,
                 // where it stays until this is dropped, after the library made here.
-                let code = unsafe {
+                let mut code = unsafe {
                     luna_jit::Library::installed(
                         entries,
                         texts,
@@ -145,7 +145,10 @@ impl TierCompile {
                         base as u32,
                     )
                 };
-                Some(Ok((code, luna_tier_ms(self.ticket))))
+                let took = luna_tier_ms(self.ticket) / 1e3;
+                code.compile_times
+                    .push(std::time::Duration::from_secs_f64(took));
+                Some(Ok(code))
             }
             _ => {
                 TIER_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);

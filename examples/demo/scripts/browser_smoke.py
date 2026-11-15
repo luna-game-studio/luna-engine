@@ -752,18 +752,17 @@ def script_jit(browser):
 
 def check_script_jit(browser):
     """The typed tier on the web: the page compiles the counter's, the orbit's and the gate's
-    typed functions as WebAssembly (`script.list` counts them `jit`, with the compile's
-    milliseconds); the counter's and the orbit's tests pass with that code linked; the orbit's
+    typed functions as WebAssembly (`script.list` counts them `jit`); the counter's and the orbit's tests pass with that code linked; the orbit's
     snapshot hash is the same through the typed tier, from the library linked into the module
     and interpreted; and the 100k-row system through the typed tier takes at most `JIT_GATE`
     times what the linked library takes."""
     r = script_jit(browser)
     for name, l in r["lists"].items():
-        if not l or not l.get("jit", 0) > 0 or l.get("jit_error") or l.get("jit_ms") is None:
+        if not l or not l.get("jit", 0) > 0 or l.get("jit_error"):
             raise RuntimeError(f"script.list of {name} with the typed tier: {l}")
     tests = r["tests"]
-    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0:
-        raise RuntimeError(f"the counter's and the orbit's tests through the typed tier: {tests}")
+    if tests["problems"] or tests["ran"] != JIT_TESTS or not tests["calls"] > 0 or len(r["compile_ms"]) != 14:
+        raise RuntimeError(f"the counter's and the orbit's tests through the typed tier: {tests}; compiles linked: {r['compile_ms']}")
     if len(set(r["orbit"].values())) != 1:
         raise RuntimeError(f"the orbit's snapshot hash by form: {r['orbit']}")
     jit, compiled = r["gate"]["jit"], r["gate"]["compiled"]
@@ -772,8 +771,9 @@ def check_script_jit(browser):
     if forms != ("jit", "compiled") or not jit["x"] > 0 or ratio > JIT_GATE:
         raise RuntimeError(f"script_jit_gate: the typed tier {jit['ms']} ms, compiled {compiled['ms']} ms ({forms}); the gate is {JIT_GATE}x")
     return {
-        # The page's first compile and a later one; the counter's waited for eleven other loads.
-        "compile_ms": {name: round(r["lists"][name]["jit_ms"], 1) for name in ("gate", "orbit")},
+        # The page's first compile (the gate's) and a later one (the orbit's); the tests' Apps
+        # are twelve loads in one call, whose compiles wait for it to return.
+        "compile_ms": {"first": round(r["compile_ms"][0], 1), "later": round(r["compile_ms"][1], 1)},
         "jit": {name: l["jit"] for name, l in r["lists"].items()},
         "tests": tests,
         "orbit": r["orbit"],

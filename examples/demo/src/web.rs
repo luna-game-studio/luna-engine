@@ -426,6 +426,10 @@ struct Tiered {
     orbit: Option<(luna::App, u32)>,
     /// The counter's and the orbit's Apps for their tests, in the order the tests take them.
     tests: std::collections::VecDeque<luna::App>,
+    /// How many loads gave the typed tier a function, and how long each compile that was
+    /// linked took, in milliseconds, in the order they were linked.
+    tiered: usize,
+    compile_ms: Vec<f64>,
 }
 
 thread_local! {
@@ -443,23 +447,33 @@ const APPS_PER_MODULE: usize = 3;
 pub fn script_jit_start(stage: u32) {
     use luna::luna_script::JIT_ON;
     use luna::luna_script::testing::{backends, with_backend};
-    TIERED.with_borrow_mut(|t| match stage {
-        0 => t.gate = Some(gate_app(JIT_ON, None)),
-        1 => t.orbit = Some((example_app(&EXAMPLES[1], JIT_ON, None), 0)),
-        _ => {
-            for e in &EXAMPLES[..2] {
-                for backend in backends() {
-                    let app = || example_app(e, JIT_ON, None);
-                    let apps = || t.tests.extend((0..APPS_PER_MODULE).map(|_| app()));
-                    with_backend(backend, apps);
+    TIERED.with_borrow_mut(|t| {
+        let mut made = Vec::new();
+        match stage {
+            0 => t.gate = Some(gate_app(JIT_ON, None)),
+            1 => t.orbit = Some((example_app(&EXAMPLES[1], JIT_ON, None), 0)),
+            _ => {
+                for e in &EXAMPLES[..2] {
+                    for backend in backends() {
+                        let app = || example_app(e, JIT_ON, None);
+                        let apps = || made.extend((0..APPS_PER_MODULE).map(|_| app()));
+                        with_backend(backend, apps);
+                    }
                 }
             }
         }
+        let gate = t.gate.as_mut().filter(|_| stage == 0).map(|g| &mut g.0);
+        let orbit = t.orbit.as_mut().filter(|_| stage == 1).map(|o| &mut o.0);
+        for app in gate.into_iter().chain(orbit).chain(&mut made) {
+            t.tiered += usize::from(listed(app)["jit"].as_u64() > Some(0));
+        }
+        t.tests.extend(made);
     });
 }
 
 /// Runs a frame of every App [`script_jit_start`] made, which links the code that finished
-/// compiling: true once no App's `script.list` counts a function whose code is not linked.
+/// compiling: true once every load that gave the typed tier a function has its code linked,
+/// or was refused it.
 #[wasm_bindgen]
 pub fn script_jit_poll() -> bool {
     TIERED.with_borrow_mut(|t| {
@@ -468,19 +482,21 @@ pub fn script_jit_poll() -> bool {
             app
         });
         let apps = t.gate.as_mut().map(|g| &mut g.0).into_iter().chain(orbit);
-        let mut ended = true;
+        let mut refused = 0;
         for app in apps.chain(&mut t.tests) {
             app.update();
-            let l = listed(app);
-            // A load the tier took no function of, or whose code the page refused, lists none.
-            ended &= l["jit"].as_u64().unwrap_or(0) == 0 || !l["jit_ms"].is_null();
+            refused += usize::from(!listed(app)["jit_error"].is_null());
         }
-        ended
+        let linked = luna::luna_script::testing::jit_compile_times();
+        (t.compile_ms).extend(linked.iter().map(|d| d.as_secs_f64() * 1e3));
+        t.compile_ms.len() + refused >= t.tiered
     })
 }
 
 /// What the typed tier's WebAssembly did, as JSON: `lists`, the `script.list` entries of the
-/// gate, the orbit and the counter (their `jit` counts, `jit_ms` and `jit_error`); `after`,
+/// gate, the orbit and the counter (their `jit` counts and `jit_error`); `compile_ms`, how
+/// long each compile took, in the order their code was linked (the gate's, the orbit's, then
+/// the tests' Apps'); `after`,
 /// the entry of a module loaded now; `tests`, the counter's and the orbit's tests run in the
 /// Apps whose code is linked (`ran`, `problems`, and the compiled `calls` they made); `orbit`,
 /// the snapshot hash through the typed tier (`jit`), from the linked library (`compiled`) and
@@ -522,6 +538,7 @@ pub fn script_jit_finish() -> String {
     let (mut compiled, compiled_first) = gate_app(JIT_OFF, Some(gate_library::linked()));
     serde_json::json!({
         "lists": lists,
+        "compile_ms": t.compile_ms,
         "after": after,
         "tests": { "ran": ran, "problems": problems, "calls": calls },
         "orbit": {

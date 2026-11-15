@@ -159,7 +159,7 @@ impl Module for ScriptHost {
                 watch::poll(registry, &watch)
             })?;
         }
-        // Nothing is watched there; what a typed-tier compile ended with is still recorded.
+        // Nothing is watched there; a typed-tier compile that failed is still recorded.
         #[cfg(all(target_arch = "wasm32", feature = "jit"))]
         {
             let desc = luna_ecs::SystemDesc {
