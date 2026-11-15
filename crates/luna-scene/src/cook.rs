@@ -361,14 +361,13 @@ fn read_fonts(
 
 /// What every cut font keeps whatever the pack's text is: ASCII, CJK symbols and punctuation,
 /// full-width forms, the curly quotes, ellipsis, middle dot and dash, and what the engine draws
-/// by itself: the bullet of password fields and lists, the point the rich text tag `[rli]`
-/// writes, the soft hyphen shown where a line breaks at one, and the tatweel that stretches
-/// justified Arabic.
+/// by itself: the bullet of password fields and lists, the soft hyphen shown where a line breaks
+/// at one, and the tatweel that stretches justified Arabic.
 pub fn base_set() -> impl Iterator<Item = char> {
     let ranges = ('\u{20}'..='\u{7e}')
         .chain('\u{3000}'..='\u{303f}')
         .chain('\u{ff01}'..='\u{ff5e}');
-    ranges.chain("‘’“”…·—•‧\u{ad}\u{640}".chars())
+    ranges.chain("‘’“”…·—•\u{ad}\u{640}".chars())
 }
 
 /// A message's text as a font draws it: without its `{name}` placeholders and its markup tags
