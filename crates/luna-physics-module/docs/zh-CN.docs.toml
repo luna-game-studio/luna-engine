@@ -210,7 +210,7 @@ source = "eeb2b5c448a63e4a"
 
 ["luna-physics-module::RigidBody"]
 summary = "由 `luna.physics` 模拟的刚体。"
-keywords = ["刚体", "物理物体", "运动类型", "质量"]
+keywords = ["刚体", "刚体组件", "物理物体", "运动类型", "质量"]
 details = '''
 由 `luna.physics` 模拟的刚体。它从实体的 `Transform`（忽略缩放）出发，如果实体有 `Velocity`，就带着这个速度。`shape` 是一个持有 `SHAPE_BLOB` blob 的实体（没有指定形状的不会得到刚体）；编辑该 blob 会在下一次同步入时重塑每个指定它的刚体。指定的形状实体还没有 blob 时（形状资产未加载，或 blob 稍后才设置），刚体以 `PhysicsBody` 0 等待，并在 blob 到达后的那次同步入时创建；这个字段让形状资产保持加载，只有脚本变量或模块自身状态引用的形状实体用 `luna-scene::Preload` 保住。`motion_type` 为 0 静态、1 运动学、2 动态，`motion_quality` 为 0 离散、1 线性投射（连续碰撞检测），`layer` 是 `PhysicsLayerTable` 中的一个对象层（默认为 `LAYER_NON_MOVING` 或 `LAYER_MOVING`）。`mass` 为 0 时从形状计算质量（密度 1000 kg/m³）。`allowed_dofs` 是刚体能运动的自由度：第 0-2 位为沿 X、Y、Z 的平移，第 3-5 位为绕 X、Y、Z 的旋转（63 = 全部，0x23 = 在 XY 平面内运动的刚体）。`group_filter` 是 `PhysicsGroupFilter` 表的 `handle`，该表决定哪些 `group_id`/`sub_group_id` 对会碰撞（`NO_GROUP_FILTER`，即 `u32::MAX`，表示没有）。写入组件时省略的字段取默认值：`LAYER_MOVING` 上的动态刚体、从形状计算质量、摩擦 0.2、阻尼 0.05、重力系数 1、允许休眠、全部自由度、没有碰撞组过滤器。`num_velocity_steps_override`/`num_position_steps_override` 设置该刚体有接触的岛的求解器迭代次数（0 使用设置中的值；岛按它的接触刚体和约束中要求最多的运行）。`events` 持有 `RigidBody::CONTACTS` 时，该刚体的接触作为 `ContactEvent` 发送；传感器发送 `TriggerEvent`，除非它持有 `RigidBody::NO_TRIGGERS`。一对刚体中任一个要求报告，这一对就会报告。刚体存在之后的修改在下一次同步入时应用到它（刚体无法接受的修改写入日志并被忽略）；移除 `PhysicsBody` 会从头重建刚体。
 '''
@@ -236,7 +236,7 @@ source = "b20de3248aca8309"
 
 ["luna-physics-module::SoftBody"]
 summary = "`luna.physics` 的软体，由 `settings` 创建，`settings` 是持有其设置 blob 的实体。"
-keywords = ["软体", "布料", "软体组件"]
+keywords = ["软体", "布料", "软体模拟"]
 details = '''
 `luna.physics` 的软体，由 `settings` 创建，`settings` 是持有其设置 blob 的实体。实体的 `Transform` 跟随软体（它的顶点的中心）；顶点相对于它。销毁实体就移除软体。
 '''
@@ -265,7 +265,7 @@ source = "b4efe110bec208e8"
 
 ["luna-physics-module::Vehicle"]
 summary = "`luna.physics` 的载具，建立在这个实体的 `RigidBody`（它的底盘）上；`kind` 是 `VEHICLE_KINDS` 的下标。"
-keywords = ["载具", "车辆组件"]
+keywords = ["载具", "车辆"]
 details = '''
 `luna.physics` 的载具，建立在这个实体的 `RigidBody`（它的底盘）上；`kind` 是 `VEHICLE_KINDS` 的下标。销毁实体就连同刚体一起移除载具。
 '''
