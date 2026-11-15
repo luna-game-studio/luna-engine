@@ -730,7 +730,7 @@ Making a game's player-visible text, numbers, fonts and pictures with baked text
 _Avoid_: i18n (the module's name only), internationalization, translation (a Doc Entry's text in another language)
 
 **Language**:
-One of the languages a game ships, named by a BCP 47 tag (`en`, `zh-Hans`); English is always one and comes first.
+One of the languages a game ships, named by a BCP 47 tag (`en`, `zh-CN`); English is always one and comes first.
 _Avoid_: Locale, culture, POSIX names (`zh_CN`)
 
 **Active Language**:
