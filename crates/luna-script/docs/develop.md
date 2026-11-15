@@ -12,8 +12,9 @@ its library.
    singleton to how often the module's files are looked at, in milliseconds (the example projects
    use 250 in debug builds; 0, the default, is off). Watching is native only and covers trusted
    script modules loaded from a directory.
-2. Save a file. At the next frame boundary the module unloads and loads again: the Registry's
-   data stays, the module's own variables are the new load's, and `load()` runs again. A save that
+2. Save a file. Once two looks in a row see the module's files the same (so a file still being
+   written is not loaded), the module unloads and loads again at that frame's boundary: the
+   Registry's data stays, the module's own variables are the new load's, and `load()` runs again. A save that
    does not read (a syntax error, an import the manifest does not allow) leaves the module
    running as it was; `script.list` shows the error with its file, line and column until the
    next save.
@@ -22,10 +23,10 @@ its library.
    load. `script.list` counts them as `jit`, and `script.describe` of the module lists every
    function with its `form`: `jit`, `compiled` (linked from the module's library), `stale` or
    `interpreted`.
-4. After a save, the functions you edited and the functions that call them run interpreted
-   while their new code compiles on another thread, and switch to it at a frame boundary, a few
-   milliseconds later. Every other function keeps the code it had. Results are the same before
-   and after the switch.
+4. After a save, every typed function is compiled again from the saved source on another
+   thread. Until that code is linked at a frame boundary, a few milliseconds later, the module
+   runs interpreted: no code of the load before runs. Results are the same before and after the
+   switch.
 5. A sandboxed module (`trust` 1) and `script.eval` never use the typed tier, and a sandboxed
    module is not watched.
 

@@ -42,45 +42,16 @@ enum V {
     Opt(X, Box<V>),
 }
 
-/// The numbers generated code names things by. Code kept from an earlier load of the module
-/// names them by the same numbers, so it runs beside the new load's code.
-#[derive(Clone, Debug, Default)]
-pub struct Names {
-    /// The number of each fault site of the description, in its order; a site past the end
-    /// keeps its own number.
-    pub sites: Vec<u32>,
-    /// The id of each interpreted function the code calls, in the description's order.
-    pub scripts: Vec<u32>,
-    /// The thrown messages' texts so far, which the code names by index; lowering adds the
-    /// ones that are not there.
-    pub texts: Vec<String>,
-}
-
-impl Names {
-    /// The numbers of a module with no earlier code, as its description (ids from `ids` up)
-    /// gives them.
-    pub fn fresh(m: &Typed, ids: u32) -> Names {
-        let scripts = ids + m.functions.len() as u32;
-        Names {
-            scripts: (0..m.scripts.len() as u32).map(|j| scripts + j).collect(),
-            ..Names::default()
-        }
-    }
-
-    fn site(&self, s: u32) -> u32 {
-        self.sites.get(s as usize).copied().unwrap_or(s)
-    }
-}
-
-/// Lowers every typed function of `m`, which names things by `names`, for pointers of type
-/// `pointer` (`I64` natively, `I32` in WebAssembly).
-pub fn lower(m: &Typed, pointer: T, mut names: Names) -> R<Lowered> {
+/// Lowers every typed function of `m`, the functions numbered from `ids` up, for pointers of
+/// type `pointer` (`I64` natively, `I32` in WebAssembly).
+pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
+    let mut texts = Vec::new();
     let mut funcs = Vec::new();
     let mut frames = Vec::new();
     let mut calls = Vec::new();
     let mut faults = Vec::new();
     for f in &m.functions {
-        let mut fx = Fx::new(m, f, pointer, &mut names);
+        let mut fx = Fx::new(m, f, pointer, ids, &mut texts);
         funcs.push(fx.function()?);
         frames.push(fx.frame);
         calls.push(std::mem::take(&mut fx.callees));
@@ -122,7 +93,7 @@ pub fn lower(m: &Typed, pointer: T, mut names: Names) -> R<Lowered> {
             out: 0,
             frame,
             captures,
-            site: names.site(f.entry_site),
+            site: f.entry_site,
         };
         if f.kind == Kind::System {
             entry.func = Some(k);
@@ -137,7 +108,7 @@ pub fn lower(m: &Typed, pointer: T, mut names: Names) -> R<Lowered> {
     Ok(Lowered {
         funcs,
         entries,
-        texts: names.texts,
+        texts,
     })
 }
 
@@ -276,7 +247,10 @@ struct Fx<'a> {
     m: &'a Typed,
     f: &'a Function,
     p: T,
-    names: &'a mut Names,
+    /// The first typed function's id; the interpreted functions the code calls follow them.
+    ids: u32,
+    /// The thrown messages' texts, which the code names by index.
+    texts: &'a mut Vec<String>,
     locals: Vec<T>,
     /// The bindings in scope, innermost last.
     env: Vec<(String, V)>,
@@ -302,12 +276,13 @@ struct Fx<'a> {
 }
 
 impl<'a> Fx<'a> {
-    fn new(m: &'a Typed, f: &'a Function, p: T, names: &'a mut Names) -> Self {
+    fn new(m: &'a Typed, f: &'a Function, p: T, ids: u32, texts: &'a mut Vec<String>) -> Self {
         Fx {
             m,
             f,
             p,
-            names,
+            ids,
+            texts,
             locals: vec![p, p, p],
             env: Vec::new(),
             labels: Vec::new(),
@@ -523,9 +498,9 @@ impl<'a> Fx<'a> {
         Ok(self.rt(name, args, Some(result))?.expect("a result"))
     }
 
-    /// The number generated code names fault site `s` by.
+    /// Fault site `s` as generated code names it.
     fn site(&self, s: &u32) -> X {
-        X::I32(self.names.site(*s) as i32)
+        X::I32(*s as i32)
     }
 
     // ---- values ----
@@ -985,7 +960,7 @@ impl<'a> Fx<'a> {
                 for part in message {
                     match part {
                         Part::Text(t) => {
-                            let texts = &mut self.names.texts;
+                            let texts = &mut *self.texts;
                             let n = texts.iter().position(|x| x == t).unwrap_or_else(|| {
                                 texts.push(t.clone());
                                 texts.len() - 1
@@ -1419,7 +1394,7 @@ impl<'a> Fx<'a> {
                     self.out.push(St::Store(mem, at.clone(), offset, v));
                     offset += mem.bytes();
                 }
-                let function = self.names.scripts[*id as usize];
+                let function = self.ids + (self.m.functions.len() as u32) + id;
                 let args = vec![
                     cx(),
                     self.site(s),
@@ -1664,8 +1639,8 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
         return Ok(None);
     }
     // A wrapper names no site, text or interpreted function.
-    let mut names = Names::default();
-    let mut fx = Fx::new(m, f, p, &mut names);
+    let mut texts = Vec::new();
+    let mut fx = Fx::new(m, f, p, 0, &mut texts);
     let (args, out) = (fx.local(p), fx.local(p));
     let params = fx.locals.len();
     let (args, out) = (X::Local(args), X::Local(out));

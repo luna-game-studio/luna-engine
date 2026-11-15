@@ -707,8 +707,7 @@ mod tier {
         let once = || {
             let start = Instant::now();
             let typed = luna_tsc::typed(&module, 0).unwrap();
-            let names = luna_jit::lower::Names::fresh(&typed, 0);
-            luna_jit::lower::lower(&typed, luna_jit::flat::T::I64, names).unwrap();
+            luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I64).unwrap();
             start.elapsed()
         };
         median_us((0..n).map(|_| once()).collect())

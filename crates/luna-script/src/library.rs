@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use luna_abi::{LinkedModule, status};
 use luna_app::{App, HostScope, NativeLibrary, with_handle};
@@ -354,14 +354,7 @@ pub(crate) struct Linked {
     pub(crate) keys: HashMap<String, u32>,
     /// The library first.
     pub(crate) parts: Vec<Part>,
-    /// What the module's next load keeps of this one's typed-tier code, when a save reloads
-    /// the module.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) kept: Option<Kept>,
 }
-
-/// What a load hands the module's next one: the typed tier's state.
-pub(crate) type Kept = Arc<dyn std::any::Any + Send + Sync>;
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
 fn unlinked(library: Value, why: String) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
@@ -515,20 +508,13 @@ pub(crate) fn link(
     module: &str,
     sandboxed: bool,
     program: &Program,
-    tier: Option<(luna_tsc::Module, Option<Kept>)>,
+    tier: Option<luna_tsc::Module>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
     let (mut linked, mut plans, mut report) = link_library(registry, module, sandboxed, program);
     #[cfg(feature = "jit")]
-    if let Some((typed, previous)) = tier {
-        crate::tier::link(
-            &typed,
-            program,
-            previous,
-            &mut linked,
-            &mut plans,
-            &mut report,
-        );
+    if let Some(typed) = tier {
+        crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
     }
     #[cfg(not(feature = "jit"))]
     let _ = tier;
@@ -657,7 +643,6 @@ fn link_library(
         keys: linked.values().map(|f| (f.key.clone(), f.id)).collect(),
         functions: linked,
         parts: vec![part],
-        kept: None,
     };
     (Some(linked), plans, report)
 }

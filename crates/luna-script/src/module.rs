@@ -29,8 +29,6 @@ pub struct ScriptModule {
     host: Option<Arc<Host>>,
     /// What its last load linked of its library: form, library, build, counts and functions.
     report: Value,
-    /// The typed tier's state of the load a save is replacing, for the next load.
-    previous: Option<crate::library::Kept>,
 }
 
 /// Why module `name` may not import module `import`.
@@ -59,7 +57,6 @@ impl ScriptModule {
             owned: Vec::new(),
             host: None,
             report: Value::Null,
-            previous: None,
         }
     }
 
@@ -80,15 +77,11 @@ impl ScriptModule {
         });
         let mut program = program.map_err(failed)?;
         // What the typed tier types the module against: the declarations of the running App.
-        let previous = self.previous.take();
-        let tier = tiered.then(|| {
-            let module = luna_tsc::Module {
-                name: name.clone(),
-                files: program.sources.clone(),
-                contracts,
-                provides: self.provides(),
-            };
-            (module, previous)
+        let tier = tiered.then(|| luna_tsc::Module {
+            name: name.clone(),
+            files: program.sources.clone(),
+            contracts,
+            provides: self.provides(),
         });
         let (library, plans, report) =
             crate::library::link(ctx.registry(), name, self.sandboxed, &program, tier);
@@ -203,11 +196,8 @@ impl Module for ScriptModule {
 
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
-        // A save's reload keeps the typed tier's code for the functions it did not edit.
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::watch::unloading(registry, &self.manifest.name) {
-            self.previous = host.library.get().and_then(|l| l.kept.clone());
-        }
+        crate::watch::unloading(registry, &self.manifest.name);
         host.unload();
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {

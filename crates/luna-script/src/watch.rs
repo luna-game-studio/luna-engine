@@ -1,8 +1,9 @@
 //! Watching: every `ScriptSettings.watch_ms` milliseconds the system `luna.script.watch` looks
 //! at the size and modification time of each loaded trusted script module's files. A module
-//! with a changed file is reloaded at the frame's invoke boundary, through `module.reload`,
-//! if its new source reads; if it does not, the module keeps running and `script.list` shows
-//! why until the next save.
+//! whose files changed, and are the same at the next look (a file being written changes from
+//! look to look), is reloaded at the frame's invoke boundary, through `module.reload`, if its
+//! new source reads; if it does not, the module keeps running and `script.list` shows why
+//! until the next save.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,8 @@ pub(crate) struct Watch {
     /// When it looks at the files next.
     next: Option<Instant>,
     modules: HashMap<String, Watched>,
-    /// The modules whose reload it queued, until they load.
+    /// The modules whose reload the last look queued: they unload and load at that frame's
+    /// end, and stay watched whatever the load ends with.
     reloading: HashSet<String>,
 }
 
@@ -48,8 +50,10 @@ pub(crate) struct Watched {
     pub(crate) compiled: bool,
     /// The modules whose contract modules its files may import.
     pub(crate) imports: Vec<String>,
-    /// Its files, by path below `dir`, as they were last seen.
+    /// Its files, by path below `dir`, as the load that runs saw them.
     files: Vec<(String, Stamp)>,
+    /// The files as the last look saw them, when they were not as loaded.
+    settling: Option<Vec<Stamp>>,
 }
 
 impl Watched {
@@ -95,18 +99,15 @@ pub(crate) fn loaded(registry: &Registry, name: &str, mut module: Watched, files
     watch.modules.insert(name.to_string(), module);
 }
 
-/// Module `name` unloads: whether it does for a reload the watch queued. Otherwise the watch
-/// forgets it.
-pub(crate) fn unloading(registry: &Registry, name: &str) -> bool {
+/// Module `name` unloads: unless it does for a reload the watch queued, the watch forgets it.
+pub(crate) fn unloading(registry: &Registry, name: &str) {
     let Some(watch) = WATCHES.get(registry) else {
-        return false;
+        return;
     };
     let mut watch = watch.lock().unwrap();
-    let reloading = watch.reloading.contains(name);
-    if !reloading {
+    if !watch.reloading.contains(name) {
         watch.modules.remove(name);
     }
-    reloading
 }
 
 impl Watched {
@@ -118,6 +119,7 @@ impl Watched {
             compiled,
             imports: Vec::new(),
             files: Vec::new(),
+            settling: None,
         }
     }
 }
@@ -126,6 +128,8 @@ impl Watched {
 pub(crate) fn poll(registry: &mut Registry, watch: &Mutex<Watch>) {
     let ms = crate::settings(registry).watch_ms;
     let mut watch = watch.lock().unwrap();
+    // The reloads the last look queued ran at that frame's end, whatever they ended with.
+    watch.reloading.clear();
     let now = Instant::now();
     if ms == 0 || watch.next.is_some_and(|t| now < t) {
         return;
@@ -133,15 +137,24 @@ pub(crate) fn poll(registry: &mut Registry, watch: &Mutex<Watch>) {
     watch.next = Some(now + Duration::from_millis(ms.into()));
     let mut changed = Vec::new();
     for (name, m) in &mut watch.modules {
-        let mut any = false;
-        for (file, seen) in &mut m.files {
-            let now = stamp(&m.dir.join(&*file));
-            any |= now != *seen;
-            *seen = now;
+        let now: Vec<Stamp> = (m.files.iter())
+            .map(|(file, _)| stamp(&m.dir.join(file)))
+            .collect();
+        if now.iter().eq(m.files.iter().map(|(_, loaded)| loaded)) {
+            m.settling = None;
+            continue;
         }
-        if any {
-            changed.push(name.clone());
+        // A file being written is another at each look: a save is whole once two looks in
+        // a row see the same.
+        if m.settling.as_ref() != Some(&now) {
+            m.settling = Some(now);
+            continue;
         }
+        m.settling = None;
+        for ((_, loaded), now) in m.files.iter_mut().zip(now) {
+            *loaded = now;
+        }
+        changed.push(name.clone());
     }
     for name in changed {
         let queued = watch.modules[&name].check(&name).and_then(|()| {

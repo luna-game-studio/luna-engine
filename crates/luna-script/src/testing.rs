@@ -89,8 +89,8 @@ pub(crate) fn jit_landed(times: &[std::time::Duration]) {
     JIT_COMPILES.set(JIT_COMPILES.get() + times.len());
 }
 
-/// How many functions the typed-tier code that landed on this thread compiled; a function
-/// that keeps its code across a reload is not compiled again.
+/// How many functions the typed-tier code that landed on this thread compiled: every typed
+/// function of a module at each of its loads.
 pub fn jit_compiles() -> usize {
     JIT_COMPILES.get()
 }

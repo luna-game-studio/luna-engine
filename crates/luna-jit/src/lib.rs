@@ -23,109 +23,55 @@ use rt::Cx;
 /// encoded arguments and where its encoded result goes.
 pub type EntryFn = unsafe extern "C" fn(*mut Cx, *mut u8, *const u8, *const u8, *mut u8);
 
-/// A typed function of a library.
-#[derive(Clone)]
-struct Slot {
-    entry: Entry,
-    /// How the host enters it; none for a helper that takes or returns a record.
-    enter: Option<EntryFn>,
-    /// The address generated code calls it at; 0 while its code is not there.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    func: usize,
-    /// The code it is in, kept in memory while a library has the function.
-    #[cfg(not(target_arch = "wasm32"))]
-    _code: Option<std::sync::Arc<native::Code>>,
-}
-
 /// A module's typed functions as generated code in memory: the typed tier's module library.
 pub struct Library {
     /// The first function's id; the others follow in the description's order.
     ids: u32,
-    slots: Vec<Slot>,
+    /// Per typed function, how the host enters it; none for a helper that takes or returns a
+    /// record.
+    entries: Vec<(Entry, Option<EntryFn>)>,
     texts: Vec<String>,
-    /// How long each typed function compiled for this library took (not the ones it keeps
-    /// from an earlier one), and the bytes of their code.
+    /// How long each typed function took to compile, and the bytes of all the code.
     pub compile_times: Vec<Duration>,
     pub code_bytes: usize,
-}
-
-/// What a load of a module keeps of the library of its last load.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct Reuse {
-    pub library: std::sync::Arc<Library>,
-    /// Per typed function of the new load, the function of `library` (by its place there)
-    /// whose code it keeps: one with the same key and fingerprint, typed against the same
-    /// declarations and lowered with the same [`lower::Names`].
-    pub keep: Vec<Option<usize>>,
+    /// The code's memory, freed when the library drops.
+    #[cfg(not(target_arch = "wasm32"))]
+    _code: native::Code,
 }
 
 /// Lowers every function of `typed` (its description's ids start at `ids`) to machine code.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn compile(typed: &luna_tsc::Typed, ids: u32) -> Result<Library, String> {
-    let names = lower::Names::fresh(typed, ids);
-    assemble(lower::lower(typed, flat::T::I64, names)?, ids, None)
+    assemble(lower::lower(typed, ids, flat::T::I64)?, ids)
 }
 
 /// Turns functions lowered with 64-bit pointers into machine code; their ids start at `ids`.
-/// The functions `reuse` keeps are not compiled: the library runs their earlier code. This
-/// is the part of [`compile`] that takes time, and it needs nothing but its arguments, so it
+/// This is the part of [`compile`] that takes time, and it needs nothing but `lowered`, so it
 /// can run on another thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn assemble(
-    lowered: flat::Lowered,
-    ids: u32,
-    reuse: Option<&Reuse>,
-) -> Result<Library, String> {
-    let mut library = Library::keeping(&lowered, ids, reuse);
-    let kept: Vec<usize> = library.slots.iter().map(|s| s.func).collect();
-    if kept.iter().all(|at| *at != 0) {
-        return Ok(library);
-    }
-    let code = std::sync::Arc::new(native::compile(&lowered, &kept)?);
-    library.code_bytes = code.bytes;
-    for (k, slot) in library.slots.iter_mut().enumerate() {
-        if slot.func != 0 {
-            continue;
-        }
-        let wrapper = slot.entry.func;
+pub fn assemble(lowered: flat::Lowered, ids: u32) -> Result<Library, String> {
+    let code = native::compile(&lowered)?;
+    // A function's time is its own and its entry wrapper's.
+    let time = |(k, e): (usize, &Entry)| match e.func {
+        Some(w) if w != k => code.times[k] + code.times[w],
+        _ => code.times[k],
+    };
+    let compile_times = lowered.entries.iter().enumerate().map(time).collect();
+    let entries = lowered.entries.into_iter().map(|e| {
         // SAFETY: an entry's function was generated with the entry signature.
-        slot.enter = wrapper
-            .map(|w| unsafe { std::mem::transmute::<*const u8, EntryFn>(code.functions[w]) });
-        slot.func = code.functions[k] as usize;
-        slot._code = Some(code.clone());
-        // A function's time is its own and its entry wrapper's.
-        let time = match wrapper {
-            Some(w) if w != k => code.times[k] + code.times[w],
-            _ => code.times[k],
-        };
-        library.compile_times.push(time);
-    }
-    Ok(library)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Library {
-    /// The library of `lowered`'s functions with the code `reuse` keeps and no other: what
-    /// runs of a load while the rest compiles.
-    pub fn keeping(lowered: &flat::Lowered, ids: u32, reuse: Option<&Reuse>) -> Library {
-        let slot = |(k, e): (usize, &Entry)| {
-            let keep = reuse.and_then(|r| Some((r, (*r.keep.get(k)?)?)));
-            let kept = keep.and_then(|(r, j)| r.library.slots.get(j));
-            kept.filter(|s| s.func != 0).cloned().unwrap_or(Slot {
-                entry: e.clone(),
-                enter: None,
-                func: 0,
-                _code: None,
-            })
-        };
-        Library {
-            ids,
-            slots: lowered.entries.iter().enumerate().map(slot).collect(),
-            texts: lowered.texts.clone(),
-            compile_times: Vec::new(),
-            code_bytes: 0,
-        }
-    }
+        let f = e
+            .func
+            .map(|k| unsafe { std::mem::transmute::<*const u8, EntryFn>(code.functions[k]) });
+        (e, f)
+    });
+    Ok(Library {
+        ids,
+        entries: entries.collect(),
+        texts: lowered.texts,
+        compile_times,
+        code_bytes: code.bytes,
+        _code: code,
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -137,21 +83,17 @@ impl Library {
     /// # Safety
     /// The table holds the module's function `k` at `base + k`.
     pub unsafe fn installed(entries: Vec<Entry>, texts: Vec<String>, ids: u32, base: u32) -> Self {
-        let slot = |(k, entry): (usize, Entry)| {
+        let enter = |entry: Entry| {
             // SAFETY: a function pointer is a table index here, and the caller's: the slot
             // holds the entry's function, which was generated with the entry signature.
-            let enter = entry
+            let f = entry
                 .func
                 .map(|w| unsafe { std::mem::transmute::<usize, EntryFn>(base as usize + w) });
-            Slot {
-                entry,
-                enter,
-                func: base as usize + k,
-            }
+            (entry, f)
         };
         Library {
             ids,
-            slots: entries.into_iter().enumerate().map(slot).collect(),
+            entries: entries.into_iter().map(enter).collect(),
             texts,
             compile_times: Vec::new(),
             code_bytes: 0,
@@ -166,14 +108,9 @@ pub fn live() -> usize {
 }
 
 impl Library {
-    /// Whether the code of the function at place `k` is there.
-    pub fn has(&self, k: usize) -> bool {
-        self.slots.get(k).is_some_and(|s| s.func != 0)
-    }
-
     fn entry(&self, id: u32, system: bool) -> Option<(&Entry, EntryFn)> {
-        let slot = self.slots.get(id.checked_sub(self.ids)? as usize)?;
-        (slot.entry.system == system).then_some((&slot.entry, slot.enter?))
+        let (e, f) = self.entries.get(id.checked_sub(self.ids)? as usize)?;
+        (e.system == system).then_some((e, (*f)?))
     }
 
     /// Runs `f`, entry `e`, in `cx`: the status the call ends with.
