@@ -418,6 +418,10 @@ fn text_area(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     };
     n.set_role(Role::MultilineTextInput);
     n.set_value(text_of(registry, e));
+    let placeholder = line_edit::placeholder(registry, e);
+    if !placeholder.is_empty() {
+        n.set_placeholder(placeholder);
+    }
     if !te.editable {
         n.set_read_only();
     }

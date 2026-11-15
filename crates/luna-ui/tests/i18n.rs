@@ -331,6 +331,26 @@ fn a_line_edit_key_binds_its_placeholder_and_leaves_the_player_text_alone() {
 }
 
 #[test]
+fn plain_text_written_to_a_field_keeps_its_placeholder_binding() {
+    let mut ui = ui();
+    for kind in ["line_edit", "text_edit"] {
+        let field = placed(&mut ui, kind);
+        text::set_text(ui.registry(), field, msg("demo.search"));
+        text::set_text(ui.registry(), field, "luna");
+        text::set_text(ui.registry(), field, "");
+        ui.step();
+        let placeholder = |ui: &mut UiTestApp| {
+            let n = ui.a11y_tree().node(field).clone();
+            n.placeholder().map(str::to_string)
+        };
+        assert_eq!(placeholder(&mut ui).as_deref(), Some("Search…"), "{kind}");
+        switch(&mut ui, "zh-Hans");
+        assert_eq!(placeholder(&mut ui).as_deref(), Some("搜索…"), "{kind}");
+        switch(&mut ui, "en");
+    }
+}
+
+#[test]
 fn a_rich_text_key_binds_its_bbcode_and_keeps_its_tags() {
     let mut ui = ui();
     let r = placed(&mut ui, "rich_text_label");

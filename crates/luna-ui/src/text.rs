@@ -313,9 +313,16 @@ const BLOBS: [&str; 12] = [
 ];
 
 /// Sets what `e` shows: plain text into its `text` blob, clearing its key, or a message as its
-/// [`UiText`] key and `text_args`. False when `e` does not exist.
+/// [`UiText`] key and `text_args`. On a line edit or a text edit the key binds the placeholder,
+/// so plain text there is the field's text and leaves the key. False when `e` does not exist.
 pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bool {
-    bind(registry, e, text.into(), TEXT_BLOB, "", |t| &mut t.key)
+    match text.into() {
+        Text::Plain(s) if registry.get::<crate::UiTextEdit>(e).is_some() => {
+            let id = registry.register_blob(TEXT_BLOB);
+            registry.set_blob(e, id, s.into_bytes())
+        }
+        text => bind(registry, e, text, TEXT_BLOB, "", |t| &mut t.key),
+    }
 }
 
 /// `e`'s text blob, what code wrote; empty when it has none.
