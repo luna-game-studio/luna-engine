@@ -848,7 +848,7 @@ Arguments and results still cross by type (§4.3) and compiled code holds no ref
 
 ### 18.5 One implementation of the numbers
 
-From K2, `luna-script-rt`'s conversions are `luna-js-num`'s, the functions `luna-js`'s operators and built-ins call (`js-engine.md` §7). `num_to_string` then prints ECMA-262's fewest digits, which `luna-js` and the browser's engine print too: T3's change for QuickJS-NG's extra digit on 54 powers of two (§11.4, item 8) is undone with QuickJS-NG.
+From K2, `luna-script-rt`'s conversions are `luna-js-num`'s, the functions `luna-js`'s operators and built-ins call (`js-engine.md` §7). `num_to_string` then prints ECMA-262's fewest digits, which `luna-js` and the browser's engine print too: T3's change for QuickJS-NG's extra digit on 54 powers of two (§11.4, item 8) is undone with QuickJS-NG. *As built by js-engine A1* (#463), the conversions already are `luna-js-num`'s: `to_int32`, `to_uint32`, the 8- and 16-bit ones, `truthy`, `sign`, `is_integer`, `js_round`, `min`, `max` and `pow` moved there with their tests, and `luna-script-rt` re-exports them under the same names. `num_to_string`, `store_f32`, `store_f64` and `hypot` are still `luna-script-rt`'s own.
 
 ### 18.6 Recursion compiles
 

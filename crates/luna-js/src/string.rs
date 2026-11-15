@@ -1,0 +1,225 @@
+//! Strings: immutable arrays of UTF-16 code units, stored a byte each (Latin-1) when every
+//! unit fits one and two bytes each otherwise, so that any unit is read by its index.
+
+#![forbid(unsafe_code)]
+
+use std::cell::OnceCell;
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+
+use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
+
+/// A string's code units. A string that fits `Latin1` is never `Utf16`: equal strings have
+/// equal storage.
+#[derive(PartialEq, Eq)]
+enum Units {
+    Latin1(Box<[u8]>),
+    Utf16(Box<[u16]>),
+}
+
+/// The payload of a string's cell.
+struct StringData {
+    units: Units,
+    /// Computed when first asked for.
+    hash: OnceCell<u32>,
+}
+
+impl Accounted for StringData {
+    // shortcut: the units are a second allocation, which this size counts as the box that
+    // points to it; when a gate on string speed or size asks, store them in the cell.
+    const SIZE: u64 = 64;
+
+    fn extra(&self) -> u64 {
+        match &self.units {
+            Units::Latin1(units) => units.len() as u64,
+            Units::Utf16(units) => 2 * units.len() as u64,
+        }
+    }
+}
+
+impl Trace for StringData {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::String;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
+}
+
+/// A string. Cloning it takes another reference to the same cell.
+#[derive(Clone)]
+pub struct JsString(Ref<StringData>);
+
+impl JsString {
+    /// The string of `text`'s characters, each one or two UTF-16 code units.
+    pub fn from_str(heap: &mut Heap, text: &str) -> JsString {
+        let mut builder = StringBuilder::new();
+        builder.push_str(text);
+        builder.finish(heap)
+    }
+
+    /// The string of `units`, which need not be well-formed UTF-16: a surrogate without its
+    /// other half stays as it is.
+    pub fn from_utf16(heap: &mut Heap, units: &[u16]) -> JsString {
+        let mut builder = StringBuilder::new();
+        units.iter().for_each(|unit| builder.push(*unit));
+        builder.finish(heap)
+    }
+
+    /// The string `value` refers to, when it refers to one.
+    pub fn from_value(value: &Value) -> Option<JsString> {
+        value.to_ref().map(JsString)
+    }
+
+    /// The length in code units.
+    pub fn len(&self) -> usize {
+        match &self.0.units {
+            Units::Latin1(units) => units.len(),
+            Units::Utf16(units) => units.len(),
+        }
+    }
+
+    /// Whether the string has no code unit.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether the string is stored a byte per code unit: every unit is 255 or less.
+    pub fn is_latin1(&self) -> bool {
+        matches!(self.0.units, Units::Latin1(_))
+    }
+
+    /// The code unit at `index`.
+    pub fn unit(&self, index: usize) -> Option<u16> {
+        match &self.0.units {
+            Units::Latin1(units) => units.get(index).copied().map(u16::from),
+            Units::Utf16(units) => units.get(index).copied(),
+        }
+    }
+
+    /// The code units in order.
+    pub fn units(&self) -> impl Iterator<Item = u16> + '_ {
+        (0..self.len()).map_while(|index| self.unit(index))
+    }
+
+    /// How many references the string's cell has, this one included.
+    pub(crate) fn references(&self) -> u32 {
+        self.0.count()
+    }
+
+    /// A hash of the code units: equal strings have equal hashes. QuickJS's function.
+    pub fn hash(&self) -> u32 {
+        let fold = |hash: u32, unit: u16| hash.wrapping_mul(263).wrapping_add(u32::from(unit));
+        *self.0.hash.get_or_init(|| self.units().fold(0, fold))
+    }
+}
+
+impl From<JsString> for Value {
+    fn from(string: JsString) -> Value {
+        string.0.into()
+    }
+}
+
+impl PartialEq for JsString {
+    fn eq(&self, other: &JsString) -> bool {
+        self.0.units == other.0.units
+    }
+}
+
+impl Eq for JsString {}
+
+impl Ord for JsString {
+    /// By code units, as JavaScript's `<` compares strings: a string comes after its
+    /// prefixes, and a character outside the basic plane before U+E000 to U+FFFF.
+    fn cmp(&self, other: &JsString) -> Ordering {
+        match (&self.0.units, &other.0.units) {
+            (Units::Latin1(a), Units::Latin1(b)) => a.cmp(b),
+            (Units::Utf16(a), Units::Utf16(b)) => a.cmp(b),
+            _ => self.units().cmp(other.units()),
+        }
+    }
+}
+
+impl PartialOrd for JsString {
+    fn partial_cmp(&self, other: &JsString) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for JsString {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u32(JsString::hash(self));
+    }
+}
+
+impl fmt::Debug for JsString {
+    /// The text, with U+FFFD for a surrogate without its other half.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let units: Vec<u16> = self.units().collect();
+        write!(f, "{:?}", String::from_utf16_lossy(&units))
+    }
+}
+
+/// Builds a string a code unit at a time: a byte per unit until a unit above 255 arrives,
+/// two bytes per unit from then on.
+#[derive(Default)]
+pub struct StringBuilder {
+    /// The units while they all fit a byte; empty once `wide` is in use.
+    narrow: Vec<u8>,
+    wide: Option<Vec<u16>>,
+}
+
+impl StringBuilder {
+    /// A builder with no code unit.
+    pub fn new() -> StringBuilder {
+        StringBuilder::default()
+    }
+
+    /// Appends a code unit.
+    pub fn push(&mut self, unit: u16) {
+        match (&mut self.wide, u8::try_from(unit)) {
+            (Some(wide), _) => wide.push(unit),
+            (None, Ok(byte)) => self.narrow.push(byte),
+            (None, Err(_)) => {
+                let narrow = std::mem::take(&mut self.narrow);
+                let mut wide: Vec<u16> = narrow.into_iter().map(u16::from).collect();
+                wide.push(unit);
+                self.wide = Some(wide);
+            }
+        }
+    }
+
+    /// Appends the UTF-16 code units of `text`.
+    pub fn push_str(&mut self, text: &str) {
+        text.encode_utf16().for_each(|unit| self.push(unit));
+    }
+
+    /// Appends the code units of `string`.
+    pub fn push_string(&mut self, string: &JsString) {
+        string.units().for_each(|unit| self.push(unit));
+    }
+
+    /// How many code units were appended.
+    pub fn len(&self) -> usize {
+        self.wide.as_ref().map_or(self.narrow.len(), Vec::len)
+    }
+
+    /// Whether no code unit was appended.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether every code unit so far fits a byte.
+    pub fn is_latin1(&self) -> bool {
+        self.wide.is_none()
+    }
+
+    /// The string of the appended code units.
+    pub fn finish(self, heap: &mut Heap) -> JsString {
+        let units = match self.wide {
+            Some(wide) => Units::Utf16(wide.into()),
+            None => Units::Latin1(self.narrow.into()),
+        };
+        let hash = OnceCell::new();
+        JsString(heap.alloc(StringData { units, hash }))
+    }
+}

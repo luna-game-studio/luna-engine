@@ -1,10 +1,7 @@
 //! The number operations Rust spells differently from JavaScript give QuickJS-NG's results, bit
 //! for bit, on a table of edge values.
 
-use luna_script_rt::{
-    hypot, is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
-    to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
-};
+use luna_script_rt::{hypot, num_to_string, store_f32, store_f64};
 use rquickjs::{Context, Function, Runtime};
 
 const P31: f64 = 2147483648.0;
@@ -90,50 +87,6 @@ fn same(a: f64, b: f64) -> bool {
 }
 
 #[test]
-fn to_int32_and_to_uint32_wrap_modulo_2_32_and_map_nan_and_infinities_to_0() {
-    quickjs(&["(x) => x | 0", "(x) => x >>> 0"], |js| {
-        for x in edges() {
-            let i: f64 = js[0].call((x,)).unwrap();
-            let u: f64 = js[1].call((x,)).unwrap();
-            assert_eq!(to_int32(x) as f64, i, "{x} | 0");
-            assert_eq!(to_uint32(x) as f64, u, "{x} >>> 0");
-        }
-    });
-}
-
-#[test]
-fn js_round_ties_toward_positive_infinity_and_keeps_negative_zero() {
-    quickjs(&["(x) => Math.round(x)"], |js| {
-        for x in edges() {
-            let r: f64 = js[0].call((x,)).unwrap();
-            assert!(same(js_round(x), r), "Math.round({x:e}) is {r:e}");
-        }
-    });
-}
-
-#[test]
-fn min_and_max_propagate_nan_and_order_signed_zeros() {
-    quickjs(
-        &["(a, b) => Math.min(a, b)", "(a, b) => Math.max(a, b)"],
-        |js| {
-            let edges = edges();
-            for &a in &edges[..12] {
-                for &b in &edges {
-                    let lo: f64 = js[0].call((a, b)).unwrap();
-                    let hi: f64 = js[1].call((a, b)).unwrap();
-                    assert!(same(min(a, b), lo), "Math.min({a:e}, {b:e}) is {lo:e}");
-                    assert!(same(max(a, b), hi), "Math.max({a:e}, {b:e}) is {hi:e}");
-                    let (lo, hi): (f64, f64) =
-                        (js[0].call((b, a)).unwrap(), js[1].call((b, a)).unwrap());
-                    assert!(same(min(b, a), lo), "Math.min({b:e}, {a:e}) is {lo:e}");
-                    assert!(same(max(b, a), hi), "Math.max({b:e}, {a:e}) is {hi:e}");
-                }
-            }
-        },
-    );
-}
-
-#[test]
 fn num_to_string_matches_string_of_the_number() {
     quickjs(&["(x) => String(x)"], |js| {
         for x in edges() {
@@ -175,60 +128,6 @@ fn num_to_string_of_a_power_of_two_has_as_many_digits_as_the_interpreter_gives()
             for x in [2f64.powi(e), -2f64.powi(e)] {
                 let s: String = js[0].call((x,)).unwrap();
                 assert_eq!(num_to_string(x), s, "String(2^{e})");
-            }
-        }
-    });
-}
-
-#[test]
-fn small_typed_array_stores_truthiness_sign_and_is_integer_match_javascript() {
-    quickjs(
-        &[
-            "(x) => new Uint8Array([x])[0]",
-            "(x) => new Int8Array([x])[0]",
-            "(x) => new Uint16Array([x])[0]",
-            "(x) => new Int16Array([x])[0]",
-            "(x) => (x ? 1 : 0)",
-            "(x) => Math.sign(x)",
-            "(x) => (Number.isInteger(x) ? 1 : 0)",
-        ],
-        |js| {
-            for x in edges() {
-                let call = |k: usize| -> f64 { js[k].call((x,)).unwrap() };
-                assert_eq!(f64::from(to_uint8(x)), call(0), "Uint8Array of {x:e}");
-                assert_eq!(f64::from(to_int8(x)), call(1), "Int8Array of {x:e}");
-                assert_eq!(f64::from(to_uint16(x)), call(2), "Uint16Array of {x:e}");
-                assert_eq!(f64::from(to_int16(x)), call(3), "Int16Array of {x:e}");
-                assert_eq!(f64::from(u8::from(truthy(x))), call(4), "{x:e} ? 1 : 0");
-                assert!(same(sign(x), call(5)), "Math.sign({x:e})");
-                assert_eq!(
-                    f64::from(u8::from(is_integer(x))),
-                    call(6),
-                    "Number.isInteger({x:e})"
-                );
-            }
-        },
-    );
-}
-
-#[test]
-fn pow_follows_ecma_262_where_c_differs() {
-    quickjs(&["(x, y) => x ** y"], |js| {
-        let special = [
-            f64::NAN,
-            0.0,
-            -0.0,
-            1.0,
-            -1.0,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            2.0,
-            0.5,
-        ];
-        for &x in &special {
-            for &y in &special {
-                let r: f64 = js[0].call((x, y)).unwrap();
-                assert!(same(pow(x, y), r), "{x:e} ** {y:e} is {r:e}");
             }
         }
     });

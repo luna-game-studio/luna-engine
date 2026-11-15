@@ -9,7 +9,9 @@ mod num;
 pub use call::{Call, Chunk, Entity, Fault, Plain, Reader, Throw, Writer, bytes, finish, zeroed};
 /// The transcendental functions compiled code calls, the ones `luna.math` ports.
 pub use libm;
-pub use num::{
-    hypot, is_integer, js_round, max, min, num_to_string, pow, sign, store_f32, store_f64, to_int8,
-    to_int16, to_int32, to_uint8, to_uint16, to_uint32, truthy,
+/// JavaScript's number conversions, the ones the engine itself calls.
+pub use luna_js_num::{
+    is_integer, js_round, max, min, pow, sign, to_int8, to_int16, to_int32, to_uint8, to_uint16,
+    to_uint32, truthy,
 };
+pub use num::{hypot, num_to_string, store_f32, store_f64};
