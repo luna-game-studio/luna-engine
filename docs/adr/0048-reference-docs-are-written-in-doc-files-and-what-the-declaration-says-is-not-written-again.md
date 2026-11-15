@@ -42,3 +42,5 @@ We chose this because:
 ## Status
 
 Accepted 2026-11-14. Supersedes ADR 0046's "Reference docs come from the declarations" for components, channels, API entries, and host and C functions. It also supersedes that ADR's consequences that `component!` captures doc comments, that 690 entries leave the doc files, and that contract files carry doc entries. Capabilities and singletons are still generated from their declarations. Design: `docs/design/luna-files.md` §8 (revised 2026-11-14).
+
+Its translations are superseded by ADR 0049 (2026-11-14). That covers "Every translation is a file `<name>.<lang>.md` beside its English file", the files named for the ids of capabilities and singletons, and the considered option "Keeping the translation table for the generated kinds". Every translation is now an entry of one table per docs directory and language, `<lang>.docs.toml`. The English side of this decision stands, but one reason for a file per entry no longer holds: it paired with its translation by name.
