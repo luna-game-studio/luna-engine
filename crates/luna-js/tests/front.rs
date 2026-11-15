@@ -83,7 +83,7 @@ fn an_early_error_oxc_reports_fails_before_any_code_runs() {
 
 /// Sources that nest `depth` levels of one construct: a head, `open` repeated, `inner`,
 /// and `close` repeated. A `#` in `open` is the level's number.
-const CHAINS: [(&str, &str, &str, &str, &str); 39] = [
+const CHAINS: [(&str, &str, &str, &str, &str); 43] = [
     ("parentheses", "var x = ", "(", "1", ")"),
     ("brackets", "var x = ", "[", "1", "]"),
     ("blocks", "", "{", "", "}"),
@@ -147,6 +147,22 @@ const CHAINS: [(&str, &str, &str, &str, &str); 39] = [
     ("static blocks", "", "class C# { static { ", "", "} }"),
     ("yields", "function* g() { ", "yield ", "1 }", ""),
     ("generator methods", "", "({ *m() { ", "", "} });"),
+    ("awaits", "async function f() { ", "await ", "1 }", ""),
+    ("async arrows", "var f = ", "async () => ", "1", ""),
+    (
+        "for await",
+        "async function f() { ",
+        "for await (x of a) ",
+        "1; }",
+        "",
+    ),
+    (
+        "async generator methods",
+        "",
+        "({ async *m() { ",
+        "",
+        "} });",
+    ),
 ];
 
 fn chain((_, head, open, inner, close): (&str, &str, &str, &str, &str), depth: usize) -> String {

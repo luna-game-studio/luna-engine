@@ -5,7 +5,7 @@
 use super::iterator::to_string_tag;
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
-use crate::interp::generator::{GeneratorState, Resume, Resumed};
+use crate::interp::generator::{Brand, GeneratorState, Resume, Resumed};
 use crate::object::{Call, Completion, Flags};
 use crate::realm::Intrinsic;
 
@@ -28,13 +28,6 @@ pub(super) fn install(rt: &mut crate::runtime::Runtime) {
         Flags::CONFIGURABLE,
     );
     to_string_tag(rt, &generator_function, "GeneratorFunction");
-    let key = Name::fixed(Atom::CONSTRUCTOR);
-    rt.define(
-        &generator,
-        &key,
-        generator_function.into(),
-        Flags::CONFIGURABLE,
-    );
     rt.methods(
         &generator,
         &[
@@ -43,6 +36,9 @@ pub(super) fn install(rt: &mut crate::runtime::Runtime) {
             ("throw", 1, generator_throw),
         ],
     );
+    let key = Name::fixed(Atom::CONSTRUCTOR);
+    let value = generator_function.into();
+    rt.define(&generator, &key, value, Flags::CONFIGURABLE);
     to_string_tag(rt, &generator, "Generator");
 }
 
@@ -63,7 +59,7 @@ fn generator_throw(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completi
 fn resume(call: &mut Call<'_>, this: Value, how: Resume, args: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let sent = args.first().cloned().unwrap_or(Value::UNDEFINED);
-    let state = match rt.generator_state(&this) {
+    let state = match rt.generator_state(&this, Brand::Generator) {
         Some(GeneratorState::Executing) => {
             return Err(rt.type_error("the generator is running already"));
         }

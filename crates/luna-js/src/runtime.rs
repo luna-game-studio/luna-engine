@@ -104,6 +104,8 @@ pub struct Runtime {
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
     /// The property keys the engine reads often, by their text.
     pub(crate) words: Vec<(&'static str, Name)>,
+    /// The jobs waiting, and the host's hooks for them.
+    pub(crate) jobs: crate::job::Jobs,
 }
 
 impl Runtime {
@@ -137,6 +139,7 @@ impl Runtime {
             pc: 0,
             symbol_registry: Default::default(),
             words: Vec::new(),
+            jobs: Default::default(),
         };
         match limits.fuel {
             Fuel::Unlimited => rt.fuel = u64::MAX,

@@ -137,3 +137,35 @@ pub fn generators() -> Vec<u64> {
     let (fuel, size) = (host.rt.fuel_used(), host.rt.heap.accounted());
     vec![fuel, size, global(&mut host, "depth")]
 }
+
+/// The job queue: the jobs queued and the fuel used by promises, async functions and an
+/// async generator, and the accounted size with a thousand async functions awaiting.
+pub fn jobs() -> Vec<u64> {
+    let mut host = Host::new();
+    let queued = std::rc::Rc::new(std::cell::Cell::new(0u64));
+    let count = queued.clone();
+    host.rt.on_job_queued(move || count.set(count.get() + 1));
+    let source = "
+        var total = 0;
+        async function add(n) { var a = await n; var b = await Promise.resolve(a + 1); return a + b; }
+        async function* each(n) { for (var i = 0; i < n; i++) yield await i; }
+        (async function () {
+            for (var round = 0; round < 50; round++) {
+                total += await add(round);
+                for await (var v of each(10)) total += v;
+                total += (await Promise.all([1, add(2), Promise.resolve(3)])).length;
+            }
+        })();
+        var waiting = []; var release;
+        var gate = new Promise(function (resolve) { release = resolve; });
+        for (var k = 0; k < 1000; k++) waiting.push((async function () { await gate; return k; })());";
+    host.run("program.js", source).unwrap();
+    let size = host.rt.heap.accounted();
+    host.run("release.js", "release(); total;").unwrap();
+    vec![
+        queued.get(),
+        host.rt.fuel_used(),
+        size,
+        global(&mut host, "total"),
+    ]
+}

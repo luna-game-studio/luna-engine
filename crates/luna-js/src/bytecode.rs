@@ -344,6 +344,43 @@ ops! {
     /// first, to yield; or its value in the first and a jump to the first target when it is
     /// done, or to the second when the generator is to return it.
     YieldStar(Reg, Reg, Reg, Jump, Jump);
+
+    /// Starts an async function's call: the promise it gives, which its frame settles.
+    AsyncStart();
+    /// `await` of the value in the second register: suspends until it settles; once
+    /// resumed, the first holds its value and the register after it 0, or the reason and 1.
+    Await(Reg, Reg);
+    /// An async generator's `yield` of the value in the second register, awaited already:
+    /// settles the oldest request, then goes on with the next one or suspends; the first
+    /// register and the one after it receive how, as for `Yield`.
+    AsyncYield(Reg, Reg);
+    /// Throws a `TypeError` that the constant says.
+    ThrowTypeError(Const);
+    /// The iterator record of `for await` and an async generator's `yield*` in the three
+    /// registers from the first, for the value in the second: from `[Symbol.asyncIterator]`,
+    /// or a sync iterator made async.
+    GetAsyncIterator(Reg, Reg);
+    /// Calls the record's `next` (in the second register's record) into the first register,
+    /// marking the record done until a value comes.
+    IteratorCall(Reg, Reg);
+    /// The value of the iterator result in the second register, into the first; a jump when
+    /// it is done, and the record in the third no longer done when it is not.
+    IteratorValue(Reg, Reg, Reg, Jump);
+    /// For closing an async iterator: calls the record's `return` into the first register,
+    /// or jumps when the record is done or has no `return`.
+    AsyncCloseCall(Reg, Reg, Jump);
+    /// A `TypeError` unless the register holds an object.
+    CheckObject(Reg);
+    /// A step of an async generator's `yield*`: as `YieldStar` up to the call, whose result
+    /// is then awaited; jumps to the first target for a `throw` the inner iterator has no
+    /// method for, to the second for a `return` it has none for.
+    YieldStarCall(Reg, Reg, Reg, Jump, Jump);
+    /// After the awaited result of `YieldStarCall` in the first register: its value in the
+    /// first, and a jump to the first target when it is done after `next` or `throw`, to
+    /// the second after `return`; the register in the second and the one after it are how.
+    YieldStarResult(Reg, Reg, Jump, Jump);
+    /// Jumps when the generator was resumed with `return`, its value in the register.
+    JumpIfReturned(Reg, Jump);
 }
 
 impl Op {
@@ -446,9 +483,35 @@ pub enum CodeKind {
     DerivedConstructor,
     /// A generator function or method: a call makes a generator object.
     Generator,
+    /// An async function or method: a call gives a promise.
+    Async,
+    /// An async arrow function.
+    AsyncArrow,
+    /// An async generator function or method.
+    AsyncGenerator,
 }
 
 impl CodeKind {
+    /// Whether the code is an arrow's: `this` and `new.target` are where it was made.
+    pub fn is_arrow(self) -> bool {
+        matches!(self, CodeKind::Arrow | CodeKind::AsyncArrow)
+    }
+
+    /// Whether a call of the code gives a promise its frame settles.
+    pub fn is_async(self) -> bool {
+        matches!(self, CodeKind::Async | CodeKind::AsyncArrow)
+    }
+
+    /// Whether a call of the code makes a generator object.
+    pub fn is_generator(self) -> bool {
+        matches!(self, CodeKind::Generator | CodeKind::AsyncGenerator)
+    }
+
+    /// Whether the code's frame may suspend and move off the value stack.
+    pub fn suspends(self) -> bool {
+        self.is_async() || self.is_generator()
+    }
+
     /// Whether `new` can be applied to a function of this code.
     pub fn constructs(self) -> bool {
         matches!(

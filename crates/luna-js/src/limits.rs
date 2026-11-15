@@ -146,7 +146,7 @@ pub struct Charge {
 
 /// The table of charges: every work whose time a script controls pays a unit of fuel for
 /// each step of it.
-pub const CHARGES: [Charge; 15] = [
+pub const CHARGES: [Charge; 16] = [
     Charge {
         work: "a loop's back-edge",
         per: "time round the loop",
@@ -206,5 +206,9 @@ pub const CHARGES: [Charge; 15] = [
     Charge {
         work: "CopyDataProperties",
         per: "own key of the source (object spread and rest properties)",
+    },
+    Charge {
+        work: "Promise.all, allSettled, any and race",
+        per: "value of the iterable, as a step of an iterator",
     },
 ];

@@ -1,0 +1,96 @@
+//! The job queue: the promise jobs a runtime keeps until its embedder drains them, and the
+//! host hooks for a job queued and for a rejection nothing handles.
+
+use std::collections::VecDeque;
+
+use crate::builtins::promise::Reaction;
+use crate::heap::Value;
+use crate::runtime::{Exception, Runtime};
+
+/// A job waiting in the queue.
+pub(crate) enum Job {
+    /// ECMA-262's NewPromiseReactionJob: the reaction, whether the promise was rejected,
+    /// and its result.
+    Reaction(Reaction, bool, Value),
+    /// NewPromiseResolveThenableJob: the promise to resolve, the thenable and its `then`.
+    Thenable {
+        promise: Value,
+        thenable: Value,
+        then: Value,
+    },
+}
+
+/// What HostPromiseRejectionTracker tells the host about a promise.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rejection {
+    /// It was rejected with no handler: ECMA-262's "reject".
+    Unhandled,
+    /// A handler was added after it was rejected: "handle".
+    Handled,
+}
+
+/// The host's hook told of rejections.
+type RejectionHook = Box<dyn FnMut(&Value, Rejection)>;
+
+/// The queue and the host's hooks.
+#[derive(Default)]
+pub(crate) struct Jobs {
+    queue: VecDeque<Job>,
+    queued: Option<Box<dyn FnMut()>>,
+    rejection: Option<RejectionHook>,
+}
+
+impl Runtime {
+    /// Calls `hook` each time a job is queued, so that the embedder knows to drain.
+    pub fn on_job_queued(&mut self, hook: impl FnMut() + 'static) {
+        self.jobs.queued = Some(Box::new(hook));
+    }
+
+    /// Calls `hook` when a promise is rejected with no handler, and when one is added to a
+    /// promise rejected without one.
+    pub fn on_rejection(&mut self, hook: impl FnMut(&Value, Rejection) + 'static) {
+        self.jobs.rejection = Some(Box::new(hook));
+    }
+
+    /// Whether a job waits.
+    pub fn has_jobs(&self) -> bool {
+        !self.jobs.queue.is_empty()
+    }
+
+    /// Runs the queued jobs in order, and those they queue, until none is left. Stops at
+    /// what ends a job: a limit, or an exception a job does not catch, which then fails the
+    /// drain and leaves the rest queued.
+    pub fn run_jobs(&mut self) -> Result<(), Exception> {
+        while let Some(job) = self.jobs.queue.pop_front() {
+            let ran = match job {
+                Job::Reaction(reaction, rejected, argument) => {
+                    self.run_reaction(reaction, rejected, argument)
+                }
+                Job::Thenable {
+                    promise,
+                    thenable,
+                    then,
+                } => self.resolve_thenable(&promise, &thenable, &then),
+            };
+            let ran = self.settle(ran.map(|()| Value::UNDEFINED));
+            ran?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn enqueue(&mut self, job: Job) {
+        self.jobs.queue.push_back(job);
+        if let Some(mut hook) = self.jobs.queued.take() {
+            hook();
+            self.jobs.queued.get_or_insert(hook);
+        }
+    }
+
+    /// ECMA-262's HostPromiseRejectionTracker.
+    pub(crate) fn track_rejection(&mut self, promise: &Value, operation: Rejection) {
+        if let Some(mut hook) = self.jobs.rejection.take() {
+            hook(promise, operation);
+            self.jobs.rejection.get_or_insert(hook);
+        }
+    }
+}

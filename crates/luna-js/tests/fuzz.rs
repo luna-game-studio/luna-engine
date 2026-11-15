@@ -164,6 +164,14 @@ fn generated_programs_reach_every_operator_with_every_edge_value() {
 }
 
 #[test]
+#[ignore = "runs both engines to their limits, about three minutes"]
+fn a_program_that_ends_on_neither_engine_is_not_a_difference() {
+    // This seed's program loops over an array that a function in the loop's body pushes
+    // to, so it meets luna-js's fuel and official QuickJS's interruption.
+    assert!(check(1_024_454, &mut quickjs).is_none());
+}
+
+#[test]
 fn a_program_that_meets_a_limit_of_the_oracle_is_not_a_difference() {
     // Official QuickJS throws an InternalError only for its limits (memory, stack, string
     // length, interruption), which are never compared.

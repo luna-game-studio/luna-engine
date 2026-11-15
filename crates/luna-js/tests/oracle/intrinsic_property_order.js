@@ -12,7 +12,9 @@
 //   - what official QuickJS has from a later edition or of its own: InternalError,
 //     SuppressedError, DisposableStack, AsyncDisposableStack, the global object's
 //     Symbol.toStringTag, Symbol.dispose, Symbol.asyncDispose, Error.isError,
-//     Function.prototype's fileName, lineNumber and columnNumber;
+//     Function.prototype's fileName, lineNumber and columnNumber, Promise.allKeyed and
+//     Promise.allSettledKeyed, and the iterator helpers chunks, windows, includes and join
+//     with Iterator.prototype[Symbol.dispose] and AsyncIterator.prototype[Symbol.asyncDispose];
 //   - `stack`, a departure: luna-js gives an error an own `stack` in its own format, where
 //     QuickJS has an accessor on Error.prototype.
 //
@@ -52,7 +54,7 @@ list("globalThis", globalThis, [
     "Proxy", "Map", "Set", "WeakMap", "WeakSet", "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
-    "Float32Array", "Float64Array", "DataView", "Atomics", "Promise", "WeakRef",
+    "Float32Array", "Float64Array", "DataView", "Atomics", "WeakRef",
     "FinalizationRegistry", "Intl",
 ]);
 list("Object", Object, [], ["groupBy"]);
@@ -82,5 +84,27 @@ list("an error", new Error("m"), ["stack"], []);
 list("an error without a message", new Error(), ["stack"], []);
 list("an error with a cause", new TypeError("m", { cause: 1 }), ["stack"], []);
 list("an AggregateError", new AggregateError([], "m", { cause: 1 }), ["stack"], []);
+list("Promise", Promise, ["allKeyed", "allSettledKeyed"], []);
+list("Promise.prototype", Promise.prototype, [], []);
+var GeneratorFunction = Object.getPrototypeOf(function* () {});
+list("%GeneratorFunction.prototype%", GeneratorFunction, [], ["constructor"]);
+list("%GeneratorPrototype%", GeneratorFunction.prototype, [], []);
+list("%IteratorPrototype%", Object.getPrototypeOf(GeneratorFunction.prototype), [
+    "chunks", "windows", "includes", "join", "[Symbol.dispose]",
+], [
+    "drop", "filter", "flatMap", "map", "take", "every", "find", "forEach", "some", "reduce",
+    "toArray", "constructor", "[Symbol.toStringTag]",
+]);
+var AsyncFunction = Object.getPrototypeOf(async function () {});
+list("%AsyncFunction.prototype%", AsyncFunction, [], ["constructor"]);
+var AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {});
+list("%AsyncGeneratorFunction.prototype%", AsyncGeneratorFunction, [], ["constructor"]);
+list("%AsyncGeneratorPrototype%", AsyncGeneratorFunction.prototype, [], []);
+list("%AsyncIteratorPrototype%", Object.getPrototypeOf(AsyncGeneratorFunction.prototype), ["[Symbol.asyncDispose]"], []);
+list("a generator function", function* g(a) {}, [], []);
+list("an async function", async function f(a) {}, [], []);
+list("an async generator function", async function* g(a) {}, [], []);
+list("a class", class C { constructor(a) {} static m() {} }, [], []);
+list("a derived class", class D extends Object {}, [], []);
 list("arguments", (function () { return arguments; })(1, 2), [], []);
 list("strict arguments", (function () { "use strict"; return arguments; })(1, 2), [], []);

@@ -68,8 +68,14 @@ fn a_loop_without_calls_runs_out_of_fuel_at_its_back_edges() {
     // A unit per time round the loop.
     assert_eq!(counts[1] - counts[0], 100.0);
     // Compiling charged a unit per byte of the source first; the increment after the last
-    // back-edge that had its unit ran too.
-    assert_eq!(counts[0], (10_000 - source.len() + 1) as f64);
+    // back-edge that had its unit ran too. A few units go to lookups that probed far in the
+    // tables of atoms and shapes, which depend on what else the realm holds.
+    let most = (10_000 - source.len() + 1) as f64;
+    assert!(
+        (most - 8.0..=most).contains(&counts[0]),
+        "{} rounds, not just below {most}",
+        counts[0]
+    );
 }
 
 #[test]
@@ -412,6 +418,11 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "CopyDataProperties",
             "var o = {}; for (var i = 0; i < 100000; i++) o['k' + i] = i;",
             "({ ...o });",
+        ),
+        (
+            "Promise.all, allSettled, any and race",
+            "var a = []; a.length = 100000;",
+            "Promise.all(a);",
         ),
     ];
     cases

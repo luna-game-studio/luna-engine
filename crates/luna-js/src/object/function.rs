@@ -345,11 +345,19 @@ impl Runtime {
     /// `this` and `new_target` are those an arrow keeps.
     pub(crate) fn closure(&mut self, code: Ref<Code>, this: Value, new_target: Value) -> Object {
         let realm = self.realm();
-        let generator = code.kind == CodeKind::Generator;
-        let proto = match generator {
-            true => self.intrinsic(Intrinsic::GeneratorFunctionPrototype),
-            false => self.intrinsic(Intrinsic::FunctionPrototype),
+        let (proto, generators) = match code.kind {
+            CodeKind::Generator => (
+                Intrinsic::GeneratorFunctionPrototype,
+                Some(Intrinsic::GeneratorPrototype),
+            ),
+            CodeKind::AsyncGenerator => (
+                Intrinsic::AsyncGeneratorFunctionPrototype,
+                Some(Intrinsic::AsyncGeneratorPrototype),
+            ),
+            CodeKind::Async | CodeKind::AsyncArrow => (Intrinsic::AsyncFunctionPrototype, None),
+            _ => (Intrinsic::FunctionPrototype, None),
         };
+        let proto = self.intrinsic(proto);
         let (name, length, constructs) = (
             code.name.clone(),
             code.length,
@@ -378,9 +386,9 @@ impl Runtime {
             );
             let prototype = Descriptor::data(prototype.into(), Flags::WRITABLE);
             self.ordinary_define_own_property(&function, &Name::fixed(Atom::PROTOTYPE), &prototype);
-        } else if generator {
+        } else if let Some(generators) = generators {
             // What the function's generators inherit from: an object of their own.
-            let proto = self.intrinsic(Intrinsic::GeneratorPrototype);
+            let proto = self.intrinsic(generators);
             let prototype = self.object_with_proto(&proto);
             let prototype = Descriptor::data(prototype.into(), Flags::WRITABLE);
             self.ordinary_define_own_property(&function, &Name::fixed(Atom::PROTOTYPE), &prototype);

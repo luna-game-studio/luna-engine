@@ -80,9 +80,15 @@ impl Host {
         Host { rt, printed }
     }
 
-    /// Runs `text`, the source called `name`, as a script.
+    /// Runs `text`, the source called `name`, as a script, then the jobs it queued, unless
+    /// it ended at a limit.
     pub fn run(&mut self, name: &str, text: &str) -> Completion {
-        self.rt.eval(name, text)
+        let completion = self.rt.eval(name, text);
+        if matches!(&completion, Err(thrown) if thrown.terminated.is_some()) {
+            return completion;
+        }
+        let drained = self.rt.run_jobs();
+        completion.and_then(|value| drained.map(|()| value))
     }
 
     /// Everything `print` wrote so far, and nothing of it the next time.

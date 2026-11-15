@@ -74,3 +74,13 @@ fn the_oracle_is_the_pinned_commit() {
         .trim_matches('"');
     assert_eq!(COMMIT, pinned);
 }
+
+#[test]
+fn the_oracle_runs_the_jobs_a_program_queues_after_it() {
+    let source = "Promise.resolve(1).then(v => { print('job', v); return Promise.reject(2); });
+        (async () => { await null; print('awaited'); })();
+        print('script');";
+    let outcome = ran(source);
+    assert_eq!(outcome.printed, "script\njob 1\nawaited\n");
+    assert_eq!(outcome.ended, Ended::Normal);
+}

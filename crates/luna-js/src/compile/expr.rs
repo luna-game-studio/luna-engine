@@ -7,7 +7,7 @@ use oxc_syntax::operator::{
 };
 
 use super::{Compiled, Compiler, Var, utf16};
-use crate::bytecode::{CodeKind, Op, Reg};
+use crate::bytecode::{Builder, CodeKind, Op, Reg};
 use crate::interp::number_to_string;
 
 fn binary_op(operator: BinaryOperator) -> Op {
@@ -301,6 +301,11 @@ impl<'a> Compiler<'a, '_> {
             }
             Expression::PrivateInExpression(private) => self.private_in(private, dst)?,
             Expression::YieldExpression(expression) => self.yield_expression(expression, dst)?,
+            Expression::AwaitExpression(expression) => {
+                let value = self.value(&expression.argument)?;
+                self.position(expression.span);
+                self.emit_await(value, dst);
+            }
             other => return self.unsupported(expression_name(other), other.span()),
         }
         Ok(())
@@ -958,6 +963,9 @@ impl<'a> Compiler<'a, '_> {
         let sent = self.temp();
         self.temp();
         let (returning, after) = (self.label(), self.label());
+        if self.f().kind == CodeKind::AsyncGenerator {
+            return self.async_yield(expression, sent, dst);
+        }
         if expression.delegate {
             let argument = expression.argument.as_ref().expect("yield* has an operand");
             let value = self.value(argument)?;
@@ -1000,6 +1008,103 @@ impl<'a> Compiler<'a, '_> {
         self.bind(after);
         Ok(())
     }
+
+    /// Awaits the value in `value`, its result in `dst`: a rejection throws at the `await`.
+    pub(super) fn emit_await(&mut self, value: Reg, dst: Reg) {
+        let sent = self.temp();
+        self.temp();
+        self.emit(Op::Await, &[sent, value]);
+        // An `await` is never resumed with `return`.
+        let next = self.label();
+        self.jump(Op::ResumeAbrupt, Some(sent), next);
+        self.bind(next);
+        self.emit(Op::Move, &[dst, sent]);
+    }
+
+    /// AsyncIteratorClose after a normal completion, for the record in `record`: its
+    /// `return` called and awaited, and its result checked.
+    pub(super) fn async_close(&mut self, record: Reg) {
+        let (result, skip) = (self.temp(), self.label());
+        self.emit(Op::AsyncCloseCall, &[result, record, Builder::to(skip)]);
+        self.emit_await(result, result);
+        self.emit(Op::CheckObject, &[result]);
+        self.bind(skip);
+    }
+
+    /// `yield` and `yield*` in an async generator: a value is awaited before it is
+    /// yielded, and so is a value the generator is resumed with to return.
+    fn async_yield(&mut self, expression: &YieldExpression<'a>, sent: Reg, dst: Reg) -> Compiled {
+        let (returning, after) = (self.label(), self.label());
+        if !expression.delegate {
+            let value = match &expression.argument {
+                Some(argument) => self.value(argument)?,
+                None => {
+                    let value = self.temp();
+                    self.emit(Op::LoadUndefined, &[value]);
+                    value
+                }
+            };
+            self.position(expression.span);
+            self.emit_await(value, value);
+            self.emit(Op::AsyncYield, &[sent, value]);
+            self.jump(Op::ResumeAbrupt, Some(sent), returning);
+            self.emit(Op::Move, &[dst, sent]);
+            self.jump(Op::Jump, None, after);
+            self.bind(returning);
+            self.emit_await(sent, sent);
+            self.leave_function(sent);
+            self.bind(after);
+            return Ok(());
+        }
+        let argument = expression.argument.as_ref().expect("yield* has an operand");
+        let value = self.value(argument)?;
+        let record = self.temp();
+        self.temp();
+        self.temp();
+        self.position(expression.span);
+        self.emit(Op::GetAsyncIterator, &[record, value]);
+        self.emit(Op::LoadUndefined, &[sent]);
+        self.emit(Op::LoadInt, &[sent + 1, 0]);
+        let (step, unwrap, unwrap_end, unwrap_threw) =
+            (self.label(), self.label(), self.label(), self.label());
+        let (no_throw, no_return, done) = (self.label(), self.label(), self.label());
+        self.bind(step);
+        self.position(expression.span);
+        let (no_throw_to, no_return_to) = (Builder::to(no_throw), Builder::to(no_return));
+        self.emit(
+            Op::YieldStarCall,
+            &[dst, record, sent, no_throw_to, no_return_to],
+        );
+        self.emit_await(dst, dst);
+        let (done_to, returning_to) = (Builder::to(done), Builder::to(returning));
+        self.emit(Op::YieldStarResult, &[dst, sent, done_to, returning_to]);
+        self.emit(Op::AsyncYield, &[sent, dst]);
+        self.jump(Op::JumpIfReturned, Some(sent), unwrap);
+        self.jump(Op::Jump, None, step);
+        // A value to return with is awaited; a rejection becomes a throw to pass on.
+        self.bind(unwrap);
+        self.emit_await(sent, sent);
+        self.bind(unwrap_end);
+        self.jump(Op::Jump, None, step);
+        self.bind(unwrap_threw);
+        self.f().b.handler(unwrap, unwrap_end, unwrap_threw, sent);
+        self.emit(Op::LoadInt, &[sent + 1, 1]);
+        self.jump(Op::Jump, None, step);
+        // The inner iterator has no `throw`: it is closed, and the protocol is broken.
+        self.bind(no_throw);
+        self.async_close(record);
+        let message = self.name_const("the iterator yield* delegates to has no throw method");
+        self.emit(Op::ThrowTypeError, &[message]);
+        // It has no `return`: the generator returns the value, awaited.
+        self.bind(no_return);
+        self.emit_await(sent, sent);
+        self.leave_function(sent);
+        self.bind(returning);
+        self.emit_await(dst, dst);
+        self.leave_function(dst);
+        self.bind(done);
+        Ok(())
+    }
 }
 
 /// What an expression the compiler does not take yet is called.
@@ -1008,7 +1113,6 @@ fn expression_name(e: &Expression) -> &'static str {
         Expression::BigIntLiteral(_) => "a BigInt",
         Expression::RegExpLiteral(_) => "a regular expression",
         Expression::TaggedTemplateExpression(_) => "a tagged template",
-        Expression::AwaitExpression(_) => "an async function",
         Expression::ImportExpression(_) => "a module's syntax",
         _ => "this syntax",
     }

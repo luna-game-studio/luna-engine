@@ -1,0 +1,122 @@
+//! The job queue: jobs run only when the embedder drains it, in the order they were queued,
+//! and what waits on a promise holds no Rust stack and is freed with its cycles.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::thread;
+
+use luna_js::Rejection;
+use luna_js::testing::Host;
+
+/// Runs `source` without draining the job queue; fails on an exception.
+fn eval(host: &mut Host, source: &str) {
+    if let Err(thrown) = host.rt.eval("test.js", source) {
+        panic!("{}", host.describe(&thrown));
+    }
+}
+
+#[test]
+fn jobs_run_only_when_the_embedder_drains_the_queue() {
+    let mut host = Host::new();
+    let queued = Rc::new(RefCell::new(0));
+    let counter = queued.clone();
+    host.rt.on_job_queued(move || *counter.borrow_mut() += 1);
+    eval(
+        &mut host,
+        "Promise.resolve(1).then(v => print('job', v)); print('script');",
+    );
+    assert_eq!(host.take_output(), "script\n");
+    assert!(host.rt.has_jobs());
+    assert_eq!(*queued.borrow(), 1);
+    host.rt.run_jobs().unwrap();
+    assert_eq!(host.take_output(), "job 1\n");
+    assert!(!host.rt.has_jobs());
+}
+
+#[test]
+fn an_unhandled_rejection_reaches_the_host_hook_once_and_a_late_handler_reports_it_handled() {
+    let mut host = Host::new();
+    let heard: Rc<RefCell<Vec<(u64, Rejection)>>> = Rc::default();
+    let log = heard.clone();
+    host.rt
+        .on_rejection(move |promise, operation| log.borrow_mut().push((promise.bits(), operation)));
+    eval(
+        &mut host,
+        "var p = Promise.reject(1); var q = Promise.reject(2); q.catch(() => {});",
+    );
+    let global = |host: &mut Host, name: &str| {
+        let (object, key) = (host.rt.global(), host.rt.name(name));
+        let receiver = object.clone().into();
+        host.rt.get(&object, key.atom(), &receiver).unwrap().bits()
+    };
+    let (p, q) = (global(&mut host, "p"), global(&mut host, "q"));
+    host.rt.run_jobs().unwrap();
+    let expected = vec![
+        (p, Rejection::Unhandled),
+        (q, Rejection::Unhandled),
+        (q, Rejection::Handled),
+    ];
+    assert_eq!(*heard.borrow(), expected);
+    eval(
+        &mut host,
+        "p.then(null, r => print('late', r)); p.catch(() => {});",
+    );
+    host.rt.run_jobs().unwrap();
+    assert_eq!(host.take_output(), "late 1\n");
+    let mut expected = expected;
+    expected.push((p, Rejection::Handled));
+    assert_eq!(*heard.borrow(), expected);
+}
+
+#[test]
+fn draining_runs_jobs_queued_by_jobs_in_fifo_order() {
+    let mut host = Host::new();
+    eval(
+        &mut host,
+        "Promise.resolve().then(() => { print('a1'); Promise.resolve().then(() => print('a2')); });
+         Promise.resolve().then(() => print('b1')).then(() => print('b2'));
+         print('script');",
+    );
+    host.rt.run_jobs().unwrap();
+    assert_eq!(host.take_output(), "script\na1\nb1\na2\nb2\n");
+}
+
+#[test]
+fn a_suspended_async_function_holds_no_rust_stack() {
+    let run = || {
+        let mut host = Host::new();
+        let source = "
+            var release, gate = new Promise(r => release = r), done = 0;
+            async function waiting(n) { var got = await gate; done += got + n - n; }
+            for (var n = 0; n < 100000; n++) waiting(n);
+            print('suspended', done);
+            release(1);";
+        host.run("test.js", source).unwrap();
+        host.run("after.js", "print('resumed', done);").unwrap();
+        host.take_output()
+    };
+    let thread = thread::Builder::new().stack_size(256 * 1024).spawn(run);
+    let output = thread.expect("a thread").join().expect("no overflow");
+    assert_eq!(output, "suspended 0\nresumed 100000\n");
+}
+
+#[test]
+fn a_promise_cycle_with_its_reactions_is_freed_by_the_cycle_pass() {
+    let mut host = Host::new();
+    let setup = "
+        function cycles(count) {
+            for (var i = 0; i < count; i++) {
+                var p = new Promise(() => {});
+                p.then(() => p, () => p);
+                async function waits() { await p; return p; }
+                waits();
+            }
+        }";
+    host.run("setup.js", setup).unwrap();
+    host.rt.collect();
+    let before = host.rt.heap.accounted();
+    host.run("cycles.js", "cycles(2000);").unwrap();
+    host.rt.collect();
+    let after = host.rt.heap.accounted();
+    assert!(after <= before + 1024, "{before} then {after}");
+}

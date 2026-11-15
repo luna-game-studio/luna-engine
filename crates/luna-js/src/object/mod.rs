@@ -59,7 +59,7 @@ pub enum Class {
     SharedArrayBuffer,
     TypedArray,
     DataView,
-    Promise,
+    Promise(Box<crate::builtins::promise::PromiseData>),
     Proxy,
     Generator(Box<crate::interp::generator::GeneratorData>),
     AsyncGenerator,
@@ -68,6 +68,8 @@ pub enum Class {
     Intl,
     ArrayIterator(Box<crate::builtins::iterator::ArrayIteration>),
     StringIterator(Box<crate::builtins::iterator::StringIteration>),
+    /// What only the engine reads: what a native function keeps for one promise or call.
+    Record(Box<Vec<Value>>),
 }
 
 /// An object.
@@ -117,6 +119,8 @@ impl Accounted for JsObject {
             Class::BoundFunction(bound) => 48 + 8 * bound.args.len() as u64,
             Class::ArrayIterator(_) | Class::StringIterator(_) => 24,
             Class::Generator(generator) => generator.accounted(),
+            Class::Promise(promise) => promise.accounted(),
+            Class::Record(values) => 8 * values.len() as u64,
             _ => 0,
         };
         8 * self.slots.len() as u64 + class
@@ -146,6 +150,8 @@ impl Trace for JsObject {
             Class::ArrayIterator(state) => tracer.value(&state.target),
             Class::StringIterator(state) => tracer.value(&state.string),
             Class::Generator(generator) => generator.trace(tracer),
+            Class::Promise(promise) => promise.trace(tracer),
+            Class::Record(values) => values.iter().for_each(|value| tracer.value(value)),
             _ => {}
         }
     }

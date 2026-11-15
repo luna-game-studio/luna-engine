@@ -1,10 +1,14 @@
-//! Generators: a generator's frame runs on the value stack while it runs, and is moved into
-//! the generator object when it suspends, so that a suspended generator holds no Rust
-//! stack and is an ordinary cell under the cycle pass.
+//! Generators, async functions and async generators: a frame that suspends runs on the
+//! value stack while it runs, and is moved into its generator object when it suspends, so
+//! that what waits holds no Rust stack and is an ordinary cell under the cycle pass. An
+//! async function's state is such an object too, which only the engine sees.
+
+use std::collections::VecDeque;
 
 use super::{Frame, Step};
 use crate::atom::Atom;
-use crate::bytecode::Code;
+use crate::builtins::promise::{Capability, Handler};
+use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
 use crate::limits::MAX_REENTRIES;
 use crate::object::{Class, JsObject};
@@ -22,14 +26,41 @@ pub enum GeneratorState {
     Executing,
     /// Returned or thrown: it never runs again.
     Completed,
+    /// Suspended at an `await`: running, for what asks it.
+    Awaiting,
+    /// An async generator that ended, settling the requests it still has, or awaiting the
+    /// value of a `return` request.
+    Draining,
+}
+
+/// What made a generator object, which its methods check.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Brand {
+    Generator,
+    AsyncGenerator,
+    /// The state of an async function's call, which no script sees.
+    AsyncFunction,
 }
 
 /// A generator object's state.
 pub struct GeneratorData {
     pub(crate) state: GeneratorState,
+    pub(crate) brand: Brand,
     /// The frame, while the generator is suspended; while it runs the box stays, empty, so
     /// that the next suspension reuses its room.
     frame: Option<Box<SavedFrame>>,
+    /// An async function's promise.
+    pub(crate) promise: Value,
+    /// An async generator's requests, the oldest first.
+    queue: VecDeque<Request>,
+}
+
+/// ECMA-262's AsyncGeneratorRequest Record: how the generator is to be resumed, and the
+/// capability of the promise `next`, `return` or `throw` gave.
+pub(crate) struct Request {
+    how: Resume,
+    value: Value,
+    capability: Capability,
 }
 
 /// A suspended generator's frame.
@@ -59,17 +90,25 @@ impl GeneratorData {
             tracer.value(&frame.new_target);
             frame.slots.iter().for_each(|slot| tracer.value(slot));
         }
+        tracer.value(&self.promise);
+        for request in &self.queue {
+            tracer.value(&request.value);
+            tracer.value(&request.capability.promise);
+            tracer.value(&request.capability.resolve);
+            tracer.value(&request.capability.reject);
+        }
     }
 
     /// The accounted size beyond the object's: the room of the saved frame.
     pub(crate) fn accounted(&self) -> u64 {
         let frame = self.frame.as_ref();
-        16 + frame.map_or(0, |frame| 80 + 8 * frame.slots.capacity() as u64)
+        let queue = 32 * self.queue.len() as u64;
+        48 + queue + frame.map_or(0, |frame| 80 + 8 * frame.slots.capacity() as u64)
     }
 }
 
 /// How a generator is resumed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Resume {
     Next = 0,
     Throw = 1,
@@ -86,23 +125,28 @@ pub(crate) enum Resumed {
 
 impl Runtime {
     /// The generator of a generator function's running frame, whose prototype is the
-    /// function's `prototype`, or `%GeneratorPrototype%` of its realm when that is no
-    /// object.
+    /// function's `prototype`, or `%GeneratorPrototype%` (`%AsyncGeneratorPrototype%`) of
+    /// its realm when that is no object.
     pub(super) fn initial_yield(&mut self) -> Result<Step, Exception> {
         let function = self.frame().function.clone();
+        let (brand, default) = match self.frame().code.kind {
+            CodeKind::AsyncGenerator => (Brand::AsyncGenerator, Intrinsic::AsyncGeneratorPrototype),
+            _ => (Brand::Generator, Intrinsic::GeneratorPrototype),
+        };
         let prototype = self.get_v(&function, Atom::PROTOTYPE)?;
         let proto = match prototype.is::<JsObject>() {
             true => prototype,
             false => {
                 let realm = self.function(&function).expect("a closure").realm.clone();
-                self.heap
-                    .get(&realm)
-                    .intrinsic(Intrinsic::GeneratorPrototype)
+                self.heap.get(&realm).intrinsic(default)
             }
         };
         let data = GeneratorData {
             state: GeneratorState::SuspendedStart,
+            brand,
             frame: None,
+            promise: Value::UNDEFINED,
+            queue: VecDeque::new(),
         };
         let class = Class::Generator(Box::new(data));
         let generator: Value = self
@@ -112,7 +156,35 @@ impl Runtime {
             .last_mut()
             .expect("a frame is running")
             .generator = generator.clone();
-        Ok(Step::Suspend(generator, None))
+        Ok(Step::Suspend(
+            generator,
+            None,
+            GeneratorState::SuspendedStart,
+        ))
+    }
+
+    /// The state of an async function's call that starts in the running frame, with the
+    /// promise the call gives.
+    pub(super) fn async_start(&mut self) {
+        let promise = self.new_promise();
+        let data = GeneratorData {
+            state: GeneratorState::Executing,
+            brand: Brand::AsyncFunction,
+            frame: None,
+            promise,
+            queue: VecDeque::new(),
+        };
+        let class = Class::Generator(Box::new(data));
+        let state = self.alloc_object(&Value::NULL, Vec::new(), Vec::new(), class);
+        self.frames
+            .last_mut()
+            .expect("a frame is running")
+            .generator = state.into();
+    }
+
+    /// The promise of an async function's call, or `undefined` for a generator.
+    pub(super) fn generator_promise(&mut self, generator: &Value) -> Value {
+        self.generator_data(generator).promise.clone()
     }
 
     fn generator_data<'a>(&'a mut self, generator: &'a Value) -> &'a mut GeneratorData {
@@ -124,8 +196,13 @@ impl Runtime {
     }
 
     /// Moves the running frame, a generator's, into its generator object, suspended at
-    /// `pc`. Returns the frame.
-    pub(super) fn suspend(&mut self, pc: usize, resume: Option<u32>) -> Frame {
+    /// `pc` and now in `state`. Returns the frame.
+    pub(super) fn suspend(
+        &mut self,
+        pc: usize,
+        resume: Option<u32>,
+        state: GeneratorState,
+    ) -> Frame {
         let mut frame = self.frames.pop().expect("a frame is running");
         self.realm = frame.caller_realm.take();
         let generator = std::mem::replace(&mut frame.generator, Value::UNDEFINED);
@@ -152,20 +229,22 @@ impl Runtime {
         saved.resume = resume;
         let data = self.generator_data(&generator);
         data.frame = Some(saved);
-        if resume.is_some() {
-            data.state = GeneratorState::SuspendedYield;
-        }
+        data.state = state;
         let object = generator.to_ref::<JsObject>().expect("a generator object");
         self.heap.reaccount(&object);
         frame
     }
 
-    /// The state of `value`, a generator object, or `None` when it is no generator.
-    pub(crate) fn generator_state(&self, value: &Value) -> Option<GeneratorState> {
+    /// The state of `value`, a generator object of `brand`, or `None` when it is none.
+    pub(crate) fn generator_state(&self, value: &Value, brand: Brand) -> Option<GeneratorState> {
         match self.heap.payload::<JsObject>(value).map(JsObject::class) {
-            Some(Class::Generator(data)) => Some(data.state),
+            Some(Class::Generator(data)) if data.brand == brand => Some(data.state),
             _ => None,
         }
+    }
+
+    pub(crate) fn set_generator_state(&mut self, generator: &Value, state: GeneratorState) {
+        self.generator_data(generator).state = state;
     }
 
     /// Marks the generator completed and lets its frame go.
@@ -239,18 +318,132 @@ impl Runtime {
         self.reentries -= 1;
         self.pc = waiting;
         let completion = self.settle(completion);
-        let suspended = self.generator_state(generator) == Some(GeneratorState::SuspendedYield);
-        match completion {
-            Ok(value) if suspended => Ok(Resumed::Yielded(value)),
-            Ok(value) => {
-                self.complete_generator(generator);
-                Ok(Resumed::Returned(value))
-            }
-            Err(exception) => {
-                self.complete_generator(generator);
-                Err(exception)
+        let state = self.generator_data(generator).state;
+        let suspended = matches!(
+            state,
+            GeneratorState::SuspendedYield | GeneratorState::Awaiting
+        );
+        if !suspended {
+            // An async generator that ended has settled its state itself.
+            match state {
+                GeneratorState::Executing => self.complete_generator(generator),
+                _ => self.drop_frame(generator),
             }
         }
+        match completion {
+            Ok(value) if suspended => Ok(Resumed::Yielded(value)),
+            Ok(value) => Ok(Resumed::Returned(value)),
+            Err(exception) => Err(exception),
+        }
+    }
+
+    fn drop_frame(&mut self, generator: &Value) {
+        self.generator_data(generator).frame = None;
+        let object = generator.to_ref::<JsObject>().expect("a generator object");
+        self.heap.reaccount(&object);
+    }
+
+    // Async generators, as ECMA-262 §27.6.3 has them.
+
+    /// AsyncGeneratorEnqueue.
+    pub(crate) fn enqueue_request(
+        &mut self,
+        generator: &Value,
+        how: Resume,
+        value: Value,
+        capability: Capability,
+    ) {
+        let request = Request {
+            how,
+            value,
+            capability,
+        };
+        self.generator_data(generator).queue.push_back(request);
+        let object = generator.to_ref::<JsObject>().expect("a generator object");
+        self.heap.reaccount(&object);
+    }
+
+    /// How the oldest request asks the generator to go on, if there is one.
+    pub(super) fn front_request(&mut self, generator: &Value) -> Option<(Resume, Value)> {
+        let front = self.generator_data(generator).queue.front();
+        front.map(|request| (request.how, request.value.clone()))
+    }
+
+    /// AsyncGeneratorCompleteStep: settles the oldest request's promise with an iterator
+    /// result of `completion`'s value, or rejects it with what it threw.
+    pub(crate) fn complete_step(
+        &mut self,
+        generator: &Value,
+        completion: Result<Value, Value>,
+        done: bool,
+    ) -> Result<(), Exception> {
+        let request = self.generator_data(generator).queue.pop_front();
+        let request = request.expect("an async generator completes a request it has");
+        let object = generator.to_ref::<JsObject>().expect("a generator object");
+        self.heap.reaccount(&object);
+        match completion {
+            Ok(value) => {
+                let result = self.iterator_result(value, done);
+                self.capability_resolve(&request.capability, result)
+            }
+            Err(reason) => self.capability_reject(&request.capability, reason),
+        }
+    }
+
+    /// What an async generator does when its body ends with `completion`: AsyncGeneratorStart's
+    /// last steps.
+    pub(super) fn async_generator_finish(
+        &mut self,
+        generator: &Value,
+        completion: Result<Value, Value>,
+    ) -> Result<(), Exception> {
+        self.set_generator_state(generator, GeneratorState::Draining);
+        self.complete_step(generator, completion, true)?;
+        self.drain_queue(generator)
+    }
+
+    /// AsyncGeneratorDrainQueue: settles what is asked of a generator that ended.
+    pub(crate) fn drain_queue(&mut self, generator: &Value) -> Result<(), Exception> {
+        loop {
+            let Some((how, value)) = self.front_request(generator) else {
+                self.set_generator_state(generator, GeneratorState::Completed);
+                return Ok(());
+            };
+            match how {
+                Resume::Return => return self.await_return(generator),
+                Resume::Throw => self.complete_step(generator, Err(value), true)?,
+                Resume::Next => self.complete_step(generator, Ok(Value::UNDEFINED), true)?,
+            }
+        }
+    }
+
+    /// AsyncGeneratorAwaitReturn: the value of the oldest request, a `return`, awaited.
+    pub(crate) fn await_return(&mut self, generator: &Value) -> Result<(), Exception> {
+        let (_, value) = self.front_request(generator).expect("a return request");
+        let constructor = self.intrinsic(Intrinsic::Promise);
+        let promise = match self.promise_resolve(&constructor, value) {
+            Ok(promise) => promise,
+            Err(exception) if exception.terminated.is_none() => {
+                self.complete_step(generator, Err(exception.value), true)?;
+                return self.drain_queue(generator);
+            }
+            Err(exception) => return Err(exception),
+        };
+        let handler = Handler::AwaitReturn(generator.clone());
+        self.perform_then(&promise, handler.clone(), handler, None);
+        Ok(())
+    }
+
+    /// The end of what AsyncGeneratorAwaitReturn awaits.
+    pub(crate) fn async_generator_return_settled(
+        &mut self,
+        generator: &Value,
+        rejected: bool,
+        value: Value,
+    ) -> Result<(), Exception> {
+        let completion = if rejected { Err(value) } else { Ok(value) };
+        self.complete_step(generator, completion, true)?;
+        self.drain_queue(generator)
     }
 
     /// A step of `yield*` with the iterator record at `record` on the value stack, after

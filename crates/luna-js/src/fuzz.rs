@@ -760,6 +760,27 @@ impl Generator {
         guarded(&body)
     }
 
+    /// An async function with `await`, a chain of promises and an async generator read by
+    /// `for await`, whose output comes in the order the job queue runs them.
+    fn asynchronous(&mut self) -> String {
+        let n = self.next;
+        self.next += 1;
+        let (b, c, d, e) = (self.expr(2), self.expr(2), self.expr(2), self.expr(2));
+        let body = format!(
+            "async function A{n}(a) {{ out(\"a{n}\", a); var s = await a; \
+             try {{ await Promise.reject({b}); }} catch (x) {{ out(\"c{n}\", x, s); }} \
+             return {c}; }} \
+             async function* G{n}(a) {{ yield a; yield* [{b}, Promise.resolve({c})]; \
+             try {{ yield await {d}; }} finally {{ out(\"f{n}\"); }} }} \
+             A{n}({d}).then(v => out(\"t{n}\", v)); \
+             Promise.resolve({e}).then(v => {{ out(\"p{n}\", v); throw {b}; }}) \
+             .catch(x => out(\"r{n}\", x)).finally(() => out(\"z{n}\")); \
+             (async () => {{ for await (var v of G{n}({e})) out(\"g{n}\", v); }})(); \
+             Promise.all([{b}, A{n}({c})]).then(v => out(\"l{n}\", v)); out(\"s{n}\");"
+        );
+        guarded(&body)
+    }
+
     /// A declaration of a variable, an object or an array.
     fn declaration(&mut self) -> String {
         let n = self.next;
@@ -853,7 +874,8 @@ pub fn generate(seed: u64) -> Generated {
     }
     for _ in 0..25 + g.rng.below(25) {
         match g.rng.below(100) {
-            0..=55 => statements.push(g.simple()),
+            0..=53 => statements.push(g.simple()),
+            54 | 55 => statements.push(g.asynchronous()),
             56 | 57 => statements.push(g.generator()),
             58 | 59 => statements.push(g.class()),
             60..=79 => statements.push(g.compound()),
@@ -943,6 +965,8 @@ pub fn check(seed: u64, oracle: &mut dyn FnMut(&str) -> Result<Outcome, String>)
             // Official QuickJS throws an InternalError for its limits alone, which are not
             // compared.
             (Ok(_), Ok(oracle)) if met_a_limit(&oracle) => None,
+            // Neither ended: each met its limit.
+            (Err(_), Err(_)) => None,
             (Ok(luna), Ok(oracle)) => difference(&name, &luna, &oracle),
             (Err(failed), _) | (_, Err(failed)) => Some(format!("{name}: {failed}")),
         }

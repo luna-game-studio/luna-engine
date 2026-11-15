@@ -40,3 +40,8 @@ pub extern "C" fn reentry_stack() -> *const u64 {
 pub extern "C" fn generators() -> *const u64 {
     export(programs::generators())
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jobs() -> *const u64 {
+    export(programs::jobs())
+}

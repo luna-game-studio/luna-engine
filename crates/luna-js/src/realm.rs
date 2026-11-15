@@ -59,11 +59,18 @@ pub enum Intrinsic {
     GeneratorFunctionPrototype,
     /// `%GeneratorPrototype%`: what a generator object inherits from.
     GeneratorPrototype,
+    Promise,
+    PromisePrototype,
+    AsyncFunctionPrototype,
+    AsyncGeneratorFunctionPrototype,
+    AsyncGeneratorPrototype,
+    AsyncIteratorPrototype,
+    AsyncFromSyncIteratorPrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::GeneratorPrototype as usize + 1;
+    const COUNT: usize = Intrinsic::AsyncFromSyncIteratorPrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.
@@ -202,6 +209,10 @@ impl Runtime {
         let global = self.new_object();
         self.heap.get_mut(&realm).global = global.into();
         crate::builtins::install(self);
+        // Making the built-ins is not the work of the code that runs after: what their
+        // lookups probed is not charged to it.
+        self.atoms.take_excess();
+        self.shapes.take_excess();
 
         if outer.is_some() {
             self.leave(outer);

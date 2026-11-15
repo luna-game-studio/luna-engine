@@ -133,6 +133,8 @@ struct Func<'a> {
     /// The hidden value that is the function itself, once a function inside it refers to
     /// `super`.
     callee: Option<u32>,
+    /// The iterator records of the `for await` loops being compiled: closing one awaits.
+    async_records: Vec<Reg>,
 }
 
 struct Compiler<'a, 'r> {

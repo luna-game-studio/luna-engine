@@ -22,6 +22,7 @@ use crate::object::{
 use crate::realm::{Intrinsic, Realm};
 use crate::runtime::{Exception, Position, Runtime};
 use crate::shape::Prop;
+use generator::GeneratorState;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
 
@@ -76,9 +77,10 @@ enum Step {
     Enter,
     /// The running frame returns this.
     Return(Value),
-    /// The running frame, a generator's, suspends and gives this to its caller; once
-    /// resumed, the `yield` at this register receives the value sent in.
-    Suspend(Value, Option<u32>),
+    /// The running frame, a generator's, suspends in this state and gives this to its
+    /// caller; once resumed, the `yield` or `await` at this register receives the value
+    /// sent in.
+    Suspend(Value, Option<u32>, GeneratorState),
 }
 
 /// Where a call's arguments are.
@@ -119,7 +121,7 @@ impl Runtime {
             return Err(self.type_error(&message));
         }
         let (this, new_target) = match code.kind {
-            CodeKind::Arrow => (kept_this.clone(), kept_target.clone()),
+            kind if kind.is_arrow() => (kept_this.clone(), kept_target.clone()),
             _ if code.strict || this.is::<JsObject>() => (this, new_target),
             // Sloppy code never sees a `this` that is not an object.
             _ if this.is_undefined() || this.is_null() => {
@@ -349,24 +351,27 @@ impl Runtime {
                 Ok(Step::Goto(target)) => pc = target,
                 Ok(Step::Enter) => (code, base, pc) = running(self),
                 Ok(Step::Return(value)) => {
-                    let constructed = self.constructed(value);
+                    let returned = self.returned(value);
                     let frame = self.pop_frame();
-                    let thrower = match constructed {
+                    match returned {
                         Ok(value) if self.frames.len() < entry => return Ok(value),
-                        Ok(value) => {
-                            self.stack[frame.result] = value;
-                            (code, base, pc) = running(self);
-                            continue;
-                        }
+                        Ok(value) => self.stack[frame.result] = value,
                         // What a constructor's result throws, its caller's call throws.
                         Err(exception) if self.frames.len() < entry => return Err(exception),
-                        Err(exception) => (exception, self.frame().pc - 1),
-                    };
-                    self.unwind(thrower.0, thrower.1, entry)?;
+                        Err(exception) => {
+                            let thrower = self.frame().pc - 1;
+                            if let Some((value, result)) = self.unwind(exception, thrower, entry)? {
+                                if self.frames.len() < entry {
+                                    return Ok(value);
+                                }
+                                self.stack[result] = value;
+                            }
+                        }
+                    }
                     (code, base, pc) = running(self);
                 }
-                Ok(Step::Suspend(value, resume)) => {
-                    let frame = self.suspend(pc, resume);
+                Ok(Step::Suspend(value, resume, state)) => {
+                    let frame = self.suspend(pc, resume, state);
                     if self.frames.len() < entry {
                         return Ok(value);
                     }
@@ -377,7 +382,12 @@ impl Runtime {
                     if exception.at.is_none() {
                         exception.at = Some(Box::new(self.position(at)));
                     }
-                    self.unwind(exception, at, entry)?;
+                    if let Some((value, result)) = self.unwind(exception, at, entry)? {
+                        if self.frames.len() < entry {
+                            return Ok(value);
+                        }
+                        self.stack[result] = value;
+                    }
                     (code, base, pc) = running(self);
                 }
             }
@@ -386,13 +396,15 @@ impl Runtime {
 
     /// Gives `exception` to the innermost handler around the instruction at `thrower` of
     /// the running frame, or around the call each caller is waiting for; frames without one
-    /// are left. Fails with the exception when it leaves the frames this run entered.
+    /// are left. An async function's frame without one rejects its promise, an async
+    /// generator's its request, and returns: what it returns, with where its caller wants
+    /// it. Fails with the exception when it leaves the frames this run entered.
     fn unwind(
         &mut self,
-        exception: Exception,
+        mut exception: Exception,
         mut thrower: usize,
         entry: usize,
-    ) -> Result<(), Exception> {
+    ) -> Result<Option<(Value, usize)>, Exception> {
         loop {
             let frame = self.frames.last_mut().expect("a frame is running");
             let handler = frame.code.handler_at(thrower as u32);
@@ -401,13 +413,63 @@ impl Runtime {
                 let register = frame.base + handler.register as usize;
                 self.caught = exception.at.map(|at| (exception.value.bits(), at));
                 self.stack[register] = exception.value;
-                return Ok(());
+                return Ok(None);
+            }
+            let settles = frame.code.kind.is_async() || frame.code.kind == CodeKind::AsyncGenerator;
+            if settles && !frame.generator.is_undefined() && exception.terminated.is_none() {
+                match self.async_threw(exception.value.clone()) {
+                    Ok(value) => {
+                        let frame = self.pop_frame();
+                        return Ok(Some((value, frame.result)));
+                    }
+                    Err(other) => {
+                        exception = other;
+                        continue;
+                    }
+                }
             }
             self.pop_frame();
             if self.frames.len() < entry {
                 return Err(exception);
             }
             thrower = self.frame().pc - 1;
+        }
+    }
+
+    /// What the running frame's call gives for `value`, its returned value: an async
+    /// function's call its promise, which it resolves with the value; an async generator
+    /// settles its request; and see [`Runtime::constructed`].
+    fn returned(&mut self, value: Value) -> Completion {
+        let frame = self.frame();
+        let (kind, generator) = (frame.code.kind, frame.generator.clone());
+        match kind {
+            kind if kind.is_async() => {
+                let promise = self.generator_promise(&generator);
+                self.resolve_promise(&promise, value)?;
+                Ok(promise)
+            }
+            CodeKind::AsyncGenerator => {
+                self.async_generator_finish(&generator, Ok(value))?;
+                Ok(Value::UNDEFINED)
+            }
+            _ => self.constructed(value),
+        }
+    }
+
+    /// What the running frame, an async function's or an async generator's, does with
+    /// `reason`, which it throws: as [`Runtime::returned`], rejected.
+    fn async_threw(&mut self, reason: Value) -> Completion {
+        let generator = self.frame().generator.clone();
+        match self.frame().code.kind {
+            CodeKind::AsyncGenerator => {
+                self.async_generator_finish(&generator, Err(reason))?;
+                Ok(Value::UNDEFINED)
+            }
+            _ => {
+                let promise = self.generator_promise(&generator);
+                self.reject_promise(&promise, reason);
+                Ok(promise)
+            }
         }
     }
 
@@ -766,7 +828,7 @@ impl Runtime {
                 let code = code.code(a[1]).clone();
                 let frame = self.frame();
                 let (this, new_target) = match code.kind {
-                    CodeKind::Arrow => (frame.this.clone(), frame.new_target.clone()),
+                    kind if kind.is_arrow() => (frame.this.clone(), frame.new_target.clone()),
                     _ => (Value::UNDEFINED, Value::UNDEFINED),
                 };
                 set!(0, self.closure(code, this, new_target).into())
@@ -937,9 +999,16 @@ impl Runtime {
             Op::InitialYield => return self.initial_yield(),
             Op::Yield => {
                 let value = self.iterator_result(get!(1), false);
-                return Ok(Step::Suspend(value, Some(a[0])));
+                return Ok(Step::Suspend(
+                    value,
+                    Some(a[0]),
+                    GeneratorState::SuspendedYield,
+                ));
             }
-            Op::YieldResult => return Ok(Step::Suspend(get!(1), Some(a[0]))),
+            Op::YieldResult => {
+                let state = GeneratorState::SuspendedYield;
+                return Ok(Step::Suspend(get!(1), Some(a[0]), state));
+            }
             Op::ResumeAbrupt => match self.stack[base + a[0] as usize + 1].as_int32() {
                 Some(1) => return Err(Exception::new(get!(0))),
                 Some(2) => return Ok(jump(a[1])),
@@ -952,6 +1021,106 @@ impl Runtime {
                 set!(0, result);
                 if let Some(target) = target {
                     return Ok(jump(a[3 + target]));
+                }
+            }
+            Op::AsyncStart => self.async_start(),
+            Op::Await => {
+                let state = self.frame().generator.clone();
+                self.await_value(&state, get!(1))?;
+                let value = self.generator_promise(&state);
+                return Ok(Step::Suspend(value, Some(a[0]), GeneratorState::Awaiting));
+            }
+            Op::AsyncYield => {
+                let generator = self.frame().generator.clone();
+                self.complete_step(&generator, Ok(get!(1)), false)?;
+                let Some((how, value)) = self.front_request(&generator) else {
+                    let state = GeneratorState::SuspendedYield;
+                    return Ok(Step::Suspend(Value::UNDEFINED, Some(a[0]), state));
+                };
+                set!(0, value);
+                self.stack[base + a[0] as usize + 1] = Value::int32(how as i32);
+            }
+            Op::ThrowTypeError => {
+                let message = self.describe(code.name(a[0]).atom());
+                return Err(self.type_error(&message));
+            }
+            Op::GetAsyncIterator => {
+                let (iterator, next) = self.get_async_iterator(&get!(1))?;
+                let record = base + a[0] as usize;
+                self.stack[record] = iterator;
+                self.stack[record + 1] = next;
+                self.stack[record + 2] = Value::boolean(false);
+            }
+            Op::IteratorCall => {
+                let record = base + a[1] as usize;
+                self.stack[record + 2] = Value::boolean(true);
+                let (iterator, next) = (self.stack[record].clone(), self.stack[record + 1].clone());
+                self.charge(1)?;
+                set!(0, self.call(&next, &iterator, &[])?)
+            }
+            Op::IteratorValue => {
+                let result = get!(1);
+                if !result.is::<JsObject>() {
+                    return Err(self.type_error("the iterator's result is not an object"));
+                }
+                if self.iterator_complete(&result)? {
+                    return Ok(jump(a[3]));
+                }
+                set!(0, self.get_v(&result, Atom::VALUE)?);
+                self.stack[base + a[2] as usize + 2] = Value::boolean(false);
+            }
+            Op::AsyncCloseCall => {
+                let record = base + a[1] as usize;
+                if self.stack[record + 2].as_boolean() == Some(true) {
+                    return Ok(jump(a[2]));
+                }
+                self.stack[record + 2] = Value::boolean(true);
+                let iterator = self.stack[record].clone();
+                let name = self.word("return");
+                let Some(method) = self.get_method(&iterator, name.atom())? else {
+                    return Ok(jump(a[2]));
+                };
+                set!(0, self.call(&method, &iterator, &[])?)
+            }
+            Op::CheckObject => {
+                if !get!(0).is::<JsObject>() {
+                    return Err(self.type_error("the iterator's return gave no object"));
+                }
+            }
+            Op::YieldStarCall => {
+                self.charge(1)?;
+                let record = base + a[1] as usize;
+                let (iterator, next) = (self.stack[record].clone(), self.stack[record + 1].clone());
+                let sent = get!(2);
+                let (name, missing) = match self.stack[base + a[2] as usize + 1].as_int32() {
+                    Some(1) => ("throw", a[3]),
+                    Some(2) => ("return", a[4]),
+                    _ => {
+                        set!(0, self.call(&next, &iterator, &[sent])?);
+                        return Ok(Step::Next);
+                    }
+                };
+                let name = self.word(name);
+                let Some(method) = self.get_method(&iterator, name.atom())? else {
+                    return Ok(jump(missing));
+                };
+                set!(0, self.call(&method, &iterator, &[sent])?)
+            }
+            Op::YieldStarResult => {
+                let result = get!(0);
+                if !result.is::<JsObject>() {
+                    return Err(self.type_error("the iterator's result is not an object"));
+                }
+                let done = self.iterator_complete(&result)?;
+                set!(0, self.get_v(&result, Atom::VALUE)?);
+                if done {
+                    let returning = self.stack[base + a[1] as usize + 1].as_int32() == Some(2);
+                    return Ok(jump(if returning { a[3] } else { a[2] }));
+                }
+            }
+            Op::JumpIfReturned => {
+                if self.stack[base + a[0] as usize + 1].as_int32() == Some(2) {
+                    return Ok(jump(a[1]));
                 }
             }
             Op::ThrowReferenceError => {

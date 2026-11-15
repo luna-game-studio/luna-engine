@@ -104,9 +104,6 @@ impl<'a> Compiler<'a, '_> {
             }
             Statement::ForStatement(for_loop) => self.for_loop(for_loop)?,
             Statement::ForInStatement(for_in) => self.for_in(for_in)?,
-            Statement::ForOfStatement(for_of) if for_of.r#await => {
-                return self.unsupported("an async function", for_of.span);
-            }
             Statement::ForOfStatement(for_of) => self.for_of(for_of)?,
             Statement::BreakStatement(statement) => {
                 let label = statement.label.as_ref().map(|label| label.name.as_str());
@@ -395,11 +392,30 @@ impl<'a> Compiler<'a, '_> {
         let record = self.temp();
         let (_, _, exception, value) = (self.temp(), self.temp(), self.temp(), self.temp());
         self.position(for_of.right.span());
-        self.emit(Op::GetIterator, &[record, iterable]);
+        let asynchronous = for_of.r#await;
+        let get = if asynchronous {
+            Op::GetAsyncIterator
+        } else {
+            Op::GetIterator
+        };
+        self.emit(get, &[record, iterable]);
         let (next, done) = self.begin_iteration(Some(record));
         self.bind(next);
         self.position(for_of.span);
-        self.emit(Op::IteratorNext, &[value, record, Builder::to(done)]);
+        if asynchronous {
+            self.f().async_records.push(record);
+            let mark = self.f().b.top;
+            let result = self.temp();
+            self.emit(Op::IteratorCall, &[result, record]);
+            self.emit_await(result, result);
+            self.emit(
+                Op::IteratorValue,
+                &[value, result, record, Builder::to(done)],
+            );
+            self.f().b.top = mark;
+        } else {
+            self.emit(Op::IteratorNext, &[value, record, Builder::to(done)]);
+        }
         let (start, end) = (self.label(), self.label());
         self.bind(start);
         let scratch = self.f().b.top;
@@ -412,7 +428,21 @@ impl<'a> Compiler<'a, '_> {
         let thrown = self.label();
         self.bind(thrown);
         self.f().b.handler(start, end, thrown, exception);
-        self.emit(Op::IteratorCloseQuietly, &[record]);
+        if asynchronous {
+            // AsyncIteratorClose after a throw: what `return` throws or gives is ignored,
+            // its promise awaited all the same.
+            let (closing, closed, skip) = (self.label(), self.label(), self.label());
+            let (result, ignored) = (self.temp(), self.temp());
+            self.bind(closing);
+            self.emit(Op::AsyncCloseCall, &[result, record, Builder::to(skip)]);
+            self.emit_await(result, result);
+            self.bind(closed);
+            self.f().b.handler(closing, closed, skip, ignored);
+            self.bind(skip);
+            self.f().async_records.pop();
+        } else {
+            self.emit(Op::IteratorCloseQuietly, &[record]);
+        }
         self.emit(Op::Rethrow, &[exception]);
         self.end_loop(done);
         self.exit_scope(scope, mark);

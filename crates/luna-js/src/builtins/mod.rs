@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod async_;
 mod boolean;
 mod error;
 mod function;
@@ -12,6 +13,7 @@ mod global;
 pub(crate) mod iterator;
 mod math;
 mod object;
+pub(crate) mod promise;
 mod string;
 mod symbol;
 
@@ -43,6 +45,8 @@ pub(crate) fn install(rt: &mut Runtime) {
     math::install(rt);
     iterator::install(rt);
     generator::install(rt);
+    promise::install(rt);
+    async_::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

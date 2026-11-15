@@ -63,6 +63,7 @@ pub(super) fn install(rt: &mut Runtime) {
     );
     let key = rt.name("globalThis");
     rt.define(&global, &key, global.clone().into(), HIDDEN);
+    name(rt, &[("Promise", Intrinsic::Promise)]);
 }
 
 /// The code units of the argument at `index`, as a string.

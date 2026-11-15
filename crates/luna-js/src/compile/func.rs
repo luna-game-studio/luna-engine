@@ -104,7 +104,7 @@ impl<'a> Compiler<'a, '_> {
     /// The function nearest the code being compiled that is not an arrow: what `this`,
     /// `super` and `new.target` are those of.
     fn this_function(&self) -> usize {
-        let index = self.funcs.iter().rposition(|f| f.kind != CodeKind::Arrow);
+        let index = self.funcs.iter().rposition(|f| !f.kind.is_arrow());
         index.expect("the script is not an arrow")
     }
 
@@ -148,11 +148,7 @@ impl<'a> Compiler<'a, '_> {
 
     /// How the code being compiled reaches `arguments`, when a function around it has one.
     pub(super) fn arguments_binding(&mut self) -> Option<Var> {
-        let owner = self
-            .funcs
-            .iter()
-            .rev()
-            .find(|f| f.kind != CodeKind::Arrow)?;
+        let owner = self.funcs.iter().rev().find(|f| !f.kind.is_arrow())?;
         if owner.kind == CodeKind::Script {
             return None;
         }
@@ -275,6 +271,8 @@ impl<'a> Compiler<'a, '_> {
                 self.initialize_fields(function, this);
                 self.f().b.top = mark;
             }
+            // What the call gives, and what settles it, before the parameters are bound.
+            kind if kind.is_async() => self.emit(Op::AsyncStart, &[]),
             CodeKind::DerivedConstructor => {
                 // In the register after the parameters, where a return looks for it.
                 let cell = self.temp();
@@ -324,7 +322,7 @@ impl<'a> Compiler<'a, '_> {
             var && !flags.contains(SymbolFlags::Function) && !names.contains(symbol)
         });
         let named = var_arguments.is_some() || self.names_arguments.contains(&scope);
-        let own_arguments = kind != CodeKind::Arrow && named;
+        let own_arguments = !kind.is_arrow() && named;
         let mapped = own_arguments && !strict && simple;
 
         // Where each parameter lives. With plain parameters that is the register its
@@ -365,7 +363,7 @@ impl<'a> Compiler<'a, '_> {
             self.emit(Op::NewRef, &[cell]);
             self.emit(Op::StoreRef, &[cell, object]);
             self.f().arguments = Some(cell);
-            if let Some(symbol) = var_arguments.filter(|_| kind != CodeKind::Arrow) {
+            if let Some(symbol) = var_arguments.filter(|_| !kind.is_arrow()) {
                 let binding = self.symbol(symbol);
                 self.initialize(symbol, binding, object);
             }
@@ -391,7 +389,7 @@ impl<'a> Compiler<'a, '_> {
 
         match &definition.body {
             Body::Statements(body) => {
-                if kind == CodeKind::Generator {
+                if kind.is_generator() {
                     // The generator is made once the parameters are bound.
                     self.emit(Op::InitialYield, &[]);
                 }
@@ -490,13 +488,12 @@ impl<'a> Compiler<'a, '_> {
         span: Span,
         dst: Reg,
     ) -> Compiled {
-        let kind = match function.generator {
-            true => CodeKind::Generator,
-            false => kind,
+        let kind = match (function.r#async, function.generator) {
+            (true, true) => CodeKind::AsyncGenerator,
+            (true, false) => CodeKind::Async,
+            (false, true) => CodeKind::Generator,
+            (false, false) => kind,
         };
-        if function.r#async {
-            return self.unsupported("an async function", function.span);
-        }
         let Some(body) = &function.body else {
             return self.unsupported("TypeScript", function.span);
         };
@@ -523,15 +520,15 @@ impl<'a> Compiler<'a, '_> {
         name: &[u16],
         dst: Reg,
     ) -> Compiled {
-        if arrow.r#async {
-            return self.unsupported("an async function", arrow.span);
-        }
         let body = match &arrow.body {
             ArrowFunctionBody::FunctionBody(body) => Body::Statements(body),
             expression => Body::Expression(expression.to_expression()),
         };
         let definition = Definition {
-            kind: CodeKind::Arrow,
+            kind: match arrow.r#async {
+                true => CodeKind::AsyncArrow,
+                false => CodeKind::Arrow,
+            },
             scope: arrow
                 .scope_id
                 .get()
@@ -591,7 +588,7 @@ impl<'a> Compiler<'a, '_> {
         let f = self.f();
         f.strict
             && f.kind != CodeKind::Script
-            && f.kind != CodeKind::Generator
+            && !f.kind.suspends()
             && f.this_cell.is_none()
             && f.control
                 .iter()
@@ -602,6 +599,10 @@ impl<'a> Compiler<'a, '_> {
     pub(super) fn return_value(&mut self, e: &Expression<'a>) -> Compiled {
         if !self.tail_calls() {
             let value = self.value(e)?;
+            if self.f().kind == CodeKind::AsyncGenerator {
+                // An async generator awaits what it returns.
+                self.emit_await(value, value);
+            }
             self.leave_function(value);
             return Ok(());
         }
@@ -705,6 +706,11 @@ impl<'a> Compiler<'a, '_> {
         for exit in exits {
             match *exit {
                 Exit::Finally(ret, block) => self.jump(Op::Gosub, Some(ret), block),
+                Exit::Close(record) if self.f().async_records.contains(&record) => {
+                    let mark = self.f().b.top;
+                    self.async_close(record);
+                    self.f().b.top = mark;
+                }
                 Exit::Close(record) => self.emit(Op::IteratorClose, &[record]),
             }
         }
@@ -844,6 +850,7 @@ impl Func<'_> {
             finalizers: 0,
             this_cell: None,
             callee: None,
+            async_records: Vec::new(),
         }
     }
 }

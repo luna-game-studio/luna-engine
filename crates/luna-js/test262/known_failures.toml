@@ -1,73 +1,6 @@
 # The tests of the sample (tests/test262.rs) that are in scope and fail, under what is
 # missing, each with the slice that brings it. A test listed here that passes fails the run.
 
-["an async function"]
-"test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "B4"
-"test/built-ins/Atomics/wait/bigint/false-for-timeout-agent.js" = "B4"
-"test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "B4"
-"test/language/arguments-object/cls-decl-async-private-gen-meth-static-args-trailing-comma-multiple.js" = "B4"
-"test/language/eval-code/direct/async-gen-func-expr-a-following-parameter-is-named-arguments-declare-arguments.js" = "B4"
-"test/language/expressions/async-generator/dstr/dflt-ary-ptrn-elem-ary-rest-init.js" = "B4"
-"test/language/expressions/async-generator/dstr/named-ary-init-iter-no-close.js" = "B4"
-"test/language/expressions/async-generator/dstr/named-dflt-ary-ptrn-elem-id-iter-val-array-prototype.js" = "B4"
-"test/language/expressions/async-generator/dstr/named-obj-ptrn-prop-id-get-value-err.js" = "B4"
-"test/language/expressions/async-generator/forbidden-ext/b2/async-gen-named-func-expr-forbidden-ext-indirect-access-own-prop-caller-get.js" = "B4"
-"test/language/expressions/async-generator/named-yield-star-getiter-sync-returns-undefined-throw.js" = "B4"
-"test/language/expressions/async-generator/yield-star-getiter-sync-returns-undefined-throw.js" = "B4"
-"test/language/expressions/class/async-gen-method-static/yield-star-expr-abrupt.js" = "B4"
-"test/language/expressions/class/async-method-static/forbidden-ext/b2/cls-expr-async-meth-static-forbidden-ext-indirect-access-own-prop-caller-get.js" = "B4"
-"test/language/expressions/class/dstr/async-gen-meth-dflt-ary-ptrn-elem-ary-val-null.js" = "B4"
-"test/language/expressions/class/dstr/async-gen-meth-obj-ptrn-id-init-fn-name-arrow.js" = "B4"
-"test/language/expressions/class/dstr/async-gen-meth-static-dflt-obj-ptrn-prop-id-init-throws.js" = "B4"
-"test/language/expressions/class/dstr/async-private-gen-meth-obj-ptrn-prop-ary.js" = "B4"
-"test/language/expressions/class/dstr/async-private-gen-meth-static-dflt-ary-ptrn-elision-exhausted.js" = "B4"
-"test/language/expressions/class/elements/after-same-line-static-async-gen-rs-privatename-identifier.js" = "B4"
-"test/language/expressions/class/elements/new-sc-line-gen-rs-static-async-generator-method-privatename-identifier-alt.js" = "B4"
-"test/language/expressions/class/elements/same-line-async-method-private-field-usage.js" = "B4"
-"test/language/expressions/dynamic-import/catch/nested-async-function-specifier-tostring-abrupt-rejects.js" = "B4"
-"test/language/expressions/object/dstr/async-gen-meth-dflt-ary-ptrn-elem-id-init-exhausted.js" = "B4"
-"test/language/expressions/object/dstr/async-gen-meth-obj-ptrn-id-init-fn-name-cover.js" = "B4"
-"test/language/expressions/object/method-definition/async-gen-yield-star-getiter-sync-not-callable-string-throw.js" = "B4"
-"test/language/statements/async-function/returns-async-function-returns-arguments-from-own-function.js" = "B4"
-"test/language/statements/async-generator/dstr/dflt-obj-ptrn-prop-ary-value-null.js" = "B4"
-"test/language/statements/async-generator/yield-spread-obj.js" = "B4"
-"test/language/statements/class/async-gen-method-static/forbidden-ext/b1/cls-decl-async-gen-meth-static-forbidden-ext-direct-access-prop-caller.js" = "B4"
-"test/language/statements/class/async-gen-method/yield-star-next-then-non-callable-boolean-fulfillpromise.js" = "B4"
-"test/language/statements/class/dstr/async-gen-meth-dflt-ary-init-iter-get-err-array-prototype.js" = "B4"
-"test/language/statements/class/dstr/async-gen-meth-dflt-obj-ptrn-prop-obj-init.js" = "B4"
-"test/language/statements/class/dstr/async-gen-meth-static-ary-ptrn-rest-id-direct.js" = "B4"
-"test/language/statements/class/dstr/async-gen-meth-static-dflt-obj-ptrn-id-init-skipped.js" = "B4"
-"test/language/statements/class/dstr/async-private-gen-meth-ary-ptrn-elision-exhausted.js" = "B4"
-"test/language/statements/class/dstr/async-private-gen-meth-dflt-obj-ptrn-rest-val-obj.js" = "B4"
-"test/language/statements/class/dstr/async-private-gen-meth-static-dflt-ary-ptrn-elem-id-init-hole.js" = "B4"
-"test/language/statements/class/elements/after-same-line-static-async-gen-private-names.js" = "B4"
-"test/language/statements/class/elements/async-gen-private-method-static/yield-star-next-then-non-callable-symbol-fulfillpromise.js" = "B4"
-"test/language/statements/class/elements/same-line-async-gen-rs-static-async-method-privatename-identifier.js" = "B4"
-"test/language/statements/for-await-of/async-func-decl-dstr-array-elem-put-prop-ref-no-get.js" = "B4"
-"test/language/statements/for-await-of/async-func-decl-dstr-obj-prop-put-prop-ref.js" = "B4"
-"test/language/statements/for-await-of/async-func-dstr-const-async-ary-ptrn-elem-id-init-fn-name-class.js" = "B4"
-"test/language/statements/for-await-of/async-func-dstr-const-obj-ptrn-rest-val-obj.js" = "B4"
-"test/language/statements/for-await-of/async-func-dstr-let-async-ary-ptrn-elem-obj-prop-id-init.js" = "B4"
-"test/language/statements/for-await-of/async-func-dstr-var-ary-ptrn-elem-ary-val-null.js" = "B4"
-"test/language/statements/for-await-of/async-gen-decl-dstr-array-elem-nested-obj-undefined-hole.js" = "B4"
-"test/language/statements/for-await-of/async-gen-decl-dstr-obj-prop-elem-init-fn-name-fn.js" = "B4"
-"test/language/statements/for-await-of/async-gen-dstr-const-obj-ptrn-list-err.js" = "B4"
-"test/language/statements/for-await-of/async-gen-dstr-let-async-ary-ptrn-elem-ary-elision-init.js" = "B4"
-"test/language/statements/for-await-of/async-gen-dstr-let-obj-ptrn-prop-id-trailing-comma.js" = "B4"
-"test/language/statements/for-await-of/async-gen-dstr-var-async-ary-ptrn-elem-id-init-fn-name-fn.js" = "B4"
-
-["the built-in Promise"]
-"test/built-ins/Promise/withResolvers/ctx-non-ctor.js" = "B4"
-
-["the global Promise"]
-"test/built-ins/Promise/all/invoke-then-error-reject.js" = "B4"
-"test/built-ins/Promise/allSettled/invoke-then.js" = "B4"
-"test/built-ins/Promise/any/ctx-ctor.js" = "B4"
-"test/built-ins/Promise/any/species-get-error.js" = "B4"
-"test/built-ins/Promise/prototype/then/S25.4.5.3_A4.2_T2.js" = "B4"
-"test/built-ins/Promise/race/ctx-ctor.js" = "B4"
-"test/built-ins/Promise/reject-via-fn-deferred.js" = "B4"
-
 ["Annex B"]
 "test/annexB/built-ins/String/prototype/blink/this-val-tostring-err.js" = "B5"
 
@@ -308,6 +241,7 @@
 "test/built-ins/Iterator/prototype/take/prop-desc.js" = "C9"
 
 ["a module's syntax"]
+"test/language/expressions/dynamic-import/catch/nested-async-function-specifier-tostring-abrupt-rejects.js" = "M1"
 "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-sym-found.js" = "M1"
 "test/language/expressions/dynamic-import/syntax/valid/nested-arrow-import-attributes-trailing-comma-first.js" = "M1"
 "test/language/expressions/dynamic-import/usage/nested-else-import-then-eval-script-code-host-resolves-module-code.js" = "M1"
@@ -319,6 +253,7 @@
 "test/language/module-code/top-level-await/syntax/if-expr-await-expr-this.js" = "M1"
 
 ["a function made from text"]
+"test/built-ins/AsyncGeneratorFunction/instance-prototype.js" = "M2"
 "test/language/expressions/dynamic-import/eval-rqstd-once.js" = "M2"
 "test/language/statements/class/subclass/builtin-objects/GeneratorFunction/super-must-be-called.js" = "M2"
 
@@ -339,8 +274,10 @@
 "test/annexB/language/eval-code/direct/global-switch-dflt-eval-global-existing-var-update.js" = "M2"
 "test/annexB/language/eval-code/indirect/global-if-decl-else-stmt-eval-global-existing-var-update.js" = "M2"
 "test/annexB/language/eval-code/indirect/global-switch-dflt-eval-global-skip-early-err-for-of.js" = "M2"
+"test/built-ins/Promise/withResolvers/ctx-non-ctor.js" = "M2"
 "test/built-ins/String/prototype/toLowerCase/S15.5.4.16_A1_T3.js" = "M2"
 "test/built-ins/eval/no-proto.js" = "M2"
+"test/language/eval-code/direct/async-gen-func-expr-a-following-parameter-is-named-arguments-declare-arguments.js" = "M2"
 "test/language/eval-code/direct/parse-failure-1.js" = "M2"
 "test/language/expressions/object/scope-gen-meth-param-elem-var-close.js" = "M2"
 "test/language/statementList/eval-class-arrow-function-assignment-expr.js" = "M2"
@@ -360,6 +297,8 @@
 
 ["the global Atomics"]
 "test/built-ins/Atomics/notify/name.js" = "M3"
+"test/built-ins/Atomics/wait/bigint/false-for-timeout-agent.js" = "M3"
+"test/built-ins/Atomics/waitAsync/bigint/no-spurious-wakeup-on-add.js" = "M3"
 "test/built-ins/Atomics/waitAsync/validate-arraytype-before-timeout-coercion.js" = "M3"
 
 ["a regular expression"]

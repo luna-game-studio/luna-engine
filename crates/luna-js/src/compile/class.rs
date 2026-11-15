@@ -417,7 +417,7 @@ impl<'a> Compiler<'a, '_> {
         self.emit(Op::LoadNewTarget, &[target]);
         self.position(call.span);
         self.emit(Op::SuperConstruct, &[dst, parent, target, args]);
-        let index = self.funcs.iter().rposition(|f| f.kind != CodeKind::Arrow);
+        let index = self.funcs.iter().rposition(|f| !f.kind.is_arrow());
         let owner = &self.funcs[index.expect("a constructor")];
         let id = owner
             .this_cell
