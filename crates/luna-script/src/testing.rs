@@ -225,11 +225,30 @@ pub fn build_library(
     build(&make_app, dir, &find(dir)?)
 }
 
+/// The script module in directory `dir` (as [`check_script_module`] finds it) as the compiler
+/// takes it: its files, and the contract modules and API tables of the App `make_app` builds,
+/// which adds the module.
+pub fn module(
+    make_app: impl Fn() -> App,
+    dir: impl AsRef<Path>,
+) -> Result<luna_tsc::Module, String> {
+    let dir = dir.as_ref();
+    gather(&make_app, dir, &find(dir)?)
+}
+
 fn build(
     make_app: &impl Fn() -> App,
     dir: &Path,
     found: &Found,
 ) -> Result<luna_tsc::testing::Built, String> {
+    luna_tsc::testing::build(&gather(make_app, dir, found)?, &found.manifest)
+}
+
+fn gather(
+    make_app: &impl Fn() -> App,
+    dir: &Path,
+    found: &Found,
+) -> Result<luna_tsc::Module, String> {
     let app = make_app();
     let mut imported = Vec::new();
     let source = Source::Dir(dir.to_path_buf());
@@ -252,13 +271,12 @@ fn build(
         .exports(&found.module)
         .map(|e| e.apis)
         .unwrap_or_default();
-    let module = luna_tsc::Module {
+    Ok(luna_tsc::Module {
         name: found.module.clone(),
         files: program.sources.clone(),
         contracts: contracts.collect(),
         provides,
-    };
-    luna_tsc::testing::build(&module, &found.manifest)
+    })
 }
 
 /// What a test leaves: its result (a failure's message and the position it names first), the

@@ -2945,6 +2945,9 @@ version = "0.1.0"
 dependencies = [
  "luna-app",
  "luna-ecs",
+ "luna-logic",
+ "luna-physics-module",
+ "luna-scene",
  "luna-script",
  "oxc_allocator",
  "oxc_ast",

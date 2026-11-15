@@ -1,0 +1,47 @@
+# The corpus: luna's example script modules as other tools emit them, with their source maps.
+# Tests read these files; no tool runs in a build or a test. To build it again, run each tool
+# from the repository's root over each module's files, into the tool's directory here.
+
+[tool.tsc-es2020]
+tool = "tsc"
+package = "typescript"
+version = "7.0.2"
+command = "tsc --noCheck --target es2020 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2020/<module> <files>"
+
+[tool.tsc-es2022]
+tool = "tsc"
+package = "typescript"
+version = "7.0.2"
+command = "tsc --noCheck --target es2022 --module es2020 --sourceMap --outDir crates/luna-tsc/tests/emitted/tsc-es2022/<module> <files>"
+
+[tool.esbuild-es2020]
+tool = "esbuild"
+package = "esbuild"
+version = "0.28.2"
+command = "esbuild <files> --format=esm --target=es2020 --sourcemap --outdir=crates/luna-tsc/tests/emitted/esbuild-es2020/<module>"
+
+# Each module's directory under a tool's, the directory its TypeScript is in, and its files.
+[module.counter]
+name = "example.counter_js"
+source = "examples/demo/assets/modules/counter"
+files = ["counter.ts", "counter.test.ts"]
+
+[module.orbit]
+name = "example.orbit"
+source = "crates/luna-script/examples/orbit"
+files = ["orbit.ts", "orbit.test.ts"]
+
+[module.spin]
+name = "game.spin"
+source = "crates/luna-script/examples/guide"
+files = ["spin.ts", "spin.test.ts"]
+
+[module.turret]
+name = "game.turret"
+source = "crates/luna-script/examples/turret"
+files = ["turret.ts", "turret.test.ts"]
+
+[module."game.combat"]
+name = "game.combat"
+source = "examples/gameplay/scripts/combat"
+files = ["combat.ts", "combat.test.ts"]
