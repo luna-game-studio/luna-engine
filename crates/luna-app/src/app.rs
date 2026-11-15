@@ -617,6 +617,21 @@ impl App {
         operations.filter(|(_, list)| !list.is_empty()).collect()
     }
 
+    /// The translations into `lang` of every enabled module, by module, whatever file each came
+    /// from: what a pack ships, as a JSON object keyed by entry id holding each translation's
+    /// text under its keys (`summary`, `keywords`, `goal`, `steps`, `details`,
+    /// `examples.<n>.title`) and its `source`.
+    pub fn translations(&mut self, lang: &str) -> Vec<(String, serde_json::Value)> {
+        let modules = self.docs.modules();
+        let tables = modules.map(|(m, d)| {
+            let own = d.translations.iter().filter(|t| t.lang == lang);
+            let table = own.map(|t| (t.entry.id.clone(), crate::docs::table(t)));
+            (m.to_string(), table.collect::<serde_json::Map<_, _>>())
+        });
+        let tables = tables.filter(|(_, table)| !table.is_empty());
+        tables.map(|(m, t)| (m, serde_json::Value::Object(t))).collect()
+    }
+
     /// Runs `f` with the context of an enabled module, as during its `load`: what `f` registers is
     /// owned by the module and removed when it is disabled.
     pub fn with_module<R>(

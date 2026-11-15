@@ -225,7 +225,7 @@ const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"
 
 #[test]
 fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
-    let pack = cook_docs("pack-docs", &format!("{WEB}docs = true\n"));
+    let pack = cook_docs("pack-docs", &format!("{WEB}docs = [en]\n"));
     let operations = |module: &str| -> Vec<luna_app::DocEntry> {
         let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
         assert_eq!(entry.kind, "docs");
@@ -263,10 +263,81 @@ fn cook_ships_the_operations_it_is_handed() {
     };
     let package = luna_scene::Package::from_text(WEB).unwrap();
     let handed = [("game.x".to_string(), vec![op.clone()])];
-    let cooked = luna_scene::cook(&mut app.registry, &package, &handed).unwrap();
+    let cooked = luna_scene::cook(&mut app.registry, &package, &handed, &[]).unwrap();
     let pack = Pack::read(cooked.pack).unwrap();
     let entry = pack.get_path("docs/game.x.json");
     let list: Option<Vec<luna_app::DocEntry>> =
         entry.map(|e| serde_json::from_slice(e.data).unwrap());
     assert_eq!(list, Some(vec![op]));
+}
+
+/// The `source` line's value in a translated operation file's front matter.
+fn source_in(file: &str) -> &str {
+    let line = file.lines().find_map(|l| l.strip_prefix("source = "));
+    line.unwrap().trim_matches('"')
+}
+
+#[test]
+fn a_package_listing_zh_hans_holds_each_module_s_translations_as_json() {
+    let (root, mut app) = docs_project("pack-zh-hans", &format!("{WEB}docs = [en, zh-Hans]\n"));
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    let pack = Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
+    let translations = |module: &str| -> (String, serde_json::Value) {
+        let entry = pack.get_path(&format!("docs/{module}.zh-Hans.json")).unwrap();
+        assert_eq!(entry.kind, "docs");
+        let text = String::from_utf8(entry.data.to_vec()).unwrap();
+        let table = serde_json::from_str(&text).unwrap();
+        (text, table)
+    };
+    let ids = |table: &serde_json::Value| -> Vec<String> {
+        table.as_object().unwrap().keys().cloned().collect()
+    };
+
+    let (text, scene) = translations("luna.scene");
+    assert_eq!(ids(&scene), ["op.scene.save_load"]);
+    let served = app
+        .invoke(
+            "docs.get",
+            serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-Hans" }),
+        )
+        .unwrap();
+    let op = &scene["op.scene.save_load"];
+    assert_eq!(op["summary"], served["entry"]["summary"]);
+    assert_eq!(op["keywords"], served["entry"]["keywords"]);
+    assert!(op["summary"].as_str().unwrap().contains("场景"), "{op}");
+    let file = include_str!("../docs/save_load.zh-Hans.md");
+    assert_eq!(op["source"], source_in(file));
+    assert!(
+        op.get("goal").is_none() && op.get("steps").is_none(),
+        "a translation of front matter only holds no body: {op}"
+    );
+    assert!(
+        text.starts_with(r#"{"op.scene.save_load":{"keywords":["#),
+        "keys sorted: {text}"
+    );
+
+    let (_, assets) = translations("luna.assets");
+    assert_eq!(
+        ids(&assets),
+        ["op.assets.edit_files", "op.assets.residency"]
+    );
+    let (_, core) = translations("luna.core");
+    assert!(ids(&core).contains(&"op.docs.find".to_string()));
+    assert!(
+        pack.get_path("docs/luna.scene.json").is_some(),
+        "the English ships with its translations"
+    );
+}
+
+#[test]
+fn a_package_listing_only_en_holds_no_translation() {
+    let pack = cook_docs("pack-only-en", &format!("{WEB}docs = [en]\n"));
+    assert!(pack.get_path("docs/luna.scene.json").is_some());
+    let translated: Vec<&str> = pack
+        .entries()
+        .map(|e| e.path)
+        .filter(|p| p.ends_with(".zh-Hans.json"))
+        .collect();
+    assert!(translated.is_empty(), "{translated:?}");
 }

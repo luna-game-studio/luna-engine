@@ -307,6 +307,18 @@ pub(crate) fn english_view(e: &DocEntry) -> Value {
     Value::Object(view)
 }
 
+/// Translation `t` in the table form a pack holds: the text it translates under the keys of an
+/// English view (example titles, no code), and its `source`.
+pub(crate) fn table(t: &Translation) -> Value {
+    let text = DocEntry {
+        kind: String::new(),
+        ..t.entry.clone()
+    };
+    let mut table = english_view(&text);
+    table["source"] = json!(t.source);
+    table
+}
+
 /// The `source` a translation of `e` made now writes: the FNV-1a 64 hash of its English view, as
 /// 16 lower-case hex digits.
 pub(crate) fn source_of(e: &DocEntry) -> String {
@@ -445,7 +457,9 @@ impl Parsed {
 #[derive(Default)]
 pub(crate) struct DocStore {
     root: Option<PathBuf>,
-    /// A packed project's operations, as JSON by module: they replace the modules' Markdown.
+    /// A packed project's docs as JSON, by module (`luna.scene`: its operations) and by module
+    /// and language (`luna.scene.zh-Hans`: its translations): they replace the modules'
+    /// Markdown.
     packed: Option<HashMap<String, String>>,
     modules: Vec<ModuleDocs>,
     version: u64,
@@ -483,6 +497,8 @@ impl DocStore {
 
     /// `(module, docs)` of every loaded module, parsing what was not parsed yet.
     pub(crate) fn modules(&mut self) -> impl Iterator<Item = (&str, &Parsed)> {
+        let names: std::collections::HashSet<String> =
+            self.modules.iter().map(|m| m.module.clone()).collect();
         let todo: Vec<&mut ModuleDocs> = self
             .modules
             .iter_mut()
@@ -498,6 +514,18 @@ impl DocStore {
             match serde_json::from_str::<Vec<DocEntry>>(json) {
                 Ok(operations) => docs.entries.extend(operations),
                 Err(e) => (docs.errors).push(format!("docs/{}.json in the pack: {e}", m.module)),
+            }
+            // `<module>.<lang>` holds translations, unless it names a loaded module itself.
+            for (key, json) in packed.iter().filter(|(k, _)| !names.contains(*k)) {
+                let lang = key.strip_prefix(m.module.as_str()).and_then(|r| r.strip_prefix('.'));
+                let Some(lang) = lang.filter(|l| crate::lang::parse(l).is_ok_and(|c| c == *l))
+                else {
+                    continue;
+                };
+                match packed_translations(key, lang, json) {
+                    Ok(t) => docs.translations.extend(t),
+                    Err(e) => docs.errors.push(format!("docs/{key}.json in the pack: {e}")),
+                }
             }
             docs
         });
@@ -556,6 +584,60 @@ impl DocStore {
                 .map(|d| (d.module.clone(), capability_entry(d)))
         })
     }
+}
+
+/// The translations a pack holds as `docs/<key>.json`, in the table form `table` writes.
+fn packed_translations(
+    key: &str,
+    lang: &str,
+    json: &str,
+) -> Result<Vec<Translation>, serde_json::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Table {
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        details: String,
+        #[serde(default)]
+        keywords: Vec<String>,
+        #[serde(default)]
+        goal: String,
+        #[serde(default)]
+        steps: Vec<String>,
+        #[serde(default)]
+        examples: std::collections::BTreeMap<usize, Title>,
+        source: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Title {
+        title: String,
+    }
+    let tables: HashMap<String, Table> = serde_json::from_str(json)?;
+    let translation = |(id, t): (String, Table)| {
+        let count = t.examples.keys().next_back().map_or(0, |n| n + 1);
+        let mut examples = vec![DocExample::default(); count];
+        t.examples.into_iter().for_each(|(n, x)| examples[n].title = x.title);
+        let entry = DocEntry {
+            id,
+            summary: t.summary,
+            details: t.details,
+            keywords: t.keywords,
+            goal: t.goal,
+            steps: t.steps,
+            examples,
+            ..Default::default()
+        };
+        Translation {
+            lang: lang.to_string(),
+            file: format!("docs/{key}.json"),
+            entry,
+            source: t.source,
+            ..Default::default()
+        }
+    };
+    Ok(tables.into_iter().map(translation).collect())
 }
 
 fn capability_entry(d: &CapabilityDesc) -> DocEntry {

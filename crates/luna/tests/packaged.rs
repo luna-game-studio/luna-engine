@@ -157,3 +157,39 @@ fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
     let reference = app.invoke("docs.get", serde_json::json!({ "id": "scene.load" }));
     assert!(reference.is_ok(), "reference entries come from the modules");
 }
+
+#[test]
+fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-translations");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    std::fs::write(root.join("project.luna"), project).unwrap();
+    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
+                   docs = [en, zh-Hans]\n";
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let mut native = Project::open(root.join("project.luna"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    native
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+
+    let mut packed = Project::open(root.join("web.lpk"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    let ask = serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-Hans" });
+    let served = packed.invoke("docs.get", ask.clone()).unwrap();
+    assert_eq!(served["entry"]["lang"], "zh-Hans", "{served}");
+    assert!(
+        served["entry"].get("stale").is_none(),
+        "as fresh as the native store serves it: {served}"
+    );
+    assert_eq!(served, native.invoke("docs.get", ask).unwrap());
+    let found = packed
+        .invoke("docs.search", serde_json::json!({ "query": "预制体" }))
+        .unwrap();
+    assert_eq!(found["hits"][0]["id"], "op.scene.save_load", "{found}");
+}
