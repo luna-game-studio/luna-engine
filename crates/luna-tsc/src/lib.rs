@@ -241,7 +241,9 @@ fn build_at(path: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>
         .into_iter()
         .find(|e| dir.join(e).is_file())
         .ok_or_else(|| format!("{manifest}: no `{stem}.ts` or `{stem}.js` beside it"))?;
-    // The entry and every file it reaches by relative imports, in the order they are read.
+    // The entry and every file it reaches by relative imports, as `luna.script` reads the
+    // module: the same files under the same paths, so the library holds the fingerprint of
+    // the module the host loads. An `import type` reaches nothing.
     let mut files: Vec<(String, String)> = Vec::new();
     let mut queue = vec![entry];
     while let Some(file) = queue.pop() {
@@ -256,15 +258,27 @@ fn build_at(path: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>
             SourceType::mjs()
         };
         let parsed = Parser::new(&allocator, &text, ty.with_module(true)).parse();
-        for spec in parsed.module_record.requested_modules.keys() {
-            if !(spec.starts_with("./") || spec.starts_with("../")) {
+        for (spec, uses) in &parsed.module_record.requested_modules {
+            let relative = spec.starts_with("./") || spec.starts_with("../");
+            if !relative || uses.iter().all(|u| u.is_type) {
                 continue;
             }
-            let base = Path::new(&file)
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(spec.as_str());
-            let base = base.to_string_lossy().replace('\\', "/");
+            // The path from the module's directory, without `.` and `..`.
+            let mut parts: Vec<&str> = file.split('/').collect();
+            parts.pop();
+            for part in spec.split('/') {
+                match part {
+                    "." | "" => {}
+                    ".." => {
+                        let left = parts.pop();
+                        left.ok_or_else(|| {
+                            format!("{file}: `{spec}` leaves the module's directory")
+                        })?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            let base = parts.join("/");
             let ts = base.strip_suffix(".js").map(|b| format!("{b}.ts"));
             let found = [
                 Some(base.clone()),
@@ -309,30 +323,52 @@ mod tests {
         write("m.luna", "[module t.build]\nversion = \"0.1.0\"\n");
         write(
             "m.ts",
-            "import { twice } from \"./lib/math\";\nexport function load(): void { twice(1); }\n",
+            "import { twice } from \"./lib/math\";\nimport type { Count } from \"./types\";\n\
+             export function load(): void { const n: Count = 1; twice(n); }\n",
         );
         write(
             "lib/math.ts",
-            "export function twice(x: number): number { return [x].length; }\n",
+            "import { one } from \"../lib/./one.js\";\n\
+             export function twice(x: number): number { return [x].length + one; }\n",
         );
+        write("lib/one.ts", "export const one = 1;\n");
+        write("types.ts", "export type Count = number;\n");
         let lines = super::build_at(&dir.join("m.luna"), &dir).unwrap();
         let read: Vec<&String> = lines
             .iter()
             .filter(|l| l.starts_with("cargo:rerun-if-changed="))
             .collect();
-        assert_eq!(read.len(), 3, "{lines:?}");
+        // The manifest and the files the module runs: not the one it imports types from.
+        assert_eq!(read.len(), 4, "{lines:?}");
         let warned: Vec<&String> = lines
             .iter()
             .filter(|l| l.starts_with("cargo:warning="))
             .collect();
         assert_eq!(warned.len(), 1, "{lines:?}");
         assert!(
-            warned[0].contains("lib/math.ts:1:8 'twice' runs interpreted"),
+            warned[0].contains("=lib/math.ts:2:8 'twice' runs interpreted"),
             "{}",
             warned[0]
         );
         let rust = std::fs::read_to_string(dir.join("luna_compiled.rs")).unwrap();
         assert!(rust.contains("pub const COMPILED: luna_abi::Compiled"));
+        // The library holds the fingerprint of the module as the host reads it: the same
+        // files under the same paths.
+        let host = || {
+            let mut app = luna_app::App::new();
+            app.add_module(luna_script::ScriptHost).unwrap();
+            app
+        };
+        let loaded = luna_script::testing::module(host, &dir).unwrap();
+        let mut paths: Vec<&str> = loaded.files.iter().map(|(p, _)| p.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, ["lib/math.ts", "lib/one.ts", "m.ts"]);
+        let files: Vec<(&str, &str)> = (loaded.files.iter())
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        assert!(loaded.contracts.is_empty());
+        let of = super::fingerprint(&loaded.name, &files, &[]);
+        assert!(rust.contains(&format!("{of:016x}")), "no {of:016x}");
         assert!(dir.join("report.json").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
