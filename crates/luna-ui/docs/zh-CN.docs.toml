@@ -1,6 +1,6 @@
 # luna.ui 文档的简体中文译文。
 ["luna-ui::UiA11y"]
-summary = "无障碍覆盖：`role` 是角色名称的符号（`a11y::ROLES`；0 保留节点的组件给出的角色），`live` 是变化如何被朗读（`a11y::LIVE_*`）。"
+summary = "无障碍覆盖：`role` 是角色名称的符号（`a11y::ROLES`；0 保留节点的组件给出的角色），`live` 决定如何朗读变化（`a11y::LIVE_*`）。"
 keywords = ["无障碍", "屏幕阅读器", "无障碍角色", "朗读"]
 source = "79682f31126dc1ba"
 
@@ -106,7 +106,7 @@ source = "025aeea7fed0dcd3"
 summary = "由 `luna.ui` 写入：控件显示的颜色（`shown`；与它不同的 `UiColorPicker::color` 是从外部写入的）。"
 keywords = ["取色器状态"]
 details = '''
-由 `luna.ui` 写入：控件显示的颜色（`shown`；与它不同的 `UiColorPicker::color` 是从外部写入的），它的归一化部分和以档（stop）计的强度，为了让色相在灰色时得以保留而记下的 HSV 和 OKHSL，每种模式（HSV、OKHSL）各自保留的色相和饱和度，使用吸管之前的颜色，按键重复系数，正在拖动哪个形状控件（1 main，2 bar），以及构建部件时所用的模式和形状。
+由 `luna.ui` 写入：控件显示的颜色（`shown`；与它不同的 `UiColorPicker::color` 是从外部写入的），它的归一化部分和以档计的强度，为了让色相在灰色时得以保留而记下的 HSV 和 OKHSL，每种模式（HSV、OKHSL）各自保留的色相和饱和度，使用吸管之前的颜色，按键重复系数，正在拖动哪个形状控件（1 main，2 bar），以及构建部件时所用的模式和形状。
 '''
 source = "ad5a2f70210a87a8"
 
@@ -1023,7 +1023,7 @@ title = "界面统计"
 summary = "报告最后一帧做了多少 UI 工作：测量、排布和绘制的节点数、图元、批次、绘制调用、上传字节数、时间。"
 keywords = ["界面统计", "界面性能", "绘制调用"]
 details = '''
-`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随宽度重新计算；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。
+`layout.nodes` 统计根节点下的节点；`measured` 和 `arranged` 是上一次布局访问的节点（没有变化时为 0）；`rounds` 大于 1 表示高度跟随了宽度；`rounds_overflow` 统计把这类工作留给下一帧的帧数。`draw.painted_nodes` 统计绘制被重建的节点（没有变化的帧不绘制也不上传）；`draw.draws` 每个批次一次，与节点数无关；没有渲染器运行时，绘制计数器为 0。
 '''
 examples.1.title = "最后一帧的计数器"
 source = "663d3f27b86c42bf"
