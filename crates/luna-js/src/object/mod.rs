@@ -37,11 +37,12 @@ pub enum Class {
     BoundFunction,
     Arguments,
     Error,
-    Boolean,
-    Number,
-    String,
-    Symbol,
-    BigInt,
+    /// A wrapper of the boolean it holds; so the next four of their primitives.
+    Boolean(Value),
+    Number(Value),
+    String(Value),
+    Symbol(Value),
+    BigInt(Value),
     Date,
     RegExp,
     Map,
@@ -117,6 +118,11 @@ impl Trace for JsObject {
         match &self.class {
             Class::Array(Some(elements)) => elements.iter().for_each(|value| tracer.value(value)),
             Class::Function(function) => function.trace(tracer),
+            Class::Boolean(value)
+            | Class::Number(value)
+            | Class::String(value)
+            | Class::Symbol(value)
+            | Class::BigInt(value) => tracer.value(value),
             _ => {}
         }
     }
@@ -229,8 +235,8 @@ enum Own {
     Element(u32),
 }
 
-/// The integer `number` as a value: an int32 when it is one.
-pub(crate) fn length_value(number: u32) -> Value {
+/// The unsigned integer `number` as a value: an int32 when it is one.
+pub fn length_value(number: u32) -> Value {
     i32::try_from(number).map_or_else(|_| Value::number(f64::from(number)), Value::int32)
 }
 

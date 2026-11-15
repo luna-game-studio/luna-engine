@@ -51,6 +51,22 @@ impl Atom {
     pub const SYMBOL_TO_PRIMITIVE: Atom = Atom(24);
     pub const SYMBOL_TO_STRING_TAG: Atom = Atom(25);
     pub const SYMBOL_UNSCOPABLES: Atom = Atom(26);
+    pub const DEFAULT: Atom = Atom(27);
+    pub const NUMBER: Atom = Atom(28);
+    pub const STRING: Atom = Atom(29);
+    pub const UNDEFINED: Atom = Atom(30);
+    pub const OBJECT: Atom = Atom(31);
+    pub const FUNCTION: Atom = Atom(32);
+    pub const BOOLEAN: Atom = Atom(33);
+    pub const SYMBOL: Atom = Atom(34);
+    pub const BIGINT: Atom = Atom(35);
+    pub const NULL: Atom = Atom(36);
+    pub const TRUE: Atom = Atom(37);
+    pub const FALSE: Atom = Atom(38);
+    pub const NAN: Atom = Atom(39);
+    pub const INFINITY: Atom = Atom(40);
+    pub const ARGUMENTS: Atom = Atom(41);
+    pub const CALLEE: Atom = Atom(42);
 
     /// The atom of the integer `index`, when it is below 2^31.
     pub const fn from_index(index: u32) -> Option<Atom> {
@@ -78,7 +94,7 @@ impl Atom {
     /// Whether the atom needs no entry kept for it: an integer, or one of the names and
     /// symbols every table starts with.
     pub const fn is_fixed(self) -> bool {
-        self.0 & INDEX != 0 || (self.0 as usize) < NAMES.len() + SYMBOLS.len()
+        self.0 & INDEX != 0 || (self.0 as usize) < FIXED
     }
 }
 
@@ -216,6 +232,29 @@ const SYMBOLS: [&str; 13] = [
     "Symbol.unscopables",
 ];
 
+/// The strings of the predefined names after the symbols, in the order of their ids.
+const MORE_NAMES: [&str; 16] = [
+    "default",
+    "number",
+    "string",
+    "undefined",
+    "object",
+    "function",
+    "boolean",
+    "symbol",
+    "bigint",
+    "null",
+    "true",
+    "false",
+    "NaN",
+    "Infinity",
+    "arguments",
+    "callee",
+];
+
+/// How many atoms every table starts with and never drops.
+const FIXED: usize = NAMES.len() + SYMBOLS.len() + MORE_NAMES.len();
+
 /// What an atom stands for.
 pub enum Key<'a> {
     /// An integer below 2^31.
@@ -258,6 +297,9 @@ impl AtomTable {
         for description in SYMBOLS {
             let description = JsString::from_str(heap, description);
             table.symbol(heap, Some(description));
+        }
+        for name in MORE_NAMES {
+            table.intern(&JsString::from_str(heap, name));
         }
         table
     }
@@ -337,7 +379,7 @@ impl AtomTable {
     /// Drops every entry that nothing but this table refers to, in the order of the ids,
     /// and keeps the ids for the entries made next. The predefined ones stay.
     pub fn sweep(&mut self) {
-        for id in NAMES.len() + SYMBOLS.len()..self.entries.len() {
+        for id in FIXED..self.entries.len() {
             let unused = match &self.entries[id] {
                 // The table itself refers to a string twice: here and in `strings`.
                 Some(Entry::String(string)) => string.references() == 2,

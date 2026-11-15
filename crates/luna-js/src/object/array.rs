@@ -198,9 +198,13 @@ impl Runtime {
 
     /// The number a new `length` is given as.
     fn to_length_number(&mut self, value: &Value) -> Result<f64, Exception> {
-        match value.as_number() {
-            Some(number) => Ok(number),
-            None => Err(self.type_error("an array's length is set to a number")),
-        }
+        // ToUint32 and ToNumber of the same value: each runs the value's conversion.
+        let first = self.to_number(value)?;
+        let second = self.to_number(value)?;
+        Ok(if luna_js_num::to_uint32(first) as f64 == second {
+            second
+        } else {
+            f64::NAN
+        })
     }
 }

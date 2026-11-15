@@ -240,6 +240,22 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
         (Atom::TO_STRING, 11, "toString"),
         (Atom::VALUE_OF, 12, "valueOf"),
         (Atom::MESSAGE, 13, "message"),
+        (Atom::DEFAULT, 27, "default"),
+        (Atom::NUMBER, 28, "number"),
+        (Atom::STRING, 29, "string"),
+        (Atom::UNDEFINED, 30, "undefined"),
+        (Atom::OBJECT, 31, "object"),
+        (Atom::FUNCTION, 32, "function"),
+        (Atom::BOOLEAN, 33, "boolean"),
+        (Atom::SYMBOL, 34, "symbol"),
+        (Atom::BIGINT, 35, "bigint"),
+        (Atom::NULL, 36, "null"),
+        (Atom::TRUE, 37, "true"),
+        (Atom::FALSE, 38, "false"),
+        (Atom::NAN, 39, "NaN"),
+        (Atom::INFINITY, 40, "Infinity"),
+        (Atom::ARGUMENTS, 41, "arguments"),
+        (Atom::CALLEE, 42, "callee"),
     ];
     for (atom, id, text) in names {
         assert_eq!(atom.id(), id, "{text}");
@@ -275,7 +291,7 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
     // The first name a table is given takes the id after them, in every table; a string
     // that reads as a symbol's description is a name like any other.
     let first = atoms.intern(&JsString::from_str(&mut heap, "Symbol.iterator"));
-    assert_eq!(first.atom().id(), 27);
+    assert_eq!(first.atom().id(), 43);
     assert_ne!(first, Atom::SYMBOL_ITERATOR);
     let mut other = AtomTable::new(&mut heap);
     assert_eq!(
@@ -283,7 +299,7 @@ fn well_known_atoms_are_predefined_with_fixed_ids() {
             .intern(&JsString::from_str(&mut heap, "anything"))
             .atom()
             .id(),
-        27
+        43
     );
 
     // A symbol is an atom of its own each time, with the description it was given or none.

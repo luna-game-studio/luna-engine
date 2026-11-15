@@ -1,0 +1,586 @@
+//! The test262 runner: reads each test's front matter, runs it with its harness files in
+//! every mode it asks for, and counts the outcomes per directory.
+//!
+//! In scope are the tests of `test/built-ins`, `test/language` and `test/annexB` whose
+//! every feature tag `features.toml` calls "in". A test in scope passes, fails, or is a
+//! known failure: one `known_failures.toml` lists with its reason. A listed test that
+//! passes fails the run, so the list only shrinks.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use super::{Host, text};
+use crate::atom::Atom;
+use crate::front::Goal;
+use crate::heap::Value;
+use crate::object::JsObject;
+use crate::runtime::Exception;
+use crate::string::JsString;
+
+/// The script that fetches test262 and official QuickJS at the pinned commits.
+const FETCH: &str = "tools/fetch-js-sources.sh";
+/// The directories of `test/` that are in scope.
+const DIRECTORIES: [&str; 3] = ["annexB", "built-ins", "language"];
+/// How many back-edges and calls a test may run: one that loops for ever fails instead.
+const STEPS: u64 = 50_000_000;
+/// The stack of a thread that runs tests.
+const STACK: usize = 256 << 20;
+
+/// Where test262 is: `test262` in the directory `LUNA_JS_SOURCES` names, or in
+/// `~/.cache/luna`. Fails, naming the script that fetches it, when it is not there.
+pub fn sources() -> Result<PathBuf, String> {
+    sources_in(std::env::var_os("LUNA_JS_SOURCES").map(PathBuf::from))
+}
+
+/// [`sources`], with what `LUNA_JS_SOURCES` is set to.
+pub fn sources_in(named: Option<PathBuf>) -> Result<PathBuf, String> {
+    let root = match named {
+        Some(root) => root,
+        None => {
+            let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+            PathBuf::from(home).join(".cache/luna")
+        }
+    };
+    let test262 = root.join("test262");
+    match test262.join("test").is_dir() && test262.join("harness").is_dir() {
+        true => Ok(test262),
+        false => Err(format!(
+            "test262 is not at {}: run {FETCH}",
+            test262.display()
+        )),
+    }
+}
+
+/// How a test ended: `None` when it is out of scope, else whether it passed or why not.
+type Ended = Option<Result<(), String>>;
+
+/// The tables of a file of `[section]` headers and `"key" = "value"` lines: what
+/// `features.toml` and `known_failures.toml` are written in.
+fn tables(toml: &str) -> Result<HashMap<String, BTreeMap<String, String>>, String> {
+    let mut tables: HashMap<String, BTreeMap<String, String>> = HashMap::new();
+    let mut section = String::new();
+    for (number, line) in toml.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            section = name.to_string();
+            tables.entry(section.clone()).or_default();
+            continue;
+        }
+        let quoted = |part: &str| {
+            let part = part.trim();
+            part.strip_prefix('"')?
+                .strip_suffix('"')
+                .map(str::to_string)
+        };
+        let pair = line
+            .split_once(" = ")
+            .and_then(|(key, value)| Some((quoted(key)?, quoted(value)?)));
+        let (key, value) =
+            pair.ok_or_else(|| format!("line {}: expected \"key\" = \"value\"", number + 1))?;
+        tables
+            .entry(section.clone())
+            .or_default()
+            .insert(key, value);
+    }
+    Ok(tables)
+}
+
+/// What a test's front matter says.
+#[derive(Default, Debug)]
+pub struct Metadata {
+    /// The harness files to run before the test, besides the two every test gets.
+    pub includes: Vec<String>,
+    pub flags: Vec<String>,
+    pub features: Vec<String>,
+    /// The phase and the error's constructor, when the test is to fail.
+    pub negative: Option<(String, String)>,
+}
+
+/// Reads the YAML between `/*---` and `---*/`, as far as test262 uses YAML: lists in
+/// brackets or as `- item` lines, and the two keys of `negative`.
+pub fn metadata(source: &str) -> Metadata {
+    let mut metadata = Metadata::default();
+    let Some(yaml) = source
+        .split_once("/*---")
+        .and_then(|(_, rest)| rest.split_once("---*/"))
+    else {
+        return metadata;
+    };
+    let mut key = "";
+    for line in yaml.0.lines() {
+        let (indented, line) = (line.starts_with([' ', '\t']), line.trim());
+        if let (true, Some(item)) = (indented, line.strip_prefix("- ")) {
+            let list = match key {
+                "includes" => &mut metadata.includes,
+                "flags" => &mut metadata.flags,
+                "features" => &mut metadata.features,
+                _ => continue,
+            };
+            list.push(item.trim().to_string());
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if indented {
+            if key == "negative" {
+                let negative = metadata.negative.get_or_insert_default();
+                match name {
+                    "phase" => negative.0 = value.to_string(),
+                    "type" => negative.1 = value.to_string(),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        key = name;
+        let items = value
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split(',');
+        let items = items
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty());
+        match name {
+            "includes" => metadata.includes.extend(items),
+            "flags" => metadata.flags.extend(items),
+            "features" => metadata.features.extend(items),
+            _ => {}
+        }
+    }
+    metadata
+}
+
+/// How a test in scope ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outcome {
+    Passed,
+    Failed,
+    /// Failed, and `known_failures.toml` lists it.
+    Known,
+}
+
+/// The counts of a directory.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub passed: u32,
+    pub failed: u32,
+    pub known: u32,
+    /// Out of scope: a feature tag or a path `features.toml` keeps out.
+    pub skipped: u32,
+}
+
+impl Counts {
+    /// How many tests are in scope.
+    pub fn scope(&self) -> u32 {
+        self.passed + self.failed + self.known
+    }
+
+    fn add(&mut self, other: Counts) {
+        self.passed += other.passed;
+        self.failed += other.failed;
+        self.known += other.known;
+        self.skipped += other.skipped;
+    }
+}
+
+/// What a run found.
+#[derive(Default, Debug)]
+pub struct Report {
+    /// The counts of each directory two levels below `test/`.
+    pub directories: BTreeMap<String, Counts>,
+    /// Each test in scope that failed and is not a known failure, with why.
+    pub failures: Vec<(String, String)>,
+}
+
+impl Report {
+    /// The counts of every directory whose name starts with `prefix`.
+    pub fn counts(&self, prefix: &str) -> Counts {
+        let mut total = Counts::default();
+        let within = self
+            .directories
+            .iter()
+            .filter(|(directory, _)| directory.starts_with(prefix));
+        within.for_each(|(_, counts)| total.add(*counts));
+        total
+    }
+
+    /// The report as JSON: the totals, then each directory.
+    pub fn json(&self) -> String {
+        let row = |counts: Counts| {
+            let Counts {
+                passed,
+                failed,
+                known,
+                skipped,
+            } = counts;
+            format!(
+                "{{\"passed\": {passed}, \"failed\": {failed}, \"known\": {known}, \"skipped\": {skipped}}}"
+            )
+        };
+        let mut json = format!(
+            "{{\n  \"total\": {},\n  \"directories\": {{\n",
+            row(self.counts(""))
+        );
+        let rows: Vec<String> = self
+            .directories
+            .iter()
+            .map(|(name, counts)| format!("    \"{name}\": {}", row(*counts)))
+            .collect();
+        let _ = write!(json, "{}\n  }}\n}}\n", rows.join(",\n"));
+        json
+    }
+}
+
+/// A run of tests.
+pub struct Run {
+    /// The checkout of test262.
+    pub test262: PathBuf,
+    /// `features.toml`'s text.
+    pub features: String,
+    /// `known_failures.toml`'s text.
+    pub known_failures: String,
+    /// The tests to run, as paths from the checkout (`test/language/…`); every test of
+    /// the directories in scope when `None`.
+    pub only: Option<Vec<String>>,
+}
+
+impl Run {
+    /// A run over the checkout [`sources`] finds, with the two files of this crate.
+    pub fn at_the_pin() -> Result<Run, String> {
+        let crate_files = Path::new(env!("CARGO_MANIFEST_DIR")).join("test262");
+        let read = |name: &str| {
+            fs::read_to_string(crate_files.join(name)).map_err(|error| format!("{name}: {error}"))
+        };
+        Ok(Run {
+            test262: sources()?,
+            features: read("features.toml")?,
+            known_failures: read("known_failures.toml")?,
+            only: None,
+        })
+    }
+
+    /// Every test file of the directories in scope, sorted.
+    pub fn list(&self) -> Result<Vec<String>, String> {
+        let mut tests = Vec::new();
+        let mut pending: Vec<PathBuf> = DIRECTORIES
+            .iter()
+            .map(|directory| self.test262.join("test").join(directory))
+            .collect();
+        while let Some(directory) = pending.pop() {
+            let entries = fs::read_dir(&directory)
+                .map_err(|error| format!("{}: {error}", directory.display()))?;
+            for entry in entries {
+                let path = entry.map_err(|error| error.to_string())?.path();
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if name.ends_with(".js") && !name.contains("_FIXTURE") {
+                    let relative = path
+                        .strip_prefix(&self.test262)
+                        .expect("under the checkout");
+                    tests.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        tests.sort();
+        Ok(tests)
+    }
+
+    /// Why `path` with these features is out of scope, when it is. Fails on a feature tag
+    /// `features.toml` does not name.
+    fn out_of_scope(
+        tables: &HashMap<String, BTreeMap<String, String>>,
+        path: &str,
+        features: &[String],
+    ) -> Result<bool, String> {
+        let empty = BTreeMap::new();
+        let known = tables.get("features").unwrap_or(&empty);
+        let mut out = tables
+            .get("paths")
+            .unwrap_or(&empty)
+            .keys()
+            .any(|prefix| path.starts_with(prefix.as_str()));
+        for feature in features {
+            match known.get(feature) {
+                Some(status) => out |= status != "in",
+                None => {
+                    return Err(format!(
+                        "features.toml does not classify the feature '{feature}' ({path})"
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tests of the run that are in scope, sorted.
+    pub fn scope(&self) -> Result<Vec<String>, String> {
+        let tables = tables(&self.features)?;
+        let mut scope = Vec::new();
+        for path in self.list()? {
+            let source = fs::read_to_string(self.test262.join(&path))
+                .map_err(|error| format!("{path}: {error}"))?;
+            if !Run::out_of_scope(&tables, &path, &metadata(&source).features)? {
+                scope.push(path);
+            }
+        }
+        Ok(scope)
+    }
+
+    /// Runs the tests on `threads` threads. Fails when a feature tag is not classified, or
+    /// when a test listed as a known failure passes.
+    pub fn run(&self, threads: usize) -> Result<Report, String> {
+        let features = tables(&self.features)?;
+        let known = tables(&self.known_failures)?;
+        let known: BTreeMap<&String, &String> = known.values().flatten().collect();
+        let tests = match &self.only {
+            Some(only) => only.clone(),
+            None => self.list()?,
+        };
+        let next = AtomicUsize::new(0);
+        // For each test: whether it is in scope, and how it ended.
+        let results: Mutex<Vec<(usize, Result<Ended, String>)>> = Mutex::default();
+        thread::scope(|scope| {
+            for _ in 0..threads.max(1) {
+                let worker = || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = tests.get(index) else { break };
+                        let result = self.one(&features, path);
+                        results
+                            .lock()
+                            .expect("no worker panics")
+                            .push((index, result));
+                    }
+                };
+                let spawned = thread::Builder::new()
+                    .stack_size(STACK)
+                    .spawn_scoped(scope, worker);
+                spawned.expect("a thread to run tests on");
+            }
+        });
+        let mut results = results.into_inner().expect("no worker panics");
+        results.sort_by_key(|(index, _)| *index);
+
+        let mut report = Report::default();
+        let mut fixed = Vec::new();
+        for (index, result) in results {
+            let path = &tests[index];
+            let directory: Vec<&str> = path.split('/').skip(1).take(2).collect();
+            let directory = directory.join("/");
+            let directory = directory.trim_end_matches(".js");
+            let counts = report.directories.entry(directory.to_string()).or_default();
+            match (result?, known.get(path)) {
+                (None, _) => counts.skipped += 1,
+                (Some(Ok(())), None) => counts.passed += 1,
+                (Some(Ok(())), Some(_)) => fixed.push(path.clone()),
+                (Some(Err(_)), Some(_)) => counts.known += 1,
+                (Some(Err(why)), None) => {
+                    counts.failed += 1;
+                    report.failures.push((path.clone(), why));
+                }
+            }
+        }
+        match fixed.is_empty() {
+            true => Ok(report),
+            false => Err(format!(
+                "listed as a known failure but passes: {}",
+                fixed.join(", ")
+            )),
+        }
+    }
+
+    /// Runs one test: `None` when it is out of scope, else how it ended.
+    fn one(
+        &self,
+        features: &HashMap<String, BTreeMap<String, String>>,
+        path: &str,
+    ) -> Result<Ended, String> {
+        let source = fs::read_to_string(self.test262.join(path))
+            .map_err(|error| format!("{path}: {error}"))?;
+        let metadata = metadata(&source);
+        if Run::out_of_scope(features, path, &metadata.features)? {
+            return Ok(None);
+        }
+        let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
+        let modes: &[bool] = match () {
+            () if flag("raw") || flag("module") || flag("noStrict") => &[false],
+            () if flag("onlyStrict") => &[true],
+            () => &[false, true],
+        };
+        for strict in modes {
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                self.in_mode(path, &source, &metadata, *strict)
+            }));
+            let ran = ran.unwrap_or_else(|panic| {
+                let message = panic.downcast_ref::<String>().map(String::as_str);
+                let message = message.or_else(|| panic.downcast_ref::<&str>().copied());
+                Err(format!(
+                    "the engine panicked: {}",
+                    message.unwrap_or("no message")
+                ))
+            });
+            if let Err(why) = ran {
+                let mode = if *strict { "strict" } else { "sloppy" };
+                return Ok(Some(Err(format!("{mode}: {why}"))));
+            }
+        }
+        Ok(Some(Ok(())))
+    }
+
+    /// Runs a test once, in strict or in sloppy mode, on a new runtime.
+    fn in_mode(
+        &self,
+        path: &str,
+        source: &str,
+        metadata: &Metadata,
+        strict: bool,
+    ) -> Result<(), String> {
+        let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
+        let mut host = Host::new();
+        host.rt.set_step_limit(Some(STEPS));
+        host.install_262();
+        let goal = if flag("module") {
+            Goal::Module
+        } else {
+            Goal::Script
+        };
+        let negative = metadata.negative.as_ref();
+        let expected = |host: &mut Host, thrown: &Exception| {
+            let (_, kind) = negative.expect("a negative test");
+            let name = host.constructor_name(thrown);
+            match name == *kind {
+                true => Ok(()),
+                false => Err(format!("expected a {kind}, got {}", host.describe(thrown))),
+            }
+        };
+
+        let source = if strict {
+            format!("\"use strict\";\n{source}")
+        } else {
+            source.to_string()
+        };
+        if let Some((phase, _)) = negative
+            && phase != "runtime"
+        {
+            // The source is not a program: it fails before any of it runs.
+            return match host.rt.compile(path, &source, goal) {
+                Err(thrown) => expected(&mut host, &thrown),
+                Ok(_) => Err("expected an error before the test runs".to_string()),
+            };
+        }
+        if !flag("raw") {
+            let mut includes = vec!["assert.js", "sta.js"];
+            if flag("async") {
+                includes.push("doneprintHandle.js");
+            }
+            includes.extend(metadata.includes.iter().map(String::as_str));
+            for include in includes {
+                let file = self.test262.join("harness").join(include);
+                let harness = fs::read_to_string(&file)
+                    .map_err(|error| format!("{}: {error}", file.display()))?;
+                if let Err(thrown) = host.run(include, &harness) {
+                    return Err(format!("{include}: {}", host.describe(&thrown)));
+                }
+            }
+        }
+        let ended = match goal {
+            Goal::Script => host.run(path, &source),
+            Goal::Module => host
+                .rt
+                .compile(path, &source, goal)
+                .map(|_| Value::UNDEFINED),
+        };
+        let printed = host.take_output();
+        match (ended, negative) {
+            (Err(thrown), Some(_)) => expected(&mut host, &thrown),
+            (Ok(_), Some(_)) => Err("expected the test to throw".to_string()),
+            (Err(thrown), None) => {
+                let at = thrown
+                    .at
+                    .as_ref()
+                    .map_or(String::new(), |at| format!(" at {}:{}", at.line, at.column));
+                Err(format!("{}{at}", host.describe(&thrown)))
+            }
+            (Ok(_), None) if flag("async") => match printed.contains("Test262:AsyncTestComplete") {
+                true => Ok(()),
+                false => Err(format!("the test did not complete: {}", printed.trim_end())),
+            },
+            (Ok(_), None) => Ok(()),
+        }
+    }
+}
+
+impl Host {
+    /// Gives the global object `$262`, test262's host object, with `global` and `gc`.
+    fn install_262(&mut self) {
+        fn gc(
+            call: &mut crate::object::Call<'_>,
+            _: Value,
+            _: &[Value],
+        ) -> crate::object::Completion {
+            call.rt.collect();
+            Ok(Value::UNDEFINED)
+        }
+        let rt = &mut self.rt;
+        let (host, global) = (rt.new_object(), rt.global());
+        let gc = rt.native_function("gc", 0, gc, Value::UNDEFINED);
+        let fields = [("global", Value::from(global.clone())), ("gc", gc.into())];
+        let flags = crate::object::Flags::WRITABLE.with(crate::object::Flags::CONFIGURABLE);
+        let define =
+            |rt: &mut crate::Runtime, object: &crate::object::Object, key: &str, value: Value| {
+                let key = rt.name(key);
+                let property = crate::object::Descriptor::data(value, flags);
+                rt.define_own_property(object, &key, &property)
+                    .expect("an ordinary object takes a property");
+            };
+        for (key, value) in fields {
+            define(rt, &host, key, value);
+        }
+        define(rt, &global, "$262", host.into());
+    }
+
+    /// The name of the constructor of what was thrown: its `constructor.name`, or the
+    /// `name` it inherits when it has no constructor.
+    fn constructor_name(&mut self, thrown: &Exception) -> String {
+        let value = &thrown.value;
+        let Some(object) = value.to_ref::<JsObject>() else {
+            return String::new();
+        };
+        let rt = &mut self.rt;
+        let read = |rt: &mut crate::Runtime, of: &Value, key: Atom| {
+            let object = of.to_ref::<JsObject>()?;
+            rt.get(&object, key, of).ok()
+        };
+        let constructor = rt.get(&object, Atom::CONSTRUCTOR, value).ok();
+        let named = constructor.and_then(|constructor| read(rt, &constructor, Atom::NAME));
+        let name = named.or_else(|| read(rt, value, Atom::NAME));
+        let name = name.and_then(|name| JsString::from_value(&name));
+        name.map(|name| text(&name)).unwrap_or_default()
+    }
+}
+
+/// The tests of `scope` a sample of `count` takes: evenly spaced through the sorted list.
+pub fn sample(scope: &[String], count: usize) -> Vec<String> {
+    let picks =
+        (0..count.min(scope.len())).map(|pick| &scope[pick * scope.len() / count.min(scope.len())]);
+    picks.cloned().collect()
+}

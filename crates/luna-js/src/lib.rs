@@ -4,7 +4,8 @@
 //! accounted size that is the same on every target ([`heap`]), atoms ([`atom`]) and strings
 //! ([`string`]). Its object model: shapes ([`shape`]), objects with the ordinary internal
 //! methods, arrays and native functions ([`object`]), and realms ([`realm`]), all of one
-//! [`Runtime`].
+//! [`Runtime`]. And what runs a script: oxc's parser and checks ([`front`]), a compiler to
+//! register bytecode ([`bytecode`]) and its interpreter ([`interp`]).
 //!
 //! `unsafe` is written in [`heap`] and nowhere else.
 
@@ -14,13 +15,18 @@
 #![allow(clippy::wrong_self_convention)]
 
 pub mod atom;
+pub mod bytecode;
+mod compile;
+pub mod front;
 #[allow(unsafe_code)]
 pub mod heap;
+pub mod interp;
 pub mod object;
 pub mod realm;
 mod runtime;
 pub mod shape;
 pub mod string;
+pub mod testing;
 
 pub use object::Completion;
-pub use runtime::{Exception, Runtime};
+pub use runtime::{Exception, Position, Runtime};

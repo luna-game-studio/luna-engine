@@ -4,9 +4,12 @@
 #![forbid(unsafe_code)]
 
 use crate::atom::{Atom, Name};
+use crate::bytecode::Globals;
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
-use crate::object::{Call, Class, Completion, Descriptor, Flags, Function};
+use crate::interp::VarRef;
+use crate::object::{Call, Class, Completion, Descriptor, Flags, Function, Object};
 use crate::runtime::{Exception, Runtime};
+use crate::shape::AtomMap;
 use crate::string::JsString;
 
 /// The intrinsic objects of a realm, by name.
@@ -40,10 +43,25 @@ const ERRORS: [(Intrinsic, &str); 7] = [
     (Intrinsic::UriErrorPrototype, "URIError"),
 ];
 
+/// A `let`, `const` or class binding of the top level of a realm's scripts.
+struct Lexical {
+    /// Held so that the atom the binding is found by stays its name's.
+    _name: Name,
+    /// The variable reference the binding lives in.
+    cell: Value,
+    constant: bool,
+}
+
 /// A realm.
 pub struct Realm {
     /// Each intrinsic, or `undefined` until it is created.
     intrinsics: [Value; Intrinsic::COUNT],
+    /// The global object.
+    global: Value,
+    /// The global declarative record, in the order of the declarations.
+    lexicals: Vec<Lexical>,
+    /// Where in `lexicals` each name is.
+    lexical_index: AtomMap<u32>,
 }
 
 impl Realm {
@@ -59,7 +77,11 @@ impl Realm {
 }
 
 impl Accounted for Realm {
-    const SIZE: u64 = 32 + 8 * Intrinsic::COUNT as u64;
+    const SIZE: u64 = 96 + 8 * Intrinsic::COUNT as u64;
+
+    fn extra(&self) -> u64 {
+        40 * self.lexicals.len() as u64
+    }
 }
 
 impl Trace for Realm {
@@ -68,6 +90,10 @@ impl Trace for Realm {
 
     fn trace(&self, tracer: &mut Tracer<'_>) {
         self.intrinsics.iter().for_each(|value| tracer.value(value));
+        tracer.value(&self.global);
+        self.lexicals
+            .iter()
+            .for_each(|lexical| tracer.value(&lexical.cell));
     }
 }
 
@@ -80,8 +106,12 @@ impl Runtime {
     /// A new realm with its intrinsic objects. The first one made is the current realm
     /// until a function of another runs.
     pub fn new_realm(&mut self) -> Ref<Realm> {
-        let intrinsics = [const { Value::UNDEFINED }; Intrinsic::COUNT];
-        let realm = self.heap.alloc(Realm { intrinsics });
+        let realm = self.heap.alloc(Realm {
+            intrinsics: [const { Value::UNDEFINED }; Intrinsic::COUNT],
+            global: Value::UNDEFINED,
+            lexicals: Vec::new(),
+            lexical_index: AtomMap::default(),
+        });
         let outer = self.enter(&realm);
 
         let object_prototype: Value = self.object_with_proto(&Value::NULL).into();
@@ -115,6 +145,18 @@ impl Runtime {
             }
             self.set_intrinsic(which, prototype.into());
         }
+
+        // The global object, with the value properties scripts cannot do without.
+        let global = self.new_object();
+        let values = [
+            (Atom::UNDEFINED, Value::UNDEFINED),
+            (Atom::NAN, Value::number(f64::NAN)),
+            (Atom::INFINITY, Value::number(f64::INFINITY)),
+        ];
+        for (key, value) in values {
+            self.add_property(&global, &Name::fixed(key), Flags::NONE, value);
+        }
+        self.heap.get_mut(&realm).global = global.into();
 
         if outer.is_some() {
             self.leave(outer);
@@ -162,8 +204,190 @@ impl Runtime {
         Exception::new(self.error(Intrinsic::TypeErrorPrototype, message))
     }
 
+    /// A `ReferenceError` to throw.
+    pub fn reference_error(&mut self, message: &str) -> Exception {
+        Exception::new(self.error(Intrinsic::ReferenceErrorPrototype, message))
+    }
+
+    /// A `SyntaxError` to throw.
+    pub fn syntax_error(&mut self, message: &str) -> Exception {
+        Exception::new(self.error(Intrinsic::SyntaxErrorPrototype, message))
+    }
+
     /// A `RangeError` to throw.
     pub fn range_error(&mut self, message: &str) -> Exception {
         Exception::new(self.error(Intrinsic::RangeErrorPrototype, message))
+    }
+}
+
+// The global environment: the declarative record of `let`, `const` and class bindings, then
+// the global object.
+impl Runtime {
+    /// The global object of the current realm.
+    pub fn global(&self) -> Object {
+        let realm = self.realm();
+        let global = &self.heap.get(&realm).global;
+        global.to_ref().expect("a realm has its global object")
+    }
+
+    /// The variable reference of the lexical binding `atom`, and whether it is a constant.
+    fn lexical(&self, atom: Atom) -> Option<(Value, bool)> {
+        let realm = self.realm();
+        let realm = self.heap.get(&realm);
+        let lexical = &realm.lexicals[*realm.lexical_index.get(&atom)? as usize];
+        Some((lexical.cell.clone(), lexical.constant))
+    }
+
+    fn lexical_value(&self, cell: &Value) -> Value {
+        self.heap
+            .payload::<VarRef>(cell)
+            .expect("a variable reference")
+            .0
+            .clone()
+    }
+
+    /// The value of the global binding `name`, or `None` when there is none.
+    pub(crate) fn get_global(&mut self, name: &Name) -> Result<Option<Value>, Exception> {
+        if let Some((cell, _)) = self.lexical(name.atom()) {
+            let value = self.lexical_value(&cell);
+            if value.is_uninitialized() {
+                let message = format!(
+                    "cannot access '{}' before initialization",
+                    self.describe(name.atom())
+                );
+                return Err(self.reference_error(&message));
+            }
+            return Ok(Some(value));
+        }
+        let global = self.global();
+        if !self.has_property(&global, name.atom())? {
+            return Ok(None);
+        }
+        let receiver = global.clone().into();
+        self.get(&global, name.atom(), &receiver).map(Some)
+    }
+
+    /// Assigns the global binding `name`. Without one, sloppy code makes a property of the
+    /// global object and strict code throws.
+    pub(crate) fn set_global(
+        &mut self,
+        name: &Name,
+        value: Value,
+        strict: bool,
+    ) -> Result<(), Exception> {
+        let shown = |rt: &Runtime| rt.describe(name.atom());
+        if let Some((cell, constant)) = self.lexical(name.atom()) {
+            if self.lexical_value(&cell).is_uninitialized() {
+                let message = format!("cannot access '{}' before initialization", shown(self));
+                return Err(self.reference_error(&message));
+            }
+            if constant {
+                let message = format!("assignment to constant variable '{}'", shown(self));
+                return Err(self.type_error(&message));
+            }
+            self.heap
+                .payload_mut::<VarRef>(&cell)
+                .expect("a variable reference")
+                .0 = value;
+            return Ok(());
+        }
+        let global = self.global();
+        if strict && !self.has_property(&global, name.atom())? {
+            let message = format!("{} is not defined", shown(self));
+            return Err(self.reference_error(&message));
+        }
+        let receiver = global.clone().into();
+        if !self.set(&global, name, value, &receiver)? && strict {
+            let message = format!("cannot assign to read-only global '{}'", shown(self));
+            return Err(self.type_error(&message));
+        }
+        Ok(())
+    }
+
+    /// Gives the lexical binding `name` its first value.
+    pub(crate) fn init_global(&mut self, name: &Name, value: Value) {
+        let (cell, _) = self
+            .lexical(name.atom())
+            .expect("the script declared the binding");
+        self.heap
+            .payload_mut::<VarRef>(&cell)
+            .expect("a variable reference")
+            .0 = value;
+    }
+
+    /// `delete name` for a global: whether there is no such binding any more.
+    pub(crate) fn delete_global(&mut self, name: &Name) -> Result<bool, Exception> {
+        if self.lexical(name.atom()).is_some() {
+            return Ok(false);
+        }
+        let global = self.global();
+        self.delete(&global, name.atom())
+    }
+
+    /// ECMA-262's GlobalDeclarationInstantiation, but for the function objects, which the
+    /// script's first instructions bind: refuses the declarations that clash with what the
+    /// realm has, then makes the `var` properties and the lexical bindings.
+    pub(crate) fn declare_globals(&mut self, globals: &Globals) -> Result<(), Exception> {
+        let global = self.global();
+        let redeclared = |rt: &mut Runtime, name: &Name| {
+            let message = format!("'{}' has already been declared", rt.describe(name.atom()));
+            rt.syntax_error(&message)
+        };
+        let cannot = |rt: &mut Runtime, name: &Name| {
+            let message = format!("cannot declare the global '{}'", rt.describe(name.atom()));
+            rt.type_error(&message)
+        };
+        for (name, _) in &globals.lexicals {
+            let own = self.get_own_property(&global, name.atom())?;
+            let restricted = own.is_some_and(|own| own.configurable == Some(false));
+            if restricted || self.lexical(name.atom()).is_some() {
+                return Err(redeclared(self, name));
+            }
+        }
+        for name in globals.vars.iter().chain(&globals.functions) {
+            if self.lexical(name.atom()).is_some() {
+                return Err(redeclared(self, name));
+            }
+        }
+        let extensible = self.is_extensible(&global)?;
+        for name in &globals.functions {
+            let declarable = match self.get_own_property(&global, name.atom())? {
+                None => extensible,
+                Some(own) => {
+                    own.configurable == Some(true)
+                        || (own.writable == Some(true) && own.enumerable == Some(true))
+                }
+            };
+            if !declarable {
+                return Err(cannot(self, name));
+            }
+        }
+        for name in &globals.vars {
+            let has = self.get_own_property(&global, name.atom())?.is_some();
+            if !has && !extensible {
+                return Err(cannot(self, name));
+            }
+            if !has {
+                let flags = Flags::WRITABLE.with(Flags::ENUMERABLE);
+                let binding = Descriptor::data(Value::UNDEFINED, flags);
+                self.define_own_property(&global, name, &binding)?;
+            }
+        }
+        for (name, constant) in &globals.lexicals {
+            let cell = self.heap.alloc(VarRef(Value::UNINITIALIZED)).into();
+            let realm = self.realm();
+            let realm = self.heap.get_mut(&realm);
+            realm
+                .lexical_index
+                .insert(name.atom(), realm.lexicals.len() as u32);
+            realm.lexicals.push(Lexical {
+                _name: name.clone(),
+                cell,
+                constant: *constant,
+            });
+            let realm = self.realm();
+            self.heap.reaccount(&realm);
+        }
+        Ok(())
     }
 }

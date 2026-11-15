@@ -3,22 +3,48 @@
 #![forbid(unsafe_code)]
 
 use crate::atom::{AtomTable, Name, Symbol};
+use crate::bytecode::Code;
+use crate::compile::compile;
+use crate::front::Goal;
 use crate::heap::{Heap, Ref, Value};
+use crate::interp::Frame;
+use crate::object::Completion;
 use crate::realm::Realm;
 use crate::shape::Shapes;
 use crate::string::JsString;
+
+/// A place in a source.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Position {
+    /// The source's name.
+    pub source: String,
+    /// The line, counted from 1.
+    pub line: u32,
+    /// The column in UTF-16 code units, counted from 1.
+    pub column: u32,
+}
 
 /// A value that was thrown and not caught yet.
 #[derive(Debug)]
 pub struct Exception {
     /// What was thrown.
     pub value: Value,
+    /// Where it was thrown: the instruction that threw it, or the place a source stops
+    /// being a program. `None` for what native code throws outside any script.
+    pub at: Option<Box<Position>>,
+    /// Whether a `catch` may take it. What ends a run that passed its step limit is not.
+    pub(crate) catchable: bool,
 }
 
 impl Exception {
     /// `value`, thrown.
     pub fn new(value: Value) -> Exception {
-        Exception { value }
+        let (at, catchable) = (None, true);
+        Exception {
+            value,
+            at,
+            catchable,
+        }
     }
 }
 
@@ -33,6 +59,11 @@ pub struct Runtime {
     swept: u64,
     /// The realm of the function that is running, or the first realm.
     pub(crate) realm: Option<Ref<Realm>>,
+    /// The registers of every frame, the running one's last.
+    pub(crate) stack: Vec<Value>,
+    pub(crate) frames: Vec<Frame>,
+    /// How many loop iterations and calls may still run; no bound when `None`.
+    pub(crate) steps: Option<u64>,
 }
 
 impl Runtime {
@@ -47,6 +78,9 @@ impl Runtime {
             shapes,
             swept: 0,
             realm: None,
+            stack: Vec::new(),
+            frames: Vec::new(),
+            steps: None,
         }
     }
 
@@ -73,6 +107,66 @@ impl Runtime {
                 break;
             }
         }
+    }
+
+    /// Bounds how many loop iterations and calls the runtime may run from now on. Past the
+    /// bound the running script ends with an error no `catch` takes.
+    // shortcut: what a test run needs to end a script that loops for ever; the embedder's
+    // fuel replaces it.
+    pub fn set_step_limit(&mut self, steps: Option<u64>) {
+        self.steps = steps;
+    }
+
+    /// Counts one loop iteration or call against the step limit.
+    pub(crate) fn step_taken(&mut self) -> Result<(), Exception> {
+        match &mut self.steps {
+            Some(0) => {
+                let mut stopped = self.range_error("the step limit was reached");
+                stopped.catchable = false;
+                Err(stopped)
+            }
+            Some(steps) => {
+                *steps -= 1;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Compiles `text`, the source called `name`, without running it. A source that is not
+    /// a program throws a `SyntaxError` whose position is where it stops being one.
+    pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
+        compile(self, name, text, goal).map_err(|(error, source)| {
+            let (line, column) = source.position(error.offset);
+            let mut exception = self.syntax_error(&error.message);
+            let source = name.to_string();
+            exception.at = Some(Box::new(Position {
+                source,
+                line,
+                column,
+            }));
+            exception
+        })
+    }
+
+    /// Runs `text`, the source called `name`, as a script of the current realm.
+    pub fn eval(&mut self, name: &str, text: &str) -> Completion {
+        let code = self.compile(name, text, Goal::Script)?;
+        self.declare_globals(&code.globals)?;
+        let this = self.global().into();
+        let frame = Frame {
+            code: code.clone(),
+            function: Value::UNDEFINED,
+            this,
+            new_target: Value::UNDEFINED,
+            base: 0,
+            pc: 0,
+            result: 0,
+            construct: false,
+            caller_realm: self.realm.clone(),
+        };
+        self.push_frame(code, frame, 0)?;
+        self.run()
     }
 
     /// The name of the property key `string`.
