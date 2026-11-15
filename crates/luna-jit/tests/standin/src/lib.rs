@@ -1,5 +1,7 @@
-//! See `Cargo.toml`. A run arrives as JSON in this module's memory and its result leaves the
-//! same way; `run.mjs` is the page's side.
+//! The engine module's stand-in for the WebAssembly lowering's tests: a wasm32 module with the
+//! runtime functions generated code imports and the library that enters it, over a recording
+//! host. A run arrives as JSON in this module's memory and its result leaves the same way;
+//! `run.mjs` is the page's side.
 
 #[path = "../../common/world.rs"]
 mod world;
