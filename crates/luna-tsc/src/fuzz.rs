@@ -1050,10 +1050,11 @@ impl Body<'_> {
         let n = self.fresh();
         let init = self.num(1);
         self.line(&format!("let {n} = {init};"));
-        match self.rng.below(4) {
+        match self.rng.below(5) {
             0 => self.array(&n),
             1 => self.map(&n),
             2 => self.objects(&n),
+            3 if self.kind == Role::System && self.channel.is_some() => self.events(&n),
             _ => self.attempt(&n),
         }
         // Gathered into a number below 2^20, whatever was left: a NaN or an infinity too.
@@ -1095,6 +1096,39 @@ impl Body<'_> {
         }
     }
 
+    /// The events the system's own channel holds from a cursor on: those its earlier steps
+    /// sent.
+    fn events(&mut self, n: &str) {
+        let ch = self.channel.expect("a channel");
+        let name = layout_const(&self.layouts[ch]);
+        // A cursor that is no whole number from 0 up fails the read, now and then.
+        let cursor = match self.rng.below(40) {
+            0 => "1.5".to_string(),
+            1 => "(-1)".to_string(),
+            k => (k % 4).to_string(),
+        };
+        self.line(&format!("const {n}_ev = chunk.events({name}, {cursor});"));
+        let fields = self.layouts[ch].fields.clone();
+        let mut reads = String::new();
+        // The events' own `len` hides a field of that name.
+        for f in fields.iter().filter(|f| f.name != "len") {
+            let at = if f.count == 1 { "" } else { ", 1" };
+            let read = format!("{n}_ev.{}({n}_i{at})", f.name);
+            let _ = match f.kind {
+                Kind::Bool => write!(reads, " + ({read} ? 1 : 0)"),
+                _ => write!(reads, " + {read}"),
+            };
+        }
+        self.line(&format!(
+            "for (let {n}_i = 0; {n}_i < {n}_ev.len; {n}_i++) {{"
+        ));
+        self.line(&format!(
+            "  {n} = {n} * 0.5 + {n}_ev.seq({n}_i) + {n}_ev.step({n}_i) + ({n}_ev.resimulating({n}_i) ? 1 : 0){reads};"
+        ));
+        self.line("}");
+        self.line(&format!("{n} += {n}_ev.len + {n}_ev.next;"));
+    }
+
     fn array(&mut self, n: &str) {
         // Half the elements are literals, which the searches below look for.
         let mut literals = Vec::new();
@@ -1107,7 +1141,20 @@ impl Body<'_> {
                 items.push(self.num(1));
             }
         }
-        self.line(&format!("const {n}_a = [{}];", items.join(", ")));
+        // An array of one value some elements long; a length that is no array length throws.
+        if self.rng.chance(25) {
+            let len = match self.rng.below(30) {
+                0 => "(-1)".to_string(),
+                1 => "2.5".to_string(),
+                k => (k % 6).to_string(),
+            };
+            literals.truncate(1);
+            literals.extend(literals.is_empty().then(|| self.edge_or_small()));
+            let fill = &literals[0];
+            self.line(&format!("const {n}_a = new Array({len}).fill({fill});"));
+        } else {
+            self.line(&format!("const {n}_a = [{}];", items.join(", ")));
+        }
         for j in 0..1 + self.rng.below(5) {
             let value = |b: &mut Self| match literals.is_empty() || b.rng.chance(40) {
                 true => b.edge_or_small(),
@@ -1787,7 +1834,8 @@ pub fn batch(module: &str, seed: u64, functions: usize) -> Batch {
                     let _ = write!(desc, ", reads: [{g}], writes: [{g}]");
                 }
                 if let Some(c) = channel {
-                    let _ = write!(desc, ", sends: [{}]", layout_const(&layouts[c]));
+                    let c = layout_const(&layouts[c]);
+                    let _ = write!(desc, ", sends: [{c}], readsEvents: [{c}]");
                 }
                 let text = format!(
                     "  system({{ {desc},\n    run(chunk: Chunk) {{\n{}    }},\n  }});\n",

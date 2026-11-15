@@ -106,7 +106,11 @@ impl<'c, 'a> Fx<'c, 'a> {
             }
             return Ok(Expr::new(ty, E::EvHead(rust.to_string(), head, row)));
         }
-        let Some(field) = layout.field(p) else {
+        // The events' own `len`, `next` and `payload` hide a field of the record of that name.
+        let field = layout
+            .field(p)
+            .filter(|_| !matches!(p, "len" | "next" | "payload"));
+        let Some(field) = field else {
             return construct(format!("calls `.{p}` of the events of `{}`", layout.name));
         };
         let f = layout.fields[field].clone();

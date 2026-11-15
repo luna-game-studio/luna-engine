@@ -477,6 +477,10 @@ export function load(): void {{
         rust.contains("l_hits.record(l_i as usize).amount"),
         "{rust}"
     );
+    // A field named as one of the events' own properties is hidden by it.
+    let hidden = code("sum += hits.amount(i);").replace("amount", "len");
+    let (reason, detail) = interpreted(&compile(&hidden), STEP);
+    assert_eq!(reason, Reason::Construct, "{detail}");
     // The number of one read's events proves nothing about another's, nor about the chunk's
     // rows; a row of the chunk proves nothing about the events.
     for read in [

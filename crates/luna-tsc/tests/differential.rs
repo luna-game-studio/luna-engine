@@ -307,24 +307,26 @@ fn the_generator_reaches_every_admitted_operator_with_every_edge_value() {
 fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
     // What each construct's statements start with, and how many the twenty seeds must write.
     let wanted = [
-        ("_a = [", 400),
-        (".splice(", 100),
-        (".slice(", 100),
-        (".fill(", 100),
-        (".indexOf(", 100),
-        (".includes(", 100),
-        (".pop()", 100),
-        (".push(", 100),
-        ("_m = new Map<number, number>();", 400),
-        ("] of ", 400),
-        (" = { ...", 400),
-        ("try {", 400),
-        ("} catch {", 100),
-        ("} finally {", 100),
+        ("_a = [", 200),
+        (".splice(", 50),
+        (".slice(", 50),
+        (".fill(", 50),
+        (".indexOf(", 50),
+        (".includes(", 50),
+        (".pop()", 50),
+        (".push(", 50),
+        ("_m = new Map<number, number>();", 200),
+        ("] of ", 200),
+        (" = { ...", 200),
+        ("try {", 200),
+        ("} catch {", 50),
+        ("} finally {", 50),
         ("_e;", 20),
-        ("\nlet c", 300),
+        ("\nlet c", 150),
+        ("_ev = chunk.events(", 50),
+        ("_a = new Array(", 50),
     ];
-    let mut counts = [0; 16];
+    let mut counts = [0; 18];
     for seed in 0..20 {
         let source = fuzz::batch("t.fz.same", seed, PER_BATCH).source;
         for (k, (text, _)) in wanted.iter().enumerate() {
