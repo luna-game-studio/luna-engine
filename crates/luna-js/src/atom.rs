@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::limits::CELLS_PER_UNIT;
 use std::fmt;
 
 use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
@@ -446,8 +447,10 @@ impl AtomTable {
     }
 
     /// Drops every entry that nothing but this table refers to, in the order of the ids,
-    /// and keeps the ids for the entries made next. The predefined ones stay.
+    /// and keeps the ids for the entries made next. The predefined ones stay. The entries
+    /// visited, and the slots of a rebuild, are owed as fuel at the cycle passes' rate.
     pub fn sweep(&mut self) {
+        let mut visited = (self.entries.len() - FIXED) as u64;
         let mut strings = false;
         for id in FIXED..self.entries.len() {
             let unused = match &self.entries[id] {
@@ -461,8 +464,10 @@ impl AtomTable {
             }
         }
         if strings {
+            visited += self.slots.len() as u64;
             self.rebuild(self.slots.len());
         }
+        self.excess += visited.div_ceil(CELLS_PER_UNIT);
     }
 
     /// How many entries the table has.

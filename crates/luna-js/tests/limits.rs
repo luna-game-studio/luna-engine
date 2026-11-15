@@ -236,11 +236,11 @@ fn a_call_ends_out_of_memory_at_the_instruction_that_passes_the_cap() {
     assert!(host.rt.heap.accounted() <= cap);
 }
 
-/// How long a unit of fuel takes for a loop making cyclic garbage beside 200,000 kept objects,
-/// with `room` bytes under the cap or no cap; the least of three runs.
-fn time_per_unit(room: Option<u64>) -> f64 {
-    let setup = "var keep = []; for (var i = 0; i < 200000; i++) keep.push({});";
-    let work = "for (var i = 0; i < 20000; i++) { var a = {}; var b = { a: a }; a.b = b; }";
+/// How long a unit of fuel takes for a loop making cyclic garbage beside what `setup`
+/// keeps, with `room` bytes under the cap or no cap; the least of three runs.
+fn time_per_unit(setup: &str, room: Option<u64>) -> f64 {
+    let work = "var t = 'q';
+        for (var i = 0; i < 2000; i++) { var a = {}; var b = { a: a }; a.b = b; o[t]; }";
     (0..3)
         .map(|_| {
             let mut host = with_fuel(1 << 40);
@@ -258,14 +258,26 @@ fn time_per_unit(room: Option<u64>) -> f64 {
 
 #[test]
 fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
-    // About 300 objects of room: each cycle pass frees what 100 times round the loop made.
-    let (near, far) = (time_per_unit(Some(32 * 1024)), time_per_unit(None));
-    // Measured on an Intel Core i5-14490F: 1.8 times as long (0.77 against 0.42 us), and
-    // 40 times before the cells a pass walks were charged.
-    assert!(
-        near < 4.0 * far,
-        "{near:e} s a unit near the cap, {far:e} s far from it"
-    );
+    // What a cycle pass walks, and the names a sweep after it visits: many objects, many
+    // references from one array, many names.
+    let kept = [
+        "var o = {}; var keep = []; for (var i = 0; i < 100000; i++) keep.push({});",
+        "var o = {}; var keep = []; for (var i = 0; i < 100000; i++) keep.push('k' + i);",
+        "var o = {}; var keep = [];
+         for (var i = 0; i < 100000; i++) { var s = 'k' + i; keep.push(s); o[s]; }",
+    ];
+    for setup in kept {
+        // About 20 objects of room: each cycle pass frees what a few times round the loop
+        // made.
+        let (near, far) = (time_per_unit(setup, Some(2048)), time_per_unit(setup, None));
+        // Measured on an Intel Core i5-14490F: 1.2, 0.5 and 0.6 times as long; 190 times
+        // for the array of strings before passes paid for the references they trace.
+        let shown = setup.lines().last().unwrap_or_default().trim();
+        assert!(
+            near < 4.0 * far,
+            "{shown}: {near:e} s a unit near the cap, {far:e} s far from it"
+        );
+    }
 }
 
 #[test]

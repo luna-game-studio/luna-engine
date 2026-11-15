@@ -292,7 +292,8 @@ struct Inner {
     threshold: Cell<u64>,
     /// How many cycle passes have run.
     passes: Cell<u64>,
-    /// How many cells the cycle passes walked that no fuel has paid for yet.
+    /// How many cells, and references from them, the cycle passes walked that no fuel has
+    /// paid for yet.
     walked: Cell<u64>,
     /// The accounted size the cells may reach.
     cap: Cell<u64>,
@@ -364,10 +365,13 @@ impl Inner {
             .iter()
             .map(|cell| unsafe { cell.as_ref() }.count.get() - 1);
         let mut counts: Vec<u32> = counts.collect();
+        // Every reference traced is walked work, as every cell is.
+        let mut edges: u64 = 0;
         // Take away the references the cells hold to each other (QuickJS's `gc_decref`),
         // the weak ones too. What is left above zero is referred to from outside them.
         for &cell in cells {
             trace(cell, &mut |child, _| {
+                edges += 1;
                 if let Some(index) = position(child) {
                     counts[index] = counts[index].saturating_sub(1);
                 }
@@ -378,6 +382,7 @@ impl Inner {
         let mut reached: Vec<usize> = (0..cells.len()).filter(above_zero).collect();
         while let Some(index) = reached.pop() {
             trace(cells[index], &mut |child, weak| {
+                edges += 1;
                 if !weak
                     && let Some(index) = position(child)
                     && counts[index] == 0
@@ -387,6 +392,7 @@ impl Inner {
                 }
             });
         }
+        self.walked.set(self.walked.get() + edges);
         counts
     }
 
