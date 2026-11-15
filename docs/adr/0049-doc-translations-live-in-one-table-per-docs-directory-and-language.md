@@ -20,7 +20,7 @@ We chose this because:
 
 ## Consequences
 
-- F7 builds the table reader. It moves F6's 22 translations into 15 tables and recomputes their `source`, since the English view no longer holds example code. It deletes the `*.zh-Hans.md` files and the code that read them. F8 adds its kinds' keys, and F14 translates into tables. F14e and F14f both write luna-ui's table, so F14f starts after F14e merges.
+- F7a, split from F7, builds the table reader. It moves F6's 22 translations into 15 tables and recomputes their `source`, since the English view no longer holds example code. It deletes the `*.zh-Hans.md` files and the code that read them. F7 and F8 add their kinds' keys, and F14 translates into tables. F14e and F14f both write luna-ui's table, so F14f starts after F14e merges.
 - A static module embeds its tables through the list its build script writes. A hot or script module's tables are read at load. With a docs root set, tables are read from disk, so an edit shows without a rebuild.
 - ADR 0048 gave two reasons for one file per entry. A file paired with its translation by name, and that reason no longer holds. Parallel edits to one module's entries stay out of each other's way, and the English keeps a file per entry for that reason.
 - Operation file names are free again, since no file name carries a language. A leftover `damage_zone.zh-Hans.md` is an operation file like any other, and `check_docs` fails it as one.
