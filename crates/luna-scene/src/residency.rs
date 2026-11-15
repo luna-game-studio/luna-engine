@@ -522,15 +522,22 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
             lock(db).residency.remapping.remove(&root);
             continue;
         }
-        let held = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        let Some(id) = registry.get::<AssetId>(root).map(|a| a.id) else {
+            lock(db).residency.remapping.remove(&root);
+            continue;
+        };
+        let shows = lock(db).remapped.get(&id).copied().unwrap_or(id);
+        let changed = database::remap_of(registry, id) != shows;
+        // Switched back before its turn: it shows what the language wants already.
+        if remap && !changed {
+            lock(db).residency.remapping.remove(&root);
+            continue;
+        }
         // What it held tells its size, unless it loads another language's payload now.
-        let id = registry.get::<AssetId>(root).map(|a| a.id);
-        let shows = id.map(|id| lock(db).remapped.get(&id).copied().unwrap_or(id));
-        let bytes = match id.zip(shows) {
-            Some((id, shows)) if database::remap_of(registry, id) != shows => {
-                database::payload_size(registry, db, id).unwrap_or(held)
-            }
-            _ => held,
+        let held = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        let bytes = match changed {
+            true => database::payload_size(registry, db, id).unwrap_or(held),
+            false => held,
         };
         if !left.is_empty() || !first && spent + bytes > bound {
             deferred += u64::from(!counted);
@@ -538,9 +545,6 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
             continue;
         }
         (first, spent) = (false, spent + bytes);
-        let Some(id) = registry.get::<AssetId>(root).map(|a| a.id) else {
-            continue;
-        };
         if remap {
             lock(db).residency.remapping.remove(&root);
         }

@@ -581,3 +581,26 @@ fn a_switch_leaves_unused_assets_unused_and_never_reloads_a_stub() {
         (Some(0), Some(3))
     );
 }
+
+#[test]
+fn a_switch_back_before_the_list_drains_reloads_only_what_changed() {
+    let (mut app, assets) = three_of("back", 6 << 20, true);
+    settings(&mut app).reload_mb = 8;
+    let first = |app: &App| assets.map(|a| pixels(app, a).unwrap().chars().next().unwrap());
+    switch(&mut app, "zh-CN");
+    assert_eq!(
+        first(&app),
+        ['a', 'z', 'z'],
+        "one Chinese picture of six MiB a frame"
+    );
+    switch(&mut app, "en");
+    app.update();
+    app.update();
+    assert_eq!(first(&app), ['z'; 3]);
+    let s = stats(&mut app);
+    assert_eq!(
+        (s["reloads"].as_u64(), s["remap_reloads"].as_u64()),
+        (Some(2), Some(2)),
+        "the first picture there and back"
+    );
+}
