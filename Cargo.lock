@@ -2551,6 +2551,7 @@ dependencies = [
  "luna-example-hot-counter",
  "luna-example-hot-jump",
  "luna-physics-module",
+ "luna-text",
  "luna-vgeo",
  "png",
  "rayon",
@@ -2770,6 +2771,7 @@ dependencies = [
  "luna-ecs",
  "luna-example-hot-counter",
  "luna-example-hot-jump",
+ "luna-i18n",
  "luna-platform",
  "luna-scene",
  "serde",
@@ -2849,8 +2851,11 @@ dependencies = [
  "luna-data",
  "luna-ecs",
  "luna-format",
+ "luna-i18n",
  "luna-platform",
  "luna-resource",
+ "luna-text",
+ "luna-ui",
  "memmap2",
  "serde",
  "serde_json",
@@ -2864,6 +2869,7 @@ dependencies = [
  "luna-abi",
  "luna-app",
  "luna-ecs",
+ "luna-i18n",
  "luna-physics-module",
  "luna-scene",
  "luna-script-rt",
@@ -2932,6 +2938,7 @@ dependencies = [
  "parley_engine",
  "png",
  "resvg",
+ "skera",
  "skrifa",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -5037,6 +5044,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skera"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ef75eddaf703e5a3e9eb837b9a7426ff995042a9a410f85981446cffed1e21e"
+dependencies = [
+ "hashbrown 0.17.1",
+ "skrifa",
+ "thiserror 2.0.21",
+ "write-fonts",
+]
+
+[[package]]
 name = "skrifa"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6465,6 +6484,17 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "write-fonts"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cae90d1d9f6d1d36ef116b0b1e651a6d7c12ba925439d4d06ff9adc94662a3d8"
+dependencies = [
+ "font-types",
+ "log",
+ "read-fonts",
 ]
 
 [[package]]

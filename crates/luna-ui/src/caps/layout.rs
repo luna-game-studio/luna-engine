@@ -139,7 +139,8 @@ fn stats(app: &mut App, _: Value) -> Result<Value, CapError> {
         "arrange_ms": s.arrange_ms,
         "shaped_paragraphs": s.shaped_paragraphs,
         "rebuilt": s.rebuilt,
-    }, "draw": super::draw::stats(&app.registry)}))
+    }, "draw": super::draw::stats(&app.registry),
+    "a11y": {"described": crate::a11y::DESCRIBED.read(&app.registry).map_or(0, |d| *d)}}))
 }
 
 pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -199,7 +200,8 @@ pub(crate) fn register(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
                  followed widths; `rounds_overflow` counts frames that left such work for the \
                  next frame. `draw.painted_nodes` counts nodes whose drawing was rebuilt (an \
                  unchanged frame paints and uploads nothing); `draw.draws` is one per batch \
-                 whatever the node count; draw counters are 0 while no renderer runs.",
+                 whatever the node count; draw counters are 0 while no renderer runs. \
+                 `a11y.described` counts the nodes screen readers had described again.",
             )
         },
         stats,

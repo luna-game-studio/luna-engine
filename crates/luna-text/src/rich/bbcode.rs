@@ -920,8 +920,7 @@ fn char_tag(tag: &str) -> Option<char> {
         "pdf" => '\u{202c}',
         "alm" => '\u{061c}',
         "lri" => '\u{2066}',
-        // Godot's table maps `rli` here, not to U+2067.
-        "rli" => '\u{2027}',
+        "rli" => '\u{2067}',
         "fsi" => '\u{2068}',
         "pdi" => '\u{2069}',
         "zwj" => '\u{200d}',

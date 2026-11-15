@@ -143,6 +143,23 @@ impl Module for ScriptModule {
         r
     }
 
+    /// The `*.strings.toml` files in `strings/` beside the manifest. A module read from a pack
+    /// has none here: `luna.i18n` reads its tables from the pack's `strings/<module>/`.
+    fn strings(&self) -> Vec<luna_app::StringsFile> {
+        let Source::Dir(dir) = &self.source else {
+            return Vec::new();
+        };
+        let Ok(read) = std::fs::read_dir(dir.join("strings")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<std::path::PathBuf> = read
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.to_string_lossy().ends_with(".strings.toml"))
+            .collect();
+        files.sort();
+        files.into_iter().map(luna_app::StringsFile::File).collect()
+    }
+
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
         host.unload();

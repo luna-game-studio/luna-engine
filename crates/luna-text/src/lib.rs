@@ -4,6 +4,8 @@ mod atlas;
 mod bmfont;
 mod buffer;
 mod caret;
+#[cfg(not(target_arch = "wasm32"))]
+mod cut;
 mod dictionary;
 mod fonts;
 mod hyphenation;
@@ -22,6 +24,8 @@ pub use atlas::{AtlasGlyph, AtlasKind, AtlasPage, DirtyRect, GlyphAtlas};
 pub use bmfont::{BitmapFont, BitmapGlyph};
 pub use buffer::TextBuffer;
 pub use caret::{CaretRect, Carets};
+#[cfg(not(target_arch = "wasm32"))]
+pub use cut::{CutError, CutFont, cut};
 pub use dictionary::{DictionaryPackError, load_dictionary_pack};
 pub use fonts::{FontDb, FontError, FontId, FontInfo, FontMetrics, FontSettings, Spacing};
 pub use hyphenation::Hyphenator;

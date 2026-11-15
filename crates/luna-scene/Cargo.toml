@@ -38,3 +38,7 @@ luna-abi = { path = "../luna-abi" }
 [dev-dependencies]
 # Tests run the module whose clock they move.
 luna-resource = { path = "../luna-resource" }
+# The cook cuts fonts through luna-ui's font importer, and a packed game reads its tables.
+luna-ui = { path = "../luna-ui", default-features = false, features = ["module"] }
+luna-i18n = { path = "../luna-i18n" }
+luna-text = { path = "../luna-text" }

@@ -15,7 +15,7 @@ use luna_ecs::{
 use serde_json::{Value, json};
 
 use crate::asset_ref::{self, ASSET_REFS_BLOB};
-use crate::assets::{ASSETS, Asset, AssetSettings};
+use crate::assets::{ASSETS, Asset, AssetSettings, REMAPS_BLOB};
 use crate::database::{self, Shared, lock};
 use crate::scene::AssetId;
 
@@ -180,9 +180,16 @@ pub(crate) struct Counters {
     pub loaded_bytes: u64,
     /// The entities holding the declared blobs as of the last mark.
     pub holders: Holders,
-    /// The stubs the last sweep found in use and no frame reloaded yet, lowest entity first,
-    /// and whether `reloads_deferred` counted them.
+    /// The stubs the last sweep found in use and no frame reloaded yet, and the resident
+    /// imports whose remap changed, lowest entity first, and whether `reloads_deferred` counted
+    /// them.
     pub waiting: BTreeMap<Entity, bool>,
+    /// The resident imports among `waiting`, written over in place when their turn comes.
+    pub remapping: BTreeSet<Entity>,
+    /// The remaps blob as the last frame saw it.
+    pub remaps: Vec<u8>,
+    /// Reloads of resident imports whose remap changed, counted among `reloads` too.
+    pub remap_reloads: u64,
 }
 
 fn settings(registry: &Registry) -> AssetSettings {
@@ -439,8 +446,13 @@ fn mark(registry: &mut Registry, declared: &DeclaredBlobs, kept: &mut Holders) -
 /// after a load pushed the resident imports over the budget, it sweeps; every frame it reloads
 /// stubs the sweep found in use, up to `reload_mb`.
 pub(crate) fn run(registry: &mut Registry, db: &Shared, declared: &DeclaredBlobs) {
+    queue_remapped(registry, db);
     let s = settings(registry);
     if s.sweep_ms == 0 {
+        // Off, residency unloads nothing, but a switch still shows the new language's assets.
+        if !lock(db).residency.waiting.is_empty() {
+            reload_waiting(registry, db, &s);
+        }
         return;
     }
     let now = luna_resource::now_ms(registry);
@@ -460,6 +472,37 @@ pub(crate) fn run(registry: &mut Registry, db: &Shared, declared: &DeclaredBlobs
     }
 }
 
+/// When the remaps blob changed, puts each resident import whose payload is not its remap's
+/// now on the reload list, so it is written over in place and shows its old payload until then.
+/// A stub loads with the remap of the moment it is next in use.
+fn queue_remapped(registry: &mut Registry, db: &Shared) {
+    let blob = luna_app::state_blob(registry, ASSETS, REMAPS_BLOB).unwrap_or_default();
+    if lock(db).residency.remaps == blob {
+        return;
+    }
+    let blob = blob.to_vec();
+    let import = registry.symbol("import").map(|s| s.0);
+    let mut d = lock(db);
+    let named = blob.as_chunks::<16>().0.iter();
+    let named = named.map(|r| u64::from_le_bytes(r[..8].try_into().unwrap()));
+    let ids: BTreeSet<u64> = named.chain(d.remapped.keys().copied()).collect();
+    for id in ids {
+        let Some(e) = d.loaded_entity(registry, id) else {
+            continue;
+        };
+        let a = registry.get::<Asset>(e);
+        if a.is_none_or(|a| a.state != Asset::READY || Some(a.kind) != import) {
+            continue;
+        }
+        let shows = d.remapped.get(&id).copied().unwrap_or(id);
+        if database::remap_of(registry, id) != shows {
+            d.residency.remapping.insert(e);
+            d.residency.waiting.entry(e).or_insert(false);
+        }
+    }
+    d.residency.remaps = blob;
+}
+
 /// Reloads the waiting stubs, lowest entity first, while their `AssetResidency.bytes` stay
 /// within `reload_mb` MiB this frame; the first always goes, so one larger than the bound
 /// still returns. A stub loaded meanwhile, or despawned, leaves the list.
@@ -468,19 +511,60 @@ fn reload_waiting(registry: &mut Registry, db: &Shared, s: &AssetSettings) {
     let bound = u64::from(s.reload_mb) << 20;
     let (mut first, mut spent, mut left, mut deferred) = (true, 0, BTreeMap::new(), 0);
     for (root, counted) in waiting {
-        if registry.get::<Asset>(root).map(|a| a.state) != Some(Asset::UNLOADED) {
+        let state = registry.get::<Asset>(root).map(|a| a.state);
+        let remap = lock(db).residency.remapping.contains(&root);
+        // A switch rewrites resident imports only; one unloaded meanwhile waits for its next use.
+        let wanted = match remap {
+            true => state == Some(Asset::READY),
+            false => state == Some(Asset::UNLOADED),
+        };
+        if !wanted {
+            lock(db).residency.remapping.remove(&root);
             continue;
         }
-        let bytes = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        let Some(id) = registry.get::<AssetId>(root).map(|a| a.id) else {
+            lock(db).residency.remapping.remove(&root);
+            continue;
+        };
+        let shows = lock(db).remapped.get(&id).copied().unwrap_or(id);
+        let changed = database::remap_of(registry, id) != shows;
+        // Switched back before its turn: it shows what the language wants already.
+        if remap && !changed {
+            lock(db).residency.remapping.remove(&root);
+            continue;
+        }
+        // What it held tells its size, unless it loads another language's payload now.
+        let held = registry.get::<AssetResidency>(root).map_or(0, |r| r.bytes);
+        let bytes = match changed {
+            true => database::payload_size(registry, db, id).unwrap_or(held),
+            false => held,
+        };
         if !left.is_empty() || !first && spent + bytes > bound {
             deferred += u64::from(!counted);
             left.insert(root, true);
             continue;
         }
         (first, spent) = (false, spent + bytes);
-        let id = registry.get::<AssetId>(root).map(|a| a.id);
-        if let Some(Err(m)) = id.map(|id| database::load_asset(registry, id, "")) {
-            log::error!("luna.assets: an asset in use did not load again: {m}");
+        if remap {
+            lock(db).residency.remapping.remove(&root);
+        }
+        match remap {
+            true => {
+                // Written over, it is no more in use than it was.
+                let before = registry.get::<AssetResidency>(root).copied();
+                match database::reload(registry, db, id, root) {
+                    Ok(_) => lock(db).residency.remap_reloads += 1,
+                    Err(m) => log::error!("luna.assets: an asset did not load its remap: {m}"),
+                }
+                if let (Some(b), Some(r)) = (before, registry.get_mut::<AssetResidency>(root)) {
+                    (r.in_use, r.last_used_ms) = (b.in_use, b.last_used_ms);
+                }
+            }
+            false => {
+                if let Err(m) = database::load_asset(registry, id, "") {
+                    log::error!("luna.assets: an asset in use did not load again: {m}");
+                }
+            }
         }
     }
     let mut d = lock(db);
@@ -545,7 +629,13 @@ fn sweep(
         let mut d = lock(db);
         let before = std::mem::take(&mut d.residency.waiting);
         let counted = |r: &Entity| before.get(r).copied().unwrap_or(false);
-        d.residency.waiting = stubs.into_iter().map(|r| (r, counted(&r))).collect();
+        let mut waiting: BTreeMap<Entity, bool> =
+            stubs.into_iter().map(|r| (r, counted(&r))).collect();
+        let ready = |r: &Entity| registry.get::<Asset>(*r).map(|a| a.state) == Some(Asset::READY);
+        d.residency.remapping.retain(ready);
+        let remapping = &d.residency.remapping;
+        waiting.extend(before.iter().filter(|(r, _)| remapping.contains(r)));
+        d.residency.waiting = waiting;
     }
     reload_waiting(registry, db, s);
 
@@ -710,6 +800,7 @@ pub(crate) fn stats(registry: &mut Registry, db: &Shared) -> Value {
         "reloads": c.reloads,
         "reload_bytes": c.reload_bytes,
         "reloads_deferred": c.reloads_deferred,
+        "remap_reloads": c.remap_reloads,
         "warm_hits": c.warm_hits,
         "mark_ms": c.mark_ms,
         "mark_rows": c.mark_rows,

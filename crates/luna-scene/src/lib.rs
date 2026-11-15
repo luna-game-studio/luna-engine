@@ -34,12 +34,16 @@ pub use api::{
 pub use asset_ref::ASSET_REFS_BLOB;
 pub use assets::{
     ASSETS, Asset, AssetEntity, AssetKey, AssetPath, AssetSettings, AssetsModule, DEPS_BLOB,
-    Import, ImporterName, KindName, Mount, PROJECT_BLOB, SOURCE_BLOB, WATCH, assets_api,
-    importer_api, register_kind,
+    IMPORT_ERROR_BLOB, Import, ImporterName, KEEP_CHARS_BLOB, KindName, LACKING_CHARS_BLOB, Mount,
+    PROJECT_BLOB, REMAPS_BLOB, SOURCE_BLOB, WATCH, assets_api, importer_api, register_kind,
 };
 pub use contract::{CODECS_BLOB, CONTRACTS_BLOB};
-pub use cook::{Cooked, Package, cook};
-pub use database::{asset_path, find, find_path, load_asset, load_path, mount, project_files};
+pub use cook::{Cooked, Lacking, Package, PackedFont, base_set, cook};
+pub use database::{
+    DrawnCharacters, NamedAsset, ProjectCheck, asset_path, check_packed_project, find, find_path,
+    importer_name, index_revision, keep_characters, load_asset, load_path, mount, named_asset,
+    project_files,
+};
 pub use pack::{Pack, PackEntry, Packed, write_pack};
 pub use residency::{
     AssetResidency, DeclaredBlobs, PAYLOAD_BLOB, Preload, RESIDENCY, entity_blob, holding_blob,
