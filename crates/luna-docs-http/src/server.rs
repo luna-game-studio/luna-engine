@@ -1,8 +1,9 @@
 //! A small read-only HTTP/1.1 server on `127.0.0.1`: one listening thread, one short-lived
 //! thread per connection, `Connection: close`. Requests whose `Host` or `Origin` is not a
 //! loopback name are refused, so a page of another site cannot read the docs through DNS
-//! rebinding.
+//! rebinding. A page's path without a language is sent on to the one `Accept-Language` picks.
 
+use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use crate::Call;
-use crate::pages::{self, Response};
+use crate::pages::{self, Response, Route};
 
 /// The longest request head read.
 const MAX_HEAD: usize = 16 * 1024;
@@ -75,9 +76,15 @@ fn handle(mut stream: TcpStream, calls: &Sender<Call>) -> io::Result<()> {
         Some(head) => respond(&head, calls),
         None => pages::error(400, "Bad request"),
     };
-    let (code, kind, body) = response;
+    let Response {
+        code,
+        kind,
+        body,
+        headers,
+    } = response;
     let reason = match code {
         200 => "OK",
+        302 => "Found",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -85,10 +92,15 @@ fn handle(mut stream: TcpStream, calls: &Sender<Call>) -> io::Result<()> {
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
-    let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+    let mut head = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n",
         body.len()
+    );
+    for (name, value) in headers {
+        let _ = write!(head, "{name}: {value}\r\n");
+    }
+    head.push_str(
+        "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(body.as_bytes())?;
@@ -132,18 +144,27 @@ fn respond(head: &str, calls: &Sender<Call>) -> Response {
     if method != "GET" {
         return pages::error(405, "Read-only: only GET is served");
     }
-    let Some(route) = pages::route(target) else {
+    // The target goes back in a `Location` header.
+    if target.contains(char::is_control) {
+        return pages::error(400, "Bad request");
+    }
+    let Some((lang, route)) = pages::route(target) else {
         return pages::error(404, "No such page");
     };
-    let Some((id, args)) = pages::call(&route) else {
-        return pages::render(&route, Ok(serde_json::Value::Null));
+    let lang = match (lang, &route) {
+        (Some(lang), _) => lang,
+        (None, Route::Api(..)) => "en",
+        (None, _) => return pages::redirect(pages::pick(header("accept-language")), target),
+    };
+    let Some((id, args)) = pages::call(lang, &route) else {
+        return pages::render(lang, &route, Ok(serde_json::Value::Null));
     };
     let (reply, result) = mpsc::channel();
     if calls.send(Call { id, args, reply }).is_err() {
         return pages::error(503, "The docs server is stopping");
     }
     match result.recv_timeout(FRAME_TIMEOUT) {
-        Ok(result) => pages::render(&route, result),
+        Ok(result) => pages::render(lang, &route, result),
         Err(_) => pages::error(503, "The engine did not run a frame in time"),
     }
 }
