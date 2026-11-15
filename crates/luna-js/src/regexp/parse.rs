@@ -9,9 +9,10 @@ use super::program::UNBOUNDED;
 use super::{Budget, Error, Flags, Stop};
 use crate::unicode::{self, CharSet};
 
-/// How deep groups and classes may nest: what keeps the parser, the compiler and the tree's
-/// release within a thread's stack.
-pub(super) const MAX_DEPTH: u32 = 256;
+/// How deep disjunctions and classes may nest, the pattern's own disjunction counted, so 255
+/// groups inside one another: what keeps the parser, the compiler and the tree's release
+/// within a thread's stack.
+const MAX_DEPTH: u32 = 256;
 
 /// How many groups a pattern may have.
 const MAX_GROUPS: usize = 0xFFFF;
@@ -958,7 +959,9 @@ impl Parser<'_> {
         Ok(Atom::Char(code))
     }
 
-    /// Reads the braces of `\p` or `\P`: the code points of the property they name.
+    /// Reads the braces of `\p` or `\P`: the code points of the property they name. It costs
+    /// a unit for each byte of the tables read for it, for each range of the set, and for
+    /// each character of it that its canonical form replaces.
     fn property(&mut self, negate: bool) -> Result<CharSet, Failure> {
         let start = self.at;
         let word = |parser: &mut Self| {
@@ -1254,6 +1257,6 @@ impl Parser<'_> {
     }
 }
 
-/// What `\\d` and `\\w` stand for: ranges in order, both ends inside.
+/// What `\d` and `\w` stand for: ranges in order, both ends inside.
 const DIGITS: [(u32, u32); 1] = [(0x30, 0x39)];
 const WORD_CHARACTERS: [(u32, u32); 4] = [(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)];

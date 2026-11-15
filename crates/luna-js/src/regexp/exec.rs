@@ -42,19 +42,22 @@ impl Input<'_> {
     }
 }
 
-/// What one match may use. Both are counted the same on every target.
+/// What one compile or one match may use. Both are counted the same on every target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// The fuel left. A match takes what it uses: a unit for each group of the program when
-    /// it starts, the whole match among them, then a unit an instruction. An instruction
-    /// that resets groups costs a unit for each of them in all; a back reference costs a
-    /// unit for each group of its list it looks at in all, and one more for each character
-    /// it compares.
+    /// The fuel left. A compile takes what [`Program::compile`] says. A match takes a unit
+    /// for each group of the program when it starts, the whole match among them, then a
+    /// unit an instruction. An instruction that resets groups costs a unit for each of them
+    /// in all; a back reference costs a unit for each group of its list it looks at in all,
+    /// and one more for each character it compares.
     pub fuel: u64,
-    /// The accounted bytes the matcher may hold during the match: eight for each end of a
-    /// capture and each register of the program, and on its stack sixteen a saved
-    /// alternative and eight a saved capture or counter. They are free again when the match
-    /// ends.
+    /// The accounted bytes that may be held: a bound, which is not spent. A compile holds
+    /// its program, as [`Program::accounted_size`] counts it. A match holds eight bytes for
+    /// each end of a capture and each register of the program, and on its stack sixteen a
+    /// saved alternative and eight a saved capture or counter; they are free again when the
+    /// match ends. The stack is counted by its entries, not by what its vectors have
+    /// reserved for them, which may be twice as much; the result of a match is the caller's
+    /// and is not counted.
     pub memory: u64,
 }
 
@@ -73,12 +76,12 @@ impl Budget {
     }
 }
 
-/// Why a match ended without an answer.
+/// Why a compile or a match ended without an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     /// The fuel ran out.
     Fuel,
-    /// The stack would pass the memory bound.
+    /// The program or the matcher's stack would pass the memory bound.
     Memory,
 }
 

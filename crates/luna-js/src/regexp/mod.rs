@@ -1,7 +1,7 @@
 //! Regular expressions, modeled on QuickJS's `libregexp`: a parser of ECMAScript 2025's
 //! pattern syntax and a compiler to a program of instructions ([`Program::compile`]), and a
-//! backtracking matcher over the program ([`Program::exec`]) that keeps its own stack,
-//! charges fuel for its work and bounds its memory.
+//! backtracking matcher over the program ([`Program::exec`]) that keeps its own stack. Both
+//! charge fuel for their work and bound their memory by a [`Budget`].
 //!
 //! Patterns and inputs are UTF-16 code units; positions are indices of code units.
 
@@ -126,9 +126,25 @@ impl std::error::Error for Error {}
 
 impl Program {
     /// Compiles `pattern` with `flags` within `budget`: the program, or why the pattern is
-    /// none. It takes a unit of fuel for each code unit of the pattern, and the program's
-    /// accounted size may not pass the budget's memory, which is checked as the program
-    /// grows.
+    /// none.
+    ///
+    /// It takes a unit of fuel for each code unit of the pattern, and for the work that
+    /// grows faster than the pattern a unit for each range a set gains:
+    ///
+    /// - a character or a range written in a class, and under `i` each character of it that
+    ///   its canonical form replaces;
+    /// - each range `\d`, `\s`, `\w` or their complements stand for;
+    /// - each range of a property, each byte of the table of general categories or of
+    ///   scripts read for it, and under `i` each character its folded case replaces;
+    /// - with `v`, a string of one character in `\q{…}`, each range and string of a class
+    ///   used as an operand, and each range and string of the result of a `&&` or `--`;
+    /// - once in a pattern, each range of the characters that may start a group's name, and
+    ///   of those that may follow, when a name has such a character outside ASCII.
+    ///
+    /// The program's accounted size may not pass the budget's memory, which is checked as
+    /// the program grows and is not spent: the program is the caller's to count. The tree
+    /// and the sets the program is made from are released before the compile returns and
+    /// are not counted; they grow with the fuel taken.
     pub fn compile(
         pattern: &[u16],
         flags: Flags,
