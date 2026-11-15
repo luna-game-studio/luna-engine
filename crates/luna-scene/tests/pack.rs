@@ -197,3 +197,184 @@ mod mounts {
         assert_eq!(luna_scene::asset_path(&app.registry, id), None);
     }
 }
+
+/// Cooks the `web` package of a project at a fresh root whose package file is `package`, in an
+/// App with `luna.scene` and `luna.assets`; the pack.
+fn cook_docs(test: &str, package: &str) -> Pack {
+    let (root, mut app) = docs_project(test, package);
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap()
+}
+
+/// An empty project at a fresh root with `package` as `packages/web.luna`, and an App on it.
+fn docs_project(test: &str, package: &str) -> (std::path::PathBuf, luna_app::App) {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let mut app = luna_app::App::new();
+    app.add_module(luna_scene::SceneModule).unwrap();
+    let assets = luna_scene::AssetsModule::new(root.to_str().unwrap())
+        .with_project("[project]\nname = \"docs\"\n");
+    app.add_module(assets).unwrap();
+    (root, app)
+}
+
+const WEB: &str = "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n";
+
+#[test]
+fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
+    let pack = cook_docs("pack-docs", &format!("{WEB}docs = [en]\n"));
+    let operations = |module: &str| -> Vec<luna_app::DocEntry> {
+        let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
+        assert_eq!(entry.kind, "docs");
+        serde_json::from_slice(entry.data).unwrap()
+    };
+    let ids = |list: &[luna_app::DocEntry]| -> Vec<String> {
+        list.iter().map(|e| e.id.clone()).collect()
+    };
+    let scene = operations("luna.scene");
+    assert_eq!(ids(&scene), ["op.scene.save_load"]);
+    assert!(!scene[0].steps.is_empty() && scene[0].examples[0].lang == "eval");
+    assert_eq!(
+        ids(&operations("luna.assets")),
+        ["op.assets.edit_files", "op.assets.residency"]
+    );
+    assert!(ids(&operations("luna.core")).contains(&"op.docs.find".to_string()));
+
+    let pack = cook_docs("pack-no-docs", WEB);
+    let docs: Vec<&str> = pack
+        .entries()
+        .map(|e| e.path)
+        .filter(|p| p.starts_with("docs/"))
+        .collect();
+    assert!(docs.is_empty(), "{docs:?}");
+}
+
+#[test]
+fn cook_ships_the_operations_it_is_handed() {
+    let (_, mut app) = docs_project("pack-handed", WEB);
+    let op = luna_app::DocEntry {
+        id: "op.x".into(),
+        kind: "operation".into(),
+        summary: "X.".into(),
+        ..Default::default()
+    };
+    let package = luna_scene::Package::from_text(WEB).unwrap();
+    let handed = [("game.x".to_string(), vec![op.clone()])];
+    let cooked = luna_scene::cook(&mut app.registry, &package, &handed, &[]).unwrap();
+    let pack = Pack::read(cooked.pack).unwrap();
+    let entry = pack.get_path("docs/game.x.json");
+    let list: Option<Vec<luna_app::DocEntry>> =
+        entry.map(|e| serde_json::from_slice(e.data).unwrap());
+    assert_eq!(list, Some(vec![op]));
+}
+
+/// The `source` line's value in a translated operation file's front matter.
+fn source_in(file: &str) -> &str {
+    let line = file.lines().find_map(|l| l.strip_prefix("source = "));
+    line.unwrap().trim_matches('"')
+}
+
+#[test]
+fn a_package_listing_zh_hans_holds_each_module_s_translations_as_json() {
+    let (root, mut app) = docs_project("pack-zh-hans", &format!("{WEB}docs = [en, zh-Hans]\n"));
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    let pack = Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
+    let translations = |module: &str| -> (String, serde_json::Value) {
+        let entry = pack
+            .get_path(&format!("docs/{module}.zh-Hans.json"))
+            .unwrap();
+        assert_eq!(entry.kind, "docs");
+        let text = String::from_utf8(entry.data.to_vec()).unwrap();
+        let table = serde_json::from_str(&text).unwrap();
+        (text, table)
+    };
+    let ids = |table: &serde_json::Value| -> Vec<String> {
+        table.as_object().unwrap().keys().cloned().collect()
+    };
+
+    let (text, scene) = translations("luna.scene");
+    assert_eq!(ids(&scene), ["op.scene.save_load"]);
+    let served = app
+        .invoke(
+            "docs.get",
+            serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-Hans" }),
+        )
+        .unwrap();
+    let op = &scene["op.scene.save_load"];
+    assert_eq!(op["summary"], served["entry"]["summary"]);
+    assert_eq!(op["keywords"], served["entry"]["keywords"]);
+    assert!(op["summary"].as_str().unwrap().contains("场景"), "{op}");
+    let file = include_str!("../docs/save_load.zh-Hans.md");
+    assert_eq!(op["source"], source_in(file));
+    assert!(
+        op.get("goal").is_none() && op.get("steps").is_none(),
+        "a translation of front matter only holds no body: {op}"
+    );
+    assert!(
+        text.starts_with(r#"{"op.scene.save_load":{"keywords":["#),
+        "keys sorted: {text}"
+    );
+
+    let (_, assets) = translations("luna.assets");
+    assert_eq!(
+        ids(&assets),
+        ["op.assets.edit_files", "op.assets.residency"]
+    );
+    let (_, core) = translations("luna.core");
+    assert!(ids(&core).contains(&"op.docs.find".to_string()));
+    assert!(
+        pack.get_path("docs/luna.scene.json").is_some(),
+        "the English ships with its translations"
+    );
+}
+
+#[test]
+fn a_package_listing_only_en_holds_no_translation() {
+    let pack = cook_docs("pack-only-en", &format!("{WEB}docs = [en]\n"));
+    assert!(pack.get_path("docs/luna.scene.json").is_some());
+    let translated: Vec<&str> = pack
+        .entries()
+        .map(|e| e.path)
+        .filter(|p| p.ends_with(".zh-Hans.json"))
+        .collect();
+    assert!(translated.is_empty(), "{translated:?}");
+}
+
+#[test]
+fn a_docs_language_spelled_otherwise_than_the_docs_spell_it_is_refused() {
+    for (listed, canonical) in [
+        ("zh-CN", "zh-Hans"),
+        ("zh-hans", "zh-Hans"),
+        ("zh_CN", "zh-Hans"),
+    ] {
+        let text = format!("{WEB}docs = [en, {listed}]\n");
+        let refused = luna_scene::Package::from_text(&text).unwrap_err();
+        assert!(refused.starts_with("5:1: "), "{refused}");
+        assert!(
+            refused.contains(&format!("write `{canonical}`")),
+            "{refused}"
+        );
+    }
+    let refused = luna_scene::Package::from_text(&format!("{WEB}docs = [EN]\n")).unwrap_err();
+    assert!(refused.contains("write `en`"), "{refused}");
+    let ok = luna_scene::Package::from_text(&format!("{WEB}docs = [en, zh-Hans, fr]\n"));
+    assert_eq!(ok.unwrap().docs, ["en", "zh-Hans", "fr"]);
+}
+
+#[test]
+fn packing_a_language_no_enabled_module_is_translated_into_fails() {
+    let (_, mut app) = docs_project("pack-fr", &format!("{WEB}docs = [en, fr]\n"));
+    let refused = app
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap_err();
+    assert_eq!(refused.status(), luna_abi::status::INVALID, "{refused}");
+    let message = refused.message();
+    assert!(
+        message.contains("docs lists `fr`, but no enabled module's docs are translated into it"),
+        "{message}"
+    );
+}

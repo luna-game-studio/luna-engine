@@ -263,7 +263,7 @@ pub struct Paragraph {
     shaped: Option<ShapedText>,
     /// Revision of every face in the span stacks when last shaped.
     revisions: Vec<(FontId, u64)>,
-    script_revision: u64,
+    fallback_revision: u64,
     pack_revision: u64,
 }
 
@@ -274,6 +274,14 @@ impl Paragraph {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The language its first text is shaped in.
+    pub fn language(&self) -> Option<&str> {
+        self.spans.iter().find_map(|s| match &s.kind {
+            SpanKind::Text(style) => Some(style.language.as_deref()),
+            _ => None,
+        })?
     }
 
     pub fn add_text(&mut self, text: &str, style: TextStyle) {
@@ -330,7 +338,7 @@ impl Paragraph {
                 self.orientation,
             ));
             self.revisions.clear();
-            self.script_revision = db.script_revision();
+            self.fallback_revision = db.fallback_revision();
             self.pack_revision = crate::dictionary::revision();
             for span in &self.spans {
                 if let SpanKind::Text(style) = &span.kind {
@@ -353,7 +361,7 @@ impl Paragraph {
     /// Whether [`Self::shape`] would reshape.
     pub fn is_stale(&self, db: &FontDb) -> bool {
         self.shaped.is_none()
-            || self.script_revision != db.script_revision()
+            || self.fallback_revision != db.fallback_revision()
             || self.pack_revision != crate::dictionary::revision()
             || self.revisions.iter().any(|&(f, r)| db.revision(f) != r)
     }
@@ -685,16 +693,20 @@ fn make_choice(db: &FontDb, span: &Span, span_index: u32, kind: Kind, upright: b
     choice
 }
 
-/// The first face of the stack, then of the fallbacks of the grapheme's script, that has every
-/// character of the grapheme.
+/// The first face of the stack, then of the language fallbacks, then of the fallbacks of the
+/// grapheme's script, that has every character of the grapheme.
 fn select(db: &FontDb, stack: &[FontId], script: Option<[u8; 4]>, grapheme: &[char]) -> Kind {
     let needed = || grapheme.iter().copied().filter(|&c| !ignorable(c));
     let font = if needed().next().is_none() {
         Some(stack[0])
     } else {
         let by_script = script.map_or(&[][..], |s| db.script_fallbacks(s));
-        (stack.iter().chain(by_script).copied())
-            .find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
+        (stack
+            .iter()
+            .chain(db.language_fallbacks())
+            .chain(by_script)
+            .copied())
+        .find(|&f| needed().all(|c| db.glyph_index(f, c) != 0))
     };
     match font {
         None => Kind::Missing,

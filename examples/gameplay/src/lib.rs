@@ -97,10 +97,15 @@ impl Module for CombatModule {
     }
 
     fn docs(&self) -> Vec<DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "examples/gameplay/docs/damage_zone.md",
+            "examples/gameplay/docs/damage_zone.zh-Hans.md",
+        );
+        files.push((
             "examples/gameplay/docs/combat.luna",
             include_str!("../docs/combat.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

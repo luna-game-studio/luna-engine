@@ -1,37 +1,8 @@
 // luna.ui: retained UI nodes as entities, layout, styles, text, events and drawing.
 [docs]
 
-[entry op.ui.build kind=operation]
-summary = "Build a UI from nodes: spawn widgets under the screen root, set their props and check the layout."
-keywords = ["ui", "widget", "button", "label", "layout", "界面", "控件"]
-goal = "A laid-out UI tree an agent can inspect and click."
-steps = [
-    "In `script.eval`, spawn an entity with `luna-ui::UiKind` (the kind's symbol, `luna.registry.symbol(\"button\")`) and attach it under a node with `luna.registry.attach`; the next frame makes it a node of that kind with its components.",
-    "Change props with `luna.registry.set` on its `luna-ui::*` components (`UiPlace`, `UiCanvas`, ...); move nodes with `luna.registry.attach` and `luna.registry.detach`.",
-    "Read the tree by walking `Hierarchy` from `luna.registry.query(UiRoot, UiNode)` and the laid-out rects from `luna-ui::UiRect`; `ui.layout.explain` says why a node got its size.",
-    "Click with `ui.input.click` and read the resulting events with `luna.registry.events(UiEvent, since)`.",
-]
-refs = [
-    luna-ui::UiKind,
-    luna-ui::UiPlace,
-    luna-ui::UiRoot,
-    luna-ui::UiRect,
-    ui.layout.explain,
-    ui.input.click,
-    luna-ui::UiEvent,
-]
-
-[example lang=eval title="A button on the screen; the next frame makes it a node and lays it out"]
-code = """
-    import { UiKind, UiNode, UiPlace, UiRoot } from "luna.ui";
-    const screen = luna.registry.query(UiRoot, UiNode)[0];
-    const button = luna.registry.spawn([
-      [UiKind, { kind: luna.registry.symbol("button") }],
-      [UiPlace, { offsets: [10, 10, 130, 40] }],
-    ]);
-    luna.registry.attach(button, screen);
-    return { button, stats: luna.invoke("ui.stats", {}) };
-    """
+[entry ui.find kind=capability]
+summary = "Finds the shown UI nodes whose text holds a string, in the language shown."
 
 [entry ui.input.click kind=capability]
 summary = "Queues a pointer move and a button press and release over a node or a point."
@@ -245,7 +216,7 @@ fields = [{name = flags, type = u32}]
 
 [entry luna-ui::UiSettings kind=component]
 summary = "UI settings, on one entity spawned by `luna.ui`."
-details = "UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name. `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2). `embed_subwindows` (default true) off shows every window as its own OS window where the platform opens them (Godot's `display/window/subwindows/embed_subwindows`)."
+details = "UI settings, on one entity spawned by `luna.ui`. `root_layout_direction` takes `UiPlace::layout_dir`'s values: `DIR_LANGUAGE` (1, the default) is right to left when the active language of `luna.i18n` is written so (Arabic, Dhivehi, Hebrew, Persian, Fula, Kurdish, Urdu). `swap_cancel_ok` orders a dialog's Cancel and OK buttons (`SWAP_CANCEL_OK_AUTO` 0: OK first on Windows and the web, `_CANCEL_FIRST` 1, `_OK_FIRST` 2). `embed_subwindows` (default true) off shows every window as its own OS window where the platform opens them (Godot's `display/window/subwindows/embed_subwindows`)."
 fields = [
     {name = project_theme, type = entity},
     {name = default_font, type = entity},
@@ -253,7 +224,6 @@ fields = [
     {name = tooltip_delay, type = f32},
     {name = drag_threshold, type = f32},
     {name = theme_scale, type = f32},
-    {name = locale, type = u32},
     {name = snap_controls_to_pixels, type = bool},
     {name = show_focus_on_pointer, type = u8},
     {name = root_layout_direction, type = u8},
@@ -470,6 +440,15 @@ fields = [
     {name = visible_ratio, type = f32},
     {name = visible_behavior, type = u8},
     {name = ellipsis_char, type = u32},
+]
+
+[entry luna-ui::UiText kind=component]
+summary = "The messages an element shows, by id; 0 leaves that text as written."
+details = "The messages an element shows, by id (symbols of `luna.i18n` message ids); 0 leaves that text as written. `key` is what the element shows: the text of a label, a button, a check box, a link button, a menu item, a tab, a foldable title, an item list item or a dialog; the placeholder of a line edit or a text edit (the edited text stays the player's); the BBCode of a rich text label (its tags kept); the tab title of a tab container page. `tooltip` replaces the `luna-ui::tooltip` blob and `name` the `luna-ui::a11y_name` blob. Their arguments are the blob `luna-ui::text_args`, a JSON object: the key's at the top level (`{\"count\": 3, \"title\": {\"key\": \"demo.layout.physics\"}}`), the tooltip's under `@tooltip`, the name's under `@name` and a tree column's under `@<column>` (`{\"@tooltip\": {\"count\": 1}}`), so each binding keeps its own; entity files write it as a table (`text_args = { count = 3 }`) while `luna.ui_import` is enabled. A tree item's cells and a tree's column titles bind through the blob `luna-ui::text_keys`: a key per column, separated by NUL as `cell_text` and `column_titles` are, with each column's arguments under `@<column>` in `text_args`; an empty key leaves that column as written, and a cell the player edits loses its key. `luna.ui` resolves bindings in the active language when they or their arguments change and on every `luna-i18n::LanguageChanged`, in the frame of the switch; a text that changed is measured and painted again, an unchanged one is not. A key no table has shows the key. The blobs keep what code wrote and are not shown while a key is set. In Rust `text::set_text`, `set_tooltip`, `a11y::set_name`, `menu::add_item`, `add_tab`, `set_item_text`, `set_column_title` and the other helpers that take text bind a `luna_i18n::Message` and write plain text as before, clearing its key; on a line edit or a text edit plain text is the field's text and the placeholder's key stays."
+fields = [
+    {name = key, type = u32},
+    {name = tooltip, type = u32},
+    {name = name, type = u32},
 ]
 
 [entry luna-ui::UiLabelSettings kind=component]
@@ -2269,7 +2248,7 @@ returns = "luna-ui::GraphDone"
 
 [entry luna-ui::UiRichText kind=component]
 summary = "A rich text label's settings: BBCode, paragraph defaults, line breaking, alignment, fit content, scrolling, selecting, links and background layout."
-details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out. With `selection_enabled` (focus mode all) presses and drags select characters, a double click a word and a triple click a paragraph, and the primary selection takes the selected text; `shortcut_keys` let `ui_copy` copy and `ui_text_select_all` select all; `context_menu` opens a `popup_menu` (Copy, Select All) on the right button and `ui_menu`; `deselect_on_focus_loss` drops the selection when the focus leaves. Links (`[url]`) emit `meta_hover_started`, `meta_hover_ended` and `meta_clicked` with the link as text, and show a pointing hand; `meta_underlined` underlines them as their mode says, `hint_underlined` dashes under hints; a hint's description, an image's tooltip or a link's tooltip is the label's tooltip while the pointer is over it. `threaded` lays out 4096 characters per frame, drawing the paragraphs done, and shows the ProgressBar `background` and `fill` boxes along the bottom after `progress_bar_delay` milliseconds; `finished` follows the last paragraph. `[img]` and `[font=…]` paths name assets imported by `asset.import` (images by `luna.render_import`, drawn from the `luna-renderer::Texture`'s texels; fonts by `luna.ui_import`); a label follows them when they are imported later or again, and a path without an imported asset adds nothing and logs an error. The label holds the assets its text names, so they stay loaded while it shows them; one that was unloaded shows as a transparent image or in the built-in face until the next sweep loads it again."
+details = "A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`, `justification`, `language` (a symbol; 0 is the active language), `st_parser` and the tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab stops; `v_align` places short content; `fit_content` makes the content the minimum; `scroll_active` shows the scroll bar when the content is taller; `scroll_following` keeps the end in view while the reader is at it. Writing the `text` blob replaces the document; `luna.ui.rich_text.v1` (or `rich_text_append`, `rich_text_edit` in Rust) appends to it and closes tags, and appended text comes from the `luna-ui::rich_append` blob. The scroll bar is the `v_scroll` part (a `vscroll_bar` whose step is 1); the wheel scrolls by a sixteenth of a page per notch, the focused label scrolls with `ui_page_up`, `ui_page_down`, `ui_up`, `ui_down`, `ui_home` and `ui_end`. Emits `finished` after paragraphs were laid out. With `selection_enabled` (focus mode all) presses and drags select characters, a double click a word and a triple click a paragraph, and the primary selection takes the selected text; `shortcut_keys` let `ui_copy` copy and `ui_text_select_all` select all; `context_menu` opens a `popup_menu` (Copy, Select All) on the right button and `ui_menu`; `deselect_on_focus_loss` drops the selection when the focus leaves. Links (`[url]`) emit `meta_hover_started`, `meta_hover_ended` and `meta_clicked` with the link as text, and show a pointing hand; `meta_underlined` underlines them as their mode says, `hint_underlined` dashes under hints; a hint's description, an image's tooltip or a link's tooltip is the label's tooltip while the pointer is over it. `threaded` lays out 4096 characters per frame, drawing the paragraphs done, and shows the ProgressBar `background` and `fill` boxes along the bottom after `progress_bar_delay` milliseconds; `finished` follows the last paragraph. `[img]` and `[font=…]` paths name assets imported by `asset.import` (images by `luna.render_import`, drawn from the `luna-renderer::Texture`'s texels; fonts by `luna.ui_import`); a label follows them when they are imported later or again, and a path without an imported asset adds nothing and logs an error. The label holds the assets its text names, so they stay loaded while it shows them; one that was unloaded shows as a transparent image or in the built-in face until the next sweep loads it again."
 fields = [
     {name = language, type = u32},
     {name = tab_size, type = i32},

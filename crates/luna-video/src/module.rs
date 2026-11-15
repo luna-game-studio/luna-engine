@@ -71,10 +71,15 @@ impl Module for VideoModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "crates/luna-video/docs/play_ogv.md",
+            "crates/luna-video/docs/play_ogv.zh-Hans.md",
+        );
+        files.push((
             "crates/luna-video/docs/video.luna",
             include_str!("../docs/video.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

@@ -68,7 +68,8 @@ pub use nav::{
 pub use panel::UiWorldPanel;
 pub(crate) use shortcut::matches as matches_shortcut;
 pub use shortcut::{SHORTCUT_EVENTS, UiShortcut, UiShortcutDef};
-pub use tooltip::TOOLTIP_BLOB;
+pub(crate) use tooltip::tooltip_of;
+pub use tooltip::{TOOLTIP_BLOB, set_tooltip};
 
 use crate::events::{CAUSE_AGENT, CAUSE_POINTER, emit, event};
 use crate::*;

@@ -2,8 +2,10 @@
 //! that build's pack. Its roots (the project's `main_scene`, the package's `include` and the
 //! assets its `include_paths` match) and everything they reference become binary scenes;
 //! files its `include_paths` match that are no asset ship raw; the project file, the module
-//! manifests below its `module_dirs` and their sources (and docs, with `docs`) ship as text.
-//! Sources, import descriptions, presets and settings never ship.
+//! manifests below its `module_dirs` and their sources (and docs, when `docs` lists languages)
+//! ship as text. With `docs`, each enabled module's operations ship as `docs/<module>.json`, and
+//! its translations into each other language listed as `docs/<module>.<lang>.json`. Sources,
+//! import descriptions, presets and settings never ship.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -40,9 +42,11 @@ pub struct Package {
     /// Globs of project paths never shipped; they win over everything else.
     #[serde(default)]
     pub exclude_paths: Vec<String>,
-    /// Ship the docs of the modules below the project's `module_dirs`.
+    /// The languages whose docs the pack carries, English first (`[en, zh-Hans]`): the docs of
+    /// the modules below the project's `module_dirs`, every enabled module's operations and, for
+    /// each other language, their translations. None when left out.
     #[serde(default)]
-    pub docs: bool,
+    pub docs: Vec<String>,
     /// Where the pack is written, relative to the project root.
     pub output: String,
     /// The file's text: its `[importer]` sections replace the project's while cooking, and its
@@ -66,10 +70,10 @@ impl Package {
             luna_format::from_document(&only).map_err(|e| e.to_string())
         };
         let own = header(head)?;
-        let at = |s: &Section, m: String| {
+        let at = |span: luna_format::Span, m: String| {
             let e = luna_format::Error {
-                line: s.span.line,
-                col: s.span.col,
+                line: span.line,
+                col: span.col,
                 message: m,
             };
             e.to_string()
@@ -79,11 +83,11 @@ impl Package {
                 "`platform` is linux, windows, macos or web, not `{}`",
                 own.platform
             );
-            return Err(at(head, m));
+            return Err(at(head.span, m));
         }
         if !["debug", "release"].contains(&own.profile.as_str()) {
             let m = format!("`profile` is debug or release, not `{}`", own.profile);
-            return Err(at(head, m));
+            return Err(at(head.span, m));
         }
         let doc = doc.resolve(&own.feature_tags());
         for s in doc.sections.iter().skip(1) {
@@ -93,10 +97,23 @@ impl Package {
                      `[singleton <module>]`",
                     s.kind
                 );
-                return Err(at(s, m));
+                return Err(at(s.span, m));
             }
         }
         let mut package = header(&doc.sections[0])?;
+        // Spelled as the docs' file names spell it, so `zh-CN` is not packed as nothing.
+        for lang in &package.docs {
+            let spelled = luna_app::lang::spelling(lang);
+            if spelled.as_ref().is_ok_and(|s| s == lang) {
+                continue;
+            }
+            let line = doc.sections[0].lines.iter().rfind(|l| l.key == "docs");
+            let m = match spelled {
+                Ok(s) => format!("`docs` lists `{lang}`: write `{s}`"),
+                Err(e) => format!("`docs` lists `{lang}`: {e}"),
+            };
+            return Err(at(line.map_or(head.span, |l| l.span), m));
+        }
         package.text = text.to_string();
         Ok(package)
     }
@@ -145,13 +162,21 @@ pub(crate) fn glob(glob: &str, path: &str) -> bool {
 /// Cooks `package` from the project of `luna.assets` in `registry` into a pack, with the
 /// package's feature tags active and its `[importer]` sections in place of the project's;
 /// the App's tags are put back after. Imports reuse the import cache's entries whose key
-/// matches.
-pub fn cook(registry: &mut Registry, package: &Package) -> Result<Cooked, String> {
+/// matches. `operations` (by module; `asset.pack` hands the enabled modules' when the package
+/// lists docs languages) ship as `docs/<module>.json`, each the JSON list of the module's
+/// entries, and `translations` (module, language, the module's translations keyed by entry id)
+/// as `docs/<module>.<lang>.json`, with sorted keys.
+pub fn cook(
+    registry: &mut Registry,
+    package: &Package,
+    operations: &[(String, Vec<luna_app::DocEntry>)],
+    translations: &[(String, String, serde_json::Value)],
+) -> Result<Cooked, String> {
     let db = database::get(registry).ok_or("luna.assets is not loaded")?;
     let before = luna_app::tags(registry);
     luna_app::set_tags(registry, &package.feature_tags());
     lock(&db).package = Some(package.text.clone());
-    let cooked = cook_in(registry, &db, package);
+    let cooked = cook_in(registry, &db, package, operations, translations);
     lock(&db).package = None;
     luna_app::set_tags(registry, &before);
     cooked
@@ -172,7 +197,13 @@ fn canonical(path: &str, text: &str) -> Result<String, String> {
     Ok(luna_format::write(&doc))
 }
 
-fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Cooked, String> {
+fn cook_in(
+    registry: &mut Registry,
+    db: &Shared,
+    package: &Package,
+    operations: &[(String, Vec<luna_app::DocEntry>)],
+    translations: &[(String, String, serde_json::Value)],
+) -> Result<Cooked, String> {
     let tags = luna_app::tags(registry);
     let project = luna_app::state_blob(registry, ASSETS, PROJECT_BLOB).unwrap_or_default();
     let project = String::from_utf8_lossy(project).into_owned();
@@ -308,7 +339,7 @@ fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Co
     for (path, e) in files.iter().filter(|(p, _)| in_dirs(p) && !excluded(p)) {
         let ships = match e.kind.as_str() {
             "module" | "api" => true,
-            "docs" => package.docs,
+            "docs" => !package.docs.is_empty(),
             _ => path.ends_with(".ts") || path.ends_with(".js"),
         };
         if !ships {
@@ -320,6 +351,14 @@ fn cook_in(registry: &mut Registry, db: &Shared, package: &Package) -> Result<Co
             "" => text(path, body, "raw"),
             kind => text(path, canonical(path, &body)?, kind),
         });
+    }
+    for (module, list) in operations {
+        let json = serde_json::to_string(list).map_err(|e| e.to_string())?;
+        entries.push(text(&format!("docs/{module}.json"), json, "docs"));
+    }
+    for (module, lang, table) in translations {
+        let path = format!("docs/{module}.{lang}.json");
+        entries.push(text(&path, table.to_string(), "docs"));
     }
     let mut paths = HashSet::new();
     entries.retain(|e| paths.insert(e.path.clone()));

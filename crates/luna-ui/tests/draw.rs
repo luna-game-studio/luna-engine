@@ -524,7 +524,7 @@ fn columns(size: [f32; 2]) -> App {
             ("line_edit", "typed"),
         ] {
             let e = spawn(w, kind, Some(col)).unwrap();
-            text::set_text(w, e, &format!("{text} {i}"));
+            text::set_text(w, e, format!("{text} {i}"));
         }
         spawn(w, "hslider", Some(col)).unwrap();
         let panel = spawn(w, "panel_container", Some(col)).unwrap();

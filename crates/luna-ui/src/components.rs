@@ -21,7 +21,8 @@ pub const SIZE_SHRINK_END: u8 = 8;
 
 /// `UiPlace::layout_dir` and `UiSettings::root_layout_direction` values.
 pub const DIR_INHERITED: u8 = 0;
-pub const DIR_LOCALE: u8 = 1;
+/// Right to left when the active language is written so.
+pub const DIR_LANGUAGE: u8 = 1;
 pub const DIR_LTR: u8 = 2;
 pub const DIR_RTL: u8 = 3;
 
@@ -222,7 +223,7 @@ component! {
 }
 
 component! {
-    /// UI settings, on one entity spawned by `luna.ui`. `locale` is an interned name.
+    /// UI settings, on one entity spawned by `luna.ui`.
     /// `embed_subwindows` off shows every window as its own OS window where the platform opens
     /// them.
     pub struct UiSettings {
@@ -232,7 +233,6 @@ component! {
         pub tooltip_delay: f32,
         pub drag_threshold: f32,
         pub theme_scale: f32,
-        pub locale: u32,
         pub snap_controls_to_pixels: bool,
         pub show_focus_on_pointer: u8,
         pub root_layout_direction: u8,

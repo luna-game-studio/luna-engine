@@ -1,7 +1,9 @@
 //! The project file, `project.luna`: the modules a game runs, the directories its native and
-//! script modules are found in, its first scene, and the settings `luna.assets` applies (module
-//! singletons, importer defaults). [`run_project`] builds the App from it and runs it.
+//! script modules are found in, its first scene, its languages and their fonts, and the settings
+//! `luna.assets` applies (module singletons, importer defaults). [`run_project`] builds the App
+//! from it and runs it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use luna_app::{App, LinkedModule, Module, ModuleError, ModuleManifest};
@@ -27,9 +29,9 @@ fn add_or_enable<M: Module>(app: &mut App, make: impl FnOnce() -> M) -> Result<(
 }
 
 /// The engine's static modules, by name: `luna.physics` adds `luna.scene` first when it is
-/// missing; `luna.assets` has the project root `assets`, `luna.renderer` the default config
-/// (the main window), `luna.agent_link` the default port. [`run_project`] and the C API's
-/// `luna_app_add_module` add modules from this table.
+/// missing, and `luna.ui` adds `luna.i18n`; `luna.assets` has the project root `assets`,
+/// `luna.renderer` the default config (the main window), `luna.agent_link` the default port.
+/// [`run_project`] and the C API's `luna_app_add_module` add modules from this table.
 pub fn modules() -> &'static [(&'static str, AddModule)] {
     use luna_physics_module::{PhysicsModule, hair::PhysicsHairModule};
     &[
@@ -69,6 +71,10 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
             add_or_enable(app, luna_i18n::I18nModule::default)
         }),
         ("luna.ui", |app| {
+            // The language is chosen before the UI builds its text.
+            if app.module(luna_i18n::I18N).is_none() {
+                app.add_module(luna_i18n::I18nModule::default())?;
+            }
             add_or_enable(app, luna_ui::UiModule::default)
         }),
         ("luna.ui_import", |app| {
@@ -84,6 +90,16 @@ pub fn modules() -> &'static [(&'static str, AddModule)] {
             add_or_enable(app, luna_agent_link::AgentLink::default)
         }),
     ]
+}
+
+/// A language's or a script's fonts in the project's `[fonts]`: an array of font references, or
+/// a table of `fonts` and `full`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fonts {
+    /// The font references as written: `@fonts/NotoSansSC-Regular.ttf`.
+    pub fonts: Vec<String>,
+    /// Packed whole rather than cut to the characters of the packed string tables.
+    pub full: bool,
 }
 
 /// A project file (`project.luna`, kind `project`). Its directory is the project root, which
@@ -107,6 +123,13 @@ pub struct Project {
     /// Feature tags added to the built-in ones.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The languages the game ships, BCP 47 tags, English first; when empty, English and every
+    /// language a loaded string table is in.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// `[fonts]`: per language tag or ISO 15924 script (`Hani`), the fonts that draw its text.
+    #[serde(skip)]
+    pub fonts: BTreeMap<String, Fonts>,
     /// The project root.
     #[serde(skip)]
     pub root: PathBuf,
@@ -144,22 +167,42 @@ impl Project {
             .collect();
         let doc = doc.resolve(&all);
         for s in &doc.sections[1..] {
-            if !matches!(s.kind.as_str(), "singleton" | "importer") || s.name.is_none() {
-                let e = luna_format::Error {
-                    line: s.span.line,
-                    col: s.span.col,
-                    message: format!(
-                        "`[{}]` is not a section of a project; it has `[singleton <module>]` \
-                         and `[importer <importer>]`",
-                        s.kind
-                    ),
-                };
-                return Err(e.to_string());
+            let named = matches!(s.kind.as_str(), "singleton" | "importer") && s.name.is_some();
+            if !named && (s.kind != "fonts" || s.name.is_some()) {
+                let message = format!(
+                    "`[{}]` is not a section of a project; it has `[singleton <module>]`, \
+                     `[importer <importer>]` and `[fonts]`",
+                    s.kind
+                );
+                return Err(at(s.span, message));
             }
         }
         let mut project = header(&doc)?;
         project.tags = own.tags;
         project.text = text.to_string();
+        if !project.languages.is_empty() {
+            let line = doc.sections[0].lines.iter().find(|l| l.key == "languages");
+            let span = line.map_or(doc.sections[0].span, |l| l.span);
+            let tags = (project.languages.iter())
+                .map(|t| luna_app::lang::parse(t))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| at(span, e.0))?;
+            if tags[0] != "en" {
+                let message = "`languages` starts with en, which every other language is \
+                               translated from";
+                return Err(at(span, message.into()));
+            }
+            project.languages = tags;
+        }
+        // Without a list the languages are English and the tables', which only a running App
+        // knows; a font is named for a listed language.
+        let listed = match project.languages.is_empty() {
+            true => vec!["en".to_string()],
+            false => project.languages.clone(),
+        };
+        for s in doc.sections.iter().filter(|s| s.kind == "fonts") {
+            project.fonts.extend(read_fonts(s, &listed)?);
+        }
         Ok(project)
     }
 
@@ -228,6 +271,9 @@ impl Project {
             ));
         }
         let mut app = App::new();
+        if !self.packs.is_empty() {
+            app.set_pack_docs(self.pack_operations());
+        }
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         app.add_tags(&tags);
         let root = self.root.to_string_lossy();
@@ -243,9 +289,38 @@ impl Project {
                 find(name).unwrap()(&mut app).map_err(|e| format!("adding `{name}`: {e}"))?;
             }
         }
+        self.languages_and_fonts(&mut app)?;
         self.load_module_dirs(&mut app)?;
         self.load_main_scene(&mut app)?;
         Ok(app)
+    }
+
+    /// Writes `languages` and `[fonts]` to `luna.i18n`, each font loaded through `luna.assets`
+    /// and so held from the start.
+    fn languages_and_fonts(&self, app: &mut App) -> Result<(), String> {
+        let w = &mut app.registry;
+        if !self.languages.is_empty() {
+            let tags: Vec<&str> = self.languages.iter().map(String::as_str).collect();
+            luna_i18n::set_languages(w, &tags);
+        }
+        for (key, fonts) in &self.fonts {
+            let mut entities = Vec::new();
+            for font in &fonts.fonts {
+                let loaded = match luna_format::Value::parse_one(font) {
+                    Ok(luna_format::Value::Asset { path, id, .. }) => {
+                        match id.and_then(|id| luna_format::AssetId::parse(&id).ok()) {
+                            Some(id) => luna_scene::load_asset(w, id.bits(), &path),
+                            None => luna_scene::load_path(w, &path),
+                        }
+                    }
+                    _ => Err("not a font reference".into()),
+                };
+                let e = loaded.map_err(|e| format!("loading `{font}` of `[fonts]` {key}: {e}"))?;
+                entities.push(e);
+            }
+            luna_i18n::set_fonts(w, key, &entities).map_err(|e| format!("`[fonts]` {key}: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Builds the App ([`Project::app`]), adds `natives` (the module crates a web build links
@@ -264,6 +339,20 @@ impl Project {
                 .map_err(|e| format!("adding the docs server: {e}"))?;
         }
         crate::run(app).map_err(|e| e.to_string())
+    }
+
+    /// The operations the packs hold, as `(module, JSON)` from `docs/<module>.json`, oldest
+    /// pack first, so a newer pack's take the place of an older one's.
+    fn pack_operations(&self) -> Vec<(String, String)> {
+        let entries = self.packs.iter().flat_map(|p| p.entries());
+        let operations = entries.filter(|e| e.kind == "docs").filter_map(|e| {
+            let module = e.path.strip_prefix("docs/")?.strip_suffix(".json")?;
+            Some((
+                module.to_string(),
+                String::from_utf8_lossy(e.data).into_owned(),
+            ))
+        });
+        operations.collect()
     }
 
     /// The text of the project file `path`: from the newest of [`Project::packs`] holding it
@@ -409,6 +498,73 @@ impl Project {
             .map(drop)
             .map_err(|e| format!("loading the main scene `{path}`: {e}"))
     }
+}
+
+/// `message` at `span`, as `line:col: message`.
+fn at(span: luna_format::Span, message: String) -> String {
+    let e = luna_format::Error {
+        line: span.line,
+        col: span.col,
+        message,
+    };
+    e.to_string()
+}
+
+/// The entries of a `[fonts]` section: per key, a script or one of `languages`
+/// ([`luna_i18n::font_key`], kept as it reads it), an array of font references, or a table of
+/// `fonts` (that array) and `full`.
+fn read_fonts(
+    s: &luna_format::Section,
+    languages: &[String],
+) -> Result<BTreeMap<String, Fonts>, String> {
+    use luna_format::{Op, Value};
+    let refs = |v: &Value| match v {
+        Value::List(l) if l.iter().all(|f| matches!(f, Value::Asset { .. })) => {
+            Some(l.iter().map(Value::to_text).collect())
+        }
+        _ => None,
+    };
+    let mut out = BTreeMap::new();
+    for line in &s.lines {
+        let key = &line.key;
+        let wrong = || {
+            let message = format!(
+                "`{key}` takes an array of font references (`[@fonts/…]`) or a table of \
+                 `fonts` and `full`"
+            );
+            at(line.span, message)
+        };
+        let Op::Set(value) = &line.op else {
+            return Err(wrong());
+        };
+        let fonts = match value {
+            Value::Map(fields) => {
+                let mut fonts = Fonts::default();
+                for (k, v) in fields {
+                    match (k.as_str(), v) {
+                        ("fonts", v) => fonts.fonts = refs(v).ok_or_else(wrong)?,
+                        ("full", Value::Bool(b)) => fonts.full = *b,
+                        _ => {
+                            let message = format!("`{key}` takes `fonts` and `full`, not `{k}`");
+                            return Err(at(line.span, message));
+                        }
+                    }
+                }
+                fonts
+            }
+            v => Fonts {
+                fonts: refs(v).ok_or_else(wrong)?,
+                full: false,
+            },
+        };
+        let key = match luna_i18n::font_key(key, languages) {
+            Ok(luna_i18n::FontKey::Language(tag)) => tag,
+            Ok(luna_i18n::FontKey::Script(s)) => String::from_utf8_lossy(&s).into_owned(),
+            Err(e) => return Err(at(line.span, e.0)),
+        };
+        out.insert(key, fonts);
+    }
+    Ok(out)
 }
 
 /// Natively the port comes from `LUNA_MCP_PORT`; in the browser from the page's `?luna_mcp=`.

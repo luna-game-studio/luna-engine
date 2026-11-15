@@ -274,7 +274,7 @@ pub(crate) fn blob_text(registry: &Registry, e: Entity, name: &str) -> String {
 }
 
 fn text_of(registry: &Registry, e: Entity) -> String {
-    blob_text(registry, e, TEXT_BLOB)
+    crate::text::shown(registry, e)
 }
 
 /// A node without children of its own: what it shows is its description.
@@ -369,7 +369,7 @@ fn text_field(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     };
     n.set_role(Role::TextInput);
     n.set_value(field_text(registry, e, te));
-    let placeholder = blob_text(registry, e, line_edit::PLACEHOLDER_BLOB);
+    let placeholder = line_edit::placeholder(registry, e);
     if !placeholder.is_empty() {
         n.set_placeholder(placeholder);
     }
@@ -418,6 +418,10 @@ fn text_area(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     };
     n.set_role(Role::MultilineTextInput);
     n.set_value(text_of(registry, e));
+    let placeholder = line_edit::placeholder(registry, e);
+    if !placeholder.is_empty() {
+        n.set_placeholder(placeholder);
+    }
     if !te.editable {
         n.set_read_only();
     }

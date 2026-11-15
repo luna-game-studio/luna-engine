@@ -1,13 +1,18 @@
 //! The `luna.ui_import` module: the `luna.assets` importer of font files, so rich text names
-//! fonts by asset path. An imported font is a font entity (`UiFont` and its `font_data`), and
+//! fonts by asset path, and the entity-file codec of `text_args`, so a file writes a binding's
+//! arguments as a table. An imported font is a font entity (`UiFont` and its `font_data`), and
 //! importing it again reloads its face.
 
 use luna_abi::status;
 use luna_app::{ApiCall, Module, ModuleContext, ModuleError, ModuleManifest};
-use luna_scene::{Import, ImporterName, SOURCE_BLOB, importer_api};
+use luna_ecs::BlobId;
+use luna_scene::{
+    BlobRef, CodecName, DECODE, Import, ImporterName, SOURCE_BLOB, VALUE_BLOB, codec_api,
+    importer_api,
+};
 
 use crate::UI;
-use crate::text::{FONT_DATA_BLOB, UiFont};
+use crate::text::{FONT_DATA_BLOB, TEXT_ARGS_BLOB, UiFont};
 
 /// Name of the UI import module.
 pub const UI_IMPORT: &str = "luna.ui_import";
@@ -15,6 +20,8 @@ pub const UI_IMPORT: &str = "luna.ui_import";
 pub const FONT_IMPORTER: &str = "luna.ui_import.font.v2";
 /// Raising it makes the fonts it imported import again.
 pub const FONT_IMPORTER_VERSION: u32 = 1;
+/// The entity-file codec's table, of the `text_args` blob.
+pub const UI_CODEC: &str = "luna.ui_import.codec.v3";
 
 /// The `luna.ui_import` static module.
 pub struct UiImportModule;
@@ -23,17 +30,19 @@ pub struct UiImportModule;
 impl Module for UiImportModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(UI_IMPORT, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-ui/docs")
+            .docs_dir("crates/luna-ui/docs/ui_import")
             // `luna.ui` owns the font component and blob the importer writes.
             .requires(UI, "*")
             .provides_api(FONT_IMPORTER, 0)
+            .provides_api(UI_CODEC, 0)
             .uses_api(importer_api::NAME, 0)
+            .uses_api(codec_api::NAME, 0)
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
         vec![(
-            "crates/luna-ui/docs/ui_import.luna",
-            include_str!("../docs/ui_import.luna"),
+            "crates/luna-ui/docs/ui_import/ui_import.luna",
+            include_str!("../docs/ui_import/ui_import.luna"),
         )]
     }
 
@@ -55,7 +64,53 @@ impl Module for UiImportModule {
                 ModuleError::Failed(format!("registering the `.{extension}` importer: {s}"))
             })?;
         }
+        ctx.provide_api(include_str!("../api/luna.ui_import.codec.v3.luna"), codec)?;
+        let codecs = ctx.api(codec_api::NAME)?;
+        let registry = ctx.registry();
+        let name = CodecName {
+            blob: registry.intern(TEXT_ARGS_BLOB).0,
+            codec: registry.intern(UI_CODEC).0,
+        };
+        codec_api::register(&codecs, &mut *registry, &name).map_err(|s| {
+            ModuleError::Failed(format!("registering the codec of {TEXT_ARGS_BLOB}: {s}"))
+        })?;
         Ok(())
+    }
+}
+
+/// `text_args` in entity files: the JSON object it holds, read and written as a value.
+fn codec(call: &mut ApiCall) -> i32 {
+    let entry = call.entry;
+    let (
+        Ok(BlobRef {
+            entity: Some(e),
+            blob,
+        }),
+        Some(w),
+    ) = (call.input::<BlobRef>(), call.registry.write())
+    else {
+        return status::INVALID;
+    };
+    let (blob, value) = (BlobId(blob), w.register_blob(VALUE_BLOB));
+    if w.blob_name(blob) != Some(TEXT_ARGS_BLOB) {
+        return status::NOT_FOUND;
+    }
+    let object = |bytes: &[u8]| {
+        let v = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
+        v.is_object().then(|| v.to_string().into_bytes())
+    };
+    let (from, to) = if entry == DECODE {
+        (value, blob)
+    } else {
+        (blob, value)
+    };
+    match object(w.blob(e, from).unwrap_or_default()) {
+        Some(json) => {
+            w.set_blob(e, to, json);
+            status::OK
+        }
+        None if entry == DECODE => status::INVALID,
+        None => status::OK,
     }
 }
 

@@ -13,8 +13,8 @@ use luna_ecs::{
     ChannelDesc, ChannelId, Component, QueryState, Registry, Stage, Symbol, SystemDesc, component,
 };
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::BidiClass;
+use icu_properties::props::{BidiClass, Script};
+use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyParser};
 
 use crate::format::{self, Format};
 use crate::message::Part;
@@ -69,8 +69,6 @@ type Read = (String, Vec<u8>, bool);
 struct Source {
     owner: String,
     /// What the tables were read from.
-    // The browser has no files to watch.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     read: Vec<Read>,
     /// The files a module's tables are, which the watch reads again; none when embedded.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -114,8 +112,19 @@ impl Cache {
         self.chain.first().map_or("en", String::as_str)
     }
 
-    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch.
+    /// Replaces the tables of `owner` with those `read`; `paths` are the files to watch. A table
+    /// of the active chain that arrives, changes or goes makes the next switch send
+    /// `LanguageChanged` from and to the active language.
     fn set_tables(&mut self, owner: &str, read: Vec<Read>, paths: Vec<PathBuf>) {
+        let was = self.sources.iter().find(|s| s.owner == owner);
+        let was = was.map_or(&[][..], |s| &s.read[..]);
+        let in_chain = |a: &[Read], b: &[Read]| {
+            let languages = a.iter().filter(|r| !b.contains(r));
+            let mut languages = languages.filter_map(|r| table::language_of(&r.0));
+            languages.any(|l| self.chain.iter().any(|c| c == l))
+        };
+        let reloaded = in_chain(&read, was) || in_chain(was, &read);
+        self.reloaded |= reloaded;
         let prefix = match owner {
             PROJECT => String::new(),
             name => table::prefix(name),
@@ -332,6 +341,13 @@ fn settings(registry: &Registry) -> I18nSettings {
         .unwrap_or_default()
 }
 
+/// The tags of a languages blob, one per line.
+fn listed(blob: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(blob);
+    let tags = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    tags.map(str::to_string).collect()
+}
+
 /// Brings the active language up to date with the settings, the list and the tables, and sends
 /// `LanguageChanged` when it changed.
 fn apply(registry: &mut Registry, c: &mut Cache) {
@@ -340,12 +356,7 @@ fn apply(registry: &mut Registry, c: &mut Cache) {
     }
     let blob = state_blob(registry, I18N, LANGUAGES_BLOB).map(<[u8]>::to_vec);
     c.listed = match &blob {
-        Some(b) if !b.is_empty() => String::from_utf8_lossy(b)
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
+        Some(b) if !b.is_empty() => listed(b),
         _ => c.table_languages(),
     };
     c.listed_from = blob;
@@ -407,8 +418,7 @@ fn read_files(paths: &[PathBuf]) -> Vec<Read> {
 
 /// The system `luna.i18n.watch`: every `AssetSettings.watch_ms` milliseconds (0 turns it off),
 /// reads the project's tables and modules' table files again; a changed one replaces its
-/// owner's tables, and when its language is in the active chain the next switch sends
-/// `LanguageChanged` from and to the active language.
+/// owner's tables.
 // shortcut: compares the files' bytes rather than their size and time; stat them when tables
 // grow large enough for reading them every interval to show.
 #[cfg(not(target_arch = "wasm32"))]
@@ -435,19 +445,10 @@ fn watch(registry: &Registry, c: &mut Cache) {
             }
         };
         if read != s.read {
-            let differs = |a: &Vec<Read>, b: &Vec<Read>| -> Vec<String> {
-                a.iter()
-                    .filter(|r| !b.contains(r))
-                    .filter_map(|r| table::language_of(&r.0).map(str::to_string))
-                    .collect()
-            };
-            let mut languages = differs(&read, &s.read);
-            languages.extend(differs(&s.read, &read));
-            changed.push((s.owner.clone(), read, s.paths.clone(), languages));
+            changed.push((s.owner.clone(), read, s.paths.clone()));
         }
     }
-    for (owner, read, paths, languages) in changed {
-        c.reloaded |= languages.iter().any(|l| c.chain.contains(l));
+    for (owner, read, paths) in changed {
         c.set_tables(&owner, read, paths);
     }
 }
@@ -634,4 +635,97 @@ pub fn set_language(registry: &mut Registry, tag: &str) -> Result<(), LangError>
 /// Lists the game's languages, English first, applied by the next `First`.
 pub fn set_languages(registry: &mut Registry, tags: &[&str]) {
     luna_app::set_state_blob(registry, I18N, LANGUAGES_BLOB, tags.join("\n").into_bytes());
+}
+
+/// What fonts are named for, in a project's `[fonts]` and by [`set_fonts`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontKey {
+    /// One of the languages the game lists, spelled canonically.
+    Language(String),
+    /// A Unicode script by its ISO 15924 code, as luna-text finds it in text (`Hani`).
+    Script([u8; 4]),
+}
+
+/// Reads a key that names fonts: four letters are a Unicode script (`Hani`, `thai` is `Thai`),
+/// anything else one of `languages`. Refuses an ISO 15924 code that no character's script is
+/// (`Hans`), naming the scripts and the language to write instead, and a language the list
+/// lacks, naming the listed one it falls back to.
+pub fn font_key<S: AsRef<str>>(key: &str, languages: &[S]) -> Result<FontKey, LangError> {
+    if key.len() == 4 && key.bytes().all(|c| c.is_ascii_alphabetic()) {
+        let mut code = key.to_ascii_lowercase();
+        code[..1].make_ascii_uppercase();
+        // ICU's scripts include writing systems no character has (`Hans`, `Jpan`).
+        let found = |s: &Script| {
+            (CodePointMapData::<Script>::new().iter_ranges_for_value(*s))
+                .next()
+                .is_some()
+        };
+        let script = PropertyParser::<Script>::new()
+            .get_strict(&code)
+            .filter(found);
+        let short = script.and_then(|s| PropertyNamesShort::<Script>::new().get(s));
+        let write = match (short, code.as_str()) {
+            (Some(s), _) if s == code => {
+                return Ok(FontKey::Script(code.as_bytes().try_into().unwrap()));
+            }
+            (Some(s), _) => {
+                return Err(LangError(format!(
+                    "`{key}` names a script by an alias; write `{s}`"
+                )));
+            }
+            (None, "Hans") => "write the script `Hani`, or the language `zh-Hans`",
+            (None, "Hant") => "write the script `Hani`, or the language `zh-Hant`",
+            (None, "Jpan") => "write the scripts `Hani`, `Hira` and `Kana`, or the language `ja`",
+            (None, "Kore") => "write the scripts `Hang` and `Hani`, or the language `ko`",
+            (None, _) => "write a Unicode script's code, such as `Hani`, `Arab` or `Thai`",
+        };
+        return Err(LangError(format!(
+            "`{key}` is not a script text is found in; {write}"
+        )));
+    }
+    let tag = lang::parse(key)?;
+    let listed: Vec<&str> = languages.iter().map(AsRef::as_ref).collect();
+    if listed.contains(&tag.as_str()) {
+        return Ok(FontKey::Language(tag));
+    }
+    Err(LangError(match lang::chain(&tag, &listed)?.first() {
+        Some(to) => format!(
+            "`{key}` is not a language the game lists; write `{to}`, which it falls back to"
+        ),
+        None => format!(
+            "`{key}` is not a language the game lists ({})",
+            listed.join(", ")
+        ),
+    }))
+}
+
+/// Names `fonts` (font entities) for `key`, a listed language or a Unicode script ([`font_key`]
+/// against the languages written by [`set_languages`], else those listed), in place of the fonts
+/// it named before. luna-ui tries a language's fonts for characters a text's own fonts lack,
+/// and a script's for that script. Refuses a key [`font_key`] refuses.
+pub fn set_fonts(
+    registry: &mut Registry,
+    key: &str,
+    fonts: &[luna_ecs::Entity],
+) -> Result<(), LangError> {
+    let written = state_blob(registry, I18N, LANGUAGES_BLOB).map(listed);
+    let languages = written.filter(|l| !l.is_empty());
+    let languages = languages.unwrap_or_else(|| self::languages(registry));
+    let (language, script) = match font_key(key, &languages)? {
+        FontKey::Script(s) => (0, s),
+        FontKey::Language(tag) => (registry.intern(&tag).0, [0; 4]),
+    };
+    let old = state_blob(registry, I18N, FONTS_BLOB).unwrap_or_default();
+    let mut bytes: Vec<u8> = (old.as_chunks::<16>().0.iter())
+        .filter(|r| r[8..12] != language.to_le_bytes() || r[12..] != script)
+        .flatten()
+        .copied()
+        .collect();
+    for f in fonts {
+        bytes.extend(f.to_bits().to_le_bytes());
+        bytes.extend(language.to_le_bytes());
+        bytes.extend(script);
+    }
+    luna_app::set_state_blob(registry, I18N, FONTS_BLOB, bytes);
+    Ok(())
 }

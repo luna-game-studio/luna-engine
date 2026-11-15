@@ -124,7 +124,7 @@ pub fn check_script_module(
             };
             with_backend(backend, || {
                 problems.extend(on(check_module(&make_app, &module)));
-                problems.extend(on(check_docs(&make_app, &module)));
+                problems.extend(on(check_docs(&make_app, &module).map(drop)));
                 let app = make_app();
                 if app.capabilities().of_module(&module).next().is_some() {
                     problems.extend(on(check_capabilities(&make_app, &module)));
@@ -147,7 +147,7 @@ pub fn check_script_module(
             with_form(&module, Some(library.clone()), || {
                 with_backend(Backend::QuickJs, || {
                     problems.extend(compiled(check_module(&make_app, &module)));
-                    problems.extend(compiled(check_docs(&make_app, &module)));
+                    problems.extend(compiled(check_docs(&make_app, &module).map(drop)));
                     let app = make_app();
                     if app.capabilities().of_module(&module).next().is_some() {
                         problems.extend(compiled(check_capabilities(&make_app, &module)));

@@ -3,9 +3,31 @@
 use std::collections::BTreeSet;
 
 use luna_ecs::{FieldHint, Registry};
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{App, CORE, DocEntry, reflect};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::DocEntry;
+use crate::docs::is_cjk;
+use crate::{App, CORE, reflect};
+
+/// What `check_docs` reports about a module's translations without failing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DocsReport {
+    pub translations: Vec<TranslationState>,
+}
+
+/// An entry whose translation into `lang` is `missing`, `stale` (made from English that has
+/// changed since) or `partial` (fresh, but without a field whose English has text), with the
+/// `source` its English hashes to now.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TranslationState {
+    pub module: String,
+    pub lang: String,
+    pub id: String,
+    pub state: String,
+    pub source: String,
+}
 
 /// What `module` registered that needs a doc entry, as `(kind, id)`.
 fn registered(app: &App, module: &str) -> Vec<(&'static str, String)> {
@@ -68,7 +90,7 @@ fn descriptor(app: &App, kind: &str, id: &str) -> Value {
 /// JSON line `{module, kind, id, descriptor}` for `tools/docs_draft.py`.
 ///
 /// Returns every problem found.
-pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<String>> {
+pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<DocsReport, Vec<String>> {
     let mut app = make_app();
     let Some(rec) = app.modules.iter().find(|r| r.manifest.name == module) else {
         return Err(vec![format!("no module named `{module}`")]);
@@ -80,21 +102,22 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         _ => rec.manifest.docs.iter().cloned().collect(),
     };
     #[cfg(not(target_arch = "wasm32"))]
-    if rec.manifest.build == crate::Build::Static && rec.manifest.docs.is_some() {
-        files_problems(&rec.module.docs(), &mut problem);
+    if let (crate::Build::Static, Some(dir)) = (rec.manifest.build, &rec.manifest.docs) {
+        files_problems(dir, &rec.module.docs(), &mut problem);
     }
-    let errors = app.docs.errors(module);
+    let docs = app.docs.module(module);
+    let (entries, errors, operation_files) = docs.map_or_else(Default::default, |d| {
+        (d.entries.clone(), d.errors.clone(), d.files.clone())
+    });
     errors.into_iter().for_each(&mut problem);
-    let entries: Vec<DocEntry> = app
-        .docs
-        .modules()
-        .find(|(m, _)| *m == module)
-        .map(|(_, e)| e.to_vec())
-        .unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let report = docs.map_or_else(Vec::new, |d| translations(module, d, &mut problem));
+    #[cfg(target_arch = "wasm32")]
+    let report = Vec::new();
     let loaded: BTreeSet<String> = app
         .docs
         .modules()
-        .flat_map(|(_, e)| e.iter().map(|e| e.id.clone()))
+        .flat_map(|(_, d)| d.entries.iter().map(|e| e.id.clone()))
         .collect();
     let mut needed = registered(&app, module);
     // A static module may register another crate's component or channel first (a query of its
@@ -182,6 +205,13 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
         if e.kind == "operation" && (e.goal.is_empty() || e.steps.is_empty()) {
             bad("an operation needs a goal and steps".into());
         }
+        let file = operation_files.iter().find(|f| f.0 == e.id).map(|f| &f.1);
+        for k in (e.keywords.iter()).filter(|k| e.kind == "operation" && k.chars().any(is_cjk)) {
+            let to = file.map_or("its translation".into(), |f| {
+                format!("the translation {f}.zh-Hans.md")
+            });
+            bad(format!("keyword `{k}` is not English; move it to {to}"));
+        }
         for (n, ex) in e.examples.iter().enumerate() {
             let ran = match ex.lang.as_str() {
                 "invoke" => run_invoke(&make_app, &ex.code),
@@ -204,10 +234,172 @@ pub fn check_docs(make_app: impl Fn() -> App, module: &str) -> Result<(), Vec<St
             .unwrap();
         drafts.iter().for_each(|d| writeln!(f, "{d}").unwrap());
     }
+    if let Ok(path) = std::env::var("LUNA_DOCS_REPORT") {
+        use std::io::Write;
+        let lines: String = (report.iter())
+            .map(|t| serde_json::to_string(t).unwrap() + "\n")
+            .collect();
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        // One write, so the lines of checks running at once do not interleave.
+        f.write_all(lines.as_bytes()).unwrap();
+    }
     if problems.is_empty() {
-        Ok(())
+        Ok(DocsReport {
+            translations: report,
+        })
     } else {
         Err(problems)
+    }
+}
+
+/// Checks the translations of `module`'s operations and reports, for `zh-Hans` and every other
+/// language the module ships, its operations whose translation is missing, stale or partial.
+/// A translation fails without a summary or a `source`; a fresh one (its `source` the hash of
+/// the English as it is now) also fails with a summary over 160 characters, another number of
+/// steps or examples, example code other than the English's, or code spans or link targets
+/// that differ from those of the English field it translates. A stale one is never compared.
+#[cfg(not(target_arch = "wasm32"))]
+fn translations(
+    module: &str,
+    docs: &crate::docs::Parsed,
+    problem: &mut impl FnMut(String),
+) -> Vec<TranslationState> {
+    let operations: Vec<&DocEntry> = (docs.entries.iter())
+        .filter(|e| e.kind == "operation")
+        .collect();
+    let mut langs = BTreeSet::from(["zh-Hans"]);
+    langs.extend(docs.translations.iter().map(|t| t.lang.as_str()));
+    let mut report = Vec::new();
+    for lang in langs {
+        for e in &operations {
+            let source = crate::docs::source_of(e);
+            let state = match docs.translation(&e.id, lang) {
+                None => Some("missing"),
+                Some(t) => {
+                    let at = |line: u32| format!("{}:{line}:1", t.file);
+                    if t.entry.summary.is_empty() {
+                        problem(format!("{}: summary is missing", at(t.lines.front)));
+                    }
+                    if t.source.is_empty() {
+                        problem(format!(
+                            "{}: source is missing; the English hashes to \"{source}\"",
+                            at(t.lines.front)
+                        ));
+                        None
+                    } else if t.source != source {
+                        Some("stale")
+                    } else {
+                        compare(e, t, problem);
+                        partial(e, &t.entry).then_some("partial")
+                    }
+                }
+            };
+            report.extend(state.map(|state| TranslationState {
+                module: module.to_string(),
+                lang: lang.to_string(),
+                id: e.id.clone(),
+                state: state.to_string(),
+                source,
+            }));
+        }
+    }
+    report
+}
+
+/// Whether fresh translation `t` of `e` leaves out a field whose English has text.
+#[cfg(not(target_arch = "wasm32"))]
+fn partial(e: &DocEntry, t: &DocEntry) -> bool {
+    let titles = (e.examples.iter().enumerate())
+        .any(|(n, x)| !x.title.is_empty() && t.examples.get(n).is_none_or(|y| y.title.is_empty()));
+    (t.goal.is_empty() && !e.goal.is_empty())
+        || (t.steps.is_empty() && !e.steps.is_empty())
+        || (t.details.is_empty() && !e.details.is_empty())
+        || titles
+}
+
+/// Compares fresh translation `t` with its English `e`.
+#[cfg(not(target_arch = "wasm32"))]
+fn compare(e: &DocEntry, t: &crate::docs::Translation, problem: &mut impl FnMut(String)) {
+    let (tr, lines) = (&t.entry, &t.lines);
+    let at = |line: u32| format!("{}:{line}:1", t.file);
+    if tr.summary.chars().count() > 160 {
+        problem(format!(
+            "{}: summary is longer than 160 characters",
+            at(lines.summary)
+        ));
+    }
+    let mut fields = vec![(
+        "the summary".to_string(),
+        lines.summary,
+        &e.summary,
+        &tr.summary,
+    )];
+    let body = !tr.goal.is_empty() || !tr.steps.is_empty() || !tr.examples.is_empty();
+    if body || !tr.details.is_empty() {
+        fields.push(("the goal".into(), lines.goal, &e.goal, &tr.goal));
+        let steps = e.steps.iter().zip(&tr.steps).zip(&lines.steps).enumerate();
+        for (n, ((en, zh), line)) in steps {
+            fields.push((format!("step {}", n + 1), *line, en, zh));
+        }
+        if tr.steps.len() != e.steps.len() {
+            let line = lines.steps.first().copied().unwrap_or(lines.goal);
+            let (n, m) = (tr.steps.len(), e.steps.len());
+            problem(format!("{}: {n} steps; its English has {m}", at(line)));
+        }
+        fields.push(("the details".into(), lines.details, &e.details, &tr.details));
+        let examples = e.examples.iter().zip(&tr.examples).zip(&lines.examples);
+        for (n, ((en, zh), line)) in examples.enumerate() {
+            fields.push((
+                format!("example {}'s title", n + 1),
+                *line,
+                &en.title,
+                &zh.title,
+            ));
+            if en.code != zh.code {
+                problem(format!(
+                    "{}: example {}'s code is not its English's",
+                    at(*line),
+                    n + 1
+                ));
+            }
+        }
+        if tr.examples.len() != e.examples.len() {
+            let line = lines
+                .examples
+                .get(e.examples.len())
+                .or(lines.examples.last());
+            let (n, m) = (tr.examples.len(), e.examples.len());
+            problem(format!(
+                "{}: {n} examples; its English has {m}",
+                at(line.copied().unwrap_or(0))
+            ));
+        }
+    }
+    for (field, line, en, zh) in fields.into_iter().filter(|f| !f.3.is_empty()) {
+        let (en, zh) = (
+            crate::docs::markdown::spans(en),
+            crate::docs::markdown::spans(zh),
+        );
+        for (what, en, zh) in [("the code span", &en.0, &zh.0), ("a link to", &en.1, &zh.1)] {
+            let count = |list: &Vec<String>, x: &String| list.iter().filter(|y| *y == x).count();
+            let mut seen = BTreeSet::new();
+            for x in en.iter().filter(|x| seen.insert(*x)) {
+                if count(zh, x) < count(en, x) {
+                    let what = what.replace("a link to", "the link to");
+                    problem(format!("{}: {field} lacks {what} {x}", at(line)));
+                }
+            }
+            for x in zh.iter().filter(|x| seen.insert(*x)) {
+                problem(format!(
+                    "{}: {field} has {what} {x}, which its English has not",
+                    at(line)
+                ));
+            }
+        }
     }
 }
 
@@ -233,15 +425,31 @@ fn run_eval(make_app: &impl Fn() -> App, code: &str) -> Result<(), String> {
 }
 
 /// The embedded doc files must be the files at their paths under the workspace, so a docs root
-/// finds them.
+/// finds them, and every `*.md` file of the docs directory `dir` must be embedded.
 #[cfg(not(target_arch = "wasm32"))]
-fn files_problems(files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
+fn files_problems(dir: &str, files: &[crate::DocFile], problem: &mut impl FnMut(String)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (path, text) in files {
         match std::fs::read_to_string(root.join(path)) {
             Ok(on_disk) if on_disk == *text => {}
             Ok(_) => problem(format!("doc file `{path}` differs from its embedded copy")),
             Err(_) => problem(format!("doc file `{path}` does not exist")),
+        }
+    }
+    let listed = std::fs::read_dir(root.join(dir))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let mut names: Vec<String> = listed
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md"))
+        .collect();
+    names.sort();
+    for path in names.into_iter().map(|n| format!("{dir}/{n}")) {
+        if !files.iter().any(|f| f.0 == path) {
+            problem(format!(
+                "`{path}` is in the docs directory and not embedded"
+            ));
         }
     }
 }

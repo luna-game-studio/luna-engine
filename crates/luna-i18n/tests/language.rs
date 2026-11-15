@@ -181,3 +181,70 @@ fn a_saved_table_in_the_active_chain_reloads_and_sends_language_changed_from_and
     switch(&mut app, "ja");
     assert_eq!(text(&app.registry, "menu.start"), "スタート");
 }
+
+#[test]
+fn fonts_are_named_for_a_language_or_a_script_and_a_key_that_is_neither_is_refused() {
+    let mut w = Registry::new();
+    let [a, b, c] = [(); 3].map(|_| w.spawn_empty());
+    luna_i18n::set_languages(&mut w, &["en", "zh-Hans", "zh-Hant"]);
+    luna_i18n::set_fonts(&mut w, "zh-hans", &[a, b]).unwrap();
+    luna_i18n::set_fonts(&mut w, "Hani", &[c]).unwrap();
+    // Naming a key again replaces its fonts.
+    luna_i18n::set_fonts(&mut w, "zh-Hans", &[b]).unwrap();
+    let blob = luna_app::state_blob(&w, I18N, luna_i18n::FONTS_BLOB).unwrap();
+    let records: Vec<(u64, &str, [u8; 4])> = (blob.as_chunks::<16>().0.iter())
+        .map(|r| {
+            let symbol = u32::from_le_bytes(r[8..12].try_into().unwrap());
+            let language = match symbol {
+                0 => "",
+                s => w.symbol_name(luna_ecs::Symbol(s)).unwrap(),
+            };
+            let entity = u64::from_le_bytes(r[..8].try_into().unwrap());
+            (entity, language, r[12..].try_into().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        records,
+        [
+            (c.to_bits(), "", *b"Hani"),
+            (b.to_bits(), "zh-Hans", [0; 4])
+        ]
+    );
+    let refused = luna_i18n::set_fonts(&mut w, "zh_CN", &[a]).unwrap_err();
+    assert_eq!(refused.0, "write the language as a BCP 47 tag: zh-CN");
+    let refused = luna_i18n::set_fonts(&mut w, "Hans", &[a]).unwrap_err();
+    assert!(refused.0.contains("`zh-Hans`"), "{refused}");
+}
+
+#[test]
+fn a_font_key_is_a_script_text_is_found_in_or_a_listed_language() {
+    use luna_i18n::{FontKey, font_key};
+    let listed = ["en", "zh-Hans", "zh-Hant"];
+    assert_eq!(font_key("Hani", &listed), Ok(FontKey::Script(*b"Hani")));
+    assert_eq!(font_key("thai", &listed), Ok(FontKey::Script(*b"Thai")));
+    assert_eq!(
+        font_key("zh-hant", &listed),
+        Ok(FontKey::Language("zh-Hant".into()))
+    );
+    // ISO 15924 codes for a writing system, which no character's script is.
+    let refused = |key: &str| font_key(key, &listed).unwrap_err().0;
+    assert_eq!(
+        refused("Hans"),
+        "`Hans` is not a script text is found in; write the script `Hani`, or the language \
+         `zh-Hans`"
+    );
+    assert!(refused("Hant").ends_with("`Hani`, or the language `zh-Hant`"));
+    assert!(refused("Jpan").ends_with("`Hani`, `Hira` and `Kana`, or the language `ja`"));
+    assert!(refused("Kore").ends_with("`Hang` and `Hani`, or the language `ko`"));
+    assert!(refused("Qaac").ends_with("write `Copt`"), "an alias");
+    assert!(refused("Abcd").contains("such as `Hani`"));
+    // A language must be one the game lists, so it is ordered by the list.
+    assert_eq!(
+        refused("zh-CN"),
+        "`zh-CN` is not a language the game lists; write `zh-Hans`, which it falls back to"
+    );
+    assert_eq!(
+        refused("fr"),
+        "`fr` is not a language the game lists (en, zh-Hans, zh-Hant)"
+    );
+}

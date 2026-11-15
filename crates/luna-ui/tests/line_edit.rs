@@ -424,7 +424,7 @@ fn the_minimum_fits_the_box_and_a_character_width() {
     let min = ui.get::<UiMeasure>(e).min;
     assert!(min[0] > 0.0 && min[1] > 0.0);
     ui.get_mut::<UiLineEdit>(e).expand_to_text_length = true;
-    text::set_text(ui.registry(), e, &"w".repeat(80));
+    text::set_text(ui.registry(), e, "w".repeat(80));
     ui.step();
     assert!(ui.get::<UiMeasure>(e).min[0] > min[0] * 2.0);
 }

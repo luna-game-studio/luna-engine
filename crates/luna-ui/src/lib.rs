@@ -51,7 +51,7 @@ use luna_platform_module::Window;
 
 pub use components::*;
 pub use events::UiEvent;
-pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_IMPORT, UiImportModule};
+pub use import::{FONT_IMPORTER, FONT_IMPORTER_VERSION, UI_CODEC, UI_IMPORT, UiImportModule};
 pub use input::*;
 pub use kinds::{UiKindDef, spawn, spawn_batch, spawn_root};
 pub use layout::arrangers::{
@@ -296,9 +296,8 @@ pub fn init(registry: &mut Registry) {
         kinds::make_root(registry, e, ROOT_SCREEN, [0.0; 2]);
     }
     if settings_entity(registry).is_none() {
-        let locale = registry.intern("en").0;
         let e = registry.singleton(UI);
-        registry.insert(e, (UiSettings::new(locale),));
+        registry.insert(e, (UiSettings::default(),));
     }
     if style::default_theme(registry).is_none() {
         let s = all::<UiSettings>(registry)[0].1;
@@ -333,10 +332,15 @@ impl Module for UiModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "crates/luna-ui/docs/build.md",
+            "crates/luna-ui/docs/build.zh-Hans.md",
+        );
+        files.push((
             "crates/luna-ui/docs/ui.luna",
             include_str!("../docs/ui.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -463,9 +467,9 @@ pub fn draw_stats(registry: &Registry) -> Option<draw::UiDrawStats> {
     draw::DRAW_STATS.read(registry).map(|s| *s)
 }
 
-impl UiSettings {
-    /// Godot's defaults with the given interned locale.
-    pub fn new(locale: u32) -> Self {
+/// Godot's defaults.
+impl Default for UiSettings {
+    fn default() -> Self {
         UiSettings {
             project_theme: None,
             default_font: None,
@@ -473,10 +477,9 @@ impl UiSettings {
             tooltip_delay: 0.5,
             drag_threshold: 10.0,
             theme_scale: 1.0,
-            locale,
             snap_controls_to_pixels: true,
             show_focus_on_pointer: 1,
-            root_layout_direction: DIR_LOCALE,
+            root_layout_direction: DIR_LANGUAGE,
             emulate_mouse_from_touch: true,
             emulate_touch_from_mouse: false,
             swap_cancel_ok: widgets::dialog::SWAP_CANCEL_OK_AUTO,

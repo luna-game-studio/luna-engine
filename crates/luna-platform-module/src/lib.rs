@@ -583,10 +583,17 @@ impl Module for PlatformModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
+        let mut files = luna_app::doc_files!(
+            "crates/luna-platform-module/docs/simulate_input.md",
+            "crates/luna-platform-module/docs/simulate_input.zh-Hans.md",
+            "crates/luna-platform-module/docs/text_input.md",
+            "crates/luna-platform-module/docs/text_input.zh-Hans.md",
+        );
+        files.push((
             "crates/luna-platform-module/docs/platform.luna",
             include_str!("../docs/platform.luna"),
-        )]
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

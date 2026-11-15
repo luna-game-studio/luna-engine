@@ -104,6 +104,46 @@ fn graphemes_no_stack_face_has_use_the_fallbacks_of_their_script() {
     assert!(fonts[2..].iter().all(|&f| f == Some(thai)));
 }
 
+const CJK: &[u8] = include_bytes!("fonts/cjk_subset.ttf");
+
+/// The face that draws each character of `text`, shaped with `font`.
+fn faces(db: &FontDb, font: luna_text::FontId, text: &str) -> Vec<Option<luna_text::FontId>> {
+    let mut p = Paragraph::new();
+    p.add_text(text, TextStyle::new(font, 16.0));
+    let shaped = p.shape(db);
+    (shaped.glyphs.iter())
+        .filter(|g| g.count > 0 && !g.flags.contains(GlyphFlags::VIRTUAL))
+        .map(|g| g.font)
+        .collect()
+}
+
+#[wasm_bindgen_test(unsupported = test)]
+fn language_fallbacks_are_tried_after_the_stack_and_before_script_fallbacks() {
+    let mut db = FontDb::new();
+    let inter = db.load(INTER.to_vec()).unwrap()[0];
+    let language = db.load(CJK.to_vec()).unwrap()[0];
+    let by_script = db.load(CJK.to_vec()).unwrap()[0];
+    let latin = db.load(INTER.to_vec()).unwrap()[0];
+    let thai = db.load(THAI.to_vec()).unwrap()[0];
+    db.set_script_fallbacks(*b"Hani", &[by_script]);
+    db.set_script_fallbacks(*b"Thai", &[thai]);
+    let mut p = Paragraph::new();
+    p.add_text("a你", TextStyle::new(inter, 16.0));
+    p.shape(&db);
+
+    db.set_language_fallbacks(&[latin, language]);
+    assert_eq!(db.language_fallbacks(), &[latin, language]);
+    assert!(p.is_stale(&db), "new language fallbacks reshape");
+    // The stack draws what it has, a language font what the stack lacks, and a script's
+    // fallback what no language font has.
+    assert_eq!(
+        faces(&db, inter, "a你ภ"),
+        [Some(inter), Some(language), Some(thai)]
+    );
+    db.set_language_fallbacks(&[]);
+    assert_eq!(faces(&db, inter, "你"), [Some(by_script)]);
+}
+
 #[cfg(feature = "system-fonts")]
 #[test]
 fn system_fonts_serve_as_script_fallbacks() {

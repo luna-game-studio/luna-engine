@@ -280,3 +280,19 @@ text = "[b]luna[/b] draws its own [color=#7fd4ff]rich text[/color]"
         "«[b]ļüñà[/b] ďŕàŵš íţš öŵñ [color=#7fd4ff]ŕíçĥ ţéxţ[/color]~~~~~~~~~~~~»"
     );
 }
+
+#[test]
+fn arguments_read_and_write_as_json_objects() {
+    let a = args! { count: 3, name: "Ann", share: 0.5, title: msg("demo.layout.physics") };
+    let json = serde_json::json!({
+        "count": 3, "name": "Ann", "share": 0.5, "title": { "key": "demo.layout.physics" }
+    });
+    assert_eq!(a.to_json(), json);
+    assert_eq!(Args::from_json(&json), a);
+    let whole = serde_json::json!({ "big": 9007199254740993u64, "n": 2.0, "odd": [1] });
+    assert_eq!(
+        Args::from_json(&whole),
+        args! { big: 9007199254740992.0, n: 2 },
+        "an integral number below 2^53 is an integer, another a number; other values are no argument"
+    );
+}

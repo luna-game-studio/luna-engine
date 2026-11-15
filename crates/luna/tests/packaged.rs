@@ -114,3 +114,294 @@ fn a_packaged_project_runs_from_a_mapped_pack() {
         "an asset from the pack"
     );
 }
+
+#[test]
+fn docs_get_in_a_packed_project_returns_operations_from_the_pack() {
+    let op = luna::luna_app::DocEntry {
+        id: "op.packed.only".into(),
+        kind: "operation".into(),
+        summary: "Only the pack holds this.".into(),
+        goal: "Read an operation from the pack.".into(),
+        steps: vec!["Call `docs.get`.".into()],
+        ..Default::default()
+    };
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data,
+    };
+    let pack = write_pack(vec![
+        entry("project", "project.luna", project.into()),
+        entry(
+            "docs",
+            "docs/luna.scene.json",
+            serde_json::to_vec(&[op]).unwrap(),
+        ),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    let got = app
+        .invoke("docs.get", serde_json::json!({ "id": "op.packed.only" }))
+        .unwrap();
+    assert_eq!(got["module"], "luna.scene");
+    assert_eq!(got["entry"]["goal"], "Read an operation from the pack.");
+    let embedded = app.invoke(
+        "docs.get",
+        serde_json::json!({ "id": "op.scene.save_load" }),
+    );
+    assert!(
+        embedded.is_err(),
+        "a packed project's operations are its pack's, as in the browser"
+    );
+    let reference = app.invoke("docs.get", serde_json::json!({ "id": "scene.load" }));
+    assert!(reference.is_ok(), "reference entries come from the modules");
+}
+
+#[test]
+fn docs_get_in_a_packed_project_serves_translations_from_the_pack() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-translations");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    std::fs::write(root.join("project.luna"), project).unwrap();
+    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
+                   docs = [en, zh-Hans]\n";
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let mut native = Project::open(root.join("project.luna"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    native
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+
+    let mut packed = Project::open(root.join("web.lpk"))
+        .unwrap()
+        .app(&[])
+        .unwrap();
+    let ask = serde_json::json!({ "id": "op.scene.save_load", "lang": "zh-Hans" });
+    let served = packed.invoke("docs.get", ask.clone()).unwrap();
+    assert_eq!(served["entry"]["lang"], "zh-Hans", "{served}");
+    assert!(
+        served["entry"].get("stale").is_none(),
+        "as fresh as the native store serves it: {served}"
+    );
+    assert_eq!(served, native.invoke("docs.get", ask).unwrap());
+    let found = packed
+        .invoke("docs.search", serde_json::json!({ "query": "预制体" }))
+        .unwrap();
+    assert_eq!(found["hits"][0]["id"], "op.scene.save_load", "{found}");
+}
+
+/// A packed project whose operations and Chinese translations of `luna.scene` are both cut
+/// short, its docs read once.
+#[test]
+#[ignore = "run by a_broken_docs_file_in_a_pack_is_reported, which reads its stderr"]
+fn reads_broken_docs_files_from_a_pack() {
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: &[u8]| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data: data.to_vec(),
+    };
+    let pack = write_pack(vec![
+        entry("project", "project.luna", project.as_bytes()),
+        entry("docs", "docs/luna.scene.json", b"[{\"id\": \"op.cut"),
+        entry(
+            "docs",
+            "docs/luna.scene.zh-Hans.json",
+            b"{\"op.scene.save_load\": {\"su",
+        ),
+    ]);
+    let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+    app.invoke("docs.search", serde_json::json!({ "query": "" }))
+        .unwrap();
+}
+
+#[test]
+fn a_broken_docs_file_in_a_pack_is_reported() {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "reads_broken_docs_files_from_a_pack",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{stdout}");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    for file in ["docs/luna.scene.json", "docs/luna.scene.zh-Hans.json"] {
+        let said = format!("{file} in the pack: ");
+        assert!(stderr.contains(&said), "{file} not reported: {stderr}");
+    }
+}
+
+#[test]
+fn an_example_index_past_the_english_examples_refuses_its_pack_file() {
+    let op = luna::luna_app::DocEntry {
+        id: "op.packed.wave".into(),
+        kind: "operation".into(),
+        summary: "Wave.".into(),
+        examples: vec![luna::luna_app::DocExample {
+            lang: "text".into(),
+            title: "Once".into(),
+            code: "wave\n".into(),
+        }],
+        ..Default::default()
+    };
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets]\n";
+    let entry = |kind: &str, path: &str, data: Vec<u8>| PackEntry {
+        id: 0,
+        kind: kind.into(),
+        path: path.into(),
+        data,
+    };
+    for index in [usize::MAX.to_string(), "4000000000".into(), "1".into()] {
+        let mut examples = serde_json::Map::new();
+        examples.insert(index.clone(), serde_json::json!({ "title": "挥手" }));
+        let table = serde_json::json!({ "op.packed.wave": {
+            "summary": "挥手。", "source": "0000000000000000", "examples": examples } });
+        let pack = write_pack(vec![
+            entry("project", "project.luna", project.into()),
+            entry(
+                "docs",
+                "docs/luna.scene.json",
+                serde_json::to_vec(&[&op]).unwrap(),
+            ),
+            entry(
+                "docs",
+                "docs/luna.scene.zh-Hans.json",
+                table.to_string().into(),
+            ),
+        ]);
+        let mut app = Project::from_pack(pack).unwrap().app(&[]).unwrap();
+        let ask = serde_json::json!({ "id": "op.packed.wave", "lang": "zh-Hans" });
+        let got = app.invoke("docs.get", ask).unwrap();
+        assert_eq!(
+            got["entry"]["lang"], "en",
+            "examples.{index} is past the entry's one example: {got}"
+        );
+    }
+}
+
+const WAVE: &str = r#"+++
+id = "op.ops.wave"
+summary = "Wave at the camera."
++++
+
+A unit waves.
+
+1. Raise the hand.
+2. Wave it.
+
+## Example: Wave once
+
+```text
+wave
+```
+
+## Example: Wave twice
+
+```text
+wave
+wave
+```
+"#;
+
+/// The whole body translated, the first example's title left to English; made from an older
+/// English.
+const WAVE_ZH: &str = r#"+++
+id = "op.ops.wave"
+summary = "向镜头挥手。"
+source = "0000000000000000"
++++
+
+单位挥手。
+
+1. 举起手。
+2. 挥动它。
+
+## Example
+
+```text
+wave
+```
+
+## Example: 挥两次
+
+```text
+wave
+wave
+```
+"#;
+
+struct Ops;
+
+impl luna::luna_app::Module for Ops {
+    fn manifest(&self) -> luna::luna_app::ModuleManifest {
+        luna::luna_app::ModuleManifest::new("game.ops", "0.1.0").docs_dir("crates/game-ops/docs")
+    }
+    fn docs(&self) -> Vec<luna::luna_app::DocFile> {
+        vec![
+            ("crates/game-ops/docs/wave.md", WAVE),
+            ("crates/game-ops/docs/wave.zh-Hans.md", WAVE_ZH),
+        ]
+    }
+    fn load(
+        &mut self,
+        _: &mut luna::luna_app::ModuleContext,
+    ) -> Result<(), luna::luna_app::ModuleError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_translation_with_a_body_comes_back_from_a_pack_as_it_was_served() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packed-body");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("packages")).unwrap();
+    let project = "[project]\nname = \"Packed\"\nmodules = [luna.scene, luna.assets, game.ops]\n";
+    std::fs::write(root.join("project.luna"), project).unwrap();
+    let package = "[package web]\nplatform = web\nprofile = release\noutput = \"web.lpk\"\n\
+                   docs = [en, zh-Hans]\n";
+    std::fs::write(root.join("packages/web.luna"), package).unwrap();
+    let add = |app: &mut luna::App| app.add_module(Ops);
+    let linked: [(&str, luna::AddLinked); 1] = [("game.ops", &add)];
+    let mut native = Project::open(root.join("project.luna"))
+        .unwrap()
+        .app(&linked)
+        .unwrap();
+    native
+        .invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    let mut packed = Project::open(root.join("web.lpk"))
+        .unwrap()
+        .app(&linked)
+        .unwrap();
+
+    let ask = serde_json::json!({ "id": "op.ops.wave", "lang": "zh-Hans" });
+    let served = packed.invoke("docs.get", ask.clone()).unwrap();
+    assert_eq!(served, native.invoke("docs.get", ask).unwrap());
+    let e = &served["entry"];
+    assert_eq!(
+        (&e["lang"], &e["stale"]),
+        (&serde_json::json!("zh-Hans"), &serde_json::json!(true))
+    );
+    assert_eq!(e["goal"], "单位挥手。");
+    assert_eq!(e["steps"], serde_json::json!(["举起手。", "挥动它。"]));
+    let titles: Vec<&str> = e["examples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Wave once", "挥两次"], "{e}");
+    assert_eq!(
+        e["examples"][1]["code"], "wave\nwave\n",
+        "example code stays English"
+    );
+}

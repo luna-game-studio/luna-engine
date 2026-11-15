@@ -294,7 +294,7 @@ pub(crate) struct Draw {
     label_logs: Vec<ChangeCursor>,
     /// … its width or direction (a label that only moved keeps its primitives), …
     geometry_logs: Vec<ChangeCursor>,
-    /// … and every label (fonts, locale, root scale).
+    /// … and every label (fonts, root scale).
     text_logs: Vec<ChangeCursor>,
     root_log: ChangeCursor,
     /// The scale each root's text was drawn at: resizing a root keeps its text.
@@ -459,6 +459,8 @@ impl Draw {
                 let stops = registry.register_blob(text::TAB_STOPS_BLOB);
                 vec![
                     changed::<text::UiLabel>(registry),
+                    // Written again when what a binding shows changed.
+                    changed::<text::UiText>(registry),
                     changed::<widgets::text_edit::draw::UiTextEditPaint>(registry),
                     changed::<widgets::rich_text::UiRichText>(registry),
                     changed::<widgets::rich_text::UiRichTextState>(registry),

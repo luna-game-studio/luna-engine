@@ -314,3 +314,152 @@ async fn unknown_tools_are_protocol_errors() {
         .unwrap_err();
     assert_eq!(err.code.0, -32602);
 }
+
+#[tokio::test]
+async fn luna_search_and_luna_read_doc_pass_lang_and_return_lang_and_stale() {
+    let (b, _engine) = bridge_with_engine().await;
+    let ask = json!({"query": "hot reload module", "lang": "zh-Hans"});
+    let s = call(&b, "luna_search", ask)
+        .await
+        .structured_content
+        .unwrap();
+    let hits = s["hits"].as_array().unwrap();
+    let hit = |id: &str| hits.iter().find(|h| h["id"] == id).unwrap().clone();
+    let reload = hit("doc:op.module.hot_reload");
+    assert_eq!(reload["lang"], "zh-Hans", "{reload}");
+    assert!(
+        reload["summary"].as_str().unwrap().contains("热模块"),
+        "{reload}"
+    );
+    assert!(
+        reload.get("stale").is_none(),
+        "a fresh translation: {reload}"
+    );
+    let english = hits.iter().find(|h| h["lang"] == "en");
+    assert!(
+        english.is_some(),
+        "an entry without a translation: {hits:?}"
+    );
+
+    let r = call(&b, "luna_search", json!({"query": "march", "lang": "zh"})).await;
+    let march = r.structured_content.clone().unwrap()["hits"][0].clone();
+    assert_eq!(march["id"], "doc:op.unit.march");
+    assert_eq!(
+        (&march["lang"], &march["stale"]),
+        (&json!("zh-Hans"), &json!(true))
+    );
+    let line = text(&r).lines().next().unwrap().to_string();
+    assert!(line.ends_with(" [stale]"), "{line}");
+
+    let r = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:op.module.hot_reload", "lang": "zh-Hans"}),
+    )
+    .await;
+    let t = text(&r);
+    assert!(
+        t.starts_with(
+            "# op.module.hot_reload (operation, module luna.core, zh-Hans)\n\n从原生共享库"
+        ),
+        "{t}"
+    );
+    let r = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:op.module.hot_reload"}),
+    )
+    .await;
+    let t = text(&r);
+    assert!(
+        t.starts_with("# op.module.hot_reload (operation, module luna.core)\n\nLoad"),
+        "English without lang: {t}"
+    );
+}
+
+#[tokio::test]
+async fn luna_docs_lang_is_the_default_lang_of_the_bridge() {
+    let link = bind_link(Duration::from_millis(300)).await;
+    let b = Bridge::new(link).with_lang(Some("zh-Hans".into()));
+    let _engine = FakeEngine::connect(b.link().local_addr(), catalog_json()).await;
+    wait_for_catalog(b.link(), |_| true).await;
+    let search = |lang: Option<&str>| {
+        let mut args = json!({"query": "hot reload module"});
+        if let Some(l) = lang {
+            args["lang"] = json!(l);
+        }
+        args
+    };
+    let lang_of = |r: CallToolResult| {
+        let s = r.structured_content.unwrap();
+        let hits = s["hits"].as_array().unwrap().clone();
+        let reload = hits
+            .into_iter()
+            .find(|h| h["id"] == "doc:op.module.hot_reload");
+        reload.unwrap()["lang"].clone()
+    };
+    assert_eq!(
+        lang_of(call(&b, "luna_search", search(None)).await),
+        "zh-Hans"
+    );
+    assert_eq!(
+        lang_of(call(&b, "luna_search", search(Some("en"))).await),
+        "en"
+    );
+    let r = call(&b, "luna_read_doc", json!({"id": "op.module.hot_reload"})).await;
+    assert!(text(&r).starts_with("# op.module.hot_reload (operation, module luna.core, zh-Hans)"));
+
+    let link = bind_link(Duration::from_millis(300)).await;
+    let b = Bridge::new(link).with_lang(Some("zh_CN".into()));
+    let _engine = FakeEngine::connect(b.link().local_addr(), catalog_json()).await;
+    wait_for_catalog(b.link(), |_| true).await;
+    let r = call(&b, "luna_search", search(None)).await;
+    assert!(is_error(&r));
+    let t = text(&r);
+    assert!(t.contains("zh-CN") && t.contains("LUNA_DOCS_LANG"), "{t}");
+    let r = call(&b, "luna_search", search(Some("en"))).await;
+    assert!(!is_error(&r), "a call's own lang wins: {}", text(&r));
+}
+
+#[tokio::test]
+async fn luna_read_doc_marks_a_stale_translation() {
+    let (b, _engine) = bridge_with_engine().await;
+    let r = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:op.unit.march", "lang": "zh-Hans"}),
+    )
+    .await;
+    let t = text(&r);
+    assert!(
+        t.starts_with(
+            "# op.unit.march (operation, module game.unit, zh-Hans)\n\n> Translated from an older \
+             English text; read it with lang \"en\" for the current one.\n\n让单位行军到某一点。"
+        ),
+        "{t}"
+    );
+    let fresh = call(
+        &b,
+        "luna_read_doc",
+        json!({"id": "doc:op.module.hot_reload", "lang": "zh-Hans"}),
+    )
+    .await;
+    assert!(!text(&fresh).contains("older English"), "{}", text(&fresh));
+}
+
+#[tokio::test]
+async fn an_empty_luna_docs_lang_leaves_the_bridge_in_english() {
+    let link = bind_link(Duration::from_millis(300)).await;
+    let b = Bridge::new(link).with_lang(Some(String::new()));
+    let _engine = FakeEngine::connect(b.link().local_addr(), catalog_json()).await;
+    wait_for_catalog(b.link(), |_| true).await;
+    let r = call(&b, "luna_search", json!({"query": "hot reload module"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let s = r.structured_content.unwrap();
+    let hits = s["hits"].as_array().unwrap();
+    let reload = hits
+        .iter()
+        .find(|h| h["id"] == "doc:op.module.hot_reload")
+        .unwrap();
+    assert_eq!(reload["lang"], "en");
+}

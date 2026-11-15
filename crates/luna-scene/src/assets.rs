@@ -296,7 +296,7 @@ pub fn register_kind(registry: &mut Registry, kind: &str, component: &str) -> Re
 impl Module for AssetsModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(ASSETS, env!("CARGO_PKG_VERSION"))
-            .docs_dir("crates/luna-scene/docs")
+            .docs_dir("crates/luna-scene/docs/assets")
             .requires(SCENE, "*")
             .contract_components(&[
                 Asset::NAME,
@@ -319,10 +319,17 @@ impl Module for AssetsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        vec![(
-            "crates/luna-scene/docs/assets.luna",
-            include_str!("../docs/assets.luna"),
-        )]
+        let mut files = luna_app::doc_files!(
+            "crates/luna-scene/docs/assets/edit_files.md",
+            "crates/luna-scene/docs/assets/edit_files.zh-Hans.md",
+            "crates/luna-scene/docs/assets/residency.md",
+            "crates/luna-scene/docs/assets/residency.zh-Hans.md",
+        );
+        files.push((
+            "crates/luna-scene/docs/assets/assets.luna",
+            include_str!("../docs/assets/assets.luna"),
+        ));
+        files
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1562,8 +1569,11 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                           match, and of everything they reference; the other files those globs \
                           match, raw; the project file (with the package's `[singleton]` \
                           sections added), the manifests, API descriptions and script sources of \
-                          the modules below the project's `module_dirs`, and their docs when \
-                          `docs = true`. `exclude_paths` globs win. Sources, import descriptions, \
+                          the modules below the project's `module_dirs`, and, when the package's \
+                          `docs` lists languages (`[en, zh-Hans]`), their docs, every enabled \
+                          module's operations (`docs/<module>.json`) and its translations into \
+                          each other language listed (`docs/<module>.<lang>.json`). \
+                          `exclude_paths` globs win. Sources, import descriptions, \
                           presets and settings never ship. Imports reuse the import cache's \
                           entries whose key matches. Returns `{output, entries, imported}`: the \
                           pack's path, its entry count and the sources whose importer ran. \
@@ -1616,7 +1626,23 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
             };
             let package = crate::Package::from_text(&text)
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
-            let cooked = crate::cook(&mut app.registry, &package).map_err(CapError::InvalidArgs)?;
+            let operations = match package.docs.is_empty() {
+                true => Vec::new(),
+                false => app.operations(),
+            };
+            let mut translations = Vec::new();
+            for lang in package.docs.iter().filter(|l| *l != "en") {
+                let tables = app.translations(lang);
+                if tables.is_empty() {
+                    return Err(CapError::InvalidArgs(format!(
+                        "{file}: docs lists `{lang}`, but no enabled module's docs are \
+                         translated into it"
+                    )));
+                }
+                translations.extend(tables.into_iter().map(|(m, t)| (m, lang.clone(), t)));
+            }
+            let cooked = crate::cook(&mut app.registry, &package, &operations, &translations)
+                .map_err(CapError::InvalidArgs)?;
             let entries = crate::Pack::read(cooked.pack.clone()).map_err(CapError::Failed)?;
             let out = Path::new(&root).join(&package.output);
             database::write_whole(&out, &cooked.pack)

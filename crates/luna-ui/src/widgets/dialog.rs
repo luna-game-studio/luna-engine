@@ -346,7 +346,7 @@ fn ensure_parts(registry: &mut Registry, d: Entity) {
 fn add(
     registry: &mut Registry,
     d: Entity,
-    text: &str,
+    text: luna_i18n::Text,
     right: bool,
     action: &str,
     role: u8,
@@ -355,7 +355,7 @@ fn add(
     ensure_parts(registry, d);
     let row = part(registry, d, BUTTONS_PART).expect("the parts were made");
     let b = spawn(registry, "button", Some(row))?;
-    set_text(registry, b, text);
+    text::set_text(registry, b, text);
     let spacer = if right {
         add_spacer(registry, row, false)?
     } else {
@@ -390,7 +390,7 @@ pub fn add_dialog_button(
     right: bool,
     action: &str,
 ) -> Result<Entity, String> {
-    add(registry, d, text, right, action, DIALOG_BUTTON_OTHER)
+    add(registry, d, text.into(), right, action, DIALOG_BUTTON_OTHER)
 }
 
 /// Whether Cancel goes right of OK (`UiSettings::swap_cancel_ok`).
@@ -412,9 +412,12 @@ fn swap_cancel_ok(registry: &Registry) -> bool {
 pub fn add_dialog_cancel_button(
     registry: &mut Registry,
     d: Entity,
-    text: &str,
+    text: impl Into<luna_i18n::Text>,
 ) -> Result<Entity, String> {
-    let text = if text.is_empty() { "Cancel" } else { text };
+    let text = match text.into() {
+        luna_i18n::Text::Plain(s) if s.is_empty() => "Cancel".into(),
+        t => t,
+    };
     let right = swap_cancel_ok(registry);
     add(registry, d, text, right, "", DIALOG_BUTTON_CANCEL)
 }
@@ -453,7 +456,7 @@ pub(crate) fn sync(registry: &mut Registry) {
         }
         ensure_parts(registry, d);
         if let Some(label) = dialog_label(registry, d) {
-            let message = registry.blob(d, text).unwrap_or_default().to_vec();
+            let message = text::shown(registry, d).into_bytes();
             if registry.blob(label, text) != Some(&message[..]) {
                 registry.set_blob(label, text, message);
             }

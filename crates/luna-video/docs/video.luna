@@ -1,19 +1,6 @@
 // luna.video: Ogg Theora video and Vorbis audio for the UI's video player.
 [docs]
 
-[entry op.video.play_ogv kind=operation]
-summary = "Play an Ogg Theora (.ogv) file in a `video_player`: put the file on a stream entity and point the player at it."
-keywords = ["video", "ogv", "theora", "vorbis", "movie", "cutscene", "VideoStreamPlayer", "视频"]
-goal = "A video player shows the file's frame at its position, frame-exact, natively and in the browser."
-steps = [
-    "Import the file with `asset.import` (`luna.video.ogv`, when `luna.assets` loads before `luna.video`) and use the asset entity as the stream; or spawn a stream entity with `luna-ui::UiVideoStream` and give it the file's bytes as blob `luna-video::ogg`.",
-    "`luna.video` reads it: it writes `UiVideoStream.length` and `fps` and `luna-video::VideoStream` (picture size, frames, audio format, or `failed`).",
-    "Set the player's `luna-ui::UiVideo.stream` to the stream entity; `luna.video` gives the player a texture of the picture's size and keeps the frame at `position` (`floor(position * fps)`) in it.",
-    "Play, pause, seek, loop and change `speed_scale` through `UiVideo` as for any stream.",
-    "An audio module reads the player's `luna-video::VideoAudio` and blob `luna-video::pcm` every frame.",
-]
-refs = [luna-video::VideoStream, luna-video::VideoAudio, luna-ui::UiVideo, luna-ui::UiVideoStream]
-
 [entry luna-video::VideoStream kind=component]
 summary = "What `luna.video` found in a stream's Ogg file (blob `luna-video::ogg`): picture size, frames, audio format, or `failed`."
 details = "What `luna.video` found in a stream entity's Ogg file, the blob `luna-video::ogg`, which it reads again whenever the blob changes: `width` and `height` of the Theora picture region and its `frames`, `sample_rate` and `channels` of the Vorbis track (0 without one), and `failed` when the file holds neither or its headers do not decode. It also writes the stream's `luna-ui::UiVideoStream`: `fps` from the Theora header and `length` (frames / fps, or the audio's length without video)."

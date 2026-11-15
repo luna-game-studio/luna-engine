@@ -23,7 +23,7 @@ use crate::layout::arrangers::{Kid, Me};
 use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, StyleBox, value,
 };
-use crate::text::{LabelStyle, TEXT_BLOB, UiLabel};
+use crate::text::{LabelStyle, UiLabel};
 use crate::widgets::label::{GlyphDraw, Inset, Lines, draws_with};
 use crate::widgets::range::{self, UiRange};
 use crate::*;
@@ -559,9 +559,7 @@ fn icon_box(registry: &Registry, list: &UiItemList, i: &UiListItem) -> Option<[f
 }
 
 fn has_text(registry: &Registry, it: Entity) -> bool {
-    let id = registry.blob_id(TEXT_BLOB);
-    id.and_then(|id| registry.blob(it, id))
-        .is_some_and(|t| !t.is_empty())
+    !text::shown(registry, it).is_empty()
 }
 
 /// The size of an item's text when it is `width` wide: its widest shown line by the shown
@@ -1431,9 +1429,7 @@ fn search_text(registry: &Registry, e: Entity) -> String {
 }
 
 fn item_text(registry: &Registry, it: Entity) -> String {
-    let id = registry.blob_id(TEXT_BLOB);
-    let b = id.and_then(|id| registry.blob(it, id)).unwrap_or_default();
-    String::from_utf8_lossy(b).into_owned()
+    text::shown(registry, it)
 }
 
 fn key_cause(r: &InputEvent) -> u32 {

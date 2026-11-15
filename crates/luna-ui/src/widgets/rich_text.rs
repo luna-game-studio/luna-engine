@@ -27,7 +27,7 @@ use crate::style::{
     DATA_COLOR, DATA_CONSTANT, DATA_FONT, DATA_FONT_SIZE, DATA_ICON, DATA_STYLEBOX, SIDE_BOTTOM,
     StyleBox, value,
 };
-use crate::text::{self, TAB_STOPS_BLOB, TEXT_BLOB, UiText};
+use crate::text::{self, TAB_STOPS_BLOB, TextCache};
 use crate::widgets::range::{self, UiRange};
 use crate::*;
 
@@ -62,8 +62,8 @@ pub const RICH_ASSETS_BLOB: &str = "luna-ui::rich_assets";
 component! {
     /// A rich text label (Godot's `RichTextLabel`): its text is the `text` blob, BBCode with
     /// `bbcode`; `tab_stops` blob holds its default tab stops. `h_align`, `text_direction`,
-    /// `justification`, `language` (a symbol; 0 is the locale), `st_parser` and the tab stops
-    /// are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and
+    /// `justification`, `language` (a symbol; 0 is the active language), `st_parser` and the
+    /// tab stops are the defaults of paragraphs without their own; `autowrap` (`AUTOWRAP_*`) and
     /// `trim_flags` break lines; `tab_size` spaces make an indent level and a tab without tab
     /// stops; `v_align` places short content; `fit_content` makes the content the minimum;
     /// `scroll_active` shows the scroll bar when the content is taller; `scroll_following`
@@ -496,7 +496,7 @@ fn is_rtl(registry: &Registry, e: Entity) -> bool {
 /// What layout of node `e` reads from its theme and settings.
 fn layout_env(
     registry: &Registry,
-    t: &UiText,
+    t: &TextCache,
     e: Entity,
     r: &UiRichText,
     doc: &RichDoc,
@@ -594,10 +594,8 @@ fn sync_node(
     nodes: &mut HashMap<Entity, Node>,
     effects: &[String],
 ) -> (bool, Vec<Entity>) {
-    let text = (registry.blob_id(TEXT_BLOB))
-        .and_then(|id| registry.blob(e, id))
-        .map(|b| String::from_utf8_lossy(b).into_owned())
-        .unwrap_or_default();
+    // A bound label's key gives its BBCode.
+    let text = text::shown(registry, e);
     let d = defaults(registry, e, r);
     let node = nodes.entry(e).or_insert_with(Node::new);
     let reparse = node.text.as_ref() != Some(&text)
