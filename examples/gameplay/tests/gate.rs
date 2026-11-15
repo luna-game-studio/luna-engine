@@ -269,7 +269,7 @@ fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_f
         ZONES * INSIDE * FIRES,
         t / c
     );
-    // As built 1.27x (1.26 to 1.28x in three runs) on the Intel Core i5-14490F, pinned to
-    // threads 0-11, at load average 17 to 19.
+    // As built 1.25x (1.25 to 1.26x in three runs, the forms stepped in turn) on the Intel
+    // Core i5-14490F, pinned to threads 0-11, at load average 9.
     assert!(t <= 1.5 * c, "typed tier {t:.3} ms, compiled {c:.3} ms");
 }
