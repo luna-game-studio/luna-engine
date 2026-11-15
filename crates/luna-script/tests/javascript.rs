@@ -293,3 +293,361 @@ fn a_typescript_file_luna_transforms_keeps_its_annotation_warnings_and_a_javascr
         assert_eq!(out.form(CHECK), Some(Form::Compiled));
     }
 }
+
+// ---- a library and the source it is linked against ----
+
+/// `enum Mode { Run = 4 }` as `tsc` writes it.
+const TSC_ENUM: &str = "var Mode;
+(function (Mode) {
+    Mode[Mode[\"Run\"] = 4] = \"Run\";
+})(Mode || (Mode = {}));";
+
+/// The same enum as esbuild writes it.
+const ESBUILD_ENUM: &str = "var Mode = /* @__PURE__ */ ((Mode2) => {
+  Mode2[Mode2[\"Run\"] = 4] = \"Run\";
+  return Mode2;
+})(Mode || {});";
+
+/// The entry file of a module `name` with `top` at its top level, whose `load` runs `before`
+/// and then registers the system `<name>.step`, which adds `add` to `x` of every row of `A`.
+fn adder(name: &str, top: &str, before: &str, add: &str) -> String {
+    format!(
+        r#"import {{ component, f64, system }} from "luna";
+export const A = component("{name}::A", {{ x: f64 }});
+{top}
+export function load() {{
+{before}
+  system({{ name: "{name}.step", stage: "fixed", query: {{ write: [A] }},
+    run(chunk) {{
+      const a = chunk.write(A);
+      for (let i = 0; i < chunk.len; i++) a.setX(i, a.x(i) + {add});
+    }},
+  }});
+}}
+"#
+    )
+}
+
+/// A system `<name>.tune` that runs `body` once per chunk of `A`.
+fn tuner(name: &str, body: &str) -> String {
+    format!(
+        "  system({{ name: \"{name}.tune\", stage: \"fixed\", query: {{ read: [A] }}, \
+         run(chunk) {{ {body} }} }});"
+    )
+}
+
+/// What a module does and how it is linked: `x` of a row that held 1 after the steps (null
+/// when the module did not load), the module's state, the first line of its error, and how
+/// many of its functions `script.list` counts as compiled and as stale.
+type Stepped = (Value, Option<ModuleState>, String, (u64, u64));
+
+/// Loads module `name` of `files` (its entry is `main.js`), linked to `library` when there is
+/// one, and runs `steps` fixed steps over a row whose `x` is 1.
+fn stepped(name: &str, files: &[(&str, &str)], library: Option<&Path>, steps: u64) -> Stepped {
+    let mut app = app();
+    if let Some(lib) = library {
+        luna_script::add_library(&mut app, name, Library::File(lib.to_path_buf()));
+    }
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    let loaded = luna_script::load_files(&mut app, &manifest, "main.js", files.iter().copied());
+    if let Err(e) = loaded {
+        let first = e.to_string().lines().next().unwrap_or_default().to_string();
+        return (Value::Null, state(&app, name), first, (0, 0));
+    }
+    let row = spawn(&mut app, &[(&format!("{name}::A"), &1f64.to_ne_bytes())]);
+    app.run_fixed(steps);
+    let x = read(&app, row, &format!("{name}::A")).unwrap();
+    let x = f64::from_ne_bytes(x.try_into().unwrap());
+    let list = listed(&mut app, name);
+    let count = |k: &str| list[k].as_u64().unwrap_or(0);
+    let first = error(&mut app, name)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    (
+        json!(x),
+        state(&app, name),
+        first,
+        (count("compiled"), count("stale")),
+    )
+}
+
+/// Builds the library of module `name` from `built` (its entry first).
+fn library(name: &str, built: &[(&str, &str)]) -> luna_tsc::testing::Built {
+    let module = luna_tsc::Module {
+        name: name.into(),
+        files: built
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect(),
+        contracts: Vec::new(),
+        provides: Vec::new(),
+    };
+    let manifest = format!("[module {name}]\nversion = \"0.1.0\"\n");
+    luna_tsc::testing::build(&module, &manifest).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Runs module `name` of `files` interpreted and linked to `library`: the two must leave the
+/// same `x`, state and error. Returns `x` and the linked run's compiled and stale counts.
+fn both_forms(
+    name: &str,
+    files: &[(&str, &str)],
+    library: &Path,
+    steps: u64,
+) -> (Value, (u64, u64)) {
+    let (x, state, error, _) = stepped(name, files, None, steps);
+    let linked = stepped(name, files, Some(library), steps);
+    assert_eq!(
+        (&linked.0, &linked.1, &linked.2),
+        (&x, &state, &error),
+        "linked, then interpreted"
+    );
+    (x, linked.3)
+}
+
+#[test]
+fn a_reader_of_an_enum_is_stale_once_the_source_writes_the_enum() {
+    let name = "t.js.stale";
+    let step = "main.js#load/system[t.js.stale.step].run";
+    let main = |top: &str, before: &str| adder(name, top, before, "Mode.Run");
+    let from = main(TSC_ENUM, "");
+    let built = library(name, &[("main.js", &from)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    // Built from this source, the system runs compiled.
+    let (x, forms) = both_forms(name, &[("main.js", &from)], &built.library, 1);
+    assert_eq!((x, forms), (json!(5.0), (1, 0)));
+    let tune = tuner(name, "Mode.Run = 9;");
+    let edits = [
+        // A write at the top level, a call that writes, a function that writes, a second
+        // declaration, and a system added after the reader.
+        (main(&format!("{TSC_ENUM}\nMode.Run = 9;"), ""), 1, 10.0),
+        (
+            main(
+                &format!("{TSC_ENUM}\nObject.assign(Mode, {{ Run: 9 }});"),
+                "",
+            ),
+            1,
+            10.0,
+        ),
+        (
+            main(
+                &format!("{TSC_ENUM}\nfunction tune() {{ Mode.Run = 9; }}"),
+                "  tune();",
+            ),
+            1,
+            10.0,
+        ),
+        (
+            main(&format!("{TSC_ENUM}\nvar Mode = {{ Run: 9 }};"), ""),
+            1,
+            10.0,
+        ),
+        (
+            main(TSC_ENUM, "").replace("\n}\n", &format!("\n{tune}\n}}\n")),
+            2,
+            14.0,
+        ),
+    ];
+    for (edited, steps, expected) in edits {
+        let (x, forms) = both_forms(name, &[("main.js", &edited)], &built.library, steps);
+        assert_eq!((x, forms), (json!(expected), (0, 1)), "{edited}");
+    }
+    // esbuild's enum, and an assignment to its variable.
+    let from = main(ESBUILD_ENUM, "");
+    let built = library(name, &[("main.js", &from)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    let edited = main(&format!("{ESBUILD_ENUM}\nMode = {{ Run: 9 }};"), "");
+    let (x, forms) = both_forms(name, &[("main.js", &edited)], &built.library, 1);
+    assert_eq!((x, forms), (json!(10.0), (0, 1)));
+}
+
+#[test]
+fn a_reader_of_an_enum_is_stale_once_another_file_writes_the_enum() {
+    let name = "t.js.stale.file";
+    let step = "main.js#load/system[t.js.stale.file.step].run";
+    let top = "import { Mode } from \"./mode.js\";\nimport \"./tune.js\";";
+    let main = adder(name, top, "", "Mode.Run");
+    let mode = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let files = |tune: &'static str| {
+        [
+            ("main.js", main.as_str()),
+            ("mode.js", mode.as_str()),
+            ("tune.js", tune),
+        ]
+    };
+    let built = library(name, &files("export {};"));
+    let entry = built.output.entry(step).unwrap();
+    assert_eq!(entry.form, Form::Compiled, "{}", entry.detail);
+    let (x, forms) = both_forms(name, &files("export {};"), &built.library, 1);
+    assert_eq!((x, forms), (json!(5.0), (1, 0)));
+    let tune = "import { Mode } from \"./mode.js\";\nMode.Run = 9;";
+    let (x, forms) = both_forms(name, &files(tune), &built.library, 1);
+    assert_eq!((x, forms), (json!(10.0), (0, 1)));
+}
+
+#[test]
+fn a_reader_of_a_variable_is_stale_once_the_source_assigns_the_variable() {
+    let name = "t.js.stale.let";
+    let step = "main.js#load/system[t.js.stale.let.step].run";
+    let from = adder(name, "let K = 2;", "", "K");
+    let built = library(name, &[("main.js", &from)]);
+    assert_eq!(built.output.form(step), Some(Form::Compiled));
+    let (x, forms) = both_forms(name, &[("main.js", &from)], &built.library, 2);
+    assert_eq!((x, forms), (json!(5.0), (1, 0)));
+    // A system added after the reader assigns the variable at the first step.
+    let tune = tuner(name, "K = 9;");
+    let edited = from.replace("\n}\n", &format!("\n{tune}\n}}\n"));
+    let (x, forms) = both_forms(name, &[("main.js", &edited)], &built.library, 2);
+    assert_eq!((x, forms), (json!(12.0), (0, 1)));
+}
+
+#[test]
+fn an_object_that_is_not_filled_as_an_enum_is_read_as_the_interpreter_reads_it() {
+    let name = "t.js.shape";
+    let step = "main.js#load/system[t.js.shape.step].run";
+    let member = "Mode[Mode[\"Run\"] = 4] = \"Run\";";
+    let tsc =
+        |body: &str| format!("var Mode;\n(function (Mode) {{ {body} }})(Mode || (Mode = {{}}));");
+    let fill = tsc(member).replace("var Mode;\n", "");
+    // The program, what its system adds to each row, and `x` after one step: null where the
+    // module does not load or the system faults at its first row.
+    let programs = [
+        // The object the function fills is not the variable's.
+        (
+            format!("var Mode;\n(function (M) {{ M[M[\"Run\"] = 4] = \"Run\"; }})(Mode || {{}});"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+        (
+            format!("var Mode = ((M) => {{ M[M[\"Run\"] = 4] = \"Run\"; }})(Mode || {{}});"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+        (
+            format!("var Mode = (function (Mode) {{ {member} }})(Mode || (Mode = {{}}));"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+        // A member assigned twice, and one that names no property of the object.
+        (
+            tsc("Mode[Mode[\"Run\"] = 4] = (Mode[\"Run\"] = 9);"),
+            "Mode.Run",
+            json!(10.0),
+        ),
+        (
+            tsc("Mode[Mode[\"__proto__\"] = 4] = \"__proto__\";"),
+            "Mode.__proto__",
+            Value::Null,
+        ),
+        // Declared again after it is filled.
+        (
+            format!("{TSC_ENUM}\nvar Mode = {{ Run: 9 }};"),
+            "Mode.Run",
+            json!(10.0),
+        ),
+        (
+            format!("{TSC_ENUM}\nfor (var Mode of [{{ Run: 9 }}]) {{}}"),
+            "Mode.Run",
+            json!(10.0),
+        ),
+        // Filled where the call may not run.
+        (
+            format!("var Mode;\nfunction init() {{ {fill} }}"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+        (
+            format!("var Mode;\nif (globalThis.nope) {{ {fill} }}"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+        (
+            format!("var Mode;\nconst init = () => {{ {fill} }};"),
+            "Mode.Run",
+            json!(1.0),
+        ),
+    ];
+    for (top, add, expected) in programs {
+        let main = adder(name, &top, "", add);
+        let built = library(name, &[("main.js", &main)]);
+        let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!(x, expected, "{top}");
+        assert_eq!(built.output.form(step), Some(Form::Interpreted), "{top}");
+    }
+}
+
+#[test]
+fn an_enum_another_file_can_write_is_read_as_the_interpreter_reads_it() {
+    let name = "t.js.handed";
+    let step = "main.js#load/system[t.js.handed.step].run";
+    let mode = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let both = format!("{TSC_ENUM}\nexport {{ Mode, Mode as default }};");
+    let import = "import { Mode } from \"./mode.js\";\n";
+    let modules = [
+        // A file that exports the enum it imports hands it to a third.
+        vec![
+            ("main.js", format!("{import}import \"./tune.js\";")),
+            ("mode.js", mode.clone()),
+            (
+                "tune.js",
+                "import { Mode } from \"./mid.js\";\nMode.Run = 9;".to_string(),
+            ),
+            ("mid.js", format!("{import}export {{ Mode }};")),
+        ],
+        vec![
+            (
+                "main.js",
+                format!("{import}import \"./tune.js\";\nexport {{ Mode as Other }};"),
+            ),
+            ("mode.js", mode.clone()),
+            (
+                "tune.js",
+                "import { Other } from \"./main.js\";\nOther.Run = 9;".to_string(),
+            ),
+        ],
+        // The enum is its file's default export too.
+        vec![
+            ("main.js", format!("{import}import \"./tune.js\";")),
+            ("mode.js", both),
+            (
+                "tune.js",
+                "import M from \"./mode.js\";\nM.Run = 9;".to_string(),
+            ),
+        ],
+    ];
+    for module in modules {
+        let main = adder(name, &module[0].1, "", "Mode.Run");
+        let mut files: Vec<(&str, &str)> = module.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        files[0].1 = &main;
+        let built = library(name, &files);
+        let (x, _) = both_forms(name, &files, &built.library, 1);
+        assert_eq!(x, json!(10.0), "{module:?}");
+        assert_eq!(
+            built.output.form(step),
+            Some(Form::Interpreted),
+            "{module:?}"
+        );
+    }
+}
+
+#[test]
+fn a_captured_var_is_read_as_the_interpreter_reads_it() {
+    let name = "t.js.var";
+    let step = "main.js#load/system[t.js.var.step].run";
+    // Declared again after the system is registered, in `load`.
+    let twice = adder(name, "", "  var K = 2;", "K").replace("\n}\n", "\n  var K = 3;\n}\n");
+    // Declared where the declaration may not run, at the top level and in `load`.
+    let top = adder(name, "if (globalThis.nope) { var K = 2; }", "", "K");
+    let inside = adder(name, "", "  if (globalThis.nope) { var K = 2; }", "K");
+    for (main, expected) in [
+        (twice, json!(4.0)),
+        (top, Value::Null),
+        (inside, Value::Null),
+    ] {
+        let built = library(name, &[("main.js", &main)]);
+        let (x, _) = both_forms(name, &[("main.js", &main)], &built.library, 1);
+        assert_eq!(x, expected, "{main}");
+        assert_eq!(built.output.form(step), Some(Form::Interpreted), "{main}");
+    }
+}

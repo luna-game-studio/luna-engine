@@ -295,3 +295,112 @@ export function speed(x) {{ return x * Mode.Run; }}
     };
     assert_ne!(front(4), front(5));
 }
+
+/// `enum Mode { Run = 4 }` as `tsc` writes it.
+const TSC_ENUM: &str = "var Mode;
+(function (Mode) {
+    Mode[Mode[\"Run\"] = 4] = \"Run\";
+})(Mode || (Mode = {}));";
+
+/// The fingerprint of `speed`, which reads `read`, in a `main.js` that begins with `top`,
+/// beside the files `others`.
+fn reader(top: &str, read: &str, others: &[(&str, &str)]) -> u64 {
+    let main = format!("{top}\nexport function speed(x) {{ return x * {read}; }}\n");
+    let files: Vec<(&str, &str)> = [("main.js", main.as_str())]
+        .into_iter()
+        .chain(others.iter().copied())
+        .collect();
+    let resolve = |_: &str, spec: &str| {
+        let path = spec.strip_prefix("./")?;
+        files
+            .iter()
+            .any(|(p, _)| *p == path)
+            .then(|| path.to_string())
+    };
+    fingerprint(&functions(&files, resolve).unwrap(), "main.js#speed")
+}
+
+#[test]
+fn a_reader_of_an_enum_changes_when_anything_in_the_module_starts_writing_the_enum() {
+    let built = reader(TSC_ENUM, "Mode.Run", &[]);
+    // A line that only reads a member changes nothing.
+    let read = format!("{TSC_ENUM}\nconst run = Mode.Run;");
+    assert_eq!(reader(&read, "Mode.Run", &[]), built);
+    for after in [
+        "Mode.Run = 9;",
+        "Object.assign(Mode, { Run: 9 });",
+        "function tune() { Mode.Run = 9; }",
+        "const tune = () => { delete Mode.Run; };",
+        "var Mode = { Run: 9 };",
+        "for (var Mode of [{ Run: 9 }]) {}",
+        "export default Mode;",
+    ] {
+        let edited = format!("{TSC_ENUM}\n{after}");
+        assert_ne!(reader(&edited, "Mode.Run", &[]), built, "{after}");
+    }
+    // esbuild's declaration holds the enum's value, and an assignment still counts.
+    let esbuild = "var Mode = /* @__PURE__ */ ((Mode2) => {
+  Mode2[Mode2[\"Run\"] = 4] = \"Run\";
+  return Mode2;
+})(Mode || {});";
+    let edited = format!("{esbuild}\nMode = {{ Run: 9 }};");
+    assert_ne!(
+        reader(&edited, "Mode.Run", &[]),
+        reader(esbuild, "Mode.Run", &[])
+    );
+}
+
+#[test]
+fn a_reader_of_an_imported_enum_changes_when_another_file_starts_writing_the_enum() {
+    let mode = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let top = "import { Mode } from \"./mode.js\";\nimport \"./tune.js\";";
+    let with = |tune: &str, mid: &str| {
+        let others = [
+            ("mode.js", mode.as_str()),
+            ("tune.js", tune),
+            ("mid.js", mid),
+        ];
+        reader(top, "Mode.Run", &others)
+    };
+    let built = with("export {};", "export {};");
+    let read = "import { Mode } from \"./mode.js\";\nexport const run = Mode.Run;";
+    assert_eq!(with(read, "export {};"), built);
+    let hands_on = "import { Mode } from \"./mode.js\";\nexport { Mode };";
+    for (tune, mid) in [
+        (
+            "import { Mode } from \"./mode.js\";\nMode.Run = 9;",
+            "export {};",
+        ),
+        (
+            "import * as mode from \"./mode.js\";\nmode.Mode.Run = 9;",
+            "export {};",
+        ),
+        (
+            "import { Mode } from \"./mid.js\";\nMode.Run = 9;",
+            hands_on,
+        ),
+    ] {
+        assert_ne!(with(tune, mid), built, "{tune}");
+    }
+}
+
+#[test]
+fn a_reader_of_a_variable_changes_when_the_module_starts_assigning_or_redeclaring_it() {
+    let built = reader("let K = 2;", "K", &[]);
+    assert_eq!(reader("let K = 2;\nconst twice = K * 2;", "K", &[]), built);
+    for after in [
+        "K = 9;",
+        "function tune() { K = 9; }",
+        "const tune = () => K++;",
+    ] {
+        let edited = format!("let K = 2;\n{after}");
+        assert_ne!(reader(&edited, "K", &[]), built, "{after}");
+    }
+    // A `var` declared again, or moved into a block that may not run.
+    let built = reader("var K = 2;", "K", &[]);
+    assert_ne!(reader("var K = 2;\nvar K = 3;", "K", &[]), built);
+    assert_ne!(
+        reader("if (globalThis.nope) { var K = 2; }", "K", &[]),
+        built
+    );
+}

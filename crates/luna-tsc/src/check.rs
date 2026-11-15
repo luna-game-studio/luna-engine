@@ -9,10 +9,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::*;
-use oxc_semantic::{ScopeId, Semantic, SymbolId};
-use oxc_span::{GetSpan, Span};
+use oxc_parser::Parser;
+use oxc_semantic::{NodeId, ScopeId, Semantic, SemanticBuilder, SymbolId};
+use oxc_span::{GetSpan, SourceType, Span};
+use oxc_syntax::module_record::{ExportExportName, ExportLocalName};
 use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
@@ -111,19 +114,47 @@ pub(crate) struct File<'a> {
     /// Symbols bound to a function, with the function's start.
     bound: HashMap<SymbolId, u32>,
     /// Exported names to local names.
-    exports: HashMap<String, String>,
+    pub(crate) exports: HashMap<String, String>,
+    /// The modules it imports or exports from, as written.
+    pub(crate) requested: Vec<String>,
     /// The calls that make enums as tools write them, by the variable each fills; `None` for
     /// a variable two calls fill.
-    enums: HashMap<SymbolId, Option<&'a CallExpression<'a>>>,
+    enums: HashMap<SymbolId, Option<(NodeId, &'a CallExpression<'a>)>>,
 }
 
 impl<'a> File<'a> {
-    pub(crate) fn new(
+    /// The file at `path`, parsed into `allocator`; a file that does not parse is an error
+    /// naming it.
+    pub(crate) fn parse(
+        allocator: &'a Allocator,
         path: &str,
         text: &'a str,
-        semantic: Semantic<'a>,
-        exports: HashMap<String, String>,
-    ) -> File<'a> {
+    ) -> Result<File<'a>, String> {
+        let ty = if path.ends_with(".ts") {
+            SourceType::ts()
+        } else {
+            SourceType::mjs()
+        };
+        let parsed = Parser::new(allocator, text, ty.with_module(true)).parse();
+        if let Some(e) = parsed.diagnostics.errors().next() {
+            return Err(format!("{path}: {}", e.message));
+        }
+        let record = &parsed.module_record;
+        let mut exports = HashMap::new();
+        for e in &record.local_export_entries {
+            if let (ExportExportName::Name(n), ExportLocalName::Name(l)) =
+                (&e.export_name, &e.local_name)
+            {
+                exports.insert(n.name.to_string(), l.name.to_string());
+            }
+        }
+        let requested = record.requested_modules.keys();
+        let requested = requested.map(|spec| spec.to_string()).collect();
+        let program = allocator.alloc(parsed.program);
+        let semantic = SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(program)
+            .semantic;
         let mut file = File {
             path: path.to_string(),
             text,
@@ -132,10 +163,11 @@ impl<'a> File<'a> {
             regs: HashMap::new(),
             bound: HashMap::new(),
             exports,
+            requested,
             enums: HashMap::new(),
         };
         file.collect();
-        file
+        Ok(file)
     }
 
     /// Function nodes, registrations and the symbols bound to functions.
@@ -180,11 +212,13 @@ impl<'a> File<'a> {
                 }
                 AstKind::CallExpression(c) => {
                     let filled = crate::decl::enum_variable(c)
-                        .and_then(|id| id.reference_id.get())
+                        .and_then(|(id, _)| id.reference_id.get())
                         .and_then(|r| self.semantic.scoping().get_reference(r).symbol_id());
                     if let Some(sym) = filled {
                         let calls = self.enums.entry(sym);
-                        calls.and_modify(|c| *c = None).or_insert(Some(c));
+                        calls
+                            .and_modify(|c| *c = None)
+                            .or_insert(Some((node.id(), c)));
                     }
                     let arg = |k: usize| c.arguments.get(k).and_then(Argument::as_expression);
                     match &c.callee {
@@ -268,8 +302,60 @@ impl<'a> File<'a> {
         self.text[start..end].trim()
     }
 
-    fn scoping(&self) -> &oxc_semantic::Scoping {
+    pub(crate) fn scoping(&self) -> &oxc_semantic::Scoping {
         self.semantic.scoping()
+    }
+
+    /// Whether node `id` is a statement of the file itself, exported or not, or the
+    /// declarator of one.
+    fn top_level(&self, id: NodeId) -> bool {
+        let mut up = (self.semantic.nodes().ancestor_kinds(id))
+            .skip_while(|k| matches!(k, AstKind::VariableDeclaration(_)));
+        match up.next() {
+            Some(AstKind::ExportDeclaration(_)) => matches!(up.next(), Some(AstKind::Program(_))),
+            Some(AstKind::Program(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Why no function captures variable `sym` whatever its value is: a capture is read once,
+    /// when the function is registered or first entered, so the variable must hold one value
+    /// from its declaration on. A `var` is assigned by every declaration of it, and holds
+    /// `undefined` until the one that runs; inside a block or a loop that may be never.
+    fn unfit(&self, sym: SymbolId) -> Option<&'static str> {
+        let scoping = self.scoping();
+        if scoping.get_resolved_references(sym).any(|r| r.is_write()) {
+            return Some("which is assigned after it is initialised (module cells compile later)");
+        }
+        if !scoping.symbol_flags(sym).is_function_scoped_declaration() {
+            return None;
+        }
+        if !scoping.symbol_redeclarations(sym).is_empty() {
+            return Some("which is declared with `var` more than once");
+        }
+        let nodes = self.semantic.nodes();
+        let declarator = scoping.symbol_declaration(sym);
+        let own = match nodes.ancestor_kinds(declarator).nth(1) {
+            Some(AstKind::FunctionBody(_)) => true,
+            _ => self.top_level(declarator),
+        };
+        (!own).then_some("which is declared with `var` inside a block or a loop")
+    }
+
+    /// The semantics of the file's program.
+    pub(crate) fn semantic(&self) -> &Semantic<'a> {
+        &self.semantic
+    }
+}
+
+/// What the typer decides of variable `sym` of file `file` from more than its declaration's
+/// text: an enum's members, or why its readers run interpreted; for another variable, why no
+/// function captures it. A function that reads the variable was compiled against this, so its
+/// fingerprint holds it.
+pub(crate) fn decided(files: &[File], enums: &Enums, file: usize, sym: SymbolId) -> String {
+    match enums.get(&(file, sym)) {
+        Some(members) => format!("{members:?}"),
+        None => files[file].unfit(sym).unwrap_or_default().to_string(),
     }
 }
 
@@ -416,7 +502,7 @@ pub(crate) struct Ctx<'a> {
 
 /// A module's enums as tools write them, by the file and symbol of the variable each fills:
 /// its members' values by name, or why its readers run interpreted.
-type Enums = HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>;
+pub(crate) type Enums = HashMap<(usize, SymbolId), R<Vec<(String, f64)>>>;
 
 /// The typed module.
 pub(crate) struct Typed {
@@ -2474,16 +2560,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                 if let Some(members) = self.cx.enums.get(&(file, sym)) {
                     return members.clone().map(|m| V::Obj(Obj::Enum(m)));
                 }
-                if f.scoping()
-                    .get_resolved_references(sym)
-                    .any(|r| r.is_write())
-                {
-                    return why(
-                        Reason::Capture,
-                        format!(
-                            "captures '{name}', which is assigned after it is initialised (module cells compile later)"
-                        ),
-                    );
+                if let Some(what) = f.unfit(sym) {
+                    return why(Reason::Capture, format!("captures '{name}', {what}"));
                 }
                 let in_load = match self.declared_in(file, d.span.start) {
                     None => None,
@@ -2960,10 +3038,11 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
         let num = |v: f64| Ok(V::Val(Expr::new(Ty::NUM, E::Num(v))));
         match (&o, p) {
-            (Obj::Enum(members), _) => match members.iter().rev().find(|(n, _)| n == p) {
-                Some((_, v)) => Ok(V::Val(Expr::num(*v))),
-                None => construct(format!("reads `.{p}`, which the enum does not have")),
-            },
+            (Obj::Enum(members), _) => {
+                let member = members.iter().rev().find(|(n, _)| n == p);
+                let (_, v) = member.expect("an enum's readers read only its members");
+                Ok(V::Val(Expr::num(*v)))
+            }
             (Obj::Chunk, "len") => Ok(V::Val(Expr::new(Ty::Num(N::Int53(4294967296.0)), E::Len))),
             (Obj::Chunk, "dt") => {
                 self.clock();
@@ -3931,37 +4010,59 @@ fn on_cycles(edges: impl Iterator<Item = (usize, usize)>) -> HashSet<usize> {
         .collect()
 }
 
-/// The enums of `files` (each a variable and the call that fills it). An enum is its members'
-/// values wherever it is read only when every member is a number literal and nothing but its
-/// own call writes the variable or a member, in any file.
-fn enums(files: &[File]) -> Enums {
+/// The enums of `files`: each a variable declared at its file's top level, once, and the call
+/// that fills it, `var E;` and then the statement `(function (E) { … })(E || (E = {}));` or
+/// `var E = ((E2) => { …; return E2; })(E || {});`. An enum is its members' values wherever it
+/// is read only when every member is a number literal and every other use of the variable, in
+/// any file, reads a member by name.
+pub(crate) fn enums(files: &[File]) -> Enums {
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let mut out = HashMap::new();
     for (j, file) in files.iter().enumerate() {
         for (&sym, call) in &file.enums {
-            let name = file.scoping().symbol_name(sym);
-            let AstKind::VariableDeclarator(d) = file.semantic.symbol_declaration(sym).kind()
-            else {
+            let scoping = file.scoping();
+            let name = scoping.symbol_name(sym);
+            let declarator = scoping.symbol_declaration(sym);
+            let nodes = file.semantic.nodes();
+            let AstKind::VariableDeclarator(d) = nodes.kind(declarator) else {
                 continue;
             };
-            // The variable's value is the call's: `var E = call`, or `var E;` and the call.
-            let own = call.map(|c| c.span);
-            if d.init
-                .as_ref()
-                .is_some_and(|i| Some(strip(i).span()) != own)
+            // As tools write it: a `var`, which holds `undefined` until the call has run.
+            if !scoping.symbol_flags(sym).is_function_scoped_declaration()
+                || !scoping.symbol_redeclarations(sym).is_empty()
+                || !file.top_level(declarator)
             {
                 continue;
             }
             let capture = |what: &str| why(Reason::Capture, format!("captures '{name}', {what}"));
             let written = "an enum that is written or handed on after its declaration";
-            let Some(call) = call else {
+            let Some((id, call)) = *call else {
                 out.insert((j, sym), capture(written));
                 continue;
             };
-            let Some(members) = crate::decl::enum_members(call) else {
-                let what = "an enum with a member that is not a number literal";
-                out.insert((j, sym), capture(what));
+            let assigns = crate::decl::enum_variable(call).is_some_and(|(_, assigns)| assigns);
+            let members = crate::decl::enum_members(call);
+            let returns = members.as_ref().is_ok_and(|(_, returns)| *returns);
+            // The variable's value is the call's: `var E = call`, whose function returns the
+            // object, or `var E;` and the call as a statement of the file, which assigns it.
+            let filled = match &d.init {
+                Some(init) => strip(init).span() == call.span && !assigns && returns,
+                None => {
+                    let mut up = (nodes.ancestor_kinds(id))
+                        .skip_while(|k| matches!(k, AstKind::ParenthesizedExpression(_)));
+                    let statement = matches!(up.next(), Some(AstKind::ExpressionStatement(_)));
+                    assigns && statement && matches!(up.next(), Some(AstKind::Program(_)))
+                }
+            };
+            if !filled {
                 continue;
+            }
+            let members = match members {
+                Ok((members, _)) => members,
+                Err(what) => {
+                    out.insert((j, sym), capture(what));
+                    continue;
+                }
             };
             let names: Vec<&str> = members.iter().map(|(n, _)| n.as_str()).collect();
             let exported: Vec<&str> = (file.exports.iter())
@@ -3969,7 +4070,7 @@ fn enums(files: &[File]) -> Enums {
                 .map(|(exported, _)| exported.as_str())
                 .collect();
             let elsewhere = files.iter().enumerate().filter(|(k, _)| *k != j);
-            let untouched = only_reads_members(file, sym, &names, own)
+            let untouched = only_reads_members(file, sym, &names, Some(call.span))
                 && (exported.is_empty()
                     || elsewhere.into_iter().all(|(_, other)| {
                         imports_only_read_members(other, &paths, &file.path, &exported, &names)
@@ -3985,7 +4086,9 @@ fn enums(files: &[File]) -> Enums {
 }
 
 /// Whether every use of `sym` in `file` outside `own` reads one of the members `names`
-/// (`E.Name`, neither assigned, updated nor deleted) or exports the binding.
+/// (`E.Name`, neither assigned, updated nor deleted). In the file that declares the enum,
+/// which gives its call as `own`, a use may also export the binding; a file that imports it
+/// and exports it hands it on.
 fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Span>) -> bool {
     let nodes = file.semantic.nodes();
     file.scoping().get_resolved_references(sym).all(|r| {
@@ -3995,7 +4098,7 @@ fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Sp
         }
         let mut up = nodes.ancestor_kinds(r.node_id());
         match up.next() {
-            Some(AstKind::ExportSpecifier(_)) => true,
+            Some(AstKind::ExportSpecifier(_)) => own.is_some(),
             Some(AstKind::StaticMemberExpression(m))
                 if names.contains(&m.property.name.as_str()) =>
             {
@@ -4027,8 +4130,9 @@ fn only_reads_members(file: &File, sym: SymbolId, names: &[&str], own: Option<Sp
 }
 
 /// Whether `file` only reads the members `names` of the enum that the file at `from` exports
-/// as `exported`: it imports it by name and reads members, and neither imports that file as a
-/// namespace nor exports the enum again.
+/// as `exported`: it imports it by one of those names (`default` is one when the enum is the
+/// file's default export) and reads members, and neither imports that file as a namespace nor
+/// exports the enum again.
 fn imports_only_read_members(
     file: &File,
     paths: &[&str],
@@ -4040,15 +4144,17 @@ fn imports_only_read_members(
         let source = source.value.as_str().unwrap_or_default();
         resolve(paths, &file.path, source).as_deref() == Some(from)
     };
+    let reads = |imported: &str, local: &BindingIdentifier| {
+        !exported.contains(&imported)
+            || (local.symbol_id.get()).is_some_and(|sym| only_reads_members(file, sym, names, None))
+    };
     file.semantic.nodes().iter().all(|node| match node.kind() {
         AstKind::ImportDeclaration(d) if from_there(&d.source) => {
             d.specifiers.iter().flatten().all(|s| match s {
                 ImportDeclarationSpecifier::ImportSpecifier(s) => {
-                    !exported.contains(&s.imported.name().as_str())
-                        || (s.local.symbol_id.get())
-                            .is_some_and(|sym| only_reads_members(file, sym, names, None))
+                    reads(s.imported.name().as_str(), &s.local)
                 }
-                ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => true,
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => reads("default", &s.local),
                 ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => false,
             })
         }

@@ -11,9 +11,12 @@
 //! bindings outside it that it reads (a top-level constant, a `load` local, an import), and the
 //! same for every module function it calls or reads, transitively. A callback's text includes
 //! the call that registers it (`system({…})`, `capability(…)`, `api.provide(…)`): its query,
-//! order and arguments are what its body was compiled against. So it changes when the
-//! function, its registration, a constant it reads or a callee changes, and not when the
-//! function moves.
+//! order and arguments are what its body was compiled against. A variable's declaration reads
+//! with what the typer decides of the variable from the rest of the module: whether anything
+//! assigns it or declares it again, and for an enum as tools write it, its members' values or
+//! why its readers run interpreted. So it changes when the function, its registration, a
+//! constant it reads or a callee changes, or when any file starts writing a variable it
+//! reads, and not when the function moves.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -21,10 +24,10 @@ use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
-use oxc_semantic::{ScopeFlags, Semantic, SemanticBuilder, SymbolId};
-use oxc_span::{GetSpan, SourceType};
-use oxc_syntax::module_record::{ExportExportName, ExportLocalName};
+use oxc_semantic::{ScopeFlags, Semantic, SymbolId};
+use oxc_span::GetSpan;
+
+use crate::check::File;
 
 /// A keyed function of a script module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,10 +137,19 @@ pub fn functions(
     files: &[(&str, &str)],
     resolve: impl Fn(&str, &str) -> Option<String>,
 ) -> Result<Vec<Function>, String> {
+    let allocator = Allocator::default();
+    let parsed = files
+        .iter()
+        .map(|(path, text)| File::parse(&allocator, path, text))
+        .collect::<Result<Vec<_>, _>>()?;
+    let enums = crate::check::enums(&parsed);
     let mut found = Vec::new();
     let mut tops = HashMap::new();
-    for (path, text) in files {
-        let (f, top) = file(path, text, &resolve)?;
+    for (k, (path, _)) in files.iter().enumerate() {
+        // What the typer decides of a variable of this file, which its readers' fingerprints
+        // hold with its declaration.
+        let decided = |symbol| crate::check::decided(&parsed, &enums, k, symbol);
+        let (f, top) = file(&parsed[k], &decided, &resolve);
         found.extend(f);
         tops.insert(path.to_string(), top);
     }
@@ -261,37 +273,17 @@ impl Fnv {
 }
 
 fn file(
-    path: &str,
-    text: &str,
+    parsed: &File,
+    decided: &dyn Fn(SymbolId) -> String,
     resolve: &impl Fn(&str, &str) -> Option<String>,
-) -> Result<(Vec<Found>, Top), String> {
-    let ty = if path.ends_with(".ts") {
-        SourceType::ts()
-    } else {
-        SourceType::mjs()
-    };
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, text, ty.with_module(true)).parse();
-    if let Some(e) = parsed.diagnostics.errors().next() {
-        return Err(format!("{path}: {}", e.message));
-    }
-    let semantic = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .build(&parsed.program)
-        .semantic;
-    let record = &parsed.module_record;
-    let mut exports = HashMap::new();
-    for e in &record.local_export_entries {
-        if let (ExportExportName::Name(n), ExportLocalName::Name(l)) =
-            (&e.export_name, &e.local_name)
-        {
-            exports.insert(n.name.to_string(), l.name.to_string());
-        }
-    }
-    let requested = record.requested_modules.keys();
+) -> (Vec<Found>, Top) {
+    let (path, text) = (parsed.path.as_str(), parsed.text);
+    let semantic = parsed.semantic();
+    let requested = parsed.requested.iter();
     let imports = requested.filter_map(|spec| resolve(path, spec)).collect();
     let mut v = Walk {
-        semantic: &semantic,
+        semantic,
+        decided,
         path: path.to_string(),
         names: HashMap::new(),
         stack: Vec::new(),
@@ -303,13 +295,13 @@ fn file(
         decls: Vec::new(),
         declaration: None,
         top: Top {
-            exports,
+            exports: parsed.exports.clone(),
             imports,
             ..Top::default()
         },
         text,
     };
-    v.visit_program(&parsed.program);
+    v.visit_program(semantic.nodes().program());
     let Walk {
         found,
         refs,
@@ -332,7 +324,7 @@ fn file(
             let name = scoping.symbol_name(symbol).to_string();
             free.push(match symbols.get(&symbol) {
                 Some(key) => Free::Function(key.clone()),
-                None => declaration(&semantic, symbol, name, path, text, resolve),
+                None => declaration(semantic, decided, symbol, name, path, text, resolve),
             });
         }
         f.calls = free
@@ -362,14 +354,16 @@ fn file(
             top.keys.insert(name, key.clone());
         }
     }
-    Ok((out, top))
+    (out, top)
 }
 
 /// What a binding that is not a keyed function means: its declaration's text (a variable's
-/// with its `const`, `let` or `var`), or for an import from another file of the module, that
-/// file and the imported name (`default` for a default import, `*` for a namespace).
+/// with its `const`, `let` or `var`, and what the typer decides of it from the rest of the
+/// module, `decided`), or for an import from another file of the module, that file and the
+/// imported name (`default` for a default import, `*` for a namespace).
 fn declaration(
     semantic: &Semantic,
+    decided: &dyn Fn(SymbolId) -> String,
     symbol: SymbolId,
     name: String,
     path: &str,
@@ -396,37 +390,19 @@ fn declaration(
             }
             None => Free::Text(name, span(d.span)),
         },
-        (AstKind::VariableDeclarator(d), None) => {
-            let mut declared = span(parent.span());
-            if d.init.is_none() {
-                declared += &assigned(semantic, symbol, text);
-            }
-            Free::Text(name, declared)
+        (AstKind::VariableDeclarator(_), None) => {
+            Free::Text(name, span(parent.span()) + &decided(symbol))
         }
         (kind, None) => Free::Text(name, span(kind.span())),
     }
-}
-
-/// The text of the statements that assign `symbol`, in source order: what a variable declared
-/// without a value holds (`var E;` and then the call that fills the enum `E`).
-fn assigned(semantic: &Semantic, symbol: SymbolId, text: &str) -> String {
-    let nodes = semantic.nodes();
-    let writes = semantic.scoping().get_resolved_references(symbol);
-    let statements: BTreeSet<(u32, u32)> = writes
-        .filter(|r| r.is_write())
-        .filter_map(|r| nodes.ancestor_kinds(r.node_id()).find(|k| k.is_statement()))
-        .map(|k| (k.span().start, k.span().end))
-        .collect();
-    let texts = statements
-        .iter()
-        .map(|&(a, b)| &text[a as usize..b as usize]);
-    texts.collect()
 }
 
 /// Walks one file: names functions, keeps the stack of keyed functions around each node, and
 /// what each of them references.
 struct Walk<'s, 'a> {
     semantic: &'s Semantic<'a>,
+    /// What the typer decides of a variable of the file.
+    decided: &'s dyn Fn(SymbolId) -> String,
     path: String,
     /// Names given to function nodes by where they appear, by the node's start.
     names: HashMap<u32, String>,
@@ -589,10 +565,8 @@ impl<'a> Visit<'a> for Walk<'_, 'a> {
                     if scoping.symbol_scope_id(symbol) == scoping.root_scope_id() =>
                 {
                     let s = self.declaration.unwrap_or(it.span);
-                    let mut text = self.text[s.start as usize..s.end as usize].to_string();
-                    if it.init.is_none() {
-                        text += &assigned(self.semantic, symbol, self.text);
-                    }
+                    let text = &self.text[s.start as usize..s.end as usize];
+                    let text = text.to_string() + &(self.decided)(symbol);
                     self.top.texts.insert(id.name.to_string(), text);
                 }
                 _ => {}

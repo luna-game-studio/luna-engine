@@ -16,9 +16,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
-use oxc_semantic::{Semantic, SemanticBuilder};
+use oxc_semantic::Semantic;
 use oxc_span::SourceType;
-use oxc_syntax::module_record::{ExportExportName, ExportLocalName};
 use serde_json::Value;
 
 pub use report::{Entry, Form, Reason, Report};
@@ -92,27 +91,9 @@ pub fn compile(module: &Module) -> Result<Output, String> {
     let allocator = Allocator::default();
     let mut files = Vec::new();
     for (path, text) in &texts {
-        let ty = if path.ends_with(".ts") {
-            SourceType::ts()
-        } else {
-            SourceType::mjs()
-        };
-        let parsed = Parser::new(&allocator, text, ty.with_module(true)).parse();
-        let mut exports = HashMap::new();
-        for e in &parsed.module_record.local_export_entries {
-            if let (ExportExportName::Name(n), ExportLocalName::Name(l)) =
-                (&e.export_name, &e.local_name)
-            {
-                exports.insert(n.name.to_string(), l.name.to_string());
-            }
-        }
-        let program = allocator.alloc(parsed.program);
-        let semantic = SemanticBuilder::new()
-            .with_build_nodes(true)
-            .build(program)
-            .semantic;
-        refuse_eval(path, text, &semantic)?;
-        files.push(check::File::new(path, text, semantic, exports));
+        let file = check::File::parse(&allocator, path, text)?;
+        refuse_eval(path, text, file.semantic())?;
+        files.push(file);
     }
     let mut cx = check::Ctx::new(files, &front, &module.contracts, &module.provides);
     let typed = cx.check();

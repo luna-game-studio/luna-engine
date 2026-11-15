@@ -243,6 +243,56 @@ fn a_var_read_before_its_declaration_keeps_its_function_interpreted_with_the_rea
     ));
     let twice = "declares `v` with `var` more than once".to_string();
     assert_eq!(interpreted(&out, STEP), (Reason::Construct, twice));
+    // Declared by a statement that is no block: it may not have run either.
+    let out = compile(&system(
+        "",
+        "      var p = chunk.write(P);
+      for (var i = 0; i < chunk.len; i++) {
+        if (p.x(i) > 0) var v = p.y(i);
+        p.setX(i, 1);
+      }",
+    ));
+    let outside = "declares `v` with `var` outside a block".to_string();
+    assert_eq!(interpreted(&out, STEP), (Reason::Construct, outside));
+}
+
+/// A system's body that adds `value` to `x` of every row.
+fn adds(value: &str) -> String {
+    format!(
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) p.setX(i, p.x(i) + {value});"
+    )
+}
+
+#[test]
+fn a_captured_var_holds_one_value_from_its_declaration_on() {
+    // At the top level and in `load`, declared once and by a statement of its own.
+    for top in ["var K = 2;", "export var K = 2;"] {
+        compiled(&compile(&system(top, &adds("K"))), STEP);
+    }
+    let in_load = |before: &str, after: &str| {
+        let main = system("", &adds("K"));
+        let main = main.replace("  const input", &format!("{before}\n  const input"));
+        main.replace("\n}\n", &format!("\n{after}\n}}\n"))
+    };
+    compiled(&compile(&in_load("  var K = 2;", "")), STEP);
+    let twice = "captures 'K', which is declared with `var` more than once";
+    let inside = "captures 'K', which is declared with `var` inside a block or a loop";
+    for (main, detail) in [
+        // The second declaration assigns after the system is registered.
+        (in_load("  var K = 2;", "  var K = 3;"), twice),
+        (system("var K = 2;\nvar K = 3;", &adds("K")), twice),
+        // The declaration may not run, and the variable then holds `undefined`.
+        (
+            system("if (globalThis.nope) { var K = 2; }", &adds("K")),
+            inside,
+        ),
+        (in_load("  if (globalThis.nope) { var K = 2; }", ""), inside),
+        (system("for (var K = 2; K < 2;) {}", &adds("K")), inside),
+    ] {
+        let why = (Reason::Capture, detail.to_string());
+        assert_eq!(interpreted(&compile(&main), STEP), why, "{main}");
+    }
 }
 
 #[test]
@@ -492,4 +542,124 @@ fn bundler_renamed_bindings_pure_comments_and_export_lists_compile() {
     let out = compile(&marked);
     assert_eq!(code(&compiled(&out, step)), code(&rust));
     compiled(&out, "main.js#scale");
+}
+
+#[test]
+fn an_object_that_is_not_filled_as_tools_fill_an_enum_is_no_enum() {
+    let member = "Mode[Mode[\"Run\"] = 4] = \"Run\";";
+    let tsc =
+        |body: &str| format!("var Mode;\n(function (Mode) {{ {body} }})(Mode || (Mode = {{}}));");
+    let fill = tsc(member).replace("var Mode;\n", "");
+    let one = tsc(member);
+    compiled(&compile(&system(&one, &adds("Mode.Run"))), STEP);
+    let assigned = "which is assigned after it is initialised (module cells compile later)";
+    let no_enum = "a namespace or another object that a function fills, not an enum";
+    let shapes = [
+        // The object the function fills is not the variable's.
+        (
+            "var Mode;\n(function (M) { M[M[\"Run\"] = 4] = \"Run\"; })(Mode || {});".to_string(),
+            "which has no value",
+        ),
+        (
+            "var Mode = ((M) => { M[M[\"Run\"] = 4] = \"Run\"; })(Mode || {});".to_string(),
+            "which luna cannot type",
+        ),
+        (
+            format!("var Mode = (function (Mode) {{ {member} }})(Mode || (Mode = {{}}));"),
+            assigned,
+        ),
+        // A member's slot is assigned something else than its name.
+        (
+            tsc("Mode[Mode[\"Run\"] = 4] = (Mode[\"Run\"] = 9);"),
+            no_enum,
+        ),
+        (tsc("Mode[Mode[\"Run\"] = 4] = \"Walk\";"), no_enum),
+        // A value that is not finite takes the slot of a member named `Infinity`.
+        (
+            tsc(&format!("{member} Mode[Mode[\"Far\"] = 1e999] = \"Far\";")),
+            no_enum,
+        ),
+        // Declared again, or as a `let`.
+        (format!("{one}\nvar Mode = {{ Run: 9 }};"), assigned),
+        (
+            format!("{one}\nfor (var Mode of [{{ Run: 9 }}]) {{}}"),
+            assigned,
+        ),
+        (
+            format!("{ESBUILD_ENUM}\nvar Mode = {{ Run: 9 }};"),
+            "which is declared with `var` more than once",
+        ),
+        (one.replace("var Mode;", "let Mode;"), assigned),
+        // Filled where the call may not run, or declared where the declaration may not.
+        (format!("var Mode;\nfunction init() {{ {fill} }}"), assigned),
+        (
+            format!("var Mode;\nif (globalThis.nope) {{ {fill} }}"),
+            assigned,
+        ),
+        (
+            format!("var Mode;\nconst init = () => {{ {fill} }};"),
+            assigned,
+        ),
+        (format!("{{ {one} }}"), assigned),
+        (
+            format!("if (globalThis.nope) {{ {ESBUILD_ENUM} }}"),
+            "which is declared with `var` inside a block or a loop",
+        ),
+    ];
+    for (top, what) in shapes {
+        let out = compile(&system(&top, &adds("Mode.Run")));
+        let why = (Reason::Capture, format!("captures 'Mode', {what}"));
+        assert_eq!(interpreted(&out, STEP), why, "{top}");
+    }
+    // `__proto__` names no property of the object.
+    let out = compile(&system(
+        &tsc("Mode[Mode[\"__proto__\"] = 4] = \"__proto__\";"),
+        &adds("Mode.__proto__"),
+    ));
+    let why = (Reason::Capture, format!("captures 'Mode', {no_enum}"));
+    assert_eq!(interpreted(&out, STEP), why);
+    // A namespace, which `tsc` writes in the shape of an enum.
+    let space = "var Tune;\n(function (Tune) { Tune.gain = 2; })(Tune || (Tune = {}));";
+    let out = compile(&system(space, &adds("Tune.gain")));
+    let why = (Reason::Capture, format!("captures 'Tune', {no_enum}"));
+    assert_eq!(interpreted(&out, STEP), why);
+}
+
+#[test]
+fn an_enum_that_a_file_hands_on_or_imports_as_a_default_keeps_its_readers_interpreted() {
+    let written = "captures 'Mode', an enum that is written or handed on after its declaration";
+    let why = (Reason::Capture, written.to_string());
+    let exported = TSC_ENUM.replace("var Mode;", "export var Mode;");
+    let import = "import { Mode } from \"./mode.js\";";
+    let main = system(&format!("{import}\nimport \"./tune.js\";"), READS_MODE);
+    // A file that only reads members changes nothing.
+    let reads = format!("{import}\nexport const run = Mode.Run;");
+    let out = compile_files(&main, &[("mode.js", &exported), ("tune.js", &reads)]);
+    compiled(&out, STEP);
+    // A file that exports the enum it imports hands it to a third, which writes it.
+    let mid = format!("{import}\nexport {{ Mode }};");
+    let tune = "import { Mode } from \"./mid.js\";\nMode.Run = 9;";
+    let files = [
+        ("mode.js", exported.as_str()),
+        ("tune.js", tune),
+        ("mid.js", &mid),
+    ];
+    assert_eq!(interpreted(&compile_files(&main, &files), STEP), why);
+    // The reader's own file exports it under another name.
+    let renamed = system(
+        &format!("{import}\nimport \"./tune.js\";\nexport {{ Mode as Other }};"),
+        READS_MODE,
+    );
+    let tune = "import { Other } from \"./main.js\";\nOther.Run = 9;";
+    let files = [("mode.js", exported.as_str()), ("tune.js", tune)];
+    assert_eq!(interpreted(&compile_files(&renamed, &files), STEP), why);
+    // The enum is its file's default export too, and a default import writes it.
+    let both = format!("{TSC_ENUM}\nexport {{ Mode, Mode as default }};");
+    let tune = "import M from \"./mode.js\";\nM.Run = 9;";
+    let files = [("mode.js", both.as_str()), ("tune.js", tune)];
+    assert_eq!(interpreted(&compile_files(&main, &files), STEP), why);
+    // A default import that only reads members changes nothing.
+    let tune = "import M from \"./mode.js\";\nexport const run = M.Run;";
+    let files = [("mode.js", both.as_str()), ("tune.js", tune)];
+    compiled(&compile_files(&main, &files), STEP);
 }
