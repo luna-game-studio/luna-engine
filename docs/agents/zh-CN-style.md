@@ -289,3 +289,7 @@ Their repeated sentences:
 | After this frame's layout the window grows to its minimum (`wrap_controls`), shrinks to the screen and a popup (`luna-ui::UiPopup`) moves inside it; `luna-ui::UiWindow` on the root then holds the rect. | 本帧布局之后，窗口增大到它的最小尺寸（`wrap_controls`），缩小到屏幕之内，弹出窗口（`luna-ui::UiPopup`）移到屏幕之内；之后根节点上的 `luna-ui::UiWindow` 保存这个矩形。 |
 
 A number a field holds is given with its meaning in the English (`0 top, 1 bottom`) and in Chinese the same way, full-width commas between the values (`0 顶部，1 底部`).
+
+## Script modules' entries
+
+The example script modules (`example.counter_js`, `example.orbit`, `game.spin`, `game.turret`) add gain 增益, turret 炮塔, cooldown 冷却, and body 物体 for a thing that orbits (a body physics moves stays 刚体). A capability's example note is its `examples.<n>.title`.

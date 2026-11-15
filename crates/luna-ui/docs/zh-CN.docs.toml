@@ -1543,7 +1543,7 @@ source = "469b9eee85cbd15d"
 
 ["luna.ui.text_edit.v1.clipboard"]
 summary = "像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`。"
-keywords = ["剪切粘贴", "复制文字", "文本框剪贴板"]
+keywords = ["剪切粘贴", "复制文字", "粘贴主选区"]
 details = '''
 像按键那样用每个文本光标在多行文本框 `node` 上执行剪贴板操作 `op`：0 剪切、1 复制选区（`empty_selection_clipboard` 时没有选区则取整行），2 粘贴剪贴板，3 在指针处（一个文本光标）或每个文本光标处粘贴主选区并获取焦点。不可编辑时剪切和粘贴什么都不做。发出编辑产生的事件（立即发出 `lines_edited_from`；在帧末发出 `text_changed`、`caret_changed`），原因为 api。`node` 不是多行文本框时返回 `NOT_FOUND`，其他操作返回 `INVALID`。
 '''

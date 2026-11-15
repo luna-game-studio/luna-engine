@@ -1,0 +1,43 @@
+# example.counter_js 文档的简体中文译文。
+["counter_js.gain.get"]
+summary = "读取 `example.counter_js` 单例上的增益（设置之前为 1）。"
+keywords = ["读取增益", "计数器倍数"]
+examples.1.title = "读取增益"
+source = "3ec129f8f2de66ac"
+
+["counter_js.gain.set"]
+summary = "设置 `example.counter_js` 单例上的增益，缩放系统用它做乘数。"
+keywords = ["设置增益", "计数器倍数"]
+examples.1.title = "把缩放后的值变为三倍"
+source = "2d1b569cff48538a"
+
+["counter_js.spawn"]
+summary = "生成 `count` 个从 0 开始的计数器，返回它们的实体。"
+keywords = ["生成计数器", "创建计数器"]
+examples.1.title = "生成两个计数器"
+source = "2672dd2749243461"
+
+["example.counter_js"]
+summary = "`example.counter_js` 的单例。"
+keywords = ["计数器单例", "脚本模块单例"]
+source = "2681b6e855ed4ab7"
+
+["example.counter_js::Counter"]
+summary = "`example.counter_js.increment` 系统每次更新都给它加 1 的计数器。"
+keywords = ["计数器", "脚本计数器"]
+source = "b096ca1551d3300a"
+
+["example.counter_js::Gain"]
+summary = "缩放系统所乘的倍数，在 `example.counter_js` 单例上；默认为 1。"
+keywords = ["增益", "缩放倍数"]
+source = "439fa780ee8cf21e"
+
+["example.counter_js::Scaled"]
+summary = "计数器乘以增益的结果，由固定步系统 `example.counter_js.scale` 维护，只在改变时标记变更；超出 u32 时模块发生故障。"
+keywords = ["缩放计数", "增益结果"]
+source = "89da38d73cfb839b"
+
+["example.counter_js::Stepped"]
+summary = "递增系统每推进一个计数器就发送一次，带有它的新值。"
+keywords = ["计数步进", "步进事件"]
+source = "90d56869d3b24206"

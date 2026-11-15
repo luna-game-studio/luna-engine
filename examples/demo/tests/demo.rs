@@ -620,6 +620,8 @@ const CHINESE_GOLDEN_QUERIES: &[(&str, &str)] = &[
     ("代码补全", "luna.ui.code_edit.v1.completion"),
     ("创建树项", "luna.ui.tree.v1.create_item"),
     ("导入字体", "luna.ui_import.font.v2.import"),
+    ("生成计数器", "counter_js.spawn"),
+    ("设置增益", "counter_js.gain.set"),
 ];
 
 #[test]
