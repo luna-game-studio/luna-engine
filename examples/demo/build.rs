@@ -1,5 +1,6 @@
 //! Cooks the demo meshes into virtual geometry assets at build time, so the browser build (which
-//! has no mesh builder) embeds the same meshes as the native one.
+//! has no mesh builder) embeds the same meshes as the native one, and lists the demo modules' doc
+//! files for them to embed.
 
 use luna_vgeo::builder::{SourceMesh, build, cube_sphere};
 
@@ -10,6 +11,7 @@ const CUBE_CELLS: u32 = 8;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    luna_abi::docs::embed_files(&["docs", "docs/bodies", "docs/ui"]);
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let sphere = build(&cube_sphere(SPHERE_SUBDIVISIONS));
     std::fs::write(out.join("sphere.lvgm"), sphere.to_bytes()).unwrap();

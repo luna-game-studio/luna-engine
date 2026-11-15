@@ -232,9 +232,14 @@ fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
         serde_json::from_slice(entry.data).unwrap()
     };
     let ids = |list: &[luna_app::DocEntry]| -> Vec<String> {
-        list.iter().map(|e| e.id.clone()).collect()
+        let list = list.iter().filter(|e| e.kind == "operation");
+        list.map(|e| e.id.clone()).collect()
     };
     let scene = operations("luna.scene");
+    let scene: Vec<_> = scene
+        .into_iter()
+        .filter(|e| e.kind == "operation")
+        .collect();
     assert_eq!(ids(&scene), ["op.scene.save_load"]);
     assert!(!scene[0].steps.is_empty() && scene[0].examples[0].lang == "eval");
     assert_eq!(
@@ -250,6 +255,36 @@ fn a_package_with_docs_holds_each_enabled_module_s_operations_as_json() {
         .filter(|p| p.starts_with("docs/"))
         .collect();
     assert!(docs.is_empty(), "{docs:?}");
+}
+
+#[test]
+fn a_package_with_docs_holds_each_module_s_component_and_channel_entries_as_json() {
+    let pack = cook_docs("pack-components", &format!("{WEB}docs = [en]\n"));
+    let entries = |module: &str| -> Vec<luna_app::DocEntry> {
+        let entry = pack.get_path(&format!("docs/{module}.json")).unwrap();
+        serde_json::from_slice(entry.data).unwrap()
+    };
+    let scene = entries("luna.scene");
+    let transform = scene.iter().find(|e| e.id == "luna-scene::Transform");
+    let transform = transform.expect("the scene's components ship with its operations");
+    assert_eq!(transform.kind, "component");
+    assert!(transform.summary.starts_with("Position, orientation"));
+    let translation = luna_app::DocField {
+        name: "translation".into(),
+        ty: "f32[3]".into(),
+        unit: "m".into(),
+        ..Default::default()
+    };
+    assert_eq!(transform.fields[0], translation, "typed by its descriptor");
+    let core = entries("luna.core");
+    let kind_of = |id: &str| core.iter().find(|e| e.id == id).map(|e| e.kind.as_str());
+    assert_eq!(kind_of("luna-ecs::Hierarchy"), Some("component"));
+    assert_eq!(kind_of("luna-app::InvokeResult"), Some("channel"));
+    assert_eq!(
+        kind_of("docs.get"),
+        None,
+        "reference entries of .luna files stay out"
+    );
 }
 
 #[test]
@@ -328,6 +363,45 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
         pack.get_path("docs/luna.scene.json").is_some(),
         "the English ships with its translations"
     );
+}
+
+#[test]
+fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
+    // The scene's table and transform file, with a field described and translated.
+    let docs = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pack-table-root");
+    let dir = docs.join("crates/luna-scene/docs");
+    let _ = std::fs::remove_dir_all(&docs);
+    std::fs::create_dir_all(dir.join("component")).unwrap();
+    let english = "+++\nid = \"luna-scene::Transform\"\nsummary = \"Where an entity is.\"\n+++\n\n\
+                   ## Fields\n\n- `translation`: Its position.\n";
+    std::fs::write(dir.join("component/Transform.md"), english).unwrap();
+    let view = serde_json::json!({
+        "summary": "Where an entity is.",
+        "fields": { "translation": "Its position." },
+    });
+    let source = luna_data::json::from_value(&view).unwrap().hash64();
+    let table = format!(
+        "{}\n[\"luna-scene::Transform\"]\nsummary = \"实体所在的位置。\"\n\
+         fields.translation = \"它的位置。\"\nsource = \"{source:016x}\"\n",
+        include_str!("../docs/zh-CN.docs.toml")
+    );
+    std::fs::write(dir.join("zh-CN.docs.toml"), table).unwrap();
+    let (root, mut app) = docs_project("pack-table", &format!("{WEB}docs = [en, zh-CN]\n"));
+    app.set_docs_root(Some(docs));
+    app.invoke("asset.pack", serde_json::json!({ "package": "web" }))
+        .unwrap();
+    let pack = Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
+    let entry = pack.get_path("docs/luna.scene.zh-CN.json").unwrap();
+    let scene: serde_json::Value = serde_json::from_slice(entry.data).unwrap();
+    assert_eq!(
+        scene["luna-scene::Transform"],
+        serde_json::json!({
+            "summary": "实体所在的位置。",
+            "fields": { "translation": "它的位置。" },
+            "source": format!("{source:016x}"),
+        })
+    );
+    assert!(scene.get("op.scene.save_load").is_some(), "{scene}");
 }
 
 #[test]

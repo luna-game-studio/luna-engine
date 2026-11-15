@@ -111,10 +111,7 @@ impl Module for ScriptHost {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!(
-            "crates/luna-script/docs/agent.md",
-            "crates/luna-script/docs/zh-CN.docs.toml",
-        );
+        let mut files = luna_app::doc_files!("crates/luna-script/docs");
         files.push((
             "crates/luna-script/docs/script.luna",
             include_str!("../docs/script.luna"),

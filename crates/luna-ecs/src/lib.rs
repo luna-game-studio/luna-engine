@@ -117,8 +117,10 @@ impl std::fmt::Display for EcsError {
 
 impl std::error::Error for EcsError {}
 
-/// The doc files of what the Registry registers itself, by path under the docs root.
-pub const DOCS: &[(&str, &str)] = &[(
-    "crates/luna-ecs/docs/ecs.luna",
-    include_str!("../docs/ecs.luna"),
-)];
+/// The doc files of what the Registry registers itself, as this crate's `build.rs` lists them:
+/// its docs directory's path under the docs root, with each file's path and text. None on
+/// wasm32, where docs come from the pack.
+#[cfg(not(target_arch = "wasm32"))]
+pub const DOCS: &[(&str, &[(&str, &str)])] = include!(concat!(env!("OUT_DIR"), "/doc_files.rs"));
+#[cfg(target_arch = "wasm32")]
+pub const DOCS: &[(&str, &[(&str, &str)])] = &[];

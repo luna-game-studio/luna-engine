@@ -1,0 +1,6 @@
++++
+id = "luna-ui::UiTreeCell"
+summary = "One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults)."
++++
+
+One cell of a tree item, a record of its `luna-ui::cells` blob (one per column, in column order; missing records are defaults). `mode` (`CELL_MODE_*`); `icon` (a texture cut to `icon_region` when its size is not zero, drawn with `icon_modulate`, at most `icon_max_width` wide when above 0); `text_alignment` (`text::ALIGN_*`), `overrun` (`text::OVERRUN_*`, ellipsis by default) and `text_direction` (`text::TEXT_DIR_*`) of its text; a range cell's `value` within `min`, `max` by `step`; `checked` and `indeterminate` of a check cell; `selectable`, `selected`, `editable`; an editable string cell with `edit_multiline` edits in a text edit; an editable custom cell with `custom_button` draws as a button and pops up only from its arrow; a custom cell draws the `luna-ui::draw` blob of its `custom_draw` entity in its space (Godot's custom draw callback); `expand_right` spills it into the empty cells after it; `color` replaces the text colour with `custom_color`, `bg_color` fills it (or outlines it, with `bg_outline`) with `custom_bg`.

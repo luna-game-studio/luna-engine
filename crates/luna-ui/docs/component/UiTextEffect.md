@@ -1,0 +1,6 @@
++++
+id = "luna-ui::UiTextEffect"
+summary = "A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol)."
++++
+
+A custom rich text effect (Godot's `RichTextEffect`): `[name …]` tags of every rich text label become its effect items (`name` is a symbol); tags naming no effect stay literal text, and labels parse their text again only when it changes. After each layout `luna.ui` writes one 72-byte `RichFxGlyph` record per glyph under such an item (innermost item first) to the label's `luna-ui::fx` blob: `effect` (u64 entity bits), `item`, `glyph` (its place in the label's draw order), `range` (u32[2], document characters), `relative_index`, `glyph_index`, `glyph_flags`, `glyph_count` (u32 each), `elapsed` (f32, the label's effect seconds), `visible` (u32), `offset` (f32[2]), `color` (f32[4], its colour from its tags and fade). A module's system ordered after `luna.ui.layout` and before `luna.ui.draw` rewrites them: `offset` is added to the glyph's position, `color` replaces its colour, `visible` 0 hides it and `glyph_index` swaps the glyph; the built-in effects apply after. Each effect item's options are a line of the label's `luna-ui::fx_env` blob: the item, then tab-separated `key=value` pairs.

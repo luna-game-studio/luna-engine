@@ -4,4 +4,4 @@
 version = "0.1.0"
 abi = "2.4"
 provides.apis = [{name = counter.v1, minor = 0}]
-docs = "docs" // structured docs, every *.luna in ./docs beside this file
+docs = "docs" // structured docs: the doc files of ./docs beside this file

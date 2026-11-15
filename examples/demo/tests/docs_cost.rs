@@ -5,15 +5,36 @@
 use std::time::Instant;
 
 use luna::luna_app::DocFile;
-use luna::luna_renderer::{RenderImportModule, RendererConfig, RendererModule};
+use luna::luna_ecs::{ChannelDesc, ChannelId, ComponentDesc};
+use luna::luna_renderer::{Backend, RenderImportModule, RendererConfig, RendererModule, Target};
 use luna::luna_scene::{AssetsModule, SceneModule};
 use luna::{AgentLink, App, Module, ModuleContext, ModuleError, ModuleManifest, PlatformModule};
 use luna_physics_module::PhysicsModule;
 use luna_physics_module::hair::PhysicsHairModule;
 use serde_json::json;
 
-/// Carries the doc files of every engine module without loading any of them.
-struct AllDocs;
+/// Carries the doc files of every engine module without loading any of them, and registers the
+/// components and channels they register, which their component and channel files are joined
+/// with.
+#[derive(Clone)]
+struct AllDocs(Vec<ComponentDesc>, Vec<ChannelDesc>);
+
+/// What the demo's modules and luna.logic register: the descriptors `AllDocs` registers.
+fn all_docs() -> AllDocs {
+    let mut app = luna_demo::app(RendererConfig {
+        target: Target::Offscreen {
+            width: 64,
+            height: 48,
+        },
+        backend: Backend::Null,
+        ..RendererConfig::default()
+    });
+    app.add_module(luna::luna_logic::LogicModule).unwrap();
+    let r = &app.registry;
+    let components = r.components().map(|(_, d)| d.clone()).collect();
+    let channels = (0..).map_while(|i| r.channel_desc(ChannelId(i)));
+    AllDocs(components, channels.cloned().collect())
+}
 
 impl Module for AllDocs {
     fn manifest(&self) -> ModuleManifest {
@@ -37,7 +58,14 @@ impl Module for AllDocs {
         ];
         modules.iter().flat_map(|m| m.docs()).collect()
     }
-    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+    fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
+        let registry = ctx.registry();
+        for d in &self.0 {
+            registry.register_dynamic(d.clone())?;
+        }
+        for c in &self.1 {
+            registry.register_channel(c.clone())?;
+        }
         Ok(())
     }
 }
@@ -48,10 +76,11 @@ fn loading_every_module_s_docs_stays_within_budget() {
     // App starts without parsing them and its first search pays for parsing and indexing.
     let (mut app_ms, mut best) = (f64::MAX, f64::MAX);
     let mut entries = 0;
+    let all = all_docs();
     for _ in 0..20 {
         let start = Instant::now();
         let mut app = App::new();
-        app.add_module(AllDocs).unwrap();
+        app.add_module(all.clone()).unwrap();
         let built = Instant::now();
         let found = app
             .invoke("docs.search", json!({ "query": "entity" }))
@@ -63,7 +92,7 @@ fn loading_every_module_s_docs_stays_within_budget() {
     let mut parse_ms = f64::MAX;
     for _ in 0..20 {
         let start = Instant::now();
-        for (path, text) in AllDocs.docs() {
+        for (path, text) in all.docs() {
             if path.ends_with(".md") {
                 luna::luna_app::parse_operation(text).unwrap();
             } else if path.ends_with(".docs.toml") {

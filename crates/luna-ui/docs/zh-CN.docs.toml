@@ -1,3 +1,23 @@
+["luna-ui::UiLineEdit"]
+summary = "单行文本框：对齐方式、清除按钮、扁平外观、提交行为，以及 luna.ui 写入的滚动和按下状态。"
+keywords = ["单行输入"]
+source = "c406e9abaa5fc1f2"
+
+["luna-ui::UiSpinBox"]
+summary = "基于 `UiRange` 的数字输入框：箭头的步长与取整、交给其单行输入框的设置，以及 luna.ui 写入的按钮、连按和拖动状态。"
+keywords = ["数字输入"]
+source = "cbb9c5c6df3e7ea8"
+
+["luna-ui::UiTextArea"]
+summary = "多行文本编辑框自身的选项（制表符宽度、多光标、自动换行、滚动、小地图、高亮、光标外观、输入模式），以及 luna.ui 写入的版本和撤销状态。"
+keywords = ["多行文本", "编辑器"]
+source = "25630a18428e9384"
+
+["luna-ui::UiTextEdit"]
+summary = "文本框的设置（能否编辑、最大长度、密文显示、功能开关），以及 luna.ui 写入的光标、选区和编辑模式。"
+keywords = ["文本框", "输入"]
+source = "01abd47b663af194"
+
 ["op.ui.build"]
 summary = "用节点搭建界面：在屏幕根节点下生成控件，设置它们的属性并检查布局。"
 keywords = ["界面", "控件"]

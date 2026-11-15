@@ -38,6 +38,9 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon.workspace = true
 
+[build-dependencies]
+luna-abi = { path = "../luna-abi" }
+
 [dev-dependencies]
 # Tests run the modules this crate only knows the contract of.
 luna-renderer = { path = "../luna-renderer" }

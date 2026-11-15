@@ -41,27 +41,6 @@ params = [
 ]
 returns = "luna-scene::Empty"
 
-[entry luna-renderer::ImageImport kind=component]
-summary = "The image importer's settings: a size limit and a vertical flip."
-details = "The settings of `luna.render_import.image`, written in an import description or a preset (`ImageImport = { max_size = 1024 }`). `max_size` (0 for no limit) scales the image down, keeping its aspect ratio, until its longer side is `max_size`, each texel the mean of the texels it covers; `flip_y` turns the rows upside down, for tools that write them bottom to top."
-fields = [
-    {name = max_size, type = u32, unit = "px"},
-    {name = flip_y, type = bool},
-]
-
-[entry luna-renderer::MeshImport kind=component]
-summary = "The OBJ importer's settings: a scale for the positions."
-details = "The settings of `luna.render_import.mesh`, written in an import description or a preset (`MeshImport.scale = 0.01` for a file exported in centimetres). `scale` multiplies every position before the mesh is built; 1 by default."
-fields = [{name = scale, type = f32}]
-
-[entry luna-renderer::SvgImport kind=component]
-summary = "The SVG importer's settings: the size of the texture."
-details = "The settings of `luna.render_import.svg`, written in an import description or a preset (`SvgImport = { width = 256 }`). `width` and `height` are the texture's size; both 0 take the document's size, and one of them 0 keeps the document's aspect ratio."
-fields = [
-    {name = width, type = u32, unit = "px"},
-    {name = height, type = u32, unit = "px"},
-]
-
 [entry luna.render_import.gltf.v1.import kind=api]
 summary = "Imports the glTF or GLB file in blob `luna-scene::source` of `source` as the parts `textures/`, `materials/`, `meshes/` and `scene` below `asset`."
 details = "Reads the glTF or GLB file in blob `luna-scene::source` of `source`, with `luna-renderer::GltfImport` on `settings`, and spawns the parts below `asset`, each named after the file's item (made a word and unique, `<kind>_<index>` when unnamed): `textures/<name>` (`luna-renderer::Texture`, an image embedded in a buffer or data URI, scaled down to `max_texture_size`), `materials/<name>` (`luna-renderer::Material` from the metallic-roughness factors, base colour, metallic-roughness and normal textures and emissive), `meshes/<name>` (`luna-renderer::Mesh`, the triangles of every primitive built into virtual geometry, each material a cluster slot; a mesh with several materials also holds `luna-renderer::MaterialSlots` naming them) and `scene` (the default scene's node tree, every entity tagged `Prefab`, with `luna-scene::Transform`, `luna-renderer::MeshInstance`, inactive perspective `luna-renderer::Camera`s, and `luna-renderer::DirectionalLight`, `PointLight` and `SpotLight` from `KHR_lights_punctual`, a spot keeping the cone glTF gives it). Buffers and images outside the file are the source's dependencies, children in the order `scan` named them: an external image is its own asset, which materials name. `INVALID` for a file that is not glTF or names a missing buffer; `FAILED` in the browser, which has no mesh builder."
@@ -81,13 +60,3 @@ params = [
     {name = settings, type = entity},
 ]
 returns = "luna-scene::Empty"
-
-[entry luna-renderer::GltfImport kind=component]
-summary = "The glTF importer's settings: a scale, whether to keep cameras and lights, and a size limit for embedded textures."
-details = "The settings of `luna.render_import.gltf`, written in an import description or a preset (`GltfImport.scale = 0.01` for a file exported in centimetres). `scale` (1 by default) multiplies mesh positions, node translations and light ranges; `cameras` and `lights` (true by default) keep the file's perspective cameras and `KHR_lights_punctual` lights; `max_texture_size` (0 for no limit) scales embedded images down, keeping their aspect ratio, until the longer side fits. External images are assets of their own with their own settings."
-fields = [
-    {name = scale, type = f32},
-    {name = cameras, type = bool},
-    {name = lights, type = bool},
-    {name = max_texture_size, type = u32, unit = "px"},
-]
