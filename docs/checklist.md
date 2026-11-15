@@ -409,7 +409,7 @@
 - [ ] F10 Rust 里声明 API 表，锁改 JSON（在 #396 T5、T6 之后） — #429
 - [ ] F11 TypeScript 里声明 API 表，构建报告与热更新文件改 JSON — #430
 - [ ] F12 每种文件一个 JSON Schema，编辑器关联，MCP 输入 schema — #431
-- [ ] F15 文档的两种语言走到网页（`/<lang>/` 页面）、MCP（`lang`、`LUNA_DOCS_LANG`）和包（按包列出文档语言） — #440
+- [x] F15 文档的两种语言走到网页（`/<lang>/` 页面）、MCP（`lang`、`LUNA_DOCS_LANG`）和包（按包列出文档语言） — #440
 - [ ] F14a 中文翻译：核心、小模块和各示例，写术语与风格文件 `docs/agents/zh-Hans-style.md` — #441
 - [ ] F14b 中文翻译：宿主函数与 C 函数 — #442
 - [ ] F14c 中文翻译：场景、资产与物理 — #443
