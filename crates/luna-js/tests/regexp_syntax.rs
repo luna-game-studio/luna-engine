@@ -180,6 +180,11 @@ fn annex_b_legacy_escapes_and_quantifiable_assertions_parse_outside_unicode_mode
         ("a|{1}", "", false),
         // A class escape at an end of a range makes the hyphen a character.
         ("[\\d-a][a-\\d][\\d-\\w][\\s-\\d-z]", "", true),
+        // The escape, the hyphen and the atom after it are read together: what follows them
+        // starts anew, so the atom is no start of a range.
+        ("[\\d-z-a][a-\\d-A][\\d-\\d-0]", "", true),
+        ("[\\d-a-c-b]", "", false),
+        ("[\\d-a-c-b]", "u", false),
         // `\k` is a letter when no group has a name.
         ("\\k", "", true),
         ("\\k<a>", "", true),

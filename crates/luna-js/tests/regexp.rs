@@ -547,6 +547,12 @@ fn the_legacy_syntax_matches_what_browsers_match() {
         ("\\p{L}", "", "p{L}", captures!["p{L}"]),
         ("\\a\\-\\_", "", "a-_", captures!["a-_"]),
         ("[\\d-x]+", "", "x-1y", captures!["x-1"]),
+        // A class escape, a hyphen and an atom are those three: the atom starts no range.
+        ("[\\d-a-z]+", "", "b", None),
+        ("[\\d-a-z]+", "", "z-a1b", captures!["z-a1"]),
+        ("[a-\\d-z]+", "", "bz-a1b", captures!["z-a1"]),
+        ("[^\\s--z]", "", "a", captures!["a"]),
+        ("[\\d-K-k]+", "i", "k-K1a", captures!["k-K1"]),
         ("(?=a)*b", "", "b", captures!["b"]),
         ("(?=a){2}ab", "", "ab", captures!["ab"]),
         ("(?!a)+b", "", "ab", captures!["b"]),

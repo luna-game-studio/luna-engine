@@ -962,9 +962,17 @@ impl Parser<'_> {
                             position: dash,
                         });
                     }
-                    // Outside Unicode mode a set is no end of a range: the hyphen and
-                    // what follows it are read as themselves.
-                    _ => self.at = dash,
+                    // Outside Unicode mode a set is no end of a range: the two atoms and the
+                    // hyphen are in the class, and what follows them starts anew.
+                    (_, second) => {
+                        for atom in [first, Atom::Char(u32::from('-')), second] {
+                            match atom {
+                                Atom::Char(code) => set.union(&self.range(code, code)),
+                                Atom::Set(class) => set.union(&class.set),
+                            }
+                        }
+                        continue;
+                    }
                 }
             }
             match first {
