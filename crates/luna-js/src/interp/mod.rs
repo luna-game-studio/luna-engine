@@ -23,6 +23,7 @@ use crate::runtime::{Exception, Position, Runtime};
 use crate::shape::Prop;
 use crate::string::STRING_SIZE;
 
+pub(crate) use convert::shown;
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
 
 /// A variable reference: the cell a binding lives in once a closure captures it, shared by

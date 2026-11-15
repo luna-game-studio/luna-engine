@@ -958,6 +958,43 @@ fn an_error_message_names_a_long_bigint_or_string_without_writing_it_out() {
     }
 }
 
+#[test]
+fn an_error_message_shows_a_symbol_by_its_description_and_a_long_key_cut_short() {
+    let mut host = Host::new();
+    let source = r#"
+        var long = 'k'.repeat(100), pair = 'a' + '\ud83d\ude00'.repeat(100);
+        function message(f) { try { f(); } catch (e) { return e.message; } }
+        print(message(function () { BigInt(Symbol('d')); }));
+        print(message(function () { null[Symbol('d')]; }));
+        print(message(function () { null[Symbol()]; }));
+        print(message(function () { null[Symbol(long)]; }));
+        print(message(function () { var o; o[long]; }));
+        print(message(function () { var o; o.LONG; }));
+        print(message(function () { var o; o.LONG = 1; }));
+        print(message(function () { undefined[pair]; }).length);
+    "#;
+    host.run("test.js", &source.replace("LONG", &"k".repeat(100)))
+        .unwrap();
+    let cut = format!("{}...", "k".repeat(64));
+    let expected = format!(
+        "cannot convert Symbol(d) to a BigInt
+cannot read property Symbol(d) of null
+cannot read property Symbol() of null
+cannot read property Symbol({cut}) of null
+cannot read property \"{}\"... of undefined
+cannot read property '{cut}' of undefined
+cannot set property '{cut}' of undefined
+",
+        "k".repeat(64)
+    );
+    let output = host.take_output();
+    let (lines, last) = output.trim_end().rsplit_once('\n').unwrap();
+    assert_eq!(format!("{lines}\n"), expected);
+    // A pair of surrogates is kept whole or left out: 'a' and 31 pairs.
+    let length: usize = last.parse().unwrap();
+    assert!(length < 120, "{length}");
+}
+
 /// The time a unit of fuel takes for `work` done 2,000 times in a loop; the least of three
 /// runs.
 fn time_per_unit_of(work: &str) -> f64 {

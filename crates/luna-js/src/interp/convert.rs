@@ -14,6 +14,20 @@ use crate::runtime::{Exception, Runtime};
 use crate::string::{JsString, STRING_SIZE, StringBuilder, comparison_units};
 use luna_js_num::Form;
 
+/// The first 64 code units of `string` as text, a pair of surrogates kept whole or left
+/// out, and `...` when that is not all of it.
+pub(crate) fn shown(string: &JsString) -> (String, &'static str) {
+    const SHOWN: usize = 64;
+    let mut units: Vec<u16> = string.units().take(SHOWN + 1).collect();
+    if units.len() <= SHOWN {
+        return (String::from_utf16_lossy(&units), "");
+    }
+    let split =
+        (0xD800..0xDC00).contains(&units[SHOWN - 1]) && (0xDC00..0xE000).contains(&units[SHOWN]);
+    units.truncate(if split { SHOWN - 1 } else { SHOWN });
+    (String::from_utf16_lossy(&units), "...")
+}
+
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hint {
@@ -84,14 +98,16 @@ impl Runtime {
         }
     }
 
-    /// What `value` reads as in a message: a string's first 64 code units, a BigInt of up to
-    /// 128 bits, a longer one only by its type.
+    /// What `value` reads as in a message: a string's first 64 code units, a symbol by its
+    /// description cut as short, a BigInt of up to 128 bits, a longer one only by its type.
     pub(crate) fn show(&self, value: &Value) -> String {
-        const SHOWN: usize = 64;
         if let Some(string) = JsString::from_value(value) {
-            let units: Vec<u16> = string.units().take(SHOWN).collect();
-            let cut = if string.len() > SHOWN { "..." } else { "" };
-            return format!("{:?}{cut}", String::from_utf16_lossy(&units));
+            let (text, cut) = shown(&string);
+            return format!("{text:?}{cut}");
+        }
+        if let Some(symbol) = Symbol::from_value(value) {
+            let (text, cut) = symbol.description().map_or_else(Default::default, shown);
+            return format!("Symbol({text}{cut})");
         }
         if let Some(big) = BigInt::from_value(value) {
             return match big.limb_count() <= 2 {

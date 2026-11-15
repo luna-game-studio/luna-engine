@@ -364,10 +364,13 @@ impl Runtime {
         self.heap.get(object).shape.clone()
     }
 
-    /// What `atom` reads as: the integer, the string's text, or `Symbol(description)`.
+    /// What `atom` reads as in a message: the integer, the string's first 64 code units, or
+    /// `Symbol(description)` cut as short.
     pub fn describe(&self, atom: Atom) -> String {
-        let text =
-            |string: &JsString| String::from_utf16_lossy(&string.units().collect::<Vec<_>>());
+        let text = |string: &JsString| {
+            let (text, cut) = crate::interp::shown(string);
+            text + cut
+        };
         match self.atoms.key(atom) {
             Key::Index(index) => index.to_string(),
             Key::String(string) => text(string),
