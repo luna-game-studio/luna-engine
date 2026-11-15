@@ -618,6 +618,22 @@ while (!Mode.Run) { throw Mode.Run; }";
 }
 
 #[test]
+fn an_import_of_a_name_a_file_exports_from_another_says_it_is_not_followed() {
+    // `mode.js` declares an enum `Mode` it does not export, and exports another file's.
+    let mode = format!("{TSC_ENUM}\nexport * from \"./third.js\";");
+    let third = "export const Mode = { Nope: 9 };";
+    let body = READS_MODE.replace("Mode.Run + Mode.Back", "Mode.Nope");
+    let main = system("import { Mode } from \"./mode.js\";", &body);
+    let out = compile_files(&main, &[("mode.js", &mode), ("third.js", third)]);
+    let detail = "imports `Mode`, which `mode.js` does not export from its own top level (a \
+                  name a file exports from another is not followed)";
+    assert_eq!(
+        interpreted(&out, STEP),
+        (Reason::Construct, detail.to_string())
+    );
+}
+
+#[test]
 fn an_enum_written_after_its_declaration_keeps_its_readers_interpreted() {
     let written = "captures 'Mode', an enum that is written or handed on after its declaration";
     for top in [TSC_ENUM, ESBUILD_ENUM] {

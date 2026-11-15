@@ -2869,11 +2869,14 @@ impl<'c, 'a> Fx<'c, 'a> {
                 .position(|f| f.path == target)
                 .expect("resolved");
             let other = &self.cx.files[j];
-            let local = other
-                .exports
-                .get(imported)
-                .cloned()
-                .unwrap_or_else(|| imported.to_string());
+            // Only a binding the file declares and exports is the import's: a name it passes
+            // on from another file is that file's, whatever this one declares under it.
+            let Some(local) = other.exports.get(imported).cloned() else {
+                return construct(format!(
+                    "imports `{imported}`, which `{target}` does not export from its own top \
+                     level (a name a file exports from another is not followed)"
+                ));
+            };
             let root = other.scoping().root_scope_id();
             let Some(sym) = other.scoping().get_binding(root, local.as_str().into()) else {
                 return construct(format!(
@@ -3077,11 +3080,10 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
         let num = |v: f64| Ok(V::Val(Expr::new(Ty::NUM, E::Num(v))));
         match (&o, p) {
-            (Obj::Enum(members), _) => {
-                let member = members.iter().rev().find(|(n, _)| n == p);
-                let (_, v) = member.expect("an enum's readers read only its members");
-                Ok(V::Val(Expr::num(*v)))
-            }
+            (Obj::Enum(members), _) => match members.iter().rev().find(|(n, _)| n == p) {
+                Some((_, v)) => Ok(V::Val(Expr::num(*v))),
+                None => construct(format!("reads `.{p}`, which its enum does not have")),
+            },
             (Obj::Chunk, "len") => Ok(V::Val(Expr::new(Ty::Num(N::Int53(4294967296.0)), E::Len))),
             (Obj::Chunk, "dt") => {
                 self.clock();

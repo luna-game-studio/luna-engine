@@ -1061,3 +1061,66 @@ fn an_enum_its_own_file_imports_from_itself_and_writes_keeps_its_readers_interpr
         assert_eq!(x, json!(10.0), "{top}");
     }
 }
+
+#[test]
+fn an_import_of_what_a_file_exports_from_another_is_not_the_file_s_own_binding_of_that_name() {
+    let name = "t.js.passed";
+    let step = "main.js#load/system[t.js.passed.step].run";
+    let all = "export * from \"./third.js\";";
+    let named = |what: &str| format!("export {{ {what} }} from \"./third.js\";");
+    // The file the import names declares the name too, and does not export that binding.
+    for (what, own, exports, third, x) in [
+        (
+            "Mode.Run",
+            TSC_ENUM,
+            all.to_string(),
+            "export const Mode = { Run: 9 };",
+            10.0,
+        ),
+        (
+            "Mode.Run",
+            TSC_ENUM,
+            named("Mode"),
+            "export const Mode = { Run: 9 };",
+            10.0,
+        ),
+        (
+            "Mode.Nope",
+            TSC_ENUM,
+            all.to_string(),
+            "export const Mode = { Nope: 9 };",
+            10.0,
+        ),
+        (
+            "K",
+            "const K = 2;",
+            all.to_string(),
+            "export const K = 7;",
+            8.0,
+        ),
+        ("K", "const K = 2;", named("K"), "export const K = 7;", 8.0),
+        (
+            "k()",
+            "function k() { return 2; }",
+            all.to_string(),
+            "export function k() { return 7; }",
+            8.0,
+        ),
+    ] {
+        let import = format!(
+            "import {{ {} }} from \"./mode.js\";",
+            what.split(['.', '(']).next().unwrap()
+        );
+        let main = adder(name, &import, "", what);
+        let mode = format!("{own}\n{exports}");
+        let files = [
+            ("main.js", main.as_str()),
+            ("mode.js", mode.as_str()),
+            ("third.js", third),
+        ];
+        let built = library(name, &files);
+        assert_eq!(built.output.form(step), Some(Form::Interpreted), "{mode}");
+        let (got, _) = both_forms(name, &files, &built.library, 1);
+        assert_eq!(got, json!(x), "{mode}");
+    }
+}
