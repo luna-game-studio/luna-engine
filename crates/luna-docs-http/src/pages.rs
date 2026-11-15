@@ -572,7 +572,7 @@ fn status_page(at: &At) -> String {
 
 /// A table of fields or parameters under `title`; `l` marks its text's language.
 fn fields_table(title: &str, fields: &Value, l: &str) -> String {
-    let Some(list) = fields.as_array().filter(|l| !l.is_empty()) else {
+    let Some(list) = fields.as_array().filter(|v| !v.is_empty()) else {
         return String::new();
     };
     let mut out = format!("<h2>{title}</h2><table{l}>");
