@@ -383,7 +383,7 @@ fn english(key: &str, args: &Args) -> Option<String> {
             Some(Arg::Number(n)) => out.push_str(&n.to_string()),
             Some(Arg::Str(s)) => out.push_str(s),
             Some(Arg::Message(k)) => {
-                out.push_str(&english(k, &Args::default()).unwrap_or_default())
+                out.push_str(&english(k, &Args::default()).unwrap_or_else(|| k.clone()))
             }
             None => out.push_str(written),
         }

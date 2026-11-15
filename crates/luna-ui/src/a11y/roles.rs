@@ -1042,7 +1042,7 @@ fn graph_node(registry: &Registry, e: Entity, n: &mut Node) -> bool {
     for (id, name) in SLOT_ACTIONS.iter().enumerate() {
         n.push_custom_action(CustomAction {
             id: id as i32,
-            description: say(registry, name).into(),
+            description: say(registry, name),
         });
     }
     n.add_action(Action::CustomAction);
