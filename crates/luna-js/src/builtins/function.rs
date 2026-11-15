@@ -70,7 +70,8 @@ fn apply(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     if list.is_undefined() || list.is_null() {
         return rt.call(&this, &arg(args, 0), &[]);
     }
-    let list = rt.list_from_array_like(&list, MAX_ARGUMENTS)?;
+    // The list stays counted while the call runs.
+    let (list, _room) = rt.list_from_array_like(&list, MAX_ARGUMENTS)?;
     rt.call(&this, &arg(args, 0), &list)
 }
 

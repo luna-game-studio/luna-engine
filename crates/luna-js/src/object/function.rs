@@ -6,7 +6,7 @@ use crate::bytecode::{Code, CodeKind};
 use crate::heap::{Ref, Tracer, Value};
 use crate::limits::{BYTES_PER_UNIT, MAX_ARGUMENTS, MAX_REENTRIES};
 use crate::realm::{Intrinsic, Realm};
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 use crate::string::JsString;
 
 /// What a call gives: a value, or the exception it threw.
@@ -64,6 +64,16 @@ pub struct Bound {
     pub(crate) end: Value,
     pub(crate) this: Value,
     pub(crate) args: Vec<Value>,
+}
+
+/// What a call of a bound function runs in the end.
+struct Unbound {
+    target: Value,
+    this: Value,
+    args: Vec<Value>,
+    new_target: Value,
+    /// The room the arguments take under the memory cap, held while the call runs.
+    _room: Ref<Room>,
 }
 
 /// What a call runs.
@@ -230,49 +240,57 @@ impl Runtime {
         self.alloc_object(&proto, Vec::new(), Vec::new(), class)
     }
 
-    /// What a call of the bound function `function` runs in the end: the function, the
-    /// receiver and the arguments it gets when the call passes `args`, and the `new.target`
-    /// a construction naming `new_target` passes on, which is the target of the bound
-    /// function it names when that is one of the chain. A step along the chain is a unit of
-    /// fuel, and each argument one.
-    #[allow(clippy::type_complexity)]
+    /// What a call of the bound function `function` runs in the end, when it passes `args`
+    /// and, for a construction, names `new_target`. Each step along the chain is a unit of
+    /// fuel, taken as it is walked, and each argument one; the merged arguments are counted
+    /// against the memory cap before they are made.
     fn unbind(
         &mut self,
         function: &Value,
         args: &[Value],
         new_target: &Value,
-    ) -> Result<Option<(Value, Value, Vec<Value>, Value)>, Exception> {
+    ) -> Result<Option<Unbound>, Exception> {
         if self.bound(function).is_none() {
             return Ok(None);
         }
-        let (mut chain, mut new_target, mut count) = (Vec::new(), new_target.clone(), args.len());
+        self.charge(args.len() as u64)?;
+        let (mut new_target, mut count, mut this) =
+            (new_target.clone(), args.len(), Value::UNDEFINED);
         let mut current = function.clone();
         while let Some(bound) = self.bound(&current) {
+            let (target, added) = (bound.target.clone(), bound.args.len());
+            this = bound.this.clone();
             if new_target.bits() == current.bits() {
-                new_target = bound.target.clone();
+                new_target = target.clone();
             }
-            count += bound.args.len();
-            let target = bound.target.clone();
-            chain.push(std::mem::replace(&mut current, target));
+            current = target;
+            count += added;
+            self.charge(1 + added as u64)?;
+            if count > MAX_ARGUMENTS {
+                return Err(self.range_error("too many arguments in a function call"));
+            }
         }
-        self.charge((chain.len() + count) as u64)?;
-        if count > MAX_ARGUMENTS {
-            return Err(self.range_error("too many arguments in a function call"));
+        let room = self.room(count as u64 * Room::VALUE)?;
+        // The list is filled from its end: the call's arguments, then each bound function's
+        // before those of the one that bound it.
+        let mut merged = vec![Value::UNDEFINED; count];
+        let mut end = count - args.len();
+        merged[end..].clone_from_slice(args);
+        let mut outer = function.clone();
+        while let Some(bound) = self.bound(&outer) {
+            let start = end - bound.args.len();
+            merged[start..end].clone_from_slice(&bound.args);
+            end = start;
+            let next = bound.target.clone();
+            outer = next;
         }
-        // The innermost bound function's arguments come first.
-        let mut merged = Vec::with_capacity(count);
-        for function in chain.iter().rev() {
-            let bound = self.bound(function).expect("a bound function");
-            merged.extend(bound.args.iter().cloned());
-        }
-        merged.extend_from_slice(args);
-        let innermost = chain.last().expect("a bound function");
-        let this = self
-            .bound(innermost)
-            .expect("a bound function")
-            .this
-            .clone();
-        Ok(Some((current, this, merged, new_target)))
+        Ok(Some(Unbound {
+            target: current,
+            this,
+            args: merged,
+            new_target,
+            _room: room,
+        }))
     }
 
     /// A function object of `realm` whose prototype is `proto`, with its `length` and
@@ -449,8 +467,8 @@ impl Runtime {
 
     /// Calls `function` with `this` as its receiver.
     pub fn call(&mut self, function: &Value, this: &Value, args: &[Value]) -> Completion {
-        if let Some((target, this, args, _)) = self.unbind(function, args, &Value::UNDEFINED)? {
-            return self.call(&target, &this, &args);
+        if let Some(unbound) = self.unbind(function, args, &Value::UNDEFINED)? {
+            return self.call(&unbound.target, &unbound.this, &unbound.args);
         }
         match self.callee(function) {
             None => Err(self.type_error("the value called is not a function")),
@@ -476,8 +494,8 @@ impl Runtime {
         }
         // `new` on a bound function constructs its target, which is also what `new.target`
         // is unless a subclass was named.
-        if let Some((target, _, args, new_target)) = self.unbind(function, args, new_target)? {
-            return self.construct(&target, &args, &new_target);
+        if let Some(unbound) = self.unbind(function, args, new_target)? {
+            return self.construct(&unbound.target, &unbound.args, &unbound.new_target);
         }
         let callee = self.function(function).expect("a constructor");
         let realm = callee.realm.clone();

@@ -10,7 +10,7 @@ use crate::atom::{AtomTable, Name, Symbol};
 use crate::bytecode::Code;
 use crate::compile::compile;
 use crate::front::Goal;
-use crate::heap::{Heap, Ref, Value};
+use crate::heap::{Accounted, Heap, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::interp::Frame;
 use crate::limits::{BATCH, Fuel, FuelPool, Limits, Terminated, Terminator};
 use crate::object::Completion;
@@ -109,6 +109,39 @@ pub struct Runtime {
     pub(crate) pc: usize,
     /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
     pub(crate) symbol_registry: (HashMap<JsString, Symbol>, AtomMap<JsString>),
+}
+
+/// Room under the memory cap for a list native code builds outside the heap from what a
+/// script gave it, counted in the accounted size for as long as it is held.
+pub(crate) struct Room(u64);
+
+impl Room {
+    /// The bytes it holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.0
+    }
+
+    /// The bytes counted for each value of a list.
+    pub(crate) const VALUE: u64 = 8;
+    /// The bytes counted for each property key of a list.
+    pub(crate) const KEY: u64 = 16;
+    /// The bytes counted for each property key and descriptor of a list.
+    pub(crate) const DESCRIPTOR: u64 = 64;
+}
+
+impl Accounted for Room {
+    const SIZE: u64 = 40;
+
+    fn extra(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Trace for Room {
+    type Holds = Nothing;
+    const KIND: Kind = Kind::Internal;
+
+    fn trace(&self, _: &mut Tracer<'_>) {}
 }
 
 impl Runtime {
@@ -285,6 +318,15 @@ impl Runtime {
         self.atoms.take_excess();
         self.shapes.take_excess();
         self.heap.take_walked();
+    }
+
+    /// Room for `bytes` under the memory cap, counted until the room is dropped; the call
+    /// ends out of memory when there is none.
+    pub(crate) fn room(&mut self, bytes: u64) -> Result<Ref<Room>, Exception> {
+        if !self.fits(Room::SIZE + bytes) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        Ok(self.heap.alloc(Room(bytes)))
     }
 
     /// Whether `size` more bytes fit under the memory cap, after freeing what only cycles

@@ -280,6 +280,38 @@ fn near_the_cap_a_unit_of_fuel_takes_about_as_long_as_far_from_it() {
     }
 }
 
+/// Built-ins that hold a list the script made while they call back into it, re-entered
+/// until the stack is full: 256 lists at once.
+const NESTED_LISTS: [&str; 4] = [
+    "var props = {}; for (var i = 0; i < 200000; i++) props['k' + i] = {};
+     Object.defineProperty(props, 'k0', { enumerable: true, get: function () {
+         depth++; Object.defineProperties({}, props); return {}; } });
+     Object.defineProperties({}, props);",
+    "var src = {}; for (var i = 0; i < 200000; i++) src['k' + i] = i;
+     Object.defineProperty(src, 'k0', { enumerable: true, get: function () {
+         depth++; Object.assign({}, src); return 1; } });
+     Object.assign({}, src);",
+    "var big = []; for (var i = 0; i < 65535; i++) big.push(i);
+     function f() { depth++; return f.apply(null, big); }
+     f();",
+    "var args = [null]; for (var i = 0; i < 65534; i++) args.push(i);
+     function f() { depth++; return g(); }
+     var g = Function.prototype.bind.apply(f, args);
+     g();",
+];
+
+#[test]
+fn the_lists_a_built_in_holds_while_it_calls_back_count_against_the_cap() {
+    for script in NESTED_LISTS {
+        let mut host = with_memory(baseline() + 64 * 1024 * 1024);
+        let source = format!("var depth = 0; try {{ {script} }} catch (e) {{ print(e.message); }}");
+        let thrown = host.run("test.js", &source).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Memory), "{script}");
+        // Before they counted, the lists of all 256 fit, whatever their size.
+        assert!(global_number(&mut host, "depth") < 200.0, "{script}");
+    }
+}
+
 #[test]
 fn a_string_that_would_pass_the_cap_is_refused_before_it_is_made() {
     let mut host = with_memory(baseline() + 64 * 1024 * 1024);

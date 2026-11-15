@@ -3,12 +3,12 @@
 
 use super::arg;
 use crate::atom::{Atom, Name};
-use crate::heap::Value;
+use crate::heap::{Ref, Value};
 use crate::limits::BYTES_PER_UNIT;
 use crate::object::{Call, Class, Completion, JsObject, length_value};
 use crate::realm::Intrinsic;
-use crate::runtime::Exception;
 use crate::runtime::Runtime;
+use crate::runtime::{Exception, Room};
 use crate::string::{JsString, StringBuilder};
 
 pub(super) fn install(rt: &mut Runtime) {
@@ -71,10 +71,17 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
         separator => rt.to_string(&separator)?,
     };
     let mut joined = StringBuilder::new();
+    // The string being made stays counted against the cap while elements' `toString` run,
+    // in steps of 64 KiB.
+    let mut room: Option<Ref<Room>> = None;
     let mut append = |rt: &mut Runtime, piece: &JsString| {
         let latin1 = joined.is_latin1() && piece.is_latin1();
         let bytes = rt.string_room(joined.len() + piece.len(), latin1)?;
         rt.charge(bytes.saturating_sub(joined.len() as u64) / BYTES_PER_UNIT)?;
+        if room.as_ref().is_none_or(|room| room.bytes() < bytes) {
+            drop(room.take());
+            room = Some(rt.room(bytes + (64 << 10))?);
+        }
         joined.push_string(piece);
         Ok::<_, Exception>(())
     };
@@ -89,6 +96,7 @@ fn join(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
             append(rt, &piece)?;
         }
     }
+    drop(room);
     Ok(joined.finish(&mut rt.heap).into())
 }
 

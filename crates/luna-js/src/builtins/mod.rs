@@ -14,10 +14,10 @@ mod string;
 mod symbol;
 
 use crate::atom::{Atom, Name};
-use crate::heap::Value;
+use crate::heap::{Ref, Value};
 use crate::object::{Descriptor, Flags, JsObject, NativeFn, Object};
 use crate::realm::Intrinsic;
-use crate::runtime::{Exception, Runtime};
+use crate::runtime::{Exception, Room, Runtime};
 
 /// The attributes of a built-in's methods and of the global object's functions: writable
 /// and configurable, not enumerable.
@@ -152,7 +152,7 @@ impl Runtime {
         &mut self,
         value: &Value,
         max: usize,
-    ) -> Result<Vec<Value>, Exception> {
+    ) -> Result<(Vec<Value>, Ref<Room>), Exception> {
         let Some(object) = value.to_ref::<JsObject>() else {
             return Err(self.type_error("the list of values is not an object"));
         };
@@ -161,24 +161,24 @@ impl Runtime {
             if elements.len() > max {
                 return Err(too_long(self));
             }
-            let elements = elements.to_vec();
-            self.charge(elements.len() as u64)?;
-            return Ok(elements);
+            let length = elements.len() as u64;
+            self.charge(length)?;
+            let room = self.room(length * Room::VALUE)?;
+            let elements = self.heap.get(&object).fast_elements().unwrap_or_default();
+            return Ok((elements.to_vec(), room));
         }
         let length = self.length_of(&object)?;
         if length > max as u64 {
             return Err(too_long(self));
         }
+        // The list is counted against the memory cap before it is made.
+        let room = self.room(length.saturating_mul(Room::VALUE))?;
         let mut list = Vec::new();
         for index in 0..length {
             self.charge(1)?;
-            // The list is counted against the memory cap as it grows.
-            if index % 4096 == 0 && !self.fits(8 * index) {
-                return Err(Exception::terminated(crate::limits::Terminated::Memory));
-            }
             list.push(self.element(&object, index)?);
         }
-        Ok(list)
+        Ok((list, room))
     }
 
     /// ECMA-262's CreateDataPropertyOrThrow.
