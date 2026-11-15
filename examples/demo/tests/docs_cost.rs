@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 /// One module of the demo's App as the docs see it, without loading the module: its name and
 /// docs directory, its doc files, and what its files are joined with and its entries generated
-/// from (its components, channels and API tables, its capabilities and its singleton). Each is
-/// registered under its own name, so its capabilities' and singleton's translations are read
+/// from (its components, channels and API tables, its capabilities and its singletons). Each is
+/// registered under its own name, so its capabilities' and singletons' translations are read
 /// from its own docs directory's table, as the engine reads them. With `tables`, those replace
 /// its translation tables.
 #[derive(Clone)]
@@ -29,7 +29,7 @@ struct Stand {
     channels: Vec<ChannelDesc>,
     apis: Vec<Value>,
     capabilities: Vec<CapabilityDesc>,
-    singleton: bool,
+    singletons: Vec<String>,
     tables: Option<Vec<DocFile>>,
 }
 
@@ -74,6 +74,13 @@ fn all_docs() -> AllDocs {
         ..RendererConfig::default()
     });
     app.add_module(luna::luna_logic::LogicModule).unwrap();
+    // The singletons each module made, as the docs attribute them.
+    let mut singletons: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let listed = app.invoke("docs.search", json!({ "query": "", "kind": "singleton" }));
+    for h in listed.unwrap()["hits"].as_array().unwrap() {
+        let (module, id) = (h["module"].as_str().unwrap(), h["id"].as_str().unwrap());
+        singletons.entry(module.into()).or_default().push(id.into());
+    }
     let r = &app.registry;
     let channels: Vec<&ChannelDesc> = (0..).map_while(|i| r.channel_desc(ChannelId(i))).collect();
     let infos = app.modules().into_iter();
@@ -105,7 +112,7 @@ fn all_docs() -> AllDocs {
             channels: channels.map(|c| (*c).clone()).collect(),
             apis: exports.apis,
             capabilities: capabilities.collect(),
-            singleton: r.find_singleton(&name).is_some(),
+            singletons: singletons.get(&name).cloned().unwrap_or_default(),
             tables: None,
             name,
         }
@@ -152,8 +159,8 @@ impl Module for Stand {
         for d in &self.capabilities {
             ctx.capability(d.clone(), |_, _| Ok(json!({})))?;
         }
-        if self.singleton {
-            ctx.singleton();
+        for s in &self.singletons {
+            ctx.registry().singleton(s);
         }
         Ok(())
     }
