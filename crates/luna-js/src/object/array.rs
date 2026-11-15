@@ -8,6 +8,7 @@
 use super::{Class, Descriptor, Flags, JsObject, Object, length_value};
 use crate::atom::{Atom, Name};
 use crate::heap::Value;
+use crate::limits::Terminated;
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
 use crate::shape::Prop;
@@ -50,14 +51,24 @@ impl Runtime {
     }
 
     /// Makes the elements of a fast array ordinary properties. Any other object stays as
-    /// it is.
-    pub(crate) fn array_to_ordinary_properties(&mut self, object: &Object) {
+    /// it is. The properties are counted against the memory cap before they are made: 40
+    /// bytes of shape and 8 of slot each.
+    pub(crate) fn array_to_ordinary_properties(
+        &mut self,
+        object: &Object,
+    ) -> Result<(), Exception> {
+        let Some(count) = self.heap.get(object).fast_elements().map(<[Value]>::len) else {
+            return Ok(());
+        };
+        if !self.fits(48 * count as u64) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
         let payload: &mut JsObject = self.heap.get_mut(object);
         let Class::Array(elements) = &mut payload.class else {
-            return;
+            return Ok(());
         };
         let Some(elements) = elements.take() else {
-            return;
+            return Ok(());
         };
         // One shape of its own, not a shared one for each element.
         self.own_shape(object);
@@ -65,6 +76,7 @@ impl Runtime {
             let key = Name::index(index).expect("a fast array has fewer than 2^31 elements");
             self.add_property(object, &key, Flags::ALL, value);
         }
+        Ok(())
     }
 
     /// The array's `[[DefineOwnProperty]]`: `length` follows the indices, and takes the
@@ -104,7 +116,7 @@ impl Runtime {
                 self.heap.reaccount(array);
                 return Ok(true);
             }
-            self.array_to_ordinary_properties(array);
+            self.array_to_ordinary_properties(array)?;
         }
         let length = self.array_length(array);
         if index >= length && !self.length_is_writable(array) {
@@ -132,7 +144,7 @@ impl Runtime {
         descriptor: &Descriptor,
     ) -> Result<bool, Exception> {
         if descriptor.writable == Some(false) {
-            self.array_to_ordinary_properties(array);
+            self.array_to_ordinary_properties(array)?;
         }
         let Some(value) = &descriptor.value else {
             return Ok(self.ordinary_define_own_property(array, key, descriptor));
@@ -150,7 +162,7 @@ impl Runtime {
         if new_length >= old_length {
             if new_length > old_length {
                 // Holes up to the new length.
-                self.array_to_ordinary_properties(array);
+                self.array_to_ordinary_properties(array)?;
             }
             return Ok(self.ordinary_define_own_property(array, key, &with_length(new_length)));
         }

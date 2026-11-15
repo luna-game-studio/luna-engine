@@ -353,21 +353,26 @@ impl AtomTable {
         let bits = self.slots.len().trailing_zeros();
         let mixed = u64::from(string.hash()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut slot = (mixed >> (64 - bits).min(63)) as usize & mask;
-        let mut probes: u64 = 0;
+        let (mut probes, mut compared): (u64, u64) = (0, 0);
         let found = loop {
             let id = self.slots[slot];
             if id == EMPTY {
                 break Err(slot);
             }
             if let Some(Entry::String(held)) = &self.entries[id as usize]
-                && held == string
+                && held.hash() == string.hash()
             {
-                break Ok(Atom(id));
+                // A comparison of contents reads up to the whole name: a unit for each 64
+                // code units of it, free probes or not.
+                compared += held.comparison_units(string, false);
+                if held == string {
+                    break Ok(Atom(id));
+                }
             }
             slot = (slot + 1) & mask;
             probes += 1;
         };
-        self.excess += probes.saturating_sub(FREE_PROBES);
+        self.excess += probes.saturating_sub(FREE_PROBES) + compared;
         found
     }
 

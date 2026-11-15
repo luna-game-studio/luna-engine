@@ -19,15 +19,42 @@ fn commit(quickjs: &Path) -> String {
     .to_string()
 }
 
-/// The messages of the InternalErrors QuickJS throws for its limits: its memory, a regular
-/// expression's memory, its stack, the length of a string and the time it was given.
-const LIMITS: [&str; 5] = [
-    "out of memory",
-    "out of memory in regexp execution",
-    "stack overflow",
-    "string too long",
-    "interrupted",
+/// The messages of the InternalErrors QuickJS throws for its limits (its memory, a regular
+/// expression's memory, its stack, the length of a string and the time it was given), and
+/// at how many places of `quickjs.c` it throws each.
+const LIMITS: [(&str, usize); 5] = [
+    ("out of memory", 1),
+    ("out of memory in regexp execution", 2),
+    ("stack overflow", 1),
+    ("string too long", 5),
+    ("interrupted", 1),
 ];
+
+/// `source` with `luna_oracle_limit` called before each `JS_ThrowInternalError(context,
+/// "message")`, whatever the context's expression, and how many it found.
+fn hook(source: &str, message: &str) -> (String, usize) {
+    let (call, end) = ("JS_ThrowInternalError(", format!(", \"{message}\")"));
+    let (mut hooked, mut rest, mut found) = (String::new(), source, 0);
+    while let Some(at) = rest.find(call) {
+        let after = &rest[at + call.len()..];
+        let context = after.find(',').map(|comma| &after[..comma]);
+        match context.filter(|context| after[context.len()..].starts_with(&end)) {
+            Some(context) => {
+                let throw = format!("{call}{context}{end}");
+                hooked.push_str(&rest[..at]);
+                hooked.push_str(&format!("(luna_oracle_limit({context}), {throw})"));
+                rest = &rest[at + throw.len()..];
+                found += 1;
+            }
+            None => {
+                hooked.push_str(&rest[..at + call.len()]);
+                rest = after;
+            }
+        }
+    }
+    hooked.push_str(rest);
+    (hooked, found)
+}
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(quickjs)");
@@ -75,10 +102,10 @@ fn main() {
         "#include \"quickjs.h\"\nvoid luna_oracle_limit(JSContext *ctx);\n",
         1,
     );
-    for limit in LIMITS {
-        let throw = format!("JS_ThrowInternalError(ctx, \"{limit}\")");
-        assert!(hooked.contains(&throw), "QuickJS throws {throw}");
-        hooked = hooked.replace(&throw, &format!("(luna_oracle_limit(ctx), {throw})"));
+    for (message, places) in LIMITS {
+        let found;
+        (hooked, found) = hook(&hooked, message);
+        assert_eq!(found, places, "the places QuickJS throws \"{message}\"");
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let hooked_file = out.join("quickjs.c");

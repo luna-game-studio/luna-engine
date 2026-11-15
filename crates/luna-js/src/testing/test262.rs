@@ -743,7 +743,8 @@ impl Later {
             }
             let reached = |value: &Value| value.to_ref::<JsObject>();
             pending.extend(reached(&rt.proto(&object)));
-            for key in rt.own_property_keys(&object).unwrap_or_default() {
+            let keys = rt.own_property_keys(&object).map(|keys| keys.into_vec());
+            for key in keys.unwrap_or_default() {
                 has.insert(rt.describe(key.atom()));
                 let own = rt.get_own_property(&object, key.atom());
                 let fields = own.ok().flatten().map(|own| [own.value, own.get, own.set]);

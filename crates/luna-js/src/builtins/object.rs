@@ -149,6 +149,7 @@ impl Runtime {
             }
         }
         for (key, descriptor) in descriptors {
+            self.charge(1)?;
             self.define_or_throw(object, &key, &descriptor)?;
         }
         Ok(())
@@ -159,10 +160,10 @@ impl Runtime {
         let object = self.to_object(object)?;
         let mut keys = self.own_property_keys(&object)?;
         keys.retain(|key| matches!(self.atoms.key(key.atom()), Key::Symbol(_)) == symbols);
-        // The keys stay counted while their strings are made, a unit each.
-        let _room = self.room(keys.len() as u64 * (Room::KEY + Room::VALUE))?;
+        let _room = self.room(keys.len() as u64 * Room::VALUE)?;
         let mut values = Vec::with_capacity(keys.len());
-        for key in &keys {
+        for key in keys.iter() {
+            // A string made for each key: the charge sees the cap passed.
             self.charge(1)?;
             values.push(self.property_key_value(key));
         }
@@ -184,8 +185,8 @@ impl Runtime {
         let receiver: Value = object.clone().into();
         let mut list = Vec::new();
         let keys = self.own_property_keys(&object)?;
-        // The keys and the list stay counted while getters run.
-        let _room = self.room(keys.len() as u64 * (Room::KEY + Room::VALUE))?;
+        // The list stays counted while getters run, and each key charges.
+        let _room = self.room(keys.len() as u64 * Room::VALUE)?;
         for key in keys {
             self.charge(1)?;
             if matches!(self.atoms.key(key.atom()), Key::Symbol(_)) {
@@ -345,9 +346,8 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     let rt = &mut *call.rt;
     let object = rt.to_object(&arg(args, 0))?;
     let descriptors = rt.new_object();
-    let keys = rt.own_property_keys(&object)?;
-    let _room = rt.room(keys.len() as u64 * Room::KEY)?;
-    for key in keys {
+    for key in rt.own_property_keys(&object)? {
+        // A descriptor made for each key: the charge sees the cap passed.
         rt.charge(1)?;
         if let Some(descriptor) = rt.get_own_property(&object, key.atom())? {
             let descriptor = rt.from_property_descriptor(&descriptor);
@@ -357,8 +357,11 @@ fn get_own_property_descriptors(call: &mut Call<'_>, _: Value, args: &[Value]) -
     Ok(descriptors.into())
 }
 
-fn is(_: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
-    Ok(Value::boolean(same_value(&arg(args, 0), &arg(args, 1))))
+fn is(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
+    let (a, b) = (arg(args, 0), arg(args, 1));
+    call.rt
+        .charge(crate::string::comparison_units(&a, &b, false))?;
+    Ok(Value::boolean(same_value(&a, &b)))
 }
 
 fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
@@ -372,10 +375,7 @@ fn assign(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         }
         let from = rt.to_object(source)?;
         let from_value: Value = from.clone().into();
-        let keys = rt.own_property_keys(&from)?;
-        // The keys stay counted while getters and setters run.
-        let _room = rt.room(keys.len() as u64 * Room::KEY)?;
-        for key in keys {
+        for key in rt.own_property_keys(&from)? {
             rt.charge(1)?;
             let own = rt.get_own_property(&from, key.atom())?;
             if own.is_some_and(|own| own.enumerable == Some(true)) {
