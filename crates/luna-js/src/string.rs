@@ -25,10 +25,13 @@ struct StringData {
     hash: OnceCell<u32>,
 }
 
+/// The accounted size of a string without its units.
+pub(crate) const STRING_SIZE: u64 = 64;
+
 impl Accounted for StringData {
     // shortcut: the units are a second allocation, which this size counts as the box that
     // points to it; when a gate on string speed or size asks, store them in the cell.
-    const SIZE: u64 = 64;
+    const SIZE: u64 = STRING_SIZE;
 
     fn extra(&self) -> u64 {
         match &self.units {

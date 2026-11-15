@@ -9,6 +9,7 @@ pub mod test262;
 use std::cell::RefCell;
 
 use crate::atom::Atom;
+use crate::limits::Limits;
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
 use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
 use crate::runtime::{Exception, Runtime};
@@ -56,13 +57,18 @@ pub struct Host {
 impl Host {
     /// A new runtime and realm.
     pub fn new() -> Host {
-        Host::printing(print)
+        Host::with_limits(Limits::default())
+    }
+
+    /// A new runtime that runs within `limits`, and its realm.
+    pub fn with_limits(limits: Limits) -> Host {
+        Host::printing(print, limits)
     }
 
     /// A new runtime and realm whose `print` is `print`, which writes what it is given to
     /// its data.
-    fn printing(print: NativeFn) -> Host {
-        let mut rt = Runtime::new();
+    fn printing(print: NativeFn, limits: Limits) -> Host {
+        let mut rt = Runtime::with_limits(limits);
         rt.new_realm();
         let printed = rt.heap.alloc(Printed(RefCell::default()));
         let function = rt.native_function("print", 0, print, printed.clone().into());

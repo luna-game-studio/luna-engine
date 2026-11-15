@@ -1,0 +1,124 @@
+//! The limits a runtime runs under, set by its embedder: fuel, a cap on the accounted size
+//! of its cells, and a stack counted in slots and in native re-entries. Each is counted the
+//! same natively and in wasm32, so a script meets it at the same point on every target.
+//!
+//! Out of fuel, out of memory and [`Terminator::stop`] end the running code without running
+//! its `catch` or `finally` blocks and come back as an [`Exception`](crate::Exception) whose
+//! `terminated` says why; the stack overflows with a `RangeError` a `catch` takes.
+
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// What a runtime may use.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// How much work it may do.
+    pub fuel: Fuel,
+    /// The accounted size its cells may reach, in bytes; no cap when `None`.
+    pub memory: Option<u64>,
+    /// How many slots its value stack may have: the registers of every frame, and
+    /// [`REENTRY_SLOTS`] for each call from native code back into JavaScript.
+    pub stack_slots: u32,
+}
+
+impl Default for Limits {
+    /// No bound on fuel or memory, and a stack of 256 Ki slots.
+    fn default() -> Limits {
+        Limits {
+            fuel: Fuel::Unlimited,
+            memory: None,
+            stack_slots: STACK_SLOTS,
+        }
+    }
+}
+
+/// Where a runtime's fuel comes from.
+#[derive(Clone, Debug)]
+pub enum Fuel {
+    /// No bound.
+    Unlimited,
+    /// This many units, until [`Runtime::refuel`](crate::Runtime::refuel) gives more.
+    Units(u64),
+    /// A pool shared with other runtimes, drawn from in batches of [`BATCH`] units.
+    Pool(Arc<FuelPool>),
+}
+
+/// Fuel that runtimes on any thread draw from, [`BATCH`] units at a time: together they do
+/// no more work than it holds, and each stops with at most one batch of it unused.
+#[derive(Debug, Default)]
+pub struct FuelPool {
+    units: AtomicU64,
+}
+
+/// How many units a runtime takes from a [`FuelPool`] at a time.
+pub const BATCH: u64 = 10_000;
+
+impl FuelPool {
+    /// A pool of `units`.
+    pub fn new(units: u64) -> Arc<FuelPool> {
+        Arc::new(FuelPool {
+            units: AtomicU64::new(units),
+        })
+    }
+
+    /// The units no runtime has drawn yet.
+    pub fn remaining(&self) -> u64 {
+        self.units.load(Ordering::Relaxed)
+    }
+
+    /// Sets the units the pool holds.
+    pub fn refill(&self, units: u64) {
+        self.units.store(units, Ordering::Relaxed);
+    }
+
+    /// Takes up to `wanted` units: fewer when the pool holds fewer, none when it is empty.
+    pub(crate) fn draw(&self, wanted: u64) -> u64 {
+        let mut held = self.units.load(Ordering::Relaxed);
+        loop {
+            let drawn = held.min(wanted);
+            match self.units.compare_exchange_weak(
+                held,
+                held - drawn,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return drawn,
+                Err(now) => held = now,
+            }
+        }
+    }
+}
+
+/// Why a call ended without a value or an exception a script could catch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Terminated {
+    /// The fuel ran out.
+    Fuel,
+    /// The accounted size would have passed the cap, also after a cycle pass.
+    Memory,
+    /// [`Terminator::stop`] was called.
+    Stopped,
+}
+
+/// Stops a runtime from another thread: the running call ends at its next charge of fuel
+/// with [`Terminated::Stopped`]. A stop asked for while nothing runs ends the next call.
+#[derive(Clone, Debug, Default)]
+pub struct Terminator(pub(crate) Arc<AtomicBool>);
+
+impl Terminator {
+    /// Asks the runtime to stop.
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The default size of the value stack, in slots: 2 MiB accounted.
+pub const STACK_SLOTS: u32 = 256 * 1024;
+
+/// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
+pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
+
+/// How many bytes copied a unit of fuel pays for.
+pub const BYTES_PER_UNIT: u64 = 64;

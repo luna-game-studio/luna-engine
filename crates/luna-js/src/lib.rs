@@ -24,6 +24,7 @@ pub mod fuzz;
 #[allow(unsafe_code)]
 pub mod heap;
 pub mod interp;
+pub mod limits;
 pub mod object;
 pub mod realm;
 mod runtime;

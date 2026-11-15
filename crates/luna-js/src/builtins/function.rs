@@ -128,7 +128,7 @@ fn bind(call: &mut Call<'_>, this: Value, args: &[Value]) -> Completion {
     let name = rt.get(&target, Atom::NAME, &this)?;
     let name = JsString::from_value(&name).unwrap_or_else(|| rt.string(""));
     let prefix = rt.string("bound ");
-    let name = rt.concat(&prefix, &name);
+    let name = rt.concat(&prefix, &name)?;
     rt.define_or_throw(&bound, &Name::fixed(Atom::NAME), &fixed(name.into()))?;
     Ok(bound.into())
 }

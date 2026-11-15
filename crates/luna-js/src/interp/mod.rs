@@ -20,10 +20,6 @@ use crate::shape::Prop;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
 
-/// How many slots the value stack may have.
-// shortcut: a fixed count until the limits are the embedder's to set.
-pub const STACK_SLOTS: usize = 256 * 1024;
-
 /// How many calls from native code back into JavaScript may be open at once: each one runs
 /// the interpreter's loop again on the Rust stack.
 // shortcut: a count alone; the Rust stack one re-entry needs is not measured yet, and the
@@ -127,7 +123,7 @@ impl Runtime {
         let (base, registers) = (self.stack.len(), code.registers as usize);
         let kept = if code.all_args { count } else { 0 };
         let top = base + registers + kept;
-        if top > STACK_SLOTS {
+        if top > self.stack_slots {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -172,7 +168,7 @@ impl Runtime {
         if self.reentries == MAX_REENTRIES {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
-        self.step_taken()?;
+        self.charge(1)?;
         // The frame that waits for this call is in the middle of an instruction.
         let waiting = self.pc;
         if let Some(frame) = self.frames.last_mut() {
@@ -183,7 +179,7 @@ impl Runtime {
         let completion = self.run();
         self.reentries -= 1;
         self.pc = waiting;
-        completion
+        self.settle(completion)
     }
 
     /// The arguments the running frame was called with, when its code keeps them all.
@@ -242,7 +238,7 @@ impl Runtime {
     ) -> Result<(), Exception> {
         let base = self.stack.len();
         let top = base + code.registers as usize + extra;
-        if top > STACK_SLOTS {
+        if top > self.stack_slots {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -318,7 +314,7 @@ impl Runtime {
                 && target <= at
             {
                 // A loop went round.
-                step = self.step_taken().map(|()| Step::Goto(target));
+                step = self.charge(1).map(|()| Step::Goto(target));
             }
             match step {
                 Ok(Step::Next) => {}
@@ -346,7 +342,7 @@ impl Runtime {
                     loop {
                         let frame = self.frames.last_mut().expect("a frame is running");
                         let handler = frame.code.handler_at(thrower as u32);
-                        if let Some(handler) = handler.filter(|_| exception.catchable) {
+                        if let Some(handler) = handler.filter(|_| exception.terminated.is_none()) {
                             frame.pc = handler.target as usize;
                             let register = frame.base + handler.register as usize;
                             self.caught = exception.at.map(|at| (exception.value.bits(), at));
@@ -769,7 +765,7 @@ impl Runtime {
         let is_closure = matches!(self.callee(&function), Some((Callee::Closure, _)));
         match (op, this) {
             (Op::Call, Some(this)) if is_closure => {
-                self.step_taken()?;
+                self.charge(1)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
                 let (args, result) = (Args::Stack(first, count), register(dst));
                 self.enter_closure(&function, this, Value::UNDEFINED, args, result, false)?;
@@ -781,7 +777,7 @@ impl Runtime {
                 Ok(Step::Next)
             }
             (Op::Construct, _) if is_closure && self.is_constructor(&function) => {
-                self.step_taken()?;
+                self.charge(1)?;
                 let this = self.create_from_constructor(&function, Intrinsic::ObjectPrototype)?;
                 self.frames.last_mut().expect("a frame is running").pc = next;
                 let (args, result) = (Args::Stack(first, count), register(dst));
@@ -796,14 +792,14 @@ impl Runtime {
             // A tail call: the callee's frame takes the place of this one. A frame `new`
             // made stays, because its result is still to be checked.
             (_, Some(this)) if is_closure && !self.frame().construct => {
-                self.step_taken()?;
+                self.charge(1)?;
                 let args = args(self);
                 let callee = self.function(&function).expect("a closure");
                 let FunctionKind::Closure { code, .. } = &callee.kind else {
                     unreachable!("a closure");
                 };
                 let kept = if code.all_args { count } else { 0 };
-                if base + code.registers as usize + kept > STACK_SLOTS {
+                if base + code.registers as usize + kept > self.stack_slots {
                     return Err(self.range_error("Maximum call stack size exceeded"));
                 }
                 let frame = self.pop_frame();

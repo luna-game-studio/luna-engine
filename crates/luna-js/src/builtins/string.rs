@@ -29,7 +29,7 @@ fn call(call: &mut Call<'_>, _: Value, args: &[Value]) -> Completion {
         return Ok(rt.string("").into());
     };
     Ok(match Symbol::from_value(value) {
-        Some(symbol) => rt.symbol_descriptive_string(&symbol).into(),
+        Some(symbol) => rt.symbol_descriptive_string(&symbol)?.into(),
         None => rt.to_string(value)?.into(),
     })
 }

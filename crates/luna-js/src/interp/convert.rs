@@ -3,10 +3,11 @@
 
 use crate::atom::{Atom, Key, Name, Symbol};
 use crate::heap::Value;
+use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
 use crate::realm::Intrinsic;
 use crate::runtime::{Exception, Runtime};
-use crate::string::{JsString, StringBuilder};
+use crate::string::{JsString, STRING_SIZE, StringBuilder};
 
 /// What a conversion to a primitive prefers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -366,20 +367,38 @@ impl Runtime {
         Ok(x.partial_cmp(&y).map(|order| order.is_lt()))
     }
 
-    /// The two strings one after the other.
-    pub fn concat(&mut self, a: &JsString, b: &JsString) -> JsString {
+    /// The two strings one after the other. Copying them is charged a unit of fuel per 64
+    /// bytes.
+    pub fn concat(&mut self, a: &JsString, b: &JsString) -> Result<JsString, Exception> {
         if a.is_empty() {
-            return b.clone();
+            return Ok(b.clone());
         }
         if b.is_empty() {
-            return a.clone();
+            return Ok(a.clone());
         }
+        let latin1 = a.is_latin1() && b.is_latin1();
+        let bytes = self.string_room(a.len() + b.len(), latin1)?;
+        self.charge(bytes / BYTES_PER_UNIT)?;
         // shortcut: every concatenation copies both strings; ropes when a gate on string
         // building in loops asks.
         let mut builder = StringBuilder::new();
         builder.push_string(a);
         builder.push_string(b);
-        builder.finish(&mut self.heap)
+        Ok(builder.finish(&mut self.heap))
+    }
+
+    /// Checks that a string of `length` code units, a byte each when `latin1`, may be made:
+    /// it is not longer than [`MAX_STRING_LENGTH`] and fits under the memory cap. Returns
+    /// the bytes its units take.
+    pub(crate) fn string_room(&mut self, length: usize, latin1: bool) -> Result<u64, Exception> {
+        if length > MAX_STRING_LENGTH {
+            return Err(self.range_error("the string would be longer than 2^30 - 1 code units"));
+        }
+        let bytes = length as u64 * if latin1 { 1 } else { 2 };
+        if !self.heap.fits(STRING_SIZE + bytes) {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        Ok(bytes)
     }
 
     /// `a + b`.
@@ -390,7 +409,7 @@ impl Runtime {
         );
         if JsString::from_value(&a).is_some() || JsString::from_value(&b).is_some() {
             let (a, b) = (self.to_string(&a)?, self.to_string(&b)?);
-            return Ok(self.concat(&a, &b).into());
+            return Ok(self.concat(&a, &b)?.into());
         }
         Ok(Value::number(self.to_number(&a)? + self.to_number(&b)?))
     }

@@ -106,15 +106,18 @@ fn this_symbol(rt: &mut Runtime, this: &Value, method: &str) -> Result<Symbol, E
 fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
     let rt = &mut *call.rt;
     let symbol = this_symbol(rt, &this, "toString")?;
-    Ok(rt.symbol_descriptive_string(&symbol).into())
+    Ok(rt.symbol_descriptive_string(&symbol)?.into())
 }
 
 impl Runtime {
     /// ECMA-262's SymbolDescriptiveString: `Symbol(description)`.
-    pub(crate) fn symbol_descriptive_string(&mut self, symbol: &Symbol) -> JsString {
+    pub(crate) fn symbol_descriptive_string(
+        &mut self,
+        symbol: &Symbol,
+    ) -> Result<JsString, Exception> {
         let (start, end) = (self.string("Symbol("), self.string(")"));
         let start = match symbol.description() {
-            Some(description) => self.concat(&start, description),
+            Some(description) => self.concat(&start, description)?,
             None => start,
         };
         self.concat(&start, &end)

@@ -147,9 +147,9 @@ fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
         field(rt, Atom::MESSAGE, "")?,
     );
     if name.is_empty() || message.is_empty() {
-        return Ok(rt.concat(&name, &message).into());
+        return Ok(rt.concat(&name, &message)?.into());
     }
     let separator = rt.string(": ");
-    let start = rt.concat(&name, &separator);
-    Ok(rt.concat(&start, &message).into())
+    let start = rt.concat(&name, &separator)?;
+    Ok(rt.concat(&start, &message)?.into())
 }

@@ -12,9 +12,8 @@ use crate::object::{Call, Completion, JsObject};
 use crate::runtime::Runtime;
 use crate::string::JsString;
 
-/// How many back-edges and calls a program may run before it counts as one that does not
-/// end.
-const STEPS: u64 = 200_000_000;
+/// The fuel a program may use before it counts as one that does not end.
+const FUEL: u64 = 200_000_000;
 
 /// The printer: `show(value)` is a value as text, and `out(...values)` prints the values
 /// shown, a space between them. An error shows as its `name`, never its message; an
@@ -124,16 +123,16 @@ fn constructor_of(rt: &mut Runtime, thrown: &Value) -> String {
 /// Runs `source` as a script of a new realm of `luna-js` whose global object has `print`.
 /// Fails when the program did not end.
 pub fn run(source: &str) -> Result<Outcome, String> {
-    let mut host = Host::printing(print);
+    let mut host = Host::printing(print, Default::default());
     let name = "program.js";
     if host.rt.compile(name, source, Goal::Script).is_err() {
         let (printed, ended) = (String::new(), Ended::SyntaxError);
         return Ok(Outcome { printed, ended });
     }
-    host.rt.set_step_limit(Some(STEPS));
+    host.rt.refuel(FUEL);
     let ended = match host.run(name, source) {
         Ok(_) => Ended::Normal,
-        Err(thrown) if !thrown.catchable => Err("the program did not end on luna-js")?,
+        Err(thrown) if thrown.terminated.is_some() => Err("the program did not end on luna-js")?,
         Err(thrown) => Ended::Threw {
             constructor: constructor_of(&mut host.rt, &thrown.value),
         },

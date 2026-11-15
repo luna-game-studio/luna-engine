@@ -27,8 +27,8 @@ use crate::string::JsString;
 const FETCH: &str = "tools/fetch-js-sources.sh";
 /// The directories of `test/` that are in scope.
 const DIRECTORIES: [&str; 3] = ["annexB", "built-ins", "language"];
-/// How many back-edges and calls a test may run: one that loops for ever fails instead.
-const STEPS: u64 = 50_000_000;
+/// The fuel a test may use: one that loops for ever fails instead.
+const FUEL: u64 = 50_000_000;
 /// The stack of a thread that runs tests.
 const STACK: usize = 256 << 20;
 
@@ -461,7 +461,7 @@ impl Run {
     ) -> Result<(), String> {
         let flag = |name: &str| metadata.flags.iter().any(|flag| flag == name);
         let mut host = Host::new();
-        host.rt.set_step_limit(Some(STEPS));
+        host.rt.refuel(FUEL);
         host.install_262();
         let goal = if flag("module") {
             Goal::Module

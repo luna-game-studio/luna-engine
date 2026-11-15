@@ -291,6 +291,10 @@ struct Inner {
     threshold: Cell<u64>,
     /// How many cycle passes have run.
     passes: Cell<u64>,
+    /// The accounted size the cells may reach.
+    cap: Cell<u64>,
+    /// Whether an allocation took the accounted size past the cap, also after a pass.
+    over: Cell<bool>,
     /// How many cells have their payload.
     cells: Cell<usize>,
     /// Whether the `Heap` exists.
@@ -298,6 +302,17 @@ struct Inner {
 }
 
 impl Inner {
+    /// Marks the heap over its cap when `size` more bytes would take the accounted size past
+    /// it, also after a cycle pass.
+    fn check_cap(&self, size: u64) {
+        if !self.over.get() && self.accounted.get().saturating_add(size) > self.cap.get() {
+            self.collect();
+            if self.accounted.get().saturating_add(size) > self.cap.get() {
+                self.over.set(true);
+            }
+        }
+    }
+
     /// The cycle pass: frees every cell that holds references and is reached from no
     /// reference outside the cells that hold references.
     fn collect(&self) {
@@ -526,6 +541,8 @@ impl Heap {
             accounted: Cell::new(0),
             threshold: Cell::new(FIRST_THRESHOLD),
             passes: Cell::new(0),
+            cap: Cell::new(u64::MAX),
+            over: Cell::new(false),
             cells: Cell::new(0),
             open: Cell::new(true),
         });
@@ -563,6 +580,7 @@ impl Heap {
             let live = state.accounted.get();
             state.threshold.set((live + live / 2).max(FIRST_THRESHOLD));
         }
+        state.check_cap(size);
         let cell = Box::new(CellBox {
             header: Header {
                 count: Cell::new(1),
@@ -646,10 +664,38 @@ impl Heap {
     pub fn reaccount<T: Trace<Holds = References>>(&mut self, cell: &Ref<T>) {
         let size = T::SIZE + self.get(cell).extra();
         let (state, header) = (self.state(), cell.header());
+        if size > header.size.get() {
+            state.check_cap(size - header.size.get());
+        }
         state
             .accounted
             .set(state.accounted.get() - header.size.get() + size);
         header.size.set(size);
+    }
+
+    /// Bounds the accounted size: an allocation that would take it past `cap` runs a cycle
+    /// pass, and when that is not enough the heap is over its cap. No bound when `None`.
+    pub fn set_cap(&mut self, cap: Option<u64>) {
+        self.state().cap.set(cap.unwrap_or(u64::MAX));
+    }
+
+    /// Whether `size` more bytes fit under the cap, after a cycle pass when they do not fit
+    /// before one.
+    pub fn fits(&mut self, size: u64) -> bool {
+        let state = self.state();
+        state.check_cap(size);
+        !state.over.get()
+    }
+
+    /// Whether an allocation took the accounted size past the cap, also after a cycle pass,
+    /// since the last [`Heap::clear_over_cap`].
+    pub fn over_cap(&self) -> bool {
+        self.state().over.get()
+    }
+
+    /// Forgets that the cap was passed.
+    pub fn clear_over_cap(&mut self) {
+        self.state().over.set(false);
     }
 
     /// Runs the cycle pass: frees the cells that only cycles keep alive.

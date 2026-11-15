@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::atom::{AtomTable, Name, Symbol};
 use crate::bytecode::Code;
@@ -10,6 +12,7 @@ use crate::compile::compile;
 use crate::front::Goal;
 use crate::heap::{Heap, Ref, Value};
 use crate::interp::Frame;
+use crate::limits::{BATCH, Fuel, FuelPool, Limits, Terminated, Terminator};
 use crate::object::Completion;
 use crate::realm::Realm;
 use crate::shape::{AtomMap, Shapes};
@@ -34,18 +37,29 @@ pub struct Exception {
     /// Where it was thrown: the instruction that threw it, or the place a source stops
     /// being a program. `None` for what native code throws outside any script.
     pub at: Option<Box<Position>>,
-    /// Whether a `catch` may take it. What ends a run that passed its step limit is not.
-    pub(crate) catchable: bool,
+    /// Why the call ended without an exception a script may catch, when it did: no `catch`
+    /// or `finally` block ran, and `value` is `undefined`.
+    pub terminated: Option<Terminated>,
 }
 
 impl Exception {
     /// `value`, thrown.
     pub fn new(value: Value) -> Exception {
-        let (at, catchable) = (None, true);
+        let (at, terminated) = (None, None);
         Exception {
             value,
             at,
-            catchable,
+            terminated,
+        }
+    }
+
+    /// The end of a call that ran out of what `why` names.
+    pub(crate) fn terminated(why: Terminated) -> Exception {
+        let (value, at, terminated) = (Value::UNDEFINED, None, Some(why));
+        Exception {
+            value,
+            at,
+            terminated,
         }
     }
 }
@@ -69,8 +83,14 @@ pub struct Runtime {
     /// The value and the position of the exception a handler took last: a `finally` block
     /// that throws the value on keeps the position.
     pub(crate) caught: Option<(u64, Box<Position>)>,
-    /// How many loop iterations and calls may still run; no bound when `None`.
-    pub(crate) steps: Option<u64>,
+    /// The fuel this runtime holds; drawn from `pool` when there is one.
+    fuel: u64,
+    pool: Option<Arc<FuelPool>>,
+    /// Every unit charged.
+    used: u64,
+    stop: Terminator,
+    /// How many slots the value stack may have.
+    pub(crate) stack_slots: usize,
     /// Where the running frame goes on after the instruction it is in.
     pub(crate) pc: usize,
     /// The symbols `Symbol.for` made, by their keys, and the key of each by its atom.
@@ -78,12 +98,18 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// A runtime with no realm yet.
+    /// A runtime with no realm yet, and no bound on its fuel or memory.
     pub fn new() -> Runtime {
+        Runtime::with_limits(Limits::default())
+    }
+
+    /// A runtime with no realm yet that runs within `limits`.
+    pub fn with_limits(limits: Limits) -> Runtime {
         let mut heap = Heap::new();
+        heap.set_cap(limits.memory);
         let atoms = AtomTable::new(&mut heap);
         let shapes = Shapes::new(&mut heap);
-        Runtime {
+        let mut rt = Runtime {
             heap,
             atoms,
             shapes,
@@ -93,10 +119,20 @@ impl Runtime {
             frames: Vec::new(),
             reentries: 0,
             caught: None,
-            steps: None,
+            fuel: 0,
+            pool: None,
+            used: 0,
+            stop: Terminator::default(),
+            stack_slots: limits.stack_slots as usize,
             pc: 0,
             symbol_registry: Default::default(),
+        };
+        match limits.fuel {
+            Fuel::Unlimited => rt.fuel = u64::MAX,
+            Fuel::Units(units) => rt.fuel = units,
+            Fuel::Pool(pool) => rt.pool = Some(pool),
         }
+        rt
     }
 
     /// Drops the atoms nothing names any more, once a cycle pass has run since the last
@@ -124,33 +160,77 @@ impl Runtime {
         }
     }
 
-    /// Bounds how many loop iterations and calls the runtime may run from now on. Past the
-    /// bound the running script ends with an error no `catch` takes.
-    // shortcut: what a test run needs to end a script that loops for ever; the embedder's
-    // fuel replaces it.
-    pub fn set_step_limit(&mut self, steps: Option<u64>) {
-        self.steps = steps;
+    /// Gives the runtime `units` of fuel in place of what it has left, or, when it draws
+    /// from a pool, that many before it draws again.
+    pub fn refuel(&mut self, units: u64) {
+        self.fuel = units;
     }
 
-    /// Counts one loop iteration or call against the step limit.
-    pub(crate) fn step_taken(&mut self) -> Result<(), Exception> {
-        match &mut self.steps {
-            Some(0) => {
-                let mut stopped = self.range_error("the step limit was reached");
-                stopped.catchable = false;
-                Err(stopped)
-            }
-            Some(steps) => {
-                *steps -= 1;
-                Ok(())
-            }
-            None => Ok(()),
+    /// How many units of fuel the runtime was charged, the one it ran out on included.
+    pub fn fuel_used(&self) -> u64 {
+        self.used
+    }
+
+    /// What stops this runtime from another thread.
+    pub fn terminator(&self) -> Terminator {
+        self.stop.clone()
+    }
+
+    /// Charges `units` of fuel. Fails, ending the running call, when the fuel runs out, when
+    /// the accounted size passed the cap, or when the runtime was asked to stop.
+    pub(crate) fn charge(&mut self, units: u64) -> Result<(), Exception> {
+        self.used += units;
+        if self.stop.0.load(Ordering::Relaxed) {
+            return Err(Exception::terminated(Terminated::Stopped));
         }
+        if self.heap.over_cap() {
+            return Err(Exception::terminated(Terminated::Memory));
+        }
+        if let Some(left) = self.fuel.checked_sub(units) {
+            self.fuel = left;
+            return Ok(());
+        }
+        if let Some(pool) = &self.pool {
+            while self.fuel < units {
+                match pool.draw(BATCH.max(units - self.fuel)) {
+                    0 => break,
+                    drawn => self.fuel += drawn,
+                }
+            }
+            if self.fuel >= units {
+                self.fuel -= units;
+                return Ok(());
+            }
+        }
+        self.fuel = 0;
+        Err(Exception::terminated(Terminated::Fuel))
+    }
+
+    /// What the outermost call into the runtime ends with: a stop is over once it ended a
+    /// call, and the cells a call that ran out of memory left in cycles are freed.
+    pub(crate) fn settle(&mut self, completion: Completion) -> Completion {
+        if self.frames.is_empty()
+            && let Err(Exception {
+                terminated: Some(why),
+                ..
+            }) = &completion
+        {
+            match why {
+                Terminated::Stopped => self.stop.0.store(false, Ordering::Relaxed),
+                Terminated::Memory => {
+                    self.collect();
+                    self.heap.clear_over_cap();
+                }
+                Terminated::Fuel => {}
+            }
+        }
+        completion
     }
 
     /// Compiles `text`, the source called `name`, without running it. A source that is not
     /// a program throws a `SyntaxError` whose position is where it stops being one.
     pub fn compile(&mut self, name: &str, text: &str, goal: Goal) -> Result<Ref<Code>, Exception> {
+        self.charge(text.len() as u64)?;
         compile(self, name, text, goal).map_err(|(error, source)| {
             let (line, column) = source.position(error.offset);
             let mut exception = self.syntax_error(&error.message);
@@ -166,6 +246,11 @@ impl Runtime {
 
     /// Runs `text`, the source called `name`, as a script of the current realm.
     pub fn eval(&mut self, name: &str, text: &str) -> Completion {
+        let completion = self.eval_script(name, text);
+        self.settle(completion)
+    }
+
+    fn eval_script(&mut self, name: &str, text: &str) -> Completion {
         let code = self.compile(name, text, Goal::Script)?;
         self.declare_globals(&code.globals)?;
         let this = self.global().into();

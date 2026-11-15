@@ -95,8 +95,8 @@ pub(crate) fn function_to_string(call: &mut Call<'_>, this: Value, _: &[Value]) 
             rt.string("function "),
             rt.string("() {\n    [native code]\n}"),
         );
-        let start = rt.concat(&start, &name);
-        return Ok(rt.concat(&start, &end).into());
+        let start = rt.concat(&start, &name)?;
+        return Ok(rt.concat(&start, &end)?.into());
     };
     Ok(rt.string(&source).into())
 }

@@ -463,8 +463,8 @@ pub(super) fn to_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Comple
         Some(tag) => tag,
         None => rt.string(builtin),
     };
-    let start = rt.concat(&start, &tag);
-    Ok(rt.concat(&start, &end).into())
+    let start = rt.concat(&start, &tag)?;
+    Ok(rt.concat(&start, &end)?.into())
 }
 
 fn to_locale_string(call: &mut Call<'_>, this: Value, _: &[Value]) -> Completion {
