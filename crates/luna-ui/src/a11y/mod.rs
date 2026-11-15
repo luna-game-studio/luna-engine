@@ -435,6 +435,8 @@ struct Reader {
     focus: NodeId,
     /// Change logs of what descriptions read, from the reader's last whole tree on.
     watch: ChangeFeed,
+    /// The language the reader's copy is in.
+    language: String,
 }
 
 impl A11y {
@@ -537,6 +539,7 @@ impl Reader {
             request: None,
             focus: WINDOW_NODE,
             watch: ChangeFeed::default(),
+            language: String::new(),
         }
     }
 
@@ -548,12 +551,15 @@ impl Reader {
         requests: u32,
         announced: bool,
     ) -> Option<TreeUpdate> {
+        let language = luna_i18n::language(registry);
+        let switched = self.language != language;
+        self.language = language;
         if self.request != Some(requests) {
             self.request = Some(requests);
             self.watch.start(registry, watch);
             self.whole(registry)
         } else {
-            self.changes(registry, announced)
+            self.changes(registry, announced, switched)
         }
     }
 
@@ -571,15 +577,26 @@ impl Reader {
     }
 
     /// The nodes whose description changed since the last frame, or none when nothing did.
-    fn changes(&mut self, registry: &mut Registry, announced: bool) -> Option<TreeUpdate> {
+    /// `switched`: the language changed, and the words descriptions build follow it, so every
+    /// node the reader holds is described again.
+    fn changes(
+        &mut self,
+        registry: &mut Registry,
+        announced: bool,
+        switched: bool,
+    ) -> Option<TreeUpdate> {
         let dirty = match self.watch.poll(registry, watch) {
             Poll::Changed(dirty) => dirty,
             Poll::Nothing => Vec::new(),
             Poll::Missed => return self.whole(registry),
         };
+        let mut check: Vec<Entity> = Vec::new();
+        if switched {
+            let held = self.sent.keys().filter_map(|&id| entity_of(id));
+            check.extend(held.filter(|&e| registry.contains(e)));
+        }
+        let mut seen: HashSet<Entity> = check.iter().copied().collect();
         // A change can show in the node, its parent's children and its children's state.
-        let mut seen = HashSet::new();
-        let mut check = Vec::new();
         for e in dirty {
             if !registry.contains(e) {
                 continue;

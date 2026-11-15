@@ -712,7 +712,9 @@ fn menu(registry: &mut Registry, e: Entity) -> Option<Entity> {
     registry.get_mut::<UiWindow>(m)?.owner = Some(e);
     for item in MENU {
         match item {
-            Some((option, label)) => widgets::menu::add_item(registry, m, label, option as i64),
+            Some((option, key)) => {
+                widgets::menu::add_item(registry, m, luna_i18n::msg(key), option as i64)
+            }
             None => widgets::menu::add_separator(registry, m, "", -1),
         }
         .ok()?;

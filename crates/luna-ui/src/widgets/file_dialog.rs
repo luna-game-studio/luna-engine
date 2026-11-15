@@ -20,6 +20,7 @@ use std::cmp::Ordering;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use luna_ecs::{Entity, EventCursor, Registry, Symbol, component};
+use luna_i18n::{Text, args, msg};
 use luna_platform::{FileDialogRequest, fs};
 use luna_platform_module::{INPUT_PRESSED, INPUT_REPEAT, InputEvent};
 
@@ -76,22 +77,24 @@ pub const NAME_BLOB: &str = "luna-ui::node_name";
 
 const MAX_RECENTS: usize = 20;
 
+/// The sort menu's items, by `SORT_*`.
 const SORT_TEXTS: [&str; 6] = [
-    "Sort by Name (Ascending)",
-    "Sort by Name (Descending)",
-    "Sort by Type (Ascending)",
-    "Sort by Type (Descending)",
-    "Sort by Modified Time (Newest First)",
-    "Sort by Modified Time (Oldest First)",
+    "ui.file_dialog.sort.name",
+    "ui.file_dialog.sort.name_reverse",
+    "ui.file_dialog.sort.type",
+    "ui.file_dialog.sort.type_reverse",
+    "ui.file_dialog.sort.modified",
+    "ui.file_dialog.sort.modified_reverse",
 ];
 
-/// Godot's titles per mode; luna draws no window titles yet, the native dialog shows them.
+/// The messages of Godot's titles per mode; luna draws no window titles yet, the native dialog
+/// and a reader get them.
 pub(crate) const TITLES: [&str; 5] = [
-    "Open a File",
-    "Open File(s)",
-    "Open a Directory",
-    "Open a File or Directory",
-    "Save a File",
+    "ui.file_dialog.title.open_file",
+    "ui.file_dialog.title.open_files",
+    "ui.file_dialog.title.open_dir",
+    "ui.file_dialog.title.open_any",
+    "ui.file_dialog.title.save_file",
 ];
 
 component! {
@@ -309,8 +312,16 @@ fn set_blob(registry: &mut Registry, e: Entity, name: &str, s: &str) -> bool {
     registry.set_blob(e, id, s.as_bytes().to_vec())
 }
 
-fn set_text(registry: &mut Registry, e: Entity, s: &str) {
-    set_blob(registry, e, TEXT_BLOB, s);
+/// Writes what `e` shows when it differs: plain text into its blob, or a message bound.
+fn set_text(registry: &mut Registry, e: Entity, s: impl Into<Text>) {
+    match s.into() {
+        Text::Plain(s) => {
+            set_blob(registry, e, TEXT_BLOB, &s);
+        }
+        message => {
+            text::set_text(registry, e, message);
+        }
+    }
 }
 
 fn lines(s: &str) -> Vec<String> {
@@ -625,9 +636,10 @@ fn expand(registry: &mut Registry, e: Entity, axis: usize) {
     let _ = set_size_flags(registry, e, axis, SIZE_FILL | SIZE_EXPAND);
 }
 
-fn label(registry: &mut Registry, parent: Entity, s: &str, header: bool) -> Entity {
+/// A label showing message `key`; a heading with `header`.
+fn label(registry: &mut Registry, parent: Entity, key: &str, header: bool) -> Entity {
     let l = node(registry, "label", parent);
-    set_text(registry, l, s);
+    set_text(registry, l, msg(key));
     if header {
         let v = registry.intern("HeaderSmall").0;
         registry.get_mut::<UiStyle>(l).unwrap().variation = v;
@@ -640,12 +652,14 @@ fn labelled(registry: &mut Registry, field: Entity, label: Entity) {
     a11y::set_relations(registry, field, &[(a11y::REL_LABELLED_BY, label)]);
 }
 
-/// A flat icon button with `tooltip`; a toggle one with `toggle`.
+/// A flat icon button with message `tooltip` (none when empty); a toggle one with `toggle`.
 fn tool(registry: &mut Registry, parent: Entity, tooltip: &str, toggle: bool) -> Entity {
     let b = node(registry, "button", parent);
     let v = registry.intern("FlatButton").0;
     registry.get_mut::<UiStyle>(b).unwrap().variation = v;
-    set_blob(registry, b, TOOLTIP_BLOB, tooltip);
+    if !tooltip.is_empty() {
+        input::set_tooltip(registry, b, msg(tooltip));
+    }
     registry.get_mut::<UiPressable>(b).unwrap().toggle_mode = toggle;
     b
 }
@@ -657,7 +671,7 @@ fn list(registry: &mut Registry, parent: Entity) -> Entity {
 }
 
 /// A dialog window of `kind` showing `text`, owned by file dialog `d`.
-fn child_dialog(registry: &mut Registry, d: Entity, kind: &str, text: &str) -> Entity {
+fn child_dialog(registry: &mut Registry, d: Entity, kind: &str, text: impl Into<Text>) -> Entity {
     let c = spawn(registry, kind, None).expect("dialog kinds are defined");
     registry.get_mut::<UiWindow>(c).unwrap().owner = Some(d);
     let part = registry.intern("file_dialog_child").0;
@@ -691,17 +705,17 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
     );
 
     let top = node(registry, "hbox", main);
-    let back = tool(registry, top, "Go to previous folder.", false);
-    let forward = tool(registry, top, "Go to next folder.", false);
-    let up = tool(registry, top, "Go to parent folder.", false);
-    let path_label = label(registry, top, "Path:", false);
+    let back = tool(registry, top, "ui.file_dialog.back", false);
+    let forward = tool(registry, top, "ui.file_dialog.forward", false);
+    let up = tool(registry, top, "ui.file_dialog.up", false);
+    let path_label = label(registry, top, "ui.file_dialog.path", false);
     let path = node(registry, "line_edit", top);
     labelled(registry, path, path_label);
     expand(registry, path, 0);
-    let refresh = tool(registry, top, "Refresh files.", false);
-    let favorite = tool(registry, top, "(Un)favorite current folder.", true);
+    let refresh = tool(registry, top, "ui.file_dialog.refresh", false);
+    let favorite = tool(registry, top, "ui.file_dialog.favorite", true);
     node(registry, "vseparator", top);
-    let new_folder = tool(registry, top, "Create a new folder.", false);
+    let new_folder = tool(registry, top, "ui.file_dialog.new_folder", false);
 
     let split = node(registry, "hsplit", main);
     expand(registry, split, 1);
@@ -709,53 +723,43 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
     let favorites_box = node(registry, "vbox", places);
     expand(registry, favorites_box, 1);
     let head = node(registry, "hbox", favorites_box);
-    let l = label(registry, head, "Favorites:", true);
+    let l = label(registry, head, "ui.file_dialog.favorites", true);
     expand(registry, l, 0);
     let favorite_up = tool(registry, head, "", false);
     let favorite_down = tool(registry, head, "", false);
-    a11y::set_name(registry, favorite_up, "Move the favorite up");
-    a11y::set_name(registry, favorite_down, "Move the favorite down");
+    a11y::set_name(registry, favorite_up, msg("ui.file_dialog.favorite_up"));
+    a11y::set_name(registry, favorite_down, msg("ui.file_dialog.favorite_down"));
     let favorites = list(registry, favorites_box);
     labelled(registry, favorites, l);
     let recents_box = node(registry, "vbox", places);
     expand(registry, recents_box, 1);
-    let recents_label = label(registry, recents_box, "Recent:", true);
+    let recents_label = label(registry, recents_box, "ui.file_dialog.recent", true);
     let recents = list(registry, recents_box);
     labelled(registry, recents, recents_label);
 
     let files_box = node(registry, "vbox", split);
     expand(registry, files_box, 0);
     let lower = node(registry, "hbox", files_box);
-    let files_label = label(registry, lower, "Directories & Files:", true);
+    let files_label = label(registry, lower, "ui.file_dialog.files", true);
     expand(registry, files_label, 0);
-    let hidden = tool(
-        registry,
-        lower,
-        "Toggle the visibility of hidden files.",
-        true,
-    );
+    let hidden = tool(registry, lower, "ui.file_dialog.hidden", true);
     node(registry, "vseparator", lower);
     let group = registry.spawn((UiButtonGroup::default(),));
-    let thumbnails = tool(registry, lower, "View items as a grid of thumbnails.", true);
-    let list_mode = tool(registry, lower, "View items as a list.", true);
+    let thumbnails = tool(registry, lower, "ui.file_dialog.thumbnails", true);
+    let list_mode = tool(registry, lower, "ui.file_dialog.list", true);
     for b in [thumbnails, list_mode] {
         registry.get_mut::<UiPressable>(b).unwrap().group = Some(group);
     }
     node(registry, "vseparator", lower);
-    let find = tool(
-        registry,
-        lower,
-        "Toggle the visibility of the filter for file names.",
-        true,
-    );
+    let find = tool(registry, lower, "ui.file_dialog.find", true);
     let sort = node(registry, "menu_button", lower);
     let v = registry.intern("FlatMenuButton").0;
     registry.get_mut::<UiStyle>(sort).unwrap().variation = v;
     registry.get_mut::<UiButton>(sort).unwrap().flat = false;
-    set_blob(registry, sort, TOOLTIP_BLOB, "Sort files");
+    input::set_tooltip(registry, sort, msg("ui.file_dialog.sort"));
     let menu = menu_button::button_popup(registry, sort).expect("a menu button has a menu");
     for (id, t) in SORT_TEXTS.iter().enumerate() {
-        menu::add_check_item(registry, menu, t, id as i64, CHECKABLE_RADIO).expect("a menu");
+        menu::add_check_item(registry, menu, msg(*t), id as i64, CHECKABLE_RADIO).expect("a menu");
     }
 
     let files = list(registry, files_box);
@@ -791,12 +795,17 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
         .get_mut::<UiCanvas>(filename_filter_row)
         .unwrap()
         .visible = false;
-    let filter_label = label(registry, filename_filter_row, "Filter:", false);
+    let filter_label = label(
+        registry,
+        filename_filter_row,
+        "ui.file_dialog.filter",
+        false,
+    );
     let filename_filter = node(registry, "line_edit", filename_filter_row);
     labelled(registry, filename_filter, filter_label);
     expand(registry, filename_filter, 0);
     let file_row = node(registry, "hbox", files_box);
-    let file_label = label(registry, file_row, "File:", false);
+    let file_label = label(registry, file_row, "ui.file_dialog.file", false);
     let filename = node(registry, "line_edit", file_row);
     labelled(registry, filename, file_label);
     expand(registry, filename, 0);
@@ -820,14 +829,19 @@ fn ensure_parts(registry: &mut Registry, d: Entity) -> Option<UiFileDialogParts>
         registry,
         d,
         "accept_dialog",
-        "Invalid extension, or empty filename.",
+        msg("ui.file_dialog.invalid_name"),
     );
     let make_dir = child_dialog(registry, d, "confirmation_dialog", "");
     let vb = node(registry, "vbox", make_dir);
-    let name_label = label(registry, vb, "Name:", false);
+    let name_label = label(registry, vb, "ui.file_dialog.name", false);
     let make_dir_name = node(registry, "line_edit", vb);
     labelled(registry, make_dir_name, name_label);
-    let make_dir_error = child_dialog(registry, d, "accept_dialog", "Could not create folder.");
+    let make_dir_error = child_dialog(
+        registry,
+        d,
+        "accept_dialog",
+        msg("ui.file_dialog.folder_failed"),
+    );
 
     let p = UiFileDialogParts {
         main: Some(main),
@@ -1034,7 +1048,7 @@ fn key(v: impl Hash) -> u64 {
 /// Rebuilds the filter option button from the filters (Godot's `update_filters`).
 fn update_filters(registry: &mut Registry, filter: Entity, filters: &[String]) {
     let _ = menu_button::option_clear(registry, filter);
-    let add = |registry: &mut Registry, t: &str| {
+    let add = |registry: &mut Registry, t: Text| {
         let _ = menu_button::option_add_item(registry, filter, t, None, -1);
     };
     if filters.len() > 1 {
@@ -1048,17 +1062,18 @@ fn update_filters(registry: &mut Registry, filter: Entity, filters: &[String]) {
         if filters.len() > 5 {
             all += ", ...";
         }
-        add(registry, &format!("All Recognized ({all})"));
+        let recognized = msg("ui.file_dialog.filters.recognized");
+        add(registry, recognized.with(args! { filters: all }).into());
     }
     for f in filters {
         let mut it = f.split(';').map(str::trim);
         let flt = it.next().unwrap_or("");
         match it.next().filter(|d| !d.is_empty()) {
-            Some(desc) => add(registry, &format!("{desc} ({flt})")),
-            None => add(registry, &format!("({flt})")),
+            Some(desc) => add(registry, format!("{desc} ({flt})").into()),
+            None => add(registry, format!("({flt})").into()),
         }
     }
-    add(registry, "All Files (*.*)");
+    add(registry, msg("ui.file_dialog.filters.all").into());
 }
 
 /// Lists the current folder in the file list (Godot's `update_file_list`).
@@ -1104,11 +1119,7 @@ fn update_file_list(registry: &mut Registry, d: Entity, fd: &UiFileDialog, p: &U
     let dir = current_dir(registry, d);
     let listing = fs::read_dir(&dir);
     if let Some(m) = p.message {
-        set_text(
-            registry,
-            m,
-            "You don't have permission to access contents of this folder.",
-        );
+        set_text(registry, m, msg("ui.file_dialog.no_permission"));
         set_shown(registry, m, listing.is_err());
     }
     let entries: Vec<_> = listing
@@ -1400,8 +1411,8 @@ fn action(registry: &mut Registry, d: Entity, cause: u32) {
         None => popup_child(registry, p.invalid),
         Some(f) if fd.customization & CUSTOMIZE_OVERWRITE_WARNING != 0 && fs::is_file(&f) => {
             if let Some(c) = p.confirm_save {
-                let msg = format!("File \"{f}\" already exists.\nDo you want to overwrite it?");
-                set_text(registry, c, &msg);
+                let overwrite = msg("ui.file_dialog.overwrite");
+                set_text(registry, c, overwrite.with(args! { file: f.as_str() }));
             }
             popup_child(registry, p.confirm_save);
         }
@@ -1888,10 +1899,12 @@ fn keep(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
     let sel = selection(registry, p);
     let mode = fd.file_mode;
     let ok_text = match (mode, sel.first()) {
-        (FILE_MODE_SAVE_FILE, _) => "Save",
-        (FILE_MODE_OPEN_DIR | FILE_MODE_OPEN_ANY, Some((_, true))) => "Select This Folder",
-        (FILE_MODE_OPEN_DIR, _) => "Select Current Folder",
-        _ => "Open",
+        (FILE_MODE_SAVE_FILE, _) => "ui.file_dialog.ok.save",
+        (FILE_MODE_OPEN_DIR | FILE_MODE_OPEN_ANY, Some((_, true))) => {
+            "ui.file_dialog.ok.select_this"
+        }
+        (FILE_MODE_OPEN_DIR, _) => "ui.file_dialog.ok.select_current",
+        _ => "ui.file_dialog.ok.open",
     };
     let disabled = match mode {
         FILE_MODE_OPEN_ANY | FILE_MODE_SAVE_FILE => false,
@@ -1902,7 +1915,7 @@ fn keep(registry: &mut Registry, d: Entity, p: &UiFileDialogParts) {
         }),
     };
     if let Some(ok) = dialog::dialog_ok_button(registry, d) {
-        set_text(registry, ok, ok_text);
+        set_text(registry, ok, msg(ok_text));
         set_disabled(registry, Some(ok), disabled);
     }
 }
@@ -1963,7 +1976,11 @@ pub(crate) fn popup_native(registry: &mut Registry, w: Entity) -> bool {
         })
         .collect();
     let request = FileDialogRequest {
-        title: TITLES[fd.file_mode.min(4) as usize].to_string(),
+        title: text::message(
+            registry,
+            TITLES[fd.file_mode.min(4) as usize],
+            Default::default(),
+        ),
         dir: current_dir(registry, w),
         file: current_file(registry, w),
         mode: fd.file_mode,

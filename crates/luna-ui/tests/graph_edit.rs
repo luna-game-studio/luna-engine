@@ -454,7 +454,7 @@ fn the_toolbar_zooms_and_toggles_the_grid_and_follows_the_graph_edit() {
     ui.get_mut::<UiGraphEdit>(g).show_grid = true;
     ui.get_mut::<UiGraphEdit>(g).zoom = 2.073_600_3;
     ui.step();
-    assert_eq!(text::text(ui.registry(), label), "207%");
+    assert_eq!(text::shown(ui.registry(), label), "207%");
     assert!(ui.get::<UiCanvas>(label).visible);
     assert!(widgets::button::is_pressed(ui.registry(), grid));
     assert!(ui.get::<widgets::button::UiPressable>(zoom_in).disabled);
