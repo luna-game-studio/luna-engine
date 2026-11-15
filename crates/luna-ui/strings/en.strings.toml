@@ -1,0 +1,509 @@
+# luna-ui's built-in text in English. Every id starts with `ui.`.
+
+# Dialogs.
+
+[ui.dialog.ok]
+text = "OK"
+description = "A dialog's accept button."
+
+[ui.dialog.cancel]
+text = "Cancel"
+description = "A dialog's cancel button."
+
+# The progress bar.
+
+[ui.progress.percent]
+text = "{value}%"
+description = "A progress bar's label; value is the percentage, a whole number."
+
+# The context menu of line edits, text edits and selectable rich text.
+
+[ui.edit.cut]
+text = "Cut"
+description = "An item of the context menu of line edits and text edits: moves the selected text to the clipboard."
+
+[ui.edit.copy]
+text = "Copy"
+description = "An item of the context menu of line edits, text edits and selectable rich text: copies the selected text."
+
+[ui.edit.paste]
+text = "Paste"
+description = "An item of the context menu of line edits and text edits: inserts the clipboard's text."
+
+[ui.edit.select_all]
+text = "Select All"
+description = "An item of the context menu of line edits, text edits and selectable rich text."
+
+[ui.edit.clear]
+text = "Clear"
+description = "An item of the context menu of line edits and text edits: deletes all the text."
+
+[ui.edit.undo]
+text = "Undo"
+description = "An item of the context menu of line edits and text edits: takes back the last edit."
+
+[ui.edit.redo]
+text = "Redo"
+description = "An item of the context menu of line edits and text edits: makes again the edit last taken back."
+
+# Key names in a menu item's shortcut, joined with +.
+
+[ui.key.ctrl]
+text = "Ctrl"
+description = "The Control key in a menu item's shortcut, as in Ctrl+S."
+
+[ui.key.shift]
+text = "Shift"
+description = "The Shift key in a menu item's shortcut, as in Ctrl+Shift+S."
+
+[ui.key.alt]
+text = "Alt"
+description = "The Alt key in a menu item's shortcut, as in Alt+F4."
+
+[ui.key.meta]
+text = "Meta"
+description = "The Meta key (the Windows or Super key) in a menu item's shortcut, as in Meta+E."
+
+[ui.key.command]
+text = "Command"
+description = "The Command key of Apple keyboards in a menu item's shortcut, as in Command+S."
+
+# The graph edit's toolbar.
+
+[ui.graph.zoom]
+text = "{value}%"
+description = "The graph edit toolbar's zoom label; value is the zoom in percent, a whole number."
+
+[ui.graph.zoom_out]
+text = "Zoom Out"
+description = "The tooltip of the graph edit toolbar's zoom-out button."
+
+[ui.graph.zoom_reset]
+text = "Zoom Reset"
+description = "The tooltip of the graph edit toolbar's button that sets the zoom back to 100%."
+
+[ui.graph.zoom_in]
+text = "Zoom In"
+description = "The tooltip of the graph edit toolbar's zoom-in button."
+
+[ui.graph.grid]
+text = "Toggle the visual grid."
+description = "The tooltip of the graph edit toolbar's button that shows or hides the grid."
+
+[ui.graph.snapping]
+text = "Toggle snapping to the grid."
+description = "The tooltip of the graph edit toolbar's button that turns snapping dragged nodes to the grid on or off."
+
+[ui.graph.snapping_distance]
+text = "Change the snapping distance."
+description = "The tooltip of the graph edit toolbar's number field for the grid's spacing."
+
+[ui.graph.minimap]
+text = "Toggle the graph minimap."
+description = "The tooltip of the graph edit toolbar's button that shows or hides the minimap."
+
+[ui.graph.arrange]
+text = "Automatically arrange selected nodes."
+description = "The tooltip of the graph edit toolbar's button that lays out the selected nodes."
+
+# The file dialog.
+
+[ui.file_dialog.title.open_file]
+text = "Open a File"
+description = "The file dialog's title when it opens one file; the system's native dialog shows it too."
+
+[ui.file_dialog.title.open_files]
+text = "Open File(s)"
+description = "The file dialog's title when it opens one file or several; the system's native dialog shows it too."
+
+[ui.file_dialog.title.open_dir]
+text = "Open a Directory"
+description = "The file dialog's title when it opens a folder; the system's native dialog shows it too."
+
+[ui.file_dialog.title.open_any]
+text = "Open a File or Directory"
+description = "The file dialog's title when it opens a file or a folder; the system's native dialog shows it too."
+
+[ui.file_dialog.title.save_file]
+text = "Save a File"
+description = "The file dialog's title when it saves a file; the system's native dialog shows it too."
+
+[ui.file_dialog.back]
+text = "Go to previous folder."
+description = "The tooltip of the file dialog's back button."
+
+[ui.file_dialog.forward]
+text = "Go to next folder."
+description = "The tooltip of the file dialog's forward button."
+
+[ui.file_dialog.up]
+text = "Go to parent folder."
+description = "The tooltip of the file dialog's button that opens the folder holding the current one."
+
+[ui.file_dialog.refresh]
+text = "Refresh files."
+description = "The tooltip of the file dialog's refresh button."
+
+[ui.file_dialog.favorite]
+text = "(Un)favorite current folder."
+description = "The tooltip of the file dialog's button that adds the current folder to the favourites, or takes it out."
+
+[ui.file_dialog.new_folder]
+text = "Create a new folder."
+description = "The tooltip of the file dialog's new-folder button."
+
+[ui.file_dialog.hidden]
+text = "Toggle the visibility of hidden files."
+description = "The tooltip of the file dialog's button that shows or hides hidden files."
+
+[ui.file_dialog.thumbnails]
+text = "View items as a grid of thumbnails."
+description = "The tooltip of the file dialog's button that shows the files as a grid of large icons."
+
+[ui.file_dialog.list]
+text = "View items as a list."
+description = "The tooltip of the file dialog's button that shows the files as a list."
+
+[ui.file_dialog.find]
+text = "Toggle the visibility of the filter for file names."
+description = "The tooltip of the file dialog's button that shows or hides the field filtering the files by name."
+
+[ui.file_dialog.sort]
+text = "Sort files"
+description = "The tooltip of the file dialog's sort menu button."
+
+[ui.file_dialog.sort.name]
+text = "Sort by Name (Ascending)"
+description = "An item of the file dialog's sort menu."
+
+[ui.file_dialog.sort.name_reverse]
+text = "Sort by Name (Descending)"
+description = "An item of the file dialog's sort menu."
+
+[ui.file_dialog.sort.type]
+text = "Sort by Type (Ascending)"
+description = "An item of the file dialog's sort menu: by file extension."
+
+[ui.file_dialog.sort.type_reverse]
+text = "Sort by Type (Descending)"
+description = "An item of the file dialog's sort menu: by file extension."
+
+[ui.file_dialog.sort.modified]
+text = "Sort by Modified Time (Newest First)"
+description = "An item of the file dialog's sort menu."
+
+[ui.file_dialog.sort.modified_reverse]
+text = "Sort by Modified Time (Oldest First)"
+description = "An item of the file dialog's sort menu."
+
+[ui.file_dialog.path]
+text = "Path:"
+description = "The label of the file dialog's field holding the current folder."
+
+[ui.file_dialog.favorites]
+text = "Favorites:"
+description = "The heading of the file dialog's list of favourite folders."
+
+[ui.file_dialog.recent]
+text = "Recent:"
+description = "The heading of the file dialog's list of folders opened lately."
+
+[ui.file_dialog.files]
+text = "Directories & Files:"
+description = "The heading of the file dialog's list of the current folder's folders and files."
+
+[ui.file_dialog.filter]
+text = "Filter:"
+description = "The label of the file dialog's field filtering the files by name."
+
+[ui.file_dialog.file]
+text = "File:"
+description = "The label of the file dialog's file name field."
+
+[ui.file_dialog.name]
+text = "Name:"
+description = "The label of the name field in the file dialog's new-folder dialog."
+
+[ui.file_dialog.favorite_up]
+text = "Move the favorite up"
+description = "The accessibility name of the button moving the selected favourite folder up the list."
+
+[ui.file_dialog.favorite_down]
+text = "Move the favorite down"
+description = "The accessibility name of the button moving the selected favourite folder down the list."
+
+[ui.file_dialog.filters.recognized]
+text = "All Recognized ({filters})"
+description = "The first item of the file type list when the dialog has several file types; filters is their first five patterns, separated by commas."
+
+[ui.file_dialog.filters.all]
+text = "All Files (*.*)"
+description = "The last item of the file type list: every file, whatever its type."
+
+[ui.file_dialog.no_permission]
+text = "You don't have permission to access contents of this folder."
+description = "Shown in the file list when the current folder cannot be read."
+
+[ui.file_dialog.invalid_name]
+text = "Invalid extension, or empty filename."
+description = "A dialog's message when the file name to save is empty or has an extension no file type allows."
+
+[ui.file_dialog.overwrite]
+text = "File \"{file}\" already exists.\nDo you want to overwrite it?"
+description = "A confirmation dialog's message before saving over a file; file is its path."
+
+[ui.file_dialog.folder_failed]
+text = "Could not create folder."
+description = "A dialog's message when the new folder could not be made."
+
+[ui.file_dialog.ok.open]
+text = "Open"
+description = "The file dialog's accept button when it opens files."
+
+[ui.file_dialog.ok.save]
+text = "Save"
+description = "The file dialog's accept button when it saves a file."
+
+[ui.file_dialog.ok.select_this]
+text = "Select This Folder"
+description = "The file dialog's accept button when a folder is selected in the list and the dialog opens folders."
+
+[ui.file_dialog.ok.select_current]
+text = "Select Current Folder"
+description = "The file dialog's accept button when nothing is selected and the dialog opens a folder: it takes the folder shown."
+
+# The colour picker.
+
+[ui.color_picker.mode]
+text = "Picker mode"
+description = "The accessibility name of the colour picker's menu button choosing the sliders' mode."
+
+[ui.color_picker.mode.rgb]
+text = "RGB"
+description = "A colour picker mode, on a tab and in the mode menu: red, green and blue sliders."
+
+[ui.color_picker.mode.hsv]
+text = "HSV"
+description = "A colour picker mode, on a tab and in the mode menu: hue, saturation and value sliders."
+
+[ui.color_picker.mode.linear]
+text = "Linear"
+description = "A colour picker mode, on a tab and in the mode menu: red, green and blue sliders in linear light."
+
+[ui.color_picker.mode.okhsl]
+text = "OKHSL"
+description = "A colour picker mode in the mode menu: hue, saturation and lightness sliders in the OKHSL colour space."
+
+[ui.color_picker.colorized]
+text = "Colorized Sliders"
+description = "An item of the colour picker's mode menu that paints each slider in the colours it reaches."
+
+[ui.color_picker.shape]
+text = "Picker shape"
+description = "The accessibility name of the colour picker's menu button choosing the shape it picks colours on."
+
+[ui.color_picker.shape.hsv_rectangle]
+text = "HSV Rectangle"
+description = "An item of the colour picker's shape menu: a saturation and value square with a hue bar."
+
+[ui.color_picker.shape.hsv_wheel]
+text = "HSV Wheel"
+description = "An item of the colour picker's shape menu: a hue ring around a saturation and value square."
+
+[ui.color_picker.shape.vhs_circle]
+text = "VHS Circle"
+description = "An item of the colour picker's shape menu: a hue and saturation circle with a value bar."
+
+[ui.color_picker.shape.okhsl_circle]
+text = "OKHSL Circle"
+description = "An item of the colour picker's shape menu: an OKHSL hue and saturation circle with a lightness bar."
+
+[ui.color_picker.shape.ok_hs_rectangle]
+text = "OK HS Rectangle"
+description = "An item of the colour picker's shape menu: an OKHSL hue and saturation rectangle with a lightness bar."
+
+[ui.color_picker.shape.ok_hl_rectangle]
+text = "OK HL Rectangle"
+description = "An item of the colour picker's shape menu: an OKHSL hue and lightness rectangle with a saturation bar."
+
+[ui.color_picker.letter.r]
+text = "R"
+description = "The label of the colour picker's red slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.g]
+text = "G"
+description = "The label of the colour picker's green slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.b]
+text = "B"
+description = "The label of the colour picker's blue slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.h]
+text = "H"
+description = "The label of the colour picker's hue slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.s]
+text = "S"
+description = "The label of the colour picker's saturation slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.v]
+text = "V"
+description = "The label of the colour picker's value slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.l]
+text = "L"
+description = "The label of the colour picker's lightness slider; one letter, the label is narrow."
+
+[ui.color_picker.letter.i]
+text = "I"
+description = "The label of the colour picker's intensity slider, which brightens a colour past white; one letter, the label is narrow."
+
+[ui.color_picker.letter.a]
+text = "A"
+description = "The label of the colour picker's alpha (opacity) slider; one letter, the label is narrow."
+
+[ui.color_picker.hex]
+text = "Hex"
+description = "The label of the colour picker's code field while it holds a hexadecimal code; short, the label is narrow."
+
+[ui.color_picker.expression]
+text = "Expr"
+description = "The label of the colour picker's code field while it holds an expression, as Color(2, 0, 0) for a colour too bright for a code; short, the label is narrow."
+
+[ui.color_picker.placeholder]
+text = "Hex code or named color"
+description = "The placeholder of the colour picker's code field: a hexadecimal code or a colour's name."
+
+[ui.color_picker.swatches]
+text = "Swatches"
+description = "The colour picker's button that shows or hides the saved colours."
+
+[ui.color_picker.recent]
+text = "Recent Colors"
+description = "The colour picker's button that shows or hides the colours used lately."
+
+[ui.color_picker.swatch]
+text = "Color: #{code}\nLMB: Apply color\nRMB: Remove preset"
+description = "The tooltip of a saved colour; code is its hexadecimal code. LMB and RMB are the left and right mouse buttons."
+
+[ui.color_picker.recent_swatch]
+text = "Color: #{code}\nLMB: Apply color"
+description = "The tooltip of a colour used lately; code is its hexadecimal code. LMB is the left mouse button."
+
+[ui.color_picker.pick]
+text = "Pick a color from the screen"
+description = "The accessibility name of the colour picker's eyedropper button."
+
+[ui.color_picker.add_swatch]
+text = "Add the color to the swatches"
+description = "The accessibility name of the colour picker's button saving the current colour."
+
+[ui.color_picker.copy_code]
+text = "Copy the color code"
+description = "The accessibility name of the colour picker's button copying the code field's text."
+
+[ui.color_picker.color]
+text = "Color #{code}"
+description = "The accessibility name of a saved colour or a colour picker button; code is the hexadecimal code."
+
+[ui.color_picker.plane.sv]
+text = "Saturation and value"
+description = "The accessibility name of the colour picker's square in the HSV rectangle and HSV wheel shapes."
+
+[ui.color_picker.plane.hsv]
+text = "Hue, saturation and value"
+description = "The accessibility name of the colour picker's wheel in the HSV wheel shape."
+
+[ui.color_picker.plane.hs]
+text = "Hue and saturation"
+description = "The accessibility name of the colour picker's circle or rectangle setting hue and saturation."
+
+[ui.color_picker.plane.hl]
+text = "Hue and lightness"
+description = "The accessibility name of the colour picker's rectangle setting hue and lightness."
+
+[ui.color_picker.channel.hue]
+text = "Hue"
+description = "The accessibility name of the colour picker's hue bar beside its square."
+
+[ui.color_picker.channel.saturation]
+text = "Saturation"
+description = "The accessibility name of the colour picker's saturation bar beside its rectangle."
+
+[ui.color_picker.channel.value]
+text = "Value"
+description = "The accessibility name of the colour picker's value (brightness) bar beside its circle."
+
+[ui.color_picker.channel.lightness]
+text = "Lightness"
+description = "The accessibility name of the colour picker's lightness bar beside its circle or rectangle."
+
+[ui.color_picker.component.hue]
+text = "hue {value} degrees"
+description = "Part of what a reader says of the colour picker's square or circle, joined by commas; value is the hue, 0 to 360."
+
+[ui.color_picker.component.saturation]
+text = "saturation {value}%"
+description = "Part of what a reader says of the colour picker's square or circle, joined by commas; value is a percentage."
+
+[ui.color_picker.component.value]
+text = "value {value}%"
+description = "Part of what a reader says of the colour picker's square or circle, joined by commas; value is the brightness, a percentage."
+
+[ui.color_picker.component.lightness]
+text = "lightness {value}%"
+description = "Part of what a reader says of the colour picker's square or circle, joined by commas; value is a percentage."
+
+# What a screen reader is told.
+
+[ui.a11y.folder]
+text = "folder"
+description = "What a reader says an entry of the file dialog's list is when it is a folder."
+
+[ui.a11y.file]
+text = "file"
+description = "What a reader says an entry of the file dialog's list is when it is a file."
+
+[ui.a11y.graph.edit_input]
+text = "Edit Input Port Connection"
+description = "A reader's action on a graph node: start or end a connection at the selected slot's input port."
+
+[ui.a11y.graph.edit_output]
+text = "Edit Output Port Connection"
+description = "A reader's action on a graph node: start or end a connection at the selected slot's output port."
+
+[ui.a11y.graph.follow_input]
+text = "Follow Input Port Connection"
+description = "A reader's action on a graph node: go to the node connected to the selected slot's input port."
+
+[ui.a11y.graph.follow_output]
+text = "Follow Output Port Connection"
+description = "A reader's action on a graph node: go to the node connected to the selected slot's output port."
+
+[ui.a11y.graph.slot]
+text = "slot {index} of {count}"
+description = "The start of what a reader says of a graph node's selected slot; index counts from 1, count is the node's slots."
+
+[ui.a11y.graph.input]
+text = "input port {type}"
+description = "Said of a graph slot after a comma: its input port; type is the port type's name."
+
+[ui.a11y.graph.output]
+text = "output port {type}"
+description = "Said of a graph slot after a comma: its output port; type is the port type's name."
+
+[ui.a11y.graph.connected]
+text = "connected to {nodes}"
+description = "Said after a port: the nodes it is connected to; nodes is their titles, separated by commas."
+
+[ui.a11y.video.playing]
+text = "playing"
+description = "What a reader says of a video player that plays."
+
+[ui.a11y.video.paused]
+text = "paused"
+description = "What a reader says of a video player that is paused."
+
+[ui.a11y.video.stopped]
+text = "stopped"
+description = "What a reader says of a video player that is stopped."

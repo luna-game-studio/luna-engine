@@ -1,0 +1,127 @@
+//! luna-ui's built-in text: its own string tables in English and Chinese, the words every
+//! widget shows or announces bound to them, and English where `luna.i18n` is not loaded.
+
+use luna_app::{Module, StringsFile};
+use luna_ecs::Entity;
+use luna_i18n::I18nModule;
+use luna_ui::testing::UiTestApp;
+use luna_ui::*;
+
+/// The UI harness with `luna.i18n`, showing `language`.
+fn ui_in(language: &str) -> UiTestApp {
+    luna_i18n::testing::set_system_languages(&["en-US"]);
+    let mut ui = UiTestApp::new();
+    ui.app.add_module(I18nModule::default()).unwrap();
+    switch(&mut ui, language);
+    ui
+}
+
+/// Asks for `tag` and runs the frame that switches to it.
+fn switch(ui: &mut UiTestApp, tag: &str) {
+    luna_i18n::set_language(ui.registry(), tag).unwrap();
+    ui.step();
+}
+
+/// Each message of luna-ui's table in `language`: its id and its fields, from the JSON the
+/// module hands `luna.i18n`.
+fn table(language: &str) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
+    let name = format!("strings/{language}.strings.toml");
+    let json = UiModule::default()
+        .strings()
+        .into_iter()
+        .find_map(|f| match f {
+            StringsFile::Embedded(path, json) if path == name => Some(json),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("luna.ui has no table {name}"));
+    let mut out = Vec::new();
+    let mut todo = vec![(String::new(), serde_json::from_str(json).unwrap())];
+    while let Some((id, value)) = todo.pop() {
+        let serde_json::Value::Object(fields) = value else {
+            continue;
+        };
+        if fields.get("text").is_some_and(|t| t.is_string()) {
+            out.push((id.clone(), fields.clone()));
+        }
+        for (k, v) in fields {
+            let id = if id.is_empty() {
+                k
+            } else {
+                format!("{id}.{k}")
+            };
+            todo.push((id, v));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn shown(ui: &mut UiTestApp, e: Entity) -> String {
+    text::shown(ui.registry(), e)
+}
+
+#[test]
+fn luna_ui_tables_pass_check_strings() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/strings");
+    let report = luna_i18n::testing::check_strings(dir, "ui.")
+        .unwrap_or_else(|problems| panic!("{}", problems.join("\n")));
+    let zh: Vec<_> = report
+        .languages
+        .iter()
+        .filter(|l| l.language == "zh-Hans")
+        .collect();
+    assert_eq!(zh.len(), 1, "a Chinese table");
+    assert!(
+        zh[0].missing.is_empty() && zh[0].stale.is_empty(),
+        "every message is translated and fresh: {zh:?}"
+    );
+    let english = table("en");
+    assert!(!english.is_empty());
+    let undescribed: Vec<&String> = english
+        .iter()
+        .filter(|(_, m)| {
+            m.get("description")
+                .and_then(|d| d.as_str())
+                .is_none_or(str::is_empty)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        undescribed.is_empty(),
+        "described in English: {undescribed:?}"
+    );
+}
+
+#[test]
+fn dialog_buttons_say_ok_and_cancel_in_the_active_language() {
+    let mut ui = ui_in("zh-Hans");
+    let d = spawn(ui.registry(), "confirmation_dialog", None).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let ok = dialog_ok_button(ui.registry(), d).unwrap();
+    let cancel = dialog_cancel_button(ui.registry(), d).unwrap();
+    assert_eq!(
+        (shown(&mut ui, ok), shown(&mut ui, cancel)),
+        ("确定".into(), "取消".into())
+    );
+    switch(&mut ui, "en");
+    assert_eq!(
+        (shown(&mut ui, ok), shown(&mut ui, cancel)),
+        ("OK".into(), "Cancel".into())
+    );
+}
+
+#[test]
+fn without_luna_i18n_built_in_text_reads_in_english() {
+    let mut ui = UiTestApp::new();
+    ui.step();
+    let d = spawn(ui.registry(), "confirmation_dialog", None).unwrap();
+    popup_centered(ui.registry(), d, [0.0; 2]).unwrap();
+    ui.step();
+    let ok = dialog_ok_button(ui.registry(), d).unwrap();
+    let cancel = dialog_cancel_button(ui.registry(), d).unwrap();
+    assert_eq!(
+        (shown(&mut ui, ok), shown(&mut ui, cancel)),
+        ("OK".into(), "Cancel".into())
+    );
+}

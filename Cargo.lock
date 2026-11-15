@@ -3119,6 +3119,7 @@ dependencies = [
  "log",
  "luna-abi",
  "luna-app",
+ "luna-data",
  "luna-ecs",
  "luna-i18n",
  "luna-platform",

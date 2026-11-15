@@ -617,7 +617,7 @@ fn set_column_text(
         }
         luna_i18n::Text::Message(m) => {
             text::set_args(registry, e, &format!("@{c}"), &m.args);
-            let shown = luna_i18n::text(registry, &m.key, m.args);
+            let shown = text::message(registry, &m.key, m.args);
             (m.key, shown)
         }
     };

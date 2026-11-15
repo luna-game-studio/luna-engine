@@ -16,6 +16,9 @@
 //!   text cache resolves them in the active language when they change and on every
 //!   `LanguageChanged`; a different result is measured and painted again. Paragraphs are
 //!   shaped in the active language.
+//! - **Built-in text**: luna-ui's own words are messages of its tables (`strings/`), ids
+//!   `ui.*`, bound or resolved by [`message`] like any other; without `luna.i18n` they read in
+//!   English.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -24,7 +27,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use luna_ecs::{BlobId, ChangeCursor, Component, Entity, EventCursor, Registry, component};
-use luna_i18n::{Args, LanguageChanged, Text};
+use luna_i18n::{Arg, Args, LanguageChanged, Text};
 use luna_text::{
     Direction, FontDb, FontId, FontSettings, Hinting, Paragraph, Spacing, SubpixelPositioning,
     TextStyle,
@@ -325,6 +328,69 @@ pub fn set_text(registry: &mut Registry, e: Entity, text: impl Into<Text>) -> bo
         }
         text => bind(registry, e, text, TEXT_BLOB, "", |t| &mut t.key),
     }
+}
+
+/// luna-ui's table in English, as its build script wrote it.
+const ENGLISH: &str = include_str!(concat!(env!("OUT_DIR"), "/strings/en.strings.toml.json"));
+
+/// Message `key` with `args` in the active language. luna-ui's own messages read in English
+/// where `luna.i18n` is not loaded (it then gives the key back), so a UI without it never shows
+/// their keys.
+pub(crate) fn message(registry: &Registry, key: &str, args: Args) -> String {
+    let resolved = luna_i18n::text(registry, key, args.clone());
+    if resolved != key {
+        return resolved;
+    }
+    english(key, &args).unwrap_or(resolved)
+}
+
+/// luna-ui's English message `key` with `args` inserted as written.
+// shortcut: numbers are inserted without grouping (`1500`, not `1,500`); only a UI without
+// luna.i18n reads this, so ask luna.i18n for the formatting if one ever needs it.
+fn english(key: &str, args: &Args) -> Option<String> {
+    static TEXTS: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+    let texts = TEXTS.get_or_init(|| {
+        let mut out = HashMap::new();
+        let mut todo = vec![(
+            String::new(),
+            serde_json::from_str(ENGLISH).unwrap_or_default(),
+        )];
+        while let Some((id, v)) = todo.pop() {
+            let serde_json::Value::Object(fields) = v else {
+                continue;
+            };
+            if let Some(serde_json::Value::String(t)) = fields.get("text") {
+                out.insert(id.clone(), t.clone());
+            }
+            let path = |k: String| match id.is_empty() {
+                true => k,
+                false => format!("{id}.{k}"),
+            };
+            todo.extend(fields.into_iter().map(|(k, v)| (path(k), v)));
+        }
+        out
+    });
+    let mut rest = texts.get(key)?.as_str();
+    let mut out = String::new();
+    while let Some(open) = rest.find('{') {
+        let Some(len) = rest[open..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let written = &rest[open..=open + len];
+        match args.get(&written[1..len]) {
+            Some(Arg::Int(i)) => out.push_str(&i.to_string()),
+            Some(Arg::Number(n)) => out.push_str(&n.to_string()),
+            Some(Arg::Str(s)) => out.push_str(s),
+            Some(Arg::Message(k)) => {
+                out.push_str(&english(k, &Args::default()).unwrap_or_default())
+            }
+            None => out.push_str(written),
+        }
+        rest = &rest[open + len + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 /// `e`'s text blob, what code wrote; empty when it has none.
@@ -1079,7 +1145,7 @@ fn resolve_bindings(registry: &mut Registry, t: &mut TextCache) {
 fn resolve_one(registry: &Registry, b: Blobs, e: Entity) -> Resolved {
     let ui = registry.get::<UiText>(e).copied().unwrap_or_default();
     let all = args_object(registry.blob(e, b.text_args));
-    let text = |key: &str, slot: &str| luna_i18n::text(registry, key, slot_args(&all, slot));
+    let text = |key: &str, slot: &str| message(registry, key, slot_args(&all, slot));
     let symbol = |s: u32, slot: &str| {
         let name = registry.symbol_name(Symbol(s)).filter(|k| !k.is_empty());
         name.filter(|_| s != 0).map(|k| text(k, slot))

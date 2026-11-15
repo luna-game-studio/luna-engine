@@ -7,9 +7,7 @@ use luna_ui::testing::UiTestApp;
 use luna_ui::*;
 
 fn text_of(ui: &mut UiTestApp, e: Entity) -> String {
-    let w = ui.registry();
-    let blob = w.register_blob(text::TEXT_BLOB);
-    String::from_utf8(w.blob(e, blob).unwrap_or_default().to_vec()).unwrap()
+    text::shown(ui.registry(), e)
 }
 
 fn set_text(ui: &mut UiTestApp, e: Entity, s: &str) {
