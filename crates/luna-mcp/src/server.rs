@@ -46,6 +46,8 @@ const LIST_TTL_MS: u64 = 3_600_000;
 
 pub struct Bridge {
     link: EngineLink,
+    /// The `lang` of docs calls that set none: `LUNA_DOCS_LANG`, read when the bridge starts.
+    lang: Option<String>,
 }
 
 /// Tool results the agent reads; protocol errors are only for unknown tools.
@@ -53,7 +55,14 @@ type ToolResult = Result<CallToolResult, ErrorData>;
 
 impl Bridge {
     pub fn new(link: EngineLink) -> Self {
-        Bridge { link }
+        Bridge { link, lang: None }
+    }
+
+    /// Serves docs in `lang` to calls that set none (`LUNA_DOCS_LANG`); English without it, or
+    /// when it is empty, as `LUNA_DOCS_LANG=` is.
+    pub fn with_lang(mut self, lang: Option<String>) -> Self {
+        self.lang = lang.filter(|l| !l.is_empty());
+        self
     }
 
     pub fn link(&self) -> &EngineLink {
@@ -72,17 +81,20 @@ impl Bridge {
                     "query": {"type": "string", "description": "Keywords or a short phrase, e.g. 'spawn entity', 'gbuffer format', 'hot reload module', '延迟渲染'."},
                     "kind": {"type": "string", "enum": ["any", "capability", "doc"], "default": "any"},
                     "module": {"type": "string", "description": "Only entries of this module, or capabilities of this area, e.g. 'luna.renderer' or 'render'."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT}
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
+                    "lang": {"type": "string", "description": "Language to read hits in, a BCP 47 tag: 'en' or 'zh-Hans' ('zh', 'zh-CN' reach 'zh-Hans'). Entries without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
             )
             .with_raw_output_schema(object(json!({"type": "object", "required": ["hits", "total"], "properties": {
-                "hits": {"type": "array", "items": {"type": "object", "required": ["id", "kind", "title", "summary", "score"], "properties": {
+                "hits": {"type": "array", "items": {"type": "object", "required": ["id", "kind", "title", "summary", "score", "lang"], "properties": {
                     "id": {"type": "string"},
                     "kind": {"type": "string", "enum": ["capability", "doc"]},
                     "title": {"type": "string"},
                     "summary": {"type": "string"},
-                    "score": {"type": "number"}
+                    "score": {"type": "number"},
+                    "lang": {"type": "string", "description": "The language the summary is in: 'en' or a translation's."},
+                    "stale": {"type": "boolean", "description": "Present and true when that translation was made from an older English text."}
                 }}},
                 "total": {"type": "integer", "description": "Matches before the limit."},
                 "note": {"type": "string", "description": "Present when capabilities could not be searched."}
@@ -113,7 +125,8 @@ impl Bridge {
                 json!({"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
                     "id": {"type": "string", "description": "Doc id from luna_search, e.g. 'doc:luna-scene::Transform'."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset to start at."},
-                    "max_chars": {"type": "integer", "minimum": 100, "maximum": MAX_CHARS, "default": DEFAULT_MAX_CHARS}
+                    "max_chars": {"type": "integer", "minimum": 100, "maximum": MAX_CHARS, "default": DEFAULT_MAX_CHARS},
+                    "lang": {"type": "string", "description": "Language to read the entry in, a BCP 47 tag: 'en' or 'zh-Hans'. Fields without a translation come in English. Default: the bridge's LUNA_DOCS_LANG, else 'en'."}
                 }}),
                 ToolAnnotations::new().read_only(true).open_world(false),
             ),
@@ -153,11 +166,34 @@ impl Bridge {
         )
     }
 
+    /// `args` with `lang`, the call's or else the bridge's, and whether it is the bridge's.
+    fn lang(&self, mut args: Value, lang: Option<String>) -> (Value, bool) {
+        let from_bridge = lang.is_none() && self.lang.is_some();
+        if let Some(lang) = lang.or_else(|| self.lang.clone()) {
+            args["lang"] = json!(lang);
+        }
+        (args, from_bridge)
+    }
+
     /// Runs one of the engine's `docs.*` capabilities; failures are tool errors for the agent.
-    async fn docs(&self, id: &str, args: Value) -> Result<Value, CallToolResult> {
+    /// With `bridge_lang`, arguments the engine refuses name `LUNA_DOCS_LANG`, which set `lang`.
+    async fn docs(
+        &self,
+        id: &str,
+        args: Value,
+        bridge_lang: bool,
+    ) -> Result<Value, CallToolResult> {
         match self.link.invoke(id, args).await {
             Ok(v) => Ok(v),
             Err(InvokeError::NoEngine) => Err(error(self.no_engine())),
+            Err(InvokeError::Engine {
+                code: -32602,
+                message,
+                ..
+            }) if bridge_lang => {
+                let lang = self.lang.as_deref().unwrap_or("");
+                Err(error(format!("{message} (from LUNA_DOCS_LANG={lang})")))
+            }
             Err(InvokeError::Engine { message, .. }) => Err(error(message)),
             Err(e) => Err(error(format!("{id} failed: {e}"))),
         }
@@ -182,7 +218,8 @@ impl Bridge {
         if let Some(m) = a.module {
             args["module"] = json!(m);
         }
-        let found = match self.docs("docs.search", args).await {
+        let (args, bridge_lang) = self.lang(args, a.lang);
+        let found = match self.docs("docs.search", args, bridge_lang).await {
             Ok(v) => v,
             Err(e) => return e,
         };
@@ -197,8 +234,12 @@ impl Bridge {
                     }
                     _ => (format!("doc:{}", h["id"].as_str().unwrap_or("")), "doc"),
                 };
-                json!({"id": id, "kind": kind, "title": h["title"], "summary": h["summary"],
-                       "score": h["score"]})
+                let mut hit = json!({"id": id, "kind": kind, "title": h["title"],
+                                     "summary": h["summary"], "score": h["score"], "lang": h["lang"]});
+                if h["stale"] == true {
+                    hit["stale"] = json!(true);
+                }
+                hit
             })
             .collect();
         let total = found["total"].as_u64().unwrap_or(hits.len() as u64);
@@ -206,8 +247,9 @@ impl Bridge {
             .iter()
             .map(|h| {
                 let s = |k: &str| h[k].as_str().unwrap_or("").to_string();
+                let stale = if h["stale"] == true { " [stale]" } else { "" };
                 format!(
-                    "{} [{}] {} — {}\n",
+                    "{} [{}] {} — {}{stale}\n",
                     s("id"),
                     s("kind"),
                     s("title"),
@@ -225,7 +267,7 @@ impl Bridge {
         if a.id.starts_with("doc:") {
             return error(format!("{} is a doc id; read it with luna_read_doc", a.id));
         }
-        match self.docs("docs.get", json!({"id": a.id})).await {
+        match self.docs("docs.get", json!({"id": a.id}), false).await {
             Ok(got) => match got.get("capability") {
                 Some(c) => CallToolResult::structured(c.clone()),
                 None => error(format!(
@@ -265,7 +307,8 @@ impl Bridge {
 
     async fn read_doc(&self, a: ReadDocArgs) -> CallToolResult {
         let id = a.id.strip_prefix("doc:").unwrap_or(&a.id);
-        let text = match self.docs("docs.get", json!({"id": id})).await {
+        let (args, bridge_lang) = self.lang(json!({"id": id}), a.lang);
+        let text = match self.docs("docs.get", args, bridge_lang).await {
             Ok(got) => markdown(&got),
             Err(e) => return e,
         };
@@ -286,13 +329,25 @@ impl Bridge {
     }
 }
 
-/// A `docs.get` result as markdown: the entry, then the entries an operation uses.
+/// A `docs.get` result as markdown: the entry, then the entries an operation uses. A
+/// translation's heading names its language, and a stale one has a note under it; the
+/// headings stay English, being the page's structure.
 fn markdown(got: &Value) -> String {
     let e = &got["entry"];
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let lang = match s(&e["lang"]).as_str() {
+        "" | "en" => String::new(),
+        lang => format!(", {lang}"),
+    };
+    let stale = match e["stale"] == true {
+        true => {
+            "> Translated from an older English text; read it with lang \"en\" for the current one.\n\n"
+        }
+        false => "",
+    };
     let mut out = format!(
-        "# {} ({}, module {})\n\n{}\n",
+        "# {} ({}, module {}{lang})\n\n{stale}{}\n",
         s(&e["id"]),
         s(&e["kind"]),
         s(&got["module"]),
@@ -433,6 +488,7 @@ struct SearchArgs {
     kind: Option<String>,
     module: Option<String>,
     limit: Option<usize>,
+    lang: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -454,6 +510,7 @@ struct ReadDocArgs {
     id: String,
     offset: Option<usize>,
     max_chars: Option<usize>,
+    lang: Option<String>,
 }
 
 fn parse<T: DeserializeOwned>(args: Value) -> Result<T, CallToolResult> {

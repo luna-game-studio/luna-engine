@@ -93,7 +93,7 @@ JSON-RPC 2.0, one message per WebSocket text frame. The engine connects to `ws:/
 
 ## The four MCP tools
 
-*Designed by #439, built by slice F6 of [`luna-files.md`](luna-files.md):* `lang` on `luna_search` and `luna_read_doc`, and `lang` and `stale` in what they return ("The docs' language" below).
+*Designed by #439, built by slice F15 of [`luna-files.md`](luna-files.md):* `lang` on `luna_search` and `luna_read_doc`, and `lang` and `stale` in what they return ("The docs' language" below).
 
 `tools/list` is static, in this order, with `ttlMs: 3600000` and `cacheScope: "public"`. No `listChanged` is advertised. Tool-level failures the agent can fix are results with `isError: true` and an actionable message; only an unknown tool name is a JSON-RPC error (`-32602`).
 
@@ -153,7 +153,7 @@ Annotations: `readOnlyHint: true`, `openWorldHint: false`.
 
 ### The docs' language
 
-*Designed by #439* ([`luna-files.md`](luna-files.md) §8.7.7; slice F6): `luna_search` and `luna_read_doc` take `lang`, English by default. The bridge reads `LUNA_DOCS_LANG` when it starts and passes it as the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment (`"env": {"LUNA_DOCS_LANG": "zh-Hans"}`); a value the engine refuses fails each such call with the engine's message and the variable's name. Nothing else chooses the language: agents' clients send none, MCP has no language field (SEP-2792, which proposes one, is open; when clients send it, it would sit between `lang` and the variable), and Chinese changes what a model reads, so it is opt-in. `script.describe`, `luna_describe` and every schema stay English.
+*Designed by #439* ([`luna-files.md`](luna-files.md) §8.7.7; slice F15): `luna_search` and `luna_read_doc` take `lang`, English by default. The bridge reads `LUNA_DOCS_LANG` when it starts (`luna-mcp`'s `main` hands it to `Bridge::with_lang`) and passes it as the `lang` of every call that sets none, so a client configured for Chinese sets it in the server's environment (`"env": {"LUNA_DOCS_LANG": "zh-Hans"}`); a value the engine refuses fails each such call with the engine's message and the variable's name (`write the language as a BCP 47 tag: zh-CN (from LUNA_DOCS_LANG=zh_CN)`), and a call's own `lang` still wins. An empty `LUNA_DOCS_LANG=` is no default. `luna_describe` passes none. Nothing else chooses the language: agents' clients send none, MCP has no language field (SEP-2792, which proposes one, is open; when clients send it, it would sit between `lang` and the variable), and Chinese changes what a model reads, so it is opt-in. `script.describe`, `luna_describe` and every schema stay English.
 
 ### The agent loop: scripting the engine
 

@@ -32,9 +32,36 @@ impl luna_app::Module for RendererStub {
 
 struct UnitStub;
 
+const MARCH: &str = r#"+++
+id = "op.unit.march"
+summary = "March a unit to a point."
+refs = ["unit.spawn"]
++++
+
+A unit walks to where it is sent.
+
+1. Spawn it with `unit.spawn`.
+2. Send it to the point.
+"#;
+
+/// Made from an older English text: its `source` is no hash of the English above.
+const MARCH_ZH: &str = r#"+++
+id = "op.unit.march"
+summary = "让单位行军到某一点。"
+keywords = ["行军"]
+source = "0000000000000000"
++++
+"#;
+
 impl luna_app::Module for UnitStub {
     fn manifest(&self) -> luna_app::ModuleManifest {
-        luna_app::ModuleManifest::new("game.unit", "0.1.0")
+        luna_app::ModuleManifest::new("game.unit", "0.1.0").docs_dir("crates/game-unit/docs")
+    }
+    fn docs(&self) -> Vec<luna_app::DocFile> {
+        vec![
+            ("crates/game-unit/docs/march.md", MARCH),
+            ("crates/game-unit/docs/march.zh-Hans.md", MARCH_ZH),
+        ]
     }
     fn load(&mut self, ctx: &mut luna_app::ModuleContext) -> Result<(), luna_app::ModuleError> {
         for c in catalog_json().as_array().unwrap() {
@@ -201,8 +228,14 @@ impl FakeEngine {
                                 Ok(v) => {
                                     json!({"jsonrpc": "2.0", "id": id, "result": {"value": v}})
                                 }
-                                Err(e) => json!({"jsonrpc": "2.0", "id": id,
-                                    "error": {"code": -32000, "message": e.to_string()}}),
+                                Err(e) => {
+                                    let code = match e {
+                                        luna_app::CapError::InvalidArgs(_) => -32602,
+                                        _ => -32000,
+                                    };
+                                    json!({"jsonrpc": "2.0", "id": id,
+                                        "error": {"code": code, "message": e.to_string()}})
+                                }
                             }
                         }
                         other => json!({"jsonrpc": "2.0", "id": id,

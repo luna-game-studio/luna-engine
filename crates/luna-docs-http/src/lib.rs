@@ -4,9 +4,10 @@
 //! [`DocsHttp`] is an ordinary module. A thread listens on `127.0.0.1` and reads requests; its
 //! `First` system queues each page's `docs.search` or `docs.get` call at the invoke boundary and
 //! hands the result back to the request's thread, which renders the page. So pages always show
-//! the doc store as it is, and an idle server costs the frame one empty queue check. A browser
-//! cannot listen on a socket: the web build reaches the same docs through the agent link, and
-//! [`export`] writes the pages as a static site.
+//! the doc store as it is, and an idle server costs the frame one empty queue check. Pages sit
+//! under their language (`/en/`, `/zh-Hans/`); a path without one is sent on to the language
+//! `Accept-Language` picks. A browser cannot listen on a socket: the web build reaches the same
+//! docs through the agent link, and [`export`] writes the pages as a static site.
 
 // Without `module`, code only the module runs is unused.
 #![cfg_attr(not(feature = "module"), allow(dead_code, unused_imports))]
@@ -154,29 +155,35 @@ fn serve(q: &mut Queue, registry: &mut Registry) {
     }
 }
 
-/// Writes every page of the docs of `app`'s loaded modules under `dir` as a static site, with
-/// `search.json` (every entry) for the search page; returns the number of files written. Any
-/// static file server can host it, the web build's dev server included.
+/// Writes every page of the docs of `app`'s loaded modules under `dir` as a static site, a tree
+/// per language (`en/`, `zh-Hans/`) with its `search.json` (every entry) for the search page,
+/// and a root `index.html` linking them, since a static host cannot pick a language; returns
+/// the number of files written. Any static file server can host it, the web build's dev server
+/// included.
 pub fn export(app: &mut App, dir: &Path) -> std::io::Result<usize> {
     let failed = |e: CapError| std::io::Error::other(e.to_string());
-    let listing = app
-        .invoke("docs.search", json!({ "query": "" }))
-        .map_err(failed)?;
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join("search.json"), listing.to_string())?;
-    let mut written = 1;
-    // shortcut: entry ids become file names as they are (`luna-scene::Transform.html`), which
-    // Windows cannot store; escape them when the export has to run there.
-    for (path, route) in pages::all(&listing) {
-        let result = match pages::call(&route) {
-            Some((id, args)) => app.invoke(id, args),
-            None => Ok(Value::Null),
-        };
-        let (_, _, body) = pages::render(&route, result);
-        let file = dir.join(path);
-        std::fs::create_dir_all(file.parent().unwrap())?;
-        std::fs::write(file, body)?;
+    let mut written = 0;
+    for lang in pages::LANGS {
+        let listing = app
+            .invoke("docs.search", json!({ "query": "", "lang": lang }))
+            .map_err(failed)?;
+        let tree = dir.join(lang);
+        std::fs::create_dir_all(&tree)?;
+        std::fs::write(tree.join("search.json"), listing.to_string())?;
         written += 1;
+        // shortcut: entry ids become file names as they are (`luna-scene::Transform.html`),
+        // which Windows cannot store; escape them when the export has to run there.
+        for (path, route) in pages::all(&listing) {
+            let result = match pages::call(lang, &route) {
+                Some((id, args)) => app.invoke(id, args),
+                None => Ok(Value::Null),
+            };
+            let file = tree.join(path);
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(file, pages::render(lang, &route, result).body)?;
+            written += 1;
+        }
     }
-    Ok(written)
+    std::fs::write(dir.join("index.html"), pages::languages())?;
+    Ok(written + 1)
 }

@@ -307,6 +307,18 @@ pub(crate) fn english_view(e: &DocEntry) -> Value {
     Value::Object(view)
 }
 
+/// Translation `t` in the table form a pack holds: the text it translates under the keys of an
+/// English view (example titles, no code), and its `source`.
+pub(crate) fn table(t: &Translation) -> Value {
+    let text = DocEntry {
+        kind: String::new(),
+        ..t.entry.clone()
+    };
+    let mut table = english_view(&text);
+    table["source"] = json!(t.source);
+    table
+}
+
 /// The `source` a translation of `e` made now writes: the FNV-1a 64 hash of its English view, as
 /// 16 lower-case hex digits.
 pub(crate) fn source_of(e: &DocEntry) -> String {
@@ -352,18 +364,6 @@ fn served(e: &DocEntry, t: Option<&Translation>) -> DocEntry {
     out.lang.clone_from(&t.lang);
     out.stale = t.source != source_of(e);
     out
-}
-
-/// How a translation file must spell its language: the canonical BCP 47 tag, Chinese with its
-/// script (`zh-Hans`, `zh-Hant`), so `zh-hans`, `zh-CN` and `zh_CN` are written `zh-Hans`.
-#[cfg(not(target_arch = "wasm32"))]
-fn tag_spelling(tag: &str) -> Result<String, String> {
-    let tag = crate::lang::parse(&tag.replace('_', "-")).map_err(|e| e.0)?;
-    if tag == "zh" || tag.starts_with("zh-") {
-        let scripts = crate::lang::chain(&tag, &["zh-Hans", "zh-Hant"]).map_err(|e| e.0)?;
-        return Ok(scripts.into_iter().next().unwrap_or(tag));
-    }
-    Ok(tag)
 }
 
 #[derive(Deserialize)]
@@ -445,7 +445,9 @@ impl Parsed {
 #[derive(Default)]
 pub(crate) struct DocStore {
     root: Option<PathBuf>,
-    /// A packed project's operations, as JSON by module: they replace the modules' Markdown.
+    /// A packed project's docs as JSON, by module (`luna.scene`: its operations) and by module
+    /// and language (`luna.scene.zh-Hans`: its translations): they replace the modules'
+    /// Markdown.
     packed: Option<HashMap<String, String>>,
     modules: Vec<ModuleDocs>,
     version: u64,
@@ -483,6 +485,8 @@ impl DocStore {
 
     /// `(module, docs)` of every loaded module, parsing what was not parsed yet.
     pub(crate) fn modules(&mut self) -> impl Iterator<Item = (&str, &Parsed)> {
+        let names: std::collections::HashSet<String> =
+            self.modules.iter().map(|m| m.module.clone()).collect();
         let todo: Vec<&mut ModuleDocs> = self
             .modules
             .iter_mut()
@@ -499,8 +503,27 @@ impl DocStore {
                 Ok(operations) => docs.entries.extend(operations),
                 Err(e) => (docs.errors).push(format!("docs/{}.json in the pack: {e}", m.module)),
             }
+            // `<module>.<lang>` holds translations, unless it names a loaded module itself.
+            for (key, json) in packed.iter().filter(|(k, _)| !names.contains(*k)) {
+                let lang = key
+                    .strip_prefix(m.module.as_str())
+                    .and_then(|r| r.strip_prefix('.'));
+                let Some(lang) = lang.filter(|l| crate::lang::parse(l).is_ok_and(|c| c == *l))
+                else {
+                    continue;
+                };
+                match packed_translations(key, lang, json, &docs.entries) {
+                    Ok(t) => docs.translations.extend(t),
+                    Err(e) => docs
+                        .errors
+                        .push(format!("docs/{key}.json in the pack: {e}")),
+                }
+            }
             docs
         });
+        // Nothing else reads them at run time: a file that did not load says so here.
+        let errors = parsed.iter().flat_map(|p| &p.errors);
+        errors.for_each(|e| eprintln!("{e}"));
         todo.into_iter()
             .zip(parsed)
             .for_each(|(m, p)| m.parsed = Some(p));
@@ -558,6 +581,70 @@ impl DocStore {
     }
 }
 
+/// The translations a pack holds as `docs/<key>.json`, in the table form `table` writes, of
+/// the module's `english` entries. An example index must be one of its English entry's.
+fn packed_translations(
+    key: &str,
+    lang: &str,
+    json: &str,
+    english: &[DocEntry],
+) -> Result<Vec<Translation>, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Table {
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        details: String,
+        #[serde(default)]
+        keywords: Vec<String>,
+        #[serde(default)]
+        goal: String,
+        #[serde(default)]
+        steps: Vec<String>,
+        #[serde(default)]
+        examples: std::collections::BTreeMap<usize, Title>,
+        source: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Title {
+        title: String,
+    }
+    let tables: HashMap<String, Table> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let translation = |(id, t): (String, Table)| {
+        let of = english.iter().find(|e| e.id == id);
+        let count = of.map_or(0, |e| e.examples.len());
+        if let Some(n) = t.examples.keys().find(|n| **n >= count) {
+            return Err(format!(
+                "`{id}` titles examples.{n}, but its English has {count} examples"
+            ));
+        }
+        let mut examples = vec![DocExample::default(); count];
+        t.examples
+            .into_iter()
+            .for_each(|(n, x)| examples[n].title = x.title);
+        let entry = DocEntry {
+            id,
+            summary: t.summary,
+            details: t.details,
+            keywords: t.keywords,
+            goal: t.goal,
+            steps: t.steps,
+            examples,
+            ..Default::default()
+        };
+        Ok(Translation {
+            lang: lang.to_string(),
+            file: format!("docs/{key}.json"),
+            entry,
+            source: t.source,
+            ..Default::default()
+        })
+    };
+    tables.into_iter().map(translation).collect()
+}
+
 fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     DocEntry {
         id: d.id.clone(),
@@ -568,7 +655,8 @@ fn capability_entry(d: &CapabilityDesc) -> DocEntry {
     }
 }
 
-/// Parses a module's doc files; its Markdown ones only with `markdown`.
+/// Parses a module's doc files; its Markdown ones only with `markdown`. Files that do not load
+/// are in its `errors`.
 fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
     let mut docs = Parsed::default();
     #[cfg(not(target_arch = "wasm32"))]
@@ -608,7 +696,6 @@ fn parse_files(files: &[Text], root: Option<&Path>, markdown: bool) -> Parsed {
     }
     #[cfg(not(target_arch = "wasm32"))]
     markdown_files(operations, &mut docs);
-    docs.errors.iter().for_each(|e| eprintln!("{e}"));
     docs
 }
 
@@ -644,7 +731,7 @@ fn markdown_files(files: Vec<(String, String)>, docs: &mut Parsed) {
     );
     for (name, of, mut t) in translated {
         let id = english.iter().find(|(stem, _)| *stem == of).map(|e| &e.1);
-        let problem = match (tag_spelling(&t.lang), id) {
+        let problem = match (crate::lang::spelling(&t.lang), id) {
             (Err(e), _) => Some(format!("doc file {name}: {e}")),
             (Ok(tag), _) if tag != t.lang => {
                 Some(format!("doc file {name}: write the language as {tag}"))
