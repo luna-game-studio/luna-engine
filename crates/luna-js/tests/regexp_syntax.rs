@@ -442,6 +442,29 @@ fn an_invalid_pattern_is_a_syntax_error_at_its_position() {
 }
 
 #[test]
+fn a_quantifiers_bounds_are_compared_as_they_are_written_however_large() {
+    let huge = "99999999999999999999999";
+    check(&[
+        (&format!("a{{{huge}8,{huge}9}}"), "", true),
+        (&format!("a{{{huge}9,{huge}9}}"), "u", true),
+        (&format!("a{{{huge}9,}}"), "", true),
+        (&format!("a{{{huge}9,{huge}8}}"), "", false),
+        (&format!("a{{{huge}9,{huge}8}}"), "v", false),
+        (&format!("a{{1{huge},{huge}}}"), "", false),
+        // Zeros before a number do not count.
+        ("a{0002,1}", "", false),
+        ("a{2,0003}", "", true),
+        (&format!("a{{{huge},000{huge}}}"), "", true),
+        ("a{0,00}", "", true),
+    ]);
+    let error = compile(&format!("ab{{{huge}9,{huge}8}}"), "").unwrap_err();
+    assert_eq!(
+        (error.message, error.position),
+        ("numbers out of order in a quantifier", 2)
+    );
+}
+
+#[test]
 fn an_unknown_or_repeated_flag_is_a_syntax_error() {
     let flags = |text: &str| Flags::parse(&text.encode_utf16().collect::<Vec<u16>>());
     for text in [

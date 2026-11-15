@@ -518,14 +518,23 @@ impl Parser<'_> {
     /// braces are not a quantifier, which Unicode mode does not allow.
     fn braces(&mut self) -> Result<Option<(u32, u32)>, Error> {
         let start = self.at;
-        self.at += 1;
-        let min = self.digits();
-        let max = match self.eat(',') {
-            true if self.is('}') => Some(u64::MAX),
-            true => self.digits(),
-            false => min,
+        let pattern = self.pattern;
+        // A number with the digits it is written with, the zeros before it left out.
+        let number = |parser: &mut Self| {
+            let from = parser.at;
+            let value = parser.digits()?;
+            let written = &pattern[from..parser.at];
+            let zeros = written.iter().take_while(|digit| **digit == 0x30).count();
+            Some((value, &written[zeros..]))
         };
-        let (Some(min), Some(max), true) = (min, max, self.eat('}')) else {
+        self.at += 1;
+        let min = number(self);
+        // No number after the comma is no upper bound.
+        let comma = self.eat(',');
+        let open = comma && self.is('}');
+        let max = if comma && !open { number(self) } else { min };
+        let (Some((min, min_written)), Some((max, max_written)), true) = (min, max, self.eat('}'))
+        else {
             self.at = start;
             return if self.unicode {
                 self.fail("incomplete quantifier")
@@ -533,14 +542,15 @@ impl Parser<'_> {
                 Ok(None)
             };
         };
-        if max < min {
+        // The numbers are compared as written: the values stop at the largest a `u64` holds.
+        if (max_written.len(), max_written) < (min_written.len(), min_written) {
             return Err(Error {
                 message: "numbers out of order in a quantifier",
                 position: start,
             });
         }
         let bound = |count: u64| count.min(u64::from(UNBOUNDED)) as u32;
-        Ok(Some((bound(min), bound(max))))
+        Ok(Some((bound(min), if open { UNBOUNDED } else { bound(max) })))
     }
 
     /// Reads a group, at its `(`: the tree and whether a quantifier may follow.
