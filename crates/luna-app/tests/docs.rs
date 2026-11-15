@@ -1490,3 +1490,19 @@ fn a_crate_with_two_modules_embeds_each_docs_directory_apart() {
         ]
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn installing_a_docs_directory_leaves_none_of_an_earlier_install() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("install-docs");
+    let _ = std::fs::remove_dir_all(&root);
+    let (from, to) = (root.join("from"), root.join("to"));
+    std::fs::create_dir_all(from.join("component")).unwrap();
+    std::fs::write(from.join("component/Wheel.md"), "now").unwrap();
+    std::fs::create_dir_all(to.join("component")).unwrap();
+    std::fs::write(to.join("component/Gone.md"), "before").unwrap();
+    luna_app::testing::install_docs(&from, &to);
+    let text = std::fs::read_to_string(to.join("component/Wheel.md")).unwrap();
+    assert_eq!(text, "now");
+    assert!(!to.join("component/Gone.md").exists());
+}

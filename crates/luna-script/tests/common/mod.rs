@@ -88,22 +88,8 @@ pub fn counter_library(test: &str) -> std::path::PathBuf {
     let lib = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(built, &lib).unwrap();
     std::fs::copy(crate_dir.join("counter.luna"), dir.join("counter.luna")).unwrap();
-    copy_dir(&crate_dir.join("docs"), &dir.join("docs"));
+    luna_app::testing::install_docs(&crate_dir.join("docs"), &dir.join("docs"));
     lib
-}
-
-/// Copies directory `from` to `to`, its subdirectories (a docs directory's kind directories)
-/// included.
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for f in std::fs::read_dir(from).unwrap() {
-        let f = f.unwrap().path();
-        let into = to.join(f.file_name().unwrap());
-        match f.is_dir() {
-            true => copy_dir(&f, &into),
-            false => drop(std::fs::copy(&f, into).unwrap()),
-        }
-    }
 }
 
 /// Adds script module `name` with the TypeScript `main.ts` as its entry.

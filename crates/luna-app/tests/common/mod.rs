@@ -46,25 +46,9 @@ pub fn install(test: &str, features: &str) -> PathBuf {
     let dst = dir.join(format!("counter.{}", std::env::consts::DLL_EXTENSION));
     std::fs::copy(build(features), &dst).unwrap();
     manifest(&dst, "");
-    copy_dir(
-        &workspace().join("examples/hot-counter/docs"),
-        &dir.join("docs"),
-    );
+    let docs = workspace().join("examples/hot-counter/docs");
+    luna_app::testing::install_docs(&docs, &dir.join("docs"));
     dst
-}
-
-/// Copies directory `from` to `to`, its subdirectories (a docs directory's kind directories)
-/// included.
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for f in std::fs::read_dir(from).unwrap() {
-        let f = f.unwrap().path();
-        let into = to.join(f.file_name().unwrap());
-        match f.is_dir() {
-            true => copy_dir(&f, &into),
-            false => drop(std::fs::copy(&f, into).unwrap()),
-        }
-    }
 }
 
 /// The counter module's manifest with the tables in `extra` appended.

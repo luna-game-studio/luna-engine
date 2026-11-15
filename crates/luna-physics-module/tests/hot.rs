@@ -43,25 +43,8 @@ fn build() -> PathBuf {
     std::fs::copy(built, &dst).unwrap();
     let source = workspace.join("examples/hot-raycast");
     std::fs::copy(source.join("raycast.luna"), dir.join("raycast.luna")).unwrap();
-    let docs = dir.join("docs");
-    // An earlier install's files the docs directory no longer has would be read as its own.
-    let _ = std::fs::remove_dir_all(&docs);
-    copy_dir(&source.join("docs"), &docs);
+    luna_app::testing::install_docs(&source.join("docs"), &dir.join("docs"));
     dst
-}
-
-/// Copies directory `from` to `to`, its subdirectories (a docs directory's kind directories)
-/// included.
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for f in std::fs::read_dir(from).unwrap() {
-        let f = f.unwrap().path();
-        let into = to.join(f.file_name().unwrap());
-        match f.is_dir() {
-            true => copy_dir(&f, &into),
-            false => drop(std::fs::copy(&f, into).unwrap()),
-        }
-    }
 }
 
 fn app() -> App {

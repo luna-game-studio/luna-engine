@@ -7,6 +7,26 @@ pub use docs::{DocsReport, TranslationState, check_docs};
 
 use crate::{App, CapabilityDesc};
 
+/// Puts a copy of docs directory `from`, its kind directories included, at `to`, as installing
+/// a hot module does. What `to` held goes first, so a file `from` no longer has is not read as
+/// the module's.
+pub fn install_docs(from: &std::path::Path, to: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(to);
+    copy_dir(from, to);
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap() {
+        let f = f.unwrap().path();
+        let into = to.join(f.file_name().unwrap());
+        match f.is_dir() {
+            true => copy_dir(&f, &into),
+            false => drop(std::fs::copy(&f, into).unwrap()),
+        }
+    }
+}
+
 /// Checks that `module` describes what it does well enough for agents:
 /// it registers at least one capability, and each capability has an id that passes
 /// [`check_capability_ids`], a non-empty summary, an object input schema and at least

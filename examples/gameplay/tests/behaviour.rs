@@ -195,25 +195,9 @@ fn install_hot(dir: &str) -> PathBuf {
     std::fs::copy(built, &module).unwrap();
     let manifest = workspace().join("examples/hot-gameplay/combat.luna");
     std::fs::copy(manifest, module.with_extension("luna")).unwrap();
-    let docs = dir.join("docs");
-    // An earlier install's files the docs directory no longer has would be read as its own.
-    let _ = std::fs::remove_dir_all(&docs);
-    copy_dir(&workspace().join("examples/hot-gameplay/docs"), &docs);
+    let docs = workspace().join("examples/hot-gameplay/docs");
+    luna_app::testing::install_docs(&docs, &dir.join("docs"));
     module
-}
-
-/// Copies directory `from` to `to`, its subdirectories (a docs directory's kind directories)
-/// included.
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for f in std::fs::read_dir(from).unwrap() {
-        let f = f.unwrap().path();
-        let into = to.join(f.file_name().unwrap());
-        match f.is_dir() {
-            true => copy_dir(&f, &into),
-            false => drop(std::fs::copy(&f, into).unwrap()),
-        }
-    }
 }
 
 #[test]
