@@ -186,6 +186,48 @@ fn each_binding_keeps_the_arguments_it_was_bound_with() {
     assert_eq!(item_texts(ui.registry(), it), ["You found 2 keys.", "Cube"]);
 }
 
+/// The module `late`, whose English table is whatever `en` holds when it is enabled.
+struct Late(std::sync::Arc<std::sync::Mutex<&'static str>>);
+
+impl Module for Late {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("late", "1.0.0")
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+    fn strings(&self) -> Vec<StringsFile> {
+        let en = *self.0.lock().unwrap();
+        vec![StringsFile::Embedded("strings/en.strings.json", en)]
+    }
+}
+
+#[test]
+fn bound_text_follows_tables_that_arrive_or_change_while_the_language_stays() {
+    let mut ui = ui();
+    let root = ui.root;
+    let l = ui.spawn("label", root);
+    text::set_text(ui.registry(), l, msg("late.start"));
+    ui.step();
+    assert_eq!(text::shown(ui.registry(), l), "late.start");
+
+    let en = std::sync::Arc::new(std::sync::Mutex::new(
+        r#"{"late": {"start": {"text": "Go"}}}"#,
+    ));
+    ui.app.add_module(Late(en.clone())).unwrap();
+    ui.step();
+    assert_eq!(
+        text::shown(ui.registry(), l),
+        "Go",
+        "a module enabled later"
+    );
+
+    *en.lock().unwrap() = r#"{"late": {"start": {"text": "Begin"}}}"#;
+    ui.app.reload_module("late").unwrap();
+    ui.step();
+    assert_eq!(text::shown(ui.registry(), l), "Begin", "a module reloaded");
+}
+
 #[test]
 fn a_key_english_lacks_shows_the_key() {
     let mut ui = ui();
