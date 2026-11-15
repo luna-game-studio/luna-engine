@@ -117,13 +117,20 @@ mod tier {
         );
         with_jit(Jit::Wait, || {
             let mut app = counter(&manifest, Some(Library::File(lib)));
-            // The edited function, the ones the edit left, and one the library never compiled.
-            for key in [SCALED, SCALE, INCREMENT, GAIN_SET, SCALED_SUM] {
+            // The edited function, the ones the edit left, and ones the library never compiled.
+            for key in [
+                SCALED,
+                SCALE,
+                INCREMENT,
+                GAIN_SET,
+                SCALED_SUM,
+                SPAWN_COUNTER,
+            ] {
                 assert_eq!(function(&mut app, key)["form"], "jit", "{key}");
             }
-            // The library is hand-written: `luna-tsc` does not type its `spawnCounter` or
-            // `relayed`, which stay as the stale library left them.
-            for key in [SPAWN_COUNTER, "counter.ts#relayed"] {
+            // The library is hand-written: `luna-tsc` does not type its `relayed`, which stays
+            // as the stale library left it.
+            for key in ["counter.ts#relayed"] {
                 assert_eq!(function(&mut app, key)["form"], "stale", "{key}");
             }
             let l = listed(&mut app, MODULE);
@@ -504,6 +511,113 @@ export function load() {
         assert!(f["reason"].as_str().unwrap().contains("locals"), "{f}");
         let (big_off, small_off, ..) = run(Jit::Off);
         assert_eq!((big, small), (big_off, small_off));
+    }
+
+    #[test]
+    fn objects_arrays_maps_cells_events_and_try_keep_their_functions_interpreted_with_why() {
+        let _serial = serial();
+        let source = r#"import { capability } from "luna";
+let n = 0;
+function twice(a) {
+  return a * 2;
+}
+function longest(a) {
+  const xs = [a, a + 1];
+  xs.push(a * 3);
+  return xs.length;
+}
+export function load() {
+  capability({ id: "t_heap.twice", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => ({ v: twice(a) }));
+  capability({ id: "t_heap.object", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => {
+      const o = { x: a };
+      o.x += 1;
+      return { v: o.x };
+    });
+  capability({ id: "t_heap.map", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => {
+      const m = new Map();
+      m.set(a, 2);
+      return { v: m.size };
+    });
+  capability({ id: "t_heap.calls", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => ({ v: longest(a) }));
+  capability({ id: "t_heap.cell", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => {
+      n += a;
+      return { v: n };
+    });
+  capability({ id: "t_heap.try", effects: "mutating", summary: "Test.", args: { a: "number" } },
+    (cx, { a }) => {
+      let v = a;
+      try {
+        v += 1;
+      } finally {
+        v *= 2;
+      }
+      return { v };
+    });
+}
+"#;
+        let ids = ["twice", "object", "map", "calls", "cell", "try"];
+        let run = |mode: Jit| {
+            with_jit(mode, || {
+                let mut app = app();
+                script(&mut app, "t.heap", "", source).unwrap();
+                let calls = compiled_calls();
+                let results: Vec<Value> = (ids.iter())
+                    .map(|id| {
+                        app.invoke(&format!("t_heap.{id}"), json!({ "a": 2 }))
+                            .unwrap()
+                    })
+                    .collect();
+                let d = app.invoke("script.describe", json!({ "module": "t.heap" }));
+                let l = listed(&mut app, "t.heap");
+                (results, compiled_calls() - calls, d.unwrap(), l)
+            })
+        };
+        let (results, calls, d, l) = run(Jit::Wait);
+        assert_eq!(l["jit_error"], Value::Null, "{l}");
+        let form = |key: &str| {
+            let all = d["functions"].as_array().unwrap().iter();
+            let f = all.clone().find(|f| f["key"] == format!("main.js#{key}"));
+            let f = f.unwrap_or_else(|| panic!("{key}: {d}"));
+            (f["form"].clone(), f["reason"].clone())
+        };
+        let jit = (json!("jit"), Value::Null);
+        let not = |why: &str| {
+            (
+                json!("interpreted"),
+                json!(format!("the typed tier: {why}")),
+            )
+        };
+        let heap = "does not lower objects, arrays and maps yet";
+        // What the typer left interpreted says why, as a library's description does.
+        let load = d["functions"].as_array().unwrap().iter();
+        let load = load.clone().find(|f| f["key"] == "main.js#load").unwrap();
+        assert_eq!(load["reason"], "construct", "{load}");
+        assert_eq!(form("twice"), jit);
+        assert_eq!(form("load/capability[t_heap.twice]"), jit);
+        assert_eq!(form("longest"), not(heap));
+        assert_eq!(form("load/capability[t_heap.object]"), not(heap));
+        assert_eq!(form("load/capability[t_heap.map]"), not(heap));
+        assert_eq!(
+            form("load/capability[t_heap.calls]"),
+            not("calls a function it does not lower")
+        );
+        assert_eq!(
+            form("load/capability[t_heap.cell]"),
+            not("does not lower module cells yet")
+        );
+        assert_eq!(
+            form("load/capability[t_heap.try]"),
+            not("does not lower `try` yet")
+        );
+        // `twice` and its handler ran their code; the rest ran as the interpreter runs them.
+        assert_eq!(calls, 1);
+        let (off, ..) = run(Jit::Off);
+        assert_eq!(results, off);
     }
 
     /// What the page's side of the typed tier (`tier.js`) says of each compile of `modules`,
