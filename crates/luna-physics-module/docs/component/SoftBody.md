@@ -1,9 +1,9 @@
 +++
 id = "luna-physics-module::SoftBody"
-summary = "A soft body of `luna.physics`: `preset` indexes `SOFT_PRESETS`."
+summary = "A soft body of `luna.physics`, made from `settings`, an entity holding its settings blob."
 +++
 
-A soft body of `luna.physics`: `preset` indexes `SOFT_PRESETS`. The entity's `Transform` follows the body (the center of its vertices); vertices are relative to it. Despawning the entity removes the soft body.
+A soft body of `luna.physics`, made from `settings`, an entity holding its settings blob. The entity's `Transform` follows the body (the center of its vertices); vertices are relative to it. Despawning the entity removes the soft body.
 
 ## Example: Every soft body's state and vertex count (the vertices blob holds x, y, z f32s per vertex)
 

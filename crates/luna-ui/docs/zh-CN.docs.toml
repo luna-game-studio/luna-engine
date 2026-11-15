@@ -1,7 +1,7 @@
 ["luna-ui::UiLineEdit"]
 summary = "单行文本框：对齐方式、清除按钮、扁平外观、提交行为，以及 luna.ui 写入的滚动和按下状态。"
 keywords = ["单行输入"]
-source = "c406e9abaa5fc1f2"
+source = "1c6bfa48fcd575e3"
 
 ["luna-ui::UiSpinBox"]
 summary = "基于 `UiRange` 的数字输入框：箭头的步长与取整、交给其单行输入框的设置，以及 luna.ui 写入的按钮、连按和拖动状态。"

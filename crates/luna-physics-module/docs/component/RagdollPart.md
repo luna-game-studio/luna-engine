@@ -1,6 +1,6 @@
 +++
 id = "luna-physics-module::RagdollPart"
-summary = "One body of a ragdoll: `ragdoll` is the ragdoll entity, `joint` the skeleton joint index, `shape` its shape entity (a child of the part's)."
+summary = "One body of a ragdoll, on a child entity of the ragdoll: `joint` is its skeleton joint index."
 +++
 
-One body of a ragdoll: `ragdoll` is the ragdoll entity, `joint` the skeleton joint index, `shape` its shape entity (a child of the part's). The `Transform` follows the body.
+One body of a ragdoll, on a child entity of the ragdoll: `joint` is its skeleton joint index. The `Transform` follows the body.
