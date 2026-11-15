@@ -54,8 +54,9 @@ fn bytes(v: &Value) -> Vec<u8> {
 }
 
 /// Runs the request at `request` (`{link: {ids, base, entries, texts}, run: {id, system, rows,
-/// columns, args, captures, components}}`): a pointer to the length of the answer's JSON
-/// (`{status, columns, out, log, failed}`) and the JSON after it.
+/// columns, args, captures, components, cells, events}}`): a pointer to the length of the
+/// answer's JSON (`{status, columns, out, log, failed, cells}`) and the JSON after it. A cell
+/// crosses as its bits, so a NaN keeps them.
 ///
 /// # Safety
 /// `request` holds `len` bytes, and the table holds the linked module's functions from
@@ -72,6 +73,7 @@ pub unsafe extern "C" fn standin_run(request: *const u8, len: u32) -> *const u8 
         system: e[1] == true,
         args: number(&e[2]),
         out: number(&e[3]),
+        dynamic: e[7] == true,
         frame: number(&e[4]),
         captures: number(&e[5]),
         site: number(&e[6]),
@@ -89,10 +91,19 @@ pub unsafe extern "C" fn standin_run(request: *const u8, len: u32) -> *const u8 
             base,
         )
     };
+    let numbers = |v: &Value| -> Vec<f64> {
+        let all = v.as_array().into_iter().flatten();
+        all.map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()
+    };
     let mut world = World {
         captures: bytes(&run["captures"]),
+        cells: numbers(&run["cells"]),
         ..World::default()
     };
+    for e in run["events"].as_array().into_iter().flatten() {
+        let n = |k: usize| e[k].as_u64().unwrap_or(0);
+        world.events.push((n(0), n(1), e[2] == true, bytes(&e[3])));
+    }
     for c in run["components"].as_array().into_iter().flatten() {
         let key = (c[0].as_u64().unwrap_or(0), number(&c[1]));
         world.components.insert(key, bytes(&c[2]));
@@ -131,6 +142,7 @@ pub unsafe extern "C" fn standin_run(request: *const u8, len: u32) -> *const u8 
     let answer = json!({
         "status": status, "columns": columns, "out": out, "log": world.log,
         "failed": world.failed.map(|(s, site, why)| json!([s, site, why])),
+        "cells": world.cells.iter().map(|c| c.to_bits().to_string()).collect::<Vec<_>>(),
     });
     let answer = answer.to_string();
     let mut reply = (answer.len() as u32).to_le_bytes().to_vec();

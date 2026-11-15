@@ -406,3 +406,18 @@ console.log(JSON.stringify([takes(false), takes(true)]));
     assert_eq!(takes(false), [true, false]);
     assert_eq!(takes(true), [false, true]);
 }
+
+#[test]
+fn arena_records_arrays_and_maps_lower_to_the_imported_runtime_calls() {
+    heap_operations();
+}
+
+#[test]
+fn try_finally_runs_finally_on_both_paths_in_webassembly() {
+    try_paths();
+}
+
+#[test]
+fn module_cells_written_by_webassembly_are_seen_through_the_cell_block() {
+    module_cells();
+}

@@ -181,6 +181,9 @@ pub struct Entry {
     /// need, and of its capture record.
     pub args: u32,
     pub out: u32,
+    /// Whether its result holds an array: then it has no fixed size, and is written through
+    /// the runtime's writer.
+    pub dynamic: bool,
     pub frame: u32,
     pub captures: u32,
     /// The fault site of reading its captures.

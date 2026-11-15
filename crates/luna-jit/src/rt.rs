@@ -25,6 +25,14 @@ pub struct Cx<'a> {
     /// The message of the throw in progress.
     message: String,
     texts: &'a [String],
+    /// The objects, arrays and maps the call made, freed when it returns.
+    heap: rt::Heap,
+    /// The events the call read, by handle.
+    events: Vec<rt::Events<Vec<u8>>>,
+    /// The fault each `try` caught, by the `try`'s slot.
+    caught: Vec<Option<Fault>>,
+    /// The encoded result of a call whose result has arrays, which has no fixed size.
+    pub(crate) result: Vec<u8>,
 }
 
 impl<'a> Cx<'a> {
@@ -59,6 +67,10 @@ impl<'a> Cx<'a> {
             failure: None,
             message: String::new(),
             texts,
+            heap: rt::Heap::new(),
+            events: Vec::new(),
+            caught: Vec::new(),
+            result: Vec::new(),
         }
     }
 
@@ -108,7 +120,8 @@ const _: () = {
 };
 
 /// A runtime function: its name, its signature (`i` an `i32`, `l` an `i64`, `f` an `f32`, `d`
-/// an `f64`, `p` a pointer; the result after `:`) and its address.
+/// an `f64`, `p` a pointer; `c` the call as the first parameter of a function that can fault,
+/// `x` the call as that of one that cannot; the result after `:`) and its address.
 pub struct Rt {
     pub name: &'static str,
     pub sig: &'static str,
@@ -128,10 +141,23 @@ table! {
     sin "d:d", cos "d:d", tan "d:d", asin "d:d", acos "d:d", atan "d:d", exp "d:d",
     expm1 "d:d", log "d:d", log1p "d:d", log2 "d:d", log10 "d:d", cbrt "d:d", sinh "d:d",
     cosh "d:d", tanh "d:d", asinh "d:d", acosh "d:d", atanh "d:d",
-    get "pidipi:i", send "piipi:", insert "pidipi:", remove "pidi:", despawn "pid:",
-    attach "pidd:", detach "pid:", spawn "pipipp:d", api_call "piiipipi:",
-    call_script "piipi:", mark "pii:", time "pip:", msg_text "pi:", msg_num "pd:",
-    msg_bool "pi:", throw "pii:", throw_status "pii:",
+    get "cidipi:i", send "ciipi:", insert "cidipi:", remove "cidi:", despawn "cid:",
+    attach "cidd:", detach "cid:", spawn "cipipp:d", api_call "ciiipipi:",
+    call_script "ciipi:", mark "cii:", time "cip:", msg_text "ci:", msg_num "cd:",
+    msg_bool "ci:", throw "cii:", throw_status "cii:",
+    obj_new "xi:p",
+    arr_new "xi:p", arr_put "pip:", arr_len "pi:d", arr_count "pi:i", arr_at "piip:i",
+    arr_get "pidp:i", arr_set "pidp:", arr_set_grow "cipidp:", arr_push "cipip:d",
+    arr_pop "pip:i", arr_slice "xpiddi:p", arr_splice "cipiddipi:p", arr_index_of "pipd:d",
+    arr_includes "pipd:i", arr_fill "pipddi:", arr_length "cid:i", arr_filled "xiip:p",
+    field_index "di:i",
+    map_new "xi:p", map_get "pipp:i", map_has "pip:i", map_set "cipipp:", map_delete "pip:i",
+    map_size "pi:d", map_start "pi:i", map_next "piipp:i", map_end "pii:",
+    ev_read "ciidi:i", ev_len "xi:i", ev_next "xi:d", ev_seq "cid:d", ev_step "cid:d",
+    ev_resim "cid:i", ev_record "cid:p",
+    cell_get "ciii:d", cell_set "ciiid:",
+    try_take "xi:i", try_rethrow "xi:", try_resume "xi:",
+    out_num "xd:", out_bool "xi:", out_len "xi:",
 }
 
 /// The index of runtime function `name` in [`RT`].
@@ -408,4 +434,495 @@ unsafe extern "C" fn throw_status(cx: *mut Cx, site: u32, code: i32) {
             Err::<(), _>(Fault::status(site, code, message))
         })
     }
+}
+
+// ---- objects, arrays and maps of the call's heap ----
+//
+// A value crosses in a slot of 16 bytes: the value at 0 (an `f64`, a byte for a boolean, a
+// pointer for an object, an array or a map) and, for `T | undefined`, whether it is defined as
+// an `i32` at 8. An array's elements, or a map's values, are of kind 0 `f64`, 1 `bool`, 2 a
+// reference, 3 to 5 the same or `undefined`; a map's kind is its keys' (0 `f64`, 1 `bool`)
+// times 6 plus its values'.
+
+/// A reference to an object, an array or a map: itself only.
+#[derive(Clone, Copy)]
+struct P(*const u8);
+
+impl rt::JsValue for P {
+    fn strict_eq(self, other: P) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+
+    fn same_zero(self, other: P) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+/// An object: a word per field, which generated code reads and writes in place.
+struct Obj(Box<[std::cell::Cell<u64>]>);
+
+// SAFETY: words, which dropping does not read.
+unsafe impl rt::Held for Obj {}
+
+/// A value in a slot.
+trait Word: Copy {
+    /// The value in the slot at `p`.
+    ///
+    /// # Safety
+    /// `p` is a slot holding a value of this kind.
+    unsafe fn get(p: *const u8) -> Self;
+
+    /// Writes the value into the slot at `p`: whether it is defined.
+    ///
+    /// # Safety
+    /// `p` is a slot.
+    unsafe fn put(self, p: *mut u8) -> i32;
+}
+
+impl Word for f64 {
+    unsafe fn get(p: *const u8) -> f64 {
+        unsafe { p.cast::<f64>().read_unaligned() }
+    }
+
+    unsafe fn put(self, p: *mut u8) -> i32 {
+        unsafe { p.cast::<f64>().write_unaligned(self) };
+        1
+    }
+}
+
+impl Word for bool {
+    unsafe fn get(p: *const u8) -> bool {
+        unsafe { *p != 0 }
+    }
+
+    unsafe fn put(self, p: *mut u8) -> i32 {
+        unsafe { *p = u8::from(self) };
+        1
+    }
+}
+
+impl Word for P {
+    unsafe fn get(p: *const u8) -> P {
+        P(unsafe { p.cast::<*const u8>().read_unaligned() })
+    }
+
+    unsafe fn put(self, p: *mut u8) -> i32 {
+        unsafe { p.cast::<*const u8>().write_unaligned(self.0) };
+        1
+    }
+}
+
+impl<T: Word> Word for Option<T> {
+    unsafe fn get(p: *const u8) -> Option<T> {
+        unsafe { (p.add(8).cast::<i32>().read_unaligned() != 0).then(|| T::get(p)) }
+    }
+
+    unsafe fn put(self, p: *mut u8) -> i32 {
+        let defined = match self {
+            Some(v) => unsafe { v.put(p) },
+            None => 0,
+        };
+        unsafe { p.add(8).cast::<i32>().write_unaligned(defined) };
+        defined
+    }
+}
+
+/// `r` written to the slot at `out`: whether it is defined (an element that is `undefined`
+/// is not).
+unsafe fn give<T: Word>(r: Option<T>, out: *mut u8) -> i32 {
+    match r {
+        Some(v) => unsafe { v.put(out) },
+        None => 0,
+    }
+}
+
+/// Runs `$e` with `$T` the element type of kind `$k`.
+macro_rules! elem {
+    ($k:expr, |$T:ident| $e:expr) => {
+        match $k {
+            0 => {
+                type $T = f64;
+                $e
+            }
+            1 => {
+                type $T = bool;
+                $e
+            }
+            2 => {
+                type $T = P;
+                $e
+            }
+            3 => {
+                type $T = Option<f64>;
+                $e
+            }
+            4 => {
+                type $T = Option<bool>;
+                $e
+            }
+            _ => {
+                type $T = Option<P>;
+                $e
+            }
+        }
+    };
+}
+
+/// Runs `$e` with `$K` and `$V` the key and value types of map kind `$k`.
+macro_rules! entry {
+    ($k:expr, |$K:ident, $V:ident| $e:expr) => {
+        if $k < 6 {
+            type $K = f64;
+            elem!($k, |$V| $e)
+        } else {
+            type $K = bool;
+            elem!($k - 6, |$V| $e)
+        }
+    };
+}
+
+/// The array at `a`.
+///
+/// # Safety
+/// `a` is an array of the call's heap whose elements are `T`s.
+unsafe fn arr<'h, T>(a: *const u8) -> &'h rt::JsArray<T> {
+    unsafe { &*a.cast::<rt::JsArray<T>>() }
+}
+
+/// The map at `m`.
+///
+/// # Safety
+/// `m` is a map of the call's heap of `K` to `V`.
+unsafe fn map<'h, K, V>(m: *const u8) -> &'h rt::JsMap<K, V> {
+    unsafe { &*m.cast::<rt::JsMap<K, V>>() }
+}
+
+fn addr<T>(r: &T) -> *const u8 {
+    (r as *const T).cast()
+}
+
+// SAFETY (every function below): generated code passes the call it was entered with, arrays
+// and maps of its heap of the kinds it names, and slots in its frame.
+
+unsafe extern "C" fn obj_new(cx: *mut Cx, words: u32) -> *const u8 {
+    let words = (0..words.max(1)).map(|_| std::cell::Cell::new(0)).collect();
+    let o = unsafe { (*cx).heap.alloc(Obj(words)) };
+    o.0.as_ptr().cast()
+}
+
+unsafe extern "C" fn arr_new(cx: *mut Cx, kind: u32) -> *const u8 {
+    let hp = unsafe { &(*cx).heap };
+    elem!(kind, |T| addr(rt::JsArray::<T>::new(hp, Vec::new())))
+}
+
+/// Adds an element of an array being built.
+unsafe extern "C" fn arr_put(a: *const u8, kind: u32, v: *const u8) {
+    elem!(kind, |T| unsafe {
+        let _ = arr::<T>(a).push(0, T::get(v));
+    })
+}
+
+unsafe extern "C" fn arr_len(a: *const u8, kind: u32) -> f64 {
+    elem!(kind, |T| unsafe { arr::<T>(a).len() })
+}
+
+unsafe extern "C" fn arr_count(a: *const u8, kind: u32) -> u32 {
+    elem!(kind, |T| unsafe { arr::<T>(a).len() as u32 })
+}
+
+/// Element `i`, which an iteration reads: 0 past the end, else 1 and whether it is defined.
+unsafe extern "C" fn arr_at(a: *const u8, kind: u32, i: u32, out: *mut u8) -> i32 {
+    elem!(kind, |T| unsafe {
+        match arr::<T>(a).at(i as usize) {
+            Some(v) => 1 + v.put(out),
+            None => 0,
+        }
+    })
+}
+
+unsafe extern "C" fn arr_get(a: *const u8, kind: u32, key: f64, out: *mut u8) -> i32 {
+    elem!(kind, |T| unsafe { give(arr::<T>(a).get(key), out) })
+}
+
+unsafe extern "C" fn arr_set(a: *const u8, kind: u32, key: f64, v: *const u8) {
+    elem!(kind, |T| unsafe { arr::<T>(a).set(key, T::get(v)) })
+}
+
+unsafe extern "C" fn arr_set_grow(
+    cx: *mut Cx,
+    site: u32,
+    a: *const u8,
+    kind: u32,
+    key: f64,
+    v: *const u8,
+) {
+    unsafe {
+        on(cx, |_| match kind {
+            3 => arr::<Option<f64>>(a).set_grow(site, key, Word::get(v)),
+            4 => arr::<Option<bool>>(a).set_grow(site, key, Word::get(v)),
+            _ => arr::<Option<P>>(a).set_grow(site, key, Word::get(v)),
+        })
+    }
+}
+
+unsafe extern "C" fn arr_push(
+    cx: *mut Cx,
+    site: u32,
+    a: *const u8,
+    kind: u32,
+    v: *const u8,
+) -> f64 {
+    unsafe { on(cx, |_| elem!(kind, |T| arr::<T>(a).push(site, T::get(v)))) }
+}
+
+unsafe extern "C" fn arr_pop(a: *const u8, kind: u32, out: *mut u8) -> i32 {
+    elem!(kind, |T| unsafe { give(arr::<T>(a).pop(), out) })
+}
+
+unsafe extern "C" fn arr_slice(
+    cx: *mut Cx,
+    a: *const u8,
+    kind: u32,
+    start: f64,
+    end: f64,
+    has_end: i32,
+) -> *const u8 {
+    let hp = unsafe { &(*cx).heap };
+    let end = (has_end != 0).then_some(end);
+    elem!(kind, |T| addr(unsafe { arr::<T>(a) }.slice(hp, start, end)))
+}
+
+/// `a.splice(start, count, …items)`, of `n` items in slots from `items`.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn arr_splice(
+    cx: *mut Cx,
+    site: u32,
+    a: *const u8,
+    kind: u32,
+    start: f64,
+    count: f64,
+    has_count: i32,
+    items: *const u8,
+    n: u32,
+) -> usize {
+    let count = (has_count != 0).then_some(count);
+    unsafe {
+        on(cx, |cx| {
+            elem!(kind, |T| {
+                let items: Vec<T> = (0..n as usize).map(|k| T::get(items.add(16 * k))).collect();
+                let removed = arr::<T>(a).splice(&cx.heap, site, start, count, &items)?;
+                Ok(addr(removed) as usize)
+            })
+        })
+    }
+}
+
+unsafe extern "C" fn arr_index_of(a: *const u8, kind: u32, x: *const u8, from: f64) -> f64 {
+    elem!(kind, |T| unsafe { arr::<T>(a).index_of(T::get(x), from) })
+}
+
+unsafe extern "C" fn arr_includes(a: *const u8, kind: u32, x: *const u8, from: f64) -> i32 {
+    elem!(kind, |T| unsafe {
+        i32::from(arr::<T>(a).includes(T::get(x), from))
+    })
+}
+
+unsafe extern "C" fn arr_fill(
+    a: *const u8,
+    kind: u32,
+    x: *const u8,
+    start: f64,
+    end: f64,
+    has_end: i32,
+) {
+    let end = (has_end != 0).then_some(end);
+    elem!(kind, |T| unsafe { arr::<T>(a).fill(T::get(x), start, end) })
+}
+
+/// The length `new Array(n)` takes.
+unsafe extern "C" fn arr_length(cx: *mut Cx, site: u32, n: f64) -> u32 {
+    unsafe {
+        on(cx, |_| {
+            rt::JsArray::<f64>::length(site, n).map(|n| n as u32)
+        })
+    }
+}
+
+unsafe extern "C" fn arr_filled(cx: *mut Cx, kind: u32, n: u32, x: *const u8) -> *const u8 {
+    let hp = unsafe { &(*cx).heap };
+    elem!(kind, |T| addr(rt::JsArray::<T>::filled(
+        hp,
+        n as usize,
+        unsafe { T::get(x) }
+    )))
+}
+
+/// The element `key` names among the `count` elements of a record's array field, or -1.
+extern "C" fn field_index(key: f64, count: u32) -> i32 {
+    match rt::index(key) {
+        Some(i) if i < count as usize => i as i32,
+        _ => -1,
+    }
+}
+
+unsafe extern "C" fn map_new(cx: *mut Cx, kind: u32) -> *const u8 {
+    let hp = unsafe { &(*cx).heap };
+    entry!(kind, |K, V| addr(rt::JsMap::<K, V>::new(hp)))
+}
+
+unsafe extern "C" fn map_get(m: *const u8, kind: u32, k: *const u8, out: *mut u8) -> i32 {
+    entry!(kind, |K, V| unsafe {
+        give(map::<K, V>(m).get(K::get(k)), out)
+    })
+}
+
+unsafe extern "C" fn map_has(m: *const u8, kind: u32, k: *const u8) -> i32 {
+    entry!(kind, |K, V| unsafe {
+        i32::from(map::<K, V>(m).has(K::get(k)))
+    })
+}
+
+unsafe extern "C" fn map_set(
+    cx: *mut Cx,
+    site: u32,
+    m: *const u8,
+    kind: u32,
+    k: *const u8,
+    v: *const u8,
+) {
+    unsafe {
+        on(cx, |_| {
+            entry!(kind, |K, V| map::<K, V>(m).set(site, K::get(k), V::get(v)))
+        })
+    }
+}
+
+unsafe extern "C" fn map_delete(m: *const u8, kind: u32, k: *const u8) -> i32 {
+    entry!(kind, |K, V| unsafe {
+        i32::from(map::<K, V>(m).delete(K::get(k)))
+    })
+}
+
+unsafe extern "C" fn map_size(m: *const u8, kind: u32) -> f64 {
+    entry!(kind, |K, V| unsafe { map::<K, V>(m).size() })
+}
+
+unsafe extern "C" fn map_start(m: *const u8, kind: u32) -> u32 {
+    entry!(kind, |K, V| unsafe { map::<K, V>(m).start() as u32 })
+}
+
+/// The next entry of iteration `walk`: 0 at the end, else 1 and whether its value is defined.
+unsafe extern "C" fn map_next(m: *const u8, kind: u32, walk: u32, k: *mut u8, v: *mut u8) -> i32 {
+    entry!(kind, |K, V| unsafe {
+        match map::<K, V>(m).next_at(walk as usize) {
+            Some((key, value)) => {
+                key.put(k);
+                1 + value.put(v)
+            }
+            None => 0,
+        }
+    })
+}
+
+unsafe extern "C" fn map_end(m: *const u8, kind: u32, walk: u32) {
+    entry!(kind, |K, V| unsafe { map::<K, V>(m).end(walk as usize) })
+}
+
+// ---- a channel's events, module cells, `try` and results ----
+
+/// `chunk.events(channel, cursor)` of records of `size` bytes: their handle.
+unsafe extern "C" fn ev_read(cx: *mut Cx, site: u32, channel: u32, cursor: f64, size: u32) -> u32 {
+    unsafe {
+        on(cx, |cx| {
+            let ev = cx.call.events_bytes(site, channel, cursor, size as usize)?;
+            cx.events.push(ev);
+            Ok(cx.events.len() as u32 - 1)
+        })
+    }
+}
+
+unsafe extern "C" fn ev_len(cx: *mut Cx, h: u32) -> u32 {
+    unsafe { (&(*cx).events)[h as usize].len() as u32 }
+}
+
+unsafe extern "C" fn ev_next(cx: *mut Cx, h: u32) -> f64 {
+    unsafe { (&(*cx).events)[h as usize].next() }
+}
+
+unsafe extern "C" fn ev_seq(cx: *mut Cx, h: u32, row: f64) -> f64 {
+    unsafe { on(cx, |cx| cx.events[h as usize].seq(row as usize)) }
+}
+
+unsafe extern "C" fn ev_step(cx: *mut Cx, h: u32, row: f64) -> f64 {
+    unsafe { on(cx, |cx| cx.events[h as usize].step(row as usize)) }
+}
+
+unsafe extern "C" fn ev_resim(cx: *mut Cx, h: u32, row: f64) -> i32 {
+    unsafe {
+        on(cx, |cx| {
+            cx.events[h as usize]
+                .resimulating(row as usize)
+                .map(i32::from)
+        })
+    }
+}
+
+/// The record of event `row`: its address.
+unsafe extern "C" fn ev_record(cx: *mut Cx, h: u32, row: f64) -> usize {
+    unsafe {
+        on(cx, |cx| {
+            let r = cx.events[h as usize].record(row as usize)?;
+            Ok(r.as_ptr() as usize)
+        })
+    }
+}
+
+unsafe extern "C" fn cell_get(cx: *mut Cx, site: u32, n: u32, k: u32) -> f64 {
+    unsafe { on(cx, |cx| cx.call.cell(site, n as usize, k as usize)) }
+}
+
+unsafe extern "C" fn cell_set(cx: *mut Cx, site: u32, n: u32, k: u32, v: f64) {
+    unsafe { on(cx, |cx| cx.call.set_cell(site, n as usize, k as usize, v)) }
+}
+
+/// Takes the fault the call is failing with into `try` slot `slot`, ending the failure: 1, or
+/// 0 after a panic, which no `catch` takes.
+unsafe extern "C" fn try_take(cx: *mut Cx, slot: u32) -> i32 {
+    let cx = unsafe { &mut *cx };
+    let Some(f) = cx.failure.take() else {
+        return 0;
+    };
+    if cx.caught.len() <= slot as usize {
+        cx.caught.resize(slot as usize + 1, None);
+    }
+    cx.caught[slot as usize] = Some(f);
+    cx.fault = 0;
+    1
+}
+
+/// `throw e` of the fault `try` slot `slot` caught: the call fails with it again.
+unsafe extern "C" fn try_rethrow(cx: *mut Cx, slot: u32) {
+    let cx = unsafe { &mut *cx };
+    let f = cx.caught[slot as usize].clone();
+    cx.fault = 1;
+    cx.failure = f;
+}
+
+/// The call fails with the fault `try` slot `slot` holds, after its `finally`.
+unsafe extern "C" fn try_resume(cx: *mut Cx, slot: u32) {
+    let cx = unsafe { &mut *cx };
+    cx.fault = 1;
+    cx.failure = cx.caught[slot as usize].take();
+}
+
+unsafe extern "C" fn out_num(cx: *mut Cx, x: f64) {
+    unsafe { (*cx).result.extend(x.to_le_bytes()) }
+}
+
+unsafe extern "C" fn out_bool(cx: *mut Cx, b: i32) {
+    unsafe { (*cx).result.push(u8::from(b != 0)) }
+}
+
+unsafe extern "C" fn out_len(cx: *mut Cx, n: u32) {
+    unsafe { (*cx).result.extend(n.to_le_bytes()) }
 }

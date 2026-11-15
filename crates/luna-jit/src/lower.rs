@@ -15,8 +15,8 @@ use luna_script_rt as rt;
 use luna_tsc::Typed;
 use luna_tsc::decl::{Kind as FieldKind, Layout};
 use luna_tsc::ir::{
-    Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Kind, N, Param, Part, S, Shape,
-    Thrown, Ty, always_exits,
+    Arith, Base, Bits, Capture, Cmd, Cmp, E, Expr, Function, Head, Kind, Method, N, Param, Part, S,
+    Shape, Thrown, Ty, always_exits,
 };
 use serde_json::Value;
 
@@ -29,20 +29,85 @@ type R<V> = Result<V, String>;
 /// interpreted body, and the rest of the module is lowered.
 const REFUSED: &str = "refused: ";
 
-const HEAP: &str = "does not lower objects, arrays and maps yet";
-
-fn refused(what: &str) -> String {
-    format!("{REFUSED}{what}")
+/// Whether a value of `ty` is a reference to an object, an array or a map of the call's heap.
+fn heap(ty: &Ty) -> bool {
+    matches!(ty.real(), Ty::Arr(_) | Ty::Map(..) | Ty::Obj(_))
 }
 
-/// Whether a value of `ty` is an object, an array or a map, which compiled code holds in a
-/// call's heap.
-fn heap(ty: &Ty) -> bool {
+/// The kind of an array's elements or a map's values the runtime functions name: 0 a number,
+/// 1 a boolean, 2 a reference, 3 to 5 the same or `undefined`.
+fn kind(ty: &Ty) -> i32 {
     match ty.real() {
-        Ty::Arr(_) | Ty::Map(..) | Ty::Obj(_) => true,
-        Ty::Opt(t) => heap(&t),
+        Ty::Num(_) => 0,
+        Ty::Bool => 1,
+        Ty::Opt(t) => 3 + kind(&t),
+        _ => 2,
+    }
+}
+
+/// Whether a result of type `t` holds an array, which gives it no fixed size.
+fn has_array(m: &Typed, t: &Ty) -> bool {
+    match t.real() {
+        Ty::Arr(_) => true,
+        Ty::Obj(s) | Ty::Rec(s) => match &m.shapes[s] {
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
+                fields.iter().any(|(_, t)| has_array(m, t))
+            }
+            Shape::Layout { .. } => false,
+        },
         _ => false,
     }
+}
+
+/// The type a field of `kind` reads as, before it is converted.
+fn read_ty(kind: FieldKind) -> Ty {
+    match kind {
+        FieldKind::F32 => Ty::Num(N::F32),
+        FieldKind::Bool => Ty::Bool,
+        _ => Ty::NUM,
+    }
+}
+
+/// Makes every check of a fault in `body` leave to `label` instead of returning: the
+/// statements of a `try` block or a `catch` clause.
+fn redirect(body: &mut [St], label: u32) {
+    for s in body {
+        match s {
+            St::Check => *s = St::If(fault(), vec![St::Br(label)], vec![]),
+            St::If(_, a, b) => {
+                redirect(a, label);
+                redirect(b, label);
+            }
+            St::Block(_, b) | St::Loop(_, b) => redirect(b, label),
+            _ => {}
+        }
+    }
+}
+
+/// The kind of a map of `k` to `v` the runtime functions name.
+fn map_kind(k: &Ty, v: &Ty) -> i32 {
+    kind(k) * 6 + kind(v)
+}
+
+/// `ty` without `undefined`.
+fn defined(ty: &Ty) -> Ty {
+    match ty.real() {
+        Ty::Opt(t) => *t,
+        t => t,
+    }
+}
+
+/// The element type of an array of type `ty`.
+fn elem(ty: &Ty) -> R<Ty> {
+    match ty.real() {
+        Ty::Arr(t) => Ok(*t),
+        t => Err(format!("{t:?} is no array")),
+    }
+}
+
+/// Whether the call is failing: the flag a check reads.
+fn fault() -> X {
+    X::load(Mem::I32, X::Local(CX), 0)
 }
 
 /// The first locals of every function: the call, the function's frame and its captures.
@@ -71,8 +136,9 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
     let mut calls = Vec::new();
     let mut faults = Vec::new();
     let mut refusals = Vec::new();
+    let mut slots = 0;
     for (k, f) in m.functions.iter().enumerate() {
-        let mut fx = Fx::new(m, f, pointer, ids, &mut texts);
+        let mut fx = Fx::new(m, f, pointer, ids, &mut texts, &mut slots);
         match fx.function() {
             Ok(func) => {
                 funcs.push(func);
@@ -130,6 +196,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
             system: f.kind == Kind::System,
             args: 0,
             out: 0,
+            dynamic: false,
             frame,
             captures,
             site: f.entry_site,
@@ -140,7 +207,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
             entry.func = Some(k);
         } else if let Some(w) = wrapper(m, k, pointer)? {
             entry.func = Some(funcs.len());
-            (entry.args, entry.out) = (w.args, w.out);
+            (entry.args, entry.out, entry.dynamic) = (w.args, w.out, w.dynamic);
             entry.frame += w.frame;
             funcs.push(w.func);
         }
@@ -196,9 +263,10 @@ fn shape_size(m: &Typed, s: usize) -> u32 {
     }
 }
 
-/// The bytes of a value record's field: a number as an `f64`, a boolean as a byte.
+/// The bytes of a value record's field: a number as an `f64`, a boolean as a byte, a
+/// reference in eight bytes.
 fn value_size(t: &Ty) -> u32 {
-    if *t == Ty::Bool { 1 } else { 8 }
+    if t.real() == Ty::Bool { 1 } else { 8 }
 }
 
 /// Where field `k` of a value record is.
@@ -225,7 +293,7 @@ fn capture_layout(captures: &[(String, Capture)]) -> (u32, Vec<u32>) {
 
 /// The type a value of `ty` has as one scalar.
 fn scalar_type(ty: &Ty, pointer: T) -> T {
-    match ty {
+    match ty.real() {
         Ty::Num(N::Num | N::Int53(_)) => T::F64,
         Ty::Num(N::F32) => T::F32,
         Ty::Num(N::Index | N::I32 | N::U32) | Ty::Bool => T::I32,
@@ -320,10 +388,30 @@ struct Fx<'a> {
     result: Option<u32>,
     /// How many of the locals are its parameters, once known.
     params: usize,
+    /// The next `try` slot of the module: each `try` keeps the fault it caught in its own.
+    slots: &'a mut u32,
+    /// The `try` blocks and `catch` clauses around, innermost last: the label their faults
+    /// and returns leave to, and the local saying what they leave with (1 a return, 2 a
+    /// fault).
+    tries: Vec<(u32, u32)>,
+    /// The slots of the `catch` clauses around, innermost last: `throw e` throws the last's.
+    catching: Vec<u32>,
+    /// The map iterations around: how many labels were around when each started, the map,
+    /// its kind and the iteration's place.
+    walks: Vec<(usize, X, i32, X)>,
+    /// The local holding the value a `return` inside a `try` returns once `finally` ran.
+    ret: Option<u32>,
 }
 
 impl<'a> Fx<'a> {
-    fn new(m: &'a Typed, f: &'a Function, p: T, ids: u32, texts: &'a mut Vec<String>) -> Self {
+    fn new(
+        m: &'a Typed,
+        f: &'a Function,
+        p: T,
+        ids: u32,
+        texts: &'a mut Vec<String>,
+        slots: &'a mut u32,
+    ) -> Self {
         Fx {
             m,
             f,
@@ -345,6 +433,11 @@ impl<'a> Fx<'a> {
             frame_end: None,
             result: None,
             params: 0,
+            slots,
+            tries: Vec::new(),
+            catching: Vec::new(),
+            walks: Vec::new(),
+            ret: None,
         }
     }
 
@@ -371,13 +464,6 @@ impl<'a> Fx<'a> {
         }
         let params = self.locals.len();
         self.params = params;
-        if heap(&f.result)
-            || f.params
-                .iter()
-                .any(|p| matches!(p, Param::Value(_, t) if heap(t)))
-        {
-            return Err(refused(HEAP));
-        }
         if f.kind == Kind::System {
             let (pm, pb) = (pointer_mem(self.p), pointer_bytes(self.p));
             self.len = self.local(T::I32);
@@ -493,8 +579,8 @@ impl<'a> Fx<'a> {
         self.padd(X::Local(FP), at)
     }
 
-    /// Stores `bytes` at `at`.
-    fn fill(&mut self, at: &X, bytes: &[u8]) {
+    /// Stores `bytes` at `at` plus `offset`.
+    fn fill(&mut self, at: &X, offset: u32, bytes: &[u8]) {
         let mut k = 0;
         while k < bytes.len() {
             let left = &bytes[k..];
@@ -507,13 +593,14 @@ impl<'a> Fx<'a> {
             } else {
                 (Mem::U8, 1, X::I32(i32::from(left[0])))
             };
-            self.out.push(St::Store(mem, at.clone(), k as u32, v));
+            self.out
+                .push(St::Store(mem, at.clone(), offset + k as u32, v));
             k += n;
         }
     }
 
     fn zero_fill(&mut self, at: &X, size: u32) {
-        self.fill(at, &vec![0; size as usize]);
+        self.fill(at, 0, &vec![0; size as usize]);
     }
 
     /// Copies `size` bytes from `from` to `to`.
@@ -542,7 +629,7 @@ impl<'a> Fx<'a> {
             f: Callee::Rt(f),
             args,
         });
-        if crate::rt::RT[f].sig.starts_with('p') {
+        if crate::rt::RT[f].sig.starts_with('c') {
             self.faults = true;
             self.out.push(St::Check);
         }
@@ -570,14 +657,14 @@ impl<'a> Fx<'a> {
 
     /// New locals for a value of `ty`.
     fn fresh(&mut self, ty: &Ty) -> V {
-        match ty {
+        match ty.real() {
             Ty::Void => V::Void,
             Ty::Opt(inner) => {
                 let flag = self.local(T::I32);
-                V::Opt(X::Local(flag), Box::new(self.fresh(inner)))
+                V::Opt(X::Local(flag), Box::new(self.fresh(&inner)))
             }
             Ty::Rec(_) => V::Rec(X::Local(self.local(self.p))),
-            t => V::S(X::Local(self.local(scalar_type(t, self.p)))),
+            t => V::S(X::Local(self.local(scalar_type(&t, self.p)))),
         }
     }
 
@@ -604,11 +691,11 @@ impl<'a> Fx<'a> {
 
     /// The value an undefined `ty` holds: nothing reads it.
     fn zero(&self, ty: &Ty) -> V {
-        match ty {
+        match ty.real() {
             Ty::Void => V::Void,
-            Ty::Opt(inner) => V::Opt(X::I32(0), Box::new(self.zero(inner))),
+            Ty::Opt(inner) => V::Opt(X::I32(0), Box::new(self.zero(&inner))),
             Ty::Rec(_) => V::Rec(self.pconst(0)),
-            t => V::S(zero_of(scalar_type(t, self.p))),
+            t => V::S(zero_of(scalar_type(&t, self.p))),
         }
     }
 
@@ -620,7 +707,7 @@ impl<'a> Fx<'a> {
     }
 
     fn record(&mut self, e: &Expr) -> R<(X, u32)> {
-        let Ty::Rec(s) = e.ty else {
+        let Ty::Rec(s) = e.ty.real() else {
             return Err(format!(
                 "`{}`: {:?} where a record is read",
                 self.f.key, e.ty
@@ -647,10 +734,14 @@ impl<'a> Fx<'a> {
 
     /// `v`, a value of type `from`, as a value of type `to`, as JavaScript converts it.
     fn convert(&mut self, v: V, from: &Ty, to: &Ty) -> R<V> {
-        Ok(match (from, to, v) {
-            (Ty::Num(a), Ty::Num(b), V::S(x)) => V::S(self.number(x, *a, *b)?),
+        Ok(match (from.real(), to.real(), v) {
+            (Ty::Num(a), Ty::Num(b), V::S(x)) => V::S(self.number(x, a, b)?),
             (Ty::Opt(a), Ty::Opt(b), V::Opt(flag, v)) if a != b => {
-                V::Opt(flag, Box::new(self.convert(*v, a, b)?))
+                V::Opt(flag, Box::new(self.convert(*v, &a, &b)?))
+            }
+            // A defined value where one may be undefined.
+            (a, Ty::Opt(b), v) if !matches!(a, Ty::Opt(_) | Ty::Void) => {
+                V::Opt(X::I32(1), Box::new(self.convert(v, &a, &b)?))
             }
             (_, _, v) => v,
         })
@@ -709,46 +800,47 @@ impl<'a> Fx<'a> {
 
     /// What a field of `kind` holds of `v`, as a typed array stores it, and how it is stored.
     fn stored(&mut self, kind: FieldKind, v: &Expr) -> R<(Mem, X)> {
-        let int = Ty::Num(N::I32);
+        let x = self.expr(v)?;
+        self.stored_value(kind, x, &v.ty)
+    }
+
+    /// [`Fx::stored`] of `v`, a value of type `ty`.
+    fn stored_value(&mut self, kind: FieldKind, v: V, ty: &Ty) -> R<(Mem, X)> {
+        let to = |s: &mut Self, t: &Ty| match s.convert(v.clone(), ty, t)? {
+            V::S(x) => Ok(x),
+            v => Err(format!("`{}`: stores {v:?}", s.f.key)),
+        };
         Ok(match kind {
-            FieldKind::U8 | FieldKind::I8 => (Mem::U8, self.narrow_int(v)?),
-            FieldKind::U16 | FieldKind::I16 => (Mem::U16, self.narrow_int(v)?),
-            FieldKind::U32 | FieldKind::I32 => match self.conv(v, &int)? {
-                V::S(x) => (Mem::I32, x),
-                v => return Err(format!("`{}`: stores {v:?}", self.f.key)),
-            },
+            FieldKind::U8 | FieldKind::I8 => {
+                let x = to(self, &Ty::NUM)?;
+                (Mem::U8, self.int32(x)?)
+            }
+            FieldKind::U16 | FieldKind::I16 => {
+                let x = to(self, &Ty::NUM)?;
+                (Mem::U16, self.int32(x)?)
+            }
+            FieldKind::U32 | FieldKind::I32 => (Mem::I32, to(self, &Ty::Num(N::I32))?),
             FieldKind::F32 => {
-                let V::S(x) = self.conv(v, &Ty::Num(N::F32))? else {
-                    return Err(format!(
-                        "`{}`: stores a value that is no number",
-                        self.f.key
-                    ));
-                };
+                let x = to(self, &Ty::Num(N::F32))?;
                 (Mem::F32, self.store_float(T::F32, x))
             }
             FieldKind::F64 => {
-                let x = self.num(v)?;
+                let x = to(self, &Ty::NUM)?;
                 (Mem::F64, self.store_float(T::F64, x))
             }
             FieldKind::Entity => {
-                let x = self.num(v)?;
+                let x = to(self, &Ty::NUM)?;
                 (Mem::I64, self.pure("entity", vec![x], T::I64)?)
             }
-            FieldKind::Bool if v.ty == Ty::Bool => (Mem::U8, self.scalar(v)?),
+            FieldKind::Bool if ty.real() == Ty::Bool => (Mem::U8, to(self, &Ty::Bool)?),
             FieldKind::Bool => {
-                let x = self.num(v)?;
+                let x = to(self, &Ty::NUM)?;
                 (Mem::U8, self.truthy(x))
             }
             FieldKind::U64 | FieldKind::I64 => {
                 return Err(format!("`{}` writes a 64-bit field", self.f.key));
             }
         })
-    }
-
-    /// `v` modulo 2^32, whose low bytes are what an 8- or 16-bit field stores.
-    fn narrow_int(&mut self, v: &Expr) -> R<X> {
-        let x = self.num(v)?;
-        self.int32(x)
     }
 
     /// The field of `kind` at `at` plus `offset`, as a script reads it.
@@ -771,22 +863,35 @@ impl<'a> Fx<'a> {
         })
     }
 
-    /// Field `k` of the record of shape `s` at `at`.
+    /// Field `k` of the record of shape `s` at `at`: a value record's, a layout's or an
+    /// object's.
     fn field(&self, at: X, s: usize, k: usize) -> R<X> {
         match &self.m.shapes[s] {
-            Shape::Value { fields, .. } => {
-                let offset = value_offset(fields, k);
-                Ok(if fields[k].1 == Ty::Bool {
-                    X::bin(Bin::Ne, T::I32, X::load(Mem::U8, at, offset), X::I32(0))
-                } else {
-                    X::load(Mem::F64, at, offset)
-                })
-            }
+            Shape::Value { fields, .. } => Ok(self.word(&fields[k].1, at, value_offset(fields, k))),
+            Shape::Object { fields, .. } => Ok(self.word(&fields[k].1, at, 8 * k as u32)),
             Shape::Layout { layout, .. } => {
                 let f = &layout.fields[k];
                 self.read(f.kind, at, f.offset)
             }
-            Shape::Object { .. } => Err(refused(HEAP)),
+        }
+    }
+
+    /// How a value record's or an object's field of type `t` is held: a boolean as a byte, a
+    /// reference as a pointer, a number as an `f64`.
+    fn value_mem(&self, t: &Ty) -> Mem {
+        match t.real() {
+            Ty::Bool => Mem::U8,
+            t if heap(&t) => pointer_mem(self.p),
+            _ => Mem::F64,
+        }
+    }
+
+    /// The value of type `t` held at `at` plus `offset` as [`Fx::value_mem`] says.
+    fn word(&self, t: &Ty, at: X, offset: u32) -> X {
+        let x = X::load(self.value_mem(t), at, offset);
+        match t.real() {
+            Ty::Bool => X::bin(Bin::Ne, T::I32, x, X::I32(0)),
+            _ => x,
         }
     }
 
@@ -794,8 +899,7 @@ impl<'a> Fx<'a> {
         let m = self.m;
         match &m.shapes[s] {
             Shape::Layout { layout, .. } => Ok(layout),
-            Shape::Value { .. } => Err(format!("`{}`: a layout's record is read", self.f.key)),
-            Shape::Object { .. } => Err(refused(HEAP)),
+            _ => Err(format!("`{}`: a layout's record is read", self.f.key)),
         }
     }
 
@@ -817,26 +921,57 @@ impl<'a> Fx<'a> {
                     let V::S(x) = self.conv(&vs[0], t)? else {
                         return Err(format!("`{}`: a record holds a record", self.f.key));
                     };
-                    let mem = if *t == Ty::Bool { Mem::U8 } else { Mem::F64 };
+                    let mem = self.value_mem(t);
                     self.out
                         .push(St::Store(mem, at.clone(), value_offset(names, *k), x));
                 }
             }
             Shape::Layout { layout, .. } => {
                 match base {
-                    Base::Default if layout.default.is_some() => self.fill(at, &defaults(layout)),
+                    Base::Default if layout.default.is_some() => {
+                        self.fill(at, 0, &defaults(layout))
+                    }
                     _ => self.zero_fill(at, layout.size),
                 }
                 for (k, vs) in fields {
                     let f = &layout.fields[*k];
                     for (j, v) in vs.iter().enumerate() {
-                        let (mem, x) = self.stored(f.kind, v)?;
                         let offset = f.offset + j as u32 * f.kind.size();
-                        self.out.push(St::Store(mem, at.clone(), offset, x));
+                        let Ty::Opt(inner) = v.ty.real() else {
+                            let (mem, x) = self.stored(f.kind, v)?;
+                            self.out.push(St::Store(mem, at.clone(), offset, x));
+                            continue;
+                        };
+                        // An element that may be `undefined` is stored as the runtime's
+                        // encoder stores it.
+                        let V::Opt(flag, x) = self.expr(v)? else {
+                            return Err(format!("`{}`: an optional element", self.f.key));
+                        };
+                        let flag = self.tmp(T::I32, flag);
+                        let some = self.within(|s| {
+                            let (mem, x) = s.stored_value(f.kind, *x, &inner)?;
+                            s.out.push(St::Store(mem, at.clone(), offset, x));
+                            Ok(())
+                        })?;
+                        let none = self.within(|s| {
+                            let (at_, bytes) = match f.kind {
+                                FieldKind::Entity | FieldKind::Bool => {
+                                    (f.offset, constant(f.kind, j as f64))
+                                }
+                                FieldKind::F32 => (offset, f32::NAN.to_le_bytes().to_vec()),
+                                FieldKind::F64 => (offset, f64::NAN.to_le_bytes().to_vec()),
+                                kind => (offset, vec![0; kind.size() as usize]),
+                            };
+                            s.fill(at, at_, &bytes);
+                            Ok(())
+                        })?;
+                        self.out.push(St::If(flag, some, none));
                     }
                 }
             }
-            Shape::Object { .. } => return Err(refused(HEAP)),
+            Shape::Object { .. } => {
+                return Err(format!("`{}`: an object as a record", self.f.key));
+            }
         }
         Ok(())
     }
@@ -866,26 +1001,331 @@ impl<'a> Fx<'a> {
         self.next_label
     }
 
-    fn target(&self, label: &str) -> R<(u32, u32)> {
-        let found = self.labels.iter().rev().find(|(l, ..)| l == label);
-        found
-            .map(|&(_, b, c)| (b, c))
-            .ok_or_else(|| format!("`{}` leaves `{label}`, which is not around", self.f.key))
+    /// Where a `break` and a `continue` of `label` go, and the label's place among those
+    /// around.
+    fn target(&self, label: &str) -> R<(u32, u32, usize)> {
+        let found = self.labels.iter().rposition(|(l, ..)| l == label);
+        let k = found
+            .ok_or_else(|| format!("`{}` leaves `{label}`, which is not around", self.f.key))?;
+        let (_, b, c) = self.labels[k];
+        Ok((b, c, k))
+    }
+
+    /// Ends the map iterations a jump to the loop of the label at `k` among those around
+    /// leaves (all of them for `None`, a return); an iteration a loop's own end ends is not
+    /// among them.
+    fn end_walks(&mut self, k: Option<usize>) {
+        let left: Vec<_> = (self.walks.iter())
+            .filter(|w| k.is_none_or(|k| k < w.0))
+            .map(|w| (w.1.clone(), w.2, w.3.clone()))
+            .collect();
+        for (m, kind, w) in left.into_iter().rev() {
+            let end = crate::rt::index("map_end").expect("map_end");
+            self.out.push(St::Call {
+                dst: None,
+                f: Callee::Rt(end),
+                args: vec![m, X::I32(kind), w],
+            });
+        }
+    }
+
+    /// Leaves the function with `value`: through the `finally` blocks of the `try` blocks
+    /// around, which return it once they ran.
+    fn leave(&mut self, value: Option<X>) {
+        self.end_walks(None);
+        match self.tries.last().copied() {
+            None => self.out.push(St::Return(value)),
+            Some((label, pending)) => {
+                if let Some(x) = value {
+                    let t = self.result_type().expect("a scalar result");
+                    let ret = match self.ret {
+                        Some(r) => r,
+                        None => {
+                            let r = self.local(t);
+                            *self.ret.insert(r)
+                        }
+                    };
+                    self.out.push(St::Set(ret, x));
+                }
+                self.out.push(St::Set(pending, X::I32(1)));
+                self.out.push(St::Br(label));
+            }
+        }
+    }
+
+    /// After a `try` that a `return` left: leaves the function with what it returned.
+    fn leave_returned(&mut self) {
+        let value = self.ret.map(X::Local);
+        let value = self.result_type().map(|t| value.unwrap_or(zero_of(t)));
+        self.leave(value);
+    }
+
+    /// When the call is failing, takes the fault into `try` slot `slot` and sets `pending`
+    /// to 2; a panic, which no `catch` takes, goes on failing.
+    fn catch_fault(&mut self, slot: u32, pending: u32) -> R<()> {
+        let take = self.within(|s| {
+            let t = s.pure("try_take", vec![X::Local(CX), X::I32(slot as i32)], T::I32)?;
+            s.out
+                .push(St::If(X::un(Un::Eqz, t), vec![St::Check], vec![]));
+            s.out.push(St::Set(pending, X::I32(2)));
+            Ok(())
+        })?;
+        self.out.push(St::If(fault(), take, vec![]));
+        Ok(())
+    }
+
+    /// `body` as a block whose faults and returns leave to its end, with `pending` saying
+    /// which.
+    fn guarded(&mut self, body: &[S], pending: u32) -> R<()> {
+        let label = self.label();
+        self.tries.push((label, pending));
+        let b = self.block(body);
+        self.tries.pop();
+        let mut b = b?;
+        redirect(&mut b, label);
+        self.out.push(St::Block(label, b));
+        Ok(())
     }
 
     fn stmt(&mut self, s: &S) -> R<()> {
         let cx = || X::Local(CX);
         match s {
             S::Line(_) => {}
-            S::Let { ty, .. } if heap(ty) => return Err(refused(HEAP)),
-            S::SetField { .. } | S::SetIndex { .. } | S::ForOf { .. } | S::ForMap { .. } => {
-                return Err(refused(HEAP));
+            S::SetField { obj, field, value } => {
+                let Ty::Obj(s) = obj.ty.real() else {
+                    return Err(format!("`{}` writes a field of no object", self.f.key));
+                };
+                let Shape::Object { fields, .. } = &self.m.shapes[s] else {
+                    return Err(format!("`{}`: an object's shape", self.f.key));
+                };
+                let t = &fields[*field].1;
+                let o = self.scalar(obj)?;
+                let o = self.tmp(self.p, o);
+                let V::S(x) = self.conv(value, t)? else {
+                    return Err(format!("`{}` writes a field of no value", self.f.key));
+                };
+                let mem = self.value_mem(t);
+                self.out.push(St::Store(mem, o, 8 * *field as u32, x));
             }
-            S::Count { .. } | S::Events { .. } => {
-                return Err(refused("does not lower a channel's events yet"));
+            S::SetIndex {
+                arr,
+                index,
+                value,
+                grow,
+            } => {
+                let el = elem(&arr.ty)?;
+                let a = self.scalar(arr)?;
+                let a = self.tmp(self.p, a);
+                let k = self.num(index)?;
+                let k = self.tmp(T::F64, k);
+                let v = self.conv(value, &el)?;
+                let v = self.put(v, &el);
+                let kind = X::I32(kind(&el));
+                match grow {
+                    Some(site) => {
+                        let args = vec![cx(), self.site(site), a, kind, k, v];
+                        self.rt("arr_set_grow", args, None)?;
+                    }
+                    None => {
+                        self.rt("arr_set", vec![a, kind, k, v], None)?;
+                    }
+                }
             }
-            S::SetCell(..) => return Err(refused("does not lower module cells yet")),
-            S::Try { .. } | S::Rethrow => return Err(refused("does not lower `try` yet")),
+            S::ForOf {
+                var,
+                array,
+                label,
+                body,
+            } => {
+                let el = elem(&array.ty)?;
+                let a = self.scalar(array)?;
+                let a = self.tmp(self.p, a);
+                let kind = X::I32(kind(&el));
+                let at = self.local(T::I32);
+                self.out.push(St::Set(at, X::I32(0)));
+                let slot = self.alloc(16);
+                let slot = self.tmp(self.p, slot);
+                let (leave, next, top) = (self.label(), self.label(), self.label());
+                let turn = self.within(|s| {
+                    let args = vec![a.clone(), kind.clone(), X::Local(at), slot.clone()];
+                    let r = s.pure("arr_at", args, T::I32)?;
+                    let r = s.tmp(T::I32, r);
+                    s.out.push(St::If(
+                        X::un(Un::Eqz, r.clone()),
+                        vec![St::Br(leave)],
+                        vec![],
+                    ));
+                    let step = X::bin(Bin::Add, T::I32, X::Local(at), X::I32(1));
+                    s.out.push(St::Set(at, step));
+                    let defined = X::bin(Bin::Eq, T::I32, r, X::I32(2));
+                    let v = s.take(&slot, &el, Some(defined));
+                    let v = s.bind(&el, v);
+                    s.labels.push((label.clone(), leave, next));
+                    s.env.push((var.clone(), v));
+                    let body = s.block(body);
+                    s.env.pop();
+                    s.labels.pop();
+                    s.out.push(St::Block(next, body?));
+                    s.out.push(St::Br(top));
+                    Ok(())
+                })?;
+                self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
+            }
+            S::ForMap {
+                key,
+                value,
+                map,
+                label,
+                body,
+            } => {
+                let Ty::Map(kt, vt) = map.ty.real() else {
+                    return Err(format!("`{}` walks no map", self.f.key));
+                };
+                let m = self.scalar(map)?;
+                let m = self.tmp(self.p, m);
+                let kind = X::I32(map_kind(&kt, &vt));
+                let w = self.pure("map_start", vec![m.clone(), kind.clone()], T::I32)?;
+                let w = self.tmp(T::I32, w);
+                let (ks, vs) = (self.alloc(16), self.alloc(16));
+                let (ks, vs) = (self.tmp(self.p, ks), self.tmp(self.p, vs));
+                let (leave, next, top) = (self.label(), self.label(), self.label());
+                let k = kind.clone();
+                let opened = self.labels.len();
+                let turn = self.within(|s| {
+                    let args = vec![m.clone(), k, w.clone(), ks.clone(), vs.clone()];
+                    let r = s.pure("map_next", args, T::I32)?;
+                    let r = s.tmp(T::I32, r);
+                    s.out.push(St::If(
+                        X::un(Un::Eqz, r.clone()),
+                        vec![St::Br(leave)],
+                        vec![],
+                    ));
+                    let kv = s.take(&ks, &kt, None);
+                    let kv = s.bind(&kt, kv);
+                    let defined = X::bin(Bin::Eq, T::I32, r, X::I32(2));
+                    let vv = s.take(&vs, &vt, Some(defined));
+                    let vv = s.bind(&vt, vv);
+                    s.labels.push((label.clone(), leave, next));
+                    s.walks
+                        .push((opened, m.clone(), map_kind(&kt, &vt), w.clone()));
+                    s.env.push((key.clone(), kv));
+                    s.env.push((value.clone(), vv));
+                    let body = s.block(body);
+                    s.env.truncate(s.env.len() - 2);
+                    s.walks.pop();
+                    s.labels.pop();
+                    s.out.push(St::Block(next, body?));
+                    s.out.push(St::Br(top));
+                    Ok(())
+                })?;
+                self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
+                self.rt("map_end", vec![m, kind, w], None)?;
+            }
+            S::Count {
+                var,
+                events,
+                label,
+                body,
+            } => {
+                let h = self.events(events)?;
+                let n = self.pure("ev_len", vec![cx(), h], T::I32)?;
+                let n = self.tmp(T::I32, n);
+                let i = self.local(T::I32);
+                self.out.push(St::Set(i, X::I32(0)));
+                let (leave, next, top) = (self.label(), self.label(), self.label());
+                let turn = self.within(|s| {
+                    let more = X::bin(Bin::LtU, T::I32, X::Local(i), n.clone());
+                    s.out
+                        .push(St::If(X::un(Un::Eqz, more), vec![St::Br(leave)], vec![]));
+                    let row = V::S(X::un(Un::F64FromU32, X::Local(i)));
+                    let row = s.bind(&Ty::NUM, row);
+                    s.labels.push((label.clone(), leave, next));
+                    s.env.push((var.clone(), row));
+                    let body = s.block(body);
+                    s.env.pop();
+                    s.labels.pop();
+                    s.out.push(St::Block(next, body?));
+                    let step = X::bin(Bin::Add, T::I32, X::Local(i), X::I32(1));
+                    s.out.push(St::Set(i, step));
+                    s.out.push(St::Br(top));
+                    Ok(())
+                })?;
+                self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
+            }
+            S::Events {
+                name,
+                site,
+                channel,
+                shape,
+                cursor,
+            } => {
+                let size = self.layout(*shape)?.size;
+                let c = self.num(cursor)?;
+                let c = self.tmp(T::F64, c);
+                let args = vec![
+                    cx(),
+                    self.site(site),
+                    self.handle(channel)?,
+                    c,
+                    X::I32(size as i32),
+                ];
+                let h = self.pure("ev_read", args, T::I32)?;
+                let h = self.bind(&Ty::Num(N::U32), V::S(h));
+                self.env.push((name.clone(), h));
+            }
+            S::SetCell(k, v) => {
+                let x = self.num(v)?;
+                let x = self.tmp(T::F64, x);
+                let (site, n) = self.cells()?;
+                let args = vec![cx(), site, n, X::I32(*k as i32), x];
+                self.rt("cell_set", args, None)?;
+            }
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                let slot = *self.slots;
+                *self.slots += 1;
+                let pending = self.local(T::I32);
+                self.out.push(St::Set(pending, X::I32(0)));
+                self.guarded(body, pending)?;
+                self.catch_fault(slot, pending)?;
+                let is = |n: i32| X::bin(Bin::Eq, T::I32, X::Local(pending), X::I32(n));
+                if let Some(c) = catch {
+                    let caught = self.within(|s| {
+                        s.out.push(St::Set(pending, X::I32(0)));
+                        s.catching.push(slot);
+                        let r = s.guarded(c, pending);
+                        s.catching.pop();
+                        r?;
+                        s.catch_fault(slot, pending)
+                    })?;
+                    self.out.push(St::If(is(2), caught, vec![]));
+                }
+                let f = self.block(finally)?;
+                self.out.extend(f);
+                // What the block or the clause left with goes on after `finally`.
+                let resume = self.within(|s| {
+                    s.rt("try_resume", vec![cx(), X::I32(slot as i32)], None)?;
+                    s.out.push(St::Check);
+                    Ok(())
+                })?;
+                self.out.push(St::If(is(2), resume, vec![]));
+                let returned = self.within(|s| {
+                    s.leave_returned();
+                    Ok(())
+                })?;
+                self.out.push(St::If(is(1), returned, vec![]));
+            }
+            S::Rethrow => {
+                let slot = *self
+                    .catching
+                    .last()
+                    .ok_or_else(|| format!("`{}` throws again outside a `catch`", self.f.key))?;
+                self.rt("try_rethrow", vec![cx(), X::I32(slot as i32)], None)?;
+                self.out.push(St::Check);
+            }
             S::Let { name, ty, init, .. } => {
                 let v = self.conv(init, ty)?;
                 let v = self.bind(ty, v);
@@ -987,14 +1427,16 @@ impl<'a> Fx<'a> {
                 self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
             }
             S::Break(l) => {
-                let (leave, _) = self.target(l)?;
+                let (leave, _, k) = self.target(l)?;
+                self.end_walks(Some(k));
                 self.out.push(St::Br(leave));
             }
             S::Continue(l) => {
-                let (_, next) = self.target(l)?;
+                let (_, next, k) = self.target(l)?;
+                self.end_walks(Some(k));
                 self.out.push(St::Br(next));
             }
-            S::Return(None) => self.out.push(St::Return(None)),
+            S::Return(None) => self.leave(None),
             S::Return(Some(e)) => {
                 let result = self.f.result.clone();
                 match (&result, self.result) {
@@ -1012,11 +1454,11 @@ impl<'a> Fx<'a> {
                                 self.copy(&to, &from, size);
                             }
                         }
-                        self.out.push(St::Return(None));
+                        self.leave(None);
                     }
                     _ => match self.conv(e, &result)? {
-                        V::S(x) => self.out.push(St::Return(Some(x))),
-                        _ => self.out.push(St::Return(None)),
+                        V::S(x) => self.leave(Some(x)),
+                        _ => self.leave(None),
                     },
                 }
             }
@@ -1061,9 +1503,12 @@ impl<'a> Fx<'a> {
                         self.rt("throw_status", vec![cx(), self.site(s), X::I32(code)], None)?;
                     }
                 }
-                // A throw always faults: the check after it is a return.
-                self.out.pop();
-                self.out.push(St::Return(None));
+                // A throw always faults: the check after it is a return, unless a `try` is
+                // around.
+                if self.tries.is_empty() {
+                    self.out.pop();
+                    self.out.push(St::Return(None));
+                }
             }
             S::Narrow { name, truthy, els } => {
                 let V::Opt(flag, inner) = self.lookup(name)? else {
@@ -1184,22 +1629,134 @@ impl<'a> Fx<'a> {
     fn expr(&mut self, x: &Expr) -> R<V> {
         let cx = || X::Local(CX);
         let (int, uint) = (Ty::Num(N::I32), Ty::Num(N::U32));
-        if heap(&x.ty) {
-            return Err(refused(HEAP));
-        }
         Ok(match &x.e {
-            E::With { .. }
-            | E::Object { .. }
-            | E::ToObj(_)
-            | E::FieldArray(..)
-            | E::Array(_)
-            | E::Filled { .. }
-            | E::NewMap
-            | E::Method { .. } => return Err(refused(HEAP)),
-            E::EvLen(_) | E::EvNext(_) | E::EvHead(..) | E::EvField { .. } => {
-                return Err(refused("does not lower a channel's events yet"));
+            E::With { name, value, body } => {
+                let v = self.expr(value)?;
+                let v = self.bind(&value.ty, v);
+                self.env.push((name.clone(), v));
+                let r = self.expr(body);
+                self.env.pop();
+                r?
             }
-            E::Cell(_) => return Err(refused("does not lower module cells yet")),
+            E::Object { shape, fields } => {
+                let Shape::Object { fields: names, .. } = &self.m.shapes[*shape] else {
+                    return Err(format!("`{}`: an object's shape", self.f.key));
+                };
+                let words = X::I32(names.len() as i32);
+                let o = self.pure("obj_new", vec![cx(), words], self.p)?;
+                for (k, v) in fields {
+                    let t = &names[*k].1;
+                    let V::S(v) = self.conv(v, t)? else {
+                        return Err(format!("`{}`: a field of no value", self.f.key));
+                    };
+                    let mem = self.value_mem(t);
+                    self.out.push(St::Store(mem, o.clone(), 8 * *k as u32, v));
+                }
+                V::S(o)
+            }
+            E::ToObj(a) => {
+                let (from, optional) = match a.ty.real() {
+                    Ty::Opt(t) => (*t, true),
+                    t => (t, false),
+                };
+                let (Ty::Rec(s), Ty::Obj(o)) = (from, defined(&x.ty)) else {
+                    return Err(format!("`{}`: an object of no record", self.f.key));
+                };
+                match self.expr(a)? {
+                    V::Opt(flag, v) if optional => {
+                        let V::Rec(at) = *v else {
+                            return Err(format!("`{}`: an object of no record", self.f.key));
+                        };
+                        self.choose(
+                            flag,
+                            &x.ty,
+                            |f| Ok(V::Opt(X::I32(1), Box::new(V::S(f.to_obj(at, s, o)?)))),
+                            |f| Ok(f.zero(&x.ty)),
+                        )?
+                    }
+                    V::Rec(at) => V::S(self.to_obj(at, s, o)?),
+                    v => return Err(format!("`{}`: an object of {v:?}", self.f.key)),
+                }
+            }
+            E::FieldArray(r, k) => {
+                let Ty::Rec(s) = r.ty.real() else {
+                    return Err(format!("`{}`: an array field of no record", self.f.key));
+                };
+                let f = &self.layout(s)?.fields[*k];
+                let (at, _) = self.record(r)?;
+                V::S(self.field_array(&at, f, &elem(&x.ty)?)?)
+            }
+            E::Array(items) => {
+                let el = elem(&x.ty)?;
+                let kind = X::I32(kind(&el));
+                let a = self.pure("arr_new", vec![cx(), kind.clone()], self.p)?;
+                for item in items {
+                    let v = self.conv(item, &el)?;
+                    let slot = self.put(v, &el);
+                    self.rt("arr_put", vec![a.clone(), kind.clone(), slot], None)?;
+                }
+                V::S(a)
+            }
+            E::Filled { site, len, value } => {
+                let el = elem(&x.ty)?;
+                // The length is checked before the value is evaluated.
+                let n = self.num(len)?;
+                let n = self.pure("arr_length", vec![cx(), self.site(site), n], T::I32)?;
+                let v = self.conv(value, &el)?;
+                let slot = self.put(v, &el);
+                let args = vec![cx(), X::I32(kind(&el)), n, slot];
+                V::S(self.pure("arr_filled", args, self.p)?)
+            }
+            E::NewMap => {
+                let Ty::Map(k, v) = x.ty.real() else {
+                    return Err(format!("`{}`: a map of {:?}", self.f.key, x.ty));
+                };
+                let kind = X::I32(map_kind(&k, &v));
+                V::S(self.pure("map_new", vec![cx(), kind], self.p)?)
+            }
+            E::Method {
+                op,
+                recv,
+                args,
+                site,
+            } => self.method(x, *op, recv, args, *site)?,
+            E::EvLen(n) => {
+                let h = self.events(n)?;
+                let len = self.pure("ev_len", vec![cx(), h], T::I32)?;
+                V::S(X::un(Un::F64FromU32, len))
+            }
+            E::EvNext(n) => {
+                let h = self.events(n)?;
+                V::S(self.pure("ev_next", vec![cx(), h], T::F64)?)
+            }
+            E::EvHead(n, head, row) => {
+                let h = self.events(n)?;
+                let row = self.num(row)?;
+                let (name, t) = match head {
+                    Head::Seq => ("ev_seq", T::F64),
+                    Head::Step => ("ev_step", T::F64),
+                    Head::Resimulating => ("ev_resim", T::I32),
+                };
+                V::S(self.pure(name, vec![cx(), h, row], t)?)
+            }
+            E::EvField {
+                name,
+                shape,
+                field,
+                elem,
+                row,
+            } => {
+                let h = self.events(name)?;
+                let f = &self.layout(*shape)?.fields[*field];
+                let row = self.num(row)?;
+                let at = self.pure("ev_record", vec![cx(), h, row], self.p)?;
+                V::S(self.read(f.kind, at, f.offset + elem * f.kind.size())?)
+            }
+            E::Cell(k) => {
+                let (site, n) = self.cells()?;
+                let args = vec![cx(), site, n, X::I32(*k as i32)];
+                V::S(self.pure("cell_get", args, T::F64)?)
+            }
             E::Num(v) => V::S(X::f64(*v)),
             E::Bool(b) => V::S(X::I32(i32::from(*b))),
             E::Undefined => self.zero(&x.ty),
@@ -1324,7 +1881,7 @@ impl<'a> Fx<'a> {
                 V::S(X::Local(t))
             }
             E::Coalesce(a, b) => {
-                let Ty::Opt(inner) = &a.ty else {
+                let Ty::Opt(inner) = &a.ty.real() else {
                     return Err(format!("`{}`: `??` of a defined value", self.f.key));
                 };
                 let V::Opt(flag, v) = self.expr(a)? else {
@@ -1341,28 +1898,33 @@ impl<'a> Fx<'a> {
                 let c = self.scalar(c)?;
                 self.choose(c, &x.ty, |s| s.conv(a, &x.ty), |s| s.conv(b, &x.ty))?
             }
-            E::Field(r, k) => {
-                let Ty::Rec(s) = r.ty else {
-                    return Err(format!("`{}`: a field of no record", self.f.key));
-                };
-                let (at, _) = self.record(r)?;
-                V::S(self.field(at, s, *k)?)
-            }
+            E::Field(r, k) => match r.ty.real() {
+                Ty::Rec(s) => {
+                    let (at, _) = self.record(r)?;
+                    V::S(self.field(at, s, *k)?)
+                }
+                Ty::Obj(s) => {
+                    let at = self.scalar(r)?;
+                    V::S(self.field(at, s, *k)?)
+                }
+                _ => return Err(format!("`{}`: a field of no record", self.f.key)),
+            },
             E::OptField(r, k) => {
-                let (Ty::Opt(of), Ty::Opt(to)) = (&r.ty, &x.ty) else {
+                let (Ty::Opt(of), Ty::Opt(to)) = (r.ty.real(), x.ty.real()) else {
                     return Err(format!("`{}`: `?.` of a defined value", self.f.key));
                 };
-                let (Ty::Rec(shape), V::Opt(flag, v)) = (&**of, self.expr(r)?) else {
+                let (Ty::Rec(shape) | Ty::Obj(shape), V::Opt(flag, v)) = (*of, self.expr(r)?)
+                else {
                     return Err(format!("`{}`: `?.` of no record", self.f.key));
                 };
-                let V::Rec(at) = *v else {
+                let (V::Rec(at) | V::S(at)) = *v else {
                     return Err(format!("`{}`: `?.` of no record", self.f.key));
                 };
                 let flag = self.tmp(T::I32, flag);
                 // The field is read only of a record that is there.
-                let field = self.fresh(to);
+                let field = self.fresh(&to);
                 let read = self.within(|s| {
-                    let v = V::S(s.field(at, *shape, *k)?);
+                    let v = V::S(s.field(at, shape, *k)?);
                     s.assign(&field, v);
                     Ok(())
                 })?;
@@ -1595,6 +2157,264 @@ impl<'a> Fx<'a> {
         })
     }
 
+    // ---- the call's heap, events and cells ----
+
+    /// `v`, a value of type `ty`, in a new slot of the frame (its value at 0, whether it is
+    /// defined at 8): the slot's address.
+    fn put(&mut self, v: V, ty: &Ty) -> X {
+        let at = self.alloc(16);
+        let at = self.tmp(self.p, at);
+        self.put_at(&at, v, ty);
+        at
+    }
+
+    fn put_at(&mut self, at: &X, v: V, ty: &Ty) {
+        match (ty.real(), v) {
+            (Ty::Opt(inner), V::Opt(flag, v)) => {
+                self.out.push(St::Store(Mem::I32, at.clone(), 8, flag));
+                self.put_at(at, *v, &inner);
+            }
+            (t, V::S(x)) => {
+                let mem = self.value_mem(&t);
+                self.out.push(St::Store(mem, at.clone(), 0, x));
+            }
+            _ => {}
+        }
+    }
+
+    /// The value of type `ty` in the slot at `at`, in locals of its own; `defined` says
+    /// whether an optional one is, else the slot does.
+    fn take(&mut self, at: &X, ty: &Ty, defined: Option<X>) -> V {
+        match ty.real() {
+            Ty::Opt(inner) => {
+                let flag = defined.unwrap_or_else(|| X::load(Mem::I32, at.clone(), 8));
+                let flag = self.tmp(T::I32, flag);
+                V::Opt(flag, Box::new(self.take(at, &inner, None)))
+            }
+            t => {
+                let x = self.word(&t, at.clone(), 0);
+                V::S(self.tmp(scalar_type(&t, self.p), x))
+            }
+        }
+    }
+
+    /// The handle of the events view held in local `name`.
+    fn events(&self, name: &str) -> R<X> {
+        match self.lookup(name)? {
+            V::S(h) => Ok(h),
+            v => Err(format!("`{}`: events {v:?}", self.f.key)),
+        }
+    }
+
+    /// The site of taking the module's cells and how many it has.
+    fn cells(&self) -> R<(X, X)> {
+        let (site, _) = (self.f.cells.as_ref())
+            .ok_or_else(|| format!("`{}` uses a cell it does not list", self.f.key))?;
+        Ok((self.site(site), X::I32(self.m.cells as i32)))
+    }
+
+    /// The record of shape `s` at `at` as a new object of shape `o`: each field read as a
+    /// script reads it, an array field as a new array.
+    fn to_obj(&mut self, at: X, s: usize, o: usize) -> R<X> {
+        let m = self.m;
+        let Shape::Object { fields, .. } = &m.shapes[o] else {
+            return Err(format!("`{}`: an object's shape", self.f.key));
+        };
+        let words = X::I32(fields.len() as i32);
+        let obj = self.pure("obj_new", vec![X::Local(CX), words], self.p)?;
+        for (k, (_, t)) in fields.iter().enumerate() {
+            let v = match &m.shapes[s] {
+                Shape::Layout { layout, .. } => {
+                    let f = &layout.fields[k];
+                    match t.real() {
+                        Ty::Arr(el) if f.count != 1 => self.field_array(&at, f, &el)?,
+                        t => {
+                            let x = V::S(self.read(f.kind, at.clone(), f.offset)?);
+                            self.scalar_of(x, &read_ty(f.kind), &t)?
+                        }
+                    }
+                }
+                Shape::Value { fields: from, .. } => {
+                    let x = V::S(self.field(at.clone(), s, k)?);
+                    self.scalar_of(x, &from[k].1, t)?
+                }
+                Shape::Object { .. } => {
+                    return Err(format!("`{}`: an object of an object", self.f.key));
+                }
+            };
+            let mem = self.value_mem(t);
+            self.out.push(St::Store(mem, obj.clone(), 8 * k as u32, v));
+        }
+        Ok(obj)
+    }
+
+    /// `v` of type `from` as one scalar of type `to`.
+    fn scalar_of(&mut self, v: V, from: &Ty, to: &Ty) -> R<X> {
+        match self.convert(v, from, to)? {
+            V::S(x) => Ok(x),
+            v => Err(format!("`{}`: {v:?} where a value is read", self.f.key)),
+        }
+    }
+
+    /// The elements of array field `f` of the record at `at`, as a new array of `el`.
+    fn field_array(&mut self, at: &X, f: &luna_tsc::decl::Field, el: &Ty) -> R<X> {
+        let kind = X::I32(kind(el));
+        let a = self.pure("arr_new", vec![X::Local(CX), kind.clone()], self.p)?;
+        let slot = self.alloc(16);
+        let slot = self.tmp(self.p, slot);
+        for j in 0..f.count {
+            let x = V::S(self.read(f.kind, at.clone(), f.offset + j * f.kind.size())?);
+            let x = self.convert(x, &read_ty(f.kind), el)?;
+            self.put_at(&slot, x, el);
+            self.rt("arr_put", vec![a.clone(), kind.clone(), slot.clone()], None)?;
+        }
+        Ok(a)
+    }
+
+    /// Element `key` of array field `k` of record `rec` by value, or with no key its length,
+    /// read from the record: the array a script reads there is new, so no other read sees it.
+    fn field_element(&mut self, x: &Expr, rec: &Expr, k: usize, key: Option<&Expr>) -> R<V> {
+        let Ty::Rec(s) = rec.ty.real() else {
+            return Err(format!("`{}`: an array field of no record", self.f.key));
+        };
+        let f = &self.layout(s)?.fields[k];
+        let Some(key) = key else {
+            return Ok(V::S(X::f64(f64::from(f.count))));
+        };
+        // The record is read before the key, as the array is made before the key is read.
+        let (at, _) = self.record(rec)?;
+        let key = self.num(key)?;
+        let count = X::I32(f.count as i32);
+        let i = self.pure("field_index", vec![key, count], T::I32)?;
+        let found = X::bin(Bin::Ge, T::I32, i.clone(), X::I32(0));
+        let found = self.tmp(T::I32, found);
+        let el = defined(&x.ty);
+        let v = self.fresh(&el);
+        let read = self.within(|s| {
+            let at = s.row(at, i, f.kind.size());
+            let e = V::S(s.read(f.kind, at, f.offset)?);
+            let e = s.convert(e, &read_ty(f.kind), &el)?;
+            s.assign(&v, e);
+            Ok(())
+        })?;
+        self.out.push(St::If(found.clone(), read, vec![]));
+        Ok(V::Opt(found, Box::new(v)))
+    }
+
+    /// Operation `op` of array or map `recv` with `args`, which gives a value of `x`'s type.
+    fn method(&mut self, x: &Expr, op: Method, recv: &Expr, args: &[Expr], site: u32) -> R<V> {
+        if let (E::FieldArray(rec, k), Method::Index | Method::Len) = (&recv.e, op) {
+            return self.field_element(x, rec, *k, args.first());
+        }
+        let cx = || X::Local(CX);
+        let (el, key, k) = match recv.ty.real() {
+            Ty::Arr(t) => (*t.clone(), Ty::Void, kind(&t)),
+            Ty::Map(k, v) => (*v.clone(), *k.clone(), map_kind(&k, &v)),
+            t => return Err(format!("`{}`: a method of {t:?}", self.f.key)),
+        };
+        let r = self.scalar(recv)?;
+        let r = self.tmp(self.p, r);
+        let k = X::I32(k);
+        let site = X::I32(site as i32);
+        // A number argument, or the default when it is not given.
+        let arg = |s: &mut Self, n: usize| -> R<Option<X>> {
+            let Some(a) = args.get(n) else {
+                return Ok(None);
+            };
+            let x = s.num(a)?;
+            Ok(Some(s.tmp(T::F64, x)))
+        };
+        // A value of the element (or key) type in a slot.
+        let value = |s: &mut Self, n: usize, t: &Ty| -> R<X> {
+            let v = s.conv(&args[n], t)?;
+            Ok(s.put(v, t))
+        };
+        // What a call writing a slot gives: whether it is defined, and its value.
+        let given = |s: &mut Self, name: &str, mut a: Vec<X>| -> R<V> {
+            let out = s.alloc(16);
+            let out = s.tmp(s.p, out);
+            a.push(out.clone());
+            let d = s.pure(name, a, T::I32)?;
+            let v = s.take(&out, &defined(&x.ty), None);
+            Ok(V::Opt(d, Box::new(v)))
+        };
+        Ok(match op {
+            Method::Len => V::S(self.pure("arr_len", vec![r, k], T::F64)?),
+            Method::MapSize => V::S(self.pure("map_size", vec![r, k], T::F64)?),
+            Method::Index => {
+                let key = arg(self, 0)?.unwrap_or(X::f64(0.0));
+                given(self, "arr_get", vec![r, k, key])?
+            }
+            Method::Pop => given(self, "arr_pop", vec![r, k])?,
+            Method::Push => {
+                let v = value(self, 0, &el)?;
+                V::S(self.pure("arr_push", vec![cx(), site, r, k, v], T::F64)?)
+            }
+            Method::Slice => {
+                let start = arg(self, 0)?.unwrap_or(X::f64(0.0));
+                let end = arg(self, 1)?;
+                let has = X::I32(i32::from(end.is_some()));
+                let end = end.unwrap_or(X::f64(0.0));
+                let a = vec![cx(), r, k, start, end, has];
+                V::S(self.pure("arr_slice", a, self.p)?)
+            }
+            Method::Splice => {
+                let start = arg(self, 0)?.unwrap_or(X::f64(0.0));
+                let count = arg(self, 1)?;
+                let has = X::I32(i32::from(count.is_some()));
+                let count = count.unwrap_or(X::f64(0.0));
+                let n = args.len().saturating_sub(2) as u32;
+                let items = self.alloc(16 * n);
+                let items = self.tmp(self.p, items);
+                for (j, a) in args.iter().skip(2).enumerate() {
+                    let v = self.conv(a, &el)?;
+                    let at = self.padd(items.clone(), 16 * j as u32);
+                    let at = self.tmp(self.p, at);
+                    self.put_at(&at, v, &el);
+                }
+                let a = vec![cx(), site, r, k, start, count, has, items, X::I32(n as i32)];
+                V::S(self.pure("arr_splice", a, self.p)?)
+            }
+            Method::IndexOf | Method::Includes => {
+                let v = value(self, 0, &el)?;
+                let from = arg(self, 1)?.unwrap_or(X::f64(0.0));
+                match op {
+                    Method::IndexOf => {
+                        V::S(self.pure("arr_index_of", vec![r, k, v, from], T::F64)?)
+                    }
+                    _ => V::S(self.pure("arr_includes", vec![r, k, v, from], T::I32)?),
+                }
+            }
+            Method::Fill => {
+                let v = value(self, 0, &el)?;
+                let start = arg(self, 1)?.unwrap_or(X::f64(0.0));
+                let end = arg(self, 2)?;
+                let has = X::I32(i32::from(end.is_some()));
+                let end = end.unwrap_or(X::f64(0.0));
+                self.rt("arr_fill", vec![r.clone(), k, v, start, end, has], None)?;
+                V::S(r)
+            }
+            Method::MapGet => {
+                let key = value(self, 0, &key)?;
+                given(self, "map_get", vec![r, k, key])?
+            }
+            Method::MapHas => {
+                let key = value(self, 0, &key)?;
+                V::S(self.pure("map_has", vec![r, k, key], T::I32)?)
+            }
+            Method::MapDelete => {
+                let key = value(self, 0, &key)?;
+                V::S(self.pure("map_delete", vec![r, k, key], T::I32)?)
+            }
+            Method::MapSet => {
+                let key = value(self, 0, &key)?;
+                let v = value(self, 1, &el)?;
+                self.rt("map_set", vec![cx(), site, r.clone(), k, key, v], None)?;
+                V::S(r)
+            }
+        })
+    }
+
     /// The capture record a call of `callee` passes: this function's own when it captures
     /// the same, else one built from this function's captures of the same names.
     fn captures_of(&mut self, callee: &Function) -> R<X> {
@@ -1709,27 +2529,29 @@ struct Wrapper {
     func: Func,
     args: u32,
     out: u32,
+    /// Whether the result holds an array, so it has no fixed size.
+    dynamic: bool,
     frame: u32,
 }
 
-/// The entry of typed function `k`; none for a helper that takes or returns a record, which
-/// crosses no boundary.
+/// The entry of typed function `k`; none for a helper that takes or returns a record, an
+/// object, an array or a map, which crosses no boundary.
 fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
     let f = &m.functions[k];
-    let record = |t: &Ty| matches!(t, Ty::Rec(_));
+    let record = |t: &Ty| !matches!(t.real(), Ty::Num(_) | Ty::Bool | Ty::Void);
     let takes = (f.params.iter()).any(|p| matches!(p, Param::Value(_, t) if record(t)));
     if f.kind == Kind::Helper && (takes || record(&f.result)) {
         return Ok(None);
     }
-    // A wrapper names no site, text or interpreted function.
-    let mut texts = Vec::new();
-    let mut fx = Fx::new(m, f, p, 0, &mut texts);
+    // A wrapper names no site, text, interpreted function or `try`.
+    let (mut texts, mut slots) = (Vec::new(), 0);
+    let mut fx = Fx::new(m, f, p, 0, &mut texts, &mut slots);
     let (args, out) = (fx.local(p), fx.local(p));
     let params = fx.locals.len();
     let (args, out) = (X::Local(args), X::Local(out));
     // The function's frame starts past the record it returns.
-    let result = match &f.result {
-        Ty::Rec(s) => Some((fx.alloc(shape_size(m, *s)), *s)),
+    let result = match f.result.real() {
+        Ty::Rec(s) => Some((fx.alloc(shape_size(m, s)), s)),
         _ => None,
     };
     let mut values = vec![X::Local(CX), fx.padd(X::Local(FP), fx.frame), X::Local(CAP)];
@@ -1739,24 +2561,26 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
         match param {
             // The context's slot.
             Param::Cx => at += 4,
-            Param::Value(_, Ty::Bool) => {
-                let byte = X::load(Mem::U8, args.clone(), at);
-                values.push(X::bin(Bin::Ne, T::I32, byte, X::I32(0)));
-                at += 1;
-            }
-            Param::Value(_, Ty::Rec(s)) => {
-                values.push(fx.padd(args.clone(), at));
-                at += shape_size(m, *s);
-            }
-            Param::Value(..) => {
-                values.push(X::load(Mem::F64, args.clone(), at));
-                at += 8;
-            }
+            Param::Value(_, t) => match t.real() {
+                Ty::Bool => {
+                    let byte = X::load(Mem::U8, args.clone(), at);
+                    values.push(X::bin(Bin::Ne, T::I32, byte, X::I32(0)));
+                    at += 1;
+                }
+                Ty::Rec(s) => {
+                    values.push(fx.padd(args.clone(), at));
+                    at += shape_size(m, s);
+                }
+                _ => {
+                    values.push(X::load(Mem::F64, args.clone(), at));
+                    at += 8;
+                }
+            },
         }
     }
-    let scalar = match &f.result {
+    let scalar = match f.result.real() {
         Ty::Void | Ty::Rec(_) | Ty::Opt(_) => None,
-        t => Some(fx.local(scalar_type(t, p))),
+        t => Some(fx.local(scalar_type(&t, p))),
     };
     fx.out.push(St::Call {
         dst: scalar,
@@ -1764,42 +2588,12 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
         args: values,
     });
     fx.out.push(St::Check);
-    let mut written = 0;
-    let mut put = |fx: &mut Fx, mem: Mem, v: X| {
-        fx.out.push(St::Store(mem, out.clone(), written, v));
-        written += mem.bytes();
-    };
-    match (&f.result, scalar, &result) {
-        (Ty::Bool, Some(l), _) => put(&mut fx, Mem::U8, X::Local(l)),
-        (Ty::Num(a), Some(l), _) => {
-            let v = fx.number(X::Local(l), *a, N::Num)?;
-            put(&mut fx, Mem::F64, v);
-        }
-        (Ty::Rec(_), _, Some((from, s))) => match &m.shapes[*s] {
-            // An entry's output crosses as its layout's bytes.
-            Shape::Layout { layout, .. } if f.kind == Kind::ApiEntry => {
-                fx.copy(&out, from, layout.size);
-                written = layout.size;
-            }
-            // Any other record crosses field by field, as a script reads it.
-            Shape::Layout { layout, .. } => {
-                for field in &layout.fields {
-                    let v = fx.read(field.kind, from.clone(), field.offset)?;
-                    match field.kind {
-                        FieldKind::Bool => put(&mut fx, Mem::U8, v),
-                        FieldKind::F32 => put(&mut fx, Mem::F64, widen(v)),
-                        _ => put(&mut fx, Mem::F64, v),
-                    }
-                }
-            }
-            Shape::Value { fields, .. } => {
-                for (j, (_, t)) in fields.iter().enumerate() {
-                    let v = fx.field(from.clone(), *s, j)?;
-                    put(&mut fx, if *t == Ty::Bool { Mem::U8 } else { Mem::F64 }, v);
-                }
-            }
-            Shape::Object { .. } => return Err(refused(HEAP)),
-        },
+    let dynamic = has_array(m, &f.result);
+    let mut sink = (!dynamic).then(|| (out.clone(), 0));
+    match (f.result.real(), scalar, &result) {
+        (Ty::Rec(s), _, Some((from, _))) => fx.encode_record(from.clone(), s, &mut sink)?,
+        (Ty::Obj(s), Some(l), _) => fx.encode_record(X::Local(l), s, &mut sink)?,
+        (t, Some(l), _) => fx.encode(X::Local(l), &t, &mut sink)?,
         _ => {}
     }
     fx.out.push(St::Return(None));
@@ -1811,7 +2605,95 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
             body: fx.out,
         },
         args: at,
-        out: written,
+        out: sink.map_or(0, |(_, w)| w),
+        dynamic,
         frame: fx.frame,
     }))
+}
+
+/// Where a wrapper writes its function's encoded result: at an address plus the bytes written
+/// so far, or through the runtime's writer for a result without a fixed size.
+type Sink = Option<(X, u32)>;
+
+impl Fx<'_> {
+    /// Writes `v`, a value of type `ty`, to the result: a boolean, a number, or an array as
+    /// its length and its elements.
+    fn encode(&mut self, v: X, ty: &Ty, sink: &mut Sink) -> R<()> {
+        let cx = X::Local(CX);
+        let (mem, name, v) = match ty.real() {
+            Ty::Bool => (Mem::U8, "out_bool", v),
+            Ty::Num(n) => (Mem::F64, "out_num", self.number(v, n, N::Num)?),
+            Ty::Arr(el) => {
+                let kind = X::I32(kind(&el));
+                let a = self.tmp(self.p, v);
+                let n = self.pure("arr_count", vec![a.clone(), kind.clone()], T::I32)?;
+                self.rt("out_len", vec![cx, n], None)?;
+                let at = self.local(T::I32);
+                let slot = self.alloc(16);
+                let slot = self.tmp(self.p, slot);
+                let (leave, top) = (self.label(), self.label());
+                let turn = self.within(|s| {
+                    let args = vec![a, kind, X::Local(at), slot.clone()];
+                    let r = s.pure("arr_at", args, T::I32)?;
+                    s.out
+                        .push(St::If(X::un(Un::Eqz, r), vec![St::Br(leave)], vec![]));
+                    let step = X::bin(Bin::Add, T::I32, X::Local(at), X::I32(1));
+                    s.out.push(St::Set(at, step));
+                    let V::S(x) = s.take(&slot, &el, None) else {
+                        return Err(format!("`{}` returns an array of {el:?}", s.f.key));
+                    };
+                    s.encode(x, &el, sink)?;
+                    s.out.push(St::Br(top));
+                    Ok(())
+                })?;
+                self.out.push(St::Set(at, X::I32(0)));
+                self.out.push(St::Block(leave, vec![St::Loop(top, turn)]));
+                return Ok(());
+            }
+            t => return Err(format!("`{}` returns {t:?}", self.f.key)),
+        };
+        match sink {
+            Some((out, written)) => {
+                self.out.push(St::Store(mem, out.clone(), *written, v));
+                *written += mem.bytes();
+            }
+            None => {
+                self.rt(name, vec![cx, v], None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the record or object of shape `s` at `at` to the result: an entry's output as
+    /// its layout's bytes, anything else field by field as a script reads it.
+    fn encode_record(&mut self, at: X, s: usize, sink: &mut Sink) -> R<()> {
+        let m = self.m;
+        match &m.shapes[s] {
+            Shape::Layout { layout, .. } if self.f.kind == Kind::ApiEntry => {
+                let Some((out, written)) = sink else {
+                    return Err(format!("`{}`: an output of no size", self.f.key));
+                };
+                self.copy(out, &at, layout.size);
+                *written = layout.size;
+            }
+            Shape::Layout { layout, .. } => {
+                for field in &layout.fields {
+                    let v = self.read(field.kind, at.clone(), field.offset)?;
+                    let (v, t) = match field.kind {
+                        FieldKind::Bool => (v, Ty::Bool),
+                        FieldKind::F32 => (widen(v), Ty::NUM),
+                        _ => (v, Ty::NUM),
+                    };
+                    self.encode(v, &t, sink)?;
+                }
+            }
+            Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
+                for (j, (_, t)) in fields.iter().enumerate() {
+                    let v = self.field(at.clone(), s, j)?;
+                    self.encode(v, t, sink)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
