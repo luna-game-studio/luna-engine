@@ -39,7 +39,7 @@ fn parts(ui: &UiTestApp, d: Entity) -> UiFileDialogParts {
 }
 
 fn text_of(ui: &mut UiTestApp, e: Entity) -> String {
-    text::text(ui.registry(), e)
+    text::shown(ui.registry(), e)
 }
 
 /// The names the file list shows, in order.

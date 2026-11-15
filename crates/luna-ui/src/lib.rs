@@ -340,6 +340,10 @@ impl Module for UiModule {
         files
     }
 
+    fn strings(&self) -> Vec<luna_app::StringsFile> {
+        luna_i18n::strings!("strings/en.strings.toml", "strings/zh-CN.strings.toml")
+    }
+
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
         self.caches = own_caches(ctx.registry());
         init(ctx.registry());

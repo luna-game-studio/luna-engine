@@ -815,21 +815,23 @@ fn set_visible(registry: &mut Registry, e: Entity, on: bool) {
     }
 }
 
-/// Godot's accelerator text of a binding (`ctrl+s` → `Ctrl+S`).
-fn binding_text(binding: &str) -> String {
+/// Godot's accelerator text of a binding (`ctrl+s` → `Ctrl+S`), the modifiers' names in the
+/// active language.
+fn binding_text(registry: &Registry, binding: &str) -> String {
     let apple = luna_platform::command_is_meta();
+    let key = |name: &str| text::message(registry, name, luna_i18n::Args::default());
     let parts: Vec<String> = binding
         .split('+')
         .filter(|p| !p.is_empty())
         .map(|p| {
             let p = p.trim_start_matches("code:").trim_start_matches("Key");
             match p {
-                "ctrl" => "Ctrl".into(),
-                "shift" => "Shift".into(),
-                "alt" => "Alt".into(),
-                "meta" => "Meta".into(),
-                "cmd" if apple => "Command".into(),
-                "cmd" => "Ctrl".into(),
+                "ctrl" => key("ui.key.ctrl"),
+                "shift" => key("ui.key.shift"),
+                "alt" => key("ui.key.alt"),
+                "meta" => key("ui.key.meta"),
+                "cmd" if apple => key("ui.key.command"),
+                "cmd" => key("ui.key.ctrl"),
                 k if k.chars().count() == 1 => k.to_uppercase(),
                 k => k.to_string(),
             }
@@ -849,14 +851,14 @@ fn accel_text(registry: &mut Registry, it: &UiMenuItem) -> String {
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
-            .map_or(String::new(), binding_text);
+            .map_or(String::new(), |b| binding_text(registry, b));
     }
     if it.accel != 0 {
         let name = registry
             .symbol_name(Symbol(it.accel))
             .unwrap_or("")
             .to_string();
-        return binding_text(&name);
+        return binding_text(registry, &name);
     }
     String::new()
 }
