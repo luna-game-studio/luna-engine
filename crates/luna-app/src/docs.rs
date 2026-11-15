@@ -246,15 +246,19 @@ fn read_table(name: &str, text: &str, docs: &Parsed) -> (Vec<Translation>, Vec<S
         }
     };
     let at = |p: luna_data::Pos, m: &str| format!("{name}:{}:{}: {m}", p.line, p.col);
-    let (mut out, mut errors) = (Vec::new(), Vec::new());
-    for (key, item) in model.as_table().into_iter().flat_map(|t| t.iter()) {
+    let keys: Vec<_> = model
+        .as_table()
+        .into_iter()
+        .flat_map(|t| t.iter())
+        .collect();
+    // Each entry's translation is read on its own, on rayon's pool as the Markdown files are.
+    let read = par_map(&keys, |(key, item)| {
         let Some(table) = item.as_table() else {
             let m = format!(
                 "a doc id holds its translation's keys: write [\"{}\"]",
                 key.name
             );
-            errors.push(at(key.at, &m));
-            continue;
+            return Err(vec![at(key.at, &m)]);
         };
         // Only this reader knows a top-level key is one id: TOML read `[op.x]` as levels.
         let ids = dotted(&key.name, table);
@@ -262,15 +266,24 @@ fn read_table(name: &str, text: &str, docs: &Parsed) -> (Vec<Translation>, Vec<S
             let quoted = ids
                 .iter()
                 .map(|id| format!("a doc id is one key: quote it: [\"{id}\"]"));
-            errors.extend(quoted.map(|m| at(key.at, &m)));
-            continue;
+            return Err(quoted.map(|m| at(key.at, &m)).collect());
         }
         match translation(&key.name, table, dir, docs) {
-            Ok(mut t) => {
-                t.lang = lang.to_string();
-                out.push(t);
-            }
-            Err(found) => errors.extend(found.iter().map(|(p, m)| at(p.unwrap_or(key.at), m))),
+            Ok(t) => Ok(Translation {
+                lang: lang.to_string(),
+                ..t
+            }),
+            Err(found) => Err(found
+                .iter()
+                .map(|(p, m)| at(p.unwrap_or(key.at), m))
+                .collect()),
+        }
+    });
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    for r in read {
+        match r {
+            Ok(t) => out.push(t),
+            Err(e) => errors.extend(e),
         }
     }
     (out, errors)
@@ -1831,8 +1844,9 @@ fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: 
             None => (docs.unjoined).push((kind.to_string(), e.id, name.clone())),
         }
     }
-    for (name, text) in tables {
-        let (translations, errors) = read_table(name, text, docs);
+    // Each table is read on its own, on rayon's pool too.
+    let read = par_map(&tables, |(name, text)| read_table(name, text, docs));
+    for (translations, errors) in read {
         docs.translations.extend(translations);
         docs.errors.extend(errors);
     }
@@ -2126,7 +2140,6 @@ pub(crate) struct Index {
     entries: Vec<Indexed>,
     /// Each translation's document, after the index in `entries` of the entry it translates.
     translated: Vec<(usize, Indexed)>,
-    df: HashMap<String, usize>,
     /// The average document length per language.
     avg_len: HashMap<String, f64>,
 }
@@ -2160,25 +2173,13 @@ impl Index {
         let at: HashMap<&str, usize> = (work.iter().enumerate())
             .map(|(i, w)| (w.1.id.as_str(), i))
             .collect();
-        let translated: Vec<(usize, Indexed)> = (translations.iter())
-            .filter_map(|t| at.get(t.entry.id.as_str()).map(|&i| (i, t)))
-            .map(|(i, t)| (i, translation_indexed(&entries[i], &work[i].1, t)))
+        let of: Vec<(usize, &Translation)> = (translations.iter())
+            .filter_map(|t| at.get(t.entry.id.as_str()).map(|&i| (i, *t)))
             .collect();
-        // A term is as rare as the entries it is in, in any of their languages, so the English
-        // and code a translation repeats changes no English score.
-        let mut df: HashMap<String, usize> = HashMap::new();
-        for term in entries.iter().flat_map(|e| e.tf.keys()) {
-            *df.entry(term.clone()).or_insert(0) += 1;
-        }
-        let mut counted = std::collections::HashSet::new();
-        for (i, t) in &translated {
-            let new = |term: &&String| !entries[*i].tf.contains_key(*term);
-            for term in t.tf.keys().filter(new) {
-                if counted.insert((*i, term.as_str())) {
-                    *df.entry(term.clone()).or_insert(0) += 1;
-                }
-            }
-        }
+        // Each translation's document is built on its own, on rayon's pool as the English ones.
+        let translated = par_map(&of, |&(i, t)| {
+            (i, translation_indexed(&entries[i], &work[i].1, t))
+        });
         let mut lengths: HashMap<String, (f64, usize)> = HashMap::new();
         for e in entries.iter().chain(translated.iter().map(|t| &t.1)) {
             let l = lengths.entry(e.lang.clone()).or_default();
@@ -2190,7 +2191,6 @@ impl Index {
         Index {
             entries,
             translated,
-            df,
             avg_len,
         }
     }
@@ -2206,6 +2206,20 @@ impl Index {
         terms.dedup();
         let exact = query.trim().to_lowercase();
         let n = self.entries.len() as f64;
+        // A term is as rare as the entries it is in, in any of their languages, so the English
+        // and code a translation repeats changes no English score. Counted for the query's terms
+        // only, so building the index counts none.
+        let df: HashMap<&str, f64> = (terms.iter())
+            .map(|t| {
+                let mut has: Vec<bool> = (self.entries.iter())
+                    .map(|e| e.tf.contains_key(t))
+                    .collect();
+                for (i, d) in &self.translated {
+                    has[*i] |= d.tf.contains_key(t);
+                }
+                (t.as_str(), has.into_iter().filter(|h| *h).count() as f64)
+            })
+            .collect();
         // A translation scores only the terms its English document lacks, so an English query
         // scores an entry the same whether or not it is translated.
         let bm25 = |e: &Indexed, english: Option<&Indexed>| {
@@ -2216,7 +2230,7 @@ impl Index {
                 .filter(|t| english.is_none_or(|en| !en.tf.contains_key(*t)))
             {
                 let Some(&tf) = e.tf.get(t) else { continue };
-                let df = self.df[t] as f64;
+                let df = df[t.as_str()];
                 let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
                 score += idf * tf * (K1 + 1.0) / (tf + K1 * (1.0 - B + B * e.len / avg_len));
             }

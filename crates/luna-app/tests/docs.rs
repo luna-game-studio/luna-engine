@@ -1955,7 +1955,7 @@ fn a_packed_app_serves_api_entries_and_their_translations() {
 }
 
 /// The counter module linked in, its embedded files with a Chinese table translating its
-/// `counter.spawn` capability.
+/// `counter.spawn` capability in place of the one it ships.
 fn linked_counter_with_table() -> App {
     let linked = luna_example_hot_counter::linked();
     let (dir, files) = linked.doc_files[0];
@@ -1964,6 +1964,7 @@ fn linked_counter_with_table() -> App {
         "0".repeat(16)
     );
     let mut files = files.to_vec();
+    files.retain(|f| !f.0.ends_with(".docs.toml"));
     files.push((format!("{dir}/zh-CN.docs.toml").leak(), table.leak()));
     let doc_files: &'static [_] = vec![(dir, &*files.leak())].leak();
     let mut app = App::new();
