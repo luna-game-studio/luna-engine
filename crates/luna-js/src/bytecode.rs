@@ -180,8 +180,8 @@ ops! {
     SetGlobal(Const, Reg, Slot): Global;
     /// Initialises a global `let`, `const` or class binding.
     InitGlobal(Const, Reg);
-    /// A `ReferenceError` when no global binding has the name.
-    CheckGlobal(Const);
+    /// Whether a global binding has the name.
+    HasGlobal(Reg, Const);
     DeleteGlobal(Reg, Const);
     /// Binds a function declaration of global code.
     DefineGlobalFunction(Const, Reg);

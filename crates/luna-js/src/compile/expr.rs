@@ -908,12 +908,16 @@ impl<'a> Compiler<'a, '_> {
             _ => "",
         };
         let name = utf16(name);
+        // Strict code may not create a global: whether there is one to assign is decided
+        // before the right side runs, and the assignment throws after it.
+        let mut unresolved = None;
         if let (Ok(binding), AssignmentOperator::Assign) = (&target, operator)
             && let (Var::Global(global), true) = (binding.var, self.f().strict)
+            && let AssignmentTarget::AssignmentTargetIdentifier(identifier) = &assignment.left
         {
-            // Strict code may not create a global: whether there is one to assign is
-            // decided before the right side runs.
-            self.emit(Op::CheckGlobal, &[global]);
+            let found = self.temp();
+            self.emit(Op::HasGlobal, &[found, global]);
+            unresolved = Some((found, format!("{} is not defined", identifier.name)));
         }
         if operator != AssignmentOperator::Assign {
             let current = if operator.is_logical() {
@@ -945,6 +949,13 @@ impl<'a> Compiler<'a, '_> {
         }
         // The store fails where the assignment is, not where its right side ends.
         self.position(assignment.span);
+        if let Some((found, message)) = unresolved {
+            let resolved = self.label();
+            self.jump(Op::JumpIfTrue, Some(found), resolved);
+            let message = self.name_const(&message);
+            self.emit(Op::ThrowReferenceError, &[message]);
+            self.bind(resolved);
+        }
         self.store(target, dst);
         Ok(())
     }

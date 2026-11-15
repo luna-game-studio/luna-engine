@@ -747,12 +747,7 @@ impl Runtime {
             }
             Op::SetGlobal => self.set_global(code.name(a[0]), get!(1), code.strict)?,
             Op::InitGlobal => self.init_global(code.name(a[0]), get!(1)),
-            Op::CheckGlobal => {
-                let name = code.name(a[0]);
-                if !self.has_global(name)? {
-                    return Err(self.not_defined(name));
-                }
-            }
+            Op::HasGlobal => set!(0, Value::boolean(self.has_global(code.name(a[1]))?)),
             Op::DeleteGlobal => set!(0, Value::boolean(self.delete_global(code.name(a[1]))?)),
             Op::DefineGlobalFunction => self.define_global_function(code.name(a[0]), get!(1))?,
 
