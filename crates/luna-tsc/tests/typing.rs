@@ -139,7 +139,8 @@ fn fround_of_f32_operands_is_f32_arithmetic() {
         rust.contains("let l_d: f32 = ((f64::from(t0[l_i].x) * 2.0_f64) as f32);"),
         "{rust}"
     );
-    assert!(rust.contains("t0[l_i].x = l_s;"), "{rust}");
+    // A float store makes a NaN the NaN literal.
+    assert!(rust.contains("t0[l_i].x = rt::store_f32(l_s);"), "{rust}");
 }
 
 #[test]
@@ -312,7 +313,7 @@ fn using_the_result_of_an_interpreted_function_keeps_the_caller_interpreted() {
     compiled(&out, "main.ts#twice");
     let rust = compiled(&out, STEP);
     assert!(
-        rust.contains("t0[l_i].x = f1_twice(cx, &Cap1 {  }, t0[l_i].y)?;"),
+        rust.contains("t0[l_i].x = rt::store_f64(f1_twice(cx, &Cap1 {  }, t0[l_i].y)?);"),
         "{rust}"
     );
 }
@@ -345,4 +346,22 @@ fn operands_are_evaluated_in_source_order() {
         at(store, "f1_f("),
     );
     assert!(read < g && g < f, "{store}");
+}
+
+#[test]
+fn math_hypot_is_the_runtime_s_hypot_compiled_in_its_own_crate() {
+    // libm's `hypot`, copied into a module's crate where every call of a codegen unit passes
+    // -0 as `y`, compiles to a function that returns 0.
+    let out = compile(&system(
+        "{ write: [P] }",
+        "      const p = chunk.write(P);
+      for (let i = 0; i < chunk.len; i++) {
+        p.setX(i, Math.hypot(p.y(i), -0));
+      }",
+    ));
+    let rust = compiled(&out, STEP);
+    assert!(
+        rust.contains("t0[l_i].x = rt::store_f64(rt::hypot(t0[l_i].y, (-0.0_f64)));"),
+        "{rust}"
+    );
 }

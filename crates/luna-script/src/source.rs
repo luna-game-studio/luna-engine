@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use oxc_sourcemap::SourceMap;
 
-use crate::transform::{Rewrite, remap, transform_with};
+use crate::transform::{Rewrite, Throw, remap, transform_with};
 
 #[derive(Clone)]
 pub(crate) enum Source {
@@ -77,8 +77,9 @@ pub(crate) struct Program {
     code: HashMap<String, String>,
     /// Where each import leads: (importing file, specifier) to module name.
     links: HashMap<(String, String), String>,
-    /// The TypeScript files' source maps, by path.
-    maps: Vec<(String, SourceMap<'static>)>,
+    /// Per file, by path: its source map when its JavaScript is not the file as written, and
+    /// its `throw` statements.
+    maps: Vec<(String, Option<SourceMap<'static>>, Vec<Throw>)>,
     /// The module's files as written, by path, in the order they were read.
     pub(crate) sources: Vec<(String, String)>,
     /// `Math`'s transcendental functions are `luna.math`'s: its module's manifest says
@@ -151,9 +152,7 @@ impl Program {
                 };
                 program.links.insert((path.clone(), name), target);
             }
-            if let Some(map) = t.map {
-                program.maps.push((path.clone(), map));
-            }
+            program.maps.push((path.clone(), t.map, t.throws));
             program.code.insert(path, t.code);
         }
         Ok(program)
@@ -167,10 +166,8 @@ impl Program {
                 continue;
             };
             let t = transform_with(path, text, plan, self.compiled)?;
-            self.maps.retain(|(p, _)| p != path);
-            if let Some(map) = t.map {
-                self.maps.push((path.clone(), map));
-            }
+            self.maps.retain(|(p, ..)| p != path);
+            self.maps.push((path.clone(), t.map, t.throws));
             self.code.insert(path.clone(), t.code);
             let glue = (path.clone(), CONTRACT_RUNTIME.to_string());
             self.links.insert(glue, CONTRACT_RUNTIME.into());
@@ -189,11 +186,14 @@ impl Program {
         self.links.get(&key).map(String::as_str)
     }
 
-    /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript;
-    /// positions compiled code gave, already in the TypeScript, stay.
+    /// `text` with positions in the JavaScript of TypeScript files mapped back to the TypeScript,
+    /// and positions within a `throw` statement to its thrown value's; positions compiled code
+    /// gave, already in the TypeScript, stay.
     pub(crate) fn remap(&self, mut text: String) -> String {
-        for (path, map) in &self.maps {
-            text = remap(&text, path, map);
+        for (path, map, throws) in &self.maps {
+            if map.is_some() || !throws.is_empty() {
+                text = remap(&text, path, map.as_ref(), throws);
+            }
         }
         text.replace(crate::library::KEEP, "")
     }

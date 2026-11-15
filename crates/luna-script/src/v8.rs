@@ -526,12 +526,12 @@ impl<'s> Call<'s> {
         &self,
         scope: &mut v8::PinScope,
         heap: &Heap,
-        rows: usize,
+        c: &ChunkCall,
         entities: Local<v8::Value>,
         columns: Local<v8::Value>,
         marks: Local<v8::Value>,
     ) -> Result<(), Fail> {
-        let rows = v8::Integer::new_from_unsigned(scope, rows as u32).into();
+        let rows = v8::Integer::new_from_unsigned(scope, c.rows as u32).into();
         let args = [
             self.system,
             rows,
@@ -540,6 +540,7 @@ impl<'s> Call<'s> {
             marks,
             self.dt,
             self.step,
+            v8::Boolean::new(scope, c.nans).into(),
         ];
         v8::tc_scope!(let tc, &mut *scope);
         let r = self.run.call(tc, self.recv, &args);
@@ -569,7 +570,7 @@ fn run_chunk(
         Some(m) => m.into(),
         None => v8::undefined(hs).into(),
     };
-    let r = call.run(hs, heap, c.rows, ents.into(), list, m);
+    let r = call.run(hs, heap, c, ents.into(), list, m);
     for b in columns.into_iter().chain([ents]).chain(marks) {
         let _ = b.detach(None);
     }

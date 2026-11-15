@@ -621,6 +621,66 @@ text = """
 
 The test262 tests of the built-ins the subset admits (`Math`, Number conversions and `Number.prototype.toString`, typed-array stores, then `Array.prototype` methods and `Map` with T4), vendored at a pinned commit under `crates/luna-tsc/tests/test262/` (BSD licence), each run interpreted and compiled; a test outside the subset is counted as skipped with its reason, and the count may only fall.
 
+### 11.4 As built (T3)
+
+- **The generator** is `luna_tsc::fuzz`, with its own SplitMix64. A seed gives a module of 100 systems and capabilities, with their helpers and the functions they call: about 220 functions. Systems run over generated layouts, with fields of every kind but the 64-bit ones, arrays of two, and names that are Rust keywords or look like the emitter's own (`t0`, `_pad0`, `x$`, `crate`). They read, compute, store, send, `get` and narrow, queue commands and throw. Helpers are what they call. Capabilities take `a`, `b` and an entity and return a record or the narrowed component. Each function may also call, through the trampoline, a function that calls itself (interpreted by rule). Locals take names like `Some`, `rt`, `cap`, `v$` and `vS`. The rows hold edge values and bits no arithmetic makes: NaNs with payloads, bool bytes 2 and 255, entities of every generation.
+- **Edge values reach every operator.** Every operator of `fuzz::OPERATORS` takes every value of `fuzz::EDGES`. Within a module, an operator takes the edge values it has not taken yet, counting from the module's first edge; twenty consecutive seeds start evenly apart. A last system tops up any operator that took fewer than two, using a layout with one field of each kind.
+- **The harness** (`tests/differential.rs`) builds each module on a second thread while the previous one runs. Two module names alternate, so a build never replaces the library that is running. Each module runs interpreted and compiled. The interpreted run uses QuickJS-NG with `luna.math`: a library is named for the module, but it does not open. The two runs compare:
+  - each spawned entity's components;
+  - the Registry's snapshot with its channels, without the host's blobs;
+  - the capability results;
+  - the module's state and its error (the message and the first position).
+- **Faults.** A faulting function is left out of the next run. It is the function whose line the fault names. For a fault with no position, or one inside a helper, the harness halves the functions that call it until one alone faults the same way. A function left out keeps entities without components in its rows' place, so entity numbers, and the messages that name them, are the same in every run. A difference is reported for the one function whose run alone differs, with its seed and its source.
+- **Speed.** 20 seeds (2,000 systems and capabilities) took 48 s in debug on the i5-14490F with the machine otherwise idle (load average 1.8), and 68 s while another worktree built. Most of that is the 20 cargo builds, about 2 s each.
+- **What it found, each fixed with a regression test:**
+  1. **`run` calls.** The interpreted form batches chunks of up to 256 rows into calls of up to 4,096 rows; compiled systems ran once per chunk. An early `return`, `chunk.len`, or a send outside the rows loop therefore differed. The compiled path now takes the same calls (`a_compiled_system_gets_the_calls_of_run_the_interpreter_gets`).
+  2. **Throw positions.** QuickJS-NG names the last position its bytecode records before the constructor call: a literal, an operator's right side, a callee, or an inlined accessor's template, each at another column. Compiled code named the message's last operand. Both now name the start of the value thrown: `luna.script` maps any position inside a `throw` statement there, and so does `luna-tsc`'s site (`a_thrown_error_names_the_position_of_what_is_thrown_in_both_forms`).
+  3. **Handler results.** A compiled handler's result was a JSON value written out and parsed again. Integers came out as integers only below 2^53, and a reader without exact float parsing reads some shortest digits one ULP off (`3.4028234663852886e38`). It is now the text `JSON.stringify` writes, `Number::toString` per number (`a_handler_result_parses_to_the_same_json_in_both_forms`).
+  4. **NaN bits.** A NaN's sign and payload are whatever the last operation left. `Math.max` passes on `luna.math`'s negative NaN, where `rt::max` gives a positive one, and an `f32` store copies the payload. Every float store now leaves the NaN literal's bits, and a NaN that is not stored keeps its own:
+     - **Compiled code** writes the literal at each store (`rt::store_f64`, `rt::store_f32`).
+     - **A record** (a send, a command, an API call's input) is written by setters that check in JavaScript (`v === v ? v : NaN`).
+     - **A chunk's columns** are made right by the host, in Rust. The script stores floats as they are: the inlined setters are plain indexed stores. Nothing but the script reads those rows before the call of `run` returns, and a script cannot tell one NaN from another. When the call returns, `luna.script` makes every NaN in the columns the system writes the literal (`storing_nan_literals` in `host.rs`).
+     - **A column that holds another NaN before the call** (only Rust code can have put it there) is left alone by the host, which could not tell that NaN from one the script stored. The host passes `nans` to `run_chunk` instead, and the runtime binds that call's float arrays behind a `Proxy` whose stores write the literal.
+     - **Why not a check in JavaScript at every store.** The inlined check (`(t = v) === t ? t : NaN`) cost QuickJS-NG 3.8 ms of the 100k-row gate's frame, 13 ns a store (§14). The host looks through the columns once before the call and once after, which costs 0.2 ms.
+     - **Why not overwrite every NaN after the call.** The fuzzer's rows hold NaNs with payloads in fields a system does not store. Compiled code keeps them, so the forms differed at seed 0.
+     - Tests: `a_stored_nan_is_the_nan_literal_in_both_forms` and `a_nan_a_system_does_not_store_keeps_its_bits_in_both_forms` in `compiled.rs`; `a_stored_nan_is_the_nan_literal_whatever_sign_and_payload_it_had` and `a_nan_a_system_does_not_store_keeps_its_sign_and_payload` in `chunks.rs`, on every built backend, for a call of rows copied together and a call over a chunk; `a_nan_stored_in_a_parallel_chunk_is_the_nan_literal` in `parallel.rs`; `a_float_store_keeps_every_number_and_makes_every_nan_the_nan_literal` in `numbers.rs`.
+  5. **A miscompile: `Math.hypot(Infinity, -0)` gave 0 compiled.**
+     - Cause: libm's `hypot` is small enough to be copied into the caller's crate. There it is built at the module's opt-level 1. In a codegen unit where every call passes −0 as `y`, rustc 1.99.1 compiled the copy to `return -y`. The optimized IR is right (`umax` of the two magnitudes' bits); machine code generation gets it wrong.
+     - Fix: `rt::hypot` is never inlined, so libm's code is built once, in `luna-script-rt`, for any arguments.
+     - Tests: `math_hypot_is_the_runtime_s_hypot_compiled_in_its_own_crate` in `typing.rs`, `hypot_of_a_zero_an_infinity_or_nan_follows_ecma_262` in `numbers.rs`. The other transcendentals are built in libm's own crate.
+  6. **Number::toString of a tie.** `Math.fround(78.793)` is 78.792999267578125, halfway between 78.79299926757812 and 78.79299926757813, both shortest. QuickJS-NG takes the even one; Rust's shortest formatting took the other, so a thrown message differed (the long run found it). Test: `num_to_string_of_a_tie_between_shortest_digits_takes_the_even_one`, which also compares 600,000 numbers with QuickJS-NG's `String`.
+  7. **A NaN folded through.** LLVM may take the NaN an operation gives to be the literal's, and fold `if x.is_nan() { NAN } else { x }` to `x`; the CPU's square root of a negative number gives a NaN with its sign set, so `Math.sqrt` of a negative `f32` was stored as `0xffc00000` compiled (the long run found it). `rt::store_f64` and `rt::store_f32` take the literal through `black_box`, on the NaN path only (`a_stored_nan_is_the_nan_literal_in_both_forms` stores such a NaN in a record).
+  8. **Number::toString of a power of two.** QuickJS-NG rounds a number (ties to even) to 17, 16, … digits and stops at the first that does not read back. For 54 of the 2,098 powers of two that stops a digit early: 2^149 is `7.1362384635297994e+44`, where `7.1362384635298e+44` reads back too and ECMA-262 asks for the fewest digits. A handler returned 1 / 2^−149 (the long run found it). `rt::num_to_string` now finds its digits the same way, which also gives the tie of item 6 (`num_to_string_of_a_power_of_two_has_as_many_digits_as_the_interpreter_gives`, every power of two of both signs). A browser's engine writes the fewest digits, so the web's interpreted form and QuickJS-NG differ there already.
+- **The long run** (`a_long_run_finds_no_difference`, an hour under `nice -n 19` on the i5-14490F) found items 6, 7 and 8, each fixed and the run restarted. The last run, of seeds 117618194120704 to 117618194121760, ran 1,057 modules (227,480 functions; 7,198 faults compared and left out) in 3,603 s and found no difference. Other worktrees built and tested the whole time: the load average was 7.3 on 16 threads (1.9 to 20.6).
+- **Panics.** No compiled run panicked (`no_compiled_run_panics`, and every compiled run of the tests above).
+- **test262** (`tests/test262.rs`): test262 at `2e58f87d` (2026-11-11), 473 tests:
+  - **What is vendored:** Math's functions and constants, Number's constants and `isInteger`, the Number conversions (`S9.3*`), `Number.prototype.toString`, and the typed-array store conversions.
+  - **How a test runs:** each test is the body of a capability, with the harness in the subset's form:
+    - `assert.sameValue` becomes `sameValue` for numbers, or `sameBool` when an argument is a boolean by its form;
+    - `assert.notSameValue` becomes `notSameValue`, and `assert` becomes `ok`;
+    - `Test262Error` becomes a `FAILED` status;
+    - messages are dropped, since strings outside a `throw` do not compile;
+    - `var` becomes `let`.
+  - **116 tests compile and pass in both forms**, with the same results. A last capability that must fail checks that the harness fails.
+  - **357 are skipped, listed in `skipped.lock` with their reasons:**
+
+    | Tests | Reason |
+    |---|---|
+    | 166 | include other harness files (`propertyHelper.js` for property descriptors, `isConstructor.js`, `testTypedArray.js` and `byteConversionValues.js` for the typed-array conversions) |
+    | 37 | read `Number.prototype` |
+    | 37 | call `toString` |
+    | 33 | call `Number` |
+    | 30 | construct `Array` |
+    | 10 | use `typeof` |
+    | 8 | use `try` |
+    | 9 | use a string |
+    | 26 | other constructs that compile later (closures, objects, `assert.throws`, `null`, `for … in`, `isFinite`, `Math.hypot` of other than two arguments) |
+    | 1 | does not load once `var` is `let` (below) |
+
+    Every test of `Number.prototype.toString` is among them: compiled code formats a number only in a thrown message, which the fuzzer compares.
+  - **No difference.**
+- **Not checked.** `S15.8.2.10_A3` declares `var x` twice, so with `let` QuickJS-NG refuses the module at load. `luna-tsc`'s front does not run oxc's syntax checks and compiles such a module. That is not a difference between the forms, since a module that does not load never runs; the runner skips the test.
+
 ## 12. Agents
 
 - **`script.describe`** of a module adds `functions`: `[{ key, at, form, reason }]` (`form` is `compiled`, `interpreted` or `stale`), so an agent sees which functions run at interpreter speed and why. Declarations are unchanged by the form.
@@ -648,10 +708,12 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 | What | Known now | Gate, owned by |
 |---|---|---|
 | per-row kernel, 100k rows, emitted Rust | 0.209 ms on the i5-14490F (QuickJS-NG 16.3 ms, V8's JIT 0.261 ms, Rust in `f32` 0.137 ms; backends §4.1) | — |
-| `gate.rs`'s 100k-row two-column system, compiled | 0.230 ms per frame against the same system in Rust 0.153 ms in the same run (1.50×); the frame's median of 50, the same in three runs; i5-14490F, release, pinned to cores 0–11, no other test running | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 (`a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms`) |
+| `gate.rs`'s 100k-row two-column system, compiled | T2: 0.230 ms per frame against the same system in Rust 0.153 ms in the same run (1.50×); the frame's median of 50, the same in three runs; i5-14490F, release, pinned to cores 0–11, no other test running. T3, whose float stores write the NaN literal: 0.280–0.298 ms against 0.153–0.157 ms (1.82–1.93×) in eighteen runs, at a load average of 8 to 11 while other worktrees built | ≤ 2× the same system in Rust in the same run, and ≤ 0.3 ms — T2 (`a_compiled_100k_row_two_column_system_takes_at_most_twice_rust_and_0_3_ms`) |
+| `gate.rs`'s 100k-row two-column system, interpreted on QuickJS-NG | 22.1–22.3 ms per frame with T3 (fourteen runs; the frame's median of 20), against 21.9–22.0 ms before it and 25.8–26.1 ms while every float store checked for a NaN in JavaScript (§11.4, item 4); i5-14490F, release, at a load average of 8 to 14 while other worktrees built, the same pinned to cores 0–11 and not | ≤ 25 ms on the i5-14490F, set with T3: above the 22.1–22.3 ms measured and below the 25.8 ms of a NaN check per store. It was ≤ 20 ms on the Ryzen 9 9950X, where the system took 17.1 ms (scripting §6.9), which the i5-14490F never met — scripting S13 (`a_100k_row_two_column_system_takes_at_most_25_ms_per_frame_on_quickjs`) |
 | `counter`'s `scale` over 100k counters, compiled against interpreted | compiled 0.115 ms per frame, QuickJS-NG 8.62 ms (75×), the system alone in the update stage; the frame's median of 20, three runs; i5-14490F, release, pinned to cores 0–11, no other test running | compiled ≥ 20× faster than QuickJS-NG — T2 (`the_counters_scale_over_100k_counters_runs_at_least_20x_faster_compiled_than_on_quickjs`) |
 | `game.combat`'s two systems, 1,000 zones and 10,000 hits a step, compiled | not measured | ≥ 10× faster than QuickJS-NG; recorded — T4 |
 | a checked entry from QuickJS-NG, scalar arguments | 0.59 µs for `scaled(e, value, gain)` of the test library's `counter.ts`, three numbers in and one out, buffers copied in and out (median of 5 × 1M calls; the interpreted call 0.09 µs), i5-14490F | ≤ 1 µs — T1 (`a_checked_entry_with_scalar_arguments_costs_at_most_1_us`) |
+| the differential fuzzer, debug build | 20 seeds (2,000 systems and capabilities, built and run in both forms) in 48 s at a load average of 1.8; the long run, 1,057 modules (227,480 functions) in an hour, 17.6 modules a minute under `nice -n 19` at a load average of 7.3 (1.9–20.6, 16 threads), other worktrees building and testing; i5-14490F | recorded, not gated — T3 |
 | a one-line edit, save to the compiled library running, luna's dev profile | rustc 0.27 s for 40 systems, 1.89 s for 400, i5-14490F (backends §2.3) | ≤ 1 s for `game.combat` — T7 |
 | library swap: shadow copy and `dlopen` | 0.09–1.07 ms, i5-14490F (backends §2.5) | ≤ 5 ms with the reload of `game.combat` — T7 |
 | size of a compiled TypeScript-only module, stripped `cdylib` | 452 KB for 40 systems, of which 19.3 KB is the systems, x86_64 Linux (backends §2.4) | ≤ 1 MB for each example module — T6 |

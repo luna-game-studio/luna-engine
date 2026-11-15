@@ -7,6 +7,7 @@ mod check;
 mod decl;
 mod emit;
 pub mod front;
+pub mod fuzz;
 mod ir;
 mod report;
 pub mod testing;

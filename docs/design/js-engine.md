@@ -434,7 +434,7 @@ Gates are calibrated on the test machine, an Intel Core i5-14490F with an Intel 
 
 | What | Known now | Gate, owned by |
 |---|---|---|
-| the 100k-row two-column script system (`tests/gate.rs`) | QuickJS-NG 17.1 ms per frame (scripting §6.9) | ≤ 20 ms on `luna-js` — H3; ≤ 8 ms — P2 |
+| the 100k-row two-column script system (`tests/gate.rs`) | QuickJS-NG 22.2 ms per frame on the i5-14490F, its gate ≤ 25 ms (17.1 ms on the Ryzen 9 9950X, scripting §6.9) | ≤ 25 ms on `luna-js` — H3; ≤ 10 ms — P2 |
 | `script.eval` of `return 1`, end to end | QuickJS-NG 0.73–0.86 ms (scripting §8.4, §6.10) | ≤ 0.79 ms — H3; recorded with the template — H2 |
 | an API call from a chunk | QuickJS-NG 0.74 µs (scripting §6.9) | ≤ 0.74 µs — H3 |
 | a context from the template | QuickJS-NG's context about 0.7 ms (Ryzen 9 9950X, RES §8.3) | ≤ 0.3 ms — H2 |
