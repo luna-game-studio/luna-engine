@@ -805,7 +805,6 @@ fn cook_in(
     for (path, e) in files.iter().filter(|(p, _)| shipped(p)) {
         let ships = match e.kind.as_str() {
             "module" | "api" => true,
-            "docs" => !package.docs.is_empty(),
             _ => path.ends_with(".ts") || path.ends_with(".js"),
         };
         if !ships {

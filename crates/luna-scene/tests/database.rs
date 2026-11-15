@@ -974,6 +974,17 @@ fn asset_capabilities_pass_check_capabilities_and_check_docs() {
 }
 
 #[test]
+fn the_assets_singleton_is_served_in_chinese_in_the_app_check_docs_uses() {
+    let mut app = examples();
+    let got = app
+        .invoke("docs.get", json!({ "id": ASSETS, "lang": "zh-CN" }))
+        .unwrap();
+    let e = &got["entry"];
+    assert_eq!(e["lang"], "zh-CN", "{e}");
+    assert!(e.get("stale").is_none(), "{e}");
+}
+
+#[test]
 fn agents_list_read_and_write_the_examples_project() {
     let mut app = examples();
     let assets = list(&mut app);

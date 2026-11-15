@@ -559,12 +559,7 @@ impl Module for I18nModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-i18n/docs");
-        files.push((
-            "crates/luna-i18n/docs/i18n.luna",
-            include_str!("../docs/i18n.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-i18n/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

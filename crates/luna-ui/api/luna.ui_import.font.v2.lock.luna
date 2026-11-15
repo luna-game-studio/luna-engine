@@ -1,7 +1,6 @@
 [api luna.ui_import.font.v2 minor=0]
 
 [function import since=0 thread=exclusive]
-doc = "Checks that blob `luna-scene::source` of `source` is a font file (TTF, OTF, TTC, OTC, WOFF or WOFF2) and makes `asset` a font entity: the file as blob `luna-ui::font_data`, and the component `luna-ui::UiFont` with its defaults unless it has one. It has no settings. When blob `luna-scene::keep_chars` of `settings` holds characters, as a cook's does for a font it cuts, the font is cut to them first: `luna-ui::font_data` is then an uncompressed TrueType file holding those characters, with the layout a shaper applies by default and the variation axes, and the characters asked for that the font lacks are written to blob `luna-scene::lacking_chars` of `asset`. `INVALID` for bytes that are not a font, and for a font that is to be cut and would lose what it draws with (CFF outlines, a collection of several faces, kerning or shaping in `kern`, `kerx`, `morx` or `mort` with no `GPOS` or `GSUB`, glyphs in an `SVG ` table, variations larger than a cut's offsets reach), which says why in blob `luna-scene::import_error` of `asset`."
 status = [OK, INVALID]
 input.name = luna-scene::Import
 input.size = 24

@@ -1,9 +1,9 @@
 +++
 id = "luna-physics-module::JointState"
-summary = "Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`)."
+summary = "Written by the module on a joint entity: whether its constraint exists (`status` 1)."
 +++
 
-Written by the module on a joint entity: whether its constraint exists (`Self::LIVE`), waits for a body or a coupled joint (`Self::DETACHED`) or cannot be made from its components (`Self::INVALID`; the reason is logged).
+Written by the module on a joint entity: whether its constraint exists (`status` 1), waits for a body or a coupled joint (2) or cannot be made from its components (3; the reason is logged).
 
 ## Example: A joint's bodies, switch, settings and state
 

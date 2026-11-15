@@ -1,7 +1,6 @@
 [api luna.ui.graph.v1 minor=1]
 
 [function set_zoom since=0 thread=exclusive]
-doc = "Zooms graph edit `node` to `zoom`, clamped to its `zoom_min`..`zoom_max`, keeping the graph point under `center` (its rect space; with `custom` 0 its centre) where it is while the graph edit shows (Godot's `set_zoom_custom` and `set_zoom`). A change emits `scroll_offset_changed` (`f0`, `f1` the scroll offset), cause api. `NOT_FOUND` if `node` is no graph edit."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphZoom
 input.size = 24
@@ -18,7 +17,6 @@ output.align = 1
 output.fields = []
 
 [function set_scroll_offset since=0 thread=exclusive]
-doc = "Scrolls graph edit `node` to `at`, clamped to its scroll range less its size as last laid out (Godot's `set_scroll_offset`). Emits nothing. `NOT_FOUND` if `node` is no graph edit."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphPoint
 input.size = 16
@@ -33,7 +31,6 @@ output.align = 1
 output.fields = []
 
 [function set_position_offset since=0 thread=exclusive]
-doc = "Moves graph element `node` to `at` in graph space (Godot's `set_position_offset`); a change emits `position_offset_changed`, cause api. `NOT_FOUND` if `node` is no graph element."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphPoint
 input.size = 16
@@ -48,7 +45,6 @@ output.align = 1
 output.fields = []
 
 [function set_selected since=0 thread=exclusive]
-doc = "Selects (`selected` 1) or deselects graph element `node` when it is selectable (Godot's `GraphElement.set_selected`): a change emits `node_selected` or `node_deselected` from it, then the same from its graph edit with `item` the element, cause api. `NOT_FOUND` if `node` is no graph element."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphSelect
 input.size = 16
@@ -63,7 +59,6 @@ output.align = 1
 output.fields = []
 
 [function select_only since=0 thread=exclusive]
-doc = "Selects exactly graph element `element` among the elements of graph edit `node` (0: none), last child first, with the events of `set_selected` (Godot's `GraphEdit.set_selected`). `NOT_FOUND` if `node` is no graph edit, `INVALID` if `element` is no graph element."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphSelectOnly
 input.size = 16
@@ -78,7 +73,6 @@ output.align = 1
 output.fields = []
 
 [function set_slot since=0 thread=exclusive]
-doc = "Sets slot `index` of graph node `node` (Godot's `set_slot`): its left (input) and right (output) ports' enabling, type, colour and icon (0: the theme's `port`) and whether the `slot` box is drawn. It emits `slot_updated` (`i0` the index), cause api; a blank slot (both ports off, types 0, white, no icons) is erased instead, silently. `NOT_FOUND` if `node` is no graph node, `INVALID` for a negative index."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphSetSlot
 input.size = 80
@@ -102,7 +96,6 @@ output.align = 1
 output.fields = []
 
 [function clear_slot since=0 thread=exclusive]
-doc = "Erases slot `index` of graph node `node`, or with a negative `index` every slot (Godot's `clear_slot` and `clear_all_slots`). Emits nothing. `NOT_FOUND` if `node` is no graph node."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphClearSlot
 input.size = 16
@@ -117,7 +110,6 @@ output.align = 1
 output.fields = []
 
 [function port since=0 thread=exclusive]
-doc = "Port `index` of graph node `node` as last laid out: an input port (`output` 0) or an output port, numbered among the enabled ports of that side over its visible children (Godot's `get_input_port_*` and `get_output_port_*`). Returns its `position` in the node's space (unscaled, whole pixels), the `slot` it belongs to, its `kind` (the slot's type) and `color`. `NOT_FOUND` if `node` is no graph node, `INVALID` if it has no such port."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphPortOf
 input.size = 16
@@ -138,7 +130,6 @@ output.fields = [
 ]
 
 [function connect since=1 thread=exclusive]
-doc = "Connects output port `from_port` of graph node `from` to input port `to_port` of `to` in graph edit `node` unless they are connected already (Godot's `connect_node`); `keep_alive` 1 keeps the connection while a node is missing. Emits nothing and checks neither the nodes, the ports nor their types. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphLink
 input.size = 40
@@ -158,7 +149,6 @@ output.align = 1
 output.fields = []
 
 [function disconnect since=1 thread=exclusive]
-doc = "Removes the connection from port `from_port` of `from` to port `to_port` of `to` from graph edit `node`, if there is one (Godot's `disconnect_node`). Emits nothing. `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphLink
 input.size = 40
@@ -178,7 +168,6 @@ output.align = 1
 output.fields = []
 
 [function set_connection_activity since=1 thread=exclusive]
-doc = "Sets the `activity` (0..1, how far the connection's colours go toward the theme's `activity`) of the connection from port `from_port` of `from` to port `to_port` of `to` in graph edit `node` (Godot's `set_connection_activity`). `NOT_FOUND` if `node` is no graph edit, `INVALID` without `from` or `to`."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphLink
 input.size = 40
@@ -198,7 +187,6 @@ output.align = 1
 output.fields = []
 
 [function connection since=1 thread=exclusive]
-doc = "Connection `index` of graph edit `node`, in the order they were made (Godot's `connections`). `NOT_FOUND` if `node` is no graph edit, `INVALID` past the last one."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphIndex
 input.size = 16
@@ -221,7 +209,6 @@ output.fields = [
 ]
 
 [function closest_connection since=1 thread=exclusive]
-doc = "The connection of graph edit `node` whose line passes closest to `at` (its rect space) within `max_distance` (Godot's `get_closest_connection_at_point`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when none is that close."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphNear
 input.size = 24
@@ -245,7 +232,6 @@ output.fields = [
 ]
 
 [function set_type_rule since=1 thread=exclusive]
-doc = "Adds (`on` 1) or removes a type rule of graph edit `node`: with `rule` 0 an output of type `a` may connect to an input of type `b` (Godot's `add_valid_connection_type`); with 1 or 2 a press on a connected output or input port of type `a` detaches its connection (`add_valid_left_disconnect_type`, `add_valid_right_disconnect_type`). `NOT_FOUND` if `node` is no graph edit, `INVALID` for another rule."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphTypeRule
 input.size = 24
@@ -263,7 +249,6 @@ output.align = 1
 output.fields = []
 
 [function attach_to_frame since=1 thread=exclusive]
-doc = "Attaches graph element `node` to graph frame `frame` of the same graph edit, which then fits around it with `frame_rect_changed` (Godot's `attach_graph_element_to_frame`), or with `frame` 0 detaches it (`detach_graph_element_from_frame`). `NOT_FOUND` if `node` is no graph element, `INVALID` if `frame` is no frame of its graph edit, is `node` or is attached to it."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphAttach
 input.size = 16
@@ -278,7 +263,6 @@ output.align = 1
 output.fields = []
 
 [function arrange since=1 thread=exclusive]
-doc = "Arranges the selected graph nodes of graph edit `node`, or all of them when none is selected, in layers along their connections, the same way each time (Godot's `arrange_nodes`): `begin_node_move`, per node `position_offset_changed` and `dragged`, then `end_node_move`, cause api. `NOT_FOUND` if `node` is no graph edit."
 status = [OK, NOT_FOUND]
 input.name = luna-ui::GraphOf
 input.size = 8
@@ -290,7 +274,6 @@ output.align = 1
 output.fields = []
 
 [function end_connection_drag since=1 thread=exclusive]
-doc = "Ends the connection drag of graph edit `node` without a request and emits `connection_drag_ended`, cause api (Godot's `force_connection_drag_end`). `NOT_FOUND` if `node` is no graph edit, `INVALID` when no connection is being dragged."
 status = [OK, NOT_FOUND, INVALID]
 input.name = luna-ui::GraphOf
 input.size = 8

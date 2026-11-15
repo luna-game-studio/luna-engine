@@ -651,12 +651,7 @@ impl Module for PlatformModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!("crates/luna-platform-module/docs");
-        files.push((
-            "crates/luna-platform-module/docs/platform.luna",
-            include_str!("../docs/platform.luna"),
-        ));
-        files
+        luna_app::doc_files!("crates/luna-platform-module/docs")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {
@@ -1072,7 +1067,9 @@ impl Module for PlatformModule {
         ctx.capability(
             CapabilityDesc {
                 title: "Set window title".into(),
-                summary: "Renames the main window (the page title in the browser).".into(),
+                summary: "Renames the main window (the page title in the browser): plain text, \
+                          or a message key with arguments that follows the language."
+                    .into(),
                 description: "Give `title`, shown as written, or `key`, a message id with its \
                               `args`, shown in the active language and again after each switch. \
                               Returns the title shown."

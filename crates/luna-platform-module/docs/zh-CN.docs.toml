@@ -1,9 +1,287 @@
+["luna-platform-module::Action"]
+summary = "命名的输入动作，由其 `BINDINGS` blob 中的绑定驱动，在 `First` 中更新。"
+keywords = ["输入动作", "按键绑定", "动作映射"]
+details = '''
+命名的输入动作，由其 `BINDINGS` blob 中的绑定驱动，在 `First` 中更新。`presses` 和 `releases` 统计到目前为止的每次按下和松开。
+'''
+examples.1.title = "每个动作及其所属的集合、绑定（绑定 blob 中每行一个）和状态"
+examples.2.title = "把动作 `dash` 加入 gameplay 集合，绑定到左 Shift 和一个手柄按钮"
+source = "4d325ee279df9a7d"
+
+["luna-platform-module::ActionHold"]
+summary = "位于动作上：代码以 `strength`（0 到 1）为 `owner` 按住它（相当于 Godot 的 `Input.action_press`），直到组件被移除或 `owner` 被销毁。"
+keywords = ["按住动作", "模拟按下", "动作强度"]
+details = '''
+位于动作上：代码以 `strength`（0 到 1）为 `owner` 按住它（相当于 Godot 的 `Input.action_press`），直到组件被移除或 `owner` 被销毁。动作的强度取按住与其各个绑定中最强的那个。参见 `press_action`。
+'''
+source = "2027b383d75c5752"
+
+["luna-platform-module::ActionSet"]
+summary = "一组动作，即它的子实体。"
+keywords = ["动作集合", "输入上下文"]
+details = '''
+一组动作，即它的子实体。被禁用的集合中的动作永远不会被按下。
+'''
+source = "d467854e4f2d10c4"
+
+["luna-platform-module::GamepadState"]
+summary = "`luna.platform` 单例上的手柄 0 到 3：每个手柄一个 `connected` 位，每个手柄按住的按钮（第 `GamepadButton as u32` 位）。"
+keywords = ["手柄", "游戏手柄", "摇杆", "按钮状态"]
+details = '''
+`luna.platform` 单例上的手柄 0 到 3：每个手柄一个 `connected` 位，每个手柄按住的按钮（第 `GamepadButton as u32` 位），以及每个手柄的六个轴，位于 `pad * 6 + axis`。
+'''
+source = "ff7bc2513c2da62e"
+
+["luna-platform-module::InputEvent"]
+summary = "`luna-platform-module::InputEvent` 通道的一条记录，在 `First` 中按输入发生的顺序发送。"
+keywords = ["输入事件", "按键事件", "鼠标事件"]
+details = '''
+`luna-platform-module::InputEvent` 通道的一条记录，在 `First` 中按输入发生的顺序发送。`kind` 是一个 `INPUT_*` 值；其他字段的含义由各个类型说明。`code` 和 `key` 是符号（不用时为 `NONE`）。`cause` 是一个 `INPUT_CAUSE_*` 值；`buttons` 是事件之后按住的鼠标按钮（`PointerState::buttons` 的位）。
+'''
+source = "583f670a47816f49"
+
+["luna-platform-module::KeyboardState"]
+summary = "`luna.platform` 单例上按住的物理按键：`keys[..count]` 是按键码符号（`KeyW`、`Space`），按符号顺序排列；`modifiers` 是 `MOD_*` 位。"
+keywords = ["键盘", "按键状态", "修饰键"]
+source = "c1dcdc397aae0a64"
+
+["luna-platform-module::NativeWindow"]
+summary = "请求 `luna.platform` 在主窗口之外再打开一个操作系统窗口，实体带有它期间保持打开；渲染器在其中显示 `present` 纹理。"
+keywords = ["原生窗口", "多窗口", "操作系统窗口", "弹出窗口"]
+details = '''
+请求 `luna.platform` 在主窗口之外再打开一个操作系统窗口，实体带有它期间保持打开：`position` 相对于主窗口内容区的左上角，`size` 以主窗口的逻辑单位计；`NATIVE_*` 标志（`NATIVE_BORDERLESS` 1、`_RESIZABLE` 2、`_ALWAYS_ON_TOP` 4、`_TRANSPARENT` 8、`_NO_FOCUS` 16、`_POPUP` 32）；以及 `present`，即渲染器在其中显示的 `GpuTexture`。请求在 `Last` 中交出，在帧结束后应用；窗口打开后，平台在实体上写入窗口的 `Window`。来自该窗口的输入跟在一条 `INPUT_WINDOW` 记录之后，记录的 `id` 是实体的位表示；窗口的关闭按钮发送 `INPUT_CLOSE_REQUESTED`。平台不打开操作系统窗口的地方（没有 `NativeWindows`），什么都不会打开。`luna.ui` 把它添加到原生窗口的根节点上。
+'''
+source = "0a0df3cff5cc95fb"
+
+["luna-platform-module::NativeWindows"]
+summary = "`luna.platform` 单例上的标记组件，在 `NativeWindow` 实体会打开操作系统窗口时存在（带窗口的桌面）。"
+keywords = ["原生窗口", "多窗口支持"]
+details = '''
+`luna.platform` 单例上的标记组件，在 `NativeWindow` 实体会打开操作系统窗口时存在（带窗口的桌面）；在浏览器和无头模式下不存在，此时 `luna.ui` 让每个窗口都嵌入显示。`Services::emulate_native_windows` 让内存中的服务打开这些窗口，供测试使用。
+'''
+source = "6debacef0bd9dec0"
+
+["luna-platform-module::PointerCursor"]
+summary = "要在窗口上显示的光标形状，位于 `luna.platform` 单例上：光标形状的编号。"
+keywords = ["鼠标光标", "光标形状", "指针样式"]
+details = '''
+要在窗口上显示的光标形状，位于 `luna.platform` 单例上：光标形状的编号（0 箭头，8 禁止；即 Godot 的 `CursorShape` 值）。变化后在下一帧开始时显示；`luna.ui` 根据悬停的节点写入它。
+'''
+source = "0ac60e3348a2c6d4"
+
+["luna-platform-module::PointerState"]
+summary = "`luna.platform` 单例上的指针，以物理像素计。"
+keywords = ["鼠标", "指针位置", "鼠标按钮", "滚轮"]
+details = '''
+`luna.platform` 单例上的指针，以物理像素计：本帧的位置、移动和滚动（以行计），按住的鼠标按钮（位 0 左键，1 右键，2 中键，3 后退，4 前进），以及它是否在窗口上方。
+'''
+source = "52b6c8494b2494b1"
+
+["luna-platform-module::ScreenReader"]
+summary = "窗口的屏幕阅读器：是否有阅读器连接，以及它请求整棵无障碍树的次数。"
+keywords = ["屏幕阅读器", "无障碍", "读屏"]
+details = '''
+主窗口的屏幕阅读器位于 `luna.platform` 单例上，原生窗口的位于其 `NativeWindow` 实体上（从它的第一次请求起，直到窗口关闭）：有阅读器连接并读取该窗口的无障碍树时，`active` 为 1；`requests` 统计它请求整棵树的次数。在 `First` 中根据平台服务写入；`luna.ui` 只在 `active` 为 1 时构建这棵树，并在每次新的请求后整棵发送。在无头测试中，agent 通过服务充当阅读器，并用 `platform.input.simulate` 发送阅读器的动作（`{"type": "accessibility", "node": <entity bits>, "action": "click"}`）。
+'''
+source = "0c96b70f313dbf36"
+
+["luna-platform-module::StepInput"]
+summary = "动作在当前固定步的输入，在 `Fixed` 中、`fixed.gameplay` 之前写入。"
+keywords = ["固定步输入", "输入", "动作"]
+details = '''
+动作在当前固定步的输入，在 `Fixed` 中、`fixed.gameplay` 之前写入：按住状态，以及自上一步以来的按下和松开，所以无论一帧运行多少步，每次按下或松开都恰好到达一步。`seen_*` 是动作中已经交给某一步的计数。
+'''
+source = "6cdbf420bc147243"
+
+["luna-platform-module::Window"]
+summary = "`luna.platform` 单例上的主窗口，以及每个打开的原生窗口（在其 `NativeWindow` 实体上）：逻辑大小和缩放系数。"
+keywords = ["窗口大小", "缩放系数", "分辨率", "窗口"]
+details = '''
+`luna.platform` 单例上的主窗口：逻辑大小和缩放系数（每个逻辑像素对应的物理像素数）。App 以无头方式运行时不存在。`luna.platform` 也会在每个 `NativeWindow` 实体的操作系统窗口打开后，在实体上写入它（操作系统给出的大小，用户调整大小时更新），并在窗口关闭后移除它。
+'''
+source = "ee4db961198c56c7"
+
+["luna.platform"]
+summary = "`luna.platform` 的单例。"
+keywords = ["平台单例", "输入状态"]
+source = "2c02f526f8c6bdb1"
+
 ["op.platform.simulate_input"]
 summary = "用模拟的按键、指针与手柄事件驱动游戏，并以动作的形式读取结果。"
-keywords = ["输入"]
+keywords = ["输入", "模拟输入", "键盘", "鼠标", "自动化测试"]
+goal = '''
+游戏玩法看到的输入，与它从玩家那里得到的相同。
+'''
+steps = [
+    "在 `script.eval` 中列出动作：位于各自 `ActionSet` 之下的 `luna-platform-module::Action` 实体，它们的绑定每行一个，保存在 blob `luna-platform-module::bindings` 中；写入这个 blob 即可修改绑定，在集合下生成一个动作即可添加动作。",
+    "用 `platform.input.simulate` 发送事件（按键按下/松开、指针移动和按钮、滚轮、手柄、文本）。",
+    "读取游戏玩法看到的内容：`luna-platform-module::Action` 实体（`pressed`、`just_pressed`、`strength`），`luna.platform` 单例上的 `KeyboardState` 和 `PointerState`，以及 `InputEvent` 通道。",
+]
+examples.1.title = "当前按下了哪些动作"
 source = "3a1a339141bf1ede"
 
 ["op.platform.text_input"]
 summary = "接收文本输入：输入法、虚拟键盘与剪贴板。"
-keywords = ["输入法"]
+keywords = ["输入法", "剪贴板", "复制粘贴", "虚拟键盘", "文本输入"]
+goal = '''
+文本框接收键入的、经输入法组合的和粘贴的文本。
+'''
+steps = [
+    "用 `platform.ime.set` 启用输入法（用途和文本光标矩形）；用 `platform.ime.get` 读取它的状态。",
+    "在触摸设备上用 `platform.virtual_keyboard.set` 显示屏幕键盘。",
+    "用 `platform.clipboard.get` 和 `platform.clipboard.set` 读写剪贴板。",
+]
 source = "3478b4342b348f94"
+
+["platform.clipboard.get"]
+title = "读取剪贴板"
+summary = "剪贴板中的文本（或 Linux 的主选区），以及它的图片。"
+keywords = ["剪贴板", "粘贴"]
+details = '''
+在浏览器中，这是最近一次粘贴到页面或从页面复制的文本。`image: true` 会加上 `image` {width, height, rgba} 或 null。
+'''
+examples.1.title = "读取剪贴板"
+source = "79fb8479a843a8e1"
+
+["platform.clipboard.set"]
+title = "写入剪贴板"
+summary = "把文本（或图片）放到剪贴板上，或把文本放到 Linux 的主选区上。"
+keywords = ["剪贴板", "复制"]
+details = '''
+`text` 或 `image` {width, height, rgba: [bytes]} 二选一；图片会替换剪贴板中的文本。
+'''
+examples.1.title = "复制一个单词"
+source = "c65359964b26a9cf"
+
+["platform.copy_text.set"]
+title = "提供复制文本"
+summary = "设置下一次复制或剪切取用的文本（获得焦点的选区），null 表示没有。"
+keywords = ["复制", "选区", "剪贴板"]
+details = '''
+文本控件在选区变化时设置它；浏览器的 `copy` 和 `cut` 事件把它写入剪贴板，这是 Safari 允许网页复制的唯一方式。
+'''
+examples.1.title = "提供一个选区"
+source = "4047781149b9775b"
+
+["platform.cursor.set"]
+title = "设置光标"
+summary = "在窗口上显示一种光标形状或一张 RGBA 图片。"
+keywords = ["鼠标光标", "指针", "光标形状"]
+details = '''
+`shape` 或 `image` {width, height, rgba: [bytes], hotspot: [x, y]} 二选一。
+'''
+examples.1.title = "链接上方的手形光标"
+examples.2.title = "一个像素的红色光标"
+source = "a0f3f10302e587f5"
+
+["platform.cursor_image.set"]
+title = "设置光标形状的图片"
+summary = "在需要某种光标形状的地方显示一张 RGBA 图片，或恢复系统光标。"
+keywords = ["自定义光标", "鼠标光标", "光标主题"]
+details = '''
+`image` 是 {width, height, rgba: [bytes], hotspot: [x, y]}，或为 null，以恢复 `shape` 的系统光标。`platform.get` 列出有图片的形状和当前显示的光标。
+'''
+examples.1.title = "一个像素的白色箭头"
+source = "947b4e75b256045d"
+
+["platform.drop.simulate"]
+title = "拖放文件"
+summary = "把带有给定内容的文件拖放到窗口上，就像用户把它们拖进来一样。"
+keywords = ["拖放", "拖入文件", "导入"]
+details = '''
+`files` 是 {name, text} 或 {name, bytes: [..]} 的列表。下一帧有一个带文件名的 `files_dropped` 事件；`Services::dropped_file` 读取文件内容。
+'''
+examples.1.title = "拖入一个关卡文件"
+source = "4c8a7593a9bd7f77"
+
+["platform.exit"]
+title = "退出"
+summary = "在当前帧之后停止平台循环。"
+keywords = ["退出", "关闭游戏"]
+examples.1.title = "关闭游戏"
+source = "2d394511f40b9012"
+
+["platform.get"]
+title = "平台信息"
+summary = "帧计数、上一帧的耗时，以及主窗口的标题、大小和光标。"
+keywords = ["窗口", "帧时间", "帧率", "分辨率"]
+details = '''
+App 以无头方式运行（没有平台循环）时，`window` 为 null。
+'''
+examples.1.title = "读取帧时间"
+source = "2710273983e88300"
+
+["platform.ime.get"]
+title = "文本输入状态"
+summary = "输入法是否开启、它的用途和文本光标区域、正在进行的组合输入，以及虚拟键盘。"
+keywords = ["输入法", "组合输入", "预编辑"]
+examples.1.title = "查看输入法状态"
+source = "90e6b3aec961a5ca"
+
+["platform.ime.set"]
+title = "设置文本输入"
+summary = "开启输入法（带用途、文本光标区域和周围文本）或关闭它，就像文本框获得焦点时那样。"
+keywords = ["输入法", "文本框", "文本输入"]
+details = '''
+`area` 是文本光标的 [x, y, width, height]，以物理像素计；候选窗口在它旁边打开。`surrounding` {text, cursor, anchor} 是文本光标周围的文本，以及选区的字节偏移（null 清除它）。省略的字段保持原值。
+'''
+examples.1.title = "让文本框获得焦点"
+examples.2.title = "离开文本框"
+source = "237b28cc6d2b29f8"
+
+["platform.input.get"]
+title = "输入状态"
+summary = "按住的按键、按钮和动作，修饰键，光标，滚轮，键入的文本，手势，拖入的文件，触摸，手柄。"
+keywords = ["键盘", "鼠标", "输入状态", "触摸", "手柄"]
+details = '''
+按键名是物理按键码，如 `KeyW`、`Space`、`ArrowLeft`。`text` 是本帧键入的文本（按键和输入法提交），`magnify` 是本帧的缩放系数，`pan` 是本帧的双指平移，`files_dropped` 是本帧拖入的文件；`actions` 列出按住的输入动作。`recent: true` 会加上 `recent`，即任意帧的最近 64 个输入事件，最旧的在前。
+'''
+examples.1.title = "查看玩家正在按什么"
+examples.2.title = "检查模拟的事件是否已到达"
+source = "026f5ef581a23726"
+
+["platform.input.simulate"]
+title = "模拟输入"
+summary = "为下一帧排入按键、文本、输入法、指针、触摸和手柄事件。"
+keywords = ["模拟输入", "模拟按键", "点击", "自动化"]
+details = '''
+每个事件都有 `type`：`key`（`key` 为逻辑名，如 `a` 或 `Enter`，可选的 `code` 为物理名，如 `KeyA`，`pressed`、`repeat`、`text`、`modifiers` {shift, ctrl, alt, meta}；没有 `pressed` 时表示一次按下加一次松开）、`text`（`text`）、`ime`（`ime`：`start`，带 `text` 和 `cursor` [start, end] 字节的 `preedit`，`end`，带 `text` 的 `commit`）、`pointer_moved`（`x`、`y`，物理像素）、`pointer_left`、`mouse_button`（`button` 为 `Left`/`Right`/`Middle`，`pressed`）、`wheel`（`x`、`y`，以行计）、`touch`（`id`，`phase` 为 Started/Moved/Ended/Cancelled，`x`、`y`）、`gamepad_button`（`gamepad`，`button` 如 `south`，`pressed`）、`gamepad_axis`（`gamepad`，`axis` 如 `left_x`，`value`）、`magnify_gesture`（`x`、`y`、`factor`，大于 1 为放大）、`pan_gesture`（`x`、`y`、`dx`、`dy`）、`files_dropped`（`paths`）、`focus_lost`、`accessibility`（屏幕阅读器的动作：`node` 为无障碍节点 id，对 UI 节点而言是实体的位表示，`action` 如 `click`、`focus`、`increment`、`set_value`，可选的 `data`：`{"kind": "value", "value": "3"}`、`point`（`x`、`y`）、`selection`（`anchor`、`focus`）、`custom`（`id`））；输入法的 `delete_surrounding` 带有 `before_bytes` 和 `after_bytes`。它们在下一帧开始时、在该帧自身的输入之后按顺序应用，就像用户做出的一样；它们的 `InputEvent` 记录的 `cause` 为 1（agent）。
+'''
+examples.1.title = "轻按 Enter"
+examples.2.title = "在某处点击并键入"
+source = "89dab434f13aa982"
+
+["platform.title.set"]
+title = "设置窗口标题"
+summary = "重命名主窗口（在浏览器中为页面标题）：纯文本，或带参数、随语言变化的消息键。"
+keywords = ["窗口标题", "标题栏"]
+details = '''
+给出 `title`，按原样显示；或给出 `key`，即带 `args` 的消息 id，以当前语言显示，并在每次切换语言后重新显示。返回显示的标题。
+'''
+params.title = "按原样显示的标题。"
+params.key = "一个消息 id：以当前语言显示的标题。"
+params.args = '消息的参数：数字、字符串和 `{ "key": id }`。'
+examples.1.title = "在标题栏中显示场景名"
+examples.2.title = "用消息作窗口标题"
+source = "0000000000000000"
+
+["platform.uri.open"]
+title = "打开 URI"
+summary = "用系统的处理程序打开链接（在浏览器中为新标签页）。"
+keywords = ["打开链接", "网址", "浏览器"]
+details = '''
+URI 需要协议，如 `https:` 或 `mailto:`；链接和富文本的 meta 会使用它。
+'''
+examples.1.title = "打开一个网页"
+source = "817959db68b50b88"
+
+["platform.virtual_keyboard.set"]
+title = "虚拟键盘"
+summary = "为某种用途（数字、电子邮件等）显示屏幕键盘，或隐藏它。"
+keywords = ["虚拟键盘", "屏幕键盘", "移动端", "软键盘"]
+details = '''
+在移动浏览器中有效；桌面上没有效果。
+'''
+examples.1.title = "数字键盘"
+examples.2.title = "隐藏它"
+source = "6daa67dd2ab67265"

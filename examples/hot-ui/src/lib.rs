@@ -79,7 +79,7 @@ impl HotModule for BadgeModule {
             id: "badge.define",
             title: "Define the badge kind",
             summary: "Spawns the `game.badge` kind definition.",
-            description: "A badge is at least 40 × 20, ignores the mouse and is themed as a Label.",
+            description: "Spawns a `luna-ui::UiKindDef` entity named `game.badge` whose other components are the kind's defaults: at least 40 × 20, ignoring the mouse, themed as a Label. Needs `registry_write = [\"luna.ui\"]`.",
             keywords: &["ui", "kind", "widget", "define"],
             effects: "mutating",
             idempotent: false,
@@ -92,7 +92,7 @@ impl HotModule for BadgeModule {
             id: "badge.spawn",
             title: "Spawn a badge",
             summary: "Spawns an entity holding only `luna-ui::UiKind` of `game.badge`.",
-            description: "luna.ui makes it a badge node in its next layout.",
+            description: "`luna.ui` makes it a badge node in its next layout.",
             keywords: &["ui", "kind", "widget", "spawn"],
             effects: "mutating",
             idempotent: false,
@@ -153,8 +153,4 @@ impl HotModule for BadgeModule {
     }
 }
 
-luna_abi::luna_module!(
-    BadgeModule,
-    manifest = "badge.luna",
-    docs = ["docs/badge.luna"]
-);
+luna_abi::luna_module!(BadgeModule, manifest = "badge.luna");

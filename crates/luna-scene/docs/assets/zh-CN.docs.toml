@@ -1,9 +1,227 @@
+["asset.check"]
+title = "检查资产"
+summary = "报告项目文件、TOML 文本或传入数据中的错误，不写入任何内容；按要求修正路径提示。"
+keywords = ["检查资产", "校验文件", "路径提示", "资产错误"]
+details = '''
+检查 `data`（JSON 对象形式的实体文件）或 `text`（TOML），给出 `path` 时把它当作文件 `path` 检查；或者检查 `path` 处的文件；三者都没有时，重新扫描项目（像加载时一样修复源文件已移动的描述文件和重复的 id），并检查项目的每个文件。每个文件都检查语法；实体文件（`scene` 或某个数据类型）还要对照 Registry 的组件描述符检查，它的类型表要对照它的名称检查；路径提示与资产当前在项目中的位置不符的每个资产引用都会被报告。返回 `{errors, fixed, repairs, hashed}`：`errors` 对文件和文本是 `{path, line, col, message}`，对数据是 `{pointer, message}`；`repairs` 是扫描所做的修改；`hashed` 是它重新读取的文件数（大小或时间有变化的文件）。带 `fix` 时，过时的路径提示会被改写而不是报告：改写在文件中（列在 `fixed` 中，每项是对引用字符串的一次编辑），或者改写在返回的 `text` 或 `data` 中。
+'''
+examples.1.title = "保存之前检查场景文本"
+source = "8107b889c4587544"
+
+["asset.create"]
+title = "创建资产"
+summary = "把一个实体及其子树提取成一个新的数据资产文件，并把引用指向它。"
+keywords = ["提取资产", "创建资产", "生成预制体", "新建文件"]
+details = '''
+把 `entity` 的树写成 `path` 处的一个新实体文件，并赋予新的 id（`<name>.<kind>.toml`，即该实体所持有组件对应的数据类型，否则为 `<name>.scene.toml`），把这个文件作为共享资产加载（场景作为预制体加载），把 `entity` 所在的树中指向具名的 `entity` 或它下面某个实体的每个实体字段，改为指向该资产或它的部件，并销毁被提取的实体。之后保存这棵树时写出 `@path#id`。对于导入的一个部件，它还会向该导入的描述文件追加条目 `[[entity]]` `name = "root/<part>"`、`use = "@path#id"`（这次编辑保留文件的其余部分），并重新导入，这样每次导入时这个文件都会替换该部件。返回 `{path, id, asset}`。`path` 已存在时返回 CONFLICT；实体不存在时返回 NOT_FOUND；导入的部件的名称路径中有名称包含 `/`、`:` 或 `#` 时返回 INVALID，此时什么都没有写入；在浏览器中返回 FAILED。
+'''
+examples.1.title = "把示例场景的盖子提取成预制体"
+source = "9b4d08474d1e80c7"
+
+["asset.get"]
+title = "获取资产"
+summary = "读取资产的文件：JSON 形式的模型、它的文本、类型、引用和引用方。"
+keywords = ["读取资产", "资产内容", "资产引用", "引用方"]
+details = '''
+按 `id`（10 个字符）或 `path` 找到资产，返回 `{path, id, kind, data, text, references, referenced_by}`：`data` 是数据模型形式的文件（JSON，即 `scene.load` 和 `asset.save` 接受的形式），`text` 是文件写下的原文，包括注释（对源文件而言是它的描述文件 `<path>.import.toml`）；`references` 是它引用的资产，形如 `{id, path}`（路径提示按原样）；`referenced_by` 是项目中引用它的文件。id 未知或路径上没有文件时返回 NOT_FOUND。
+'''
+examples.1.title = "读取红色材质"
+source = "919d648439719021"
+
+["asset.import"]
+title = "导入资产"
+summary = "把一个源文件导入为资产实体，已是最新时跳过。"
+keywords = ["导入资产", "导入源文件", "导入器", "导入缓存"]
+details = '''
+通过描述文件 `<path>.import.toml` 导入 `path`（相对于项目根目录）处的源文件：使用描述文件指定的导入器、它的设置（导入器的设置组件：先取组件默认值，再依次叠加项目的 `[importer]` 默认值、描述文件的 `preset` 和描述文件自己的设置，每一层都带上当前生效标签的 `when` 表），以及它的 `[[entity]]` 条目，这些条目像变体的条目一样在每次导入后应用。源是文件的字节；给出 `bytes` 时是 `bytes`；给出 `source` 时是实体 `source` 的 blob `luna-scene::source`（用于大的源，不必用 JSON 字节数组）。返回 `{asset, id, cached}`。资产的 `luna-scene::AssetId` 是描述文件的 `id`；没有描述文件的源会就地获得一个描述文件，其中的 `id` 取给出的 `id`（10 个字符，例如 `7n6g68cgg2`）或新的 id，导入器取该扩展名的导入器。`id` 与描述文件中的不同时返回 CONFLICT。资产已持有这个源、导入器版本、设置和依赖的导入结果，或者导入缓存（`.luna-cache/imports/<id>.scene`）中有它时，不运行导入器，`cached` 为 true；`force` 强制导入。再次导入会写入同一批实体。扩展名或指定的导入器未注册、文件不存在时返回 NOT_FOUND；描述文件有错误时返回 INVALID；导入器失败时返回它的错误状态码，资产被标记为失败。
+'''
+examples.1.title = "把两个字节导入为 `notes/hi.txt`"
+source = "a54c77bf3e6f4692"
+
+["asset.list"]
+title = "列出资产"
+summary = "列出项目的资产：id、路径、类型，以及是否已加载。"
+keywords = ["资产列表", "列出资产", "项目文件", "加载状态"]
+details = '''
+以 `{id, path, kind, state}` 列出项目的每个资产：实体文件（`scene` 和数据类型）、预设，以及带描述文件的源（`import`），这些来自最近一次扫描的索引（在 `luna.assets` 加载时，或不带 `path` 和 `text` 调用 `asset.check` 时）；还有已挂载包中的资产（id 相同时以包中的为准），以及不带描述文件导入的源。`state` 是 `ready`（已加载；或最近一次清扫发现正在使用的导入）、`warm`（已加载但未使用的导入，保留一段空闲时间，无法重新读回时一直保留）、`unloaded`（存根：实体保留，负载已释放；加载它就会恢复）、`failed` 或 `not_loaded`（还没有实体）；有实体的导入还带 `bytes`，即它的负载大小；持有当前语言对它的重映射（字符串表中的 `[assets]`）的导入还带 `remapped_from`，即它代替自身负载显示的那个资产的路径。`kind` 只保留该类型；`under` 只保留该目录下的路径。按路径排序。
+'''
+examples.1.title = "项目中的场景"
+source = "0000000000000000"
+
+["asset.move"]
+title = "移动资产"
+summary = "移动或重命名项目文件及其描述文件，并改写路径提示。"
+keywords = ["移动资产", "重命名资产", "路径提示"]
+details = '''
+把 `from` 处的文件移动到 `to`（路径相对于项目根目录），源文件的描述文件（`<from>.import.toml`）随之移动，两者的 id 保持不变；然后改写项目中引用该资产的每个文件的路径提示。返回 `{moved, rewritten}`：`[from, to]` 对，以及路径提示被改动的文件。`to` 已存在时返回 CONFLICT，`from` 不存在时返回 NOT_FOUND；在浏览器中返回 FAILED。
+'''
+examples.1.title = "把一个材质移到子目录中"
+source = "c7409b7aecc0ec69"
+
+["asset.pack"]
+title = "打包"
+summary = "把项目的一个包配置烘焙成它的包文件。"
+keywords = ["打包", "烘焙", "发布构建", "包文件"]
+details = '''
+把名为 `package` 的包配置（类型为 `package`、文件头为 `[package <name>]` 的 `.luna` 文件，按惯例是 `packages/<name>.luna`）烘焙成一个包（`.lpk`），写到包配置的 `output`，路径相对于项目根目录。烘焙期间，包配置的特性标签生效（它的平台的标签、它的配置档和它的 `tags`），它的 `[importer]` 段替换项目的同名段。包中有项目的 `main_scene`、包配置的 `include` 引用以及它的 `include_paths` glob 匹配到的资产的二进制场景，还有它们引用的一切；这些 glob 匹配到的其他文件，原样放入；项目文件（加上包配置的 `[singleton]` 段）、项目 `module_dirs` 下各模块的清单、API 描述和脚本源码；包配置的 `docs` 列出语言（`[en, zh-CN]`）时，还有这些语言的文档：每个已启用模块的操作（`docs/<module>.json`），以及它译成所列每种其他语言的译文（`docs/<module>.<lang>.json`）。`exclude_paths` 的 glob 优先。源文件、导入描述文件、预设和设置从不随包发布。导入时复用导入缓存中键匹配的条目。返回 `{output, entries, imported}`：包的路径、它的条目数，以及运行了导入器的源文件。包配置未知时返回 NOT_FOUND；它或它发布的文件有错误时返回 INVALID；在浏览器中返回 FAILED，因为那里没有项目文件。
+'''
+examples.1.title = "烘焙 Web 构建"
+source = "39da899c7d6e8ca7"
+
+["asset.remove"]
+title = "删除资产"
+summary = "删除项目文件及其描述文件，并报告留下的悬空引用。"
+keywords = ["删除资产", "悬空引用", "移除文件"]
+details = '''
+删除 `path` 处的文件以及源文件的描述文件（`<path>.import.toml`）。返回 `{removed, dangling}`：被删除的文件，以及仍引用该资产的项目文件，这些文件在修复之前无法加载。资产的实体如果已加载，仍留在 Registry 中。`path` 处没有文件时返回 NOT_FOUND；在浏览器中返回 FAILED。
+'''
+examples.1.title = "删除一个预设"
+source = "e68c085a887b6726"
+
+["asset.save"]
+title = "保存资产"
+summary = "检查数据模型或 TOML 文本形式的实体文件，并把它写入项目文件。"
+keywords = ["保存资产", "写入文件", "保存实体文件"]
+details = '''
+对照 Registry 的组件描述符检查 `data` 或 `text` 之后，用它写入 `path`，即一个 `<name>.scene.toml` 或某个数据类型的 `<name>.<kind>.toml`。`data` 是数据模型形式的文件（一个 JSON 对象，与 `asset.get` 返回的一样）：已存在的文件被编辑成它，保留注释以及未改动部分的排版；新文件以规范排版写出，其中的资产引用指向这些资产当前在项目中的位置。`text` 是 TOML，按原样写入。文件保留它所替换的文件的 id；否则取写入内容中的 id，除非该 id 已被其他文件使用；再否则获得新的 id。导入描述文件（`<source>.import.toml`）或预设（`<name>.preset.toml`）接受 TOML `text`，`.luna` 文件（包配置）接受 `.luna` `text`。返回 `{path, id}`。文件有错误时返回 INVALID，错误每行一个，形如 `path:line:col: message`（文本）或 `pointer: message`（数据）；在浏览器中返回 FAILED，因为那里没有项目文件。
+'''
+examples.1.title = "写入一个只有一个实体的场景；它会获得一个 id"
+source = "763343cba44a427e"
+
+["asset.stats"]
+title = "资产驻留统计"
+summary = "驻留策略，正在使用、保温和已卸载的导入及其字节数（按负载 blob 分列），以及卸载与重新加载的计数。"
+keywords = ["驻留统计", "资产内存", "卸载计数"]
+details = '''
+无人使用的导入保持常驻（保温）`idle_ms`，之后变成存根：它的实体保留，导入放在实体上的 blob（它的负载）被释放；常驻导入合计超过 `ram_budget_mb` MiB 时，最久未使用的保温导入最先释放。返回策略（`luna-scene::AssetSettings` 的 `ram_budget_mb`、`idle_ms`、`sweep_ms`、`reload_mb`）；`resident` 和 `resident_bytes`，即持有负载的导入，其中 `in_use` 和 `warm`（附 `warm_bytes`）；`unloaded`，即存根；`over_budget`，即最近一次清扫后常驻导入是否仍超出预算，此时能卸载的只剩正在使用的导入或无法重新读回的导入（来自字节、没有文件）；`by_blob`，即按负载 blob 名称（`luna-renderer::pixels`、`luna-renderer::mesh`、字体或剪辑的字节）分列的常驻字节数，也就是每种资产持有的内容；模块加载以来的计数：`unloads`（`unloads_idle`、`unloads_budget`）、`reloads`、`reload_bytes`、`reloads_deferred`（被发现正在使用、因 `reload_mb` 而等到之后某帧的存根，每个只计一次）、`remap_reloads`（语言切换改变了重映射时在原处被写入另一份负载的常驻导入，也计入 `reloads`）和 `warm_hits`（保温导入再次被使用，无需读取任何内容）；以及最近一次标记的 `mark_ms` 和 `mark_rows`。实体文件从不卸载，也不计入。在 `script.eval` 中用 `luna.registry.set` 修改策略。
+'''
+examples.1.title = "已加载的导入持有什么"
+source = "0000000000000000"
+
+["luna-scene::Asset"]
+summary = "一个资产：从项目文件加载或从源文件导入的实体。"
+keywords = ["资产", "资产状态", "导入版本"]
+details = '''
+一个资产：从项目文件加载或从源文件导入的实体。`kind` 是文件类型的符号（`scene`、`material`、`import`……）；`importer` 是导入器 API 表名称的符号，`version` 是写出导入结果的导入器版本（实体文件为 `u32::MAX` 和 0）；`key`（高位字在前）是实体文件字节的 FNV-1a 128 哈希，或导入的键：源、导入器及其版本、解析后的设置、依赖以及描述文件条目的模型共同的哈希；`state` 是 1（就绪）、2（失败）或 3（已卸载）。最后一种是存根：因无人使用而释放了负载的导入，它的实体、行和由代码写入的 blob 保留，加载它或某个字段指向它时会恢复。它的 id 是它的 `luna-scene::AssetId`；它的文件在哪里，由项目的索引知道（`luna.assets.v1`）。
+'''
+source = "dbdc5522f7e1b81d"
+
+["luna-scene::AssetResidency"]
+summary = "位于每个导入的根实体上：负载的字节数、最近一次被使用或加载的时间，以及最近一次清扫是否发现它正在使用。"
+keywords = ["驻留状态", "最近使用", "负载大小"]
+details = '''
+由 `luna.assets` 在每次加载和每次清扫时写入。`bytes` 是负载的大小，负载即导入放在它的树上的 blob（逐行列在根实体的 blob `luna-scene::payload` 中），成为存根后仍保留；`last_used_ms` 是一次清扫最近发现它正在使用或它加载的时间，以 `luna.resource` 的时钟计，单位为毫秒；`in_use` 表示最近一次清扫是否发现它正在使用。常驻但未在使用的导入是保温的：在 `last_used_ms` 之后过 `idle_ms` 变成存根，除非它无法重新读回。这是会话内的记账：快照和场景不包含它，下一次清扫会重新写入它。
+'''
+source = "e60a5b8a380fef87"
+
+["luna-scene::AssetSettings"]
+summary = "多久重新读取一次改动过的资产文件，以及驻留策略：导入的内存预算、空闲时间和清扫间隔。"
+keywords = ["资产设置", "热重载", "内存预算", "清扫间隔"]
+details = '''
+位于 `luna.assets` 单例上。在原生平台上，系统 `luna.assets.watch`（阶段 `Last`）每隔 `watch_ms` 毫秒，把每个已加载资产背后的文件（导入的源文件、描述文件、预设和依赖；实体文件本身）的大小和修改时间与加载时比较，对文件有改动的每个资产重新导入，或就地重新读取：行被替换，没有对应项的实体被销毁，新的实体被生成，指向该资产及其部件的引用继续有效。已经从预制体复制出来的实例不会改变，存根则等到再次加载。调试构建中为 500，发布构建和浏览器中为 0；为 0 时系统什么都不做。系统 `luna.assets.residency`（阶段 `Last`，在监视之后）每隔 `sweep_ms` 毫秒（1000；0 关闭驻留管理）找出正在使用的资产，卸载可以重新读回的导入（已挂载的条目，或源是文件的导入）中 `idle_ms`（10,000；0 表示从不）内无人使用的那些；然后在常驻导入合计超过 `ram_budget_mb` MiB（原生平台 1024，浏览器 256；0 表示没有预算）时，卸载最久未使用的那个。清扫发现正在使用的存根在当帧及之后几帧重新加载，每帧至多加载 `reload_mb` MiB（16）的负载，实体编号小的在前；第一个总会加载，所以设为 0 时每帧恢复一个。两次清扫之间，系统只读取它的设置和时钟就返回。
+
+blob `luna-scene::kinds` 列出数据类型，每行一个 `kind component`。blob `luna-scene::project` 保存构建 App 所用的项目文件（`project.luna`）的文本：每个 `[singleton <module>]` 段的字段在该模块每次加载时写入它的单例，每个 `[importer <importer>]` 段（它的 `preset=` 和各行）给出该导入器的默认设置，先于描述文件的预设和设置；`[when]` 段按 App 的特性标签生效。在原生平台上，`luna.assets` 在每个模块启用时把它的数据契约写到根目录下的 `.luna-cache/contracts/<module>.luna`（仅当文本有变化时）：一个 `[contract <module>]` 文件，包含模块的 `blobs` 及其中的 `codecs`；每个组件一个 `[component <name> size=… align=… flags=[…]]` 段，其 `fields` 是 `{name, kind, count, offset, default, hint}` 映射；它拥有其组件的每个数据类型一个 `[kind <kind> component=…]` 段；它提供的每个导入器一个 `[importer <table> version=… extensions=[…] settings=…]` 段（只有带设置组件的导入器才有 `settings`）。blob `luna-scene::contracts` 列出 `luna.assets` 加载以来未启用过的模块的契约文件所含内容（模块一旦启用，Registry 就保留它的描述符），每行一项（`<module> component <name> <map>`、`<module> blob <name>`、`<module> codec <name>`、`<module> kind <kind> <component>`）；场景文件在 Registry 自己的名称之后，按它解析组件、blob 和类型名称：文件对照未加载模块的契约检查，编解码器所属模块未加载的 blob 只检查语法，只有当没有已加载的组件、也没有契约共用某个短名称时，这个短名称才是唯一的。
+'''
+source = "41f0297a91d603bb"
+
+["luna-scene::Preload"]
+summary = "一个占用：在这个实体存活期间让一个资产保持在使用中，因此从不被卸载。"
+keywords = ["预加载", "保持资产", "防止卸载"]
+details = '''
+持有 `Preload { asset }` 的实体让 `asset` 保持在使用中，就像任何指向它的实体字段一样：对于只有脚本变量或模块自身状态引用的资产，在 `luna.assets.v1` `load` 之后生成一个这样的实体，销毁它即可放手。之后这个资产保温 `idle_ms`，再变成存根。
+'''
+source = "dae92430f1202c71"
+
+["luna.assets"]
+summary = "`luna.assets` 的单例。"
+keywords = ["资产单例", "项目文件"]
+source = "45bf6d0ce3ec6235"
+
+["luna.assets.importer.v2.register"]
+summary = "把由符号 `importer` 命名的 API 表注册为带版本和设置组件的导入器，并设为某个扩展名的默认导入器。"
+keywords = ["注册导入器", "自定义导入器", "文件扩展名"]
+details = '''
+让由符号 `importer` 命名的 API 表成为导入器版本 `version` 的导入器，并成为扩展名（小写、不带点）为符号 `extension` 的源文件的新描述文件所用的导入器。`settings` 是导入器设置组件的符号，`u32::MAX` 表示没有。文件用表名去掉 `.v<n>` 后缀来指定导入器（`importer = "luna.render_import.image"`）。表的条目 0（`import`，`exclusive`，输入 `luna-scene::Import { asset, source, settings }`，输出 `luna-scene::Empty`）读取 `source` 的 blob `luna-scene::source` 中的源字节、`source` 的子实体中它的依赖，以及 `settings` 上解析后的设置组件，并把导入结果写到 `asset` 上（部件作为带 `luna-scene::Name` 的子实体）；返回错误状态码则导入失败，它写到 `asset` 的 blob `luna-scene::import_error` 中的 UTF-8 文本（如有）就是错误给出的原因。裁剪字体的烘焙把要保留的字符（UTF-8）放进 `settings` 的 blob `luna-scene::keep_chars`，于是无论导入器有没有设置，这个 blob 都存在：会裁剪的导入器只保留这些字符，并把源缺少的字符写入 `asset` 的 blob `luna-scene::lacking_chars`；其他导入器忽略它。它可选的条目 1（`scan`，输入相同但没有 `asset`）把源需要的文件和资产写入 `source` 的 blob `luna-scene::deps`，每行一个 `file <path>` 或 `asset <path>`，路径相对于源：文件作为 `source` 的子实体交给 `import`，以写下的路径命名，它的字节在 blob `luna-scene::source` 中；资产则作为它的资产实体交出，先导入或加载。之后为某个扩展名注册的导入器成为它的默认导入器；更高的版本会让用较低版本导入的资产重新导入。某个符号未驻留时返回 `NOT_FOUND`。
+'''
+source = "0000000000000000"
+
+["luna.assets.v1.find"]
+summary = "按 id 取已加载或已导入的资产实体；从不加载。"
+keywords = ["查找资产", "按 id 查找"]
+details = '''
+id 为 `id`（小于 2^50）的资产实体，在它已加载或已导入时返回，存根也算（`luna-scene::Asset.state` 说明是哪种）；项目中没有该 id 的文件且给出了 `path`（一个符号，`u32::MAX` 表示没有）时，改为返回该路径的资产。两者都不在 Registry 中时返回 `NOT_FOUND`：用 `load` 加载它。可在块中调用。
+'''
+source = "8a0b4a1db338e26e"
+
+["luna.assets.v1.find_path"]
+summary = "按项目路径取已加载或已导入的资产实体；从不加载。"
+keywords = ["按路径查找", "查找资产"]
+details = '''
+由符号 `path` 命名的路径（相对于项目根目录；导入的源取源文件的路径）处的文件的资产实体，在它已加载或已导入时返回。否则返回 `NOT_FOUND`。富文本就是这样找到它的字体和图片的。
+'''
+source = "bb198cbc880dfa02"
+
+["luna.assets.v1.load"]
+summary = "按 id 取资产实体，不在 Registry 中时从项目文件加载。"
+keywords = ["加载资产", "按 id 加载"]
+details = '''
+id 为 `id` 的资产实体，不在 Registry 中时从项目加载：实体文件只读取一次并共享，`scene` 带上 `luna-ecs::Prefab` 标签，数据类型直接生效，它引用的资产也以同样方式加载（该资产在它们之前就算作已加载，所以相互引用的文件也能加载）；源文件则被导入。存根先重新加载到它的实体中，来源是已挂载的包或它的导入。项目不认识的 id 会退回到由符号 `path` 命名的路径（`u32::MAX` 表示没有）处的文件，并给出警告。没有文件具有该 id 或该路径时返回 `NOT_FOUND`；文件无法加载时返回 `FAILED`，原因写在日志中。
+'''
+source = "406aa6e188ebc54f"
+
+["luna.assets.v1.load_path"]
+summary = "按项目路径取资产，不在 Registry 中时加载或导入。"
+keywords = ["按路径加载", "加载资产"]
+details = '''
+由符号 `path` 命名的路径（相对于项目根目录）处的文件的资产，不在 Registry 中时像 `load` 一样加载或导入。那里没有文件时返回 `NOT_FOUND`；无法加载时返回 `FAILED`，原因写在日志中。
+'''
+source = "7f5170b614c7e53a"
+
+["luna.assets.v1.mount"]
+summary = "挂载一个包，此后它的资产和文件优先于项目文件和之前挂载的包。"
+keywords = ["挂载包", "资源包", "补丁包"]
+details = '''
+挂载字节位于实体 `source` 的 blob `luna-scene::source` 中的包（`.lpk`）：此后 `find`、`find_path`、`load` 和 `load_path` 按 id 和路径找到它的资产，`scene.load` 按路径找到它的场景和文件；最新挂载的在前，并先于项目文件，所以后挂载的包会覆盖之前某个包中的资产。包中的条目像它的文件一样加载：`scene` 作为预制体，数据类型直接生效，导入作为它导入的实体。被截断或格式错误的包在任何内容加载之前就被拒绝。这样的包或缺少 `source` 时返回 `INVALID`，`source` 没有该 blob 时返回 `NOT_FOUND`。打包后的构建在 `luna.assets` 加载时挂载它附带的包，不扫描任何文件。
+'''
+source = "cf0ce1f63f8743b8"
+
+["luna.assets.v1.register_kind"]
+summary = "让由符号 `kind` 命名的词成为实体文件的一种数据类型，其根实体必须持有由符号 `component` 命名的组件。"
+keywords = ["注册数据类型", "数据资产", "文件类型"]
+details = '''
+让由符号 `kind` 命名的词成为实体文件的一种数据类型，其根实体必须持有由符号 `component` 命名的组件（它的全名）：文件头为 `[<kind> …]` 的文件只有在根实体带有该组件时才能加载，`scene.save` 用这个文件头写出持有该组件的根实体。数据类型列在 `luna.assets` 单例的 blob `luna-scene::kinds` 中，每行一个 `kind component`。之后对同一类型的注册会替换它。对 `scene` 或带空格的名称返回 `INVALID`，某个符号未驻留时返回 `NOT_FOUND`。`luna.assets` 先于 `luna.renderer`、`luna.platform` 和 `luna.ui` 加载时，它们分别注册 `material`、`input` 和 `theme`。
+'''
+source = "1548ef22ed71182d"
+
 ["op.assets.edit_files"]
 summary = "读取、修改并写入项目的资产文件，同时让指向它们的引用保持有效。"
-keywords = ["资源", "文件"]
-source = "f6a67a89b4d6ccb7"
+keywords = ["资产文件", "编辑资产", "文件"]
+goal = '''
+项目的资产文件（实体文件 `<name>.<kind>.toml`、描述文件 `<source>.import.toml` 和预设 `<name>.preset.toml`）通过引擎修改，引擎负责保持 id、路径提示和规范形式。
+'''
+steps = [
+    "用 `asset.list` 列出项目的资产，用 `asset.get`（按 `id` 或 `path`）读取其中一个：它的文本、引用和引用方。",
+    "用 `asset.check { path, text }` 检查新文本，再用 `asset.save` 写入；新文件会获得一个 id。",
+    "用 `asset.move` 移动或重命名文件；引用按 id 继续有效，它们的路径提示被改写。",
+    "在引擎之外移动文件之后，`asset.check { fix: true }` 会重新扫描并改写过时的路径提示。",
+    "用 `luna.assets.v1` `load` 按 id 加载资产，或用 `asset.create` 把一个实体提取到它自己的文件中。",
+]
+examples.1.title = "按路径和 id 列出项目中导入的资产"
+source = "36b484f37c4235dd"
 
 ["op.assets.residency"]
 summary = "限制已加载的导入在内存中占用的空间，并在空闲一段时间后释放无人使用的导入。"
-keywords = ["资源", "内存", "卸载"]
+keywords = ["资产卸载", "内存预算", "卸载"]
+goal = '''
+无人使用的导入交还它们的字节，正在使用的保留；再次被用到的导入重新加载到同一批实体中。
+'''
+steps = [
+    "用 `script.eval` 和 `luna.registry.set`，或在项目的 `[singleton luna.assets]` 段中，设置 `luna.assets` 单例上的 `luna-scene::AssetSettings`：`ram_budget_mb`（0：没有预算）、`idle_ms`（0：不按空闲时间卸载）、`sweep_ms`（0 关闭驻留管理）、`reload_mb`（字段写入每帧最多恢复多少 MiB 的存根）。",
+    "只要所有资产树之外的某个存活实体在实体字段中指向一个导入或它的部件（预制体和禁用的实体也算），无论是直接指向，还是通过一个指向它的、正在使用的资产（例如指向自己纹理的材质），这个导入就在使用中。实体文件（场景、预制体、数据资产）从不卸载，并把使用状态传给它们指向的内容。",
+    "模块声明 blob 之后，blob 也算：在固定偏移处指向实体的记录（`luna_scene::entity_blob`；UI 的后备字体、字体页、帧、主题项和覆盖项，以及每个富文本标签显示的资产），或者无论持有者在哪里、只要持有者正在使用就算在使用的 blob（`luna_scene::holding_blob`；字体包的 `luna-ui::scripts`）。模块在加载期间一直保留该调用的返回值。",
+    "要保住只有脚本变量或模块自身状态引用的资产，在加载它之后生成 `luna-scene::Preload { asset }`；销毁它即可放手。",
+    "在 `idle_ms` 内无人使用的导入变成存根（`asset.list` 显示 `unloaded`）：它的实体、行以及由代码写入的 blob 保留，负载被释放；常驻导入合计超出预算时，最久未使用的保温导入最先释放。正在使用的导入从不卸载，从字节导入、没有文件的导入也不卸载，因为它无法重新读回：此时超出预算，`asset.stats` 会显示 `over_budget`。",
+    "`luna.assets.v1` `load` 和 `load_path` 在返回之前重新加载存根，`scene.load` 和 `luna.scene.v1` `instantiate` 会重新加载新树能触及的每个存根，包括经由它所指向的资产触及的（材质文件的纹理），不论大小。指向存根的字段从下一次清扫起恢复它，每帧至多 `reload_mb` MiB：第一个等待的存根总会恢复，其余按实体编号从小到大恢复；在此之前，使用方显示的是负载缺失时的样子。读取 `asset.stats` 可以了解每种负载持有的内容以及卸载和重新加载的计数。",
+]
+examples.1.title = "保留 512 MiB 的导入，未使用的在 30 秒后释放"
 source = "b26fde862fa0e4e0"

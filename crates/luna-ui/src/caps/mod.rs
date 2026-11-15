@@ -45,7 +45,6 @@ fn desc(
         summary: summary.into(),
         description: description.into(),
         keywords,
-        docs: vec!["doc:design/ui.md#11-agent-and-c-surface".into()],
         ..CapabilityDesc::new(id, effects)
     }
 }

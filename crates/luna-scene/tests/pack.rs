@@ -306,9 +306,18 @@ fn cook_ships_the_operations_it_is_handed() {
     assert_eq!(list, Some(vec![op]));
 }
 
-/// The `source` line's value in a translation table holding one entry.
-fn source_in(file: &str) -> &str {
-    let line = file.lines().find_map(|l| l.strip_prefix("source = "));
+/// The ids of a translation table's entries, in the order the table writes them.
+fn table_ids(file: &str) -> Vec<String> {
+    let ids = file
+        .lines()
+        .filter_map(|l| l.strip_prefix("[\"")?.strip_suffix("\"]"));
+    ids.map(String::from).collect()
+}
+
+/// The `source` line's value of entry `id` in a translation table.
+fn source_in<'a>(file: &'a str, id: &str) -> &'a str {
+    let entry = &file[file.find(&format!("[\"{id}\"]")).unwrap()..];
+    let line = entry.lines().find_map(|l| l.strip_prefix("source = "));
     line.unwrap().trim_matches('"')
 }
 
@@ -329,8 +338,9 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
         table.as_object().unwrap().keys().cloned().collect()
     };
 
+    let file = include_str!("../docs/zh-CN.docs.toml");
     let (text, scene) = translations("luna.scene");
-    assert_eq!(ids(&scene), ["op.scene.save_load"]);
+    assert_eq!(ids(&scene), table_ids(file));
     let served = app
         .invoke(
             "docs.get",
@@ -341,21 +351,17 @@ fn a_package_listing_zh_cn_holds_each_module_s_translations_as_json() {
     assert_eq!(op["summary"], served["entry"]["summary"]);
     assert_eq!(op["keywords"], served["entry"]["keywords"]);
     assert!(op["summary"].as_str().unwrap().contains("场景"), "{op}");
-    let file = include_str!("../docs/zh-CN.docs.toml");
-    assert_eq!(op["source"], source_in(file));
+    assert_eq!(op["source"], source_in(file, "op.scene.save_load"));
+    assert_eq!(op["steps"].as_array().map(Vec::len), Some(3), "{op}");
     assert!(
-        op.get("goal").is_none() && op.get("steps").is_none(),
-        "a translation of front matter only holds no body: {op}"
-    );
-    assert!(
-        text.starts_with(r#"{"op.scene.save_load":{"keywords":["#),
+        text.starts_with(r#"{"luna-scene::AssetId":{"details":"#),
         "keys sorted: {text}"
     );
 
     let (_, assets) = translations("luna.assets");
     assert_eq!(
         ids(&assets),
-        ["op.assets.edit_files", "op.assets.residency"]
+        table_ids(include_str!("../docs/assets/zh-CN.docs.toml"))
     );
     let (_, core) = translations("luna.core");
     assert!(ids(&core).contains(&"op.docs.find".to_string()));
@@ -380,10 +386,15 @@ fn a_package_listing_zh_cn_holds_the_module_s_table_as_json() {
         "fields": { "translation": "Its position." },
     });
     let source = luna_data::json::from_value(&view).unwrap().hash64();
+    // The module's table with its `Transform` entry replaced by one for this English.
+    let ours = include_str!("../docs/zh-CN.docs.toml");
+    let start = ours.find("[\"luna-scene::Transform\"]").unwrap();
+    let end = start + ours[start..].find("\n\n").unwrap() + 2;
     let table = format!(
-        "{}\n[\"luna-scene::Transform\"]\nsummary = \"实体所在的位置。\"\n\
+        "{}{}\n[\"luna-scene::Transform\"]\nsummary = \"实体所在的位置。\"\n\
          fields.translation = \"它的位置。\"\nsource = \"{source:016x}\"\n",
-        include_str!("../docs/zh-CN.docs.toml")
+        &ours[..start],
+        &ours[end..]
     );
     std::fs::write(dir.join("zh-CN.docs.toml"), table).unwrap();
     let (root, mut app) = docs_project("pack-table", &format!("{WEB}docs = [en, zh-CN]\n"));
