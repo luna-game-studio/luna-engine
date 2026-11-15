@@ -284,7 +284,9 @@ fn a_package_listing_zh_hans_holds_each_module_s_translations_as_json() {
         .unwrap();
     let pack = Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
     let translations = |module: &str| -> (String, serde_json::Value) {
-        let entry = pack.get_path(&format!("docs/{module}.zh-Hans.json")).unwrap();
+        let entry = pack
+            .get_path(&format!("docs/{module}.zh-Hans.json"))
+            .unwrap();
         assert_eq!(entry.kind, "docs");
         let text = String::from_utf8(entry.data.to_vec()).unwrap();
         let table = serde_json::from_str(&text).unwrap();

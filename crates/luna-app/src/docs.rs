@@ -517,14 +517,18 @@ impl DocStore {
             }
             // `<module>.<lang>` holds translations, unless it names a loaded module itself.
             for (key, json) in packed.iter().filter(|(k, _)| !names.contains(*k)) {
-                let lang = key.strip_prefix(m.module.as_str()).and_then(|r| r.strip_prefix('.'));
+                let lang = key
+                    .strip_prefix(m.module.as_str())
+                    .and_then(|r| r.strip_prefix('.'));
                 let Some(lang) = lang.filter(|l| crate::lang::parse(l).is_ok_and(|c| c == *l))
                 else {
                     continue;
                 };
                 match packed_translations(key, lang, json) {
                     Ok(t) => docs.translations.extend(t),
-                    Err(e) => docs.errors.push(format!("docs/{key}.json in the pack: {e}")),
+                    Err(e) => docs
+                        .errors
+                        .push(format!("docs/{key}.json in the pack: {e}")),
                 }
             }
             docs
@@ -618,7 +622,9 @@ fn packed_translations(
     let translation = |(id, t): (String, Table)| {
         let count = t.examples.keys().next_back().map_or(0, |n| n + 1);
         let mut examples = vec![DocExample::default(); count];
-        t.examples.into_iter().for_each(|(n, x)| examples[n].title = x.title);
+        t.examples
+            .into_iter()
+            .for_each(|(n, x)| examples[n].title = x.title);
         let entry = DocEntry {
             id,
             summary: t.summary,

@@ -629,7 +629,9 @@ impl App {
             (m.to_string(), table.collect::<serde_json::Map<_, _>>())
         });
         let tables = tables.filter(|(_, table)| !table.is_empty());
-        tables.map(|(m, t)| (m, serde_json::Value::Object(t))).collect()
+        tables
+            .map(|(m, t)| (m, serde_json::Value::Object(t)))
+            .collect()
     }
 
     /// Runs `f` with the context of an enabled module, as during its `load`: what `f` registers is
