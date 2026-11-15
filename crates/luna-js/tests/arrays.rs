@@ -296,11 +296,15 @@ fn setting_length_shorter_takes_time_in_proportion_to_the_elements_that_go() {
         assert_eq!(keys(&mut rt, &array), ["length"]);
         taken
     };
-    let (few, many) = (empty(12_500), empty(50_000));
     // Four times the elements take about four times as long when they go in one pass, and
     // sixteen times when each one moves all that are left.
+    let elements = if cfg!(miri) { 250 } else { 12_500 };
+    let (few, many) = (empty(elements), empty(4 * elements));
     let bound = 10 * few.max(Duration::from_millis(5));
-    assert!(many < bound, "12,500 in {few:?}, 50,000 in {many:?}");
+    assert!(
+        many < bound,
+        "{elements} in {few:?}, four times as many in {many:?}"
+    );
 
     // Above an element that cannot be deleted, the others still go, in one pass or not.
     let mut rt = runtime();
