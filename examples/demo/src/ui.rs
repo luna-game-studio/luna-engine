@@ -99,16 +99,13 @@ pub struct UiPanelModule;
 impl Module for UiPanelModule {
     fn manifest(&self) -> ModuleManifest {
         ModuleManifest::new(DEMO_UI, env!("CARGO_PKG_VERSION"))
-            .docs_dir("examples/demo/docs")
+            .docs_dir("examples/demo/docs/ui")
             .requires("luna.ui", "*")
             .contract_components(&[DemoUi::NAME])
     }
 
     fn docs(&self) -> Vec<luna::luna_app::DocFile> {
-        vec![(
-            "examples/demo/docs/ui.luna",
-            include_str!("../docs/ui.luna"),
-        )]
+        luna::luna_app::doc_files!("examples/demo/docs/ui")
     }
 
     fn load(&mut self, ctx: &mut ModuleContext) -> Result<(), ModuleError> {

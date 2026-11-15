@@ -28,28 +28,6 @@ summary = "Interns `name` as a symbol and returns its id and the name read back 
 [entry counter.total.get kind=capability]
 summary = "Returns the sum of all counter values."
 
-[entry counter::Counter kind=component]
-summary = "A counter the module's system increments every update."
-fields = [{name = value, type = u32}]
-
-[entry counter::Gain kind=component]
-summary = "The factor the mirror system multiplies by, on the `counter.input` singleton."
-fields = [{name = value, type = u32}]
-
-[entry counter::Mirror kind=component]
-summary = "Follows a source entity's counter times the gain, and its `counter::Stepped` events."
-fields = [
-    {name = source, type = entity},
-    {name = cursor, type = u64},
-    {name = step, type = u64},
-    {name = value, type = u32},
-    {name = changes, type = u32},
-]
-
-[entry counter::Stepped kind=channel]
-summary = "Sent once per counter each time the module's system increments it."
-fields = [{name = counter, type = entity}, {name = value, type = u32}]
-
 [entry counter.v1.value kind=api]
 summary = "The entity's `counter::Counter` value (its low 32 bits); `NOT_FOUND` if it has no counter."
 details = "The entity's `counter::Counter` value (its low 32 bits); `NOT_FOUND` if it has no counter."

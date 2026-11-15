@@ -47,11 +47,7 @@ pub fn install(test: &str, features: &str) -> PathBuf {
     std::fs::copy(build(features), &dst).unwrap();
     manifest(&dst, "");
     let docs = workspace().join("examples/hot-counter/docs");
-    std::fs::create_dir_all(dir.join("docs")).unwrap();
-    for f in std::fs::read_dir(docs).unwrap() {
-        let f = f.unwrap().path();
-        std::fs::copy(&f, dir.join("docs").join(f.file_name().unwrap())).unwrap();
-    }
+    luna_app::testing::install_docs(&docs, &dir.join("docs"));
     dst
 }
 

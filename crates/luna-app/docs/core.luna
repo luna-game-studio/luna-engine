@@ -1,29 +1,6 @@
 // luna.core: modules, the schedule, generic ECS access, snapshots and docs.
 [docs]
 
-[entry luna-app::Catalog kind=component]
-summary = "On the `luna.core` singleton: the capability catalog's version as of the frame's start."
-fields = [{name = version, type = u64}]
-
-[entry luna-app::InvokeRequest kind=channel]
-summary = "A queued invocation; `ticket` is its sequence number in the channel."
-details = "A queued invocation; `ticket` is its sequence number in the channel. The payload is the JSON `{\"id\": capability, \"args\": {..}}`, or `{\"catalog\": true}` for the catalog."
-fields = [{name = ticket, type = u64}]
-
-[entry luna-app::InvokeResult kind=channel]
-summary = "The result of the invocation with `ticket`: `status` from the status table."
-details = "The result of the invocation with `ticket`: `status` from the status table. The payload is the JSON output when `status` is 0, else `{\"message\"}` (`{\"unknown\", \"suggestions\"}` for an unknown capability)."
-fields = [{name = ticket, type = u64}, {name = status, type = i32}]
-
-[example lang=eval title="Read a channel's events from a cursor; keep `next` for the next read"]
-code = """
-    import { InvokeResult } from "luna.core";
-    const events = luna.registry.events(InvokeResult, 0);
-    const tickets = [];
-    for (let i = 0; i < events.len; i++) tickets.push(events.ticket(i));
-    return { tickets, next: events.next };
-    """
-
 [entry docs.get kind=capability]
 summary = "Returns one doc entry; a capability's comes with its descriptor, an operation's with the entries it uses."
 

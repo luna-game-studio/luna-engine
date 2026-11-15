@@ -552,7 +552,7 @@ impl App {
                 .map(|(p, t)| Text::Embedded(p, t))
                 .collect(),
         };
-        self.docs.insert(&rec.manifest.name, files);
+        self.docs.insert(&rec.manifest.name, files, &self.registry);
         self.modules[i].state = ModuleState::Enabled;
         self.announce(i);
         Ok(())
@@ -600,27 +600,30 @@ impl App {
         self.docs.set_root(root);
     }
 
-    /// Takes a packed project's operations from its pack: `(module, JSON)` pairs, each the JSON
-    /// list of the module's operations the pack holds as `docs/<module>.json`. Modules' Markdown
+    /// Takes a packed project's Markdown entries from its pack: `(module, JSON)` pairs, each the
+    /// JSON list of the module's entries the pack holds as `docs/<module>.json`. Modules' Markdown
     /// files are not read from then on, as the browser has none.
     pub fn set_pack_docs(&mut self, operations: impl IntoIterator<Item = (String, String)>) {
         self.docs.set_packed(operations.into_iter().collect());
     }
 
-    /// The operations of every enabled module, in English, by module: what a pack ships.
-    pub fn operations(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
+    /// The entries of every enabled module read from Markdown, in English, by module: its
+    /// operations, and its components and channels joined with their descriptors. What a pack
+    /// ships.
+    pub fn markdown_entries(&mut self) -> Vec<(String, Vec<crate::DocEntry>)> {
         let modules = self.docs.modules();
-        let operations = modules.map(|(m, d)| {
-            let list = d.entries.iter().filter(|e| e.kind == "operation");
+        let entries = modules.map(|(m, d)| {
+            let from_markdown = ["operation", "component", "channel"];
+            let list = (d.entries.iter()).filter(|e| from_markdown.contains(&e.kind.as_str()));
             (m.to_string(), list.cloned().collect::<Vec<_>>())
         });
-        operations.filter(|(_, list)| !list.is_empty()).collect()
+        entries.filter(|(_, list)| !list.is_empty()).collect()
     }
 
     /// The translations into `lang` of every enabled module, by module, whatever file each came
     /// from: what a pack ships, as a JSON object keyed by entry id holding each translation's
     /// text under its keys (`summary`, `keywords`, `goal`, `steps`, `details`,
-    /// `examples.<n>.title`) and its `source`.
+    /// `fields.<name>`, `examples.<n>.title`) and its `source`.
     pub fn translations(&mut self, lang: &str) -> Vec<(String, serde_json::Value)> {
         let modules = self.docs.modules();
         let tables = modules.map(|(m, d)| {
@@ -668,6 +671,10 @@ impl App {
         rec.systems.extend(ctx.systems);
         rec.hooks.extend(ctx.hooks);
         let new = registered_since(&self.registry, before);
+        // What it registers now may be what its component and channel files document.
+        if !new.components.is_empty() || !new.channels.is_empty() {
+            self.docs.declare(name, &self.registry);
+        }
         rec.owned.components.extend(new.components);
         rec.owned.channels.extend(new.channels);
         rec.owned.blobs.extend(new.blobs);

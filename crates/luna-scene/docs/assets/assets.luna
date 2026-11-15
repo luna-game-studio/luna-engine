@@ -34,17 +34,6 @@ summary = "Cooks a package of the project into its pack file."
 [entry asset.create kind=capability]
 summary = "Extracts an entity and its subtree into a new data-asset file and points references at it."
 
-[entry luna-scene::Asset kind=component]
-summary = "An asset: an entity loaded from a file of the project, or imported from a source."
-details = "An asset: an entity loaded from a file of the project, or imported from a source. `kind` is the symbol of the file's kind (`scene`, `material`, `import`, …); `importer` the symbol of the importer's API table name and `version` the importer version that wrote the imported form (`u32::MAX` and 0 for an entity file); `key` (most significant word first) the FNV-1a 128 hash of an entity file's bytes, or an import's key: the hash of the source, the importer and its version, the resolved settings, the dependencies and the model of the description's entries; `state` `Asset::READY` (1), `Asset::FAILED` (2) or `Asset::UNLOADED` (3), a stub: an import whose payload went because nothing used it, whose entities, rows and code-written blobs stay, and which a load or a field naming it brings back. Its id is its `luna-scene::AssetId`; where its file is, the project's index knows (`luna.assets.v1`)."
-fields = [
-    {name = kind, type = u32},
-    {name = importer, type = u32},
-    {name = version, type = u32},
-    {name = key, type = "u32[4]"},
-    {name = state, type = u32},
-]
-
 [entry luna.assets.v1.register_kind kind=api]
 summary = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component`."
 details = "Makes the word named by symbol `kind` a data kind of entity files, whose root must hold the component named by symbol `component` (its full name): a file whose header is `[<kind> …]` loads only when its root has that component, and `scene.save` writes a root holding it with that header. The kinds are listed in blob `luna-scene::kinds` of the `luna.assets` singleton, one `kind component` per line. A later registration of the same kind replaces it. `INVALID` for `scene` or a name with a space, `NOT_FOUND` if a symbol is not interned. `luna.renderer` registers `material`, `luna.platform` `input` and `luna.ui` `theme` when `luna.assets` is loaded before them."
@@ -91,31 +80,6 @@ params = [
     {name = settings, type = u32},
 ]
 returns = "luna-scene::Empty"
-
-[entry luna-scene::AssetSettings kind=component]
-summary = "How often changed asset files are read again, and the residency policy: the RAM budget of imports, their idle time and the sweep interval."
-details = "On the `luna.assets` singleton. Natively, every `watch_ms` milliseconds the system `luna.assets.watch` (stage `Last`) compares the size and modification time of the files behind each loaded asset (an import's source, description, preset and dependencies; an entity file itself) with what they were when it loaded, and imports again, or reads again in place, each asset whose files changed: rows are replaced, entities without a counterpart despawned, new ones spawned, and references to the asset and its parts keep working. Instances already copied from a prefab do not change, and a stub waits until it loads again. 500 in debug builds, 0 in release builds and in the browser; while 0 the system does nothing. Every `sweep_ms` milliseconds (1000; 0 turns residency off) the system `luna.assets.residency` (stage `Last`, after the watch) finds the assets in use and unloads the imports it can read back (a mounted entry, or one whose source is a file) that nothing used for `idle_ms` (10,000; 0 for never), then, while the resident imports hold more than `ram_budget_mb` MiB (1024 natively, 256 in the browser; 0 for no budget), the one unused longest. The stubs a sweep finds in use load again in that frame and the next ones, at most `reload_mb` MiB (16) of their payload a frame, lowest entity first; the first always goes, so 0 brings back one a frame. Between sweeps the system reads its settings and the clock and returns."
-fields = [
-    {name = watch_ms, type = u32, unit = "ms"},
-    {name = ram_budget_mb, type = u32},
-    {name = idle_ms, type = u32, unit = "ms"},
-    {name = sweep_ms, type = u32, unit = "ms"},
-    {name = reload_mb, type = u32},
-]
-
-[entry luna-scene::AssetResidency kind=component]
-summary = "On each import's root: its payload's bytes, when it was last in use or loaded, and whether the last sweep found it in use."
-details = "Written by `luna.assets` at every load and every sweep. `bytes` is the size of the payload, the blobs its import put on its tree (named, one a line, in blob `luna-scene::payload` on the root), kept while it is a stub; `last_used_ms` the time, on the clock of `luna.resource` in milliseconds, when a sweep last found it in use or it loaded; `in_use` whether the last sweep found it in use. An import that is resident and not in use is warm: it becomes a stub `idle_ms` after `last_used_ms`, unless it cannot be read back. Bookkeeping of the session: snapshots and scenes leave it out, and the next sweep writes it again."
-fields = [
-    {name = bytes, type = u64},
-    {name = last_used_ms, type = u64},
-    {name = in_use, type = bool},
-]
-
-[entry luna-scene::Preload kind=component]
-summary = "A hold: keeps an asset in use, so never unloaded, while this entity lives."
-details = "An entity holding `Preload { asset }` keeps `asset` in use as any entity field naming it does: spawn one after `luna.assets.v1` `load` for an asset that only a script variable or a module's own state names, and despawn it to let go. The asset then stays warm for `idle_ms` before it becomes a stub."
-fields = [{name = asset, type = entity}]
 
 [entry luna.assets kind=singleton]
 summary = "The `luna.assets` singleton: the watch settings and blobs holding the project file, the data kinds and what contract files list."

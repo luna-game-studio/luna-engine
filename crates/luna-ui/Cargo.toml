@@ -38,8 +38,9 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon.workspace = true
 
-# Writes the string tables as JSON.
+# Lists the doc files to embed and writes the string tables as JSON.
 [build-dependencies]
+luna-abi = { path = "../luna-abi" }
 luna-data = { path = "../luna-data" }
 
 [dev-dependencies]

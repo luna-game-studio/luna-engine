@@ -43,12 +43,7 @@ fn build() -> PathBuf {
     std::fs::copy(built, &dst).unwrap();
     let source = workspace.join("examples/hot-raycast");
     std::fs::copy(source.join("raycast.luna"), dir.join("raycast.luna")).unwrap();
-    std::fs::create_dir_all(dir.join("docs")).unwrap();
-    std::fs::copy(
-        source.join("docs/raycast.luna"),
-        dir.join("docs/raycast.luna"),
-    )
-    .unwrap();
+    luna_app::testing::install_docs(&source.join("docs"), &dir.join("docs"));
     dst
 }
 

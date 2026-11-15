@@ -272,3 +272,33 @@ fn imports_reach_only_luna_and_the_modules_own_files() {
     let bare = script(&mut app, "t.bare", "", "import \"fs\";");
     assert!(bare.unwrap_err().to_string().contains("only `luna`"));
 }
+
+#[test]
+fn every_script_example_module_passes_check_docs() {
+    fn turret() -> App {
+        let mut app = app();
+        app.add_module(luna_scene::SceneModule).unwrap();
+        app.add_module(luna_physics_module::PhysicsModule::default())
+            .unwrap();
+        luna_script::load(&mut app, "examples/turret/turret.luna").unwrap();
+        app
+    }
+    fn orbit() -> App {
+        let mut app = app();
+        luna_script::load(&mut app, "examples/orbit/orbit.luna").unwrap();
+        app
+    }
+    fn spin() -> App {
+        let mut app = eval_app();
+        app.add_module(luna_scene::SceneModule).unwrap();
+        luna_script::load(&mut app, "examples/guide/spin.luna").unwrap();
+        app
+    }
+    let check = |make_app: fn() -> App, module: &str| {
+        check_docs(make_app, module).unwrap_or_else(|p| panic!("{module}: {p:#?}"));
+    };
+    check(turret, "game.turret");
+    check(orbit, "example.orbit");
+    check(spin, "game.spin");
+    check(counter_app, "example.counter_js");
+}

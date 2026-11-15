@@ -331,11 +331,7 @@ impl Module for AssetsModule {
     }
 
     fn docs(&self) -> Vec<luna_app::DocFile> {
-        let mut files = luna_app::doc_files!(
-            "crates/luna-scene/docs/assets/edit_files.md",
-            "crates/luna-scene/docs/assets/residency.md",
-            "crates/luna-scene/docs/assets/zh-CN.docs.toml",
-        );
+        let mut files = luna_app::doc_files!("crates/luna-scene/docs/assets");
         files.push((
             "crates/luna-scene/docs/assets/assets.luna",
             include_str!("../docs/assets/assets.luna"),
@@ -1682,7 +1678,7 @@ fn capabilities(ctx: &mut ModuleContext, db: Shared) -> Result<(), ModuleError> 
                 .map_err(|e| CapError::InvalidArgs(format!("{file}:{e}")))?;
             let operations = match package.docs.is_empty() {
                 true => Vec::new(),
-                false => app.operations(),
+                false => app.markdown_entries(),
             };
             let mut translations = Vec::new();
             for lang in package.docs.iter().filter(|l| *l != "en") {

@@ -1,20 +1,6 @@
 // Structured docs of the example turret script module.
 [docs]
 
-[entry game.turret::Turret kind=component]
-summary = "A turret that casts a ray along +Z up to `range` every fixed step and fires at the first body hit, then cools down."
-details = "The `game.turret.aim` system casts from the turret's `Transform` through `luna.physics.query.v1`, sends `game.turret::Fired`, keeps the body as `target`, counts `shots` and waits `cooldown` seconds (1 after a shot) before casting again."
-fields = [
-    {name = range, type = f32},
-    {name = cooldown, type = f32},
-    {name = target, type = entity},
-    {name = shots, type = u32},
-]
-
-[entry game.turret::Fired kind=channel]
-summary = "Sent when a turret fires, with the body its ray hit."
-fields = [{name = turret, type = entity}, {name = target, type = entity}]
-
 [entry game.turret.v1.state kind=api]
 summary = "The turret's last target (0 for none), the shots it fired and the seconds until it fires again; `NOT_FOUND` if the entity is not a turret."
 details = "A `chunk` entry: it reads `game.turret::Turret`, which the calling system lists in its reads."

@@ -1,6 +1,8 @@
-//! Operation files: Markdown with TOML front matter between `+++` lines. The paragraphs before
-//! the steps are the goal, the first ordered list the steps, each `## Example: <title>`
-//! section's first fenced block an example, and everything else the details.
+//! Doc files: Markdown with TOML front matter between `+++` lines. In an operation's file the
+//! paragraphs before the steps are the goal and the first ordered list the steps. In a
+//! component's or channel's file a `## Fields` section lists descriptions of its fields. In
+//! both, each `## Example: <title>` section's first fenced block is an example, and everything
+//! else the details.
 
 use luna_data::{Diagnostic, Item, Pos, Table, Value, Where};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
@@ -8,7 +10,19 @@ use serde::Deserialize;
 
 use super::DocExample;
 
-const NO_FRONT: &str = "an operation file starts with its front matter: TOML between `+++` lines";
+const NO_FRONT: &str = "a doc file starts with its front matter: TOML between `+++` lines";
+
+/// The sections whose lists describe what an entry declares; which of them a file takes depends
+/// on its kind.
+const LIST_SECTIONS: [&str; 4] = ["Fields", "Params", "Returns", "Errors"];
+
+/// An item of a `## Fields` list, `` - `name`: description ``: its name, its text with its lines
+/// joined, and where its name is.
+pub(crate) struct ListItem {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) at: Pos,
+}
 
 /// A Markdown doc file read into its parts, with the line each part starts on.
 pub(crate) struct Markdown {
@@ -21,6 +35,8 @@ pub(crate) struct Markdown {
     pub(crate) details: String,
     pub(crate) details_line: u32,
     pub(crate) examples: Vec<(DocExample, u32)>,
+    /// The items of a reference doc's `## Fields` sections, in the file's order.
+    pub(crate) fields: Vec<ListItem>,
 }
 
 impl Markdown {
@@ -58,10 +74,13 @@ enum Section {
     Goal,
     Body,
     Example,
+    Fields,
 }
 
-/// Reads a Markdown doc file into its front matter (parsed, not yet typed) and its body.
-pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
+/// Reads a Markdown doc file into its front matter (parsed, not yet typed) and its body: an
+/// operation's, or with `reference` the file of a component or channel (the kind's name), which
+/// has no goal or steps and takes a `## Fields` section.
+pub(crate) fn read(text: &str, reference: Option<&str>) -> Result<Markdown, Vec<Diagnostic>> {
     // A CRLF checkout reads as the LF one, so its English hashes the same.
     let text = &*text.replace("\r\n", "\n");
     let line = |at: usize| text[..at].matches('\n').count() as u32 + 1;
@@ -84,13 +103,19 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
         details: String::new(),
         details_line: 0,
         examples: Vec::new(),
+        fields: Vec::new(),
     };
     let (mut goal, mut details): (Vec<String>, Vec<(u32, &str)>) = (Vec::new(), Vec::new());
     let mut front: Option<(usize, String)> = None;
-    let (mut depth, mut first, mut section) = (0, true, Section::Goal);
-    // What the open top-level block collects: front matter, an example's code, steps.
-    let (mut in_front, mut in_code, mut in_steps) = (false, false, false);
-    // The open step has its paragraph; a loose list wraps each step's text in one.
+    let start = match reference {
+        Some(_) => Section::Body,
+        None => Section::Goal,
+    };
+    let (mut depth, mut first, mut section) = (0, true, start);
+    // What the open top-level block collects: front matter, an example's code, steps, the
+    // items of a `## Fields` list.
+    let (mut in_front, mut in_code, mut in_steps, mut in_items) = (false, false, false, false);
+    // The open step or item has its paragraph; a loose list wraps each one's text in one.
     let mut step_paragraph = false;
     let options = Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
@@ -109,8 +134,23 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
                     } => {
                         return fail(
                             range.start,
-                            "an operation has no first-level heading: its summary is the title",
+                            "a doc file has no first-level heading: its summary is the title",
                         );
+                    }
+                    Tag::Heading {
+                        level: HeadingLevel::H2,
+                        ..
+                    } if reference.is_some() && LIST_SECTIONS.contains(&heading(slice)) => {
+                        if heading(slice) != "Fields" {
+                            let m = format!(
+                                "a {}'s file takes `## Fields` and `## Example: <title>` \
+                                 sections, not `## {}`",
+                                reference.unwrap_or_default(),
+                                heading(slice)
+                            );
+                            return fail(range.start, &m);
+                        }
+                        section = Section::Fields;
                     }
                     Tag::Heading {
                         level: HeadingLevel::H2,
@@ -130,7 +170,11 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
                         }
                         goal.push(joined(slice));
                     }
-                    Tag::List(Some(_)) if section != Section::Example && md.steps.is_empty() => {
+                    Tag::List(Some(_))
+                        if reference.is_none()
+                            && section != Section::Example
+                            && md.steps.is_empty() =>
+                    {
                         (section, in_steps) = (Section::Body, true);
                     }
                     Tag::CodeBlock(CodeBlockKind::Fenced(info))
@@ -151,6 +195,13 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
                         section = Section::Body;
                         details.push((line(range.start), slice.trim_end()));
                     }
+                    Tag::List(_) if section == Section::Fields => in_items = true,
+                    _ if section == Section::Fields => {
+                        return fail(
+                            range.start,
+                            "a `## Fields` section holds its list and nothing else",
+                        );
+                    }
                     _ => {
                         if section == Section::Goal {
                             section = Section::Body;
@@ -163,15 +214,53 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
                 (depth, step_paragraph) = (depth + 1, false);
                 md.steps.push((joined(item_text(slice)), line(range.start)));
             }
-            Event::Start(tag) if depth == 2 && in_steps && !inline(&tag) => {
-                if !matches!(tag, Tag::Paragraph) || std::mem::replace(&mut step_paragraph, true) {
-                    let n = md.steps.len();
-                    let one = "a step is a single paragraph, without lists, code blocks or more \
-                               paragraphs";
+            Event::Start(Tag::Item) if depth == 1 && in_items => {
+                (depth, step_paragraph) = (depth + 1, false);
+                let item = joined(item_text(slice));
+                let named = item.strip_prefix('`').and_then(|t| t.split_once("`:"));
+                let Some((name, described)) = named else {
                     return fail(
                         range.start,
-                        &format!("step {n} holds more than its text: {one}"),
+                        "an item starts with its field's name as a code span and a colon: \
+                         - `name`: description",
                     );
+                };
+                if described.trim().is_empty() {
+                    return fail(
+                        range.start,
+                        &format!(
+                            "the item of `{name}` describes nothing: \
+                             write its description, or leave the item out"
+                        ),
+                    );
+                }
+                // The name is at the item's first backtick.
+                let at = range.start + slice.find('`').unwrap_or(0);
+                let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                md.fields.push(ListItem {
+                    name: name.to_string(),
+                    text: described.trim().to_string(),
+                    at: Pos {
+                        line: line(at),
+                        col: text[line_start..at].chars().count() as u32 + 1,
+                    },
+                });
+            }
+            Event::Start(tag) if depth == 2 && (in_steps || in_items) && !inline(&tag) => {
+                if !matches!(tag, Tag::Paragraph) || std::mem::replace(&mut step_paragraph, true) {
+                    let m = match md.fields.last() {
+                        Some(item) if in_items => format!(
+                            "the item of `{}` holds more than its text: an item is a single \
+                             paragraph, without lists, code blocks or more paragraphs",
+                            item.name
+                        ),
+                        _ => format!(
+                            "step {} holds more than its text: a step is a single paragraph, \
+                             without lists, code blocks or more paragraphs",
+                            md.steps.len()
+                        ),
+                    };
+                    return fail(range.start, &m);
                 }
                 depth += 1;
             }
@@ -179,7 +268,7 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
             Event::End(_) => {
                 depth -= 1;
                 if depth == 0 {
-                    (in_front, in_code, in_steps) = (false, false, false);
+                    (in_front, in_code, in_steps, in_items) = (false, false, false, false);
                 }
             }
             Event::Text(t) if in_front => {
@@ -219,11 +308,15 @@ pub(crate) fn read(text: &str) -> Result<Markdown, Vec<Diagnostic>> {
     Ok(md)
 }
 
-/// The title of a `## Example: <title>` heading (empty for `## Example`), else `None`.
-fn example_title(heading: &str) -> Option<&str> {
+/// A heading's text, without its `#`s.
+fn heading(heading: &str) -> &str {
     let text = heading.lines().next().unwrap_or("");
-    let text = text.trim_start_matches('#').trim();
-    match text.strip_prefix("Example") {
+    text.trim_start_matches('#').trim()
+}
+
+/// The title of a `## Example: <title>` heading (empty for `## Example`), else `None`.
+fn example_title(text: &str) -> Option<&str> {
+    match heading(text).strip_prefix("Example") {
         Some("") => Some(""),
         Some(rest) => Some(rest.strip_prefix(':')?.trim()),
         None => None,
@@ -244,12 +337,12 @@ fn inline(tag: &Tag) -> bool {
     )
 }
 
-/// A list item's text without its marker (`1.`, `2)`).
+/// A list item's text without its marker (`1.`, `2)`, `-`, `*`, `+`).
 fn item_text(item: &str) -> &str {
     let item = item
         .trim_start()
         .trim_start_matches(|c: char| c.is_ascii_digit());
-    item.strip_prefix(['.', ')']).unwrap_or(item)
+    item.strip_prefix(['.', ')', '-', '*', '+']).unwrap_or(item)
 }
 
 /// Text as written, its lines joined by single spaces, as Markdown reads a paragraph.
