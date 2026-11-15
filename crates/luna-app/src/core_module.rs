@@ -164,7 +164,7 @@ impl Module for CoreModule {
     fn docs(&self) -> Vec<crate::DocFile> {
         let mut files = crate::doc_files!("crates/luna-app/docs");
         files.extend(luna_ecs::DOCS.iter().flat_map(|d| d.1.iter().copied()));
-        files.extend([luna_abi::DOCS, DOCS].concat());
+        files.extend(crate::doc_files!("crates/luna-abi/docs"));
         files
     }
 
@@ -275,7 +275,11 @@ impl Module for CoreModule {
                               Fields with `count` > 1 are arrays. `default` holds the field values missing fields take \
                               (zero when absent). `flags` lists `output` and `managed` (written by their owner only), \
                               `transient` (not saved) and `rollback` (kept in rollback history). script.eval reads \
-                              and writes them by these names and fields through `luna.registry`."
+                              and writes them by these names and fields through `luna.registry`. Each field is \
+                              `{name, offset, kind, count}` plus, when the field has one, a `hint` saying what its \
+                              values mean: `{unit: \"kg\"}`, `{values: {static: 0, dynamic: 2}}` (an enum), \
+                              `{flags: {contacts: 1}}` (one-bit masks), `{color: \"linear\"}` or \
+                              `{color: \"srgb\"}`, or `{symbol: true}` (a `u32` holding a symbol)."
                     .into(),
                 keywords: strings(&["component", "type", "schema", "layout", "reflect", "fields"]),
                 output_schema: Some(json!({ "type": "object", "properties": { "components": { "type": "array" } } })),
@@ -331,12 +335,6 @@ impl Module for CoreModule {
         docs_capabilities(ctx)
     }
 }
-
-/// The core's doc files: modules, capabilities, the invoke boundary and docs themselves.
-pub(crate) const DOCS: &[crate::DocFile] = &[(
-    "crates/luna-app/docs/core.luna",
-    include_str!("../docs/core.luna"),
-)];
 
 fn docs_capabilities(ctx: &mut ModuleContext) -> Result<(), ModuleError> {
     let kinds = luna_abi::docs::KINDS;
