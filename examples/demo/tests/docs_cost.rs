@@ -138,7 +138,13 @@ fn loading_every_module_s_docs_stays_within_budget() {
         }
         parse_ms = parse_ms.min(start.elapsed().as_secs_f64() * 1e3);
     }
-    println!("docs: parsing the modules' doc files alone takes {parse_ms:.2} ms");
+    // shortcut: the core's files are left out and every Markdown file is read as an operation,
+    // without the reference reader's sections; parse them as the store does if this line is
+    // ever gated.
+    println!(
+        "docs: reading the engine modules' doc files but the core's alone, each Markdown file as \
+         an operation, takes {parse_ms:.2} ms"
+    );
     println!(
         "docs: App with every module's docs in {app_ms:.2} ms, its first search in {best:.2} ms ({entries} hits for `entity`)"
     );

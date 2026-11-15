@@ -1746,18 +1746,26 @@ fn markdown_and_tables(files: Vec<(String, String)>, declared: &Declared, docs: 
     let (tables, markdown): (Vec<_>, Vec<_>) = files
         .iter()
         .partition(|(name, _)| name.ends_with(".docs.toml"));
-    for (name, text) in markdown {
-        let Some(kind) = reference_kind(name) else {
-            match parse_operation(text) {
-                Ok(e) => {
-                    docs.files.push((e.id.clone(), name.clone()));
-                    docs.entries.push(e);
+    // Each file parses on its own, so a large directory parses on rayon's pool too.
+    let parsed = par_map(&markdown, |(name, text)| match reference_kind(name) {
+        None => Err(parse_operation(text)),
+        Some(kind) => Ok((kind, parse_reference(text, kind))),
+    });
+    for ((name, _), read) in markdown.into_iter().zip(parsed) {
+        let (kind, read) = match read {
+            Ok(read) => read,
+            Err(operation) => {
+                match operation {
+                    Ok(e) => {
+                        docs.files.push((e.id.clone(), name.clone()));
+                        docs.entries.push(e);
+                    }
+                    Err(found) => docs.errors.extend(found.iter().map(|d| located(name, d))),
                 }
-                Err(found) => docs.errors.extend(found.iter().map(|d| located(name, d))),
+                continue;
             }
-            continue;
         };
-        let (mut e, md) = match parse_reference(text, kind) {
+        let (mut e, md) = match read {
             Ok(read) => read,
             Err(found) => {
                 docs.files.push((String::new(), name.clone()));
