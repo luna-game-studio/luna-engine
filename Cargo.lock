@@ -2787,6 +2787,7 @@ dependencies = [
  "luna-ecs",
  "luna-script",
  "luna-script-rt",
+ "luna-test-mixed-edges",
  "luna-tsc",
  "serde_json",
 ]
@@ -3166,6 +3167,15 @@ dependencies = [
  "luna-app",
  "luna-data",
  "luna-i18n",
+]
+
+[[package]]
+name = "luna-test-mixed-edges"
+version = "0.1.0"
+dependencies = [
+ "luna-abi",
+ "luna-script-rt",
+ "luna-tsc",
 ]
 
 [[package]]

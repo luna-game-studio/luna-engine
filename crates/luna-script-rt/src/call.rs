@@ -105,6 +105,57 @@ pub fn rust_failed(host: Host, name: &str, code: i32) -> i32 {
     code
 }
 
+/// How deep calls between a module's Rust and TypeScript parts may nest on one thread: each
+/// call from Rust into an exported TypeScript function counts one, and a call past the bound
+/// faults the module with `LIMIT`, where unbounded recursion through both parts would
+/// overflow the thread's stack. The interpreter's frames make a level take kilobytes.
+pub const MAX_NESTED: u32 = 64;
+
+thread_local! {
+    static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A call from the Rust part into exported TypeScript function `name` in progress: see
+/// [`MAX_NESTED`].
+pub struct Nested(());
+
+impl Nested {
+    /// Counts the call; past the bound, tells the host why and gives `LIMIT`.
+    pub fn enter(host: Host, name: &str) -> Result<Nested, i32> {
+        let depth = NESTED.get();
+        if depth >= MAX_NESTED {
+            let why = format!(
+                "calls between the module's Rust and TypeScript parts nest deeper than \
+                 {MAX_NESTED}, at `{name}`"
+            );
+            host.fail(status::LIMIT, luna_abi::RUST_SITE, &why);
+            return Err(status::LIMIT);
+        }
+        NESTED.set(depth + 1);
+        Ok(Nested(()))
+    }
+}
+
+impl Drop for Nested {
+    fn drop(&mut self) {
+        NESTED.set(NESTED.get() - 1);
+    }
+}
+
+/// The entity exported TypeScript function `name` returned as `v` to the Rust part: refused,
+/// as the interpreted function's check refuses it, when `v` is no entity's bits.
+pub fn entity_result(host: Host, name: &str, v: f64) -> Result<u64, i32> {
+    if v.fract() == 0.0 && (0.0..18_446_744_073_709_551_616.0).contains(&v) {
+        return Ok(v as u64);
+    }
+    let why = format!(
+        "TypeError: `{name}` returns an entity to the module's Rust part, and returned {}",
+        crate::num_to_string(v)
+    );
+    host.fail(status::PANIC, luna_abi::RUST_SITE, &why);
+    Err(status::PANIC)
+}
+
 /// Turns compiled code's result into the status its entry point returns, telling the host
 /// why first when it failed.
 pub fn finish<T>(cx: &Call, r: Result<T, Fault>) -> Result<T, i32> {

@@ -858,13 +858,17 @@ function rust(id, len) {
   return r;
 }
 
-const TYPES = { n: "number", e: "number", b: "boolean", v: "nothing" };
+const TYPES = { n: "a number", e: "an entity", b: "a boolean", v: "nothing" };
 
 /** `v`, which function `name` returns, when it is of type `code`: the module's Rust part calls
- *  the function as its annotations say. */
+ *  the function as its annotations say. An entity is the bits of one: an integer from 0 to
+ *  2^64. */
 function returns(v, code, name) {
-  const ok = code === "b" ? typeof v === "boolean" : code === "v" ? v === undefined : typeof v === "number";
-  if (!ok) throw new TypeError(`\`${name}\` returns a ${TYPES[code]} to the module's Rust part, and returned ${shown(v)}`);
+  const ok = code === "b" ? typeof v === "boolean"
+    : code === "v" ? v === undefined
+    : code === "e" ? Number.isInteger(v) && v >= 0 && v < 18446744073709551616
+    : typeof v === "number";
+  if (!ok) throw new TypeError(`\`${name}\` returns ${TYPES[code]} to the module's Rust part, and returned ${shown(v)}`);
   return v;
 }
 

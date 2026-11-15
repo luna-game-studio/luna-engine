@@ -1,0 +1,23 @@
+[package]
+name = "luna-test-mixed-edges"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "t.edges, a module of Rust and TypeScript the armor example's tests run at the edges of what crosses between the parts"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Linked into a binary that links other modules too: no unmangled entry points.
+linked = []
+# The Rust part's `Probe` with one more field, as a rebuilt Rust part has it.
+wide = []
+
+[dependencies]
+luna-abi = { path = "../../../../../crates/luna-abi" }
+luna-script-rt = { path = "../../../../../crates/luna-script-rt" }
+
+[build-dependencies]
+luna-tsc = { path = "../../../../../crates/luna-tsc" }

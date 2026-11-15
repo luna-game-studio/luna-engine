@@ -106,10 +106,15 @@ impl ScriptModule {
         self.report = report;
         if program.code(&rust).is_some() {
             let binding = library.as_ref().and_then(Linked::binding).ok_or_else(|| {
+                let why = match self.report["library_error"].as_str() {
+                    Some(why) => format!("its library does not run: {why}"),
+                    None => "the App names no library of the crate for it \
+                             (luna_script::add_library)"
+                        .to_string(),
+                };
                 failed(format!(
                     "it imports `{rust}`, the Rust part of a module crate of Rust and \
-                     TypeScript, and the App names no library of the crate for it \
-                     (luna_script::add_library)"
+                     TypeScript, and {why}"
                 ))
             })?;
             program.set_code(&rust, binding);
@@ -192,6 +197,10 @@ impl ScriptModule {
             let entry = self.entry.clone();
             let mut watched = crate::watch::Watched::new(dir.clone(), entry, platform, compiled);
             watched.imports = ctx.dependencies().to_vec();
+            watched.imports.push(rust);
+            // A library file rebuilt reloads the module as a changed script does: both parts.
+            let library = crate::library::file(ctx.registry(), name);
+            let files: Vec<String> = files.into_iter().chain(library).collect();
             crate::watch::loaded(ctx.registry(), name, watched, &files);
         }
         self.host = Some(host);

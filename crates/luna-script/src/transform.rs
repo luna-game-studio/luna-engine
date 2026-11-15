@@ -483,12 +483,24 @@ impl<'a> VisitMut<'a> for Link<'a, '_> {
             _ => None,
         });
         if let (Some((code, name)), Some(body)) = (checked, &mut it.body) {
+            let shown = serde_json::to_string(&name).expect("a string");
             let mut returns = Returns {
                 link: self,
                 code,
                 name,
             };
             returns.visit_function_body(body);
+            // Ending without a `return` returns `undefined`, checked at the closing brace.
+            if code != 'v' {
+                let text = format!("__luna_returns(undefined, \"{code}\", {shown});");
+                let mut end = statements(self.allocator, &text);
+                if let Some(Statement::ExpressionStatement(e)) = end.first_mut()
+                    && let Expression::CallExpression(c) = &mut e.expression
+                {
+                    c.span = Span::new(body.span.end - 1, body.span.end);
+                }
+                body.statements.extend(end);
+            }
         }
         let Some(Rewrite::Entry {
             id,

@@ -197,11 +197,11 @@ fn rust_declarations(app: &mut App, module: &str, rust: &Value) -> String {
         let params = f["params"].as_array().into_iter().flatten();
         let params = params
             .map(|p| {
-                format!(
-                    "{}: {}",
-                    p[0].as_str().unwrap_or_default(),
-                    rust_type(&p[1])
-                )
+                // A Rust name that JavaScript reserves names no TypeScript parameter.
+                let name = p[0].as_str().unwrap_or_default();
+                let reserved = luna_tsc::rust::RESERVED.contains(&name);
+                let name = if reserved { format!("{name}_") } else { name.into() };
+                format!("{name}: {}", rust_type(&p[1]))
             })
             .collect::<Vec<_>>();
         s += "\n";

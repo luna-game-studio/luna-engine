@@ -1195,14 +1195,41 @@ macro_rules! luna_module {
 }
 
 /// A scalar a [`layout!`] field holds, by the descriptor's name of its kind.
-pub trait Scalar: Copy {
+///
+/// # Safety
+/// Every bit pattern of the type's size is a value of it, and it has no padding: script code
+/// builds the records of a [`layout!`] from any bytes of the kind `KIND` names.
+///
+/// ```compile_fail
+/// #[derive(Clone, Copy)]
+/// struct Odd(bool);
+/// impl luna_abi::Scalar for Odd {
+///     const KIND: &'static str = "u8";
+/// }
+/// ```
+pub unsafe trait Scalar: Copy {
     const KIND: &'static str;
 }
 
 macro_rules! scalars {
-    ($($t:ty),*) => {$(impl Scalar for $t { const KIND: &'static str = stringify!($t); })*};
+    ($($t:ty),*) => {$(
+        // SAFETY: an integer or a float of every bit pattern, without padding.
+        unsafe impl Scalar for $t { const KIND: &'static str = stringify!($t); }
+    )*};
 }
 scalars!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
+
+/// A struct [`layout!`] declared: [`Scalar`] fields laid out without padding, so every bit
+/// pattern of it is a value. Code compiled from a module's script part builds such records
+/// from bytes, and requires the marker of each record it does.
+///
+/// # Safety
+/// Only [`layout!`] implements it.
+pub unsafe trait Layout: Copy {}
+
+/// Compiles only for a [`Layout`]: the check compiled code makes of a struct before it builds
+/// it from bytes.
+pub const fn is_layout<T: Layout>() {}
 
 /// A component's layout in Rust: a `#[repr(C)]` struct of scalars ([`Scalar`]), with its
 /// component name as `NAME` and the descriptor a module registers it by as `descriptor()`.
@@ -1254,6 +1281,9 @@ macro_rules! layout {
             size_of::<$name>() == 0 $(+ size_of::<$ty>())*,
             concat!("`", stringify!($name), "` has padding: order its fields by size, largest first")
         );
+
+        // SAFETY: `Scalar` fields without padding, which the assertion above checks.
+        unsafe impl $crate::Layout for $name {}
     };
 }
 

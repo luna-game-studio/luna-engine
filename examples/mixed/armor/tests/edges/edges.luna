@@ -1,0 +1,7 @@
+// A module of Rust and TypeScript the armor example's tests run at the edges of what crosses
+// between its parts.
+[module t.edges]
+version = "0.1.0"
+contract.components = [t.edges::Probe, t.edges::Wide]
+grants.invoke = ["caller"]
+provides.apis = [{name = t.edges.v1, minor = 0}]

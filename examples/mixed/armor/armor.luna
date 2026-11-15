@@ -1,7 +1,7 @@
 // The armor module's manifest, read before any of its code runs: one module of Rust (`src/`)
 // and TypeScript (its entry file `armor.ts` beside it) in the crate `luna-example-armor`. The
-// Rust part declares `Armor`, the TypeScript part `Health` and `Hit`.
+// Rust part declares `Armor` and `Regen`, the TypeScript part `Health` and `Hit`.
 [module game.armor]
 version = "0.1.0"
-contract.components = [game.armor::Armor, game.armor::Health, game.armor::Hit]
+contract.components = [game.armor::Armor, game.armor::Health, game.armor::Hit, game.armor::Regen]
 docs = "docs"

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use luna_abi::{LinkedModule, status};
@@ -42,6 +42,10 @@ pub enum Library {
 /// The linked libraries `add_library` was given, by the number the blob names.
 static LINKED: Mutex<Vec<LinkedModule>> = Mutex::new(Vec::new());
 
+/// An id below the compiled functions' that names the library's part: the Rust part's own
+/// systems, capabilities and API tables run in it.
+const RUST_PART: u32 = 0;
+
 /// The form a script module whose library the App names runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
@@ -74,13 +78,21 @@ pub fn add_library(app: &mut App, module: &str, library: Library) {
     update_entry(app, module, |e| *e = entry);
 }
 
-/// Runs script module `module` in `form` from its next load. `luna.script` must be added.
-pub fn set_form(app: &mut App, module: &str, form: Form) {
+/// Runs script module `module` in `form` from its next load: the form of the library
+/// [`add_library`] named for it, which must come first. `luna.script` must be added.
+pub fn set_form(app: &mut App, module: &str, form: Form) -> Result<(), String> {
+    if named(&app.registry, module).is_none_or(|e| e["file"].is_null() && e["linked"].is_null()) {
+        return Err(format!(
+            "script module `{module}` has no library to run in a form: name one first \
+             (luna_script::add_library)"
+        ));
+    }
     let form = match form {
         Form::Compiled => "compiled",
         Form::Interpreted => "interpreted",
     };
     update_entry(app, module, |e| e["form"] = json!(form));
+    Ok(())
 }
 
 /// Changes module `module`'s entry of the `LIBRARIES` blob with `f`.
@@ -377,6 +389,14 @@ pub(crate) trait Code: Send + Sync {
     fn load(&self, _handle: u64) -> i32 {
         status::OK
     }
+    /// The Rust part's capability `capability` with the JSON `args`.
+    fn invoke(&self, _capability: u32, _handle: u64, _args: &[u8]) -> i32 {
+        status::NOT_FOUND
+    }
+    /// Entry `entry` of the Rust part's API table `api`.
+    fn api_call(&self, _api: u32, _entry: u32, _handle: u64, _input: &[u8], _out: &mut [u8]) -> i32 {
+        status::NOT_FOUND
+    }
     fn unload(&mut self) {}
 }
 
@@ -391,6 +411,14 @@ impl Code for NativeLibrary {
 
     fn call(&self, function: u32, handle: u64, args: &[u8], out: &mut [u8]) -> i32 {
         NativeLibrary::call(self, function, handle, args, out)
+    }
+
+    fn invoke(&self, capability: u32, handle: u64, args: &[u8]) -> i32 {
+        NativeLibrary::invoke(self, capability, handle, args)
+    }
+
+    fn api_call(&self, api: u32, entry: u32, handle: u64, input: &[u8], out: &mut [u8]) -> i32 {
+        NativeLibrary::api_call(self, api, entry, handle, input, out)
     }
 
     fn unload(&mut self) {
@@ -438,6 +466,8 @@ pub(crate) struct Linked {
     unlike: Mutex<Option<BTreeMap<u64, String>>>,
     /// Whether the library's compiled TypeScript functions are linked.
     pub(crate) ts: bool,
+    /// Whether the Rust part's load succeeded, after which its `unload` runs.
+    rust_loaded: AtomicBool,
     /// For a module crate of Rust and TypeScript, its Rust part as the library's description
     /// gives it: its `layout!` components and public functions.
     pub(crate) rust: Option<Value>,
@@ -477,6 +507,11 @@ fn named(registry: &Registry, module: &str) -> Option<Value> {
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .and_then(|all| all.get(module).cloned());
     named.or_else(|| crate::testing::library(module))
+}
+
+/// The library file the `LIBRARIES` blob names for script module `module`, if it names one.
+pub(crate) fn file(registry: &Registry, module: &str) -> Option<String> {
+    named(registry, module)?["file"].as_str().map(str::to_string)
 }
 
 /// Whether script module `module` ships compiled: a library is named for it. Its interpreted
@@ -956,6 +991,26 @@ fn rust_only(
     (Some(code), plans, report)
 }
 
+/// Failure `why` of an exported TypeScript function the Rust part of `module` called, as
+/// compiled code reports one: its first line and the innermost frame in the module's own
+/// files. The interpreted function runs nested in the call that reached the Rust part, so its
+/// stack also holds the runtime's frames and the frames of that call.
+fn innermost(why: &str, module: &str) -> String {
+    let binding = luna_tsc::rust::specifier(module);
+    let mut lines = why.lines();
+    let head = lines.next().unwrap_or_default();
+    let own = |frame: &&str| {
+        let at = frame.rsplit_once('(').map_or("", |(_, at)| at);
+        let file = at.rsplitn(3, ':').nth(2).unwrap_or_default();
+        frame.trim_start().starts_with("at ")
+            && !(file == "luna" || file.starts_with("luna:") || file == binding)
+    };
+    match lines.find(own) {
+        Some(frame) => format!("{head}\n{frame}"),
+        None => head.to_string(),
+    }
+}
+
 /// A layout as the description gives it: the descriptor without hints and defaults.
 pub(crate) fn layout(d: &Value) -> Value {
     let fields = d["fields"].as_array().into_iter().flatten();
@@ -1025,6 +1080,7 @@ impl Linked {
             cells: 0,
             unlike: Mutex::default(),
             ts: false,
+            rust_loaded: AtomicBool::new(false),
             rust: None,
         }
     }
@@ -1091,8 +1147,10 @@ impl Linked {
     /// library with its arguments encoded by its parameters' types.
     pub(crate) fn binding(&self) -> Option<String> {
         let rust = self.rust.as_ref()?;
+        // The glue and the parameters have names no Rust name takes.
         let mut js = format!(
-            "import {{ registered, rust, view, outView }} from \"{}\";\n",
+            "import {{ registered as __luna_registered, rust as __luna_rust, view as __luna_view, \
+             outView as __luna_out }} from \"{}\";\n",
             crate::source::CONTRACT_RUNTIME
         );
         let components = rust["components"].as_array().cloned().unwrap_or_default();
@@ -1103,7 +1161,7 @@ impl Linked {
             if let Some(o) = desc.as_object_mut() {
                 o.remove("rust");
             }
-            js += &format!("export const {name} = registered({desc});\n");
+            js += &format!("export const {name} = __luna_registered({desc});\n");
         }
         let functions = rust["functions"].as_array().cloned().unwrap_or_default();
         for f in &functions {
@@ -1111,23 +1169,23 @@ impl Linked {
             let params = f["params"].as_array().cloned().unwrap_or_default();
             let mut body = String::new();
             let mut at = 0u64;
-            for p in &params {
-                let arg = p[0].as_str().unwrap_or_default();
+            for (k, p) in params.iter().enumerate() {
+                let (shown, arg) = (p[0].as_str().unwrap_or_default(), format!("p{k}"));
                 let ty = &p[1];
                 let wrong = |what: &str| {
-                    format!("throw new TypeError(\"`{name}` takes {what} as `{arg}`\");")
+                    format!("throw new TypeError(\"`{name}` takes {what} as `{shown}`\");")
                 };
                 match ty.as_str() {
                     Some("bool") => {
                         body += &format!(
-                            "  if (typeof {arg} !== \"boolean\") {}\n  view.setUint8({at}, {arg} ? 1 : 0);\n",
+                            "  if (typeof {arg} !== \"boolean\") {}\n  __luna_view.setUint8({at}, {arg} ? 1 : 0);\n",
                             wrong("a boolean")
                         );
                         at += 1;
                     }
                     Some(_) => {
                         body += &format!(
-                            "  if (typeof {arg} !== \"number\") {}\n  view.setFloat64({at}, {arg}, true);\n",
+                            "  if (typeof {arg} !== \"number\") {}\n  __luna_view.setFloat64({at}, {arg}, true);\n",
                             wrong("a number")
                         );
                         at += 8;
@@ -1149,6 +1207,18 @@ impl Linked {
                                 field["kind"].as_str().unwrap_or_default(),
                             );
                             let offset = at + field["offset"].as_u64().unwrap_or(0);
+                            let get = format!("{arg}[{}]", Value::from(fname));
+                            if kind == "u64" || kind == "i64" {
+                                // As a view's setter takes it: a number or a BigInt.
+                                let set = if kind == "u64" { "setBigUint64" } else { "setBigInt64" };
+                                body += &format!(
+                                    "  {{ const v = {get} ?? 0; if (typeof v !== \"number\" && typeof v !== \"bigint\") {} __luna_view.{set}({offset}, BigInt(v), true); }}\n",
+                                    wrong(&format!(
+                                        "a record of `{component}` whose `{fname}` is a number or a bigint"
+                                    ))
+                                );
+                                continue;
+                            }
                             let set = match kind {
                                 "u8" => "setUint8",
                                 "i8" => "setInt8",
@@ -1157,19 +1227,12 @@ impl Linked {
                                 "u32" => "setUint32",
                                 "i32" => "setInt32",
                                 "f32" => "setFloat32",
-                                "u64" => "setBigUint64",
-                                "i64" => "setBigInt64",
                                 _ => "setFloat64",
                             };
-                            let (zero, ty) = if kind.ends_with("64") && kind != "f64" {
-                                ("0n", "bigint")
-                            } else {
-                                ("0", "number")
-                            };
                             body += &format!(
-                                "  {{ const v = {arg}.{fname} ?? {zero}; if (typeof v !== \"{ty}\") {} view.{set}({offset}, v, true); }}\n",
+                                "  {{ const v = {get} ?? 0; if (typeof v !== \"number\") {} __luna_view.{set}({offset}, v, true); }}\n",
                                 wrong(&format!(
-                                    "a record of `{component}` whose `{fname}` is a {ty}"
+                                    "a record of `{component}` whose `{fname}` is a number"
                                 ))
                             );
                         }
@@ -1178,13 +1241,13 @@ impl Linked {
                 }
             }
             let id = f["id"].as_u64().unwrap_or_default();
-            body += &format!("  rust({id}, {at});\n");
+            body += &format!("  __luna_rust({id}, {at});\n");
             body += match f["result"].as_str() {
-                Some("bool") => "  return outView.getUint8(0) !== 0;\n",
+                Some("bool") => "  return __luna_out.getUint8(0) !== 0;\n",
                 Some("void") => "",
-                _ => "  return outView.getFloat64(0, true);\n",
+                _ => "  return __luna_out.getFloat64(0, true);\n",
             };
-            let names: Vec<&str> = params.iter().filter_map(|p| p[0].as_str()).collect();
+            let names: Vec<String> = (0..params.len()).map(|k| format!("p{k}")).collect();
             js += &format!(
                 "export function {name}({}) {{\n{body}}}\n",
                 names.join(", ")
@@ -1214,6 +1277,7 @@ impl Linked {
                 load.error
             ));
         }
+        self.rust_loaded.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -1315,7 +1379,7 @@ impl Linked {
         parts.find_map(|p| p.code.land(&self.module))
     }
 
-    /// Function `id` run by `run`, which gets its code and the handle of `call`.
+        /// Function `id` run by `run`, which gets its code and the handle of `call`.
     fn enter(&self, call: &mut Call, id: u32, run: impl FnOnce(&dyn Code, u64) -> i32) -> i32 {
         match self.part(id) {
             Some(p) => with_handle(call, |h| run(&*p.code, h)),
@@ -1368,6 +1432,44 @@ impl Linked {
         Ok(s as usize)
     }
 
+    /// Runs capability `capability` of the Rust part with `args` (JSON) in `scope`: the JSON
+    /// of the result it set, `null` without one.
+    pub(crate) fn invoke(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        capability: u32,
+        args: &str,
+    ) -> Result<String, Fail> {
+        let mut call = Call::new(scope, host, &[]);
+        let run = |c: &dyn Code, h| c.invoke(capability, h, args.as_bytes());
+        let s = self.enter(&mut call, RUST_PART, run);
+        if s < 0 {
+            return Err(call.failure(self, RUST_PART, s));
+        }
+        Ok(call.result.take().unwrap_or_else(|| "null".into()))
+    }
+
+    /// Serves entry `entry` of the Rust part's API table `api` with `input` into `output`, in
+    /// `scope`.
+    pub(crate) fn serve(
+        &self,
+        host: &Host,
+        scope: *mut Scope,
+        api: u32,
+        entry: u32,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), Fail> {
+        let mut call = Call::new(scope, host, &[]);
+        let run = |c: &dyn Code, h| c.api_call(api, entry, h, input, output);
+        let s = self.enter(&mut call, RUST_PART, run);
+        if s < 0 {
+            return Err(call.failure(self, RUST_PART, s));
+        }
+        Ok(())
+    }
+
     /// Runs compiled capability handler `f` with the invoke's `args` in `scope`: its result's
     /// JSON text; `None` when the arguments are not of its parameters' types, and the
     /// interpreted handler runs.
@@ -1413,8 +1515,12 @@ impl Linked {
 
 impl Drop for Linked {
     fn drop(&mut self) {
+        // A Rust part's `unload` follows only a load of it that succeeded.
+        let loaded = self.rust.is_none() || *self.rust_loaded.get_mut();
         for p in &mut self.parts {
-            p.code.unload();
+            if loaded || p.form != "compiled" {
+                p.code.unload();
+            }
         }
     }
 }
@@ -1481,6 +1587,27 @@ impl HostScope for RustLoad<'_, '_, '_> {
         })?;
         Ok(e as u64)
     }
+
+    fn find_singleton(&mut self, name: &[u8]) -> Result<u64, i32> {
+        let name = String::from_utf8_lossy(name);
+        let e = self.scope.reader().find_singleton(&name);
+        e.map(|e| e.to_bits()).ok_or(status::NOT_FOUND)
+    }
+
+    fn register_system(&mut self, json: &[u8], system: u32) -> i32 {
+        let r = self.on(|sc, j| sc.register_rust_system(j, system), json);
+        r.map_or_else(|s| s, |_| status::OK)
+    }
+
+    fn register_capability(&mut self, json: &[u8], capability: u32) -> i32 {
+        let r = self.on(|sc, j| sc.register_rust_capability(j, capability), json);
+        r.map_or_else(|s| s, |_| status::OK)
+    }
+
+    fn provide_api(&mut self, json: &[u8], api: u32) -> i32 {
+        let r = self.on(|sc, t| sc.provide_rust_api(t, api), json);
+        r.map_or_else(|s| s, |_| status::OK)
+    }
 }
 
 /// One call into a library. Compiled code's host calls act on the call's scope with the checks
@@ -1501,6 +1628,10 @@ pub(crate) struct Call<'h> {
     read: Vec<u8>,
     /// Why the last host call failed.
     error: String,
+    /// The status and reason of the last call of an exported TypeScript function that failed.
+    trampoline: Option<(i32, String)>,
+    /// The JSON a capability of the Rust part set as its result.
+    result: Option<String>,
     /// The status, site and message compiled code reported before it returned.
     failed: Option<(i32, u32, String)>,
 }
@@ -1518,6 +1649,8 @@ impl<'h> Call<'h> {
             rows: 0,
             read: Vec::new(),
             error: String::new(),
+            trampoline: None,
+            result: None,
             failed: None,
         }
     }
@@ -1739,17 +1872,28 @@ impl HostScope for Call<'_> {
                 bytes.len() as i32
             }
             Err((s, why)) => {
-                self.error = why;
+                self.trampoline = Some((s, innermost(&why, &self.host.name)));
                 s
             }
         }
     }
 
+    fn set_result(&mut self, json: &[u8]) -> i32 {
+        self.result = Some(String::from_utf8_lossy(json).into_owned());
+        status::OK
+    }
+
     fn fail(&mut self, status: i32, site: u32, msg: &[u8]) -> i32 {
-        // A status the Rust part returned has the reason of the host call that failed first.
-        if site == luna_abi::RUST_SITE && !self.error.is_empty() {
-            self.failed = Some((status, site, std::mem::take(&mut self.error)));
-            return status::OK;
+        // A status the Rust part returned keeps the reason of what failed under it with that
+        // status: compiled code's fault, or a call of an exported TypeScript function.
+        if site == luna_abi::RUST_SITE {
+            if self.failed.as_ref().is_some_and(|(s, ..)| *s == status) {
+                return status::OK;
+            }
+            if let Some((_, why)) = self.trampoline.take().filter(|(s, _)| *s == status) {
+                self.failed = Some((status, site, why));
+                return status::OK;
+            }
         }
         let msg = String::from_utf8_lossy(msg).into_owned();
         self.failed = Some((status, site, msg));

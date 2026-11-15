@@ -275,6 +275,51 @@ impl Host {
             }
             e.invoke(index, &args.to_string())
         });
+        self.answer(r, cmds, app)
+    }
+
+    /// Runs capability `capability` of the module's Rust part with `args` on `app`'s Registry,
+    /// as [`Host::invoke`] runs one of the script's.
+    pub(crate) fn invoke_rust(
+        &self,
+        capability: u32,
+        app: &mut App,
+        args: Json,
+    ) -> Result<Json, CapError> {
+        if self.faulted() {
+            return Err(CapError::Failed(format!(
+                "script module `{}` faulted and is being unloaded",
+                self.name
+            )));
+        }
+        let boundary = self.boundary.get().expect("capabilities run after load");
+        let mut cmds = app.registry.commands();
+        let app: *mut App = app;
+        let mut scope = Scope::Invoke {
+            // SAFETY: as in `invoke`.
+            registry: unsafe { &mut (*app).registry },
+            app,
+            boundary,
+            cmds: &mut cmds,
+            eval: None,
+        };
+        // SAFETY: as in `invoke`.
+        let app = unsafe { &mut *app };
+        let r = self.enter(Some(&mut scope), |_| {
+            let library = self.library.get().expect("a module with a Rust part has its library");
+            library.invoke(self, self.shared.current(), capability, &args.to_string())
+        });
+        self.answer(r, cmds, app)
+    }
+
+    /// What an invoke's result `r` answers: its JSON, with its commands applied, or its error,
+    /// which faults the module for `PANIC` and `LIMIT`.
+    fn answer(
+        &self,
+        r: Result<String, Fail>,
+        cmds: luna_ecs::Commands,
+        app: &mut App,
+    ) -> Result<Json, CapError> {
         match r {
             Ok(text) => {
                 cmds.apply(&mut app.registry);
@@ -289,6 +334,54 @@ impl Host {
                 self.fault((code, why.clone()));
                 Err(CapError::from_status(code, why))
             }
+        }
+    }
+
+    /// Serves a call of entry of table `api` the module's Rust part provided, as
+    /// [`Host::serve`] serves one of the script's.
+    pub(crate) fn serve_rust(&self, api: u32, call: &mut ApiCall) -> i32 {
+        let Some(boundary) = self.boundary.get().filter(|_| !self.faulted()) else {
+            return status::FAILED;
+        };
+        let Some(library) = self.library.get() else {
+            return status::FAILED;
+        };
+        let mut cmds = call.registry.read().commands();
+        let mut scope = match &mut call.registry {
+            ApiRegistry::Chunk(w) => Scope::Read {
+                registry: *w,
+                owned: boundary.owned(),
+            },
+            ApiRegistry::Exclusive(w) => Scope::Invoke {
+                registry: &mut **w,
+                app: std::ptr::null_mut(),
+                boundary,
+                cmds: &mut cmds,
+                eval: None,
+            },
+        };
+        let (entry, input, output) = (call.entry, call.input, &mut *call.output);
+        let scope_ptr: *mut Scope = &mut scope;
+        let r = library.serve(self, scope_ptr, api, entry, input, output);
+        drop(scope);
+        self.served(r, cmds, call)
+    }
+
+    /// What a served call's result `r` returns: `OK` with an exclusive call's commands
+    /// applied, or its status, which faults the module for `PANIC` and `LIMIT`.
+    fn served(&self, r: Result<(), Fail>, cmds: luna_ecs::Commands, call: &mut ApiCall) -> i32 {
+        match r {
+            Ok(()) => {
+                if let ApiRegistry::Exclusive(w) = &mut call.registry {
+                    cmds.apply(w);
+                }
+                status::OK
+            }
+            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
+                self.fault((code, why));
+                code
+            }
+            Err((code, _)) => code,
         }
     }
 
@@ -338,19 +431,7 @@ impl Host {
             }),
         };
         drop(scope);
-        match r {
-            Ok(()) => {
-                if let ApiRegistry::Exclusive(w) = &mut call.registry {
-                    cmds.apply(w);
-                }
-                status::OK
-            }
-            Err((code, why)) if code == status::PANIC || code == status::LIMIT => {
-                self.fault((code, why));
-                code
-            }
-            Err((code, _)) => code,
-        }
+        self.served(r, cmds, call)
     }
 }
 

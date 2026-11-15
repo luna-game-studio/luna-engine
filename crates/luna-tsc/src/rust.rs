@@ -3,6 +3,7 @@
 //! public functions of its `script` module, read with `syn`. The TypeScript part, as the Rust
 //! calls it: the functions its entry file exports, typed by their annotations.
 
+use syn::ext::IdentExt;
 use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::{BindingPattern, Declaration, Statement, TSType, TSTypeAnnotation, TSTypeName};
@@ -182,6 +183,42 @@ fn doc(attrs: &[syn::Attribute]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// The reserved words of JavaScript: no name of a binding.
+pub const RESERVED: &[&str] = &[
+    "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+    "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
+    "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null",
+    "package", "private", "protected", "public", "return", "static", "super", "switch", "this",
+    "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield",
+];
+
+/// Whether an item with `attrs` is in this build: `#[cfg(feature = "…")]` and
+/// `#[cfg(not(feature = "…"))]` are read against the features cargo gives the build script
+/// (`CARGO_FEATURE_*`); an item under any other `cfg` is read as in the build.
+fn enabled(attrs: &[syn::Attribute]) -> bool {
+    fn holds(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => {
+                    let var = s.value().to_uppercase().replace('-', "_");
+                    std::env::var_os(format!("CARGO_FEATURE_{var}")).is_some()
+                }
+                _ => true,
+            },
+            syn::Meta::List(l) if l.path.is_ident("not") => {
+                l.parse_args::<syn::Meta>().map_or(true, |m| !holds(&m))
+            }
+            _ => true,
+        }
+    }
+    let cfgs = attrs.iter().filter(|a| a.path().is_ident("cfg"));
+    cfgs.filter_map(|a| a.parse_args::<syn::Meta>().ok())
+        .all(|m| holds(&m))
+}
+
 /// Reads the Rust part of module `module` from the crate sources in `src`: every `layout!` of
 /// every file, and the public functions of `script.rs` (or `script/mod.rs`). A layout with a
 /// field that is no scalar, or a public function with a parameter or result that does not
@@ -198,6 +235,9 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
         let at = path.display();
         for item in &file.items {
             let syn::Item::Macro(m) = item else { continue };
+            if !enabled(&m.attrs) {
+                continue;
+            }
             if m.mac
                 .path
                 .segments
@@ -241,11 +281,17 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
         }
         for item in &file.items {
             let syn::Item::Fn(f) = item else { continue };
-            if !matches!(f.vis, syn::Visibility::Public(_)) {
+            if !matches!(f.vis, syn::Visibility::Public(_)) || !enabled(&f.attrs) {
                 continue;
             }
-            let name = f.sig.ident.to_string();
+            let name = f.sig.ident.unraw().to_string();
             let at = format!("{}: `{name}`", path.display());
+            if RESERVED.contains(&name.as_str()) {
+                return Err(format!(
+                    "{at} is named by a reserved word of JavaScript, which TypeScript cannot \
+                     import: rename it"
+                ));
+            }
             let crossing = |ty: &syn::Type| -> Option<RustTy> {
                 let t = single(ty)?;
                 Some(match t.as_str() {
@@ -270,7 +316,7 @@ pub fn read(module: &str, src: &Path) -> Result<Part, String> {
                     return Err(format!("{at} takes `self`"));
                 };
                 let pname = match &*p.pat {
-                    syn::Pat::Ident(i) => i.ident.to_string(),
+                    syn::Pat::Ident(i) => i.ident.unraw().to_string(),
                     _ => format!("arg{k}"),
                 };
                 if k == 0 && single(&p.ty).as_deref() == Some("Host") {

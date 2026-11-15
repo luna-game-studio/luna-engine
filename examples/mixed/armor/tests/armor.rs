@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use luna_app::{App, ModuleState};
-use luna_example_armor::{Armor, ts};
+use luna_example_armor::{Armor, Regen, ts};
 use luna_script::testing::{compiled_calls, libraries_opened, trampolines};
 use luna_script::{Form, Library, ScriptHost, ScriptSettings};
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ fn copy(test: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("docs/component")).unwrap();
     let files = ["armor.luna", "armor.ts", "armor.test.ts", "docs/armor.luna"];
-    let components = ["Armor", "Health", "Hit"].map(|c| format!("docs/component/{c}.md"));
+    let components = ["Armor", "Health", "Hit", "Regen"].map(|c| format!("docs/component/{c}.md"));
     for f in files
         .iter()
         .copied()
@@ -57,7 +57,7 @@ fn armor_in(dir: &Path, form: Form, before: impl FnOnce(&mut App)) -> Result<App
     before(&mut app);
     let library = Library::Linked(luna_example_armor::linked());
     luna_script::add_library(&mut app, MODULE, library);
-    luna_script::set_form(&mut app, MODULE, form);
+    luna_script::set_form(&mut app, MODULE, form).unwrap();
     luna_script::load(&mut app, dir.join("armor.luna")).map_err(|e| e.to_string())?;
     Ok(app)
 }
@@ -125,13 +125,6 @@ fn listed(app: &mut App) -> Value {
     found.unwrap_or_else(|| panic!("`{MODULE}` is not listed"))
 }
 
-fn error(app: &mut App) -> String {
-    listed(app)["error"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// A hit of 10 through armor of 0.5, 2 and 0: what each entity's health is after an update,
 /// and how many calls into the library and trampolines the update made.
 fn three_hits(app: &mut App) -> (Vec<f32>, u64, u64) {
@@ -177,35 +170,6 @@ fn rust_calls_an_exported_typescript_function_compiled_or_through_a_trampoline()
     assert_eq!(same, healths);
     // Armor of 2 takes off what `absorbed` allows, 0.9 of the hit.
     assert_eq!(healths[1], 100.0 - 10.0 * (1.0 - 0.9_f64 as f32));
-}
-
-#[test]
-fn an_exported_function_that_returns_another_type_faults_at_its_return() {
-    // Compiled, `absorbed` is proven to return a number.
-    let mut app = armor(Form::Compiled);
-    armored(&mut app, 2.0, 100.0, 10.0);
-    app.update();
-    assert_eq!(app.module_state(MODULE), Some(ModuleState::Enabled));
-
-    let dir = copy("returns");
-    let wrong = "  if (reduction > 1) return \"all\" as any;\n";
-    edit(
-        &dir,
-        "armor.ts",
-        "  return Math.min(",
-        &format!("{wrong}  return Math.min("),
-    );
-    let text = std::fs::read_to_string(dir.join("armor.ts")).unwrap();
-    let line = text.lines().position(|l| l == wrong.trim_end()).unwrap() + 1;
-    for form in [Form::Compiled, Form::Interpreted] {
-        let mut app = armor_in(&dir, form, |_| {}).unwrap();
-        armored(&mut app, 2.0, 100.0, 10.0);
-        app.update();
-        assert_eq!(app.module_state(MODULE), Some(ModuleState::Faulted));
-        let why = error(&mut app);
-        assert!(why.contains("`absorbed` returns a number"), "{why}");
-        assert!(why.contains(&format!("armor.ts:{line}:")), "{why}");
-    }
 }
 
 #[test]
@@ -306,117 +270,43 @@ fn typescript_to_rust_to_typescript_in_one_call_is_allowed() {
     }
 }
 
-/// A script module of the test, `t.caller`, whose capability `caller.armor.check` calls back
-/// into `armor.damage.get`.
-fn caller(app: &mut App) {
-    let manifest = "[module t.caller]\nversion = \"0.1.0\"\ngrants.invoke = [\"armor\"]\n";
-    let code = r#"import { capability } from "luna";
-export function load() {
-  capability({ id: "caller.armor.check", effects: "read_only", summary: "Calls back into the armor." },
-    (cx) => cx.invoke("armor.damage.get", { reduction: 1, amount: 1 }));
-}
-"#;
-    luna_script::load_files(app, manifest, "c.js", [("c.js", code)]).unwrap();
-}
-
-#[test]
-fn a_call_back_from_another_module_is_wrong_phase() {
-    // The armor's handler calls into `t.caller`, which calls back into the armor.
-    let dir = copy("call-back");
-    edit(
-        &dir,
-        "armor.luna",
-        "docs = ",
-        "grants.invoke = [\"caller\"]\ndocs = ",
-    );
-    let out = r#"  capability({ id: "armor.caller.check", effects: "read_only", summary: "Calls out." },
-    (cx: CapabilityContext) => cx.invoke("caller.armor.check"));
-}
-"#;
-    let text = std::fs::read_to_string(dir.join("armor.ts")).unwrap();
-    let end = text.rfind("}\n").unwrap();
-    std::fs::write(dir.join("armor.ts"), format!("{}{out}", &text[..end])).unwrap();
-    for form in [Form::Compiled, Form::Interpreted] {
-        let mut app = armor_in(&dir, form, caller).unwrap();
-        let back = app.invoke("armor.caller.check", json!({})).unwrap_err();
-        assert_eq!(back.status(), luna_abi::status::WRONG_PHASE, "{back:?}");
-        assert!(
-            back.message().contains("`game.armor` is in a call already"),
-            "{back:?}"
-        );
-        assert_eq!(app.module_state(MODULE), Some(ModuleState::Enabled));
-    }
-}
-
 #[test]
 fn both_parts_register_into_one_contract_that_module_list_shows() {
-    for form in [Form::Compiled, Form::Interpreted] {
+    for (form, name) in [(Form::Compiled, "compiled"), (Form::Interpreted, "interpreted")] {
         let mut app = armor(form);
+        assert_eq!(listed(&mut app)["form"], name);
         let list = app.invoke("module.list", json!({})).unwrap();
         let modules = list["modules"].as_array().unwrap();
         let m = modules.iter().find(|m| m["name"] == MODULE).unwrap();
         assert_eq!(m["state"], "enabled", "{m}");
-        assert_eq!(m["systems"], json!(["game.armor.damage"]), "{m}");
+        let mut systems: Vec<&str> = (m["systems"].as_array().unwrap().iter())
+            .filter_map(Value::as_str)
+            .collect();
+        systems.sort();
+        assert_eq!(systems, ["game.armor.damage", "game.armor.regen"], "{m}");
         assert_eq!(m["capabilities"], json!(["armor.damage.get"]), "{m}");
         let exports = app.exports(MODULE).unwrap();
         let mut owned = exports.owned.components.clone();
         owned.sort();
         assert_eq!(
             owned,
-            ["game.armor::Armor", "game.armor::Health", "game.armor::Hit"]
+            [
+                "game.armor::Armor",
+                "game.armor::Health",
+                "game.armor::Hit",
+                "game.armor::Regen"
+            ]
         );
+        // The Rust part's system writes the TypeScript part's `Health`.
+        let e = armored(&mut app, 0.5, 50.0, 0.0);
+        let regen = Regen { per_second: 120.0 };
+        app.registry
+            .insert_raw(e, &[(id(&app, Regen::NAME), bytes(&regen))])
+            .unwrap();
+        app.run_fixed(6);
+        assert!(health(&app, e) > 50.0, "{}", health(&app, e));
+        assert_eq!(app.module_state(MODULE), Some(ModuleState::Enabled));
     }
-}
-
-/// A script module of the test that requires the armor.
-fn dependent(app: &mut App) {
-    let manifest =
-        "[module t.dependent]\nversion = \"0.1.0\"\n\n[requires game.armor version=\"^0.1\"]\n";
-    let code = "export function load() {}\n";
-    luna_script::load_files(app, manifest, "d.js", [("d.js", code)]).unwrap();
-}
-
-#[test]
-fn a_fault_in_either_part_faults_the_module_and_suspends_its_dependents() {
-    // The Rust part refuses a negative hit: `mitigate` returns INVALID, which the system throws.
-    let mut faults = Vec::new();
-    for form in [Form::Compiled, Form::Interpreted] {
-        let mut app = armor(form);
-        dependent(&mut app);
-        armored(&mut app, 0.5, 100.0, -1.0);
-        app.update();
-        assert_eq!(app.module_state(MODULE), Some(ModuleState::Faulted));
-        assert_eq!(
-            app.module_state("t.dependent"),
-            Some(ModuleState::Suspended)
-        );
-        let why = error(&mut app);
-        assert!(
-            why.starts_with("INVALID: `mitigate` of the module's Rust part returned INVALID"),
-            "{why}"
-        );
-        faults.push(why.lines().next().unwrap_or_default().to_string());
-    }
-    assert_eq!(faults[0], faults[1]);
-    // The TypeScript part throws.
-    let dir = copy("throws");
-    let throw = "if (amount > 50) throw new RangeError(\"too much\");\n        ";
-    edit(
-        &dir,
-        "armor.ts",
-        "if (amount === 0)",
-        &format!("{throw}if (amount === 0)"),
-    );
-    let mut app = armor_in(&dir, Form::Compiled, |_| {}).unwrap();
-    dependent(&mut app);
-    armored(&mut app, 0.5, 100.0, 60.0);
-    app.update();
-    assert_eq!(app.module_state(MODULE), Some(ModuleState::Faulted));
-    assert_eq!(
-        app.module_state("t.dependent"),
-        Some(ModuleState::Suspended)
-    );
-    assert!(error(&mut app).contains("too much"), "{}", error(&mut app));
 }
 
 /// The crate built as a shared library, as a project opens it natively, once per test run.
@@ -451,34 +341,31 @@ fn a_reload_reloads_both_parts_and_migrates_changed_layouts() {
     app.update();
     assert_eq!(health(&app, e), 95.0);
     let (opened, shadow) = (libraries_opened(), listed(&mut app)["shadow"].clone());
-    // `Health` gains a field; the module reloads from the edited source and a fresh copy of
-    // the library.
+    // `Hit` gains a field; the module reloads from the edited source and a fresh copy of the
+    // library. (`Health`, which the Rust part's system writes as the library knows it, could
+    // not: the Rust part registers it with that layout first, and the edited one conflicts.)
     edit(
         &dir,
         "armor.ts",
-        "{ current: f32 }",
-        "{ current: f32, max: f32 }",
+        "{ amount: f32 }",
+        "{ amount: f32, pierce: f32 }",
     );
     app.reload_module(MODULE).unwrap();
     assert_eq!(app.module_state(MODULE), Some(ModuleState::Enabled));
     assert_eq!(libraries_opened(), opened + 1);
     assert_ne!(listed(&mut app)["shadow"], shadow);
     // The rows kept their values by field name.
-    let size = app
-        .registry
-        .component_desc(id(&app, ts::Health::NAME))
-        .unwrap()
-        .size;
-    assert_eq!(size, 8);
-    assert_eq!(read::<[f32; 2]>(&app, e, ts::Health::NAME), [95.0, 0.0]);
+    let hit = id(&app, ts::Hit::NAME);
+    assert_eq!(app.registry.component_desc(hit).unwrap().size, 8);
+    assert_eq!(read::<[f32; 2]>(&app, e, ts::Hit::NAME), [0.0, 0.0]);
+    assert_eq!(health(&app, e), 95.0);
     // Both parts run: the edited TypeScript interpreted, through the Rust part.
     assert_eq!(function(&mut app, DAMAGE)["form"], "stale");
-    let hit = id(&app, ts::Hit::NAME);
     app.registry
-        .insert_raw(e, &[(hit, bytes(&ts::Hit { amount: 10.0 }))])
+        .insert_raw(e, &[(hit, bytes(&[10.0f32, 0.0]))])
         .unwrap();
     app.update();
-    assert_eq!(read::<[f32; 2]>(&app, e, ts::Health::NAME), [90.0, 0.0]);
+    assert_eq!(health(&app, e), 90.0);
 }
 
 #[test]

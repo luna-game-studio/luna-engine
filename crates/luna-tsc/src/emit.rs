@@ -1059,7 +1059,7 @@ impl Em<'_, '_> {
                         _ => v,
                     });
                 }
-                let mut call = format!("crate::script::{}({})", rf.name, call.join(", "));
+                let mut call = format!("crate::script::{}({})", raw(&rf.name), call.join(", "));
                 if rf.fallible {
                     let _ = write!(call, ".map_err(|s| rt::Fault::rust({:?}, s))?", rf.name);
                 }
@@ -1369,7 +1369,7 @@ impl Em<'_, '_> {
                 decode.push(format!("let __p{j} = {read};"));
                 args.push(format!("__p{j}"));
             }
-            let mut call = format!("crate::script::{}({})", f.name, args.join(", "));
+            let mut call = format!("crate::script::{}({})", raw(&f.name), args.join(", "));
             if f.fallible {
                 let _ = write!(
                     call,
@@ -1404,7 +1404,9 @@ impl Em<'_, '_> {
             let path = d["rust"].as_str().unwrap_or_default();
             let _ = writeln!(
                 inner,
-                "// SAFETY: a `layout!` struct is numbers laid out without padding.\n\
+                "const _: () = luna_abi::is_layout::<{path}>();\n\
+                 // SAFETY: a `layout!` struct, which the line above checks, is scalars laid out\n\
+                 // without padding.\n\
                  unsafe impl rt::Plain for {path} {{}}"
             );
         }
@@ -1433,13 +1435,19 @@ impl Em<'_, '_> {
                     format!("        pub {}: {t},", crate::check::ident(&f.name))
                 })
                 .collect();
+            let mut desc = l.json();
+            desc["flags"] = serde_json::json!([]);
             let _ = write!(
                 ts,
                 "\n    /// Component `{full}` of the TypeScript part.\n    #[repr(C)]\n    \
                  #[derive(Clone, Copy, Debug, PartialEq)]\n    pub struct {name} {{\n{}\n    }}\n\n    \
-                 impl {name} {{\n        pub const NAME: &'static str = {full:?};\n    }}\n",
+                 impl {name} {{\n        pub const NAME: &'static str = {full:?};\n\n        \
+                 /// The descriptor the TypeScript part registers it by, for the Rust part to\n        \
+                 /// register it first.\n        \
+                 pub fn descriptor() -> String {{\n            {desc:?}.to_string()\n        }}\n    }}\n",
                 fields.join("\n"),
                 full = l.name,
+                desc = desc.to_string(),
             );
         }
         let rust_ty = |c: char| match c {
@@ -1458,8 +1466,10 @@ impl Em<'_, '_> {
                 .map(|(n, _)| crate::check::ident(n))
                 .collect();
             let result = rust_ty(x.result);
+            // The compiled body gives an entity's bits as a number, which the wrapper checks.
+            let body_result = if x.result == 'e' { "f64" } else { result };
             let sig = format!(
-                "host: luna_abi::Host{}",
+                "__host: luna_abi::Host{}",
                 params.iter().map(|p| format!(", {p}")).collect::<String>()
             );
             // The compiled body, called directly when the App runs this source compiled and
@@ -1491,15 +1501,14 @@ impl Em<'_, '_> {
                     })
                     .collect();
                 let back = match x.result {
-                    'e' => format!("({} as u64)", cv("v".into(), &f.result, &Ty::NUM)),
-                    'n' => cv("v".into(), &f.result, &Ty::NUM),
+                    'e' | 'n' => cv("v".into(), &f.result, &Ty::NUM),
                     _ => "v".into(),
                 };
                 let _ = write!(
                     inner,
                     "\n/// `{key}` compiled, as the Rust part calls it.\n\
-                     pub(crate) fn ts_{e}({sig}) -> Result<{result}, i32> {{\n    \
-                     let mut cx = rt::Call::new(host);\n    let hp = rt::Heap::new();\n    \
+                     pub(crate) fn ts_{e}({sig}) -> Result<{body_result}, i32> {{\n    \
+                     let mut cx = rt::Call::new(__host);\n    let hp = rt::Heap::new();\n    \
                      let r = Cap{k}::read(&cx, {site}).and_then(|cap| {name}(&mut cx, &hp, &cap{args}));\n    \
                      rt::finish(&cx, r).map(|v| {back})\n}}\n",
                     site = f.entry_site,
@@ -1517,16 +1526,22 @@ impl Em<'_, '_> {
                     }
                 })
                 .collect();
+            let shown = serde_json::to_string(&x.name).expect("a string");
             let take = match x.result {
-                'b' => "Ok(__o[0] != 0)",
-                'e' => "Ok(f64::from_le_bytes(__o) as u64)",
-                'v' => "Ok(())",
-                _ => "Ok(f64::from_le_bytes(__o))",
+                'b' => "Ok(__o[0] != 0)".to_string(),
+                'e' => format!("rt::entity_result(__host, {shown}, f64::from_le_bytes(__o))"),
+                'v' => "Ok(())".to_string(),
+                _ => "Ok(f64::from_le_bytes(__o))".to_string(),
+            };
+            let checked = if x.result == 'e' {
+                format!(".and_then(|v| rt::entity_result(__host, {shown}, v))")
+            } else {
+                String::new()
             };
             let first = match direct {
                 Some(_) => format!(
-                    "        if host.script_compiled() {{\n            \
-                     return super::luna_compiled::ts_{e}(host{});\n        }}\n",
+                    "        if __host.script_compiled() {{\n            \
+                     return super::luna_compiled::ts_{e}(__host{}){checked};\n        }}\n",
                     names.iter().map(|n| format!(", {n}")).collect::<String>()
                 ),
                 None => String::new(),
@@ -1535,10 +1550,11 @@ impl Em<'_, '_> {
                 ts,
                 "\n    /// The TypeScript part's exported function `{name}`: its compiled body when the \
                  App runs\n    /// the module compiled, else the interpreted one through the trampoline.\n    \
-                 pub fn {name}({sig}) -> Result<{result}, i32> {{\n{first}        \
+                 pub fn {name}({sig}) -> Result<{result}, i32> {{\n        \
+                 let _nested = rt::Nested::enter(__host, {shown})?;\n{first}        \
                  let mut __a: Vec<u8> = Vec::new();\n        {puts}\n        \
                  let mut __o = [0u8; 8];\n        \
-                 host.call_script({id}, &__a, &mut __o)?;\n        {take}\n    }}\n",
+                 __host.call_script({id}, &__a, &mut __o)?;\n        {take}\n    }}\n",
                 name = crate::check::ident(&x.name),
                 id = self.export_id(e),
             );
@@ -1746,6 +1762,14 @@ pub(crate) fn description(m: &Module, ids: u32) -> String {
         });
     }
     serde_json::to_string(&d).expect("JSON serializes")
+}
+
+/// The Rust part's function `name` as a path segment: raw when Rust reserves the word.
+fn raw(name: &str) -> String {
+    match crate::check::ident(name) == name {
+        true => name.to_string(),
+        false => format!("r#{name}"),
+    }
 }
 
 /// Constant `x` stored in a field of `kind`.

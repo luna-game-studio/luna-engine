@@ -428,6 +428,23 @@ impl Scope<'_, '_> {
     }
 
     fn register_system(&mut self, json: &str, index: u32) -> Result<f64, Fail> {
+        self.system(json, index, None)
+    }
+
+    /// Registers the system the Rust part of a module crate of Rust and TypeScript describes
+    /// in `json`: its chunks go to the library's `run_chunk` with id `system`.
+    pub(crate) fn register_rust_system(&mut self, json: &str, system: u32) -> Result<f64, Fail> {
+        // No script function has the index: the system runs only from the library.
+        self.system(json, u32::MAX, Some((system, Vec::new())))
+    }
+
+    /// A system of the script's `index`, or of the Rust part when `rust` gives its id.
+    fn system(
+        &mut self,
+        json: &str,
+        index: u32,
+        rust: Option<(u32, Vec<u8>)>,
+    ) -> Result<f64, Fail> {
         let Scope::Load {
             ctx, owned, host, ..
         } = self
@@ -435,7 +452,10 @@ impl Scope<'_, '_> {
             return Err(phase("system()"));
         };
         let mut v = parse(json)?;
-        let compiled = compiled(host, ctx.registry(), &mut v)?;
+        let compiled = match rust {
+            Some(r) => Some(r),
+            None => compiled(host, ctx.registry(), &mut v)?,
+        };
         let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
@@ -467,6 +487,36 @@ impl Scope<'_, '_> {
             host.invoke(index, compiled.as_ref(), app, args)
         })
         .map_err(|e| cap(e.into()))?;
+        Ok(0.0)
+    }
+
+    /// Registers the capability the Rust part of a module crate of Rust and TypeScript
+    /// describes in `json`: its calls go to the library's `invoke` with id `capability`.
+    pub(crate) fn register_rust_capability(
+        &mut self,
+        json: &str,
+        capability: u32,
+    ) -> Result<f64, Fail> {
+        let Scope::Load { ctx, host, .. } = self else {
+            return Err(phase("capability()"));
+        };
+        let desc = CapabilityDesc::from_json(&parse(json)?).map_err(invalid)?;
+        let host = host.clone();
+        ctx.capability(desc, move |app, args| host.invoke_rust(capability, app, args))
+            .map_err(|e| cap(e.into()))?;
+        Ok(0.0)
+    }
+
+    /// Provides the table `text` describes for the Rust part of a module crate of Rust and
+    /// TypeScript: its calls go to the library's `api_call` with id `api`.
+    pub(crate) fn provide_rust_api(&mut self, text: &str, api: u32) -> Result<f64, Fail> {
+        let Scope::Load { ctx, host, .. } = self else {
+            return Err(phase("api.provide()"));
+        };
+        ApiDesc::parse(text).map_err(|e| invalid(e.to_string()))?;
+        let host = host.clone();
+        ctx.provide_api(text, move |call| host.serve_rust(api, call))
+            .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 

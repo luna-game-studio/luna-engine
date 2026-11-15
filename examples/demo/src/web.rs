@@ -366,7 +366,7 @@ fn armor_app(form: luna::luna_script::Form) -> luna::App {
     let mut app = script_app(luna::luna_script::JIT_OFF);
     let library = Library::Linked(luna_example_armor::linked());
     add_library(&mut app, "game.armor", library);
-    set_form(&mut app, "game.armor", form);
+    set_form(&mut app, "game.armor", form).expect("the armor's library is named");
     load_files(&mut app, ARMOR_MANIFEST, "armor.ts", ARMOR).expect("the armor module");
     app
 }
