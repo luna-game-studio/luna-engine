@@ -7,7 +7,7 @@
 //! zone's timer fires twice (2,000 events, which `game.combat.apply_damage` turns into 10,000
 //! hits on 5,000 creatures). The step is timed with the module compiled, through the typed
 //! tier, interpreted on QuickJS-NG, and without it; the two systems' time is the step's less the
-//! step without them.
+//! step without them. The typed tier's gate steps its three Apps in turn.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -112,8 +112,41 @@ fn spawn(app: &mut App, parts: &[(&str, &[u8])]) -> Entity {
 /// The median time of a fixed step in milliseconds over `steps` steps, after three, with
 /// `game.combat` from `library`, interpreted (`None`), or absent (`combat` false); and the
 /// health the first creature is left with.
-#[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
 fn step_ms(combat: bool, library: Option<&Path>, steps: usize) -> (f64, f32) {
+    let (mut app, first) = combat_app(combat, library);
+    for _ in 0..3 {
+        step(&mut app);
+    }
+    let times: Vec<f64> = (0..steps).map(|_| step(&mut app)).collect();
+    (median(times), left(&app, first))
+}
+
+/// The milliseconds one fixed step of `app` takes.
+#[allow(clippy::disallowed_methods)] // a timing gate reads the wall clock
+fn step(app: &mut App) -> f64 {
+    let t = Instant::now();
+    app.run_fixed(1);
+    t.elapsed().as_secs_f64() * 1e3
+}
+
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+/// The health `first` has left.
+fn left(app: &App, first: Entity) -> f32 {
+    let id = app
+        .registry
+        .component_id_by_name("luna-example-gameplay::Health");
+    let p = app.registry.get_raw(first, id.unwrap()).unwrap();
+    // SAFETY: a `Health` is two `f32`s, the first its `current`.
+    unsafe { p.cast::<f32>().read_unaligned() }
+}
+
+/// The App the gates step: the zones and creatures, with `game.combat` (from `library` when
+/// there is one) or without it; and the first creature.
+fn combat_app(combat: bool, library: Option<&Path>) -> (App, Entity) {
     let mut app = engine();
     let pairs = Pairs::default();
     app.add_module(Feed(pairs.clone())).unwrap();
@@ -160,26 +193,10 @@ fn step_ms(combat: bool, library: Option<&Path>, steps: usize) -> (f64, f32) {
             .unwrap()
             .push((zone, mover.expect("a creature")));
     }
-    let mut step = || {
-        let t = Instant::now();
-        app.run_fixed(1);
-        t.elapsed().as_secs_f64() * 1e3
-    };
-    for _ in 0..3 {
-        step();
-    }
-    let mut times: Vec<f64> = (0..steps).map(|_| step()).collect();
-    times.sort_by(f64::total_cmp);
     if combat {
         assert_eq!(app.module_state("game.combat"), Some(ModuleState::Enabled));
     }
-    let id = app
-        .registry
-        .component_id_by_name("luna-example-gameplay::Health");
-    let p = app.registry.get_raw(first.unwrap(), id.unwrap()).unwrap();
-    // SAFETY: a `Health` is two `f32`s, the first its `current`.
-    let left = unsafe { p.cast::<f32>().read_unaligned() };
-    (times[times.len() / 2], left)
+    (app, first.expect("a creature"))
 }
 
 #[test]
@@ -218,20 +235,32 @@ fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_f
     use luna_script::testing::{Jit, compiled_calls, with_jit};
     let built = luna_script::testing::build_library(script_app, "scripts/combat").unwrap();
     const STEPS: usize = 30;
-    let (compiled, left) = step_ms(true, Some(&built.library), STEPS);
-    let hit = 1.0e6 - (STEPS + 3) as f32 * FIRES as f32 * DAMAGE;
-    assert_eq!(left, hit);
-    let calls = compiled_calls();
-    let (tier, left) = with_jit(Jit::Wait, || step_ms(true, None, STEPS));
+    let (mut compiled, first_c) = combat_app(true, Some(&built.library));
+    let (mut tier, first_t) = with_jit(Jit::Wait, || combat_app(true, None));
+    let (mut without, _) = combat_app(false, None);
+    // The three take turns a step at a time, so a change of the machine's load reaches each.
+    let (mut times, mut ran) = ([Vec::new(), Vec::new(), Vec::new()], 0);
+    for k in 0..STEPS + 3 {
+        let c = step(&mut compiled);
+        let calls = compiled_calls();
+        let t = step(&mut tier);
+        ran += compiled_calls() - calls;
+        let w = step(&mut without);
+        if k >= 3 {
+            times[0].push(c);
+            times[1].push(t);
+            times[2].push(w);
+        }
+    }
     // None in a build without the typed tier (`--features luna-script/jit` is missing).
-    let ran = compiled_calls() - calls;
     assert_eq!(
         ran,
         2 * (STEPS as u64 + 3),
         "calls that ran the typed tier's code"
     );
-    assert_eq!(left, hit);
-    let (without, _) = step_ms(false, None, STEPS);
+    let hit = 1.0e6 - (STEPS + 3) as f32 * FIRES as f32 * DAMAGE;
+    assert_eq!((left(&compiled, first_c), left(&tier, first_t)), (hit, hit));
+    let [compiled, tier, without] = times.map(median);
     let (c, t) = (compiled - without, tier - without);
     println!(
         "game.combat, {ZONES} zones and {} hits a step: typed tier {tier:.3} ms a step, \
@@ -240,5 +269,7 @@ fn game_combat_s_systems_through_the_typed_tier_take_at_most_1_5x_the_compiled_f
         ZONES * INSIDE * FIRES,
         t / c
     );
+    // As built 1.27x (1.26 to 1.28x in three runs) on the Intel Core i5-14490F, pinned to
+    // threads 0-11, at load average 17 to 19.
     assert!(t <= 1.5 * c, "typed tier {t:.3} ms, compiled {c:.3} ms");
 }
