@@ -83,13 +83,20 @@ impl Runtime {
         }
     }
 
-    /// What `value` reads as in a message.
+    /// What `value` reads as in a message: a string's first 64 code units, a BigInt of up to
+    /// 128 bits, a longer one only by its type.
     pub(crate) fn show(&self, value: &Value) -> String {
+        const SHOWN: usize = 64;
         if let Some(string) = JsString::from_value(value) {
-            return format!("{string:?}");
+            let units: Vec<u16> = string.units().take(SHOWN).collect();
+            let cut = if string.len() > SHOWN { "..." } else { "" };
+            return format!("{:?}{cut}", String::from_utf16_lossy(&units));
         }
         if let Some(big) = BigInt::from_value(value) {
-            return format!("{}n", crate::bigint::to_string(&big.limbs(), 10));
+            return match big.limb_count() <= 2 {
+                true => format!("{}n", crate::bigint::to_string(&big.limbs(), 10)),
+                false => "a BigInt".to_string(),
+            };
         }
         match value.as_number() {
             Some(number) => number_to_string(number),

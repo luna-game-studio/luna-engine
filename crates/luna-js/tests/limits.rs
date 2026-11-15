@@ -890,3 +890,22 @@ fn a_long_property_list_finds_its_repeated_keys_in_time_linear_in_its_length() {
     // 8 to 15), and took 5.9 s while each key was compared with every key before it.
     assert!(took.as_secs_f64() < 0.5, "{took:?}");
 }
+
+#[test]
+fn an_error_message_names_a_long_bigint_or_string_without_writing_it_out() {
+    let mut host = Host::new();
+    let setup = "var big = (1n << 1048000n) - 1n, long = 'a'.repeat(1 << 26);";
+    host.run("setup.js", setup).unwrap();
+    for work in ["null[big];", "null[long];", "undefined[big] = 1;"] {
+        host.rt.refuel(10_000);
+        let started = std::time::Instant::now();
+        let source = format!("try {{ {work} }} catch (e) {{ print(e.message.length); }}");
+        host.run("work.js", &source).unwrap();
+        let took = started.elapsed();
+        let length: usize = host.take_output().trim().parse().unwrap();
+        assert!(length < 200, "{work}: a message of {length}");
+        // Writing out the BigInt took 0.7 s on 213 units in a debug build here (Intel Core
+        // i5-14490F), and the string held four times its size again in the host's memory.
+        assert!(took.as_secs_f64() < 0.1, "{work}: {took:?}");
+    }
+}
