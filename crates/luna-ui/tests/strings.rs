@@ -165,3 +165,30 @@ fn a_progress_bar_shows_its_formatted_percentage_through_its_message() {
         "a frame that changes nothing binds nothing again"
     );
 }
+
+#[test]
+fn shortcut_key_names_come_from_the_tables() {
+    use luna_ui::widgets::menu::{ITEM_ACCEL_PART, UiMenuItem, add_item};
+    let mut ui = ui_in("en");
+    let root = ui.root;
+    let b = ui.spawn("menu_button", root);
+    let p = luna_ui::widgets::menu_button::button_popup(ui.registry(), b).unwrap();
+    let save = add_item(ui.registry(), p, "Save", 5).unwrap();
+    let accel = ui.registry().intern("ctrl+shift+alt+meta+s").0;
+    ui.get_mut::<UiMenuItem>(save).accel = accel;
+    ui.step();
+    let label = part(&mut ui, save, ITEM_ACCEL_PART);
+    assert_eq!(shown(&mut ui, label), "Ctrl+Shift+Alt+Meta+S");
+    switch(&mut ui, "en-XA");
+    assert_eq!(
+        shown(&mut ui, label),
+        "«Çţŕļ~~»+«Šĥífţ~~»+«Àļţ~~»+«Méţà~~»+S",
+        "every key name from the pseudo-locale's table"
+    );
+    switch(&mut ui, "zh-Hans");
+    assert_eq!(
+        shown(&mut ui, label),
+        "Ctrl+Shift+Alt+Meta+S",
+        "Chinese keeps the names"
+    );
+}
