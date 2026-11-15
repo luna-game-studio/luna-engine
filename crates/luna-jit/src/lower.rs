@@ -1744,6 +1744,12 @@ impl<'a> Fx<'a> {
                 let args = vec![cx(), site, n, X::I32(*k as i32)];
                 V::S(self.pure("cell_get", args, T::F64)?)
             }
+            E::Rust { .. } => {
+                let key = &self.f.key;
+                return Err(format!(
+                    "`{key}` calls the module's Rust part, which it does not lower yet"
+                ));
+            }
             E::Num(v) => V::S(X::f64(*v)),
             E::Bool(b) => V::S(X::I32(i32::from(*b))),
             E::Undefined => self.zero(&x.ty),

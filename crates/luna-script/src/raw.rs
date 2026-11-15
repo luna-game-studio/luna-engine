@@ -68,6 +68,10 @@ pub(crate) enum Scope<'a, 'c> {
         source: &'a Source,
         /// The tables `api.use` took, by handle.
         apis: Vec<Api>,
+        /// The new layouts of components the module owns, while its parts declare their
+        /// components (the Rust part's load and the TypeScript's top level): they migrate rows
+        /// only once both parts declared alike; `None` after.
+        pending: Option<Vec<luna_ecs::ComponentDesc>>,
     },
     Chunk {
         access: &'a SystemAccess,
@@ -162,6 +166,8 @@ pub(crate) struct Shared {
     /// The module's cells, as the bits of their numbers: the captured variables its library's
     /// callbacks write, which this load (or this replica) has for itself.
     cells: OnceLock<Box<[AtomicU64]>>,
+    /// The components the module's Rust part registered in this load, by id.
+    pub(crate) rust: Mutex<Vec<u32>>,
 }
 
 impl Shared {
@@ -350,16 +356,52 @@ impl Scope<'_, '_> {
         fail
     }
 
-    fn register_component(&mut self, json: &str) -> Result<f64, Fail> {
-        let Scope::Load { ctx, owned, .. } = self else {
+    pub(crate) fn register_component(&mut self, json: &str) -> Result<f64, Fail> {
+        let Scope::Load {
+            ctx,
+            owned,
+            host,
+            pending,
+            ..
+        } = self
+        else {
             return Err(phase("component()"));
         };
         let d = luna_app::reflect::parse_descriptor(&parse(json)?).map_err(|e| invalid(e.0))?;
         let registry = ctx.registry();
         let existing = registry.component_id_by_name(&d.name);
-        let id = match existing {
-            // The module's own component migrates its rows by field name to a new layout.
-            Some(id) if owned.contains(&id) => registry.migrate_component(d),
+        // A component the Rust part registered is the TypeScript's too when its layout is:
+        // the one it registered, which may not have migrated the rows yet.
+        if let Some(id) = existing.filter(|id| host.shared.rust.lock().unwrap().contains(&id.0)) {
+            let waiting = pending.iter().flatten().find(|p| p.name == d.name);
+            let have = waiting
+                .or_else(|| registry.component_desc(id))
+                .map(luna_app::reflect::describe);
+            let want = luna_app::reflect::describe(&d);
+            if have.as_ref().map(crate::library::layout) != Some(crate::library::layout(&want)) {
+                let why = format!(
+                    "component `{}` is declared by the module's Rust part and by its TypeScript \
+                     part with different layouts",
+                    d.name
+                );
+                return Err((status::CONFLICT, why));
+            }
+            return Ok(f64::from(id.0));
+        }
+        let id = match (existing, pending) {
+            // The module's own component migrates its rows by field name to a new layout, once
+            // both parts declared theirs.
+            (Some(id), Some(pending)) if owned.contains(&id) => {
+                pending.retain(|p| p.name != d.name);
+                let same = registry
+                    .component_desc(id)
+                    .is_some_and(|c| c.same_layout(&d));
+                if !same {
+                    pending.push(d);
+                }
+                Ok(id)
+            }
+            (Some(id), None) if owned.contains(&id) => registry.migrate_component(d),
             _ => registry.register_dynamic(d),
         }
         .map_err(ecs)?;
@@ -369,7 +411,18 @@ impl Scope<'_, '_> {
         Ok(f64::from(id.0))
     }
 
-    fn register_channel(&mut self, json: &str) -> Result<f64, Fail> {
+    /// Both parts declared their components: the rows of those with a new layout migrate.
+    pub(crate) fn migrate_declared(&mut self) -> Result<(), Fail> {
+        let Scope::Load { ctx, pending, .. } = self else {
+            return Ok(());
+        };
+        for d in pending.take().unwrap_or_default() {
+            ctx.registry().migrate_component(d).map_err(ecs)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn register_channel(&mut self, json: &str) -> Result<f64, Fail> {
         let Scope::Load { ctx, .. } = self else {
             return Err(phase("channel()"));
         };
@@ -378,7 +431,7 @@ impl Scope<'_, '_> {
         Ok(f64::from(id.0))
     }
 
-    fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn blob_id(&mut self, name: &str) -> Result<f64, Fail> {
         if let Scope::Chunk { .. } | Scope::Read { .. } = self {
             let id = self.reader().blob_id(name);
             let id = id.ok_or_else(|| (status::NOT_FOUND, format!("no blob named `{name}`")))?;
@@ -387,7 +440,7 @@ impl Scope<'_, '_> {
         Ok(f64::from(self.registry("blob()")?.register_blob(name).0))
     }
 
-    fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn singleton(&mut self, name: &str) -> Result<f64, Fail> {
         let e = match self {
             Scope::Chunk { .. } | Scope::Read { .. } => self
                 .reader()
@@ -398,7 +451,7 @@ impl Scope<'_, '_> {
         Ok(e.to_bits() as f64)
     }
 
-    fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
+    pub(crate) fn symbol_intern(&mut self, name: &str) -> Result<f64, Fail> {
         Ok(f64::from(self.registry("symbol()")?.intern(name).0))
     }
 
@@ -409,6 +462,23 @@ impl Scope<'_, '_> {
     }
 
     fn register_system(&mut self, json: &str, index: u32) -> Result<f64, Fail> {
+        self.system(json, index, None)
+    }
+
+    /// Registers the system the Rust part of a module crate of Rust and TypeScript describes
+    /// in `json`: its chunks go to the library's `run_chunk` with id `system`.
+    pub(crate) fn register_rust_system(&mut self, json: &str, system: u32) -> Result<f64, Fail> {
+        // No script function has the index: the system runs only from the library.
+        self.system(json, u32::MAX, Some((system, Vec::new())))
+    }
+
+    /// A system of the script's `index`, or of the Rust part when `rust` gives its id.
+    fn system(
+        &mut self,
+        json: &str,
+        index: u32,
+        rust: Option<(u32, Vec<u8>)>,
+    ) -> Result<f64, Fail> {
         let Scope::Load {
             ctx, owned, host, ..
         } = self
@@ -416,7 +486,10 @@ impl Scope<'_, '_> {
             return Err(phase("system()"));
         };
         let mut v = parse(json)?;
-        let compiled = compiled(host, ctx.registry(), &mut v)?;
+        let compiled = match rust {
+            Some(r) => Some(r),
+            None => compiled(host, ctx.registry(), &mut v)?,
+        };
         let mut desc = luna_app::parse_system(ctx.registry(), &v).map_err(invalid)?;
         ctx.check_declaration(&desc, owned)
             .map_err(|e| (status::DENIED, e.to_string()))?;
@@ -448,6 +521,38 @@ impl Scope<'_, '_> {
             host.invoke(index, compiled.as_ref(), app, args)
         })
         .map_err(|e| cap(e.into()))?;
+        Ok(0.0)
+    }
+
+    /// Registers the capability the Rust part of a module crate of Rust and TypeScript
+    /// describes in `json`: its calls go to the library's `invoke` with id `capability`.
+    pub(crate) fn register_rust_capability(
+        &mut self,
+        json: &str,
+        capability: u32,
+    ) -> Result<f64, Fail> {
+        let Scope::Load { ctx, host, .. } = self else {
+            return Err(phase("capability()"));
+        };
+        let desc = CapabilityDesc::from_json(&parse(json)?).map_err(invalid)?;
+        let host = host.clone();
+        ctx.capability(desc, move |app, args| {
+            host.invoke_rust(capability, app, args)
+        })
+        .map_err(|e| cap(e.into()))?;
+        Ok(0.0)
+    }
+
+    /// Provides the table `text` describes for the Rust part of a module crate of Rust and
+    /// TypeScript: its calls go to the library's `api_call` with id `api`.
+    pub(crate) fn provide_rust_api(&mut self, text: &str, api: u32) -> Result<f64, Fail> {
+        let Scope::Load { ctx, host, .. } = self else {
+            return Err(phase("api.provide()"));
+        };
+        ApiDesc::parse(text).map_err(|e| invalid(e.to_string()))?;
+        let host = host.clone();
+        ctx.provide_api(text, move |call| host.serve_rust(api, call))
+            .map_err(|e| cap(e.into()))?;
         Ok(0.0)
     }
 

@@ -394,6 +394,50 @@ const EXAMPLES: [Example; 3] = [
     ),
 ];
 
+/// The mixed module `game.armor`'s manifest and TypeScript files; its Rust part is linked in.
+const ARMOR_MANIFEST: &str = include_str!("../../mixed/armor/armor.luna");
+const ARMOR: [(&str, &str); 2] = [
+    ("armor.ts", include_str!("../../mixed/armor/armor.ts")),
+    (
+        "armor.test.ts",
+        include_str!("../../mixed/armor/armor.test.ts"),
+    ),
+];
+
+/// An App of its own with the mixed module `game.armor`: its Rust part from the library linked
+/// in, its TypeScript compiled in the same library or interpreted, as `form` says.
+fn armor_app(form: luna::luna_script::Form) -> luna::App {
+    use luna::luna_script::{Library, add_library, load_files, set_form};
+    let mut app = script_app(luna::luna_script::JIT_OFF);
+    let library = Library::Linked(luna_example_armor::linked());
+    add_library(&mut app, "game.armor", library);
+    set_form(&mut app, "game.armor", form).expect("the armor's library is named");
+    load_files(&mut app, ARMOR_MANIFEST, "armor.ts", ARMOR).expect("the armor module");
+    app
+}
+
+/// The mixed module's tests in `form`, and what its capability's handler runs as and returns.
+fn armor_checks(form: luna::luna_script::Form) -> (Result<usize, Vec<String>>, serde_json::Value) {
+    use luna::luna_script::testing::run_script_tests;
+    let ran = run_script_tests(|| armor_app(form), "game.armor", ARMOR);
+    let mut app = armor_app(form);
+    let args = serde_json::json!({ "module": "game.armor" });
+    let described = app.invoke("script.describe", args).unwrap_or_default();
+    let all = described["functions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let key = "armor.ts#load/capability[armor.damage.get]";
+    let handler = all.into_iter().find(|f| f["key"] == key);
+    let args = serde_json::json!({ "reduction": 0.5, "amount": 10 });
+    let taken = app.invoke("armor.damage.get", args).ok();
+    let handler = handler.map_or(serde_json::Value::Null, |f| f["form"].clone());
+    (
+        ran,
+        serde_json::json!({ "handler": handler, "taken": taken }),
+    )
+}
+
 /// An App of its own with the script host and example `e`, whose typed functions run as `jit`
 /// says (`ScriptSettings.jit`), or from `library`.
 fn example_app(e: &Example, jit: u32, library: Option<LinkedModule>) -> luna::App {
@@ -433,14 +477,17 @@ fn orbit_hash(app: &mut luna::App) -> String {
     format!("{hash:016x}")
 }
 
-/// Runs the example script modules' tests (the counter, the orbit and the TypeScript gameplay
-/// module `game.combat`) on the browser backend and on QuickJS-NG in the engine module, and steps the `platform` orbit example 200 fixed steps with 300 bodies on
-/// each, hashing the snapshot of its tree (FNV-1a). Returns the JSON of `ran`, `problems` and
-/// `orbit`, the hash by backend. The browser smoke calls it from the page.
+/// Runs the example script modules' tests (the counter, the orbit, the TypeScript gameplay
+/// module `game.combat`, and the mixed module `game.armor` compiled and interpreted) on the
+/// browser backend and on QuickJS-NG in the engine module, and steps the `platform` orbit
+/// example 200 fixed steps with 300 bodies on each, hashing the snapshot of its tree (FNV-1a).
+/// Returns the JSON of `ran`, `problems`, `orbit`, the hash by backend, and `armor`, by form
+/// what the armor's capability handler runs as and returns. The browser smoke calls it from
+/// the page.
 #[wasm_bindgen]
 pub fn script_tests() -> String {
-    use luna::luna_script::JIT_OFF;
     use luna::luna_script::testing::{Backend, run_script_tests, with_backend};
+    use luna::luna_script::{Form, JIT_OFF};
     let mut ran = 0;
     let mut problems = Vec::new();
     for e in &EXAMPLES {
@@ -448,6 +495,18 @@ pub fn script_tests() -> String {
             Ok(n) => ran += n,
             Err(p) => problems.extend(p),
         }
+    }
+    let mut armor = serde_json::Map::new();
+    for (form, name) in [
+        (Form::Compiled, "compiled"),
+        (Form::Interpreted, "interpreted"),
+    ] {
+        let (tests, checked) = armor_checks(form);
+        match tests {
+            Ok(n) => ran += n,
+            Err(p) => problems.extend(p),
+        }
+        armor.insert(name.into(), checked);
     }
     let orbit = |backend: Backend| {
         with_backend(backend, || {
@@ -458,6 +517,7 @@ pub fn script_tests() -> String {
         "ran": ran,
         "problems": problems,
         "orbit": { "browser": orbit(Backend::Browser), "quickjs": orbit(Backend::QuickJs) },
+        "armor": armor,
     })
     .to_string()
 }
