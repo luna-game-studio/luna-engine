@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod bigint;
 mod boolean;
 mod error;
 mod function;
@@ -50,6 +51,7 @@ pub(crate) fn install(rt: &mut Runtime) {
     symbol::install(rt);
     math::install(rt);
     number::install(rt);
+    bigint::install(rt);
     // Last: the global object names what the others made.
     global::install(rt);
 }

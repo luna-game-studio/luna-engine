@@ -646,7 +646,7 @@ pub fn sample(scope: &[String], count: usize) -> Vec<String> {
 
 /// The syntax the compiler refuses as not supported yet, as its message names it, with the
 /// slice that brings it.
-const LATER_SYNTAX: [(&str, &str); 18] = [
+const LATER_SYNTAX: [(&str, &str); 17] = [
     ("destructuring", "B1"),
     ("spread", "B1"),
     ("iteration over an object", "B1"),
@@ -659,7 +659,6 @@ const LATER_SYNTAX: [(&str, &str); 18] = [
     ("an async function", "B4"),
     ("a function declared as a statement's body", "B5"),
     ("an initializer in a for-in head", "B5"),
-    ("a BigInt", "C2"),
     ("a regular expression", "R3"),
     ("with", "M2"),
     ("a module's syntax", "M1"),

@@ -195,6 +195,10 @@ impl Runtime {
     /// The Number ToNumeric of `value` gives, a BigInt converted to the nearest Number:
     /// what `Number(value)` gives.
     pub(crate) fn to_number_from_numeric(&mut self, value: &Value) -> Result<f64, Exception> {
-        self.to_number(value)
+        let primitive = self.to_primitive(value, crate::interp::Hint::Number)?;
+        match crate::bigint::BigInt::from_value(&primitive) {
+            Some(big) => Ok(crate::bigint::to_f64(&big.limbs())),
+            None => self.to_number(&primitive),
+        }
     }
 }

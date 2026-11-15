@@ -68,6 +68,11 @@ pub const EDGES: &[&str] = &[
     "({ [Symbol.toPrimitive]: function (hint) { return hint; } })",
     "Symbol.for(\"s\")",
     "(function f(a) { return a; })",
+    "0n",
+    "1n",
+    "-1n",
+    "(2n ** 64n)",
+    "(-(2n ** 63n) - 1n)",
 ];
 
 /// How an operator is written around its operands.
@@ -225,6 +230,14 @@ const CALLS: &[&str] = &[
     "Math.f16round(@)",
     "Math.clz32(@)",
     "Math.imul(@, @)",
+    "BigInt(@)",
+    "BigInt.asIntN(64, @)",
+    "BigInt.asUintN(@, @)",
+    "BigInt(@).toString(@)",
+    "BigInt(@).toString(36)",
+    "Object(@) + 1n",
+    "-(@) * (@ - 3n)",
+    "(@) ** 3n",
 ];
 /// The property names objects are given.
 const PROPERTIES: &[&str] = &["a", "b", "c", "d", "e"];

@@ -408,6 +408,7 @@ fn long_work() -> Vec<(&'static str, String, String)> {
             "var x = -5e-324;",
             "for (var i = 0; i < 3000; i++) x.toString(2);",
         ),
+        ("BigInt arithmetic and conversions", "", "2n ** 1000000n;"),
     ];
     cases
         .into_iter()
@@ -444,5 +445,21 @@ fn every_long_built_in_stops_on_a_small_budget() {
         host.rt.refuel(10_000);
         let thrown = host.run("work.js", &work).unwrap_err();
         assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{name}");
+    }
+}
+
+#[test]
+fn a_large_bigint_s_power_and_its_text_stop_on_a_small_budget() {
+    for (setup, work) in [
+        ("", "2n ** 1000000n;"),
+        ("var big = 7n ** 20000n;", "big.toString();"),
+        ("var big = 7n ** 20000n;", "big.toString(3);"),
+        ("var text = String(7n ** 20000n);", "BigInt(text);"),
+    ] {
+        let mut host = Host::new();
+        host.run("setup.js", setup).unwrap();
+        host.rt.refuel(10_000);
+        let thrown = host.run("work.js", work).unwrap_err();
+        assert_eq!(thrown.terminated, Some(Terminated::Fuel), "{work}");
     }
 }

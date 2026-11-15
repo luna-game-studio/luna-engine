@@ -1,7 +1,11 @@
 //! ECMA-262's abstract operations on values: the conversions, the comparisons, and reading
 //! and writing a property of any value.
 
+use std::cmp::Ordering;
+
+use super::bigint::{Numeric, bigint_equal};
 use crate::atom::{Atom, Key, Name, Symbol};
+use crate::bigint::BigInt;
 use crate::heap::Value;
 use crate::limits::{BYTES_PER_UNIT, MAX_STRING_LENGTH, Terminated};
 use crate::object::{Class, JsObject, Object};
@@ -26,6 +30,7 @@ enum Type {
     Number,
     String,
     Symbol,
+    BigInt,
     Object,
 }
 
@@ -42,6 +47,8 @@ fn type_of(value: &Value) -> Type {
         Type::String
     } else if Symbol::from_value(value).is_some() {
         Type::Symbol
+    } else if value.is::<BigInt>() {
+        Type::BigInt
     } else {
         Type::Undefined
     }
@@ -81,6 +88,9 @@ impl Runtime {
         if let Some(string) = JsString::from_value(value) {
             return format!("{string:?}");
         }
+        if let Some(big) = BigInt::from_value(value) {
+            return format!("{}n", crate::bigint::to_string(&big.limbs(), 10));
+        }
         match value.as_number() {
             Some(number) => number_to_string(number),
             None if value.is::<JsObject>() => format!("an {}", self.describe(self.type_of(value))),
@@ -95,6 +105,9 @@ impl Runtime {
         }
         if let Some(string) = JsString::from_value(value) {
             return !string.is_empty();
+        }
+        if let Some(big) = BigInt::from_value(value) {
+            return !big.is_zero();
         }
         value
             .as_boolean()
@@ -152,6 +165,7 @@ impl Runtime {
                 Ok(string_to_number(&string))
             }
             Type::Symbol => Err(self.type_error("cannot convert a symbol to a number")),
+            Type::BigInt => Err(self.type_error("cannot convert a BigInt to a number")),
             Type::Object | Type::Number => {
                 let primitive = self.to_primitive(value, Hint::Number)?;
                 self.to_number(&primitive)
@@ -173,6 +187,10 @@ impl Runtime {
             Type::Boolean if value.as_boolean() == Some(true) => Atom::TRUE,
             Type::Boolean => Atom::FALSE,
             Type::Symbol => return Err(self.type_error("cannot convert a symbol to a string")),
+            Type::BigInt => {
+                let big = BigInt::from_value(value).expect("a BigInt");
+                return self.bigint_to_string(&big, 10);
+            }
             _ => {
                 let primitive = self.to_primitive(value, Hint::String)?;
                 return self.to_string(&primitive);
@@ -206,6 +224,7 @@ impl Runtime {
             Type::String => Intrinsic::StringPrototype,
             Type::Symbol => Intrinsic::SymbolPrototype,
             Type::Number => Intrinsic::NumberPrototype,
+            Type::BigInt => Intrinsic::BigIntPrototype,
             _ => Intrinsic::ObjectPrototype,
         });
         proto.to_ref().expect("the realm has the prototype")
@@ -221,6 +240,7 @@ impl Runtime {
             Type::Number => Class::Number(value.clone()),
             Type::String => Class::String(value.clone()),
             Type::Symbol => Class::Symbol(value.clone()),
+            Type::BigInt => Class::BigInt(value.clone()),
             _ => {
                 let message = format!("cannot convert {} to an object", self.show(value));
                 return Err(self.type_error(&message));
@@ -239,6 +259,7 @@ impl Runtime {
             Type::Number => Atom::NUMBER,
             Type::String => Atom::STRING,
             Type::Symbol => Atom::SYMBOL,
+            Type::BigInt => Atom::BIGINT,
             Type::Object if self.is_callable(value) => Atom::FUNCTION,
             Type::Object => Atom::OBJECT,
         }
@@ -250,7 +271,10 @@ impl Runtime {
             (Some(x), Some(y)) => x == y,
             (None, None) => match (JsString::from_value(a), JsString::from_value(b)) {
                 (Some(x), Some(y)) => x == y,
-                _ => a.bits() == b.bits(),
+                _ => match (BigInt::from_value(a), BigInt::from_value(b)) {
+                    (Some(x), Some(y)) => bigint_equal(&x, &y),
+                    _ => a.bits() == b.bits(),
+                },
             },
             _ => false,
         }
@@ -267,6 +291,14 @@ impl Runtime {
             _ if nullish(&left) || nullish(&right) => nullish(&left) && nullish(&right),
             (Type::Number, Type::String) | (Type::String, Type::Number) => {
                 self.to_number(a)? == self.to_number(b)?
+            }
+            (Type::BigInt, Type::String | Type::Number) => {
+                let big = BigInt::from_value(a).expect("a BigInt");
+                self.bigint_compare(&big, b)? == Some(Ordering::Equal)
+            }
+            (Type::String | Type::Number, Type::BigInt) => {
+                let big = BigInt::from_value(b).expect("a BigInt");
+                self.bigint_compare(&big, a)? == Some(Ordering::Equal)
             }
             (Type::Boolean, _) => {
                 let number = Value::number(self.to_number(a)?);
@@ -309,8 +341,27 @@ impl Runtime {
         if let (Some(x), Some(y)) = (JsString::from_value(&a), JsString::from_value(&b)) {
             return Ok(Some(x < y));
         }
-        let (x, y) = (self.to_number(&a)?, self.to_number(&b)?);
-        Ok(x.partial_cmp(&y).map(|order| order.is_lt()))
+        if let Some(big) = BigInt::from_value(&a)
+            && JsString::from_value(&b).is_some()
+        {
+            return Ok(self.bigint_compare(&big, &b)?.map(Ordering::is_lt));
+        }
+        if let Some(big) = BigInt::from_value(&b)
+            && JsString::from_value(&a).is_some()
+        {
+            return Ok(self.bigint_compare(&big, &a)?.map(Ordering::is_gt));
+        }
+        let order = match (self.to_numeric(&a)?, self.to_numeric(&b)?) {
+            (Numeric::Number(x), Numeric::Number(y)) => x.partial_cmp(&y),
+            (Numeric::BigInt(x), Numeric::BigInt(y)) => {
+                self.bigint_compare(&x, &y.into())?
+            }
+            (Numeric::BigInt(x), Numeric::Number(y)) => crate::bigint::cmp_f64(&x.limbs(), y),
+            (Numeric::Number(x), Numeric::BigInt(y)) => {
+                crate::bigint::cmp_f64(&y.limbs(), x).map(Ordering::reverse)
+            }
+        };
+        Ok(order.map(Ordering::is_lt))
     }
 
     /// The two strings one after the other. Copying them is charged a unit of fuel per 64
@@ -357,7 +408,22 @@ impl Runtime {
             let (a, b) = (self.to_string(&a)?, self.to_string(&b)?);
             return Ok(self.concat(&a, &b)?.into());
         }
-        Ok(Value::number(self.to_number(&a)? + self.to_number(&b)?))
+        self.numeric(crate::bytecode::Op::Add, &a, &b)
+    }
+
+    /// An arithmetic or bitwise operator on two values: ToNumeric of each, then Numbers'
+    /// or BigInts' operator; a `TypeError` for a Number with a BigInt.
+    pub(crate) fn numeric(
+        &mut self,
+        op: crate::bytecode::Op,
+        a: &Value,
+        b: &Value,
+    ) -> Result<Value, Exception> {
+        match (self.to_numeric(a)?, self.to_numeric(b)?) {
+            (Numeric::Number(x), Numeric::Number(y)) => Ok(super::number_operator(op, x, y)),
+            (Numeric::BigInt(x), Numeric::BigInt(y)) => self.bigint_binary(op, &x, &y),
+            _ => Err(self.type_error("cannot mix a BigInt and a Number in arithmetic")),
+        }
     }
 
     /// The property `atom` of any value: GetV.

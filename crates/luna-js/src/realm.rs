@@ -52,11 +52,13 @@ pub enum Intrinsic {
     NumberPrototype,
     ParseInt,
     ParseFloat,
+    BigInt,
+    BigIntPrototype,
 }
 
 impl Intrinsic {
     /// How many intrinsics a realm's table has room for.
-    const COUNT: usize = Intrinsic::ParseFloat as usize + 1;
+    const COUNT: usize = Intrinsic::BigIntPrototype as usize + 1;
 }
 
 /// The prototypes of `Error` and of the native errors.

@@ -8,6 +8,7 @@ use oxc_syntax::operator::{
 
 use super::{Compiled, Compiler, Var, utf16};
 use crate::bytecode::{CodeKind, Op, Reg};
+use crate::front::SyntaxError;
 use crate::interp::number_to_string;
 
 fn binary_op(operator: BinaryOperator) -> Op {
@@ -163,6 +164,12 @@ impl<'a> Compiler<'a, '_> {
             }
             Expression::NullLiteral(_) => self.emit(Op::LoadNull, &[dst]),
             Expression::NumericLiteral(literal) => self.load_number(number_of(literal), dst),
+            Expression::BigIntLiteral(literal) => {
+                let limbs = bigint_of(literal)?;
+                let value = self.rt.heap.alloc(crate::bigint::BigInt::from_limbs(limbs));
+                let constant = self.f().b.constant(crate::bytecode::Constant::Value(value.into()));
+                self.emit(Op::LoadConst, &[dst, constant]);
+            }
             Expression::StringLiteral(literal) => {
                 let units: Vec<u16> = literal.value.encode_utf16().collect();
                 self.load_string(&units, dst);
@@ -479,6 +486,9 @@ impl<'a> Compiler<'a, '_> {
                 PropertyKey::NumericLiteral(literal) => {
                     Some(utf16(&number_to_string(number_of(literal))))
                 }
+                PropertyKey::BigIntLiteral(literal) => {
+                    Some(utf16(&crate::bigint::to_string(&bigint_of(literal)?, 10)))
+                }
                 key => return self.unsupported("this property key", key.span()),
             };
             // A key that is computed is evaluated before the value.
@@ -735,10 +745,18 @@ fn number_of(literal: &oxc_ast::ast::NumericLiteral) -> f64 {
     }
 }
 
+/// The limbs a BigInt literal spells, read from its source text by `luna-js-num`.
+fn bigint_of(literal: &oxc_ast::ast::BigIntLiteral) -> Result<crate::bigint::Limbs, SyntaxError> {
+    let raw = literal.raw.as_deref().unwrap_or(literal.value.as_str());
+    let units: Vec<u16> = raw.trim_end_matches('n').encode_utf16().collect();
+    let too_large = || SyntaxError::new("the BigInt literal is larger than 2^20 bits", literal.span.start);
+    let (_, radix, digits) = luna_js_num::integer_text(&units, true).ok_or_else(too_large)?;
+    crate::bigint::from_digits(radix, &digits).map_err(|_| too_large())
+}
+
 /// What an expression the compiler does not take yet is called.
 fn expression_name(e: &Expression) -> &'static str {
     match e {
-        Expression::BigIntLiteral(_) => "a BigInt",
         Expression::RegExpLiteral(_) => "a regular expression",
         Expression::ClassExpression(_) => "a class",
         Expression::TaggedTemplateExpression(_) => "a tagged template",

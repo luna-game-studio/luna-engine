@@ -1,7 +1,7 @@
 // The own property keys, in order, of the global object and of every intrinsic of ECMA-262
 // clauses 19 and 20: Object, Function, Boolean, Symbol, Error, the native errors and
 // AggregateError, each with its prototype, and %ThrowTypeError%; and of those of the later
-// clauses luna-js has: Number, Math. ECMA-262 orders an
+// clauses luna-js has: Number, Math, BigInt. ECMA-262 orders an
 // object's keys by when each was created and leaves the order an implementation creates
 // an intrinsic's properties in to it; luna-js creates them in official QuickJS's order.
 //
@@ -49,7 +49,7 @@ list("globalThis", globalThis, [
     "[Symbol.toStringTag]",
 ], [
     "Iterator", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent",
-    "escape", "unescape", "eval", "Reflect", "BigInt", "Date", "RegExp", "JSON",
+    "escape", "unescape", "eval", "Reflect", "Date", "RegExp", "JSON",
     "Proxy", "Map", "Set", "WeakMap", "WeakSet", "ArrayBuffer", "SharedArrayBuffer",
     "Uint8ClampedArray", "Int8Array", "Uint8Array", "Int16Array", "Uint16Array",
     "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array", "Float16Array",
@@ -82,6 +82,8 @@ list("a bound function", (function f(a, b) {}).bind(null, 1), [], []);
 list("Number", Number, [], []);
 list("Number.prototype", Number.prototype, [], []);
 list("Math", Math, ["sumPrecise"], []);
+list("BigInt", BigInt, [], []);
+list("BigInt.prototype", BigInt.prototype, [], []);
 
 list("an error", new Error("m"), ["stack"], []);
 list("an error without a message", new Error(), ["stack"], []);

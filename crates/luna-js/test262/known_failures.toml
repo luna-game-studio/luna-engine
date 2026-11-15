@@ -278,6 +278,7 @@
 "test/built-ins/Reflect/ownKeys/target-is-not-object-throws.js" = "C10"
 
 ["the global Proxy"]
+"test/built-ins/Array/prototype/toString/non-callable-join-string-tag.js" = "C10"
 "test/built-ins/Object/entries/observable-operations.js" = "C10"
 "test/built-ins/Proxy/defineProperty/trap-is-not-callable.js" = "C10"
 "test/built-ins/Proxy/has/call-in-prototype-index.js" = "C10"
@@ -301,12 +302,6 @@
 
 ["the global WeakRef"]
 "test/built-ins/Object/seal/seal-weakref.js" = "C12"
-
-["a BigInt"]
-"test/built-ins/Array/prototype/toString/non-callable-join-string-tag.js" = "C2"
-"test/built-ins/BigInt/prototype/toString/string-is-code-units-of-decimal-digits-only.js" = "C2"
-"test/built-ins/DataView/prototype/getBigInt64/toindex-byteoffset-wrapped-values.js" = "C2"
-"test/language/expressions/less-than/bigint-and-bigint.js" = "C2"
 
 ["the built-in String"]
 "test/built-ins/String/fromCharCode/touint16-tonumber-throws-valueof.js" = "C3"
@@ -337,6 +332,7 @@
 ["the global ArrayBuffer"]
 "test/built-ins/ArrayBuffer/length.js" = "C5"
 "test/built-ins/ArrayBuffer/prototype/slice/descriptor.js" = "C5"
+"test/built-ins/DataView/prototype/getBigInt64/toindex-byteoffset-wrapped-values.js" = "C5"
 "test/built-ins/DataView/prototype/getFloat64/toindex-byteoffset.js" = "C5"
 "test/built-ins/DataView/prototype/getUint32/detached-buffer.js" = "C5"
 "test/built-ins/DataView/prototype/setUint8/return-abrupt-from-tonumber-value-symbol.js" = "C5"

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bigint;
 mod convert;
 mod for_in;
 
@@ -837,7 +838,13 @@ impl Runtime {
                 return Ok(Value::int32(result));
             }
         }
-        let number = self.to_number(value)?;
+        let number = match op {
+            Op::Plus => self.to_number(value)?,
+            _ => match self.to_numeric(value)? {
+                bigint::Numeric::Number(number) => number,
+                bigint::Numeric::BigInt(big) => return self.bigint_unary(op, big),
+            },
+        };
         Ok(match op {
             Op::Neg => Value::number(-number),
             Op::Inc => Value::number(number + 1.0),
@@ -885,9 +892,15 @@ impl Runtime {
         if op == Op::Add {
             return self.add(a, b);
         }
-        let (x, y) = (self.to_number(a)?, self.to_number(b)?);
+        self.numeric(op, a, b)
+    }
+}
+
+/// The arithmetic or bitwise operator `op` on two Numbers.
+pub(crate) fn number_operator(op: Op, x: f64, y: f64) -> Value {
+    {
         let shift = to_uint32(y) & 31;
-        Ok(match op {
+        match op {
             Op::Sub => Value::number(x - y),
             Op::Mul => Value::number(x * y),
             Op::Div => Value::number(x / y),
@@ -899,7 +912,8 @@ impl Runtime {
             Op::Shl => Value::int32(to_int32(x) << shift),
             Op::Shr => Value::int32(to_int32(x) >> shift),
             Op::UShr => length_value(to_uint32(x) >> shift),
+            Op::Add => Value::number(x + y),
             _ => unreachable!("{} is not a binary operator", op.name()),
-        })
+        }
     }
 }

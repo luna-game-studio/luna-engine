@@ -9,8 +9,8 @@ use luna_js::object::{Call, Descriptor, Flags};
 use luna_js::testing::Host;
 
 /// Programs that loop, call, close over, build strings, objects and lists of keys, throw,
-/// and convert numbers.
-pub const PROGRAMS: [&str; 7] = [
+/// convert numbers, and compute with BigInts.
+pub const PROGRAMS: [&str; 8] = [
     "var s = 0; for (var i = 0; i < 10000; i++) { for (var j = 0; j < 10; j++) s += j; }",
     "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(18);",
     "var add = function (a) { return function (b) { return a + b; }; };
@@ -21,6 +21,7 @@ pub const PROGRAMS: [&str; 7] = [
     "var lines = 0; function f(d) { if (d) return f(d - 1); try { null.x; } catch (e) { lines += e.stack.length; } }
      for (var i = 0; i < 200; i++) f(20);",
     "var n = 0; for (var i = 0; i < 3000; i++) n += parseFloat('1.5e' + (i % 300)) + +('' + i) + parseInt('ff', 16);",
+    "var f = 1n; for (var i = 1n; i < 400n; i++) f *= i; var t = f.toString(7); var g = BigInt(String(f)) / (f >> 300n); t.length;",
 ];
 
 /// The fuel each of [`PROGRAMS`] used.

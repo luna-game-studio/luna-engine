@@ -8,6 +8,7 @@
 mod array;
 mod function;
 
+use crate::bigint::BigInt;
 use crate::atom::{Atom, Key, Name, array_index};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
 use crate::interp::VarRef;
@@ -236,7 +237,10 @@ pub fn same_value(a: &Value, b: &Value) -> bool {
     }
     match (JsString::from_value(a), JsString::from_value(b)) {
         (Some(x), Some(y)) => x == y,
-        _ => a.bits() == b.bits(),
+        _ => match (BigInt::from_value(a), BigInt::from_value(b)) {
+            (Some(x), Some(y)) => x.limbs() == y.limbs(),
+            _ => a.bits() == b.bits(),
+        },
     }
 }
 
