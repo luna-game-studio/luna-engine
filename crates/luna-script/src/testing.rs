@@ -91,6 +91,13 @@ pub(crate) fn jit_failed(why: String) {
 )]
 pub(crate) fn jit_landed(times: &[std::time::Duration]) {
     JIT_TIMES.with_borrow_mut(|all| all.extend(times));
+    JIT_COMPILES.set(JIT_COMPILES.get() + times.len());
+}
+
+/// How many functions the typed-tier code that landed on this thread compiled; a function
+/// that keeps its code across a reload is not compiled again.
+pub fn jit_compiles() -> usize {
+    JIT_COMPILES.get()
 }
 
 /// How long each function of the typed-tier code that landed on this thread took to compile,
@@ -107,6 +114,7 @@ pub fn jit_failures() -> Vec<String> {
 thread_local! {
     static JIT: Cell<Option<Jit>> = const { Cell::new(None) };
     static JIT_FAILURES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static JIT_COMPILES: Cell<usize> = const { Cell::new(0) };
     static JIT_TIMES: RefCell<Vec<std::time::Duration>> = const { RefCell::new(Vec::new()) };
     pub(crate) static CALLS: Cell<u64> = const { Cell::new(0) };
     pub(crate) static CAPTURES: Cell<u64> = const { Cell::new(0) };

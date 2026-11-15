@@ -31,6 +31,8 @@ pub mod testing;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 mod tier;
 mod transform;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -82,11 +84,14 @@ pub const JIT_OFF: u32 = 2;
 luna_ecs::component! {
     /// How `luna.script` runs script modules, on its singleton: `trust` is [`TRUST_OWN`] or
     /// [`TRUST_NONE`], read when a script module is added; `eval` is 0 (off) or 1; `jit` is
-    /// [`JIT_BY_BUILD`], [`JIT_ON`] or [`JIT_OFF`], read when a script module loads.
+    /// [`JIT_BY_BUILD`], [`JIT_ON`] or [`JIT_OFF`], read when a script module loads;
+    /// `watch_ms` is how often, natively, the files of loaded trusted script modules are
+    /// looked at for a save that reloads their module (0, the default, never).
     pub struct ScriptSettings {
         pub trust: u32,
         pub eval: u32,
         pub jit: u32,
+        pub watch_ms: u32,
     }
 }
 
@@ -96,6 +101,7 @@ impl Default for ScriptSettings {
             trust: TRUST_OWN,
             eval: 0,
             jit: JIT_BY_BUILD,
+            watch_ms: 0,
         }
     }
 }
@@ -139,6 +145,18 @@ impl Module for ScriptHost {
         registry.register_blob(LIBRARIES);
         if registry.get::<ScriptSettings>(e).is_none() {
             registry.insert(e, (ScriptSettings::default(),));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let watch = Arc::new(std::sync::Mutex::new(watch::Watch::default()));
+            watch::serve(ctx.registry(), &watch);
+            let desc = luna_ecs::SystemDesc {
+                exclusive: true,
+                ..luna_ecs::SystemDesc::new(watch::WATCH, luna_ecs::Stage::Last)
+            };
+            ctx.system(desc, move |registry, _: &mut luna_ecs::QueryState<()>| {
+                watch::poll(registry, &watch)
+            })?;
         }
         ctx.capability(
             CapabilityDesc {
@@ -386,6 +404,21 @@ pub(crate) fn record(registry: &mut Registry, module: &str, status: Value) {
     all.insert(module.to_string(), status);
     let bytes = serde_json::to_vec(&all).expect("JSON serializes");
     registry.set_blob(host, blob, bytes);
+}
+
+/// Makes `why` the error `script.list` shows of module `module`, whatever else it shows.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_error(registry: &mut Registry, module: &str, why: String) {
+    let known = registry
+        .find_singleton(MODULE)
+        .zip(registry.blob_id(SCRIPTS));
+    let blob = known.and_then(|(e, b)| registry.blob(e, b));
+    let all: Option<Value> = blob.and_then(|b| serde_json::from_slice(b).ok());
+    let mut status = all.map_or(Value::Null, |a| a[module].clone());
+    if status.is_object() {
+        status["error"] = Value::String(why);
+        record(registry, module, status);
+    }
 }
 
 #[cfg(feature = "module")]

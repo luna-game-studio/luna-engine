@@ -1,0 +1,36 @@
++++
+id = "op.script.develop"
+summary = "Develop a script module with the typed tier: save a file, the module reloads at the next frame, and its typed functions run compiled code without a build."
+keywords = ["script", "typescript", "reload", "watch", "jit", "typed tier", "save", "hot reload"]
+refs = ["script.list", "script.describe", "module.reload"]
++++
+
+Edit a script module while the game runs, at the speed of compiled code and without building
+its library.
+
+1. Turn watching on: set `watch_ms` of `luna-script::ScriptSettings` on the `luna.script`
+   singleton to how often the module's files are looked at, in milliseconds (the example projects
+   use 250 in debug builds; 0, the default, is off). Watching is native only and covers trusted
+   script modules loaded from a directory.
+2. Save a file. At the next frame boundary the module unloads and loads again: the Registry's
+   data stays, the module's own variables are the new load's, and `load()` runs again. A save that
+   does not read (a syntax error, an import the manifest does not allow) leaves the module
+   running as it was; `script.list` shows the error with its file, line and column until the
+   next save.
+3. In a build with the typed tier (`jit` of `luna-script::ScriptSettings`: on in debug builds
+   unless it is set), the functions `luna-tsc` types completely are compiled in memory at each
+   load. `script.list` counts them as `jit`, and `script.describe` of the module lists every
+   function with its `form`: `jit`, `compiled` (linked from the module's library), `stale` or
+   `interpreted`.
+4. After a save, the functions you edited and the functions that call them run interpreted
+   while their new code compiles on another thread, and switch to it at a frame boundary, a few
+   milliseconds later. Every other function keeps the code it had. Results are the same before
+   and after the switch.
+5. A sandboxed module (`trust` 1) and `script.eval` never use the typed tier, and a sandboxed
+   module is not watched.
+
+## Example
+
+```invoke
+[{"id": "script.list", "args": {}}]
+```

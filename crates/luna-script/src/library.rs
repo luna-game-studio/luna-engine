@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use luna_abi::{LinkedModule, status};
 use luna_app::{App, HostScope, NativeLibrary, with_handle};
@@ -208,7 +208,7 @@ impl Type {
 pub(crate) struct Function {
     pub(crate) key: String,
     /// `None` for an interpreted function the library calls through the trampoline.
-    fingerprint: Option<u64>,
+    pub(crate) fingerprint: Option<u64>,
     /// `system`, `handler`, `api_entry`, `helper` or `script`.
     pub(crate) kind: String,
     pub(crate) id: u32,
@@ -257,7 +257,7 @@ impl Function {
     }
 
     /// Its parameters' and result's letters, `"enn:n"`; `None` if one does not cross.
-    fn sig(&self) -> Option<String> {
+    pub(crate) fn sig(&self) -> Option<String> {
         let params: Option<String> = self.params.iter().map(Type::code).collect();
         Some(format!("{}:{}", params?, self.result.code()?))
     }
@@ -304,8 +304,8 @@ pub(crate) trait Code: Send + Sync {
     /// Runs function `function` with `args` encoded by its parameters: the length of its
     /// encoded result in `out`, or a negative status.
     fn call(&self, function: u32, handle: u64, args: &[u8], out: &mut [u8]) -> i32;
-    /// Whether its functions can run: the typed tier's do once their code landed.
-    fn ready(&self) -> bool {
+    /// Whether function `id` can run: the typed tier's do once their code landed.
+    fn ready(&self, _id: u32) -> bool {
         true
     }
     /// At a frame boundary: links code that finished compiling.
@@ -351,7 +351,14 @@ pub(crate) struct Linked {
     pub(crate) keys: HashMap<String, u32>,
     /// The library first.
     pub(crate) parts: Vec<Part>,
+    /// What the module's next load keeps of this one's typed-tier code, when a save reloads
+    /// the module.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) kept: Option<Kept>,
 }
+
+/// What a load hands the module's next one: the typed tier's state.
+pub(crate) type Kept = Arc<dyn std::any::Any + Send + Sync>;
 
 /// A library that links nothing: the module runs interpreted and `script.list` says why.
 fn unlinked(library: Value, why: String) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
@@ -500,7 +507,7 @@ pub(crate) fn link(
     module: &str,
     sandboxed: bool,
     program: &Program,
-    tier: Option<luna_tsc::Module>,
+    tier: Option<(luna_tsc::Module, Option<Kept>)>,
 ) -> (Option<Linked>, HashMap<String, Vec<Rewrite>>, Value) {
     #[cfg_attr(
         not(all(feature = "jit", not(target_arch = "wasm32"))),
@@ -508,8 +515,15 @@ pub(crate) fn link(
     )]
     let (mut linked, mut plans, mut report) = link_library(registry, module, sandboxed, program);
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    if let Some(typed) = tier {
-        crate::tier::link(&typed, program, &mut linked, &mut plans, &mut report);
+    if let Some((typed, previous)) = tier {
+        crate::tier::link(
+            &typed,
+            program,
+            previous,
+            &mut linked,
+            &mut plans,
+            &mut report,
+        );
     }
     #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
     let _ = tier;
@@ -638,6 +652,7 @@ fn link_library(
         keys: linked.values().map(|f| (f.key.clone(), f.id)).collect(),
         functions: linked,
         parts: vec![part],
+        kept: None,
     };
     (Some(linked), plans, report)
 }
@@ -693,14 +708,14 @@ impl Linked {
 
     /// Whether function `id`'s code can run now: the typed tier's can once it landed.
     pub(crate) fn ready(&self, id: u32) -> bool {
-        self.part(id).is_some_and(|p| p.code.ready())
+        self.part(id).is_some_and(|p| p.code.ready(id))
     }
 
     /// Linked function `id` if its code can run and the Registry's layouts are the ones it
     /// was typed against.
     pub(crate) fn function(&self, id: u32, registry: &Registry) -> Option<&Function> {
         let part = self.part(id)?;
-        (part.code.ready() && part.layout_error(registry).is_none())
+        (part.code.ready(id) && part.layout_error(registry).is_none())
             .then(|| self.functions.get(&id))?
     }
 

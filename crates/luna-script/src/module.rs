@@ -29,6 +29,17 @@ pub struct ScriptModule {
     host: Option<Arc<Host>>,
     /// What its last load linked of its library: form, library, build, counts and functions.
     report: Value,
+    /// The typed tier's state of the load a save is replacing, for the next load.
+    previous: Option<crate::library::Kept>,
+}
+
+/// Why module `name` may not import module `import`.
+pub(crate) fn not_required(name: &str, import: &str) -> String {
+    format!(
+        "a script module imports only `luna`, its own files by relative paths and the contract \
+         modules of the modules it requires; `{name}` does not require `{import}` (add a \
+         `[requires {import}]` section, or use one of its API tables in `uses.apis`)"
+    )
 }
 
 impl ScriptModule {
@@ -48,6 +59,7 @@ impl ScriptModule {
             owned: Vec::new(),
             host: None,
             report: Value::Null,
+            previous: None,
         }
     }
 
@@ -60,14 +72,7 @@ impl ScriptModule {
         let compiled = tiered || crate::library::ships(ctx.registry(), name);
         let mut contracts = Vec::new();
         let program = Program::build(&self.source, &self.entry, platform, compiled, |import| {
-            let exports = ctx.dependency(import).ok_or_else(|| {
-                format!(
-                    "a script module imports only `luna`, its own files by relative paths and \
-                     the contract modules of the modules it requires; `{name}` does not require \
-                     `{import}` (add a `[requires {import}]` section, or use one of its API tables in \
-                     `uses.apis`)"
-                )
-            })?;
+            let exports = (ctx.dependency(import)).ok_or_else(|| not_required(name, import))?;
             let contract = ContractModule::new(ctx.registry(), &exports);
             let js = contract.js();
             contracts.push(contract.typed(import));
@@ -75,16 +80,22 @@ impl ScriptModule {
         });
         let mut program = program.map_err(failed)?;
         // What the typed tier types the module against: the declarations of the running App.
-        let tier = tiered.then(|| luna_tsc::Module {
-            name: name.clone(),
-            files: program.sources.clone(),
-            contracts,
-            provides: self.provides(),
+        let previous = self.previous.take();
+        let tier = tiered.then(|| {
+            let module = luna_tsc::Module {
+                name: name.clone(),
+                files: program.sources.clone(),
+                contracts,
+                provides: self.provides(),
+            };
+            (module, previous)
         });
         let (library, plans, report) =
             crate::library::link(ctx.registry(), name, self.sandboxed, &program, tier);
         self.report = report;
         program.relink(&plans).map_err(failed)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let files: Vec<String> = program.sources.iter().map(|(p, _)| p.clone()).collect();
         let program = Arc::new(program);
         let invoke = self.manifest.grants.invoke.clone();
         let sandbox = self.sandboxed.then_some(&self.manifest.limits);
@@ -136,6 +147,13 @@ impl ScriptModule {
         {
             l.land();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (false, Source::Dir(dir)) = (self.sandboxed, &self.source) {
+            let entry = self.entry.clone();
+            let mut watched = crate::watch::Watched::new(dir.clone(), entry, platform, compiled);
+            watched.imports = ctx.dependencies().to_vec();
+            crate::watch::loaded(ctx.registry(), name, watched, &files);
+        }
         self.host = Some(host);
         Ok(())
     }
@@ -180,6 +198,11 @@ impl Module for ScriptModule {
 
     fn unload(&mut self, registry: &mut Registry) {
         let Some(host) = self.host.take() else { return };
+        // A save's reload keeps the typed tier's code for the functions it did not edit.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::watch::unloading(registry, &self.manifest.name) {
+            self.previous = host.library.get().and_then(|l| l.kept.clone());
+        }
         host.unload();
         let fault = host.fault.lock().unwrap().clone();
         if fault.is_some() {

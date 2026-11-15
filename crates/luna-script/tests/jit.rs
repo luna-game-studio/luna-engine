@@ -44,8 +44,8 @@ mod tier {
     use std::path::Path;
 
     use luna_app::ModuleState;
-    use luna_script::Library;
     use luna_script::testing::{captures_encoded, trampolines};
+    use luna_script::{Library, ScriptSettings};
     use serde_json::{Value, json};
 
     use super::*;
@@ -315,6 +315,68 @@ mod tier {
         assert_eq!((took[3], took[4]), ([1, 1, 0], [1, 1, 0]));
         assert_eq!(took[9], [1, 0, 0]);
         assert_eq!(took[10], [0, 0, 0]);
+    }
+
+    /// The counter module installed for `test` in an App whose script host has the settings
+    /// `set` leaves, and its `script.list` entry. No test mode is set, so the settings decide.
+    fn listed_with(test: &str, set: impl FnOnce(&mut ScriptSettings)) -> Value {
+        let manifest = install(test).0;
+        let mut app = App::new();
+        app.add_module(luna_script::ScriptHost).unwrap();
+        let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+        set(app.registry.get_mut::<ScriptSettings>(e).unwrap());
+        luna_script::load(&mut app, &manifest).unwrap();
+        let listed = listed(&mut app, MODULE);
+        // The code a load started compiling is in memory before the next test counts.
+        with_jit(Jit::Wait, || app.update());
+        listed
+    }
+
+    #[test]
+    fn the_jit_setting_defaults_on_in_debug_builds_and_off_in_release() {
+        let _serial = serial();
+        let listed = listed_with("setting-default", |_| {});
+        let form = if cfg!(debug_assertions) {
+            "jit"
+        } else {
+            "interpreted"
+        };
+        assert_eq!(listed["form"], form);
+    }
+
+    #[test]
+    fn an_explicit_jit_setting_wins_over_the_build() {
+        let _serial = serial();
+        let on = listed_with("setting-on", |s| s.jit = luna_script::JIT_ON);
+        assert_eq!(on["form"], "jit");
+        let off = listed_with("setting-off", |s| s.jit = luna_script::JIT_OFF);
+        assert_eq!(
+            (&off["form"], &off["jit"]),
+            (&json!("interpreted"), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn sandboxed_modules_and_evals_never_get_the_typed_tier_even_with_jit_on() {
+        let _serial = serial();
+        let (before, modules) = (compiled_calls(), jit_modules());
+        let sandboxed = listed_with("setting-sandboxed", |s| {
+            (s.jit, s.trust) = (luna_script::JIT_ON, luna_script::TRUST_NONE);
+        });
+        let (form, jit) = (&sandboxed["form"], &sandboxed["jit"]);
+        assert_eq!((form, jit), (&json!("interpreted"), &Value::Null));
+        assert_eq!(sandboxed["trust"], "none");
+
+        let mut app = App::new();
+        app.add_module(luna_script::ScriptHost).unwrap();
+        let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+        let settings = app.registry.get_mut::<ScriptSettings>(e).unwrap();
+        (settings.jit, settings.eval) = (luna_script::JIT_ON, 1);
+        let code = "function twice(x: number): number { return x * 2; }\nreturn twice(21);";
+        let r = app.invoke("script.eval", json!({ "code": code })).unwrap();
+        assert_eq!(r["value"], 42);
+        app.update();
+        assert_eq!((compiled_calls(), jit_modules()), (before, modules));
     }
 
     #[test]

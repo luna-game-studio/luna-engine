@@ -706,7 +706,8 @@ mod tier {
         let once = || {
             let start = Instant::now();
             let typed = luna_tsc::typed(&module, 0).unwrap();
-            luna_jit::lower::lower(&typed, 0, luna_jit::flat::T::I64).unwrap();
+            let names = luna_jit::lower::Names::fresh(&typed, 0);
+            luna_jit::lower::lower(&typed, luna_jit::flat::T::I64, names).unwrap();
             start.elapsed()
         };
         median_us((0..n).map(|_| once()).collect())
@@ -747,5 +748,50 @@ mod tier {
         assert!(functions >= 9, "{functions} functions");
         // Twice the 230 us measured on the Intel Core i5-14490F.
         assert!(median <= 460.0, "{median:.1} us per function");
+    }
+
+    #[test]
+    #[ignore = "timing gate: release build, pinned"]
+    fn a_save_reaches_the_new_code_within_50_ms() {
+        use luna_script::testing::jit_compiles;
+        let manifest = install("gate-save").0;
+        let mut app = app();
+        let e = app.registry.find_singleton(luna_script::MODULE).unwrap();
+        let settings = app
+            .registry
+            .get_mut::<luna_script::ScriptSettings>(e)
+            .unwrap();
+        (settings.jit, settings.watch_ms) = (luna_script::JIT_ON, 1);
+        luna_script::load(&mut app, &manifest).unwrap();
+        // Frames until the code that compiles on another thread is linked.
+        let land = |app: &mut App| {
+            let before = jit_compiles();
+            while jit_compiles() == before {
+                app.update();
+            }
+        };
+        land(&mut app);
+        let path = manifest.with_extension("ts");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("const v = value * gain;"));
+        // Each save edits `scaled`: it, the `scale` system and the `scaled_sum` handler
+        // compile again, from the file's write to their code linked.
+        let mut times = Vec::new();
+        for n in 1..=21u32 {
+            // A modification time the watch has not seen, whatever the file system's clock.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let edit = format!("const v = value * gain + {n};");
+            let saved = text.replacen("const v = value * gain;", &edit, 1);
+            let start = Instant::now();
+            std::fs::write(&path, saved).unwrap();
+            land(&mut app);
+            times.push(start.elapsed());
+            let args = json!({ "e": 7, "value": 6, "gain": 7 });
+            let r = app.invoke("counter_js.scaled", args).unwrap();
+            assert_eq!(r, json!({ "v": 42 + n }));
+        }
+        let median = median_us(times) / 1e3;
+        println!("a save of the test counter to its new code linked: {median:.2} ms");
+        assert!(median <= 50.0, "{median:.2} ms");
     }
 }

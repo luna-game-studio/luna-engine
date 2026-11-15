@@ -76,8 +76,10 @@ fn signature(module: &JITModule, sig: &str) -> Signature {
     s
 }
 
-/// Compiles every function of `l`.
-pub(crate) fn compile(l: &Lowered) -> Result<Code, String> {
+/// Compiles the functions of `l`, but for each typed function `kept` gives an address: that
+/// function is code kept from an earlier load, which calls of it go to, and neither it nor
+/// its entry wrapper is compiled.
+pub(crate) fn compile(l: &Lowered, kept: &[usize]) -> Result<Code, String> {
     let fail = |e: &dyn std::fmt::Display| e.to_string();
     let mut flags = settings::builder();
     let set = [
@@ -115,13 +117,25 @@ pub(crate) fn compile(l: &Lowered) -> Result<Code, String> {
         let id = module.declare_function(&format!("f{k}"), Linkage::Local, &sig);
         ids.push((id.map_err(|e| fail(&e))?, sig));
     }
+    // The functions that are not compiled: the kept ones and their wrappers.
+    let mut skip = vec![false; l.funcs.len()];
+    for (k, e) in l.entries.iter().enumerate() {
+        if kept.get(k).is_some_and(|at| *at != 0) {
+            skip[k] = true;
+            skip[e.func.unwrap_or(k)] = true;
+        }
+    }
     let mut ctx = module.make_context();
     let mut builder = FunctionBuilderContext::new();
     let (mut times, mut bytes) = (Vec::new(), 0);
-    for (f, (id, sig)) in l.funcs.iter().zip(&ids) {
+    for (k, (f, (id, sig))) in l.funcs.iter().zip(&ids).enumerate() {
+        if skip[k] {
+            times.push(Duration::ZERO);
+            continue;
+        }
         let start = Instant::now();
         ctx.func.signature = sig.clone();
-        Tx::function(&mut module, &mut ctx, &mut builder, &ids, f);
+        Tx::function(&mut module, &mut ctx, &mut builder, &ids, kept, f);
         module
             .define_function(*id, &mut ctx)
             .map_err(|e| format!("{e:?}"))?;
@@ -130,9 +144,11 @@ pub(crate) fn compile(l: &Lowered) -> Result<Code, String> {
         times.push(start.elapsed());
     }
     module.finalize_definitions().map_err(|e| fail(&e))?;
-    let functions = ids
-        .iter()
-        .map(|(id, _)| module.get_finalized_function(*id))
+    let functions = (ids.iter().zip(&skip))
+        .map(|((id, _), skip)| match skip {
+            true => std::ptr::null(),
+            false => module.get_finalized_function(*id),
+        })
         .collect();
     LIVE.fetch_add(1, Ordering::Relaxed);
     Ok(Code {
@@ -148,6 +164,10 @@ struct Tx<'b> {
     b: FunctionBuilder<'b>,
     module: &'b mut JITModule,
     ids: &'b [(FuncId, Signature)],
+    /// Per typed function, the address of its code kept from an earlier load, or 0.
+    kept: &'b [usize],
+    /// The signatures of the kept functions called so far.
+    kept_signatures: HashMap<usize, SigRef>,
     vars: Vec<Variable>,
     /// Where a `Br` to each label around goes, and whether one was written.
     labels: HashMap<u32, (Block, bool)>,
@@ -165,6 +185,7 @@ impl<'b> Tx<'b> {
         ctx: &'b mut Context,
         builder: &'b mut FunctionBuilderContext,
         ids: &'b [(FuncId, Signature)],
+        kept: &'b [usize],
         f: &Func,
     ) {
         let pointer = module.target_config().pointer_type();
@@ -185,6 +206,8 @@ impl<'b> Tx<'b> {
             b,
             module,
             ids,
+            kept,
+            kept_signatures: HashMap::new(),
             vars,
             labels: HashMap::new(),
             functions: HashMap::new(),
@@ -240,6 +263,17 @@ impl<'b> Tx<'b> {
             St::Call { dst, f, args } => {
                 let args: Vec<Value> = args.iter().map(|a| self.x(a)).collect();
                 let call = match f {
+                    Callee::Fn(k) if self.kept.get(*k).is_some_and(|at| *at != 0) => {
+                        let sig = match self.kept_signatures.get(k) {
+                            Some(s) => *s,
+                            None => {
+                                let s = self.b.import_signature(self.ids[*k].1.clone());
+                                *self.kept_signatures.entry(*k).or_insert(s)
+                            }
+                        };
+                        let at = self.b.ins().iconst(self.pointer, self.kept[*k] as i64);
+                        self.b.ins().call_indirect(sig, at, &args)
+                    }
                     Callee::Fn(k) => {
                         let f = match self.functions.get(k) {
                             Some(f) => *f,

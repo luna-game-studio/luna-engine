@@ -42,16 +42,45 @@ enum V {
     Opt(X, Box<V>),
 }
 
-/// Lowers every typed function of `m`, the functions numbered from `ids` up, for pointers of
-/// type `pointer` (`I64` natively, `I32` in WebAssembly).
-pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
-    let mut texts = Vec::new();
+/// The numbers generated code names things by. Code kept from an earlier load of the module
+/// names them by the same numbers, so it runs beside the new load's code.
+#[derive(Clone, Debug, Default)]
+pub struct Names {
+    /// The number of each fault site of the description, in its order; a site past the end
+    /// keeps its own number.
+    pub sites: Vec<u32>,
+    /// The id of each interpreted function the code calls, in the description's order.
+    pub scripts: Vec<u32>,
+    /// The thrown messages' texts so far, which the code names by index; lowering adds the
+    /// ones that are not there.
+    pub texts: Vec<String>,
+}
+
+impl Names {
+    /// The numbers of a module with no earlier code, as its description (ids from `ids` up)
+    /// gives them.
+    pub fn fresh(m: &Typed, ids: u32) -> Names {
+        let scripts = ids + m.functions.len() as u32;
+        Names {
+            scripts: (0..m.scripts.len() as u32).map(|j| scripts + j).collect(),
+            ..Names::default()
+        }
+    }
+
+    fn site(&self, s: u32) -> u32 {
+        self.sites.get(s as usize).copied().unwrap_or(s)
+    }
+}
+
+/// Lowers every typed function of `m`, which names things by `names`, for pointers of type
+/// `pointer` (`I64` natively, `I32` in WebAssembly).
+pub fn lower(m: &Typed, pointer: T, mut names: Names) -> R<Lowered> {
     let mut funcs = Vec::new();
     let mut frames = Vec::new();
     let mut calls = Vec::new();
     let mut faults = Vec::new();
     for f in &m.functions {
-        let mut fx = Fx::new(m, f, pointer, ids, &mut texts);
+        let mut fx = Fx::new(m, f, pointer, &mut names);
         funcs.push(fx.function()?);
         frames.push(fx.frame);
         calls.push(std::mem::take(&mut fx.callees));
@@ -93,7 +122,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
             out: 0,
             frame,
             captures,
-            site: f.entry_site,
+            site: names.site(f.entry_site),
         };
         if f.kind == Kind::System {
             entry.func = Some(k);
@@ -108,7 +137,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
     Ok(Lowered {
         funcs,
         entries,
-        texts,
+        texts: names.texts,
     })
 }
 
@@ -247,8 +276,7 @@ struct Fx<'a> {
     m: &'a Typed,
     f: &'a Function,
     p: T,
-    ids: u32,
-    texts: &'a mut Vec<String>,
+    names: &'a mut Names,
     locals: Vec<T>,
     /// The bindings in scope, innermost last.
     env: Vec<(String, V)>,
@@ -274,13 +302,12 @@ struct Fx<'a> {
 }
 
 impl<'a> Fx<'a> {
-    fn new(m: &'a Typed, f: &'a Function, p: T, ids: u32, texts: &'a mut Vec<String>) -> Self {
+    fn new(m: &'a Typed, f: &'a Function, p: T, names: &'a mut Names) -> Self {
         Fx {
             m,
             f,
             p,
-            ids,
-            texts,
+            names,
             locals: vec![p, p, p],
             env: Vec::new(),
             labels: Vec::new(),
@@ -494,6 +521,11 @@ impl<'a> Fx<'a> {
     /// A runtime function of numbers: its result.
     fn pure(&mut self, name: &str, args: Vec<X>, result: T) -> R<X> {
         Ok(self.rt(name, args, Some(result))?.expect("a result"))
+    }
+
+    /// The number generated code names fault site `s` by.
+    fn site(&self, s: &u32) -> X {
+        X::I32(self.names.site(*s) as i32)
     }
 
     // ---- values ----
@@ -809,7 +841,6 @@ impl<'a> Fx<'a> {
 
     fn stmt(&mut self, s: &S) -> R<()> {
         let cx = || X::Local(CX);
-        let site = |s: &u32| X::I32(*s as i32);
         match s {
             S::Line(_) => {}
             S::Let { name, ty, init, .. } => {
@@ -839,7 +870,7 @@ impl<'a> Fx<'a> {
                 let offset = f.offset + elem * f.kind.size();
                 self.out.push(St::Store(mem, at, offset, x));
                 if let Some(s) = mark {
-                    self.rt("mark", vec![cx(), site(s), row], None)?;
+                    self.rt("mark", vec![cx(), self.site(s), row], None)?;
                 }
             }
             S::Eval(e) => {
@@ -954,8 +985,12 @@ impl<'a> Fx<'a> {
                 for part in message {
                     match part {
                         Part::Text(t) => {
-                            self.texts.push(t.clone());
-                            let n = X::I32(self.texts.len() as i32 - 1);
+                            let texts = &mut self.names.texts;
+                            let n = texts.iter().position(|x| x == t).unwrap_or_else(|| {
+                                texts.push(t.clone());
+                                texts.len() - 1
+                            });
+                            let n = X::I32(n as i32);
                             self.rt("msg_text", vec![cx(), n], None)?;
                         }
                         Part::Value(v) if v.ty == Ty::Bool => {
@@ -973,14 +1008,14 @@ impl<'a> Fx<'a> {
                         let kinds = ["Error", "RangeError", "TypeError"];
                         let k = kinds.iter().position(|n| n == kind);
                         let k = k.ok_or_else(|| format!("`{}` throws a {kind}", self.f.key))?;
-                        self.rt("throw", vec![cx(), site(s), X::I32(k as i32)], None)?;
+                        self.rt("throw", vec![cx(), self.site(s), X::I32(k as i32)], None)?;
                     }
                     Thrown::Status(name) => {
                         let all = luna_abi::status::ALL.iter();
                         let code = all.clone().find(|(_, n)| n == name).map(|(c, _)| *c);
                         let code =
                             code.ok_or_else(|| format!("`{}` throws status {name}", self.f.key))?;
-                        self.rt("throw_status", vec![cx(), site(s), X::I32(code)], None)?;
+                        self.rt("throw_status", vec![cx(), self.site(s), X::I32(code)], None)?;
                     }
                 }
                 // A throw always faults: the check after it is a return.
@@ -1024,7 +1059,7 @@ impl<'a> Fx<'a> {
                     let (at, size) = self.record(record)?;
                     let args = vec![
                         cx(),
-                        site(s),
+                        self.site(s),
                         e,
                         self.handle(handle)?,
                         at,
@@ -1034,21 +1069,25 @@ impl<'a> Fx<'a> {
                 }
                 Cmd::Remove { entity, handle } => {
                     let e = self.num(entity)?;
-                    self.rt("remove", vec![cx(), site(s), e, self.handle(handle)?], None)?;
+                    self.rt(
+                        "remove",
+                        vec![cx(), self.site(s), e, self.handle(handle)?],
+                        None,
+                    )?;
                 }
                 Cmd::Despawn(e) => {
                     let e = self.num(e)?;
-                    self.rt("despawn", vec![cx(), site(s), e], None)?;
+                    self.rt("despawn", vec![cx(), self.site(s), e], None)?;
                 }
                 Cmd::Attach { child, parent } => {
                     let c = self.num(child)?;
                     let c = self.tmp(T::F64, c);
                     let p = self.num(parent)?;
-                    self.rt("attach", vec![cx(), site(s), c, p], None)?;
+                    self.rt("attach", vec![cx(), self.site(s), c, p], None)?;
                 }
                 Cmd::Detach(e) => {
                     let e = self.num(e)?;
-                    self.rt("detach", vec![cx(), site(s), e], None)?;
+                    self.rt("detach", vec![cx(), self.site(s), e], None)?;
                 }
             },
             S::Send {
@@ -1059,7 +1098,7 @@ impl<'a> Fx<'a> {
                 let (at, size) = self.record(record)?;
                 let args = vec![
                     cx(),
-                    site(s),
+                    self.site(s),
                     self.handle(channel)?,
                     at,
                     X::I32(size as i32),
@@ -1101,7 +1140,6 @@ impl<'a> Fx<'a> {
 
     fn expr(&mut self, x: &Expr) -> R<V> {
         let cx = || X::Local(CX);
-        let site = |s: &u32| X::I32(*s as i32);
         let (int, uint) = (Ty::Num(N::I32), Ty::Num(N::U32));
         Ok(match &x.e {
             E::Num(v) => V::S(X::f64(*v)),
@@ -1381,10 +1419,10 @@ impl<'a> Fx<'a> {
                     self.out.push(St::Store(mem, at.clone(), offset, v));
                     offset += mem.bytes();
                 }
-                let function = self.ids + (self.m.functions.len() as u32) + id;
+                let function = self.names.scripts[*id as usize];
                 let args = vec![
                     cx(),
-                    site(s),
+                    self.site(s),
                     X::I32(function as i32),
                     at,
                     X::I32(size as i32),
@@ -1404,7 +1442,7 @@ impl<'a> Fx<'a> {
                 let at = self.tmp(self.p, at);
                 let args = vec![
                     cx(),
-                    site(s),
+                    self.site(s),
                     e,
                     self.handle(handle)?,
                     at.clone(),
@@ -1428,7 +1466,7 @@ impl<'a> Fx<'a> {
                 let at = self.tmp(self.p, at);
                 let args = vec![
                     cx(),
-                    site(s),
+                    self.site(s),
                     self.handle(api)?,
                     X::I32(*entry as i32),
                     input,
@@ -1477,7 +1515,7 @@ impl<'a> Fx<'a> {
                 }
                 let args = vec![
                     cx(),
-                    site(s),
+                    self.site(s),
                     at.clone(),
                     X::I32(n as i32),
                     self.padd(at.clone(), 4 * n),
@@ -1625,8 +1663,9 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
     if f.kind == Kind::Helper && (takes || record(&f.result)) {
         return Ok(None);
     }
-    let mut texts = Vec::new();
-    let mut fx = Fx::new(m, f, p, 0, &mut texts);
+    // A wrapper names no site, text or interpreted function.
+    let mut names = Names::default();
+    let mut fx = Fx::new(m, f, p, &mut names);
     let (args, out) = (fx.local(p), fx.local(p));
     let params = fx.locals.len();
     let (args, out) = (X::Local(args), X::Local(out));
