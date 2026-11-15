@@ -163,8 +163,8 @@ struct Tally {
 /// Checks that every function of `batch` that must compile compiled, and runs it in every
 /// form (not interpreted, when not `all`) until no function faults: a faulting function's rows
 /// and calls are left out of the next run. A difference names the function and its seed, found
-/// by running each function alone. The typed tier's run makes as many calls of compiled code
-/// as the library's, so it is the tier's code that is compared. Returns the faults and those
+/// by running each function alone. The typed tier's runs together make many calls of
+/// compiled code, so it is the tier's code that is compared. Returns the faults and those
 /// calls.
 fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String> {
     for (k, f) in batch.functions.iter().enumerate() {
@@ -179,18 +179,15 @@ fn check(batch: &Batch, built: &Built, all: bool) -> Result<(usize, u64), String
     let mut tier_calls = 0;
     loop {
         let only = |k: usize| !out.contains(&k);
-        let (compiled, calls) = counted(|| run(batch, Run::Library(lib), &only));
+        let compiled = run(batch, Run::Library(lib), &only);
         let mut others = vec![Run::Tier];
         others.extend(all.then_some(Run::Interpreted));
         for form in others {
             let (other, through) = counted(|| run(batch, form, &only));
-            if form == Run::Tier && through != calls {
-                return Err(format!(
-                    "seed {}: the typed tier's run made {through} calls of compiled code where \
-                     the library's made {calls}\n{}",
-                    batch.seed, batch.source
-                ));
-            }
+            // The tier keeps a function with an object, an array, a map, a cell, a channel's
+            // events or a `try` interpreted, and interpreted code enters what it calls through
+            // a checked entry, so its calls are not the library's; the batches together make
+            // many.
             tier_calls += if form == Run::Tier { through } else { 0 };
             // A thrown error faults with `PANIC: <error>`; a Rust panic names the library.
             for r in [&compiled, &other] {
@@ -328,6 +325,64 @@ fn the_generator_reaches_every_admitted_operator_with_every_edge_value() {
         .map(|(op, k)| (op, EDGES[k]))
         .collect();
     assert!(missing.is_empty(), "{} missing: {missing:?}", missing.len());
+}
+
+#[test]
+fn the_generator_writes_arrays_maps_shared_records_cells_and_try() {
+    // What each construct's statements start with, and how many the twenty seeds must write.
+    let wanted = [
+        ("_a = [", 200),
+        (".splice(", 50),
+        (".slice(", 50),
+        (".fill(", 50),
+        (".indexOf(", 50),
+        (".includes(", 50),
+        (".pop()", 50),
+        (".push(", 50),
+        ("_m = new Map<number, number>();", 200),
+        ("] of ", 200),
+        (" = { ...", 200),
+        ("try {", 200),
+        ("} catch {", 50),
+        ("} finally {", 50),
+        ("_e;", 20),
+        ("\nlet c", 150),
+        ("_ev = chunk.events(", 50),
+        ("_a = new Array(", 50),
+        // A `try` that always leaves, by a `return` of each of its blocks or by its `finally`.
+        ("} catch { return ", 50),
+        ("+= 0.5; continue;", 20),
+        // A fill value with an effect, behind a length that may be none.
+        ("_w.push(1)).length;", 20),
+    ];
+    let mut counts = [0; 21];
+    for seed in 0..20 {
+        let source = fuzz::batch("t.fz.same", seed, PER_BATCH).source;
+        for (k, (text, _)) in wanted.iter().enumerate() {
+            counts[k] += source.matches(text).count();
+        }
+    }
+    for ((text, least), n) in wanted.iter().zip(counts) {
+        assert!(n >= *least, "{text:?}: {n} of {least}");
+    }
+    // The same constructs as tools write them: declared with `var`, and `??` written out.
+    let sources: Vec<String> = (0..20)
+        .map(|seed| fuzz::batch("t.fz.same", seed, PER_BATCH).source)
+        .collect();
+    for (first, then) in [
+        ("var ", "_a = ["),
+        ("var ", "_m = new Map<number, number>()"),
+        ("var ", "_o = {"),
+        ("(_b = ", "_a.pop()) !== null && _b !== void 0 ? _b : "),
+        ("(_b = ", "_a.pop()) != null ? _b : "),
+        ("(_b = ", "_m.get("),
+    ] {
+        let lines = sources.iter().flat_map(|s| s.lines());
+        let times = lines
+            .filter(|l| l.find(first).is_some_and(|at| l[at..].contains(then)))
+            .count();
+        assert!(times >= 20, "`{first}…{then}` is written {times} times");
+    }
 }
 
 #[test]

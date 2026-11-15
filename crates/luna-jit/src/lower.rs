@@ -25,6 +25,26 @@ use crate::rt::Cx;
 
 type R<V> = Result<V, String>;
 
+/// Begins the error of a construct the tier does not lower yet: the function keeps its
+/// interpreted body, and the rest of the module is lowered.
+const REFUSED: &str = "refused: ";
+
+const HEAP: &str = "does not lower objects, arrays and maps yet";
+
+fn refused(what: &str) -> String {
+    format!("{REFUSED}{what}")
+}
+
+/// Whether a value of `ty` is an object, an array or a map, which compiled code holds in a
+/// call's heap.
+fn heap(ty: &Ty) -> bool {
+    match ty.real() {
+        Ty::Arr(_) | Ty::Map(..) | Ty::Obj(_) => true,
+        Ty::Opt(t) => heap(&t),
+        _ => false,
+    }
+}
+
 /// The first locals of every function: the call, the function's frame and its captures.
 const CX: u32 = 0;
 const FP: u32 = 1;
@@ -50,12 +70,31 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
     let mut frames = Vec::new();
     let mut calls = Vec::new();
     let mut faults = Vec::new();
-    for f in &m.functions {
+    let mut refusals = Vec::new();
+    for (k, f) in m.functions.iter().enumerate() {
         let mut fx = Fx::new(m, f, pointer, ids, &mut texts);
-        funcs.push(fx.function()?);
-        frames.push(fx.frame);
-        calls.push(std::mem::take(&mut fx.callees));
-        faults.push(fx.faults);
+        match fx.function() {
+            Ok(func) => {
+                funcs.push(func);
+                frames.push(fx.frame);
+                calls.push(std::mem::take(&mut fx.callees));
+                faults.push(fx.faults);
+            }
+            // Its interpreted body runs; the stub keeps the signature its callers take.
+            Err(why) if why.starts_with(REFUSED) => {
+                refusals.push((k, why[REFUSED.len()..].to_string()));
+                funcs.push(Func {
+                    params: fx.params,
+                    locals: fx.locals[..fx.params].to_vec(),
+                    result: fx.result_type(),
+                    body: vec![St::Return(fx.zero_result())],
+                });
+                frames.push(0);
+                calls.push(Vec::new());
+                faults.push(false);
+            }
+            Err(why) => return Err(why),
+        }
     }
     // A function may fault when it does itself or calls one that may; one that cannot needs
     // no check after its calls.
@@ -95,7 +134,9 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
             captures,
             site: f.entry_site,
         };
-        if f.kind == Kind::System {
+        if refusals.iter().any(|(r, _)| *r == k) {
+            // Not entered: the host runs its interpreted body.
+        } else if f.kind == Kind::System {
             entry.func = Some(k);
         } else if let Some(w) = wrapper(m, k, pointer)? {
             entry.func = Some(funcs.len());
@@ -109,6 +150,7 @@ pub fn lower(m: &Typed, ids: u32, pointer: T) -> R<Lowered> {
         funcs,
         entries,
         texts,
+        refused: refusals,
     })
 }
 
@@ -147,7 +189,10 @@ fn pointer_mem(p: T) -> Mem {
 fn shape_size(m: &Typed, s: usize) -> u32 {
     match &m.shapes[s] {
         Shape::Layout { layout, .. } => layout.size,
-        Shape::Value { fields, .. } => fields.iter().map(|(_, t)| value_size(t)).sum(),
+        // An object is held by reference, never by the tier.
+        Shape::Value { fields, .. } | Shape::Object { fields, .. } => {
+            fields.iter().map(|(_, t)| value_size(t)).sum()
+        }
     }
 }
 
@@ -273,6 +318,8 @@ struct Fx<'a> {
     frame_end: Option<u32>,
     /// The local holding where a record result goes.
     result: Option<u32>,
+    /// How many of the locals are its parameters, once known.
+    params: usize,
 }
 
 impl<'a> Fx<'a> {
@@ -297,6 +344,7 @@ impl<'a> Fx<'a> {
             clock: None,
             frame_end: None,
             result: None,
+            params: 0,
         }
     }
 
@@ -322,6 +370,14 @@ impl<'a> Fx<'a> {
             }
         }
         let params = self.locals.len();
+        self.params = params;
+        if heap(&f.result)
+            || f.params
+                .iter()
+                .any(|p| matches!(p, Param::Value(_, t) if heap(t)))
+        {
+            return Err(refused(HEAP));
+        }
         if f.kind == Kind::System {
             let (pm, pb) = (pointer_mem(self.p), pointer_bytes(self.p));
             self.len = self.local(T::I32);
@@ -730,6 +786,7 @@ impl<'a> Fx<'a> {
                 let f = &layout.fields[k];
                 self.read(f.kind, at, f.offset)
             }
+            Shape::Object { .. } => Err(refused(HEAP)),
         }
     }
 
@@ -738,6 +795,7 @@ impl<'a> Fx<'a> {
         match &m.shapes[s] {
             Shape::Layout { layout, .. } => Ok(layout),
             Shape::Value { .. } => Err(format!("`{}`: a layout's record is read", self.f.key)),
+            Shape::Object { .. } => Err(refused(HEAP)),
         }
     }
 
@@ -778,6 +836,7 @@ impl<'a> Fx<'a> {
                     }
                 }
             }
+            Shape::Object { .. } => return Err(refused(HEAP)),
         }
         Ok(())
     }
@@ -818,6 +877,15 @@ impl<'a> Fx<'a> {
         let cx = || X::Local(CX);
         match s {
             S::Line(_) => {}
+            S::Let { ty, .. } if heap(ty) => return Err(refused(HEAP)),
+            S::SetField { .. } | S::SetIndex { .. } | S::ForOf { .. } | S::ForMap { .. } => {
+                return Err(refused(HEAP));
+            }
+            S::Count { .. } | S::Events { .. } => {
+                return Err(refused("does not lower a channel's events yet"));
+            }
+            S::SetCell(..) => return Err(refused("does not lower module cells yet")),
+            S::Try { .. } | S::Rethrow => return Err(refused("does not lower `try` yet")),
             S::Let { name, ty, init, .. } => {
                 let v = self.conv(init, ty)?;
                 let v = self.bind(ty, v);
@@ -1116,7 +1184,22 @@ impl<'a> Fx<'a> {
     fn expr(&mut self, x: &Expr) -> R<V> {
         let cx = || X::Local(CX);
         let (int, uint) = (Ty::Num(N::I32), Ty::Num(N::U32));
+        if heap(&x.ty) {
+            return Err(refused(HEAP));
+        }
         Ok(match &x.e {
+            E::With { .. }
+            | E::Object { .. }
+            | E::ToObj(_)
+            | E::FieldArray(..)
+            | E::Array(_)
+            | E::Filled { .. }
+            | E::NewMap
+            | E::Method { .. } => return Err(refused(HEAP)),
+            E::EvLen(_) | E::EvNext(_) | E::EvHead(..) | E::EvField { .. } => {
+                return Err(refused("does not lower a channel's events yet"));
+            }
+            E::Cell(_) => return Err(refused("does not lower module cells yet")),
             E::Num(v) => V::S(X::f64(*v)),
             E::Bool(b) => V::S(X::I32(i32::from(*b))),
             E::Undefined => self.zero(&x.ty),
@@ -1715,6 +1798,7 @@ fn wrapper(m: &Typed, k: usize, p: T) -> R<Option<Wrapper>> {
                     put(&mut fx, if *t == Ty::Bool { Mem::U8 } else { Mem::F64 }, v);
                 }
             }
+            Shape::Object { .. } => return Err(refused(HEAP)),
         },
         _ => {}
     }

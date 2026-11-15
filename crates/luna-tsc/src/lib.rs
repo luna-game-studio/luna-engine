@@ -222,6 +222,17 @@ fn checked<R>(
         sites: &typed.sites,
         fingerprint: fingerprint(&module.name, &texts, &module.contracts),
         contracts: module.contracts.iter().map(|c| c.module.as_str()).collect(),
+        interpreted: (cx.funs.iter().enumerate())
+            .filter_map(|(k, fun)| {
+                let w = typed.why.get(&k)?;
+                Some((fun.key.clone(), w.reason.name(), w.detail.clone()))
+            })
+            .collect(),
+        cells: (cx.cells.iter())
+            .map(|(file, _, name, function)| {
+                (name.clone(), function.clone(), cx.files[*file].path.clone())
+            })
+            .collect(),
     };
     Ok(then(&cx, &typed, &m))
 }

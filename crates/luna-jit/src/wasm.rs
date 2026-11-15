@@ -106,6 +106,12 @@ pub fn refuse(l: &mut Lowered) -> Vec<(usize, String)> {
         .map(|f| f.locals.len())
         .map(|n| (n > MAX_LOCALS).then(|| format!("{n} locals, more than a browser takes")))
         .collect();
+    // What the lowering refused already, on every target.
+    let mut lowered = vec![false; l.funcs.len()];
+    for (k, w) in &l.refused {
+        why[*k] = Some(w.clone());
+        lowered[*k] = true;
+    }
     let mut more = why.iter().any(Option::is_some);
     while more {
         more = false;
@@ -113,12 +119,22 @@ pub fn refuse(l: &mut Lowered) -> Vec<(usize, String)> {
             if why[k].is_some() {
                 continue;
             }
-            let mut refused = false;
+            let (mut large, mut unlowered) = (false, false);
             callees(&l.funcs[k].body, &mut |c| {
-                refused |= matches!(c, Callee::Fn(f) if why[f].is_some());
+                if let Callee::Fn(f) = c
+                    && why[f].is_some()
+                {
+                    unlowered |= lowered[f];
+                    large |= !lowered[f];
+                }
             });
-            if refused {
-                why[k] = Some("calls a function too large for a browser".into());
+            if large || unlowered {
+                why[k] = Some(if large {
+                    "calls a function too large for a browser".into()
+                } else {
+                    "calls a function it does not lower".into()
+                });
+                lowered[k] = !large;
                 more = true;
             }
         }

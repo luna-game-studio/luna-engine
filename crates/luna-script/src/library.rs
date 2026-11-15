@@ -85,6 +85,10 @@ enum Type {
     Void,
     /// Its fields in order.
     Record(Vec<(String, Type)>),
+    /// Its `u32` length, then its elements.
+    Array(Box<Type>),
+    /// A `Map`, which compiled code keeps to itself.
+    Map,
 }
 
 impl Type {
@@ -99,6 +103,10 @@ impl Type {
                 "void" => Type::Void,
                 other => return Err(format!("unknown type `{other}`")),
             },
+            Value::Object(o) if o.contains_key("array") => {
+                Type::Array(Box::new(Type::parse(&o["array"])?))
+            }
+            Value::Object(o) if o.contains_key("map") => Type::Map,
             Value::Object(o) => {
                 let fields = o.get("record").and_then(Value::as_array);
                 let fields = fields.ok_or_else(|| format!("unknown type {v}"))?;
@@ -121,7 +129,7 @@ impl Type {
             Type::Handle => 'h',
             Type::Cx => 'c',
             Type::Void => 'v',
-            Type::Record(_) => return None,
+            Type::Record(_) | Type::Array(_) | Type::Map => return None,
         })
     }
 
@@ -130,8 +138,10 @@ impl Type {
             Type::Num | Type::Entity => 8,
             Type::Bool => 1,
             Type::Handle | Type::Cx => 4,
-            Type::Void => 0,
+            Type::Void | Type::Map => 0,
             Type::Record(fields) => fields.iter().map(|(_, t)| t.size()).sum(),
+            // At least its length: a longer result is taken with a second call.
+            Type::Array(_) => 4,
         }
     }
 
@@ -199,7 +209,18 @@ impl Type {
                 }
                 out.push('}');
             }
-            Type::Handle | Type::Cx => return None,
+            Type::Array(of) => {
+                let n = u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?);
+                out.push('[');
+                for k in 0..n {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    of.json(bytes, out)?;
+                }
+                out.push(']');
+            }
+            Type::Handle | Type::Cx | Type::Map => return None,
         }
         Some(())
     }
@@ -216,6 +237,8 @@ pub(crate) struct Function {
     captures: Vec<(String, Type)>,
     params: Vec<Type>,
     result: Type,
+    /// The module cells it reads or writes, by index.
+    cells: Vec<usize>,
     /// The enums it was compiled against, by their place in the description.
     enums: Vec<u64>,
 }
@@ -247,6 +270,9 @@ impl Function {
                 .map(Type::parse)
                 .collect::<Result<_, _>>()?,
             result: Type::parse(v.get("result").unwrap_or(&json!("void")))?,
+            cells: (types("cells").iter())
+                .filter_map(|k| k.as_u64().map(|k| k as usize))
+                .collect(),
             enums: types("enums").iter().filter_map(Value::as_u64).collect(),
             key,
         })
@@ -357,6 +383,8 @@ pub(crate) struct Linked {
     pub(crate) link: u64,
     /// The enums the code was compiled against: each one's file and variable.
     pub(crate) enums: Vec<(String, String)>,
+    /// How many module cells the library's description lists.
+    pub(crate) cells: usize,
     /// Once the module's top level has run and the runtime has looked at each enum's object:
     /// why an enum is not the constants the code holds for it, by its place in `enums`.
     /// Every context of the module looks at its own objects, and an enum one of them finds
@@ -661,10 +689,32 @@ fn link_library(
     let by_key: HashMap<&str, &Function> = functions.iter().map(|f| (f.key.as_str(), f)).collect();
     // The module's functions as `script.describe` lists them, each in the form `form` gives
     // the library's function of its key.
+    let reasons = description["interpreted"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let list = |form_of: &dyn Fn(&Function) -> &'static str| -> Vec<Value> {
         let listed = source.iter().map(|f| {
-            let form = by_key.get(f.key.as_str());
-            listing(program, f, form.map_or("interpreted", |d| form_of(d)))
+            let ours = by_key.get(f.key.as_str());
+            let form = ours.map_or("interpreted", |d| form_of(d));
+            let mut entry = listing(program, f, form);
+            // Why the build left it interpreted; a function the library does not know was
+            // added or renamed since.
+            let why = reasons.iter().find(|w| w[0] == f.key.as_str());
+            let (reason, detail) = match (form, why) {
+                ("interpreted", Some(w)) => (w[1].clone(), w[2].clone()),
+                ("interpreted", None) if ours.is_none() => {
+                    (Value::Null, json!("the library was built without it"))
+                }
+                ("stale", _) => (
+                    Value::Null,
+                    json!("compiled, but the module changed since the library was built"),
+                ),
+                _ => (Value::Null, Value::Null),
+            };
+            entry["reason"] = reason;
+            entry["detail"] = detail;
+            entry
         });
         listed.collect()
     };
@@ -721,6 +771,7 @@ fn link_library(
 
     let mut plans: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut linked = HashMap::new();
+    let mut used = std::collections::BTreeSet::new();
     let listed = list(&|d| {
         if d.kind == "script" {
             "interpreted"
@@ -737,10 +788,40 @@ fn link_library(
             .entry(f.file.clone())
             .or_default()
             .extend(rewrite(f, d));
+        used.extend(d.cells.iter().copied());
         linked.insert(d.id, (*d).clone());
+    }
+    // The cells the linked functions use: the library names each, and the source, which is
+    // the library's own, says where its declaration and uses are.
+    let cell_list = description["cells"].as_array().cloned().unwrap_or_default();
+    for k in used {
+        let found = cell_list.get(k).and_then(|c| {
+            let file = c["file"].as_str()?;
+            let (file, text) = program.sources.iter().find(|(p, _)| p == file)?;
+            let same = |x: &luna_tsc::front::Cell| {
+                Some(x.name.as_str()) == c["name"].as_str()
+                    && x.function.as_deref() == c["function"].as_str()
+            };
+            let cell = luna_tsc::front::cells(file, text, &source)
+                .into_iter()
+                .find(same)?;
+            Some((file, cell))
+        });
+        let Some((file, cell)) = found else {
+            return unlinked(
+                library,
+                format!("the library's cell {k} is no cell of the module"),
+            );
+        };
+        plans.entry(file.clone()).or_default().push(Rewrite::Cell {
+            index: k as u32,
+            init: cell.init.0,
+            uses: cell.uses.clone(),
+        });
     }
     let enums = enums(&description, &mut plans);
     let mut code = Linked::new(module);
+    code.cells = cell_list.len();
     let link = code.link;
     let report = json!({
         "link": link,
@@ -833,6 +914,7 @@ impl Linked {
             mismatches: Mutex::default(),
             link: LINKS.fetch_add(1, Ordering::Relaxed),
             enums: Vec::new(),
+            cells: 0,
             unlike: Mutex::default(),
         }
     }
@@ -1002,6 +1084,21 @@ impl Linked {
         }
         let mut out = vec![0; f.result.size()];
         let r = self.call(host, scope, f.id, captures, &bytes, &mut out);
+        // A result longer than the buffer was kept by the library: taken with one that fits.
+        let r = r.and_then(|n| {
+            if n <= out.len() {
+                return Ok(n);
+            }
+            out.resize(n, 0);
+            // The code that kept it, which the id of the call names.
+            let pending = luna_script_rt::Writer::PENDING;
+            let mut call = Call::new(scope, host, captures);
+            let s = self.enter(&mut call, f.id, |c, h| c.call(pending, h, &[], &mut out));
+            if s < 0 {
+                return Err(call.failure(self, f.id, s));
+            }
+            Ok(s as usize)
+        });
         Some(r.map(|n| {
             let mut text = String::new();
             match f.result.json(&mut &out[..n], &mut text) {
@@ -1137,6 +1234,29 @@ impl HostScope for Call<'_> {
         self.done(|sc| sc.events_send(channel, record, payload))
     }
 
+    fn read_events(&mut self, channel: u32, since: u64) -> Result<(Vec<u8>, u64), i32> {
+        let e = self.on(|sc| sc.read_events(channel, since as f64))?;
+        let number = |b: &[u8]| f64::from_ne_bytes(b.try_into().expect("eight bytes"));
+        let offset = |k: usize| {
+            let b = &e.offsets[4 * k..4 * k + 4];
+            u32::from_ne_bytes(b.try_into().expect("four bytes")) as usize
+        };
+        let size = e.size as usize;
+        let events = e
+            .headers
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(k, h)| {
+                let (seq, step) = (number(&h[..8]) as u64, number(&h[8..16]) as u64);
+                let record = &e.records[k * size..(k + 1) * size];
+                let payload = &e.payloads[offset(k)..offset(k + 1)];
+                (seq, step, number(&h[16..]) != 0.0, record, payload)
+            });
+        Ok((luna_abi::pack_read_events(events), e.next as u64))
+    }
+
     fn read_component(&mut self, entity: u64, component: u32) -> Result<&[u8], i32> {
         let mut buf = std::mem::take(&mut self.read);
         let r = self.on(|sc| {
@@ -1214,6 +1334,11 @@ impl HostScope for Call<'_> {
 
     fn chunk_time(&mut self) -> Result<(f64, u64), i32> {
         self.clock.ok_or(status::WRONG_PHASE)
+    }
+
+    fn cells(&mut self) -> Result<*mut u8, i32> {
+        let cells = self.host.shared.cells().ok_or(status::NOT_FOUND)?;
+        Ok(cells.as_ptr().cast_mut().cast())
     }
 
     fn closure(&mut self) -> Result<&[u8], i32> {

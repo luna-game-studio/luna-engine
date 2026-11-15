@@ -167,8 +167,16 @@ pub(crate) fn link(
     };
     let mut ours: HashMap<String, Vec<Rewrite>> = HashMap::new();
     let mut tiered = Vec::new();
+    let reasons = description["interpreted"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     for (f, entry) in source.iter().zip(&mut listed) {
         let Some(d) = by_key.get(f.key.as_str()) else {
+            // Why the typer left it interpreted.
+            if let Some(w) = reasons.iter().find(|w| w[0] == f.key.as_str()) {
+                (entry["reason"], entry["detail"]) = (w[1].clone(), w[2].clone());
+            }
             continue;
         };
         // An interpreted function the tier's code calls keeps its form.

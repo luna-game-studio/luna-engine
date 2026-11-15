@@ -374,6 +374,7 @@ fn the_module_imports_the_engine_s_memory_shared_when_the_engine_s_is() {
         funcs: Vec::new(),
         entries: Vec::new(),
         texts: Vec::new(),
+        refused: Vec::new(),
     };
     // Which memories node instantiates the module with: not shared, shared.
     let takes = |shared: bool| {

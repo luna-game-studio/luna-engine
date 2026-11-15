@@ -196,4 +196,7 @@ pub struct Lowered {
     pub entries: Vec<Entry>,
     /// The texts of thrown messages, which generated code names by index.
     pub texts: Vec<String>,
+    /// The typed functions the tier does not lower, each with why: their interpreted bodies
+    /// run.
+    pub refused: Vec<(usize, String)>,
 }
