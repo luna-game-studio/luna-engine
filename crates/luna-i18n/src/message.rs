@@ -87,6 +87,51 @@ impl Args {
     pub fn get(&self, name: &str) -> Option<&Arg> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, a)| a)
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The arguments of a JSON object: a number integral below 2^53 is an integer, another
+    /// number a number, a string a string, `{"key": "id"}` a message. Other values and other
+    /// JSON are no argument.
+    pub fn from_json(v: &serde_json::Value) -> Args {
+        let arg = |v: &serde_json::Value| match v {
+            serde_json::Value::Number(n) => {
+                let f = n.as_f64()?;
+                let whole = f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0;
+                Some(if whole {
+                    Arg::Int(f as i64)
+                } else {
+                    Arg::Number(f)
+                })
+            }
+            serde_json::Value::String(s) => Some(Arg::Str(s.clone())),
+            serde_json::Value::Object(o) => match o.get("key") {
+                Some(serde_json::Value::String(k)) if o.len() == 1 => Some(Arg::Message(k.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let pairs = v.as_object().into_iter().flatten();
+        Args(
+            pairs
+                .filter_map(|(n, v)| Some((n.clone(), arg(v)?)))
+                .collect(),
+        )
+    }
+
+    /// The arguments as the JSON object [`Args::from_json`] reads.
+    pub fn to_json(&self) -> serde_json::Value {
+        let value = |a: &Arg| match a {
+            Arg::Int(i) => serde_json::json!(i),
+            Arg::Number(n) => serde_json::json!(n),
+            Arg::Str(s) => serde_json::json!(s),
+            Arg::Message(k) => serde_json::json!({ "key": k }),
+        };
+        let pairs = self.0.iter().map(|(n, a)| (n.clone(), value(a)));
+        serde_json::Value::Object(pairs.collect())
+    }
 }
 
 impl From<Vec<(String, Arg)>> for Args {
@@ -124,9 +169,10 @@ pub enum Text {
     Message(Message),
 }
 
-impl From<&str> for Text {
-    fn from(s: &str) -> Text {
-        Text::Plain(s.to_string())
+/// Text as written, from any borrowed string: `&str`, `&String`, or the `&&str` of a list.
+impl<T: AsRef<str> + ?Sized> From<&T> for Text {
+    fn from(s: &T) -> Text {
+        Text::Plain(s.as_ref().to_string())
     }
 }
 
