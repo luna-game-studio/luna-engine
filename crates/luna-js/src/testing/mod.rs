@@ -9,8 +9,8 @@ pub mod test262;
 use std::cell::RefCell;
 
 use crate::atom::Atom;
-use crate::limits::Limits;
 use crate::heap::{Accounted, Kind, Nothing, Ref, Trace, Tracer, Value};
+use crate::limits::Limits;
 use crate::object::{Call, Completion, Descriptor, Flags, JsObject, NativeFn};
 use crate::runtime::{Exception, Runtime};
 use crate::string::JsString;

@@ -1,7 +1,13 @@
 //! A runtime's limits: fuel charged by loops, calls and long built-ins, a cap on the
 //! accounted size, and a stack counted in slots and in native re-entries.
 
-use luna_js::limits::{BATCH, Fuel, FuelPool, Limits, Terminated};
+use luna_js::Completion;
+use luna_js::heap::Value;
+use luna_js::limits::{
+    BATCH, Fuel, FuelPool, Limits, MAX_REENTRIES, NATIVE_STACK, REENTRY_SLOTS, STACK_SLOTS,
+    Terminated,
+};
+use luna_js::object::{Descriptor, Flags};
 use luna_js::testing::Host;
 
 fn with_fuel(units: u64) -> Host {
@@ -15,7 +21,10 @@ fn with_fuel(units: u64) -> Host {
 /// The global `name` as a number.
 fn global_number(host: &mut Host, name: &str) -> f64 {
     let (global, key) = (host.rt.global(), host.rt.name(name));
-    let value = host.rt.get(&global, key.atom(), &global.clone().into()).unwrap();
+    let value = host
+        .rt
+        .get(&global, key.atom(), &global.clone().into())
+        .unwrap();
     value.as_number().unwrap()
 }
 
@@ -171,7 +180,11 @@ fn out_of_memory_returns_terminated_memory_and_frees_what_the_call_allocated() {
     assert_eq!(thrown.terminated, Some(Terminated::Memory));
     assert_eq!(host.take_output(), "");
     // What stays is what any script leaves: its code and the names it used.
-    assert!(host.rt.heap.accounted() < before + 16 * 1024, "{}", host.rt.heap.accounted());
+    assert!(
+        host.rt.heap.accounted() < before + 16 * 1024,
+        "{}",
+        host.rt.heap.accounted()
+    );
     // The runtime goes on.
     host.run("test.js", "print('next')").unwrap();
     assert_eq!(host.take_output(), "next\n");
@@ -195,4 +208,135 @@ fn a_string_of_two_to_the_thirty_code_units_or_more_is_a_range_error() {
         try { s += s; } catch (e) { print(e instanceof RangeError, s.length); }";
     host.run("test.js", source).unwrap();
     assert_eq!(host.take_output(), "true 536870912\n");
+}
+
+#[test]
+fn a_stack_overflow_is_a_catchable_range_error() {
+    let source = "
+        var depth = 0;
+        function down() { depth++; down(); }
+        try { down(); } catch (e) { print(e instanceof RangeError, e.message); }
+        print(depth);";
+    let mut depths = Vec::new();
+    for stack_slots in [10_000, 20_000, STACK_SLOTS] {
+        let mut host = Host::with_limits(Limits {
+            stack_slots,
+            ..Limits::default()
+        });
+        host.run("test.js", source).unwrap();
+        let output = host.take_output();
+        let mut lines = output.lines();
+        assert_eq!(lines.next(), Some("true Maximum call stack size exceeded"));
+        depths.push(lines.next().unwrap().parse::<u32>().unwrap());
+    }
+    // A frame of `down` is the same number of slots on every target.
+    let per_frame = (depths[1] - depths[0]) as f64 / 10_000.0;
+    assert!(per_frame > 0.0 && per_frame <= 1.0, "{depths:?}");
+    assert!(depths[2] > depths[1]);
+}
+
+/// A getter that reads itself through native code: each read is a re-entry.
+const REENTERING: &str = "
+    var depth = 0;
+    var o = { get x() { depth++; return this.x; } };
+    try { o.x; } catch (e) { print(e instanceof RangeError, e.message, depth); }";
+
+#[test]
+fn a_stack_overflow_from_native_re_entries_is_a_range_error_at_256() {
+    let mut host = Host::new();
+    host.run("test.js", REENTERING).unwrap();
+    assert_eq!(
+        host.take_output(),
+        format!("true Maximum call stack size exceeded {MAX_REENTRIES}\n")
+    );
+    assert_eq!(MAX_REENTRIES, 256);
+
+    // Each re-entry takes its slots from the stack too.
+    let stack_slots = 100 * REENTRY_SLOTS;
+    let mut host = Host::with_limits(Limits {
+        stack_slots,
+        ..Limits::default()
+    });
+    host.run("test.js", REENTERING).unwrap();
+    let output = host.take_output();
+    let depth: u32 = output.trim().rsplit(' ').next().unwrap().parse().unwrap();
+    assert!((90..100).contains(&depth), "{output}");
+}
+
+#[test]
+fn two_hundred_fifty_six_re_entries_fit_the_published_native_stack() {
+    let thread = std::thread::Builder::new().stack_size(NATIVE_STACK);
+    let output = thread
+        .spawn(|| {
+            let mut host = Host::new();
+            host.run("test.js", REENTERING).unwrap();
+            host.take_output()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(output, "true Maximum call stack size exceeded 256\n");
+}
+
+/// The address of a local of this native function: where the Rust stack is.
+fn stack_pointer(_: &mut luna_js::object::Call<'_>, _: Value, _: &[Value]) -> Completion {
+    let here = 0u8;
+    Ok(Value::number(
+        std::hint::black_box(&here) as *const u8 as usize as f64,
+    ))
+}
+
+#[test]
+#[ignore = "prints the Rust stack a re-entry takes"]
+fn the_rust_stack_of_a_re_entry() {
+    // Each way native code calls back into JavaScript, 200 deep.
+    let ways = [
+        (
+            "a getter",
+            "var o = { get x() { return step() && this.x; } }; o.x;",
+        ),
+        (
+            "valueOf",
+            "var o = { valueOf() { return step() && 1 + o; } }; 1 + o;",
+        ),
+        (
+            "join",
+            "var a = [{ toString() { return step() && a.join(); } }]; a.join();",
+        ),
+        (
+            "call",
+            "function f() { return step() && f.call(); } f.call();",
+        ),
+        (
+            "apply",
+            "function f() { return step() && f.apply(); } f.apply();",
+        ),
+        (
+            "a bound function",
+            "var g = function () { return step() && b(); }.bind(); var b = g; b();",
+        ),
+        (
+            "a setter",
+            "var o = { set x(v) { if (step()) this.x = v; } }; o.x = 1;",
+        ),
+    ];
+    let mut widest: f64 = 0.0;
+    for (way, program) in ways {
+        let mut host = Host::new();
+        let function = host
+            .rt
+            .native_function("sp", 0, stack_pointer, Value::UNDEFINED);
+        let (global, key) = (host.rt.global(), host.rt.name("sp"));
+        let value = Descriptor::data(function.into(), Flags::ALL);
+        host.rt.define_own_property(&global, &key, &value).unwrap();
+        let source = format!(
+            "var at = []; function step() {{ at.push(sp()); return at.length < 201; }}\n\
+             {program}\nprint(at[0] - at[200]);"
+        );
+        host.run("test.js", &source).unwrap();
+        let bytes = host.take_output().trim().parse::<f64>().unwrap() / 200.0;
+        println!("a re-entry through {way} takes {bytes} bytes of the Rust stack");
+        widest = widest.max(bytes);
+    }
+    println!("the widest takes {widest} bytes");
 }

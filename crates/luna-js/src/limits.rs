@@ -117,6 +117,17 @@ impl Terminator {
 /// The default size of the value stack, in slots: 2 MiB accounted.
 pub const STACK_SLOTS: u32 = 256 * 1024;
 
+/// How many calls from native code back into JavaScript may be open at once: each one runs
+/// the interpreter's loop again on the Rust stack.
+pub const MAX_REENTRIES: u32 = 256;
+
+/// The slots of the value stack each open re-entry takes.
+pub const REENTRY_SLOTS: u32 = 256;
+
+/// The Rust stack a thread needs to run a runtime at its default limits: its deepest
+/// compile and [`MAX_REENTRIES`] re-entries.
+pub const NATIVE_STACK: usize = 2 << 20;
+
 /// The most code units a string may have, official QuickJS's bound: 2^30 - 1.
 pub const MAX_STRING_LENGTH: usize = (1 << 30) - 1;
 

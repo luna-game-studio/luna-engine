@@ -9,6 +9,7 @@ description = "luna's JavaScript engine: the heap, objects, the compiler to byte
 luna-js-num = { path = "../luna-js-num" }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
+oxc_ast_visit = "0.158"
 oxc_diagnostics = "0.158"
 oxc_parser = "0.158"
 oxc_semantic = "0.158"

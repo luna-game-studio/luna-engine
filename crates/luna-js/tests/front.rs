@@ -6,8 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use luna_js::bytecode::{Code, Constant, Op, Operand, SlotKind, disassemble};
-use luna_js::front::{Goal, MAX_NESTING};
+use luna_js::front::Goal;
 use luna_js::heap::Ref;
+use luna_js::limits::NATIVE_STACK;
 use luna_js::testing::Host;
 use luna_js::{Exception, Position};
 
@@ -79,63 +80,161 @@ fn an_early_error_oxc_reports_fails_before_any_code_runs() {
     }
 }
 
+/// Sources that nest `depth` levels of one construct: a head, `open` repeated, `inner`,
+/// and `close` repeated. A `#` in `open` is the level's number.
+const CHAINS: [(&str, &str, &str, &str, &str); 34] = [
+    ("parentheses", "var x = ", "(", "1", ")"),
+    ("brackets", "var x = ", "[", "1", "]"),
+    ("blocks", "", "{", "", "}"),
+    ("object literals", "var x = ", "{a:", "1", "}"),
+    ("calls", "", "print(", "1", ")"),
+    ("templates", "var x = ", "`${", "1", "}`"),
+    ("functions", "", "function f() {", "", "}"),
+    ("arrow bodies", "var f = ", "() => {", "", "}"),
+    ("not", "var x = ", "!", "1", ""),
+    ("typeof", "var x = ", "typeof ", "1", ""),
+    ("void", "var x = ", "void ", "1", ""),
+    ("delete", "var x = ", "delete ", "1", ""),
+    ("new", "var x = ", "new ", "Object", ""),
+    ("labels", "", "l#: ", "1;", ""),
+    ("sums", "var x = 1", "", "", "+1"),
+    ("members", "var x = this", "", "", ".x"),
+    ("call chains", "var x = print", "", "", "()"),
+    ("assignments", "var a; ", "a = ", "1", ""),
+    ("arrows", "var f = ", "a => ", "1", ""),
+    ("conditionals", "var x = ", "1 ? 1 : ", "1", ""),
+    ("exponents", "var x = ", "1 ** ", "1", ""),
+    ("ifs", "", "if (1) ", "1;", ""),
+    ("else ifs", "if (0) 0;", "", "", " else if (0) 0;"),
+    ("do-whiles", "", "do ", "1;", " while (0);"),
+    ("whiles", "", "while (0) ", "1;", ""),
+    (
+        "class heritages",
+        "var C = ",
+        "class extends ",
+        "Object",
+        " {}",
+    ),
+    ("spreads", "", "print(...[", "1", "])"),
+    ("array patterns", "var ", "[", "a", "]"),
+    ("object patterns", "var ", "{a:", "b", "}"),
+    ("regular expression groups", "var r = /", "(", "a", ")/;"),
+    (
+        "a division after an object literal",
+        "var x = {} / ",
+        "(",
+        "1",
+        ")",
+    ),
+    (
+        "a division after a postfix increment",
+        "var y = 0; var x = y++ / ",
+        "(",
+        "1",
+        ")",
+    ),
+    (
+        "a division after a function expression",
+        "var x = function () {} / ",
+        "(",
+        "1",
+        ")",
+    ),
+    ("negations", "var x = ", "-", "1", ""),
+];
+
+fn chain((_, head, open, inner, close): (&str, &str, &str, &str, &str), depth: usize) -> String {
+    let repeated = |text: &str| -> String {
+        (0..depth)
+            .map(|level| text.replace('#', &level.to_string()))
+            .collect()
+    };
+    let tail = match (head, close) {
+        ("var ", "]") => " = []",
+        ("var ", "}") => " = {}",
+        _ => "",
+    };
+    format!("{head}{}{inner}{}{tail}", repeated(open), repeated(close))
+}
+
+const TOO_DEEP: &str = "SyntaxError: the source is nested too deeply";
+
+/// Compiles `source` on a thread with the stack a runtime publishes it needs, and returns
+/// the error.
+fn compile_on_the_published_stack(source: String) -> Result<(), String> {
+    std::thread::Builder::new()
+        .stack_size(NATIVE_STACK)
+        .spawn(move || {
+            let mut host = Host::new();
+            let compiled = host.rt.compile("test.js", &source, Goal::Script);
+            compiled
+                .map(|_| ())
+                .map_err(|thrown| host.describe(&thrown))
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn too_deep(source: String) -> bool {
+    compile_on_the_published_stack(source) == Err(TOO_DEEP.to_string())
+}
+
 #[test]
 fn a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowing() {
-    let nested = |open: &str, depth: usize, inner: &str, close: &str| {
-        format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
-    };
-    let bound = MAX_NESTING as usize;
-    let shapes = [
-        ("[", "1", "]"),
-        ("(", "1", ")"),
-        ("{", "", "}"),
-        ("print(", "1", ")"),
-        ("`${", "1", "}`"),
-        ("!", "1", ""),
-    ];
-    for (open, inner, close) in shapes {
-        // At the bound a source compiles and runs, on a test thread's stack.
-        let mut host = Host::new();
-        let fits = nested(open, bound, inner, close);
-        let ran = host
-            .run("test.js", &fits)
-            .map_err(|thrown| host.describe(&thrown));
-        assert_eq!(ran.map(|_| ()), Ok(()), "{open} nested {bound} deep");
-
-        // Past it, and far past it, it is refused where it gets too deep.
-        for depth in [bound + 1, 100_000] {
-            let thrown = host
-                .run("test.js", &nested(open, depth, inner, close))
-                .unwrap_err();
-            assert!(
-                is_syntax_error(&mut host, &thrown),
-                "{open} nested {depth} deep"
-            );
-            assert_eq!(
-                host.describe(&thrown),
-                "SyntaxError: the source is nested too deeply"
-            );
-            // The bracket or operator that goes one too deep.
-            let column = ((bound + 1) * open.len()) as u32;
-            assert_eq!(thrown.at, position(1, column), "{open} nested {depth} deep");
+    for shape in CHAINS {
+        let name = shape.0;
+        // Shallow, it compiles (or fails for a reason of its own).
+        let shallow = compile_on_the_published_stack(chain(shape, 50));
+        assert_ne!(shallow, Err(TOO_DEEP.to_string()), "{name} 50 deep");
+        // Far too deep, it is refused before anything recurses that far.
+        assert!(too_deep(chain(shape, 100_000)), "{name} 100,000 deep");
+        // The deepest it takes compiles on the published stack.
+        let (mut fits, mut refused) = (50, 100_000);
+        while refused - fits > 1 {
+            let middle = (fits + refused) / 2;
+            match too_deep(chain(shape, middle)) {
+                false => fits = middle,
+                true => refused = middle,
+            }
         }
+        assert!(fits >= 100, "{name} is refused at {refused} deep");
     }
+}
 
-    // Brackets in strings, comments and regular expressions nest nothing, and what is long
-    // without being deep compiles: a sum, a chain of else-ifs, a member chain.
+#[test]
+fn what_is_long_without_being_deep_compiles() {
     let mut host = Host::new();
+    // Brackets in strings, comments and regular expressions nest nothing; statements one
+    // after another nest nothing, with or without semicolons; nor do long lists.
     let quiet = [
         format!(
             "var s = \"{}\" + '{}'; // {}\n/* {} */ print(s.length);",
-            "(".repeat(1000),
-            "[".repeat(1000),
-            "{".repeat(1000),
-            "(".repeat(1000)
+            "(".repeat(5000),
+            "[".repeat(5000),
+            "{".repeat(5000),
+            "(".repeat(5000),
         ),
-        format!("var x = 1{};\nprint(x);", " + 1".repeat(20_000)),
+        format!("var x = 0;\n{}print(x);", "x = x + 1\n".repeat(20_000)),
         format!(
-            "var n = 5000;\nif (n == 0) print(0);{}\n",
-            (1..=5000)
+            "var x = 0;\n{}print(x);",
+            "if (x >= 0) { x = x + 1 }\n".repeat(20_000)
+        ),
+        format!(
+            "var x = 0;\n{}print(x);",
+            "if (x >= 0) x = x + 1; else x = 0;".repeat(20_000)
+        ),
+        format!("var a = [{}];\nprint(a.length);", "[1, 2], ".repeat(20_000)),
+        format!(
+            "var o = {{{}}};\nprint(typeof o);",
+            (0..20_000)
+                .map(|i| format!("p{i}: {{ q: 1 }}, "))
+                .collect::<String>()
+        ),
+        format!("var x = 1{};\nprint(x);", " + 1".repeat(500)),
+        format!(
+            "var n = 500;\nif (n == 0) print(0);{}\n",
+            (1..=500)
                 .map(|case| format!(" else if (n == {case}) print({case});"))
                 .collect::<String>()
         ),
@@ -144,13 +243,39 @@ fn a_source_nested_past_the_bound_fails_with_a_syntax_error_instead_of_overflowi
             ".p".repeat(900)
         ),
     ];
-    for source in &quiet {
+    for source in quiet {
+        let ran = compile_on_the_published_stack(source.clone());
+        assert_eq!(ran, Ok(()), "{}", &source[..60]);
         let ran = host
-            .run("test.js", source)
+            .run("test.js", &source)
             .map_err(|thrown| host.describe(&thrown));
         assert_eq!(ran.map(|_| ()), Ok(()));
     }
-    assert_eq!(host.take_output(), "2000\n20001\n5000\nobject\n");
+    assert_eq!(
+        host.take_output(),
+        "10000\n20000\n20000\n20000\n20000\nobject\n501\n500\nobject\n"
+    );
+    // Nor do a regular expression's brackets in a class.
+    assert!(!too_deep(format!("var r = /[(]{}/;", "[(]".repeat(5000))));
+}
+
+#[test]
+fn a_slash_after_yield_await_or_of_is_refused_only_when_its_two_readings_differ() {
+    let mut host = Host::new();
+    for source in [
+        "var yield = 4, a = 2, g = 1; print(yield / a / g);",
+        "var await = 4, a = 2, g = 1; print(await /a/g);",
+    ] {
+        host.run("test.js", source).unwrap();
+    }
+    assert_eq!(host.take_output(), "2\n2\n");
+    let thrown = host
+        .run("test.js", "var await = 4; print(await / (2) / 1);")
+        .unwrap_err();
+    assert!(
+        host.describe(&thrown)
+            .starts_with("SyntaxError: a '/' after yield")
+    );
 }
 
 /// Each instruction of `code` and of the functions nested in it.

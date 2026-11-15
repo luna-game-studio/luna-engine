@@ -11,6 +11,7 @@ use luna_js_num::{to_int32, to_uint32};
 use crate::atom::{Atom, Key, Name};
 use crate::bytecode::{Code, CodeKind, Op};
 use crate::heap::{Accounted, Kind, Ref, References, Trace, Tracer, Value};
+use crate::limits::{MAX_REENTRIES, REENTRY_SLOTS};
 use crate::object::{
     Callee, Class, Completion, Descriptor, Flags, FunctionKind, JsObject, length_value,
 };
@@ -19,12 +20,6 @@ use crate::runtime::{Exception, Position, Runtime};
 use crate::shape::Prop;
 
 pub use convert::{Hint, is_white_space, number_to_string, string_to_number};
-
-/// How many calls from native code back into JavaScript may be open at once: each one runs
-/// the interpreter's loop again on the Rust stack.
-// shortcut: a count alone; the Rust stack one re-entry needs is not measured yet, and the
-// bound is what fits a 2 MiB thread in an optimised build.
-pub const MAX_REENTRIES: u32 = 256;
 
 /// A variable reference: the cell a binding lives in once a closure captures it, shared by
 /// the frame that declares it and the closures.
@@ -123,7 +118,7 @@ impl Runtime {
         let (base, registers) = (self.stack.len(), code.registers as usize);
         let kept = if code.all_args { count } else { 0 };
         let top = base + registers + kept;
-        if top > self.stack_slots {
+        if top > self.stack_limit() {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -156,6 +151,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// How many slots the frames may take: the stack's, but for those of the open
+    /// re-entries.
+    fn stack_limit(&self) -> usize {
+        let reserved = self.reentries as usize * REENTRY_SLOTS as usize;
+        self.stack_slots.saturating_sub(reserved)
+    }
+
     /// Runs a call of the closure `function` that native code makes, to its end.
     pub(crate) fn run_closure(
         &mut self,
@@ -174,8 +176,12 @@ impl Runtime {
         if let Some(frame) = self.frames.last_mut() {
             frame.pc = waiting;
         }
-        self.enter_closure(function, this, new_target, Args::Slice(args), 0, construct)?;
         self.reentries += 1;
+        let args = Args::Slice(args);
+        if let Err(thrown) = self.enter_closure(function, this, new_target, args, 0, construct) {
+            self.reentries -= 1;
+            return Err(thrown);
+        }
         let completion = self.run();
         self.reentries -= 1;
         self.pc = waiting;
@@ -238,7 +244,7 @@ impl Runtime {
     ) -> Result<(), Exception> {
         let base = self.stack.len();
         let top = base + code.registers as usize + extra;
-        if top > self.stack_slots {
+        if top > self.stack_limit() {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
         self.stack.resize(top, Value::UNDEFINED);
@@ -799,7 +805,7 @@ impl Runtime {
                     unreachable!("a closure");
                 };
                 let kept = if code.all_args { count } else { 0 };
-                if base + code.registers as usize + kept > self.stack_slots {
+                if base + code.registers as usize + kept > self.stack_limit() {
                     return Err(self.range_error("Maximum call stack size exceeded"));
                 }
                 let frame = self.pop_frame();
