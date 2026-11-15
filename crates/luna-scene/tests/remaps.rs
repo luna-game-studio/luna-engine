@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use luna_abi::status;
-use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest};
+use luna_app::{ApiCall, App, Module, ModuleContext, ModuleError, ModuleManifest, StringsFile};
 use luna_ecs::{Entity, Registry, component};
 use luna_i18n::I18nModule;
 use luna_resource::{ResourceModule, advance_clock};
@@ -603,4 +603,89 @@ fn a_switch_back_before_the_list_drains_reloads_only_what_changed() {
         (Some(2), Some(2)),
         "the first picture there and back"
     );
+}
+
+/// A static module whose compiled-in Chinese table remaps the title.
+struct Remapping;
+
+impl Module for Remapping {
+    fn manifest(&self) -> ModuleManifest {
+        ModuleManifest::new("game.titles", "0.1.0")
+    }
+    fn load(&mut self, _: &mut ModuleContext) -> Result<(), ModuleError> {
+        Ok(())
+    }
+    fn strings(&self) -> Vec<StringsFile> {
+        vec![StringsFile::Embedded(
+            "strings/zh-CN.strings.toml",
+            r#"{"assets":{"@textures/title.png#7n6g68cgg2":"@textures/title.zh-CN.png#4kq1v0d2xe"}}"#,
+        )]
+    }
+}
+
+/// The title pictures, `zh` as the project's Chinese table, and a package of English and
+/// Chinese including the title.
+fn cook_project(test: &str, zh: &str) -> PathBuf {
+    let mut files: Vec<(String, String)> = [
+        picture("textures/title.png", TITLE, "Title"),
+        picture("textures/title.zh-CN.png", TITLE_ZH, "标题"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    files.extend([
+        ("strings/en.strings.toml".into(), EN.into()),
+        ("strings/zh-CN.strings.toml".into(), zh.into()),
+        (
+            "packages/web.luna".into(),
+            format!(
+                "[package web]\nplatform = web\nprofile = release\noutput = \"out/web.lpk\"\n\
+                 languages = [en, zh-CN]\ninclude = [@textures/title.png#{TITLE}]\n"
+            ),
+        ),
+    ]);
+    project(test, &files)
+}
+
+fn cook_app(root: &Path) -> App {
+    let assets = AssetsModule::new(root.to_str().unwrap())
+        .with_project("[project]\nname = \"Game\"\nlanguages = [en, zh-CN]\n");
+    with(assets)
+}
+
+#[test]
+fn the_cook_packs_the_remap_targets_of_a_static_module_s_tables() {
+    let root = cook_project(
+        "cook-static",
+        "[menu.start]\ntext = \"开始\"\nsource = \"87e8621085cbb69a\"\n",
+    );
+    let mut app = cook_app(&root);
+    app.add_module(Remapping).unwrap();
+    app.invoke("asset.pack", json!({ "package": "web" }))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pack = luna_scene::Pack::read(std::fs::read(root.join("out/web.lpk")).unwrap()).unwrap();
+    assert!(pack.get(bits(TITLE_ZH)).is_some());
+}
+
+#[test]
+fn the_cook_fails_on_a_remap_target_that_is_no_asset_with_its_position() {
+    let pair = |to: &str| format!("[assets]\n\"@textures/title.png#{TITLE}\" = {to}\n");
+    let at = "strings/zh-CN.strings.toml:2:36";
+    for (to, why) in [
+        (
+            "3".to_string(),
+            format!("{at}: [assets] takes the asset shown instead: \"@path#id\""),
+        ),
+        (
+            "\"@textures/title.zh-CN.png#4nqfxpn5nv\"".to_string(),
+            format!("{at}: @textures/title.zh-CN.png#4nqfxpn5nv names no asset of the project"),
+        ),
+    ] {
+        let root = cook_project("cook-nothing", &pair(&to));
+        let mut app = cook_app(&root);
+        let e = app
+            .invoke("asset.pack", json!({ "package": "web" }))
+            .unwrap_err();
+        assert!(e.to_string().contains(&why), "{e}");
+    }
 }

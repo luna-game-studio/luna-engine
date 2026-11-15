@@ -412,17 +412,26 @@ fn remap_targets(db: &Shared, path: &str, table: &Item) -> Result<Vec<(u64, Stri
         .flat_map(|t| t.iter());
     let mut out = Vec::new();
     for (_, to) in pairs {
-        let text = to.as_str().unwrap_or_default();
-        let found = match luna_data::Reference::parse(text) {
-            Ok(luna_data::Reference::Asset { path, id, .. }) => {
-                let id = id.map(|i| i.bits());
-                let id = id.or_else(|| normalize(&path).ok().and_then(|p| lock(db).id_of(&p)));
-                id.map(|id| (id, path))
-            }
-            _ => None,
+        let at = match to.at == luna_data::Pos::NONE {
+            true => path.to_string(),
+            false => format!("{path}:{}:{}", to.at.line, to.at.col),
         };
-        let at = format!("{path}:{}:{}", to.at.line, to.at.col);
-        out.push(found.ok_or_else(|| format!("{at}: {text} names no asset of the project"))?);
+        let Some(text) = to.as_str() else {
+            return Err(format!(
+                "{at}: [assets] takes the asset shown instead: \"@path#id\""
+            ));
+        };
+        let none = || format!("{at}: {text} names no asset of the project");
+        let Ok(luna_data::Reference::Asset { path, id, .. }) = luna_data::Reference::parse(text)
+        else {
+            return Err(none());
+        };
+        let d = lock(db);
+        let id = match id {
+            Some(id) => Some(id.bits()).filter(|&id| d.path_of(id).is_some()),
+            None => normalize(&path).ok().and_then(|p| d.id_of(&p)),
+        };
+        out.push((id.ok_or_else(none)?, path));
     }
     Ok(out)
 }
@@ -526,13 +535,17 @@ fn cook_in(
             entries.push(text(&format!("{to}{lang}.strings.json"), json, "strings"));
         }
     }
-    for (_, path, json) in lock(db).strings.iter() {
+    let compiled = lock(db).strings.clone();
+    for (module, path, json) in compiled {
         let name = path.rsplit('/').next().unwrap_or(path);
         let lang = name.split_once(".strings.").map_or(name, |(lang, _)| lang);
         if let (true, Ok(table)) = (packs(lang), luna_data::json::parse(json)) {
             let mut found = Vec::new();
             messages(table.as_table().unwrap_or(&Table::new()), "", &mut found);
             tables.push((lang.to_string(), found));
+            if lang != "en" {
+                targets.extend(remap_targets(db, &format!("{module} {path}"), &table)?);
+            }
         }
     }
 
