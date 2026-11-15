@@ -9,9 +9,9 @@ details = '''
 source = "5eb82ee0b55f755a"
 
 ["luna.script"]
-summary = "`luna.script` 的单例，持有 `ScriptSettings`。"
+summary = "`luna.script` 的单例。"
 keywords = ["脚本单例", "脚本设置"]
-source = "18b81b7401e99693"
+source = "dc61c5fba6679fd3"
 
 ["op.script.agent"]
 summary = "以 agent 的身份用脚本驱动引擎：找到所需的内容，阅读它的 TypeScript 声明，再用 script.eval 运行代码。"

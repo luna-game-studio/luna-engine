@@ -62,12 +62,12 @@ details = '''
 source = "6debacef0bd9dec0"
 
 ["luna-platform-module::PointerCursor"]
-summary = "要在窗口上显示的光标形状，位于 `luna.platform` 单例上：`CursorShape::ALL` 的下标。"
+summary = "要在窗口上显示的光标形状，位于 `luna.platform` 单例上：光标形状的编号。"
 keywords = ["鼠标光标", "光标形状", "指针样式"]
 details = '''
-要在窗口上显示的光标形状，位于 `luna.platform` 单例上：`CursorShape::ALL` 的下标（0 箭头，8 禁止；即 Godot 的 `CursorShape` 值）。变化后在下一帧开始时显示；`luna.ui` 根据悬停的节点写入它。
+要在窗口上显示的光标形状，位于 `luna.platform` 单例上：光标形状的编号（0 箭头，8 禁止；即 Godot 的 `CursorShape` 值）。变化后在下一帧开始时显示；`luna.ui` 根据悬停的节点写入它。
 '''
-source = "8a977cded7549655"
+source = "0ac60e3348a2c6d4"
 
 ["luna-platform-module::PointerState"]
 summary = "`luna.platform` 单例上的指针，以物理像素计。"

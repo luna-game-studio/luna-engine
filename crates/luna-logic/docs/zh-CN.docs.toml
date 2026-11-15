@@ -64,9 +64,9 @@ details = '''
 source = "6ac0e45dcf555e1e"
 
 ["luna.logic"]
-summary = "`luna.logic` 的单例，持有 `StateMachine`、`Rng`。"
+summary = "`luna.logic` 的单例。"
 keywords = ["逻辑单例", "应用状态"]
-source = "c5f9325d8027624f"
+source = "b0af26a9d2e99e1f"
 
 ["op.logic.state_machine"]
 summary = "用数据定义的状态机驱动实体在各个状态间切换，并读取它的变化。"

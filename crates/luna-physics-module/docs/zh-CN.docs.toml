@@ -70,21 +70,21 @@ examples.1.title = "以 2 rad/s 驱动铰链的马达（motor_state 0 关闭，1
 source = "e73bdd9444589e73"
 
 ["luna-physics-module::JointState"]
-summary = "由模块写在关节实体上：它的约束是否存在（`Self::LIVE`）。"
+summary = "由模块写在关节实体上：它的约束是否存在（`status` 1）。"
 keywords = ["关节状态", "约束状态"]
 details = '''
-由模块写在关节实体上：它的约束是存在（`Self::LIVE`）、在等待一个刚体或一个耦合的关节（`Self::DETACHED`），还是无法由它的组件创建（`Self::INVALID`；原因写入日志）。
+由模块写在关节实体上：它的约束是存在（`status` 1）、在等待一个刚体或一个耦合的关节（2），还是无法由它的组件创建（3；原因写入日志）。
 '''
 examples.1.title = "关节的刚体、开关、设置和状态"
-source = "d97b90fdcfe3b6db"
+source = "13deb961bd62f0a8"
 
 ["luna-physics-module::PathJoint"]
-summary = "路径关节的设置：刚体 2 沿着实体的 `PATH_BLOB` 中的路径运动，路径以 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。"
+summary = "路径关节的设置：刚体 2 沿着它的 blob `luna-physics-module::path` 中的路径运动，路径由 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。"
 keywords = ["路径关节", "轨道", "路径约束"]
 details = '''
-路径关节的设置：刚体 2 沿着实体的 `PATH_BLOB` 中的路径运动，路径以 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。`rotation_constraint_type` 为 0 自由，1 绕切线，2 绕法线，3 绕副法线，4 对齐路径，5 完全约束。输入：`motor_state`、`target_velocity` 和 `target_path_fraction`。
+路径关节的设置：刚体 2 沿着实体的 blob `luna-physics-module::path` 中的路径运动，路径以 `path_position` / `path_rotation` 放在相对于刚体 1 的位置。`rotation_constraint_type` 为 0 自由，1 绕切线，2 绕法线，3 绕副法线，4 对齐路径，5 完全约束。输入：`motor_state`、`target_velocity` 和 `target_path_fraction`。
 '''
-source = "1935f7c75d990fea"
+source = "7d6956f3a594dd9d"
 
 ["luna-physics-module::PhysicsBody"]
 summary = "`RigidBody` 实体的物理刚体，由模块写入（`BodyId` 的位表示）。"
@@ -143,12 +143,12 @@ examples.2.title = "添加层 2，它与层 1 和自身碰撞"
 source = "93dec28bf1db0bcd"
 
 ["luna-physics-module::PhysicsSavedState"]
-summary = "`physics.state.save` 以某个名称保存的状态：`luna.physics` 单例的一个子实体，以 blob `STATE_BLOB` 持有该状态。"
+summary = "`physics.state.save` 以某个名称保存的状态：`luna.physics` 单例的一个子实体，以 blob `luna-physics-module::state` 持有该状态。"
 keywords = ["已存物理状态", "存档槽"]
 details = '''
 `physics.state.save` 以某个名称保存的状态：`luna.physics` 单例的一个子实体，以 blob `luna-physics-module::state` 持有该状态（有发束时，还以 `luna-physics-module::hair_state` 持有它们的状态）。`name` 是该名称的符号。以同一名称再次保存会替换它的 blob；`physics.state.restore` 把模拟回滚到它。具名状态是 Registry 数据，所以在禁用模块后依然存在，并随 Registry 快照一起保存；模块禁用期间，以及 `physics.state.save` 之后到下一步之前，单例上也有同样的 blob，所以此时拍下的 Registry 快照恢复后会逐位一致地继续模拟。
 '''
-source = "a52d97608e66c1c1"
+source = "ee8c6805fd14023e"
 
 ["luna-physics-module::PhysicsSettings"]
 summary = "`luna.physics` 单例上的模拟设置：重力、暂停、碰撞步数、求解器迭代次数和休眠。"
@@ -188,12 +188,12 @@ examples.2.title = "移除布娃娃：销毁每个根实体，它的部件随之
 source = "a19681e90a0f924b"
 
 ["luna-physics-module::RagdollInput"]
-summary = "布娃娃如何跟随它的 `RAGDOLL_POSE_BLOB` 中的姿态：关闭、瞬移一次、每步运动学移动，或由关节马达驱动。"
+summary = "布娃娃如何跟随它的 blob `luna-physics-module::ragdoll_pose` 中的姿态：关闭、瞬移一次、每步运动学移动，或由关节马达驱动。"
 keywords = ["布娃娃驱动", "姿态驱动"]
 details = '''
-布娃娃如何被驱动到它的 `RAGDOLL_POSE_BLOB` 中的姿态：`drive` 是 `RagdollInput::OFF`（关闭马达）、`RagdollInput::TELEPORT`（每次写入时把刚体放到那里一次）、`RagdollInput::KINEMATIC`（每步把它们移到那里）或 `RagdollInput::MOTORS`（把关节马达驱动到该姿态）。每次写入都会再应用一次。
+布娃娃如何被驱动到它的 blob `luna-physics-module::ragdoll_pose` 中的姿态：`drive` 是 0（关闭马达）、1（每次写入时把刚体放到那里一次）、2（每步把它们移到那里）或 3（把关节马达驱动到该姿态）。每次写入都会再应用一次。
 '''
-source = "a6b5b0577d7749fc"
+source = "520229f6d5cd8132"
 
 ["luna-physics-module::RagdollPart"]
 summary = "布娃娃的一个刚体，位于布娃娃的一个子实体上：`joint` 是它在骨架中的关节下标。"
@@ -204,19 +204,19 @@ details = '''
 source = "34833a6f3854dc74"
 
 ["luna-physics-module::RagdollState"]
-summary = "由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。"
+summary = "由 `luna.physics` 写入：实体的 `Ragdoll` 是否存在（`status` 1），或无法创建（3，原因写入日志）。"
 keywords = ["布娃娃状态"]
-source = "eeb2b5c448a63e4a"
+source = "a1ffc980ffd4134d"
 
 ["luna-physics-module::RigidBody"]
 summary = "由 `luna.physics` 模拟的刚体。"
 keywords = ["刚体", "刚体组件", "物理物体", "运动类型", "质量"]
 details = '''
-由 `luna.physics` 模拟的刚体。它从实体的 `Transform`（忽略缩放）出发，如果实体有 `Velocity`，就带着这个速度。`shape` 是一个持有 `SHAPE_BLOB` blob 的实体（没有指定形状的不会得到刚体）；编辑该 blob 会在下一次同步入时重塑每个指定它的刚体。指定的形状实体还没有 blob 时（形状资产未加载，或 blob 稍后才设置），刚体以 `PhysicsBody` 0 等待，并在 blob 到达后的那次同步入时创建；这个字段让形状资产保持加载，只有脚本变量或模块自身状态引用的形状实体用 `luna-scene::Preload` 保住。`motion_type` 为 0 静态、1 运动学、2 动态，`motion_quality` 为 0 离散、1 线性投射（连续碰撞检测），`layer` 是 `PhysicsLayerTable` 中的一个对象层（默认为 `LAYER_NON_MOVING` 或 `LAYER_MOVING`）。`mass` 为 0 时从形状计算质量（密度 1000 kg/m³）。`allowed_dofs` 是刚体能运动的自由度：第 0-2 位为沿 X、Y、Z 的平移，第 3-5 位为绕 X、Y、Z 的旋转（63 = 全部，0x23 = 在 XY 平面内运动的刚体）。`group_filter` 是 `PhysicsGroupFilter` 表的 `handle`，该表决定哪些 `group_id`/`sub_group_id` 对会碰撞（`NO_GROUP_FILTER`，即 `u32::MAX`，表示没有）。写入组件时省略的字段取默认值：`LAYER_MOVING` 上的动态刚体、从形状计算质量、摩擦 0.2、阻尼 0.05、重力系数 1、允许休眠、全部自由度、没有碰撞组过滤器。`num_velocity_steps_override`/`num_position_steps_override` 设置该刚体有接触的岛的求解器迭代次数（0 使用设置中的值；岛按它的接触刚体和约束中要求最多的运行）。`events` 持有 `RigidBody::CONTACTS` 时，该刚体的接触作为 `ContactEvent` 发送；传感器发送 `TriggerEvent`，除非它持有 `RigidBody::NO_TRIGGERS`。一对刚体中任一个要求报告，这一对就会报告。刚体存在之后的修改在下一次同步入时应用到它（刚体无法接受的修改写入日志并被忽略）；移除 `PhysicsBody` 会从头重建刚体。
+由 `luna.physics` 模拟的刚体。它从实体的 `Transform`（忽略缩放）出发，如果实体有 `Velocity`，就带着这个速度。`shape` 是一个持有 blob `luna-physics-module::shape` 的实体（没有指定形状的不会得到刚体）；编辑该 blob 会在下一次同步入时重塑每个指定它的刚体。指定的形状实体还没有 blob 时（形状资产未加载，或 blob 稍后才设置），刚体以 `PhysicsBody` 0 等待，并在 blob 到达后的那次同步入时创建；这个字段让形状资产保持加载，只有脚本变量或模块自身状态引用的形状实体用 `luna-scene::Preload` 保住。`motion_type` 为 0 静态、1 运动学、2 动态，`motion_quality` 为 0 离散、1 线性投射（连续碰撞检测），`layer` 是 `PhysicsLayerTable` 中的一个对象层（默认为 0 非移动层，或 1 移动层）。`mass` 为 0 时从形状计算质量（密度 1000 kg/m³）。`allowed_dofs` 是刚体能运动的自由度：第 0-2 位为沿 X、Y、Z 的平移，第 3-5 位为绕 X、Y、Z 的旋转（63 = 全部，0x23 = 在 XY 平面内运动的刚体）。`group_filter` 是 `PhysicsGroupFilter` 表的 `handle`，该表决定哪些 `group_id`/`sub_group_id` 对会碰撞（4294967295，即 `u32::MAX`，表示没有）。写入组件时省略的字段取默认值：层 1 上的动态刚体、从形状计算质量、摩擦 0.2、阻尼 0.05、重力系数 1、允许休眠、全部自由度、没有碰撞组过滤器。`num_velocity_steps_override`/`num_position_steps_override` 设置该刚体有接触的岛的求解器迭代次数（0 使用设置中的值；岛按它的接触刚体和约束中要求最多的运行）。`events` 含标志 1 时，该刚体的接触作为 `ContactEvent` 发送；传感器发送 `TriggerEvent`，除非 `events` 含标志 2。一对刚体中任一个要求报告，这一对就会报告。刚体存在之后的修改在下一次同步入时应用到它（刚体无法接受的修改写入日志并被忽略）；移除 `PhysicsBody` 会从头重建刚体。
 '''
 examples.1.title = "从 5 m 高处落下一个 1 m 的箱子：先由形状的 JSON 解码出形状实体，再添加刚体的组件"
 examples.2.title = "移除刚体：销毁它的实体（它的形状是一个子实体，随之移除）"
-source = "9b7a829950d21c68"
+source = "d419f5965883e10b"
 
 ["luna-physics-module::SixDofJoint"]
 summary = "六自由度关节的设置。"
@@ -246,9 +246,9 @@ examples.3.title = "移除软体：销毁它们的实体"
 source = "6507b324cbe1ab11"
 
 ["luna-physics-module::SoftBodyState"]
-summary = "由 `luna.physics` 写入：实体的 `SoftBody` 是否存在（`LIVE`），或无法创建（`INVALID`，原因写入日志）。"
+summary = "由 `luna.physics` 写入：实体的 `SoftBody` 是否存在（`status` 1），或无法创建（3，原因写入日志）。"
 keywords = ["软体状态"]
-source = "fe6c54ec7238da54"
+source = "bcb4b3c08dd4f617"
 
 ["luna-physics-module::SwingTwistJoint"]
 summary = "摆动扭转关节（如肩关节）的设置；`swing_type` 为 0 锥形、1 棱锥；马达字段与 `HingeJoint` 的相同。"
@@ -326,9 +326,9 @@ details = '''
 source = "dec2b9733ede356a"
 
 ["luna.physics"]
-summary = "`luna.physics` 的单例，持有 `PhysicsLayerTable`、`PhysicsSettings`、`PhysicsDebugSettings`、`PhysicsCacheMark`。"
+summary = "`luna.physics` 的单例。"
 keywords = ["物理单例", "物理世界"]
-source = "e4a1bf998d925baf"
+source = "d69ad4dabe7fba8a"
 
 ["luna.physics.codec.v3.decode"]
 summary = "把 `entity` 的 blob `luna-scene::value` 中的 JSON 读入该实体的 blob `blob`。"
